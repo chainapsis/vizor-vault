@@ -6,6 +6,7 @@ import 'package:vault/ui/action_dock.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
+import 'package:vault/ui/disclosure_row.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_problem.dart';
@@ -15,9 +16,70 @@ import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/vault_icon_finders.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
+
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+      '${platform.name} causes expand independently in place and reset on entry',
+      (tester) async {
+        final rig = await _UnlockHelpRig.create(openHelp: true);
+        addTearDown(rig.dispose);
+        await _pumpShell(tester, rig, platform: platform);
+        final android = platform == TargetPlatform.android;
+        final firstAnswer = android
+            ? ScreenCopy.unlockAndroidInstruction
+            : ScreenCopy.unlockIosInstruction;
+        final secondTitle = android
+            ? ScreenCopy.androidScreenLockTemporarilyLocked
+            : ScreenCopy.iosPasscodeTemporarilyLocked;
+        final secondAnswer = android
+            ? ScreenCopy.androidUnlockPhoneInstruction
+            : ScreenCopy.iosUnlockPhoneInstruction;
+        expect(find.byType(HazeDisclosureRow), findsNWidgets(4));
+        expect(find.text(firstAnswer), findsNothing);
+        expect(find.text(secondAnswer), findsNothing);
+        final circle = find
+            .ancestor(
+              of: findVaultIcon(VaultGlyph.lock),
+              matching: find.byType(Container),
+            )
+            .first;
+        expect(
+          tester.getRect(circle).top -
+              tester.getRect(find.byType(AppBar)).bottom,
+          20,
+        );
+        await tester.tap(find.text(ScreenCopy.unlockingDidNotFinish));
+        await tester.pumpAndSettle();
+        expect(find.text(firstAnswer), findsOneWidget);
+        expect(find.byType(BottomSheet), findsNothing);
+        await tester.ensureVisible(find.text(secondTitle));
+        await tester.tap(find.text(secondTitle));
+        await tester.pumpAndSettle();
+        expect(find.text(firstAnswer), findsOneWidget);
+        expect(find.text(secondAnswer), findsOneWidget);
+        expect(find.byType(BottomSheet), findsNothing);
+        await tester.ensureVisible(find.text(ScreenCopy.unlockingDidNotFinish));
+        await tester.tap(find.text(ScreenCopy.unlockingDidNotFinish));
+        await tester.pumpAndSettle();
+        expect(find.text(firstAnswer), findsNothing);
+        expect(find.text(secondAnswer), findsOneWidget);
+        expect(rig.vault.authenticatedInspections, 0);
+        await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+        await tester.pumpAndSettle();
+        rig.app.openRecoveryGuide(topic: RecoveryTopic.unlockHelp);
+        await tester.pumpAndSettle();
+        expect(find.text(firstAnswer), findsNothing);
+        expect(find.text(secondAnswer), findsNothing);
+        expect(rig.vault.authenticatedInspections, 0);
+        expect(find.text('Unlock wallet'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets(
     'iOS interaction-required storage opens unlock help without protected work or removal',

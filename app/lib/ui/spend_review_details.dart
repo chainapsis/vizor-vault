@@ -5,6 +5,7 @@ import '../data/spend_review.dart';
 import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
+import 'disclosure_row.dart';
 import 'haze_components.dart';
 import 'review_details_components.dart';
 import 'vault_identified_semantics.dart';
@@ -389,13 +390,11 @@ class _SingleSendLowerDetails extends StatelessWidget {
           key: const ValueKey('single-send-technical'),
           title: ScreenCopy.technicalDetails,
           children: [
-            ExpansionTile(
+            HazeDisclosureRow(
               key: const ValueKey('review-technical-details'),
               tilePadding: EdgeInsets.zero,
               childrenPadding: EdgeInsets.zero,
               expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-              collapsedIconColor: Theme.of(context).colorScheme.onSurface,
-              iconColor: Theme.of(context).colorScheme.onSurface,
               title: Text(
                 ScreenCopy.hashesAndMemoBytes,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(

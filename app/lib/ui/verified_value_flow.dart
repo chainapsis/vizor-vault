@@ -9,6 +9,7 @@ import 'review_route.dart';
 import 'vault_semantic_ids.dart';
 import 'vault_identified_semantics.dart';
 import 'design_tokens.dart';
+import 'disclosure_row.dart';
 import 'haze_components.dart';
 import 'review_details_components.dart';
 import 'vault_icon.dart';
@@ -729,8 +730,9 @@ class ReviewMemoBytes extends StatelessWidget {
           identifier: outputIndex == null
               ? VaultSemanticIds.reviewMemoExpand
               : VaultSemanticIds.reviewOutputMemoExpand(outputIndex!),
-          child: ExpansionTile(
+          child: HazeDisclosureRow(
             tilePadding: EdgeInsets.zero,
+            childrenPadding: EdgeInsets.zero,
             title: Text(ScreenCopy.showAllMemoBytes(byteCount)),
             children: [
               HazeChunkedValue(

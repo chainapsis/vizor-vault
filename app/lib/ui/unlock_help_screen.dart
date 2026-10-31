@@ -5,6 +5,7 @@ import 'app_controller.dart';
 import 'copy/app_copy.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
+import 'disclosure_row.dart';
 import 'haze_components.dart';
 import 'scroll_affordance.dart';
 import 'task_components.dart';
@@ -64,13 +65,14 @@ class UnlockHelpScreen extends StatelessWidget {
       ),
       body: SafeArea(
         child: HazePage(
-          verticalInset: HazeSpacing.lg,
+          verticalInset: 0,
           child: ScrollAffordance(
             builder: (scroll) => ListView(
               controller: scroll,
+              padding: const EdgeInsets.only(top: 20, bottom: HazeSpacing.lg),
               children: [
                 Padding(
-                  padding: const EdgeInsets.only(top: 8, bottom: 4),
+                  padding: const EdgeInsets.only(bottom: 4),
                   child: Semantics(
                     container: true,
                     liveRegion: true,
@@ -121,7 +123,12 @@ class UnlockHelpScreen extends StatelessWidget {
                       for (final (index, (title, detail))
                           in causes.indexed) ...[
                         if (index > 0) const Divider(height: 1),
-                        HazeDetailsRow(label: title, child: Text(detail)),
+                        HazeDisclosureRow(
+                          label: title,
+                          expandedCrossAxisAlignment:
+                              CrossAxisAlignment.stretch,
+                          children: [Text(detail)],
+                        ),
                       ],
                     ],
                   ),

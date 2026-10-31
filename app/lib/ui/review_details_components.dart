@@ -4,6 +4,7 @@ import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'copy/model_copy.dart';
 import 'design_tokens.dart';
+import 'disclosure_row.dart';
 import 'haze_components.dart';
 import 'passphrase_wallet_badge.dart';
 import 'vault_icon.dart';
@@ -49,9 +50,10 @@ class ReviewTechnicalDetails extends StatelessWidget {
   Widget build(BuildContext context) => ReviewDetailsSection(
     title: ScreenCopy.technicalDetails,
     children: [
-      ExpansionTile(
+      HazeDisclosureRow(
         key: const ValueKey('review-technical-details'),
         tilePadding: EdgeInsets.zero,
+        childrenPadding: EdgeInsets.zero,
         expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
         title: const Text(ScreenCopy.hashesAndMemoBytes),
         children: children,
