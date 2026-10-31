@@ -63,6 +63,7 @@ internal class AndroidPhraseOverlay(
         isFocusableInTouchMode = true
         accessibilityPaneTitle = resources.getString(R.string.native_recovery_words)
         setBackgroundColor(ground)
+        nativeVizorWindowStyle(this, activity)
         setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
             setPadding(bars.left, bars.top, bars.right, bars.bottom)
@@ -140,7 +141,7 @@ internal class AndroidPhraseOverlay(
         header.removeAllViews()
         dock.removeAllViews()
         column.gravity = Gravity.TOP
-        column.setPadding(dp(16), dp(16), dp(16), dp(16))
+        column.setPadding(dp(16), dp(20), dp(16), dp(16))
         phraseHeading = heading(resources.getString(R.string.native_phrase_title)).apply {
             id = R.id.vault_native_phrase_title
         }
@@ -156,7 +157,7 @@ internal class AndroidPhraseOverlay(
         val warning = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), 0, dp(4), 0) }
         warning.addView(nativeVizorGlyph(context, NativeVizorGlyph.WARNING, style.warning),
             LinearLayout.LayoutParams(dp(18), dp(18)).apply { topMargin = dp(2); marginEnd = dp(10) })
-        warning.addView(text(resources.getString(R.string.native_phrase_warning), 14f, medium, heading, 0),
+        warning.addView(text(resources.getString(R.string.native_phrase_warning), 14f, medium, heading, 0).apply { lineBoxSp = 20f },
             LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         column.addView(warning)
         column.addView(NativeSecretWordGrid(activity, List(24) { WordView(it) }), rowParams(20))
@@ -203,9 +204,9 @@ internal class AndroidPhraseOverlay(
         override fun word(): String? = words?.wordIndex(position)?.let { dictionary[it] }
     }
 
-    private fun text(value: String, size: Float, face: Typeface, ink: Int, top: Int) = TextView(context).apply {
-        text = value; textSize = size; typeface = face; setTextColor(ink)
-        setPadding(0, dp(top), 0, 0); setLineSpacing(0f, 1.2f)
+    private fun text(value: String, size: Float, face: Typeface, ink: Int, top: Int) = NativeVizorText(context, if (size == 16f) 15f else size, if (size == 14f) 21f else 22f).apply {
+        text = value; typeface = face; setTextColor(ink)
+        setPadding(0, dp(top), 0, 0)
         isSaveEnabled = false; setTextIsSelectable(false)
     }
     private fun heading(value: String, size: Float = 24f) = NativeVizorTitle(context, size).apply {
@@ -216,10 +217,9 @@ internal class AndroidPhraseOverlay(
     }
     private fun button(label: String, filled: Boolean, action: () -> Unit) = Button(context).apply {
         text = label; textSize = 16f; typeface = medium; isAllCaps = false
-        setTextColor(if (filled) buttonInk else heading)
+        if (filled) setTextColor(nativeVizorPrimaryText(context)) else setTextColor(heading)
         backgroundTintList = null
-        background = nativeRecoveryControl(if (filled) buttonFill else ground,
-            if (filled) buttonInk else heading, dp(NativeUiRadii.PILL).toFloat(), dp(2))
+        background = if (filled) nativeVizorPrimaryBackground(context) else nativeRecoveryControl(ground, heading, dp(NativeUiRadii.PILL).toFloat(), dp(2))
         minHeight = dp(if (filled) 56 else 48); minimumWidth = 0; gravity = Gravity.CENTER
         setPadding(dp(12), dp(12), dp(12), dp(12)); isSaveEnabled = false; filterTouchesWhenObscured = true
         setOnClickListener { if (!closing) action() }

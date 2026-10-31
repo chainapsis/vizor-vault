@@ -108,6 +108,7 @@ internal class AndroidRecoveryOverlay(
         isFocusableInTouchMode = true
         accessibilityPaneTitle = resources.getString(R.string.native_recovery_setup_pane)
         setBackgroundColor(ground)
+        nativeVizorWindowStyle(this, activity)
         setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
             val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
@@ -115,7 +116,7 @@ internal class AndroidRecoveryOverlay(
             post { keepRecoveryControlVisible() }
             insets
         }
-        column.setPadding(dp(16), dp(16), dp(16), dp(32))
+        column.setPadding(dp(16), dp(20), dp(16), dp(32))
         column.id = View.generateViewId()
         scroll.isSaveEnabled = false
         scroll.isFillViewport = true
@@ -169,12 +170,13 @@ internal class AndroidRecoveryOverlay(
         revealHeading = addTaskHeading(resources.getString(R.string.native_recovery_dice_base_title), bodyTitle = true)
         column.addView(text(
             resources.getString(R.string.native_recovery_dice_base_body),
-            16f, regular, body, 12,
+            15f, regular, body, 12,
         ))
-        column.addView(text(
-            resources.getString(R.string.native_recovery_dice_base_note),
-            14f, regular, secondary, 16,
-        ))
+        column.addView(LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(nativeVizorGlyph(context, NativeVizorGlyph.INFO, secondary), LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(10) })
+            addView(text(resources.getString(R.string.native_recovery_dice_base_note), 14f, regular, secondary, 0).apply { lineBoxSp = 20f }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        }, rowParams(16))
         column.addView(NativeSecretWordGrid(activity, List(24) { WordView(it) }), rowParams(16))
         pinPrimary(button(resources.getString(R.string.native_recovery_dice_base_done), true) {
             mutate {
@@ -214,7 +216,8 @@ internal class AndroidRecoveryOverlay(
         }.apply { id = R.id.vault_native_recovery_dice_undo }
             .also { countRow.addView(it, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)) }
         column.addView(countRow, rowParams(16))
-        diceMessageView = text("", 15f, medium, heading, 0).apply {
+        diceMessageView = text("", 14f, medium, heading, 0).apply {
+            lineBoxSp = 20f
             accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_ASSERTIVE
         }
         diceMessageBox = LinearLayout(context).apply {
@@ -294,7 +297,7 @@ internal class AndroidRecoveryOverlay(
         }
         diceFinishControl?.apply {
             isEnabled = !restartRequired && session.diceCount >= AndroidRecoverySession.MIN_DICE_ROLLS
-            alpha = if (isEnabled) 1f else 0.45f
+            alpha = 1f
         }
     }
 
@@ -304,7 +307,7 @@ internal class AndroidRecoveryOverlay(
             orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), 0, dp(4), 0)
             addView(nativeVizorGlyph(context, NativeVizorGlyph.WARNING, style.warning),
                 LinearLayout.LayoutParams(dp(18), dp(18)).apply { topMargin = dp(1); marginEnd = dp(10) })
-            addView(text(resources.getString(R.string.native_recovery_write_body), 14f, medium, heading, 0),
+            addView(text(resources.getString(R.string.native_recovery_write_body), 14f, medium, heading, 0).apply { lineBoxSp = 20f },
                 LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         }
         column.addView(warning, rowParams(16))
@@ -335,24 +338,26 @@ internal class AndroidRecoveryOverlay(
             }
             entryHeader = header
             addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP))
-            val title = heading(resources.getString(R.string.native_recovery_restore_wallet))
-            val scrollTitle = resources.configuration.fontScale >= 1.3f
-            header.addView(NativeVizorHeader(context, if (scrollTitle) null else title,
-                makeCloseControl().also { closeControl = it }))
-            if (scrollTitle) column.addView(title, rowParams(0))
+            val title = NativeVizorTitle(context, 28f).apply {
+                text = resources.getString(R.string.native_recovery_restore_wallet); typeface = style.title; setTextColor(heading)
+                gravity = Gravity.START; isAccessibilityHeading = true; isSaveEnabled = false
+                setPadding(dp(4), 0, dp(4), 0)
+            }
+            header.addView(NativeVizorHeader(context, null, makeCloseControl().also { closeControl = it }))
+            column.addView(title, rowParams(0))
             header.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateEntryLayout() }
             selectedWords = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             column
         } else {
             addTaskHeading(resources.getString(R.string.native_recovery_confirm_title), bodyTitle = true)
-            column.addView(text(resources.getString(R.string.native_recovery_confirm_body), 16f, regular, body, 12))
+            column.addView(text(resources.getString(R.string.native_recovery_confirm_body), 15f, regular, secondary, 12))
             selectedWords = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             column
         }
-        inputTitle = text("", if (restoring) 14f else 16f, regular, secondary, 8).apply {
+        inputTitle = text("", if (restoring) 15f else 14f, regular, secondary, 8).apply {
             id = R.id.vault_native_recovery_title
             accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
-            if (restoring) gravity = Gravity.CENTER
+            gravity = Gravity.START
         }.also { inputColumn.addView(it) }
         if (restoreError) column.addView(recoveryErrorNotice(), rowParams(12))
         prefixInput = SecureRecoveryEditText(context).apply {
@@ -369,6 +374,7 @@ internal class AndroidRecoveryOverlay(
             filters = arrayOf(RecoveryWordInputFilter(), InputFilter.LengthFilter(9))
             hint = resources.getString(R.string.native_recovery_type_word)
             textSize = 24f
+            gravity = Gravity.CENTER
             typeface = style.mono
             setTextColor(heading)
             setHintTextColor(secondary)
@@ -456,9 +462,9 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun renderRestoreReview() {
-        addTaskHeading(resources.getString(R.string.native_recovery_review_title))
+        addTaskHeading(resources.getString(R.string.native_recovery_review_title), bodyTitle = true)
         if (!restoreError) {
-            column.addView(text(resources.getString(R.string.native_recovery_review_body), 15f, regular, body, 12))
+            column.addView(text(resources.getString(R.string.native_recovery_review_body), 15f, regular, secondary, 12))
         } else {
             column.addView(recoveryErrorNotice(), rowParams(12))
         }
@@ -479,7 +485,7 @@ internal class AndroidRecoveryOverlay(
                 }
         }.apply { id = R.id.vault_native_recovery_primary }.also {
             it.isEnabled = !restoreError
-            it.alpha = if (it.isEnabled) 1f else 0.45f
+            it.alpha = 1f
             addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
                 leftMargin = dp(16); rightMargin = dp(16); bottomMargin = dp(16)
             })
@@ -489,17 +495,12 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun recoveryErrorNotice() = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(12), dp(16), dp(12))
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.TOP
         isSaveEnabled = false
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_ASSERTIVE
-        background = GradientDrawable().apply {
-            setColor(color(if (dark) "#33272B" else "#F6E8E9"))
-            cornerRadius = dp(NativeUiRadii.SURFACE).toFloat()
-            setStroke(dp(1), errorInk)
-        }
-        addView(text(resources.getString(R.string.native_recovery_error_title), 16f, medium, errorInk, 0))
-        addView(text(resources.getString(R.string.native_recovery_invalid_words), 15f, regular, body, 8))
+        addView(nativeVizorGlyph(context, NativeVizorGlyph.WARNING, errorInk), LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(8); topMargin = dp(1) })
+        addView(text(resources.getString(R.string.native_recovery_invalid_phrase), 14f, regular, errorInk, 0).apply { lineBoxSp = 20f }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
     }
 
     private fun recoveryInputError() = LinearLayout(context).apply {
@@ -516,7 +517,7 @@ internal class AndroidRecoveryOverlay(
             topMargin = dp(2)
             marginEnd = dp(8)
         })
-        addView(text(resources.getString(R.string.native_recovery_input_error), 14f, regular, errorInk, 0),
+        addView(text(resources.getString(R.string.native_recovery_input_error), 14f, regular, errorInk, 0).apply { lineBoxSp = 20f },
             LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
     }
 
@@ -788,7 +789,7 @@ internal class AndroidRecoveryOverlay(
             val complete = completionWord?.invoke() ?: return
             if (!complete.startsWith(prefix) || complete.length <= prefix.length) return
             val ghost = Paint(paint).apply { color = currentHintTextColor; alpha = 160 }
-            val x = compoundPaddingLeft - scrollX + paint.measureText(prefix)
+            val x = compoundPaddingLeft - scrollX + (layout?.getPrimaryHorizontal(prefix.length) ?: paint.measureText(prefix))
             canvas.drawText(complete, prefix.length, complete.length, x, baseline.toFloat(), ghost)
         }
         init {
@@ -889,6 +890,9 @@ internal class AndroidRecoveryOverlay(
     private inner class WordView(private val position: Int, editable: Boolean = false) :
         NativeSecretWordCell(activity, position, style.mono, base, heading, secondary) {
         init {
+            if (session.phase == AndroidRecoverySession.Phase.ENTERING && session.inputPosition() == position) {
+                foreground = GradientDrawable().apply { setColor(android.graphics.Color.TRANSPARENT); cornerRadius = dp(if (editable) 10 else NativeUiRadii.SURFACE).toFloat(); setStroke(dp(2), heading) }
+            }
             if (editable) {
                 isClickable = true
                 background = nativeRecoveryControl(base, heading, dp(10).toFloat(), dp(2))
@@ -918,18 +922,21 @@ internal class AndroidRecoveryOverlay(
 
     private inner class ConfirmationWordView(private val slot: Int, private val position: Int) :
         NativeSecretWordCell(activity, position, style.mono, base, heading, secondary) {
+        init {
+            if (session.answerCount == slot && session.answerCount < 3) foreground = GradientDrawable().apply {
+                setColor(android.graphics.Color.TRANSPARENT); cornerRadius = dp(NativeUiRadii.SURFACE).toFloat(); setStroke(dp(2), heading)
+            }
+        }
         override fun word(): String? = runCatching { session.confirmationAnswerIndex(slot) }.getOrNull()
             ?.let { session.dictionary[it] }
         override fun wordLabel(): String = resources.nativeFormat(R.string.native_recovery_word_number, position + 1)
     }
 
-    private fun text(value: String, size: Float, face: Typeface, ink: Int, top: Int) = TextView(context).apply {
+    private fun text(value: String, size: Float, face: Typeface, ink: Int, top: Int) = NativeVizorText(context, if (size == 16f) 15f else size, if (size == 14f) 21f else if (size == 16f || size == 15f) 22f else size + 4f).apply {
         text = value
-        textSize = size
         typeface = face
         setTextColor(ink)
         setPadding(0, dp(top), 0, 0)
-        setLineSpacing(0f, 1.2f)
         isSaveEnabled = false
         setTextIsSelectable(false)
     }
@@ -948,10 +955,9 @@ internal class AndroidRecoveryOverlay(
         textSize = 16f
         typeface = medium
         isAllCaps = false
-        setTextColor(if (filled) buttonInk else heading)
+        if (filled) setTextColor(nativeVizorPrimaryText(context)) else setTextColor(heading)
         backgroundTintList = null
-        background = nativeRecoveryControl(if (filled) buttonFill else ground,
-            if (filled) buttonInk else heading, dp(NativeUiRadii.PILL).toFloat(), dp(2))
+        background = if (filled) nativeVizorPrimaryBackground(context) else nativeRecoveryControl(ground, heading, dp(NativeUiRadii.PILL).toFloat(), dp(2))
         minHeight = dp(if (filled) 56 else 48)
         minimumWidth = 0
         gravity = Gravity.CENTER

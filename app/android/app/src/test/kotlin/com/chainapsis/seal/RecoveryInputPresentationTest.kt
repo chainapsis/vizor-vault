@@ -44,6 +44,110 @@ import org.robolectric.annotation.Config
 class RecoveryInputPresentationTest {
     private val errorCopy = "Type a full recovery word, or choose a suggestion."
 
+    @Test fun nativeWindowStyleRestoresFlutterChromeWithoutChangingWindowFlags() {
+        for (theme in listOf(AppAppearance.Theme.LIGHT, AppAppearance.Theme.DARK)) {
+            val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+            val activity = controller.get()
+            AppAppearance.write(activity, theme)
+            val root = FrameLayout(activity)
+            activity.setContentView(root)
+            val window = activity.window
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window.statusBarColor = Color.rgb(45, 67, 89)
+            window.isStatusBarContrastEnforced = true
+            val insets = requireNotNull(window.insetsController)
+            val light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+            val navigation = android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            insets.setSystemBarsAppearance(navigation, light or navigation)
+            val originalColor = window.statusBarColor
+            val originalAppearance = insets.systemBarsAppearance
+            val originalFlags = window.attributes.flags
+            val surface = FrameLayout(AppAppearance.themedContext(activity))
+            nativeVizorWindowStyle(surface, activity)
+            try {
+                root.addView(surface)
+                assertTrue(surface.isAttachedToWindow)
+                assertEquals(Color.TRANSPARENT, window.statusBarColor)
+                assertFalse(window.isStatusBarContrastEnforced)
+                assertEquals(if (theme == AppAppearance.Theme.LIGHT) light else 0, insets.systemBarsAppearance and light)
+                assertEquals(originalAppearance and navigation, insets.systemBarsAppearance and navigation)
+                assertEquals(originalFlags, window.attributes.flags)
+                root.removeView(surface)
+                assertEquals(originalColor, window.statusBarColor)
+                assertTrue(window.isStatusBarContrastEnforced)
+                assertEquals(originalAppearance, insets.systemBarsAppearance)
+                assertEquals(originalFlags, window.attributes.flags)
+            } finally { controller.pause().stop().destroy() }
+        }
+    }
+
+    @Test fun publicNativeBodyRolesKeepEveryScaledLineBoxAfterCopyUpdates() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java).invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+        try {
+            for (scale in listOf(1f, 2f)) {
+                activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply { fontScale = scale }, activity.resources.displayMetrics)
+                for ((size, leading) in listOf(15f to 22f, 14f to 21f, 14f to 20f)) {
+                    val label = NativeVizorText(activity, size, leading).apply {
+                        layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                        typeface = android.graphics.Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
+                    }
+                    for (copy in listOf("First line\nSecond line", "Updated copy\nStill two lines")) {
+                        label.text = copy
+                        label.measure(View.MeasureSpec.makeMeasureSpec(390, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                        label.layout(0, 0, label.measuredWidth, label.measuredHeight)
+                        val expected = kotlin.math.round(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, leading, activity.resources.displayMetrics)).toInt()
+                        assertEquals(2, label.lineCount)
+                        assertEquals("SDK=${android.os.Build.VERSION.SDK_INT} scale=$scale size=$size leading=$leading span=$expected lines=${(0 until label.lineCount).map { label.layout.getLineBottom(it) - label.layout.getLineTop(it) }} paint=${label.paint.fontMetricsInt}", expected * 2, label.height)
+                        for (line in 0 until label.lineCount) assertEquals(expected, label.layout.getLineBottom(line) - label.layout.getLineTop(line))
+                        assertEquals(copy, label.text.toString())
+                    }
+                }
+            }
+        } finally { controller.pause().stop().destroy(); check(fonts.delete()) }
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun nativeCheckboxKeepsWholeCardCheckableSemanticsWithApprovedThemeGeometry() {
+        for (theme in listOf(AppAppearance.Theme.LIGHT, AppAppearance.Theme.DARK)) {
+            val controller = Robolectric.buildActivity(Activity::class.java).setup()
+            val activity = controller.get()
+            AppAppearance.write(activity, theme)
+            val context = AppAppearance.themedContext(activity)
+            val density = context.resources.displayMetrics.density
+            fun dp(value: Int) = (value * density).toInt()
+            var checks = 0
+            val checkbox = NativeVizorCheckbox(context).apply {
+                text = "I have kept my written backup."
+                textSize = 15f
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+                setOnCheckedChangeListener { _, checked -> if (checked) checks++ }
+            }
+            try {
+                assertEquals(dp(16 + 22 + 12), checkbox.compoundPaddingLeft)
+                assertNull(checkbox.buttonDrawable)
+                val initial = checkbox.createAccessibilityNodeInfo()
+                assertTrue(initial.isCheckable); assertFalse(initial.isChecked)
+                checkbox.performClick()
+                assertTrue(checkbox.isChecked); assertEquals(1, checks)
+                assertTrue(checkbox.createAccessibilityNodeInfo().isChecked)
+                checkbox.measure(View.MeasureSpec.makeMeasureSpec(dp(300), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                checkbox.layout(0, 0, checkbox.measuredWidth, checkbox.measuredHeight)
+                val bitmap = android.graphics.Bitmap.createBitmap(checkbox.width, checkbox.height, android.graphics.Bitmap.Config.ARGB_8888)
+                checkbox.draw(android.graphics.Canvas(bitmap))
+                val fill = Color.parseColor(if (theme == AppAppearance.Theme.DARK) "#C48AD4" else "#772E89")
+                assertEquals(fill, bitmap.getPixel(dp(18), checkbox.height / 2))
+                bitmap.recycle()
+                checkbox.performClick()
+                assertFalse(checkbox.isChecked); assertEquals(1, checks)
+                checkbox.isEnabled = false
+                assertFalse(checkbox.createAccessibilityNodeInfo().isEnabled)
+            } finally { controller.pause().stop().destroy() }
+        }
+    }
+
     @Test fun filledNativeGlyphsKeepExistingPublicPresentationAndCloseAction() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val context = controller.get()
@@ -107,6 +211,8 @@ class RecoveryInputPresentationTest {
                     assertTrue("Title ink must remain below the line top", layout.getLineBaseline(line) + ink.top >= layout.getLineTop(line))
                     assertEquals(0, layout.getEllipsisCount(line))
                 }
+                assertEquals(android.text.Layout.BREAK_STRATEGY_BALANCED, title.breakStrategy)
+                assertEquals(android.text.Layout.HYPHENATION_FREQUENCY_NONE, title.hyphenationFrequency)
                 assertEquals(copy, title.text.toString())
             }
         } finally {
@@ -229,7 +335,7 @@ class RecoveryInputPresentationTest {
             submit.performClick()
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals("Enter a passphrase.", status.text.toString())
-            assertNotNull(status.background)
+            assertNull(status.background)
             assertNotNull(status.compoundDrawablesRelative[0])
             assertEquals(Color.parseColor("#963E49"), status.currentTextColor)
             assertTrue(fields[0].hasFocus())
@@ -400,6 +506,34 @@ class RecoveryInputPresentationTest {
         try { block() } finally { write.invoke(null, previous) }
     }
 
+    @Test fun darkRemovalPrimaryUsesDestructiveInkOnlyAfterAcknowledgment() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        AppAppearance.write(activity, AppAppearance.Theme.DARK)
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java).invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        val overlay = AndroidRetirementOverlay(activity, {}, {})
+        try {
+            overlay.present(parent)
+            val primary = overlay.findViewById<Button>(R.id.vault_native_retirement_confirm)
+            val ack = overlay.findViewById<android.widget.CheckBox>(R.id.vault_native_retirement_acknowledge)
+            assertFalse(primary.isEnabled)
+            ack.performClick()
+            assertTrue(primary.isEnabled)
+            val surface = ((primary.background as android.graphics.drawable.RippleDrawable).getDrawable(0) as android.graphics.drawable.StateListDrawable).current as android.graphics.drawable.GradientDrawable
+            assertEquals(Color.parseColor("#772E89"), surface.color!!.defaultColor)
+            assertEquals(Color.WHITE, primary.currentTextColor)
+            overlay.setAuthenticating(true)
+            assertFalse(primary.isEnabled); assertFalse(ack.isEnabled)
+            assertTrue(ack.isChecked); assertEquals(0.55f, ack.alpha)
+            assertEquals(Color.WHITE, primary.currentTextColor)
+            overlay.setAuthenticating(false)
+            assertTrue(primary.isEnabled); assertTrue(ack.isChecked)
+        } finally { overlay.detach().getOrThrow(); controller.pause().stop().destroy(); check(fonts.delete()) }
+    }
+
     @Test fun retirementLayoutPreservesNativeAcknowledgmentAndPendingCancellationGates() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
@@ -442,11 +576,11 @@ class RecoveryInputPresentationTest {
             assertEquals(1, confirms); assertEquals(0, cancels)
             assertEquals(View.VISIBLE, descendants(overlay).filterIsInstance<android.widget.ProgressBar>().single().visibility)
             val status = overlay.findViewById<TextView>(R.id.vault_native_retirement_status)
-            assertEquals(activity.getString(R.string.native_retirement_unlock), status.text)
+            assertEquals(activity.getString(R.string.native_retirement_unlock), status.text.toString())
             overlay.setAuthenticating(false)
             assertTrue(ack.isChecked); assertTrue(ack.isEnabled); assertTrue(primary.isEnabled); assertTrue(close.isEnabled)
             assertEquals(View.GONE, descendants(overlay).filterIsInstance<android.widget.ProgressBar>().single().visibility)
-            assertEquals(activity.getString(R.string.native_retirement_not_completed), status.text)
+            assertEquals(activity.getString(R.string.native_retirement_not_completed), status.text.toString())
             close.performClick(); assertEquals(1, cancels)
             assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
             overlay.detach().getOrThrow()
@@ -645,6 +779,7 @@ class RecoveryInputPresentationTest {
         overlay.present(root)
         fun layout() = settle(root, if (fontScale >= 1.3f) 320 else 375, if (fontScale >= 1.3f) 568 else 812)
         try {
+            layout()
             if (fontScale >= 1.3f) {
                 overlay.dispatchApplyWindowInsets(WindowInsets.Builder()
                     .setInsets(WindowInsets.Type.systemBars(), Insets.of(0, 24, 0, 24))
@@ -659,9 +794,15 @@ class RecoveryInputPresentationTest {
                 activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)
             assertEquals(if (displayedDark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO,
                 input.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)
+            assertEquals(android.view.Gravity.CENTER, input.gravity and android.view.Gravity.CENTER)
+            val initialCells = descendants(overlay).filterIsInstance<NativeSecretWordCell>()
+            assertEquals(1, initialCells.count { it.foreground != null })
+            assertNotNull(initialCells.first().foreground)
             val initialTitle = descendants(overlay).filterIsInstance<TextView>().single {
                 if (confirming) it.text.startsWith("Enter word ") else it.text.startsWith("0 of 24")
             }
+            assertEquals(android.view.Gravity.START, initialTitle.gravity and android.view.Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK)
+            assertEquals(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, if (confirming) 14f else 15f, activity.resources.displayMetrics), initialTitle.textSize, 0.1f)
             assertSame(input.parent, initialTitle.parent)
             assertTrue((input.parent as ViewGroup).indexOfChild(initialTitle) <
                 (input.parent as ViewGroup).indexOfChild(input))
@@ -686,7 +827,7 @@ class RecoveryInputPresentationTest {
             input.onEditorAction(EditorInfo.IME_ACTION_NEXT)
             layout()
             assertEquals(ordinal, initialTitle.text.toString())
-            val message = descendants(overlay).filterIsInstance<TextView>().single { it.text == errorCopy }
+            val message = descendants(overlay).filterIsInstance<TextView>().single { it.text.toString() == errorCopy }
             assertEquals(View.VISIBLE, message.parent.let { it as View }.visibility)
             assertEquals(Color.parseColor(if (displayedDark) "#ED9FA7" else "#963E49"), message.currentTextColor)
             val row = message.parent as ViewGroup
@@ -712,6 +853,10 @@ class RecoveryInputPresentationTest {
             layout()
             assertEquals(View.GONE, row.visibility)
             assertEquals(1, if (confirming) session.answerCount else session.selectedCount)
+            val advancedCells = descendants(overlay).filterIsInstance<NativeSecretWordCell>()
+            assertEquals(1, advancedCells.count { it.foreground != null })
+            assertNull(advancedCells[0].foreground)
+            assertNotNull(advancedCells[1].foreground)
             assertEquals(0, native.restores)
             assertEquals(if (confirming) AndroidRecoverySession.Phase.CONFIRMING else AndroidRecoverySession.Phase.ENTERING,
                 session.phase)
