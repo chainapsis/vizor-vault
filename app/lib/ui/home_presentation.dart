@@ -301,11 +301,15 @@ class _HomeScanPictureButtonState extends State<HomeScanPictureButton> {
   Widget build(BuildContext context) {
     final compact = _compactHome(context);
     final reduced = HazeMotion.reduced(context);
+    const labelFontSize = 17.0;
+    final needsLabelScrim =
+        MediaQuery.textScalerOf(context).scale(labelFontSize) >=
+        labelFontSize * 1.3;
     final text = Text(
       widget.label,
       style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-        fontSize: 17,
-        height: 22 / 17,
+        fontSize: labelFontSize,
+        height: 22 / labelFontSize,
         fontWeight: FontWeight.w600,
         color: Colors.white,
       ),
@@ -380,6 +384,24 @@ class _HomeScanPictureButtonState extends State<HomeScanPictureButton> {
                     ),
                   ),
                 ),
+                if (needsLabelScrim)
+                  const Positioned.fill(
+                    child: DecoratedBox(
+                      key: ValueKey('home-scan-label-scrim'),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.bottomCenter,
+                          end: Alignment.topCenter,
+                          colors: [
+                            Color(0xB8141818),
+                            Color(0xB8141818),
+                            Color(0x00141818),
+                          ],
+                          stops: [0, .35, .75],
+                        ),
+                      ),
+                    ),
+                  ),
                 if (_pressed)
                   const Positioned.fill(
                     child: ColoredBox(

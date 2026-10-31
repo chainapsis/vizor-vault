@@ -11,10 +11,24 @@ import 'package:vault/ui/vault_icon.dart';
 
 import 'support/design_capture.dart';
 
+class _NonlinearScanLabelScaler extends TextScaler {
+  const _NonlinearScanLabelScaler(this.labelScale, this.otherScale);
+
+  final double labelScale, otherScale;
+
+  @override
+  double scale(double fontSize) =>
+      fontSize * (fontSize == 17 ? labelScale : otherScale);
+
+  @override
+  double get textScaleFactor => otherScale;
+}
+
 Widget _home({
   HomeArt art = HomeArt.letter,
   Brightness brightness = Brightness.light,
   double scale = 1,
+  TextScaler? textScaler,
   bool reduced = false,
   Size logicalSize = const Size(390, 844),
   VoidCallback? action,
@@ -27,7 +41,7 @@ Widget _home({
       size: logicalSize,
       padding: const EdgeInsets.only(top: 47, bottom: 34),
       viewPadding: const EdgeInsets.only(top: 47, bottom: 34),
-      textScaler: TextScaler.linear(scale),
+      textScaler: textScaler ?? TextScaler.linear(scale),
       disableAnimations: reduced,
     ),
     child: Scaffold(
@@ -157,10 +171,64 @@ void main() {
           panel.top - 12,
         );
         expect(find.byType(Scrollbar), findsNothing);
+        expect(
+          find.byKey(const ValueKey('home-scan-label-scrim')),
+          findsNothing,
+        );
         expect(tester.takeException(), isNull);
       },
     );
   }
+
+  testWidgets(
+    'Scan label scrim follows effective 17px scaling in either theme',
+    (tester) async {
+      viewport(tester);
+      for (final brightness in Brightness.values) {
+        for (final (scaler, expected) in <(TextScaler, bool)>[
+          (const TextScaler.linear(1.29), false),
+          (const TextScaler.linear(1.3), true),
+          (const TextScaler.linear(2), true),
+          (const _NonlinearScanLabelScaler(1.3, 1), true),
+          (const _NonlinearScanLabelScaler(1.29, 2), false),
+        ]) {
+          await tester.pumpWidget(
+            _home(brightness: brightness, textScaler: scaler, action: () {}),
+          );
+          await tester.pumpAndSettle();
+          final scrim = find.byKey(const ValueKey('home-scan-label-scrim'));
+          expect(scrim, expected ? findsOneWidget : findsNothing);
+          if (!expected) continue;
+          final decoration =
+              tester.widget<DecoratedBox>(scrim).decoration as BoxDecoration;
+          final gradient = decoration.gradient! as LinearGradient;
+          expect(gradient.begin, Alignment.bottomCenter);
+          expect(gradient.end, Alignment.topCenter);
+          expect(gradient.stops, [0, .35, .75]);
+          expect(gradient.colors.first.a, closeTo(.72, 1 / 255));
+          expect(gradient.colors[1], gradient.colors.first);
+          expect(gradient.colors.last.a, 0);
+          expect(
+            gradient.colors.first.withValues(alpha: 1),
+            const Color(0xFF141818),
+          );
+          final stack = tester.widget<Stack>(
+            find.ancestor(of: scrim, matching: find.byType(Stack)).first,
+          );
+          final shades = stack.children
+              .whereType<Positioned>()
+              .where((child) => child.child is DecoratedBox)
+              .toList();
+          expect(shades, hasLength(2));
+          expect(
+            shades.last.child.key,
+            const ValueKey('home-scan-label-scrim'),
+          );
+          expect(tester.takeException(), isNull);
+        }
+      }
+    },
+  );
 
   testWidgets(
     'Home compact text stacks actions and scrolls instead of clipping',
