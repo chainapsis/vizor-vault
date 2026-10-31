@@ -20,10 +20,10 @@ enum NativePolishCapture {
     Profile(name: "dense-dark", width: 320, height: 568, style: .dark, category: .accessibilityLarge),
   ]
   static let n1Profiles = [
-    Profile(name: "n1-light390", width: 390, height: 844, style: .light, category: .large),
-    Profile(name: "n1-dark390", width: 390, height: 844, style: .dark, category: .large),
-    Profile(name: "n1-compact-light", width: 320, height: 568, style: .light, category: .accessibilityLarge),
-    Profile(name: "n1-compact-dark", width: 320, height: 568, style: .dark, category: .accessibilityLarge),
+    Profile(name: "light", width: 390, height: 844, style: .light, category: .large),
+    Profile(name: "dark", width: 390, height: 844, style: .dark, category: .large),
+    Profile(name: "compact-light", width: 320, height: 740, style: .light, category: .accessibilityLarge),
+    Profile(name: "compact-dark", width: 320, height: 740, style: .dark, category: .accessibilityLarge),
   ]
   static func apply(_ profile: Profile, to controller: UIViewController, setAppearance: Bool = true) {
     if setAppearance { controller.overrideUserInterfaceStyle = profile.style }
@@ -96,6 +96,8 @@ enum NativePolishCapture {
       "pixel_ratio": 3, "safe_area_top": view.safeAreaInsets.top, "safe_area_bottom": view.safeAreaInsets.bottom,
       "actual_body_text_scale": UIFont.preferredFont(forTextStyle: .body, compatibleWith: controller.traitCollection).pointSize / 17,
       "content_size_category": controller.traitCollection.preferredContentSizeCategory.rawValue,
+      "requested_text_scale": profile.width == 320 ? 2 : 1,
+      "native_body_role": "15/22", "public_text_metrics": publicTextMetrics(controller),
       "scroll_content_height": scroll?.contentSize.height ?? 0, "scroll_viewport_height": scroll?.bounds.height ?? 0,
       "segments": pages, "keyboard_included": false, "public_fixture_only": true,
       "header_geometry": headers, "scroll_edges": edgeStates,
@@ -116,13 +118,118 @@ enum NativePolishCapture {
     XCTAssertEqual(XCTWaiter.wait(for: [opaque], timeout: 2), .completed,
       "Initial-state captures wait for the existing entry's actual opacity endpoint")
   }
-  static func keyboardCheckpoint(_ name: String, test: XCTestCase) throws {
+  static func main<T>(_ body: () throws -> T) throws -> T {
+    if Thread.isMainThread { return try body() }
+    var result: Result<T, Error>!
+    DispatchQueue.main.sync { result = Result { try body() } }
+    return try result.get()
+  }
+  static func keyboardVisible(_ controller: UIViewController, _ expected: Bool) -> Bool {
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      (try? main {
+        controller.view.layoutIfNeeded()
+        return (controller.view.keyboardLayoutGuide.layoutFrame.height > controller.view.safeAreaInsets.bottom + 1) == expected
+      }) ?? false
+    }, object: nil)
+    return XCTWaiter.wait(for: [ready], timeout: 4) == .completed
+  }
+  static func publicTextMetrics(_ controller: UIViewController) -> [[String: Any]] {
+    NativeRecoveryTestUI.descendants(controller.view).compactMap { view in
+      guard let label = view as? IOSNativeTextLabel else { return nil }
+      var ancestor: UIView? = label
+      while let current = ancestor {
+        if current.isHidden || current.alpha == 0 { return nil }
+        ancestor = current.superview
+      }
+      let paragraph = label.attributedText.flatMap { value -> NSParagraphStyle? in
+        guard value.length > 0 else { return nil }
+        return value.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+      }
+      return ["font_name": label.font.fontName, "point_size": label.font.pointSize,
+        "line_height": paragraph?.maximumLineHeight ?? label.font.lineHeight,
+        "identifier": label.accessibilityIdentifier ?? ""]
+    }
+  }
+  static func captureState(_ id: String, profile: Profile, controller: UIViewController,
+                           test: XCTestCase, keyboard: Bool = false, field: UITextField? = nil) throws {
+    try main { apply(profile, to: controller); controller.view.endEditing(true) }
+    let settled = keyboardVisible(controller, false)
+    try main { try record(id, profile: profile, controller: controller, test: test) }
+    guard keyboard else { return }
+    let input = try main { field ?? NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UITextField }.first }
+    let focused = try main { () -> Bool in
+      guard let input, input.window != nil, input.isEnabled else { return false }
+      var node: UIView? = input
+      while let view = node { if view.isHidden || view.alpha == 0 { return false }; node = view.superview }
+      return input.becomeFirstResponder()
+    }
+    guard focused && keyboardVisible(controller, true) else {
+      try main {
+        let metadata: [String: Any] = ["screen_id": id, "profile": profile.name,
+          "keyboard": true, "captured": false, "settled_keyboard_down": settled,
+          "reason": focused ? "Software keyboard did not become visible on the owned Simulator" : "Current product input is hidden or no longer accepts focus (for example, three confirmation words entered)"]
+        let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys]), uniformTypeIdentifier: "public.json")
+        attachment.name = "keyboard-missing-\(id)-\(profile.name).json"; attachment.lifetime = .keepAlways; test.add(attachment)
+      }
+      return
+    }
+    let scroll = try main { NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIScrollView }.first }
+    if profile.width == 320 && (id.hasPrefix("restore-") || id.hasPrefix("create-confirm-")) {
+      let facts: [String: Any] = try main {
+        let fieldFrame = input.map { $0.convert($0.bounds, to: controller.view.window) } ?? .zero
+        let keyboardFrame = controller.view.keyboardLayoutGuide.layoutFrame
+        return ["screen_id": id, "profile": profile.name, "keyboard": true,
+          "capture_phase": "after-focus-before-manual-scroll", "segment": 0,
+          "scroll_offset_y": scroll?.contentOffset.y ?? 0, "first_responder": input?.isFirstResponder == true,
+          "controller_width": controller.view.bounds.width, "controller_height": controller.view.bounds.height,
+          "window_width": controller.view.window?.bounds.width ?? 0, "window_height": controller.view.window?.bounds.height ?? 0,
+          "field_window_x": fieldFrame.minX, "field_window_y": fieldFrame.minY,
+          "field_window_width": fieldFrame.width, "field_window_height": fieldFrame.height,
+          "keyboard_y": keyboardFrame.minY, "keyboard_height": keyboardFrame.height,
+          "safe_area_top": controller.view.safeAreaInsets.top, "safe_area_bottom": controller.view.safeAreaInsets.bottom,
+          "actual_body_text_scale": UIFont.preferredFont(forTextStyle: .body, compatibleWith: controller.traitCollection).pointSize / 17,
+          "native_body_role": "15/22", "public_text_metrics": publicTextMetrics(controller),
+          "public_fixture_only": true]
+      }
+      try keyboardCheckpoint("\(id)-\(profile.name)-focus", test: test, metadata: facts)
+    }
+    let original = try main { scroll?.contentOffset ?? .zero }
+    defer { try? main { scroll?.setContentOffset(original, animated: false); input?.resignFirstResponder() } }
+    let bottom = try main { max(0, (scroll?.contentSize.height ?? 0) - (scroll?.bounds.height ?? 0)) }
+    let stride = try main { max(1, (scroll?.bounds.height ?? profile.height) - 32) }
+    let pages = min(32, max(1, Int(ceil(bottom / stride)) + 1))
+    for page in 0..<pages {
+      let metadata: [String: Any] = try main {
+        apply(profile, to: controller)
+        scroll?.setContentOffset(CGPoint(x: 0, y: min(bottom, CGFloat(page) * stride)), animated: false)
+        controller.view.layoutIfNeeded()
+        let frame = controller.view.frame, safe = controller.view.safeAreaInsets
+        let keyboardFrame = controller.view.keyboardLayoutGuide.layoutFrame
+        return ["screen_id": id, "profile": profile.name, "keyboard": true, "segment": page + 1,
+          "segments": pages, "requested_width": profile.width, "requested_height": profile.height,
+          "controller_width": controller.view.bounds.width, "controller_height": controller.view.bounds.height,
+          "controller_x": frame.minX, "controller_y": frame.minY, "safe_area_top": safe.top, "safe_area_bottom": safe.bottom,
+          "window_width": controller.view.window?.bounds.width ?? 0, "window_height": controller.view.window?.bounds.height ?? 0,
+          "keyboard_x": keyboardFrame.minX, "keyboard_y": keyboardFrame.minY, "keyboard_width": keyboardFrame.width, "keyboard_height": keyboardFrame.height,
+          "actual_body_text_scale": UIFont.preferredFont(forTextStyle: .body, compatibleWith: controller.traitCollection).pointSize / 17,
+          "native_body_role": "15/22", "public_text_metrics": publicTextMetrics(controller),
+          "content_size_category": controller.traitCollection.preferredContentSizeCategory.rawValue,
+          "requested_text_scale": profile.width == 320 ? 2 : 1,
+          "scroll_offset_y": scroll?.contentOffset.y ?? 0, "first_responder": input?.isFirstResponder == true,
+          "secure_input": input?.isSecureTextEntry == true, "settled_keyboard_down_before_component": settled,
+          "public_fixture_only": true]
+      }
+      try keyboardCheckpoint("\(id)-\(profile.name)-s\(page + 1)", test: test, metadata: metadata)
+    }
+  }
+  static func keyboardCheckpoint(_ name: String, test: XCTestCase, metadata: [String: Any] = [:]) throws {
     let run = ProcessInfo.processInfo.environment["VAULT_POLISH_CAPTURE_RUN"] ?? ""
     guard !run.isEmpty else { throw NSError(domain: "MissingPolishCaptureRun", code: 1) }
     let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("native-polish-keyboard")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    try JSONSerialization.data(withJSONObject: ["name": name, "run": run], options: [.sortedKeys])
+    var packet = metadata; packet["name"] = name; packet["run"] = run
+    try JSONSerialization.data(withJSONObject: packet, options: [.sortedKeys])
       .write(to: directory.appendingPathComponent("checkpoint.json"), options: .atomic)
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       FileManager.default.fileExists(atPath: directory.appendingPathComponent(name + "-" + run + ".ack").path)
@@ -645,100 +752,150 @@ final class RecoveryTests: XCTestCase {
     }
   }
   #if VAULT_NATIVE_POLISH_CAPTURE
+  func testNativeTitlesBalanceWithoutChangingWordsOrLineCount() throws {
+    try onMain {
+      try IOSRecoveryStyle.registerFonts()
+      for alignment in [NSTextAlignment.left, .center] {
+        let label = IOSNativeTitleLabel(size: 28)
+        let original = IOSNativeCopy.retirementTitle
+        label.text = original; label.textAlignment = alignment
+        label.frame = CGRect(x: 0, y: 0, width: 250, height: 160)
+        label.layoutIfNeeded()
+        let full = label.bounds
+        let balanced = label.balancedTextRect(in: full)
+        XCTAssertGreaterThan(label.lineCount(at: full.width), 1)
+        XCTAssertEqual(label.lineCount(at: balanced.width), label.lineCount(at: full.width))
+        XCTAssertLessThan(balanced.width, full.width)
+        XCTAssertEqual(label.text, original); XCTAssertEqual(label.attributedText?.string, original)
+        XCTAssertEqual(label.font.fontName, "YoungSerif-Regular")
+        XCTAssertEqual(balanced.minX, alignment == .center ? (full.width - balanced.width) / 2 : 0, accuracy: 0.01)
+      }
+      let single = IOSNativeTitleLabel(size: 24); single.text = "Wallet"
+      single.frame = CGRect(x: 0, y: 0, width: 320, height: 56); single.layoutIfNeeded()
+      XCTAssertEqual(single.balancedTextRect(in: single.bounds), single.bounds)
+    }
+  }
+  func testNativePublicCopyKeepsScaledFixedLineHeights() throws {
+    try onMain {
+      try IOSRecoveryStyle.registerFonts()
+      for (size, line) in [(CGFloat(15), CGFloat(22)), (14, 21), (14, 20)] {
+        let label = IOSNativeTextLabel(size: size, lineHeight: line)
+        label.text = IOSNativeCopy.passphraseExplanation
+        for category in [UIContentSizeCategory.large, .accessibilityLarge] {
+          let traits = UITraitCollection(preferredContentSizeCategory: category)
+          label.font = IOSRecoveryStyle.font(size, "Regular", compatibleWith: traits)
+          _ = label.sizeThatFits(CGSize(width: 288, height: 2000))
+          let paragraph = label.attributedText?.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+          XCTAssertEqual(paragraph?.maximumLineHeight ?? 0, label.font.pointSize * line / size, accuracy: 0.01)
+          XCTAssertEqual(label.attributedText?.string, IOSNativeCopy.passphraseExplanation)
+        }
+      }
+    }
+  }
+  func testNativeHeaderAndActiveCellKeepPublicGeometry() throws {
+    try onMain {
+      try IOSRecoveryStyle.registerFonts()
+      let header = IOSSecretWordHeader(title: "", closeLabel: IOSNativeCopy.cancel) {}
+      header.frame = CGRect(x: 16, y: 0, width: 358, height: 56); header.layoutIfNeeded()
+      XCTAssertEqual(header.closeButton.bounds.size, CGSize(width: 44, height: 44))
+      XCTAssertEqual(header.closeButton.center.y, 28, accuracy: 0.01)
+      let cell = IOSSecretWordCell(position: 0, label: "Public fixture word", readWord: { "abandon" })
+      let identifier = cell.accessibilityIdentifier
+      cell.setCurrentInput(true); XCTAssertEqual(cell.layer.borderWidth, 2)
+      cell.setCurrentInput(false); XCTAssertEqual(cell.layer.borderWidth, 1)
+      XCTAssertEqual(cell.accessibilityValue, "abandon"); XCTAssertEqual(cell.accessibilityIdentifier, identifier)
+    }
+  }
+
   func testN1RestoreEntryAndReviewCatalog() throws {
-    for profile in NativePolishCapture.n1Profiles.prefix(1) {
-      let shown = expectation(description: "N1 public restore shown")
-      let done = expectation(description: "N1 public restore closed")
+    for profile in NativePolishCapture.n1Profiles {
+      let shown = expectation(description: "fresh public restore shown"), done = expectation(description: "fresh public restore closed")
       var ui: NativeRecoveryTestUI!
       try onMain {
-        let controller = IOSRecoveryViewController(testMode: .restore,
-          committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
+        let controller = IOSRecoveryViewController(testMode: .restore, committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
         controller.overrideUserInterfaceStyle = profile.style
         if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
         ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
       }
       wait(for: [shown], timeout: 8)
       NativePolishCapture.awaitEntryEndpoint(controller: ui.controller, test: self)
+      try NativePolishCapture.captureState("restore-entry-empty", profile: profile, controller: ui.controller, test: self, keyboard: true)
       try onMain {
-        NativePolishCapture.apply(profile, to: ui.controller)
-        try NativePolishCapture.record("restore-entry", profile: profile, controller: ui.controller, test: self)
-      }
-      if profile.width == 390 {
-        try NativePolishCapture.keyboardCheckpoint("n1-restore-entry-" + profile.name, test: self)
-      }
-      try onMain {
-        let input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
-          .compactMap { $0 as? UITextField }.first)
-        input.text = "ab"; input.sendActions(for: .editingChanged)
-        try NativePolishCapture.record("restore-prefix-multiple", profile: profile, controller: ui.controller, test: self)
+        let input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UITextField }.first)
         input.text = "aban"; input.sendActions(for: .editingChanged)
-        try NativePolishCapture.record("restore-prefix-unique", profile: profile, controller: ui.controller, test: self)
-        XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? IOSSecretWordCell }
-          .allSatisfy { $0.accessibilityValue == nil }, "A unique prefix must not accept itself")
       }
-      if profile.width == 390 {
-        try NativePolishCapture.keyboardCheckpoint("n1-restore-prefix-unique-" + profile.name, test: self)
-      }
+      try NativePolishCapture.captureState("restore-entry-one-match", profile: profile, controller: ui.controller, test: self, keyboard: true)
       try onMain {
-        for _ in 0..<24 { try ui.typeAndSubmit("abandon") }
-        try ui.click("Restore wallet")
-        try NativePolishCapture.record("restore-checksum-error", profile: profile, controller: ui.controller, test: self)
-        try ui.activate("Recovery word 24")
-        try ui.typeAndSubmit("art")
-        try NativePolishCapture.record("restore-review", profile: profile, controller: ui.controller, test: self)
-        try ui.activate("Recovery word 1")
-        XCTAssertNotNil(NativeRecoveryTestUI.descendants(ui.controller.view)
-          .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryKeepCurrent })
-        try NativePolishCapture.record("restore-edit-existing", profile: profile, controller: ui.controller, test: self)
-        ui.hide()
+        let input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UITextField }.first)
+        input.text = "ab"; input.sendActions(for: .editingChanged)
       }
-      wait(for: [done], timeout: 8)
+      try NativePolishCapture.captureState("restore-entry-several-matches", profile: profile, controller: ui.controller, test: self, keyboard: true)
+      try onMain { for _ in 0..<24 { try ui.typeAndSubmit("abandon") }; try ui.click("Restore wallet") }
+      try NativePolishCapture.captureState("restore-checksum-error", profile: profile, controller: ui.controller, test: self)
+      try onMain { try ui.activate("Recovery word 24"); try ui.typeAndSubmit("art") }
+      try NativePolishCapture.captureState("restore-check-24", profile: profile, controller: ui.controller, test: self)
+      try onMain { try ui.activate("Recovery word 1") }
+      try NativePolishCapture.captureState("restore-edit-existing", profile: profile, controller: ui.controller, test: self, keyboard: true)
+      try onMain {
+        let input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UITextField }.first)
+        input.text = ""; input.sendActions(for: .editingChanged)
+        XCTAssertNotNil(NativeRecoveryTestUI.descendants(ui.controller.view).first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryKeepCurrent })
+      }
+      try NativePolishCapture.captureState("restore-keep-current", profile: profile, controller: ui.controller, test: self, keyboard: true)
+      onMain { ui.hide() }; wait(for: [done], timeout: 8)
       for mode in [IOSRecoverySession.Mode.create, .createDice] {
-        let setupShown = expectation(description: "N1 public setup shown")
-        let setupDone = expectation(description: "N1 public setup cleanup")
+        let setupShown = expectation(description: "fresh public setup shown"), setupDone = expectation(description: "fresh public setup cleanup")
         let native = RecoveryFaultNative(); native.publicDisplay = true
-        let committer = ManualRecoveryCommitter()
-        var setup: NativeRecoveryTestUI!
+        let committer = ManualRecoveryCommitter(); var setup: NativeRecoveryTestUI!
         try onMain {
-          let controller = IOSRecoveryViewController(testMode: mode, native: native,
-            committer: committer, capture: { .safe }) { _ in setupDone.fulfill() }
+          let controller = IOSRecoveryViewController(testMode: mode, native: native, committer: committer, capture: { .safe }) { _ in setupDone.fulfill() }
           controller.overrideUserInterfaceStyle = profile.style
           if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
           setup = try NativeRecoveryTestUI(controller, shown: { setupShown.fulfill() })
         }
         wait(for: [setupShown], timeout: 8)
         NativePolishCapture.awaitEntryEndpoint(controller: setup.controller, test: self)
-        try onMain {
-          NativePolishCapture.apply(profile, to: setup.controller)
-          if mode == .create {
-            try NativePolishCapture.record("create-write", profile: profile, controller: setup.controller, test: self)
-            try setup.click("I've written all 24 words")
-            try NativePolishCapture.record("create-confirm-empty", profile: profile, controller: setup.controller, test: self)
-            for slot in 0..<3 {
-              let prompt = try XCTUnwrap(NativeRecoveryTestUI.descendants(setup.controller.view)
-                .compactMap { ($0 as? UILabel)?.text }.first { $0.hasPrefix("Enter word ") })
+        if mode == .create {
+          try NativePolishCapture.captureState("create-write", profile: profile, controller: setup.controller, test: self)
+          try onMain { try setup.click("I've written all 24 words") }
+          try NativePolishCapture.captureState("create-confirm-empty", profile: profile, controller: setup.controller, test: self, keyboard: true)
+          for slot in 0..<3 {
+            try onMain {
+              let prompt = try XCTUnwrap(NativeRecoveryTestUI.descendants(setup.controller.view).compactMap { ($0 as? UILabel)?.text }.first { $0.hasPrefix("Enter word ") })
               let position = try XCTUnwrap(Int(prompt.replacingOccurrences(of: "Enter word ", with: "")))
               try setup.typeAndSubmit(position == 24 ? "art" : "abandon")
-              if slot == 0 { try NativePolishCapture.record("create-confirm-entered", profile: profile, controller: setup.controller, test: self) }
             }
-            try NativePolishCapture.record("create-confirm-done", profile: profile, controller: setup.controller, test: self)
-            try setup.click("Confirm backup")
-            try NativePolishCapture.record("create-confirmed", profile: profile, controller: setup.controller, test: self)
-            try setup.click("Save wallet")
-            XCTAssertNotNil(committer.token)
-            try NativePolishCapture.record("create-protecting", profile: profile, controller: setup.controller, test: self)
-          } else {
-            try NativePolishCapture.record("dice-base", profile: profile, controller: setup.controller, test: self)
-            try setup.click("I've written all 24 starting words")
-            try NativePolishCapture.record("dice-entry", profile: profile, controller: setup.controller, test: self)
-            for _ in 0..<64 { try setup.click("1") }
-            try setup.click("Mix and show wallet backup")
-            try NativePolishCapture.record("dice-biased", profile: profile, controller: setup.controller, test: self)
+            if slot == 0 { try NativePolishCapture.captureState("create-confirm-one", profile: profile, controller: setup.controller, test: self, keyboard: true) }
           }
-          setup.hide(); committer.cleanup?(.success(()))
+          try NativePolishCapture.captureState("create-confirm-three", profile: profile, controller: setup.controller, test: self, keyboard: true)
+          try onMain { try setup.click("Confirm backup") }
+          try NativePolishCapture.captureState("create-confirmed", profile: profile, controller: setup.controller, test: self)
+          try onMain { try setup.click("Save wallet"); XCTAssertNotNil(committer.token) }
+          try NativePolishCapture.captureState("create-protecting", profile: profile, controller: setup.controller, test: self)
+        } else {
+          try NativePolishCapture.captureState("dice-starting-words", profile: profile, controller: setup.controller, test: self)
+          try onMain { try setup.click("I've written all 24 starting words") }
+          try NativePolishCapture.captureState("dice-entry", profile: profile, controller: setup.controller, test: self)
+          try onMain { for index in 0..<49 { try setup.click(String(index % 6 + 1)) } }
+          try NativePolishCapture.captureState("dice-before-minimum", profile: profile, controller: setup.controller, test: self)
+          try onMain { try setup.click("2"); try setup.click("Mix and show wallet backup") }
+          try NativePolishCapture.captureState("dice-final-words", profile: profile, controller: setup.controller, test: self)
         }
-        wait(for: [setupDone], timeout: 8)
+        onMain { setup.hide(); committer.cleanup?(.success(())) }; wait(for: [setupDone], timeout: 8)
       }
+      let biasedShown = expectation(description: "public biased dice shown"), biasedDone = expectation(description: "public biased dice closed")
+      let biasedNative = RecoveryFaultNative(); biasedNative.publicDisplay = true
+      let biasedCommitter = ManualRecoveryCommitter(); var biased: NativeRecoveryTestUI!
+      try onMain {
+        let controller = IOSRecoveryViewController(testMode: .createDice, native: biasedNative, committer: biasedCommitter, capture: { .safe }) { _ in biasedDone.fulfill() }
+        controller.overrideUserInterfaceStyle = profile.style
+        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
+        biased = try NativeRecoveryTestUI(controller, shown: { biasedShown.fulfill() })
+      }
+      wait(for: [biasedShown], timeout: 8); NativePolishCapture.awaitEntryEndpoint(controller: biased.controller, test: self)
+      try onMain { try biased.click("I've written all 24 starting words"); for _ in 0..<64 { try biased.click("1") }; try biased.click("Mix and show wallet backup") }
+      try NativePolishCapture.captureState("dice-biased", profile: profile, controller: biased.controller, test: self)
+      onMain { biased.hide(); biasedCommitter.cleanup?(.success(())) }; wait(for: [biasedDone], timeout: 8)
     }
   }
 

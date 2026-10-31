@@ -459,30 +459,36 @@ final class IOSRecoveryViewController: UIViewController {
       scrollTop.isActive = false
       scrollTop = scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 12)
       NSLayoutConstraint.activate([
-        header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
+        header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
         header.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
         header.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16), scrollTop,
       ])
-      let row = IOSSecretWordHeader(title: IOSNativeCopy.restoreWallet, closeLabel: IOSNativeCopy.cancel) { [weak self] in self?.close() }
+      let row = IOSSecretWordHeader(title: "", closeLabel: IOSNativeCopy.cancel) { [weak self] in self?.close() }
       row.closeButton.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryCancel
-      heading = row.titleLabel
       closeControl = row.closeButton
+      row.titleLabel.isAccessibilityElement = false
       header.addArrangedSubview(row)
-      inputTitle = makeText("", size: 14, weight: "Regular")
-      inputTitle?.textAlignment = .center
+      header.setCustomSpacing(20, after: row)
+      let contentTitle = IOSNativeTitleLabel(size: 28)
+      contentTitle.text = IOSNativeCopy.restoreWallet
+      heading = contentTitle
+      header.addArrangedSubview(contentTitle)
+      inputTitle = makeText("", size: 15, weight: "Regular")
+      inputTitle?.textAlignment = .left
       inputTitle?.textColor = IOSRecoveryStyle.secondary
       header.addArrangedSubview(inputTitle!)
       selectedWords = stack(); column.addArrangedSubview(selectedWords!)
     } else {
       heading = addSetupHeading(restoring ? IOSNativeCopy.restoreWallet : IOSNativeCopy.confirmBackup)
       if !restoring { addText(IOSNativeCopy.confirmBackupDetail) }
-      inputTitle = addText("", size: restoring ? 14 : 16, weight: restoring ? "Regular" : "SemiBold")
+      inputTitle = addText("", size: restoring ? 15 : 14, weight: "Regular")
+      inputTitle?.textColor = IOSRecoveryStyle.secondary
     }
     heading.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryScreen
     let input = IOSRecoveryTextField()
     input.borderStyle = .none
     input.font = IOSRecoveryStyle.valueFont(24, compatibleWith: traitCollection)
-    input.textAlignment = .left
+    input.textAlignment = .center
     input.backgroundColor = IOSRecoveryStyle.base
     input.layer.cornerRadius = IOSRecoveryStyle.wordInputRadius
     input.layer.borderWidth = 2
@@ -572,12 +578,12 @@ final class IOSRecoveryViewController: UIViewController {
   }
 
   private func renderRestoreReview(_ session: IOSRecoverySession) -> UIView {
-    let heading = addTaskHeading(IOSNativeCopy.checkRecoveryWords)
+    let heading = addSetupHeading(IOSNativeCopy.checkRecoveryWords)
     if let restoreError {
       let warning = IOSNativeNoticeRow(text: restoreError, icon: .warning)
       warning.arrangedSubviews.forEach { ($0 as? UILabel)?.textColor = IOSRecoveryStyle.error; ($0 as? UIImageView)?.tintColor = IOSRecoveryStyle.error }
       column.addArrangedSubview(warning)
-    } else { addText(IOSNativeCopy.checkRecoveryWordsDetail, size: 15) }
+    } else { addText(IOSNativeCopy.checkRecoveryWordsDetail, size: 15).textColor = IOSRecoveryStyle.secondary }
     column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { position in
       IOSRecoveryWordView(session, position) {
         self.mutate {
@@ -690,7 +696,7 @@ final class IOSRecoveryViewController: UIViewController {
     }
     if restoring {
       let cells = (0..<24).map { position -> UIView in
-        IOSRecoveryWordView(session, position, activation: position < session.selectedCount ? {
+        let cell = IOSRecoveryWordView(session, position, activation: position < session.selectedCount ? {
           self.mutate {
             try session.beginEditing(at: position)
             self.updatingPrefixInput = true
@@ -700,15 +706,19 @@ final class IOSRecoveryViewController: UIViewController {
             self.prefixInput?.becomeFirstResponder()
           }
         } : nil)
+        cell.setCurrentInput(position == (session.editingPosition ?? session.selectedCount))
+        return cell
       }
       selectedWords?.addArrangedSubview(IOSSecretWordGrid(cells))
     } else {
       let cells = try (0..<3).compactMap { slot -> UIView? in
         guard let position = try session.confirmationRequestedPosition(at: slot) else { return nil }
-        return IOSSecretWordCell(position: position, label: IOSNativeCopy.recoveryWord(position + 1), readWord: {
+        let cell = IOSSecretWordCell(position: position, label: IOSNativeCopy.recoveryWord(position + 1), readWord: {
           guard let index = try? session.confirmationEnteredIndex(at: slot) else { return nil }
           return session.dictionary[index]
         })
+        cell.setCurrentInput(slot == session.answerCount)
+        return cell
       }
       selectedWords?.addArrangedSubview(IOSSecretWordGrid(cells))
     }
@@ -880,13 +890,15 @@ final class IOSRecoveryViewController: UIViewController {
   private func clear(_ stack: UIStackView?) { stack?.arrangedSubviews.forEach { stack?.removeArrangedSubview($0); $0.removeFromSuperview() } }
   private func stack() -> UIStackView { let stack = UIStackView(); stack.axis = .vertical; stack.spacing = 4; return stack }
   @discardableResult
-  private func addText(_ text: String, size: CGFloat = 16, weight: String = "Regular") -> UILabel {
+  private func addText(_ text: String, size: CGFloat = 15, weight: String = "Regular") -> UILabel {
     let label = makeText(text, size: size, weight: weight)
     column.addArrangedSubview(label)
     return label
   }
   private func makeText(_ text: String, size: CGFloat, weight: String) -> UILabel {
-    let label = UILabel(); label.text = text; label.numberOfLines = 0
+    let label = IOSNativeTextLabel(size: size, weight: weight,
+      lineHeight: size == 28 ? 32 : (size == 14 ? 21 : 22))
+    label.text = text
     label.font = IOSRecoveryStyle.font(size, weight)
     label.textColor = size == 28 ? IOSRecoveryStyle.heading : IOSRecoveryStyle.body
     label.adjustsFontForContentSizeCategory = true
@@ -930,9 +942,9 @@ final class IOSRecoveryViewController: UIViewController {
     entryHeader = header
     view.insertSubview(header, belowSubview: shield)
     scrollTop.isActive = false
-    scrollTop = scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 12)
+    scrollTop = scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 4)
     NSLayoutConstraint.activate([
-      header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
+      header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
       header.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
       header.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16), scrollTop,
     ])
@@ -970,7 +982,7 @@ final class IOSRecoveryViewController: UIViewController {
 final class IOSRecoveryInputErrorView: UIStackView {
   static var message: String { IOSNativeCopy.fullWordOrSuggestion }
   let iconView = UIImageView()
-  let messageLabel = UILabel()
+  let messageLabel = IOSNativeTextLabel(size: 14, lineHeight: 20)
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -1033,6 +1045,7 @@ final class IOSSecretWordHeader: UIStackView {
     let balance = UIView()
     balance.widthAnchor.constraint(equalToConstant: 44).isActive = true
     addArrangedSubview(balance); addArrangedSubview(titleLabel); addArrangedSubview(closeButton)
+    heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
   }
   required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
 
@@ -1066,6 +1079,7 @@ private final class IOSRecoveryTextField: IOSPrivateTextField, UITextFieldDelega
     let available = max(1, bounds.width - 40)
     let fitted = width > available ? preferred.withSize(preferred.pointSize * available / width) : preferred
     if font?.fontName != fitted.fontName || font?.pointSize != fitted.pointSize { font = fitted }
+    previewView.placeholderFont = fitted
     previewView.frame = bounds.insetBy(dx: 4, dy: 0)
     previewView.setNeedsDisplay()
   }
@@ -1102,6 +1116,7 @@ private final class IOSRecoveryTextField: IOSPrivateTextField, UITextFieldDelega
 }
 
 private final class IOSRecoveryCompletionView: UIView {
+  var placeholderFont: UIFont?
   var read: (() -> (String, String?, Int))?
   override func draw(_ rect: CGRect) {
     let (prefix, complete, cursor) = read?() ?? ("", nil, 0)
@@ -1109,9 +1124,9 @@ private final class IOSRecoveryCompletionView: UIView {
     let top = max(0, (bounds.height - font.lineHeight) / 2)
     let ink: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: IOSRecoveryStyle.heading]
     let full = complete.flatMap { $0.hasPrefix(prefix) ? $0 : nil } ?? prefix
-    // The public empty placeholder starts at20pt in the field. Keep the
-    // custom caret at16pt (the preview itself is inset4pt), before its text.
-    let origin = prefix.isEmpty ? 12 : max(0, (bounds.width - (full as NSString).size(withAttributes: ink).width) / 2)
+    let displayed = prefix.isEmpty ? IOSNativeCopy.typeAWord : full
+    let measuredFont = prefix.isEmpty ? (placeholderFont ?? font) : font
+    let origin = max(0, (bounds.width - (displayed as NSString).size(withAttributes: [.font: measuredFont]).width) / 2)
     prefix.draw(at: CGPoint(x: origin, y: top), withAttributes: ink)
     let x = origin + ceil((prefix as NSString).size(withAttributes: ink).width)
     if let complete, complete.hasPrefix(prefix) {
@@ -1135,6 +1150,7 @@ enum IOSRecoveryStyle {
   static let ground = role(0xF7F7F7, 0x1B1F1F), base = role(0xFFFFFF, 0x232828)
   static let heading = role(0x141818, 0xFFFFFF), body = role(0x4D5252, 0xC2C3C3)
   static let success = role(0x007F49, 0x83D9AC)
+  static let warning = role(0x825B29, 0xD7B481)
   static let secondary = role(0x626767, 0xA3A4A4), buttonFill = role(0x2E3232, 0xF7F7F7)
   static let buttonInk = role(0xF7F7F7, 0x1B1F1F)
   static let disabledFill = role(0xEBEBEB, 0x2D3232)
@@ -1148,8 +1164,8 @@ enum IOSRecoveryStyle {
   static func configureCloseButton(_ button: UIButton) {
     button.setImage(IOSVaultIcon.close.image, for: .normal)
     button.imageView?.contentMode = .scaleAspectFit
-    button.imageView?.widthAnchor.constraint(equalToConstant: 22).isActive = true
-    button.imageView?.heightAnchor.constraint(equalToConstant: 22).isActive = true
+    button.imageView?.widthAnchor.constraint(equalToConstant: 20).isActive = true
+    button.imageView?.heightAnchor.constraint(equalToConstant: 20).isActive = true
     button.tintColor = buttonFill
     button.backgroundColor = .clear
     button.layer.cornerRadius = 22
@@ -1185,6 +1201,38 @@ enum IOSRecoveryStyle {
   static func font(_ size: CGFloat, _ weight: String, compatibleWith traits: UITraitCollection) -> UIFont {
     UIFontMetrics(forTextStyle: size == 28 ? .title1 : .body).scaledFont(
       for: UIFont(name: "Geist-\(weight)", size: size)!, compatibleWith: traits)
+  }
+}
+
+/// Public body copy with a scaled fixed line height; never stores secret words.
+final class IOSNativeTextLabel: UILabel {
+  private let baseSize: CGFloat
+  private let baseLineHeight: CGFloat
+  init(size: CGFloat = 15, weight: String = "Regular", lineHeight: CGFloat = 22) {
+    baseSize = size; baseLineHeight = lineHeight
+    super.init(frame: .zero)
+    numberOfLines = 0
+    font = IOSRecoveryStyle.font(size, weight)
+    adjustsFontForContentSizeCategory = true
+  }
+  required init?(coder: NSCoder) { nil }
+  private func applyLineHeight() {
+    guard let text, !text.isEmpty else { return }
+    let height = font.pointSize * baseLineHeight / baseSize
+    let current = attributedText?.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+    let currentFont = attributedText?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
+    guard current?.maximumLineHeight != height || current?.alignment != textAlignment || currentFont != font else { return }
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.minimumLineHeight = height; paragraph.maximumLineHeight = height
+    paragraph.alignment = textAlignment; paragraph.lineBreakMode = .byWordWrapping
+    attributedText = NSAttributedString(string: text, attributes: [.font: font!, .paragraphStyle: paragraph])
+  }
+  override var intrinsicContentSize: CGSize { applyLineHeight(); return super.intrinsicContentSize }
+  override func sizeThatFits(_ size: CGSize) -> CGSize { applyLineHeight(); return super.sizeThatFits(size) }
+  override func layoutSubviews() { applyLineHeight(); super.layoutSubviews() }
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    setNeedsLayout(); invalidateIntrinsicContentSize()
   }
 }
 
@@ -1226,6 +1274,35 @@ final class IOSNativeTitleLabel: UILabel {
     applyLineHeight()
     super.layoutSubviews()
   }
+  func lineCount(at width: CGFloat) -> Int {
+    guard width > 0, let attributedText, attributedText.length > 0 else { return 0 }
+    let storage = NSTextStorage(attributedString: attributedText)
+    let manager = NSLayoutManager()
+    let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+    container.lineFragmentPadding = 0; container.lineBreakMode = .byWordWrapping
+    manager.addTextContainer(container); storage.addLayoutManager(manager)
+    manager.ensureLayout(for: container)
+    var count = 0
+    manager.enumerateLineFragments(forGlyphRange: manager.glyphRange(for: container)) { _, _, _, _, _ in count += 1 }
+    return count
+  }
+  func balancedTextRect(in rect: CGRect) -> CGRect {
+    applyLineHeight()
+    let count = lineCount(at: rect.width)
+    guard count > 1 else { return rect }
+    let longest = (text ?? "").split(whereSeparator: { $0.isWhitespace }).map {
+      (String($0) as NSString).size(withAttributes: [.font: font!]).width
+    }.max() ?? rect.width
+    var lower = min(rect.width, ceil(longest) + 1), upper = rect.width
+    while upper - lower > 0.25 {
+      let middle = (lower + upper) / 2
+      if lineCount(at: middle) <= count { upper = middle } else { lower = middle }
+    }
+    let offset: CGFloat = textAlignment == .center ? (rect.width - upper) / 2
+      : (textAlignment == .right ? rect.width - upper : 0)
+    return CGRect(x: rect.minX + offset, y: rect.minY, width: upper, height: rect.height)
+  }
+  override func drawText(in rect: CGRect) { super.drawText(in: balancedTextRect(in: rect)) }
   override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
     super.traitCollectionDidChange(previousTraitCollection)
     setNeedsLayout(); invalidateIntrinsicContentSize()
@@ -1319,8 +1396,7 @@ final class IOSNativeStatusContent: UIView {
       iconView.widthAnchor.constraint(equalToConstant: 28),
       iconView.heightAnchor.constraint(equalToConstant: 28)])
     titleLabel.text = title; titleLabel.textAlignment = .center
-    let detail = UILabel(); detail.text = body; detail.numberOfLines = 0; detail.textAlignment = .center
-    detail.font = IOSRecoveryStyle.font(16, "Regular"); detail.adjustsFontForContentSizeCategory = true
+    let detail = IOSNativeTextLabel(); detail.text = body; detail.textAlignment = .center
     detail.textColor = IOSRecoveryStyle.secondary
     content.addArrangedSubview(badge); content.addArrangedSubview(titleLabel)
     content.setCustomSpacing(10, after: titleLabel); content.addArrangedSubview(detail)
@@ -1362,13 +1438,13 @@ final class IOSNativeNoticeRow: UIStackView {
     super.init(frame: .zero)
     axis = .horizontal; spacing = 10; alignment = .top
     let iconView = UIImageView(image: icon.image)
-    iconView.tintColor = emphasis ? IOSRecoveryStyle.heading : IOSRecoveryStyle.secondary
+    iconView.tintColor = icon == .warning ? IOSRecoveryStyle.warning : (emphasis ? IOSRecoveryStyle.heading : IOSRecoveryStyle.secondary)
     iconView.contentMode = .scaleAspectFit
     iconView.isAccessibilityElement = false
     iconView.widthAnchor.constraint(equalToConstant: 18).isActive = true
     iconView.heightAnchor.constraint(equalToConstant: 20).isActive = true
-    let label = UILabel(); label.text = text; label.numberOfLines = 0
-    label.font = IOSRecoveryStyle.font(14, emphasis ? "Medium" : "Regular")
+    let label = IOSNativeTextLabel(size: 14, weight: emphasis ? "Medium" : "Regular", lineHeight: 20)
+    label.text = text
     label.adjustsFontForContentSizeCategory = true
     label.textColor = emphasis ? IOSRecoveryStyle.heading : IOSRecoveryStyle.secondary
     addArrangedSubview(iconView); addArrangedSubview(label)
@@ -1683,6 +1759,12 @@ class IOSSecretWordCell: UIControl {
   private let readWord: () -> String?
   private let activation: (() -> Void)?
   private var measuredWidth: CGFloat = 0
+  private var currentInput = false
+  func setCurrentInput(_ active: Bool) {
+    currentInput = active
+    layer.borderWidth = active ? 2 : 1
+    layer.borderColor = (active ? IOSRecoveryStyle.heading : IOSRecoveryStyle.divider).resolvedColor(with: traitCollection).cgColor
+  }
   init(position: Int, label: String, readWord: @escaping () -> String?, activation: (() -> Void)? = nil) {
     self.position = position; self.readWord = readWord; self.activation = activation
     super.init(frame: .zero)
@@ -1721,7 +1803,7 @@ class IOSSecretWordCell: UIControl {
   }
   override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
     super.traitCollectionDidChange(previousTraitCollection)
-    layer.borderColor = IOSRecoveryStyle.divider.resolvedColor(with: traitCollection).cgColor
+    setCurrentInput(currentInput)
     invalidateIntrinsicContentSize(); setNeedsDisplay()
   }
   override var accessibilityValue: String? { get { readWord() } set { } }
