@@ -1588,7 +1588,7 @@ void main() {
     }
 
     testWidgets(
-      'Android preparation shows individual rows; setup is never gated',
+      'Android preparation shows observed tiles without gating setup',
       (tester) async {
         final service = ConnectionFake()
           ..result = ConnectionObservation.fromNative({
@@ -1604,37 +1604,39 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
         await tester.pumpAndSettle();
-        for (final (name, value) in [
-          ('Airplane Mode', 'Off'),
-          ('Wi-Fi', 'On'),
-          ('Bluetooth', 'Check manually'),
-          ('USB debugging', 'Check manually'),
+        for (final (id, value) in [
+          ('airplane', 'Off'),
+          ('wifi', 'On'),
+          ('bluetooth', 'Check manually'),
+          ('cellular', 'Off'),
         ]) {
-          await tester.scrollUntilVisible(find.text(name), 160);
-          final row = find.widgetWithText(HazeFactRow, name);
+          final tile = find.byKey(ValueKey('preparation-radio-$id'));
+          await tester.scrollUntilVisible(tile, 160);
           expect(
-            find.descendant(of: row, matching: find.text(value)),
+            find.descendant(of: tile, matching: find.text(value)),
             findsOneWidget,
           );
         }
+        expect(
+          find.text('Turn on Airplane Mode before signing.'),
+          findsOneWidget,
+        );
+        expect(find.text('Turn off Wi-Fi before signing.'), findsOneWidget);
+        expect(
+          find.text('Turn off USB debugging before signing.'),
+          findsNothing,
+        );
         expect(
           find.text(
             'Cellular, NFC, and USB connections are not fully checked. Confirm them in system settings.',
           ),
           findsOneWidget,
         );
-        final settings = vaultControlAncestor<HazeSettingsRow>(
+        final settings = vaultControlDescendant<TextButton>(
           VaultSemanticIds.connectionSettingsOpen,
         );
         await tester.scrollUntilVisible(settings, 160);
         await tester.pumpAndSettle();
-        expect(
-          find.descendant(
-            of: settings,
-            matching: find.byKey(const ValueKey('haze-chevron')),
-          ),
-          findsOneWidget,
-        );
         await tester.tap(settings);
         await tester.pumpAndSettle();
         expect(service.opens, 1);
@@ -1670,102 +1672,258 @@ void main() {
         }),
       ]) {
         testWidgets(
-          'preparation marks only risky values ${brightness.name}/${observation.warning}',
+          'preparation distinguishes correct wrong and unknown ${brightness.name}/${observation.warning}',
           (tester) async {
-            await mount(
-              tester,
-              ConnectionFake()..result = observation,
-              locked: false,
-              brightness: brightness,
-            );
-            await tester.ensureVisible(
-              vaultControl(VaultSemanticIds.setupCreate),
-            );
-            await tester.pumpAndSettle();
-            await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
-            await tester.pumpAndSettle();
-            for (final (name, risky) in [
-              (
-                'Airplane Mode',
-                observation.airplaneMode == ConnectionSetting.off,
-              ),
-              ('Wi-Fi', observation.wifi == ConnectionSetting.on),
-              ('Bluetooth', observation.bluetooth == ConnectionSetting.on),
-              (
-                'USB debugging',
-                observation.usbDebugging == UsbDebuggingSetting.on,
-              ),
-            ]) {
-              await tester.scrollUntilVisible(find.text(name), 140);
-              final row = find.widgetWithText(HazeFactRow, name);
-              final icon = find.descendant(
-                of: row,
-                matching: findVaultIcon(VaultGlyph.warning),
+            final semantics = tester.ensureSemantics();
+            try {
+              await mount(
+                tester,
+                ConnectionFake()..result = observation,
+                locked: false,
+                brightness: brightness,
               );
-              expect(icon, risky ? findsOneWidget : findsNothing);
-              final value = tester
-                  .widgetList<Text>(
-                    find.descendant(of: row, matching: find.byType(Text)),
-                  )
-                  .last;
-              final context = tester.element(row);
-              if (risky) {
+              await tester.ensureVisible(
+                vaultControl(VaultSemanticIds.setupCreate),
+              );
+              await tester.pumpAndSettle();
+              await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+              await tester.pumpAndSettle();
+              for (final (id, value, target) in [
+                ('airplane', observation.airplaneMode, ConnectionSetting.on),
+                ('wifi', observation.wifi, ConnectionSetting.off),
+                ('bluetooth', observation.bluetooth, ConnectionSetting.off),
+              ]) {
+                final tile = find.byKey(ValueKey('preparation-radio-$id'));
+                await tester.scrollUntilVisible(tile, 140);
+                final wrong =
+                    value != ConnectionSetting.unknown && value != target;
+                final checked =
+                    value != ConnectionSetting.unknown && value == target;
                 expect(
-                  tester.widget<VaultIcon>(icon).color,
-                  context.warningMark,
+                  find.descendant(
+                    of: tile,
+                    matching: findVaultIcon(VaultGlyph.warning),
+                  ),
+                  wrong ? findsOneWidget : findsNothing,
                 );
-                expect(value.style?.color, context.warningMark);
-              } else {
-                expect(value.style?.color, isNot(context.warningMark));
                 expect(
-                  value.style?.fontWeight,
-                  Theme.of(context).textTheme.bodyMedium?.fontWeight,
+                  find.descendant(
+                    of: tile,
+                    matching: findVaultIcon(VaultGlyph.checkCircle),
+                  ),
+                  checked ? findsOneWidget : findsNothing,
                 );
+                if (value == ConnectionSetting.unknown) {
+                  expect(
+                    find.descendant(
+                      of: tile,
+                      matching: find.text('Check manually'),
+                    ),
+                    findsOneWidget,
+                  );
+                  expect(
+                    tester.getSemantics(tile).getSemanticsData().label,
+                    contains('check manually'),
+                  );
+                }
               }
+              final cellular = find.byKey(
+                const ValueKey('preparation-radio-cellular'),
+              );
+              expect(
+                find.descendant(
+                  of: cellular,
+                  matching: findVaultIcon(VaultGlyph.checkCircle),
+                ),
+                findsNothing,
+              );
+              expect(
+                tester.getSemantics(cellular).getSemanticsData().label,
+                'Cellular, should be off',
+              );
+              expect(
+                find.text('Turn off USB debugging before signing.'),
+                observation.usbDebugging == UsbDebuggingSetting.on
+                    ? findsOneWidget
+                    : findsNothing,
+              );
+              expect(tester.takeException(), isNull);
+            } finally {
+              semantics.dispose();
             }
-            expect(tester.takeException(), isNull);
           },
         );
       }
     }
 
-    testWidgets('iOS preparation is static and adds no Settings action', (
-      tester,
-    ) async {
-      final service = ConnectionFake()..support = ConnectionSupport.staticOnly;
-      await mount(tester, service, locked: false);
-      await tester.ensureVisible(vaultControl(VaultSemanticIds.setupCreate));
-      await tester.pumpAndSettle();
-      await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
-      await tester.pumpAndSettle();
-      expect(
-        find.text(
-          'Check Airplane Mode, Wi-Fi, Bluetooth, cellular, and NFC in Settings before signing.',
-        ),
-        findsOneWidget,
-      );
-      expect(find.byType(HazeFactRow), findsNothing);
-      expect(find.text('Open connection settings'), findsOneWidget);
-      expect(
-        tester
-            .widget<HazeSettingsRow>(
-              find.widgetWithText(HazeSettingsRow, 'Open connection settings'),
-            )
-            .onTap,
-        isNull,
-      );
-      expect(service.reads, 0);
-      expect(
-        tester
-            .widget<FilledButton>(
-              vaultControlDescendant<FilledButton>(
-                VaultSemanticIds.setupCheckProtection,
+    testWidgets(
+      'iOS preparation shows only target states and no Settings action',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        try {
+          final service = ConnectionFake()
+            ..support = ConnectionSupport.staticOnly;
+          await mount(tester, service, locked: false);
+          await tester.ensureVisible(
+            vaultControl(VaultSemanticIds.setupCreate),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+          await tester.pumpAndSettle();
+          expect(
+            find.text(
+              'Set them like this in Control Center, and turn NFC off if this phone has it.',
+            ),
+            findsOneWidget,
+          );
+          for (final (id, label) in [
+            ('airplane', 'Airplane Mode, should be on'),
+            ('wifi', 'Wi-Fi, should be off'),
+            ('bluetooth', 'Bluetooth, should be off'),
+            ('cellular', 'Cellular, should be off'),
+          ]) {
+            final tile = find.byKey(ValueKey('preparation-radio-$id'));
+            expect(tester.getSemantics(tile).getSemanticsData().label, label);
+            expect(
+              find.descendant(
+                of: tile,
+                matching: findVaultIcon(VaultGlyph.checkCircle),
               ),
-            )
-            .onPressed,
-        isNotNull,
+              findsNothing,
+            );
+            expect(
+              find.descendant(
+                of: tile,
+                matching: findVaultIcon(VaultGlyph.warning),
+              ),
+              findsNothing,
+            );
+          }
+          expect(find.text('Open connection settings'), findsNothing);
+          expect(find.byType(HazeDetailsRow), findsNothing);
+          expect(find.text('Install current OS updates'), findsOneWidget);
+          expect(find.text('Prepare a private space'), findsOneWidget);
+          expect(service.reads, 0);
+          expect(
+            tester
+                .widget<FilledButton>(
+                  vaultControlDescendant<FilledButton>(
+                    VaultSemanticIds.setupCheckProtection,
+                  ),
+                )
+                .onPressed,
+            isNotNull,
+          );
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        'preparation cards fit390 and retain20px header gap ${brightness.name}',
+        (tester) async {
+          final service = ConnectionFake()
+            ..result = ConnectionObservation.fromNative({
+              'version': 1,
+              'support': 'observed',
+              'airplaneMode': 'on',
+              'wifi': 'on',
+              'bluetooth': 'off',
+              'usbDebugging': 'unknown',
+            });
+          tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+          tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+          addTearDown(tester.view.resetPadding);
+          addTearDown(tester.view.resetViewPadding);
+          await mount(tester, service, locked: false, brightness: brightness);
+          await tester.ensureVisible(
+            vaultControl(VaultSemanticIds.setupCreate),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+          await tester.pumpAndSettle();
+          final scroll = find.byKey(const ValueKey('preparation-scroll'));
+          final position = tester
+              .state<ScrollableState>(
+                find.descendant(of: scroll, matching: find.byType(Scrollable)),
+              )
+              .position;
+          expect(position.maxScrollExtent, 0);
+          final first = tester.getRect(
+            find.byKey(const ValueKey('preparation-lock-update-card')),
+          );
+          final offline = tester.getRect(
+            find.byKey(const ValueKey('preparation-offline-card')),
+          );
+          final privacy = tester.getRect(
+            find.byKey(const ValueKey('preparation-private-space-card')),
+          );
+          expect(first.top - tester.getRect(scroll).top, 20);
+          expect(offline.top - first.bottom, 10);
+          expect(privacy.top - offline.bottom, 10);
+          expect(find.byType(Scrollbar), findsNothing);
+          final circles = find.byKey(
+            const ValueKey('preparation-radio-circle'),
+          );
+          expect(circles, findsNWidgets(4));
+          for (final circle in circles.evaluate()) {
+            expect(
+              tester.getSize(find.byWidget(circle.widget)),
+              const Size(48, 48),
+            );
+          }
+          expect(tester.takeException(), isNull);
+        },
       );
-    });
+    }
+
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        'preparation short375 scrolls without moving its dock ${brightness.name}',
+        (tester) async {
+          tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+          tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+          addTearDown(tester.view.resetPadding);
+          addTearDown(tester.view.resetViewPadding);
+          await mount(
+            tester,
+            ConnectionFake()..support = ConnectionSupport.staticOnly,
+            locked: false,
+            size: const Size(375, 667),
+            brightness: brightness,
+          );
+          await tester.ensureVisible(
+            vaultControl(VaultSemanticIds.setupCreate),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+          await tester.pumpAndSettle();
+          final scroll = find.byKey(const ValueKey('preparation-scroll'));
+          final position = tester
+              .state<ScrollableState>(
+                find.descendant(of: scroll, matching: find.byType(Scrollable)),
+              )
+              .position;
+          expect(position.maxScrollExtent, greaterThan(0));
+          final dock = find.byKey(
+            const ValueKey('preparation-primary-action-dock'),
+          );
+          final before = tester.getRect(dock);
+          expect(before.bottom, 667);
+          expect(find.byType(Scrollbar), findsNothing);
+          position.jumpTo(position.maxScrollExtent);
+          await tester.pumpAndSettle();
+          expect(
+            find.text('Prepare a private space').hitTestable(),
+            findsOneWidget,
+          );
+          expect(tester.getRect(dock), before);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
 
     testWidgets(
       'late settings result updates Home without D22 inventory or owner replacement',
@@ -1892,7 +2050,6 @@ void main() {
                 find.text('Open connection settings').hitTestable(),
                 180,
               );
-              await tester.ensureVisible(find.text('USB debugging'));
               await tester.pumpAndSettle();
               await captureDesignSurface(
                 tester,

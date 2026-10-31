@@ -526,89 +526,48 @@ class PreparationScreen extends StatelessWidget {
     ),
     body: SafeArea(
       child: HazePage(
+        verticalInset: 0,
         child: ScrollAffordance(
           builder: (scroll) => ListView(
+            key: const ValueKey('preparation-scroll'),
             controller: scroll,
-            padding: const EdgeInsets.only(bottom: 32),
+            padding: const EdgeInsets.only(top: 20, bottom: 12),
             children: [
-              Text(
-                ShellCopy.setAScreenLock,
-                style: Theme.of(context).textTheme.titleMedium
-                    ?.copyWith(fontSize: 17, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                ShellCopy.useThisPhoneSPasscodePINPatternOrPassword,
-                style: Theme.of(context).textTheme.bodyLarge
-                    ?.copyWith(fontSize: 15, height: 22 / 15),
-              ),
-              const SizedBox(height: 24),
-              Text(
-                ShellCopy.keepThisPhoneOffline,
-                style: Theme.of(context).textTheme.titleMedium
-                    ?.copyWith(fontSize: 17, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 8),
-              _ConnectionChecklist(state: connectionState, framed: true),
-              const SizedBox(height: 24),
               HazeSurface(
+                key: const ValueKey('preparation-lock-update-card'),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Column(
                   children: [
-                    HazeSettingsRow(
-                      label: ShellCopy.openConnectionSettings,
-                      semanticsIdentifier:
-                          VaultSemanticIds.connectionSettingsOpen,
-                      value:
-                          connectionState?.observation.support ==
-                              ConnectionSupport.observed
-                          ? null
-                          : ShellCopy.checkManually,
-                      showChevron:
-                          connectionState?.observation.support ==
-                          ConnectionSupport.observed,
-                      onTap:
-                          connectionState?.observation.support ==
-                              ConnectionSupport.observed
-                          ? connectionState!.openSettings
-                          : null,
+                    const _PreparationStepRow(
+                      step: 1,
+                      glyph: VaultGlyph.phoneLock,
+                      title: ShellCopy.setAScreenLock,
+                      description:
+                          ShellCopy.useThisPhoneSPasscodePINPatternOrPassword,
                     ),
-                    ListenableBuilder(
-                      listenable: Listenable.merge([connectionState]),
-                      builder: (context, _) =>
-                          switch (connectionState?.settingsFailure) {
-                            final failure? => Padding(
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: Text(controllerMessageText(failure)),
-                            ),
-                            null => const SizedBox.shrink(),
-                          },
-                    ),
-                    const Divider(height: 1),
-                    const HazeDetailsRow(
-                      label: ShellCopy.details,
-                      semanticsIdentifier:
-                          VaultSemanticIds.setupProtectionDetails,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(ShellCopy.installCurrentOSUpdates),
-                          SizedBox(height: 8),
-                          Text(
-                            ShellCopy
-                                .updateBeforeCreatingAVaultThenReturnThePhoneOffline,
-                          ),
-                          SizedBox(height: 24),
-                          Text(ShellCopy.prepareAPrivateSpace),
-                          SizedBox(height: 8),
-                          Text(
-                            ShellCopy
-                                .recoveryWordsRequireAPrivateRoomAndADurablePaper,
-                          ),
-                        ],
-                      ),
+                    Divider(height: 1, color: Theme.of(context).dividerColor),
+                    const _PreparationStepRow(
+                      step: 2,
+                      glyph: VaultGlyph.update,
+                      title: ShellCopy.installCurrentOSUpdates,
+                      description: ShellCopy
+                          .updateBeforeCreatingAVaultThenReturnThePhoneOffline,
                     ),
                   ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              _PreparationOfflineCard(state: connectionState),
+              const SizedBox(height: 10),
+              const HazeSurface(
+                key: ValueKey('preparation-private-space-card'),
+                padding: EdgeInsets.symmetric(horizontal: 16),
+                child: _PreparationStepRow(
+                  step: 4,
+                  glyph: VaultGlyph.eyeOff,
+                  title: ShellCopy.prepareAPrivateSpace,
+                  description: ShellCopy
+                      .recoveryWordsRequireAPrivateRoomAndADurablePaper,
                 ),
               ),
             ],
@@ -625,6 +584,440 @@ class PreparationScreen extends StatelessWidget {
       ),
     ),
   );
+}
+
+class _PreparationStepMark extends StatelessWidget {
+  const _PreparationStepMark(this.step, this.glyph);
+  final int step;
+  final VaultGlyph glyph;
+
+  @override
+  Widget build(BuildContext context) {
+    final scale = (MediaQuery.textScalerOf(context).scale(9.5) / 9.5).clamp(
+      1.0,
+      double.infinity,
+    );
+    return Semantics(
+      label: ShellCopy.preparationStep(step),
+      child: ExcludeSemantics(
+        child: SizedBox.square(
+          dimension: 32 * scale,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).scaffoldBackgroundColor,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Center(child: VaultIcon(glyph, size: 20 * scale)),
+                ),
+              ),
+              Positioned(
+                right: -4 * scale,
+                top: -4 * scale,
+                child: Container(
+                  width: 15 * scale,
+                  height: 15 * scale,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF2E3232),
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: Theme.of(context).colorScheme.surface,
+                        spreadRadius: 2 * scale,
+                      ),
+                    ],
+                  ),
+                  child: Text(
+                    '$step',
+                    style: const TextStyle(
+                      fontSize: 9.5,
+                      height: 1,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PreparationStepRow extends StatelessWidget {
+  const _PreparationStepRow({
+    required this.step,
+    required this.glyph,
+    required this.title,
+    required this.description,
+  });
+  final int step;
+  final VaultGlyph glyph;
+  final String title, description;
+
+  @override
+  Widget build(BuildContext context) => MergeSemantics(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _PreparationStepMark(step, glyph),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 5),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      fontSize: 15,
+                      height: 21 / 15,
+                      fontWeight: FontWeight.w600,
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    description,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      fontSize: 13,
+                      height: 18 / 13,
+                      color: context.secondaryText,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+Color _preparationRiskInk(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark
+    ? AppColors.destructive
+    : const Color(0xFFB3261E);
+Color _preparationCheckedInk(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark
+    ? AppColors.positive
+    : const Color(0xFF007F49);
+
+class _PreparationOfflineCard extends StatelessWidget {
+  const _PreparationOfflineCard({required this.state});
+  final ConnectionStateController? state;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([state]),
+    builder: (context, _) {
+      final observation =
+          state?.observation ??
+          const ConnectionObservation.unknown(ConnectionSupport.staticOnly);
+      final observed = observation.support == ConnectionSupport.observed;
+      final warnings = <String>[
+        if (observed && observation.airplaneMode == ConnectionSetting.off)
+          ShellCopy.turnOnAirplaneModeBeforeSigning,
+        if (observed && observation.wifi == ConnectionSetting.on)
+          ShellCopy.turnOffWiFiBeforeSigning,
+        if (observed && observation.bluetooth == ConnectionSetting.on)
+          ShellCopy.turnOffBluetoothBeforeSigning,
+        if (observed && observation.usbDebugging == UsbDebuggingSetting.on)
+          ShellCopy.turnOffUsbDebuggingBeforeSigning,
+      ];
+      return HazeSurface(
+        key: const ValueKey('preparation-offline-card'),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            MergeSemantics(
+              child: Row(
+                children: [
+                  const _PreparationStepMark(3, VaultGlyph.airplane),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      ShellCopy.keepThisPhoneOffline,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontSize: 15,
+                        height: 21 / 15,
+                        fontWeight: FontWeight.w600,
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            LayoutBuilder(
+              builder: (context, bounds) {
+                final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
+                final columns = bounds.maxWidth >= 4 * 76 * scale
+                    ? 4
+                    : bounds.maxWidth >= 2 * 76 * scale
+                    ? 2
+                    : 1;
+                return Wrap(
+                  runSpacing: 12,
+                  children: [
+                    for (final radio in [
+                      (
+                        id: 'airplane',
+                        label: ShellCopy.airplaneMode,
+                        glyph: VaultGlyph.airplane,
+                        target: ConnectionSetting.on,
+                        value: observed
+                            ? observation.airplaneMode
+                            : ConnectionSetting.on,
+                        targetOnly: !observed,
+                      ),
+                      (
+                        id: 'wifi',
+                        label: ShellCopy.wiFi,
+                        glyph: VaultGlyph.wifi,
+                        target: ConnectionSetting.off,
+                        value: observed
+                            ? observation.wifi
+                            : ConnectionSetting.off,
+                        targetOnly: !observed,
+                      ),
+                      (
+                        id: 'bluetooth',
+                        label: ShellCopy.bluetooth,
+                        glyph: VaultGlyph.bluetooth,
+                        target: ConnectionSetting.off,
+                        value: observed
+                            ? observation.bluetooth
+                            : ConnectionSetting.off,
+                        targetOnly: !observed,
+                      ),
+                      (
+                        id: 'cellular',
+                        label: ShellCopy.cellular,
+                        glyph: VaultGlyph.cellular,
+                        target: ConnectionSetting.off,
+                        value: ConnectionSetting.off,
+                        targetOnly: true,
+                      ),
+                    ])
+                      SizedBox(
+                        width: bounds.maxWidth / columns,
+                        child: _PreparationRadioTile(
+                          key: ValueKey('preparation-radio-${radio.id}'),
+                          label: radio.label,
+                          glyph: radio.glyph,
+                          value: radio.value,
+                          target: radio.target,
+                          targetOnly: radio.targetOnly,
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 12),
+            for (final warning in warnings) ...[
+              Text(
+                warning,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  fontSize: 13,
+                  height: 18 / 13,
+                  fontWeight: FontWeight.w600,
+                  color: _preparationRiskInk(context),
+                ),
+              ),
+              const SizedBox(height: 4),
+            ],
+            Text(
+              observed
+                  ? ShellCopy
+                        .cellularNFCAndUSBConnectionsAreNotFullyCheckedConfirm
+                  : ShellCopy.setRadiosInControlCenter,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                fontSize: 13,
+                height: 18 / 13,
+                color: context.secondaryText,
+              ),
+            ),
+            if (observed) ...[
+              const SizedBox(height: 12),
+              VaultIdentifiedSemantics(
+                identifier: VaultSemanticIds.connectionSettingsOpen,
+                child: TextButton(
+                  onPressed: state!.openSettings,
+                  style: TextButton.styleFrom(
+                    backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+                    foregroundColor: Theme.of(context).colorScheme.onSurface,
+                    minimumSize: const Size(double.infinity, 40),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    shape: const StadiumBorder(),
+                    textStyle: const TextStyle(
+                      fontFamily: HazeType.uiFamily,
+                      fontSize: 13,
+                      height: 18 / 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  child: const Text(ShellCopy.openConnectionSettings),
+                ),
+              ),
+              if (state?.settingsFailure case final failure?) ...[
+                const SizedBox(height: 8),
+                Text(
+                  controllerMessageText(failure),
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    fontSize: 13,
+                    height: 18 / 13,
+                    color: _preparationRiskInk(context),
+                  ),
+                ),
+              ],
+            ],
+          ],
+        ),
+      );
+    },
+  );
+}
+
+class _PreparationRadioTile extends StatelessWidget {
+  const _PreparationRadioTile({
+    super.key,
+    required this.label,
+    required this.glyph,
+    required this.value,
+    required this.target,
+    required this.targetOnly,
+  });
+  final String label;
+  final VaultGlyph glyph;
+  final ConnectionSetting value, target;
+  final bool targetOnly;
+
+  @override
+  Widget build(BuildContext context) {
+    final wrong =
+        !targetOnly && value != ConnectionSetting.unknown && value != target;
+    final checked =
+        !targetOnly && value != ConnectionSetting.unknown && value == target;
+    final on = value == ConnectionSetting.on;
+    final foreground = Theme.of(context).colorScheme.onSurface;
+    final background = on
+        ? const Color(0xFF2E3232)
+        : Theme.of(context).colorScheme.surface;
+    final text = switch (value) {
+      ConnectionSetting.on => ShellCopy.on,
+      ConnectionSetting.off => ShellCopy.off,
+      ConnectionSetting.unknown => ShellCopy.checkManually,
+    };
+    return Semantics(
+      container: true,
+      label: targetOnly
+          ? ShellCopy.connectionTarget(label, text)
+          : ShellCopy.connectionObserved(label, text, wrong ? target : null),
+      child: ExcludeSemantics(
+        child: Column(
+          children: [
+            Container(
+              key: const ValueKey('preparation-radio-circle'),
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: background,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  width: wrong ? 2 : 1,
+                  color: wrong
+                      ? _preparationRiskInk(context)
+                      : Theme.of(context).brightness == Brightness.dark
+                      ? AppColors.darkControlOutline
+                      : const Color(0xFFE1E1E1),
+                ),
+              ),
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  VaultIcon(
+                    glyph,
+                    size: 24,
+                    color: on ? Colors.white : foreground,
+                  ),
+                  if (value == ConnectionSetting.off)
+                    Transform.rotate(
+                      angle: -.7853981633974483,
+                      child: Container(
+                        width: 28,
+                        height: 2,
+                        decoration: BoxDecoration(
+                          color: foreground,
+                          boxShadow: [
+                            BoxShadow(color: background, spreadRadius: 1.5),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                fontSize: 12,
+                height: 16 / 12,
+                fontWeight: FontWeight.w500,
+                color: foreground,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 3,
+              children: [
+                if (wrong || checked)
+                  VaultIcon(
+                    wrong ? VaultGlyph.warning : VaultGlyph.checkCircle,
+                    size: 12,
+                    color: wrong
+                        ? _preparationRiskInk(context)
+                        : _preparationCheckedInk(context),
+                  ),
+                Text(
+                  text,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    fontSize: 12,
+                    height: 16 / 12,
+                    color: wrong
+                        ? _preparationRiskInk(context)
+                        : context.secondaryText,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class ProtectionScreen extends StatelessWidget {

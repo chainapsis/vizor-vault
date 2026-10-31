@@ -1,3 +1,4 @@
+import '../../data/connection_state_service.dart';
 import 'app_copy.dart';
 import 'app_messages.dart';
 import 'controller_copy.dart';
@@ -108,6 +109,30 @@ abstract final class ShellCopy {
   static const cellularNFCAndUSBConnectionsAreNotFullyCheckedConfirm =
       'Cellular, NFC, and USB connections are not fully checked. Confirm them in system settings.';
   static const openConnectionSettings = 'Open connection settings';
+  static const cellular = 'Cellular';
+  static const setRadiosInControlCenter =
+      'Set them like this in Control Center, and turn NFC off if this phone has it.';
+  static const turnOnAirplaneModeBeforeSigning =
+      'Turn on Airplane Mode before signing.';
+  static const turnOffWiFiBeforeSigning = 'Turn off Wi-Fi before signing.';
+  static const turnOffBluetoothBeforeSigning =
+      'Turn off Bluetooth before signing.';
+  static const turnOffUsbDebuggingBeforeSigning =
+      'Turn off USB debugging before signing.';
+  static String preparationStep(int step) => 'Step $step';
+  static String connectionTarget(String label, String value) =>
+      '$label, should be ${value.toLowerCase()}';
+  static String connectionObserved(
+    String label,
+    String value,
+    ConnectionSetting? correction,
+  ) =>
+      '$label, ${value.toLowerCase()}${switch (correction) {
+        ConnectionSetting.on => ', turn on',
+        ConnectionSetting.off => ', turn off',
+        _ => '',
+      }}';
+
   static const strongBox = 'StrongBox';
   static const trustedEnvironment = 'trusted environment';
   static const deviceOnlyKeychain = 'device-only Keychain';
