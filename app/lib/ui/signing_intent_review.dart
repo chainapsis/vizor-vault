@@ -234,27 +234,44 @@ class SigningIntentReview extends StatelessWidget {
                               runSpacing: HazeSpacing.xxs,
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                Text.rich(
-                                  TextSpan(
-                                    text: ScreenCopy.fromPrefix,
-                                    children: [
+                                Wrap(
+                                  runSpacing: HazeSpacing.xxs,
+                                  children: [
+                                    Text.rich(
                                       TextSpan(
-                                        text: alias,
-                                        style: TextStyle(
-                                          color: heading,
-                                          fontWeight: FontWeight.w500,
+                                        text: ScreenCopy.fromPrefix,
+                                        children: [
+                                          TextSpan(
+                                            text: alias,
+                                            style: TextStyle(
+                                              color: heading,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      key: const ValueKey('intent-from-alias'),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: text.bodySmall?.copyWith(
+                                        color: context.secondaryText,
+                                        fontSize: 14,
+                                        height: 20 / 14,
+                                      ),
+                                    ),
+                                    if ((round?.network ??
+                                            batch?.network ??
+                                            review!.network) ==
+                                        SpendNetwork.testnet)
+                                      Text(
+                                        ' · ${ScreenCopy.zcashTestnet}',
+                                        style: text.bodySmall?.copyWith(
+                                          color: context.secondaryText,
+                                          fontSize: 14,
+                                          height: 20 / 14,
                                         ),
                                       ),
-                                    ],
-                                  ),
-                                  key: const ValueKey('intent-from-alias'),
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: text.bodySmall?.copyWith(
-                                    color: context.secondaryText,
-                                    fontSize: 14,
-                                    height: 20 / 14,
-                                  ),
+                                  ],
                                 ),
                                 if (isPassphraseWallet && !badgeBelow)
                                   const PassphraseWalletBadge(),
@@ -288,10 +305,6 @@ class SigningIntentReview extends StatelessWidget {
             },
           ),
         ),
-        if (round?.isPayment == true && round!.intermediates.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Text(ScreenCopy.linkedSequence, style: text.bodySmall),
-        ],
         if (batch == null) ...[
           const SizedBox(height: 6),
           const Align(
@@ -439,30 +452,28 @@ class SigningIntentReview extends StatelessWidget {
           ),
         const SizedBox(height: 10),
         if (voting != null)
-          HazeSurface(
-            color: Theme.of(context).brightness == Brightness.dark
-                ? const Color(0xFF15382A)
-                : const Color(0xFFE3F6EB),
-            child: Row(
-              children: [
-                VaultIcon(
-                  VaultGlyph.checkCircle,
-                  color: Theme.of(context).brightness == Brightness.dark
-                      ? const Color(0xFF83D9AC)
-                      : const Color(0xFF005B35),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    ScreenCopy.noFundsSent,
-                    style: text.bodyMedium?.copyWith(
-                      color: Theme.of(context).brightness == Brightness.dark
-                          ? const Color(0xFF83D9AC)
-                          : const Color(0xFF005B35),
+          Semantics(
+            container: true,
+            child: HazeSurface(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  VaultIcon(VaultGlyph.info, size: 20, color: heading),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      ScreenCopy.noFundsSent,
+                      style: text.bodyMedium?.copyWith(
+                        color: heading,
+                        fontSize: 15,
+                        height: 21 / 15,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           )
         else if (publicRecipient)
@@ -540,8 +551,8 @@ class SigningIntentReview extends StatelessWidget {
             label: voting == null
                 ? ScreenCopy.transactionDetails
                 : ScreenCopy.delegationDetails,
-            reviewNavigation: voting == null,
-            leading: voting == null ? const VaultIcon(VaultGlyph.list) : null,
+            reviewNavigation: true,
+            leading: const VaultIcon(VaultGlyph.list),
             semanticsIdentifier: voting == null
                 ? VaultSemanticIds.reviewTransactionDetails
                 : VaultSemanticIds.reviewDelegationDetails,
@@ -679,36 +690,53 @@ class IntentSummaryRow extends StatelessWidget {
     constraints: BoxConstraints(minHeight: strong ? 52 : 48),
     child: Padding(
       padding: const EdgeInsets.symmetric(vertical: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: strong
-                    ? Theme.of(context).colorScheme.onSurface
-                    : context.secondaryText,
-                fontSize: 15,
-                fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
-              ),
+      child: LayoutBuilder(
+        builder: (context, bounds) {
+          final stacked = HazeFactRow.stacks(context, bounds.maxWidth);
+          final labelWidget = Text(
+            label,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: strong
+                  ? Theme.of(context).colorScheme.onSurface
+                  : context.secondaryText,
+              fontSize: 15,
+              fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            flex: 2,
-            child: Align(
-              alignment: Alignment.topRight,
-              child: amountZat == null
-                  ? Text(value ?? '', textAlign: TextAlign.end)
-                  : HazeAmountText(
-                      amountZat!,
-                      style: HazeType.value.copyWith(fontSize: 14),
-                      textAlign: TextAlign.end,
+          );
+          final valueWidget = amountZat == null
+              ? Text(
+                  value ?? '',
+                  textAlign: stacked ? TextAlign.start : TextAlign.end,
+                )
+              : HazeAmountText(
+                  amountZat!,
+                  style: HazeType.value.copyWith(fontSize: 14),
+                  textAlign: stacked ? TextAlign.start : TextAlign.end,
+                );
+          return stacked
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    labelWidget,
+                    const SizedBox(height: 4),
+                    valueWidget,
+                  ],
+                )
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: labelWidget),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 2,
+                      child: Align(
+                        alignment: Alignment.topRight,
+                        child: valueWidget,
+                      ),
                     ),
-            ),
-          ),
-        ],
+                  ],
+                );
+        },
       ),
     ),
   );

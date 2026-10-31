@@ -8,12 +8,14 @@ import 'package:vault/data/native_signing_round_review.dart';
 import 'package:vault/data/review.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
+import 'package:vault/ui/copy/app_copy.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/independent_batch_review_body.dart';
 import 'package:vault/ui/review_route.dart';
 import 'package:vault/ui/signing_intent_review.dart';
 import 'package:vault/ui/spend_review_body.dart';
 import 'package:vault/ui/verified_value_flow.dart';
+import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart';
@@ -468,4 +470,210 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  for (final scale in [1.0, 2.0]) {
+    testWidgets(
+      'summary rows keep exact values and stack at large text $scale',
+      (tester) async {
+        configureCaptureViewport(tester, (
+          name: 'summary',
+          size: scale == 1 ? const Size(390, 844) : const Size(320, 740),
+          textScale: scale,
+          brightness: Brightness.light,
+        ));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: Scaffold(
+              body: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: const IntentSummaryRow(
+                  label: ScreenCopy.networkFee,
+                  amountZat: 115000,
+                ),
+              ),
+            ),
+          ),
+        );
+        final label = find.text(ScreenCopy.networkFee);
+        final value = find.byType(HazeAmountText);
+        expect(tester.widget<HazeAmountText>(value).amount, 115000);
+        if (scale == 2) {
+          expect(
+            tester.getTopLeft(value).dy - tester.getBottomLeft(label).dy,
+            closeTo(4, .01),
+          );
+          expect(tester.getTopLeft(value).dx, tester.getTopLeft(label).dx);
+          expect(
+            tester.widget<HazeAmountText>(value).textAlign,
+            TextAlign.start,
+          );
+        } else {
+          expect(tester.getTopLeft(value).dy, tester.getTopLeft(label).dy);
+          expect(
+            tester.getTopLeft(value).dx,
+            greaterThan(tester.getTopLeft(label).dx),
+          );
+          expect(tester.widget<HazeAmountText>(value).textAlign, TextAlign.end);
+        }
+        const memo =
+            'A complete memo remains readable at the selected text size.';
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: const Scaffold(
+              body: Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16),
+                child: IntentSummaryRow(label: ScreenCopy.memo, value: memo),
+              ),
+            ),
+          ),
+        );
+        final memoLabel = find.text(ScreenCopy.memo);
+        final memoValue = find.text(memo);
+        expect(memoValue, findsOneWidget);
+        if (scale == 2) {
+          expect(
+            tester.getTopLeft(memoValue).dy -
+                tester.getBottomLeft(memoLabel).dy,
+            closeTo(4, .01),
+          );
+          expect(
+            tester.getTopLeft(memoValue).dx,
+            tester.getTopLeft(memoLabel).dx,
+          );
+          expect(tester.widget<Text>(memoValue).textAlign, TextAlign.start);
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'delegation uses neutral information and shared navigation $brightness',
+      (tester) async {
+        final service = RecordingSharedSpendService(canonicalRound: true);
+        addTearDown(service.dispose);
+        final source = service.votingRoundReview('ab' * 32);
+        final round = NativeSigningRoundReview.fromNative(
+          source,
+          expectedBinding: source['review_binding'] as String,
+        );
+        final semantics = tester.ensureSemantics();
+        try {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(brightness),
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: SigningIntentReview(
+                    amountZat: round.voting!.delegatedAmountZat,
+                    action: ScreenCopy.youDelegate,
+                    accountName: AccountDisplayName.defaultAccount0,
+                    roundReview: round,
+                    detailsContent: const SizedBox.shrink(),
+                  ),
+                ),
+              ),
+            ),
+          );
+          final notice = find.text(ScreenCopy.noFundsSent);
+          final text = tester.widget<Text>(notice);
+          final heading = Theme.of(tester.element(notice))
+              .colorScheme
+              .onSurface;
+          expect(text.style!.color, heading);
+          expect(text.style!.fontSize, 15);
+          expect(text.style!.height, 21 / 15);
+          expect(text.style!.fontWeight, FontWeight.w500);
+          expect(tester.getSemantics(notice).label, ScreenCopy.noFundsSent);
+          final card = find
+              .ancestor(of: notice, matching: find.byType(HazeSurface))
+              .first;
+          expect(
+            tester.widget<HazeSurface>(card).padding,
+            const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          );
+          final material = tester.widget<Material>(
+            find.descendant(of: card, matching: find.byType(Material)).first,
+          );
+          expect(
+            material.color,
+            Theme.of(tester.element(card)).colorScheme.surface,
+          );
+          expect(material.borderRadius, BorderRadius.circular(16));
+          final icon = tester.widget<VaultIcon>(findVaultIcon(VaultGlyph.info));
+          expect(icon.size, 20);
+          expect(icon.color, heading);
+          expect(findVaultIcon(VaultGlyph.checkCircle), findsNothing);
+          final row = tester.widget<HazeDetailsRow>(
+            find.widgetWithText(HazeDetailsRow, ScreenCopy.delegationDetails),
+          );
+          final navigationText = tester.widget<Text>(
+            find.text(ScreenCopy.delegationDetails),
+          );
+          expect(navigationText.style!.fontSize, 15);
+          expect(navigationText.style!.height, 21 / 15);
+          expect(navigationText.style!.fontWeight, FontWeight.w500);
+          expect(row.reviewNavigation, isTrue);
+          expect(row.leading, isA<VaultIcon>());
+          expect((row.leading! as VaultIcon).glyph, VaultGlyph.list);
+          expect(
+            row.semanticsIdentifier,
+            VaultSemanticIds.reviewDelegationDetails,
+          );
+          expect(tester.takeException(), isNull);
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+  }
+  for (final scale in [1.0, 2.0]) {
+    for (final passphrase in [false, true]) {
+      testWidgets(
+        'from context preserves testnet with long alias and badge $scale $passphrase',
+        (tester) async {
+          configureCaptureViewport(tester, (
+            name: 'from',
+            size: scale == 1 ? const Size(390, 844) : const Size(320, 740),
+            textScale: scale,
+            brightness: Brightness.light,
+          ));
+          final review = spendReviewFixture('migration-full-precision');
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.light),
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: SigningIntentReview(
+                    amountZat: 14222500001,
+                    action: ScreenCopy.youMove,
+                    review: review,
+                    accountName: AccountDisplayName.fromLocalInput(
+                      'Daily spending wallet kept offline for family',
+                    ),
+                    isPassphraseWallet: passphrase,
+                    detailsContent: const SizedBox.shrink(),
+                  ),
+                ),
+              ),
+            ),
+          );
+          final from = find.byKey(const ValueKey('intent-from-alias'));
+          final network = find.text(' · ${ScreenCopy.zcashTestnet}');
+          expect(network, findsOneWidget);
+          final source = find.byKey(const ValueKey('verified-value-source'));
+          expect(
+            find.descendant(of: source, matching: network),
+            findsOneWidget,
+          );
+          expect(tester.widget<Text>(from).maxLines, 2);
+          if (passphrase) {
+            expect(find.text(AppCopy.passphraseWallet), findsOneWidget);
+          }
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
 }

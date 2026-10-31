@@ -12,6 +12,7 @@ import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/data/qr_lifetime.dart';
+import 'package:vault/data/spend_review.dart';
 import 'package:vault/data/unified_scan_service.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
@@ -835,6 +836,10 @@ void main() {
       final value = rig(finishReply: finish);
       await _reachReview(tester, value);
       expectRequestBodyTop(tester, bottom: 0);
+      expect(
+        find.byKey(const ValueKey('review-request-context')),
+        findsNothing,
+      );
       final frozen = value.controller.review;
       final signing = value.controller.approve();
       await value.flush();
@@ -903,6 +908,109 @@ void main() {
     });
   }
 
+  for (final scale in [1.0, 2.0]) {
+    testWidgets(
+      'linked request context stays before sender through approval $scale',
+      (tester) async {
+        configureCaptureViewport(tester, (
+          name: 'context',
+          size: scale == 1 ? const Size(390, 844) : const Size(320, 740),
+          textScale: scale,
+          brightness: Brightness.light,
+        ), safeArea: true);
+        final native = jsonDecode(
+          File('test/fixtures/signing_round_owned_transparent_review.json')
+              .readAsStringSync(),
+        ) as Map<String, dynamic>;
+        final service = RecordingSharedSpendService(
+          canonicalRound: true,
+          roundReviewBuilder: (id) => {
+            ...native,
+            'operation_id': id,
+            'review_binding': sharedSpendFixtureHandle,
+          },
+        )..installChannel();
+        final controller = SharedRequestController(
+          service,
+          waitForHiddenFrame: () async {},
+          camera: _AllowedCamera(),
+          expectedNetwork: SpendNetwork.mainnet,
+        );
+        addTearDown(() async {
+          if (controller.hasOwner) await controller.close(terminal: true);
+          controller.dispose();
+          await service.dispose();
+        });
+        final finish = Completer<void>();
+        service.onFinish = (id, binding) async {
+          await finish.future;
+          return service.response(id, binding);
+        };
+        await controller.start();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: SharedRequestScreen(
+              controller: controller,
+              onExit: controller.close,
+              cameraBuilder: _CameraPreview().build,
+              presentationService: _PresentationService(),
+            ),
+          ),
+        );
+        service.emitScanReady(controller.operationId!);
+        await _pumpFrames(tester);
+        await _finishScanCompletion(tester);
+        expect(controller.phase, RequestPhase.reviewing);
+        void expectContext() {
+          final group = find.byKey(const ValueKey('review-request-context'));
+          final position = find.text(ScreenCopy.requestOf(2, 2));
+          final linked = find.text(ScreenCopy.linkedSequence);
+          final sender = find.byKey(const ValueKey('verified-value-source'));
+          expect(linked, findsOneWidget);
+          expect(
+            find.descendant(of: group, matching: position),
+            findsOneWidget,
+          );
+          expect(find.descendant(of: group, matching: linked), findsOneWidget);
+          expect(
+            tester.getTopLeft(group).dy -
+                tester.getBottomLeft(find.byType(AppBar)).dy,
+            closeTo(20, .01),
+          );
+          expect(
+            tester.getTopLeft(linked).dy,
+            tester.getBottomLeft(position).dy,
+          );
+          expect(
+            tester.getTopLeft(sender).dy - tester.getBottomLeft(group).dy,
+            closeTo(16, .01),
+          );
+          for (final item in [position, linked]) {
+            final style = tester.widget<Text>(item).style!;
+            expect(style.fontSize, 14);
+            expect(style.height, 21 / 14);
+            expect(style.color, tester.element(item).secondaryText);
+          }
+          expect(find.text(ScreenCopy.zcashTestnet), findsNothing);
+          expect(find.text(' · ${ScreenCopy.zcashTestnet}'), findsNothing);
+        }
+
+        expectContext();
+        final frozen = controller.review;
+        final signing = controller.approve();
+        await _pumpFrames(tester);
+        expect(controller.phase, RequestPhase.authorizing);
+        expect(controller.review, same(frozen));
+        expectContext();
+        finish.complete();
+        await signing;
+        await _pumpFrames(tester);
+        await _closeController(tester, controller);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
   testWidgets('common request remaining round owns the sole header close', (
     tester,
   ) async {

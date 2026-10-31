@@ -578,11 +578,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                       mainAxisAlignment:
                                           MainAxisAlignment.start,
                                       children: [
-                                        if (roundLabel != null &&
-                                            showingReview) ...[
-                                          Text(roundLabel),
-                                          const SizedBox(height: 12),
-                                        ],
                                         if (showingResponse) ...[
                                           Text(
                                             votingRound != null
@@ -674,12 +669,51 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                             ),
                                           ),
                                         ] else if (showingReview) ...[
-                                          if ((roundReview?.network ??
-                                                  batchReview?.network ??
-                                                  review!.network) ==
-                                              SpendNetwork.testnet) ...[
-                                            const Text(ScreenCopy.zcashTestnet),
-                                            const SizedBox(height: 12),
+                                          if (roundLabel != null ||
+                                              (roundReview?.isPayment == true &&
+                                                  roundReview!
+                                                      .intermediates
+                                                      .isNotEmpty)) ...[
+                                            Column(
+                                              key: const ValueKey(
+                                                'review-request-context',
+                                              ),
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.stretch,
+                                              children: [
+                                                if (roundLabel != null)
+                                                  Text(
+                                                    roundLabel,
+                                                    style: Theme.of(context)
+                                                        .textTheme
+                                                        .bodySmall
+                                                        ?.copyWith(
+                                                          color: context
+                                                              .secondaryText,
+                                                          fontSize: 14,
+                                                          height: 21 / 14,
+                                                        ),
+                                                  ),
+                                                if (roundReview?.isPayment ==
+                                                        true &&
+                                                    roundReview!
+                                                        .intermediates
+                                                        .isNotEmpty)
+                                                  Text(
+                                                    ScreenCopy.linkedSequence,
+                                                    style: Theme.of(context)
+                                                        .textTheme
+                                                        .bodySmall
+                                                        ?.copyWith(
+                                                          color: context
+                                                              .secondaryText,
+                                                          fontSize: 14,
+                                                          height: 21 / 14,
+                                                        ),
+                                                  ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 16),
                                           ],
                                           if (controller.hasTimedBudget &&
                                               controller.remaining <=
@@ -718,12 +752,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                               roundReview: roundReview,
                                               batchReview: batchReview,
                                               review: review,
-                                              detailsIncludeAccount:
-                                                  !singleSendRoundDetails &&
-                                                  (review == null ||
-                                                      !isSingleSendDetailsReview(
-                                                        review,
-                                                      )),
+                                              detailsIncludeAccount: false,
                                               detailsContent:
                                                   singleSendRoundDetails
                                                   ? SpendReviewDetails(
