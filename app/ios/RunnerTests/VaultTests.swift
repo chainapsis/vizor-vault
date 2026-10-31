@@ -787,7 +787,7 @@ final class VaultTests: XCTestCase {
 
   #if VAULT_NATIVE_POLISH_CAPTURE
   func testN1PassphraseCatalog() throws {
-    for profile in NativePolishCapture.n1Profiles.prefix(1) {
+    for profile in NativePolishCapture.n1Profiles {
       let keychain = SyntheticVaultKeychain()
       let coordinator = IOSVaultCoordinator(testKeychain: keychain,
         testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
@@ -804,6 +804,7 @@ final class VaultTests: XCTestCase {
         controller = IOSPassphraseViewController(id: "n1-public-passphrase", coordinator: coordinator,
           storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
         controller.overrideUserInterfaceStyle = profile.style
+        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
         controller.setTestCapture { .safe }; controller.testFocus = { _ in }
         presenter.present(controller, animated: false) { shown.fulfill() }
       }
@@ -813,21 +814,15 @@ final class VaultTests: XCTestCase {
         guard controller.testFirstField.isSecureTextEntry, controller.testConfirmationField.isSecureTextEntry else {
           throw NSError(domain: "CleartextPassphraseCaptureRefused", code: 1)
         }
-        try NativePolishCapture.record("passphrase-entry", profile: profile, controller: controller, test: self)
-        controller.testFirstField.becomeFirstResponder()
       }
-      if profile.width == 390 {
-        try NativePolishCapture.keyboardCheckpoint("n1-passphrase-entry-" + profile.name, test: self)
-      }
+      try NativePolishCapture.captureState("passphrase-entry", profile: profile, controller: controller, test: self, keyboard: true, field: controller.testFirstField)
+      try polishOnMain { controller.testSubmit() }
+      NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
+      try NativePolishCapture.captureState("passphrase-input-error", profile: profile, controller: controller, test: self, keyboard: true, field: controller.testFirstField)
       try polishOnMain {
-        controller.testSubmit()
-        try NativePolishCapture.record("passphrase-input-error", profile: profile, controller: controller, test: self)
-        controller.testFillPublicFixture()
-        try NativePolishCapture.record("passphrase-masked", profile: profile, controller: controller, test: self)
-        controller.testConfirmationField.becomeFirstResponder()
-      }
-      if profile.width == 390 {
-        try NativePolishCapture.keyboardCheckpoint("n1-passphrase-masked-" + profile.name, test: self)
+        controller.testFirstField.text = "public fixture"
+        controller.testConfirmationField.text = "public fixture"
+        controller.testFirstField.sendActions(for: .editingChanged)
       }
       onMain { controller.testCancelButton.sendActions(for: .touchUpInside) }
       wait(for: [done], timeout: 8)
@@ -847,13 +842,11 @@ final class VaultTests: XCTestCase {
         window.rootViewController!.present(phrase, animated: false)
       }
       wait(for: [reading], timeout: 8)
-      try polishOnMain { try NativePolishCapture.record("phrase-unlock", profile: profile, controller: phrase, test: self) }
+      try NativePolishCapture.captureState("phrase-unlock", profile: profile, controller: phrase, test: self)
       keychain.onCopy = nil; releaseRead.signal()
       wait(for: [phraseReady], timeout: 8)
-      try polishOnMain {
-        try NativePolishCapture.record("phrase-words", profile: profile, controller: phrase, test: self)
-        phrase.close()
-      }
+      try NativePolishCapture.captureState("phrase-words", profile: profile, controller: phrase, test: self)
+      onMain { phrase.close() }
       wait(for: [phraseDone], timeout: 8)
       let removalReady = expectation(description: "N1 public removal shown")
       let removalDone = expectation(description: "N1 public removal dismissed")
@@ -864,16 +857,16 @@ final class VaultTests: XCTestCase {
         window.rootViewController!.present(removal, animated: false) { removalReady.fulfill() }
       }
       wait(for: [removalReady], timeout: 8)
+      try NativePolishCapture.captureState("retire-confirm", profile: profile, controller: removal, test: self)
       try polishOnMain {
-        try NativePolishCapture.record("retire-confirm", profile: profile, controller: removal, test: self)
         let ack = try XCTUnwrap(NativeRecoveryTestUI.descendants(removal.view).compactMap { $0 as? UIButton }
           .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.retirementAcknowledge })
         ack.sendActions(for: .touchUpInside)
-        try NativePolishCapture.record("retire-confirm-selected", profile: profile, controller: removal, test: self)
-        removal.setAuthenticating(true)
-        try NativePolishCapture.record("retire-pending", profile: profile, controller: removal, test: self)
-        removal.dismissVerified { _ in removalDone.fulfill() }
       }
+      try NativePolishCapture.captureState("retire-checked", profile: profile, controller: removal, test: self)
+      onMain { removal.setAuthenticating(true) }
+      try NativePolishCapture.captureState("retire-pending", profile: profile, controller: removal, test: self)
+      onMain { removal.dismissVerified { _ in removalDone.fulfill() } }
       wait(for: [removalDone], timeout: 8)
       try polishOnMain {
         let appearance = IOSPrivacyCoverAppearance()
@@ -914,24 +907,8 @@ final class VaultTests: XCTestCase {
         }
         controller.testFillPublicFixture()
         XCTAssertTrue(controller.testSpaceWarningVisible)
-        controller.testConfirmationField.becomeFirstResponder()
-        try NativePolishCapture.record("passphrase-space-warning", profile: profile, controller: controller, test: self)
       }
-      if profile.width == 390 {
-        let keyboardReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-          controller.view.keyboardLayoutGuide.layoutFrame.height > controller.view.safeAreaInsets.bottom + 1
-        }, object: nil)
-        wait(for: [keyboardReady], timeout: 5)
-        try polishOnMain {
-          controller.view.layoutIfNeeded()
-          let warning = controller.testSpaceWarningView
-          let scroll = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIScrollView }.first)
-          scroll.scrollRectToVisible(warning.convert(warning.bounds, to: scroll), animated: false)
-          controller.view.layoutIfNeeded()
-          XCTAssertTrue(scroll.bounds.insetBy(dx: -1, dy: -1).contains(warning.convert(warning.bounds, to: scroll)))
-        }
-        try NativePolishCapture.keyboardCheckpoint("passphrase-space-warning-" + profile.name, test: self)
-      }
+      try NativePolishCapture.captureState("passphrase-space-warning", profile: profile, controller: controller, test: self, keyboard: true, field: controller.testConfirmationField)
       onMain { controller.testCancelButton.sendActions(for: .touchUpInside) }
       wait(for: [done], timeout: 8)
       onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
@@ -1185,7 +1162,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
       testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
     onMain { coordinator.didBecomeActive() }; create(coordinator)
-    for profile in NativePolishCapture.profiles.prefix(2) {
+    for profile in NativePolishCapture.n1Profiles {
       let shown = expectation(description: "public masked secure keyboard shown")
       let done = expectation(description: "public masked secure keyboard closed")
       var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
@@ -1197,20 +1174,23 @@ final class VaultTests: XCTestCase {
         controller = IOSPassphraseViewController(id: "polish-keyboard", coordinator: coordinator,
           storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
         controller.overrideUserInterfaceStyle = profile.style
+        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
         controller.setTestCapture { .safe }; controller.testFocus = { _ in }
         presenter.present(controller, animated: false) { shown.fulfill() }
       }
       wait(for: [shown], timeout: 8)
+      NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
       onMain {
         XCTAssertTrue(controller.testFirstField.isSecureTextEntry && controller.testConfirmationField.isSecureTextEntry)
         XCTAssertTrue(controller.testFirstField.text?.isEmpty ?? true)
         XCTAssertTrue(controller.testConfirmationField.text?.isEmpty ?? true)
-        controller.testFillPublicFixture()
+        controller.testFirstField.text = "public capture fixture"
+        controller.testConfirmationField.text = "public capture fixture"
+        controller.testFirstField.sendActions(for: .editingChanged)
         XCTAssertFalse(controller.testFirstField.text?.isEmpty ?? true)
         XCTAssertFalse(controller.testConfirmationField.text?.isEmpty ?? true)
-        controller.testFirstField.becomeFirstResponder()
       }
-      try NativePolishCapture.keyboardCheckpoint("passphrase-masked-" + profile.name, test: self)
+      try NativePolishCapture.captureState("passphrase-masked", profile: profile, controller: controller, test: self, keyboard: true, field: controller.testConfirmationField)
       onMain { controller.testCancelButton.sendActions(for: .touchUpInside) }
       wait(for: [done], timeout: 8)
       onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }

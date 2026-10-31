@@ -9,7 +9,7 @@ final class IOSRetirementViewController: UIViewController {
   private let acknowledgment = UIButton(type: .system)
   private let primary = UIButton(type: .system)
   private let keep = UIButton(type: .system)
-  private let status = UILabel()
+  private lazy var status = IOSNativeTextLabel(size: 14, lineHeight: 21)
   private var confirm: (() -> Void)?
   private var cancel: (() -> Void)?
   private var observers: [NSObjectProtocol] = []
@@ -72,17 +72,17 @@ final class IOSRetirementViewController: UIViewController {
     NSLayoutConstraint.activate([
       scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
       scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-      keep.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      keep.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
       keep.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
       keep.widthAnchor.constraint(equalToConstant: 44), keep.heightAnchor.constraint(equalToConstant: 44),
-      scroll.topAnchor.constraint(equalTo: keep.bottomAnchor, constant: 16),
+      scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 56),
       scroll.bottomAnchor.constraint(equalTo: dock.topAnchor, constant: -16),
       dock.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
       dock.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
       dock.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
       column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
       column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
-      column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 8),
+      column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20),
       column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
       column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32),
     ])
@@ -305,8 +305,9 @@ final class IOSRetirementViewController: UIViewController {
   }
   @objc private func keepWallet() { cancel?() }
   @discardableResult
-  private func makeText(_ text: String, size: CGFloat = 16, weight: String = "Regular") -> UILabel {
-    let label = UILabel(); label.text = text; label.numberOfLines = 0
+  private func makeText(_ text: String, size: CGFloat = 15, weight: String = "Regular") -> UILabel {
+    let label = IOSNativeTextLabel(size: size, weight: weight, lineHeight: size == 14 ? 21 : 22)
+    label.text = text
     label.font = IOSRecoveryStyle.font(size, weight); label.adjustsFontForContentSizeCategory = true
     label.textColor = size == 28 ? IOSRecoveryStyle.heading : IOSRecoveryStyle.body
     if size == 28 { label.accessibilityTraits.insert(.header) }
@@ -339,17 +340,19 @@ final class IOSRetirementViewController: UIViewController {
   private func refreshAcknowledgmentConfiguration() {
     guard var configuration = acknowledgment.configuration else { return }
     let ink = acknowledgment.isEnabled ? IOSRecoveryStyle.heading : IOSRecoveryStyle.secondary
-    let symbol = acknowledgment.isSelected ? "checkmark.square.fill" : "square"
     let environment = traitCollection
-    configuration.image = UIImage(systemName: symbol,
-      withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .medium))
+    configuration.image = confirmationImage(selected: acknowledgment.isSelected)
     configuration.baseForegroundColor = ink
-    let mark = acknowledgment.isSelected ? IOSRecoveryStyle.plumForeground : ink
-    configuration.imageColorTransformer = UIConfigurationColorTransformer { _ in mark }
+    configuration.imageColorTransformer = nil
     configuration.background.backgroundColor = IOSRecoveryStyle.base
     configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
       var result = attributes
-      result.font = IOSRecoveryStyle.font(15, "Regular", compatibleWith: environment)
+      let font = IOSRecoveryStyle.font(15, "Regular", compatibleWith: environment)
+      result.font = font
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.minimumLineHeight = font.pointSize * 22 / 15
+      paragraph.maximumLineHeight = paragraph.minimumLineHeight
+      result.paragraphStyle = paragraph
       result.foregroundColor = ink
       return result
     }
@@ -359,6 +362,23 @@ final class IOSRetirementViewController: UIViewController {
     acknowledgment.invalidateIntrinsicContentSize()
     acknowledgment.setNeedsLayout()
     column.setNeedsLayout()
+  }
+  private func confirmationImage(selected: Bool) -> UIImage {
+    let renderer = UIGraphicsImageRenderer(size: CGSize(width: 22, height: 22))
+    return renderer.image { _ in
+      let rect = CGRect(x: 0, y: 0, width: 22, height: 22)
+      (selected ? IOSRecoveryStyle.plumForeground : IOSRecoveryStyle.base).resolvedColor(with: traitCollection).setFill()
+      UIBezierPath(roundedRect: rect, cornerRadius: 6).fill()
+      if selected {
+        IOSRecoveryStyle.role(0xFFFFFF, 0x1B1F1F).resolvedColor(with: traitCollection).setStroke()
+        let check = UIBezierPath(); check.lineWidth = 2.3; check.lineCapStyle = .round; check.lineJoinStyle = .round
+        check.move(to: CGPoint(x: 6, y: 11)); check.addLine(to: CGPoint(x: 9.5, y: 14.5)); check.addLine(to: CGPoint(x: 16, y: 7.5)); check.stroke()
+      } else {
+        IOSRecoveryStyle.heading.resolvedColor(with: traitCollection).setStroke()
+        let edge = UIBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), cornerRadius: 5)
+        edge.lineWidth = 2; edge.stroke()
+      }
+    }.withRenderingMode(.alwaysOriginal)
   }
   private func postBusyFocus() {
     guard !busyFocusScheduled else { return }

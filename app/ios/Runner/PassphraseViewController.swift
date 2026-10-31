@@ -42,10 +42,10 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private lazy var confirmationLabel = inputLabel(IOSNativeCopy.confirmPassphrase)
   private lazy var firstGroup = inputGroup(label: firstLabel, field: first)
   private lazy var confirmationGroup = inputGroup(label: confirmationLabel, field: confirmation)
-  private let errorLabel = UILabel()
+  private lazy var errorLabel = IOSNativeTextLabel(size: 14, weight: "Medium", lineHeight: 20)
   private let errorGroup = UIStackView()
   private let spaceWarningGroup = UIStackView()
-  private let spaceWarningLabel = UILabel()
+  private lazy var spaceWarningLabel = IOSNativeTextLabel(size: 14, weight: "Medium", lineHeight: 20)
   private lazy var submitButton = IOSRecoveryButton(title: IOSNativeCopy.openWallet, filled: true)
   private let cancelButton = UIButton(type: .system)
   #if DEBUG
@@ -121,8 +121,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     NSLayoutConstraint.activate([
       scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
       scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-      scroll.topAnchor.constraint(equalTo: cancelButton.bottomAnchor, constant: 16),
-      cancelButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 56),
+      cancelButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
       cancelButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
       cancelButton.widthAnchor.constraint(equalToConstant: 44),
       cancelButton.heightAnchor.constraint(equalToConstant: 44),
@@ -133,7 +133,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       restingBottom,
       column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
       column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
-      column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 16),
+      column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20),
       column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -16),
       column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32),
     ])
@@ -167,7 +167,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     spaceWarningGroup.isLayoutMarginsRelativeArrangement = true
     spaceWarningGroup.layoutMargins = UIEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
     let spaceIcon = UIImageView(image: IOSVaultIcon.warning.image)
-    spaceIcon.tintColor = IOSRecoveryStyle.role(0x9A5B00, 0xE6C48F); spaceIcon.contentMode = .scaleAspectFit
+    spaceIcon.tintColor = IOSRecoveryStyle.warning; spaceIcon.contentMode = .scaleAspectFit
     spaceIcon.isAccessibilityElement = false
     spaceIcon.widthAnchor.constraint(equalToConstant: 18).isActive = true
     spaceIcon.heightAnchor.constraint(equalToConstant: 18).isActive = true
@@ -592,10 +592,9 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       attachedWindow === view.window && attachedScene === view.window?.windowScene
   }
 
-  private func label(_ text: String, size: CGFloat = 16, weight: String = "Regular") -> UILabel {
-    let value = UILabel()
+  private func label(_ text: String, size: CGFloat = 15, weight: String = "Regular") -> UILabel {
+    let value = IOSNativeTextLabel(size: size, weight: weight, lineHeight: size == 14 ? 21 : 22)
     value.text = text
-    value.numberOfLines = 0
     value.font = IOSRecoveryStyle.font(size, weight)
     value.adjustsFontForContentSizeCategory = true
     value.textColor = size == 28 ? IOSRecoveryStyle.heading : IOSRecoveryStyle.body
