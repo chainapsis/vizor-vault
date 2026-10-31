@@ -13,6 +13,7 @@ import 'package:vault/data/setup_metadata_service.dart';
 import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/settings_toggle.dart';
+import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
@@ -217,14 +218,44 @@ void main() {
       await precacheVisibleImages(tester);
       await tester.pumpAndSettle();
       final ownKey = ValueKey(
-        setting == 'network' ? 'testnet-switch' : 'qr-auto-close-switch',
+        setting == 'network' ? 'network-row' : 'qr-auto-close-switch',
       );
       final otherKey = ValueKey(
-        setting == 'network' ? 'qr-auto-close-switch' : 'testnet-switch',
+        setting == 'network' ? 'qr-auto-close-switch' : 'network-row',
       );
       final tile = find.byKey(ownKey);
       await Scrollable.ensureVisible(tester.element(tile), alignment: 1);
       await tester.pumpAndSettle();
+      if (setting == 'network') {
+        final original = tester.widget<HazeSettingsRow>(tile);
+        expect(original.onTap, isNotNull);
+        final geometry = tester.getRect(tile);
+        final otherGeometry = tester.getRect(find.byKey(otherKey));
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('network-testnet-option')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(app.busy, isTrue);
+        final pending = tester.widget<HazeSettingsRow>(tile);
+        expect(pending.onTap, isNull);
+        expect(pending.value, original.value);
+        final semantics = tester.getSemantics(tile).getSemanticsData();
+        expect(semantics.flagsCollection.isEnabled, Tristate.isFalse);
+        expect(semantics.hasAction(SemanticsAction.tap), isFalse);
+        expect(vaultControl(VaultSemanticIds.settingsNetwork), findsOneWidget);
+        expect(tester.getRect(tile), geometry);
+        expect(tester.getRect(find.byKey(otherKey)), otherGeometry);
+        nativeReply.completeError(PlatformException(code: 'vault_cancelled'));
+        await tester.pumpAndSettle();
+        final cancelled = tester.widget<HazeSettingsRow>(tile);
+        expect(cancelled.onTap, isNotNull);
+        expect(cancelled.value, original.value);
+        expect(app.busy, isFalse);
+        expect(tester.getRect(tile), geometry);
+        expect(tester.getRect(find.byKey(otherKey)), otherGeometry);
+        return;
+      }
       final own = find.descendant(
         of: tile,
         matching: find.byType(HazeSettingsToggle),
@@ -250,7 +281,7 @@ void main() {
       expect(
         vaultControl(
           setting == 'network'
-              ? VaultSemanticIds.settingsNetworkTestnet
+              ? VaultSemanticIds.settingsNetwork
               : VaultSemanticIds.settingsQrAutoClose,
         ),
         findsOneWidget,

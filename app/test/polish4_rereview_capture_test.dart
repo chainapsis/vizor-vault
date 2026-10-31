@@ -1,3 +1,5 @@
+import 'package:vault/ui/task_components.dart';
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -619,11 +621,11 @@ void main() {
       expect(find.textContaining('Loading'), findsNothing);
       expect(find.textContaining('could not'), findsNothing);
       expect(find.text('Account 0'), findsOneWidget);
-      final networkSwitch = tester.widget<HazeSettingsToggleTile>(
-        find.byKey(const ValueKey('testnet-switch')),
+      final networkSwitch = tester.widget<HazeSettingsRow>(
+        find.byKey(const ValueKey('network-row')),
       );
-      expect(networkSwitch.value, isFalse);
-      expect(networkSwitch.onChanged, isNotNull);
+      expect(networkSwitch.value, 'Mainnet');
+      expect(networkSwitch.onTap, isNotNull);
       final qrControl = find.byKey(const ValueKey('qr-auto-close-switch'));
       if (viewport.textScale == 1) {
         final qrSwitch = tester.widget<HazeSettingsToggleTile>(qrControl);

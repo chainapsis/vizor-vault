@@ -14,7 +14,6 @@ import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/setup_metadata_service.dart';
 import 'package:vault/data/vault_service.dart';
-import 'package:vault/ui/settings_toggle.dart';
 import 'package:vault/ui/account_avatar_picker.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
@@ -676,10 +675,10 @@ void _expectTransitionPaint(
   expect(find.text('Profile 06'), findsNothing);
   expect(find.text('Target'), findsNothing);
   expect(find.text('Profile 03'), findsNothing);
-  final toggle = tester.widget<HazeSettingsToggleTile>(
-    find.byKey(const ValueKey('testnet-switch')),
+  final network = tester.widget<HazeSettingsRow>(
+    find.byKey(const ValueKey('network-row')),
   );
-  expect(toggle.onChanged, isNull);
+  expect(network.onTap, isNull);
   expect(_accountGeometry(tester), idleGeometry);
 }
 
@@ -689,7 +688,7 @@ _AccountGeometry _accountGeometry(WidgetTester tester) {
   return (
     name: tester.getRect(find.byWidget(name)),
     profile: tester.getRect(find.byWidget(profile)),
-    nextAnchor: tester.getRect(find.byKey(const ValueKey('testnet-switch'))),
+    nextAnchor: tester.getRect(find.byKey(const ValueKey('network-row'))),
     avatarSlot: tester.getRect(find.byWidget(profile.trailing!)),
   );
 }

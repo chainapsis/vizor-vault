@@ -159,10 +159,12 @@ void main() {
       final inventory = Completer<VaultInventory>();
       vault.onInventory = () => inventory.future;
       await tester.ensureVisible(
-        vaultControl(VaultSemanticIds.settingsNetworkTestnet),
+        vaultControl(VaultSemanticIds.settingsNetwork),
       );
       await tester.pumpAndSettle();
-      await tester.tap(vaultControl(VaultSemanticIds.settingsNetworkTestnet));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsNetwork));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('network-testnet-option')));
       await tester.pump();
       network = 2;
       epoch++;

@@ -362,7 +362,7 @@ _Geometry _geometry(WidgetTester tester) {
   return (
     name: tester.getRect(find.byWidget(name)),
     profile: tester.getRect(find.byWidget(profile)),
-    nextAnchor: tester.getRect(find.byKey(const ValueKey('testnet-switch'))),
+    nextAnchor: tester.getRect(find.byKey(const ValueKey('network-row'))),
     avatarSlot: tester.getRect(find.byWidget(profile.trailing!)),
   );
 }

@@ -1367,24 +1367,27 @@ void main() {
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await tester.pumpAndSettle();
       expect(find.text('Account'), findsOneWidget);
-      expect(find.byKey(const ValueKey('testnet-switch')), findsOneWidget);
+      expect(find.byKey(const ValueKey('network-row')), findsOneWidget);
       final accountGroup = find
           .ancestor(
-            of: find.byKey(const ValueKey('testnet-switch')),
+            of: find.byKey(const ValueKey('network-row')),
             matching: find.byType(HazeSurface),
           )
           .first;
+      expect(
+        tester.getTopLeft(accountGroup).dy -
+            tester.getBottomLeft(find.byType(AppBar)).dy,
+        20,
+      );
       expect(
         find.descendant(of: accountGroup, matching: find.text('Name')),
         findsOneWidget,
       );
       expect(
         tester
-            .widget<HazeSettingsToggleTile>(
-              find.byKey(const ValueKey('testnet-switch')),
-            )
+            .widget<HazeSettingsRow>(find.byKey(const ValueKey('network-row')))
             .value,
-        isTrue,
+        'Testnet',
       );
       await tester.scrollUntilVisible(
         find.text('Version'),
@@ -1403,8 +1406,12 @@ void main() {
       expect(
         find.descendant(
           of: aboutGroup,
-          matching: find.byKey(const ValueKey('testnet-switch')),
+          matching: find.byKey(const ValueKey('network-row')),
         ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: aboutGroup, matching: find.byType(Divider)),
         findsNothing,
       );
       expect(find.text('Security'), findsNothing);
@@ -1413,7 +1420,26 @@ void main() {
         find.byKey(const ValueKey('one-time-address-verification-switch')),
       );
       expect(experimental.value, isFalse);
-      expect(experimental.subtitle, isNull);
+      expect(
+        (experimental.subtitle! as Text).data,
+        'When off, this phone refuses one-time address requests.',
+      );
+      final semanticsHandle = tester.ensureSemantics();
+      await tester.pump();
+      final experimentalSemantics = tester
+          .getSemantics(
+            find.byKey(const ValueKey('one-time-address-verification-switch')),
+          )
+          .getSemanticsData();
+      expect(
+        experimentalSemantics.label,
+        contains('One-time address verification'),
+      );
+      expect(
+        experimentalSemantics.label,
+        contains('When off, this phone refuses one-time address requests.'),
+      );
+      semanticsHandle.dispose();
       await tester.scrollUntilVisible(
         vaultControl(VaultSemanticIds.retirementEntry),
         160,

@@ -1,4 +1,5 @@
-import 'package:vault/ui/settings_toggle.dart';
+import 'package:vault/ui/task_components.dart';
+import 'package:vault/ui/vault_icon.dart';
 import 'package:vault/ui/copy/vault_copy.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -327,28 +328,55 @@ void main() {
     await precacheVisibleImages(tester);
     await tester.pumpAndSettle();
     expect(find.byType(SettingsScreen), findsOneWidget);
-    final testnetSwitch = find.byKey(const ValueKey('testnet-switch'));
-    await tester.scrollUntilVisible(testnetSwitch, 200);
+    final networkRow = find.byKey(const ValueKey('network-row'));
+    await tester.scrollUntilVisible(networkRow, 200);
     await tester.pumpAndSettle();
     await precacheVisibleImages(tester);
     await tester.pumpAndSettle();
-    expect(tester.widget<HazeSettingsToggleTile>(testnetSwitch).value, isFalse);
-    await tester.tap(testnetSwitch);
+    expect(tester.widget<HazeSettingsRow>(networkRow).value, 'Mainnet');
+    await tester.tap(networkRow);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('network-mainnet-option')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('network-testnet-option')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('network-mainnet-option')),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is VaultIcon && widget.glyph == VaultGlyph.check,
+        ),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('network-mainnet-option')));
+    await tester.pumpAndSettle();
+    expect(calls.where((call) => call.method == 'networkSwitch'), isEmpty);
+    expect(find.byKey(const ValueKey('network-mainnet-option')), findsNothing);
+    await tester.tap(networkRow);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('network-testnet-option')));
     await tester.pumpAndSettle();
     await precacheVisibleImages(tester);
     await tester.pumpAndSettle();
     expect(kSignerNetwork, 'testnet');
     expect(find.byType(SettingsScreen), findsOneWidget);
     expect(find.byType(HomeScreen), findsNothing);
-    expect(tester.widget<HazeSettingsToggleTile>(testnetSwitch).value, isTrue);
-    await tester.tap(testnetSwitch);
+    expect(tester.widget<HazeSettingsRow>(networkRow).value, 'Testnet');
+    await tester.tap(networkRow);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('network-mainnet-option')));
     await tester.pumpAndSettle();
     await precacheVisibleImages(tester);
     await tester.pumpAndSettle();
     expect(kSignerNetwork, 'mainnet');
     expect(find.byType(SettingsScreen), findsOneWidget);
     expect(find.byType(HomeScreen), findsNothing);
-    expect(tester.widget<HazeSettingsToggleTile>(testnetSwitch).value, isFalse);
+    expect(tester.widget<HazeSettingsRow>(networkRow).value, 'Mainnet');
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

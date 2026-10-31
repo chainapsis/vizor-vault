@@ -297,15 +297,15 @@ void main() {
         await tester.pumpAndSettle();
         final control = find.byKey(
           ValueKey(
-            scenario.startsWith('qr-')
-                ? 'qr-auto-close-switch'
-                : 'testnet-switch',
+            scenario.startsWith('qr-') ? 'qr-auto-close-switch' : 'network-row',
           ),
         );
-        final toggle = find.descendant(
-          of: control,
-          matching: find.byType(HazeSettingsToggle),
-        );
+        final toggle = scenario.startsWith('qr-')
+            ? find.descendant(
+                of: control,
+                matching: find.byType(HazeSettingsToggle),
+              )
+            : control;
         expect(toggle, findsOneWidget);
         await tester.ensureVisible(toggle);
         await tester.pumpAndSettle();
@@ -316,7 +316,21 @@ void main() {
             .toSet();
         final start = binding.clock.now();
         for (var frame = 0; frame <= 35; frame++) {
-          if (frame == 1) await tester.tap(toggle);
+          if (frame == 1) {
+            await tester.tap(toggle);
+            if (!scenario.startsWith('qr-')) {
+              await tester.pumpAndSettle();
+              await tester.tap(
+                find.byKey(
+                  ValueKey(
+                    kSignerNetwork == 'mainnet'
+                        ? 'network-testnet-option'
+                        : 'network-mainnet-option',
+                  ),
+                ),
+              );
+            }
+          }
           if (frame == 11) {
             if (scenario.startsWith('qr-')) {
               expect(qr.pending, isNotNull);

@@ -16,7 +16,6 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/request_controller.dart';
-import 'package:vault/ui/settings_toggle.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/vault_problem.dart';
@@ -395,20 +394,25 @@ void main() {
       await tester.tap(vaultControl(VaultSemanticIds.actionClose));
       await tester.pumpAndSettle();
       final originalNetwork = signerNetworkState.network;
-      final networkToggle = find.byKey(const ValueKey('testnet-switch'));
+      final networkToggle = find.byKey(const ValueKey('network-row'));
       await tester.scrollUntilVisible(networkToggle, 160);
       await Scrollable.ensureVisible(
         tester.element(networkToggle),
         alignment: 0.5,
       );
       await tester.pumpAndSettle();
-      final toggle = find.descendant(
-        of: networkToggle,
-        matching: find.byType(HazeSettingsToggle),
+      expect(networkToggle.hitTestable(), findsOneWidget);
+      await tester.tap(networkToggle.hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(
+          ValueKey(
+            originalNetwork == 1
+                ? 'network-testnet-option'
+                : 'network-mainnet-option',
+          ),
+        ),
       );
-      await tester.ensureVisible(toggle);
-      expect(toggle.hitTestable(), findsOneWidget);
-      await tester.tap(toggle.hitTestable());
       await tester.pumpAndSettle();
       expect(app.networkFailure, isNotNull);
       await tester.scrollUntilVisible(find.text('Details for support'), 160);
@@ -819,6 +823,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(app.hasLockedVault, isFalse);
+    final network = tester.widget<HazeSettingsRow>(
+      find.byKey(const ValueKey('network-row')),
+    );
+    expect(network.onTap, isNull);
+    expect(find.text('Create or restore your wallet first.'), findsOneWidget);
     expect(find.text('Recovery backup'), findsNothing);
     expect(find.text('View recovery words'), findsNothing);
     expect(find.text('My recovery words may be exposed'), findsNothing);

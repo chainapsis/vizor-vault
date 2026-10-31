@@ -147,6 +147,8 @@ abstract final class ShellCopy {
   static const name = 'Name';
   static const loading = 'Loading…';
   static const couldnTLoadTapToRetry = 'Couldn’t load. Tap to retry.';
+  static const network = 'Network';
+  static const mainnet = 'Mainnet';
   static const testnet = 'Testnet';
   static const createOrRestoreYourWalletFirst =
       'Create or restore your wallet first.';
@@ -154,6 +156,8 @@ abstract final class ShellCopy {
   static const protection = 'Protection';
   static const experimental = 'Experimental';
   static const oneTimeAddressVerification = 'One-time address verification';
+  static const oneTimeAddressVerificationDescription =
+      'When off, this phone refuses one-time address requests.';
   static const protectedBy = 'Protected by';
   static const notSetUp = 'Not set up';
   static const unlockYourPhoneToTurnAutomaticClosingOff =
