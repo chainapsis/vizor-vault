@@ -16,7 +16,7 @@ internal object AppAppearance {
     const val HOME_IMAGE_KEY = "vault_ui_home_art"
 
     enum class HomeImage(val wire: String) {
-        LETTER("letter"), RONIN("ronin"), DRAGON("dragon"), WARDEN("warden"), SEER("seer"), CAMP("camp");
+        LETTER("letter"), RONIN("ronin"), DRAGON("dragon"), WARDEN("warden"), SEER("seer"), CAMP("camp"), STAMP("stamp");
 
         companion object {
             fun parse(value: Any?): HomeImage? = entries.firstOrNull { it.wire == value }

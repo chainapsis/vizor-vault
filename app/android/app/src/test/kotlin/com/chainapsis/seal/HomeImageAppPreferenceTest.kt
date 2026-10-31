@@ -64,7 +64,7 @@ class HomeImageAppPreferenceTest {
         assertEquals(mapOf("version" to 1, "homeImage" to "letter"), read(activity).value)
         assertTrue(prefs.all.isEmpty())
         AppAppearance.write(activity, AppAppearance.Theme.DARK)
-        assertEquals(listOf("letter", "ronin", "dragon", "warden", "seer", "camp"), AppAppearance.HomeImage.entries.map { it.wire })
+        assertEquals(listOf("letter", "ronin", "dragon", "warden", "seer", "camp", "stamp"), AppAppearance.HomeImage.entries.map { it.wire })
         for (choice in AppAppearance.HomeImage.entries) {
             val result = Reply().also { reply -> reply.beforeSuccess = {
                 assertEquals(choice.wire, prefs.getString("vault_ui_home_art", null))

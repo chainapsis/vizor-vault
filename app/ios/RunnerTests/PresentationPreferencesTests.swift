@@ -868,6 +868,8 @@ private final class DroppedHomeImageDefaults: UserDefaults {
 
 final class AppHomeImageTests: XCTestCase {
   func testAppHomeImageParsesOnlyExactVersionShapeAndKnownIds() {
+    XCTAssertEqual(IOSAppHomeImage.allCases.map(\.rawValue),
+      ["letter", "ronin", "dragon", "warden", "seer", "camp", "stamp"])
     XCTAssertEqual(IOSAppHomeImageCommand.parse(method: "vaultHomeImageRead", arguments: ["version": 1]), .read)
     for image in IOSAppHomeImage.allCases {
       XCTAssertEqual(IOSAppHomeImageCommand.parse(method: "vaultHomeImageWrite",

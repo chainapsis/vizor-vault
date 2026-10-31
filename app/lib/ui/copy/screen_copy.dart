@@ -15,6 +15,7 @@ abstract final class ScreenCopy {
     'warden': 'Warden with the book',
     'seer': 'Seer at the crystal ball',
     'camp': 'Knight and kitten at the campfire',
+    'stamp': 'Knight sealing the letter',
   };
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address verification';

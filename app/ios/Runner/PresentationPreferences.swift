@@ -823,7 +823,7 @@ final class IOSAppAppearanceStore {
 
 /// App-wide artwork shares Theme's defaults domain, not a vault identity.
 enum IOSAppHomeImage: String, CaseIterable {
-  case letter, ronin, dragon, warden, seer, camp
+  case letter, ronin, dragon, warden, seer, camp, stamp
 }
 
 enum IOSAppHomeImageCommand: Equatable {

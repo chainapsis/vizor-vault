@@ -6,7 +6,8 @@
   "dragon",
   "warden",
   "seer",
-  "camp"
+  "camp",
+  "stamp"
  ],
  "home": {
   "letter": {
@@ -92,6 +93,20 @@
     -0.2
    ],
    "zcash_symbol": "shield"
+  },
+  "stamp": {
+   "file": "home_stamp.webp",
+   "size": [
+    1296,
+    2304
+   ],
+   "sha256": "e9b70cc388cb59bee7bdb1c95be2cc5dc94a6a31ab3dafbee49b25171f4a6021",
+   "draft_name": "Knight sealing the letter",
+   "alignment": [
+    0,
+    -1.0
+   ],
+   "zcash_symbol": "wax seal"
   }
  },
  "scan": {
@@ -165,6 +180,18 @@
    "alignment": [
     0,
     -0.26
+   ]
+  },
+  "stamp": {
+   "file": "scan_stamp.webp",
+   "size": [
+    1536,
+    864
+   ],
+   "sha256": "f707f0f5d7c0fc6d64ff1d1878fe279083c7c2034899c3304e298f6140bd4bcb",
+   "alignment": [
+    0,
+    0.3
    ]
   }
  },

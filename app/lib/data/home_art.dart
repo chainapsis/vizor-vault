@@ -6,7 +6,8 @@ enum HomeArt {
   dragon(homeAlignmentY: 0.0, scanAlignmentY: 0.08),
   warden(homeAlignmentY: -0.2, scanAlignmentY: -0.38),
   seer(homeAlignmentY: -0.4, scanAlignmentY: -0.5),
-  camp(homeAlignmentY: -0.2, scanAlignmentY: -0.26);
+  camp(homeAlignmentY: -0.2, scanAlignmentY: -0.26),
+  stamp(homeAlignmentY: -1.0, scanAlignmentY: 0.3);
 
   const HomeArt({required this.homeAlignmentY, required this.scanAlignmentY});
   static const defaultValue = HomeArt.letter;
