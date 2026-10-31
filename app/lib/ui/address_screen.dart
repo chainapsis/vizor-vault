@@ -42,6 +42,7 @@ class AddressScreen extends StatelessWidget {
       }
       final result = controller.verification;
       final verifying = controller.phase == AddressPhase.verifying;
+      final unavailable = result == null && !verifying;
       return ScanPresentationCommit(
         binding: controller.presentationPending ? result : null,
         onRendered: () => controller.acknowledgeRenderedResult(result!),
@@ -66,30 +67,39 @@ class AddressScreen extends StatelessWidget {
               absorbing: controller.presentationPending,
               child: SafeArea(
                 child: HazePage(
-                  verticalInset: HazeSpacing.lg,
+                  verticalInset: unavailable ? 0 : HazeSpacing.lg,
                   child: LayoutBuilder(
                     builder: (context, bounds) => ScrollAffordance(
-                      fadeEnabled: result != null,
+                      fadeEnabled: result != null || unavailable,
                       builder: (scroll) => SingleChildScrollView(
                         controller: scroll,
+                        padding: unavailable
+                            ? const EdgeInsets.only(
+                                top: 20,
+                                bottom: HazeSpacing.lg,
+                              )
+                            : EdgeInsets.zero,
                         child: ConstrainedBox(
                           constraints: BoxConstraints(
-                            minHeight: bounds.maxHeight,
+                            minHeight: unavailable
+                                ? math.max(
+                                    0.0,
+                                    bounds.maxHeight - 20 - HazeSpacing.lg,
+                                  )
+                                : bounds.maxHeight,
                           ),
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.start,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              if (result != null || verifying) ...[
-                                Center(
-                                  child: _AddressScopeLine(
-                                    account: accountName.signingLabel,
-                                    network:
-                                        signerNetworkState.signerNetworkLabel,
-                                  ),
+                              Center(
+                                child: _AddressScopeLine(
+                                  account: accountName.signingLabel,
+                                  network:
+                                      signerNetworkState.signerNetworkLabel,
                                 ),
-                                const SizedBox(height: 20),
-                              ],
+                              ),
+                              const SizedBox(height: 20),
                               if (result != null) ...[
                                 _AddressVerdictHeading(
                                   result: result,
@@ -124,17 +134,25 @@ class AddressScreen extends StatelessWidget {
                                   height: math.min(420.0, bounds.maxWidth),
                                 ),
                               ] else ...[
-                                const HazeStatusBlock(
+                                HazeStatusBlock(
                                   icon: VaultGlyph.shield,
                                   title: ScreenCopy.addressCheckUnavailable,
-                                  body: ScreenCopy.scanAddressAgain,
+                                  body: controller.message == null
+                                      ? ScreenCopy.scanAddressAgain
+                                      : controllerMessageText(
+                                          controller.message!,
+                                        ),
+                                  liveRegion: controller.message != null,
                                 ),
                               ],
-                              if (controller.message case final message?) ...[
+                              if (!unavailable &&
+                                  controller.message != null) ...[
                                 const SizedBox(height: 16),
                                 Semantics(
                                   liveRegion: true,
-                                  child: Text(controllerMessageText(message)),
+                                  child: Text(
+                                    controllerMessageText(controller.message!),
+                                  ),
                                 ),
                               ],
                             ],

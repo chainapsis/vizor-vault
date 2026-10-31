@@ -54,7 +54,6 @@ abstract final class VaultSemanticIds {
   static const actionScanNewRequest = 'vault.action.scan_new_request';
   static const actionRetry = 'vault.action.retry';
   static const actionBack = 'vault.action.back';
-  static const actionPageBack = 'vault.action.page_back';
   static const actionCancel = 'vault.action.cancel';
   static const actionClose = 'vault.action.close';
   static const actionPageClose = 'vault.action.page_close';

@@ -18,6 +18,7 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/model_copy.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
+import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
@@ -94,6 +95,83 @@ void main() {
     ];
     await Future.wait(loaders.map((loader) => loader.load()));
   });
+
+  for (final hasReason in [false, true]) {
+    testWidgets(
+      'unavailable address centers its reason and retains scope reason=$hasReason',
+      (tester) async {
+        final service = RecordingAddressService();
+        final controller = AddressController(
+          service,
+          camera: RequestCamera(),
+          waitForHiddenFrame: Future<void>.value,
+        );
+        addTearDown(() async {
+          await controller.close();
+          controller.dispose();
+          await service.privacy.close();
+        });
+        if (hasReason) {
+          await controller.start();
+          controller.acceptCameraResult(
+            controller.operationId!,
+            controller.scanHandle!,
+            {
+              'ok': true,
+              'handle': controller.scanHandle!,
+              'status': 'addressInvalid',
+            },
+          );
+        }
+        final semantics = tester.ensureSemantics();
+        try {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.light),
+              home: AddressScreen(
+                controller: controller,
+                accountName: AccountDisplayName.defaultAccount0,
+                onExit: controller.close,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final block = tester.widget<HazeStatusBlock>(
+            find.byType(HazeStatusBlock),
+          );
+          final body = hasReason
+              ? controllerMessageText(controller.message!)
+              : ScreenCopy.scanAddressAgain;
+          expect(block.body, body);
+          expect(block.liveRegion, hasReason);
+          expect(find.text(body), findsOneWidget);
+          expect(
+            tester.widget<Text>(find.text(body)).textAlign,
+            TextAlign.center,
+          );
+          if (hasReason) {
+            expect(find.text(ScreenCopy.scanAddressAgain), findsNothing);
+          }
+          final scope = find.byKey(const ValueKey('address-account-network'));
+          expect(scope, findsOneWidget);
+          expect(
+            tester.getRect(scope).top,
+            tester.getRect(find.byType(AppBar)).bottom + 20,
+          );
+          expect(
+            vaultControl(VaultSemanticIds.actionPageClose),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+        } finally {
+          await controller.close();
+          semantics.dispose();
+        }
+      },
+    );
+  }
+
   testWidgets(
     'checking keeps scope and cancels from the header without a late result',
     (tester) async {

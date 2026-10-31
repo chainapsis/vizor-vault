@@ -240,8 +240,6 @@ abstract final class ScreenCopy {
   static const recovery = 'Recovery';
   static const reopenBeforeProtectedAction =
       'Close and reopen this app before another protected action.';
-  static const protectFreshWallet = 'Protect a fresh wallet';
-  static const recoverOnOfflinePhone = 'Recover on another offline phone';
   static const restoredWordsRemainExposed =
       'Restoring the same recovery words does not make them secret again.';
   static const keepUntilRestoredVerified =

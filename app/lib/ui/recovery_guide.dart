@@ -73,10 +73,16 @@ class RecoveryGuide extends StatelessWidget {
         ),
         body: SafeArea(
           child: HazePage(
-            verticalInset: HazeSpacing.lg,
+            verticalInset: 0,
             child: ScrollAffordance(
               builder: (scroll) => ListView(
                 controller: scroll,
+                padding: EdgeInsets.only(
+                  top: 20,
+                  bottom: controller.guideFromStorage
+                      ? HazeSpacing.lg
+                      : HazeSpacing.md,
+                ),
                 children: [
                   if (controller.guideProblem case final problem?) ...[
                     Text(problem.title),
@@ -89,14 +95,6 @@ class RecoveryGuide extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text(
-                          exposure
-                              ? ScreenCopy.protectFreshWallet
-                              : ScreenCopy.recoverOnOfflinePhone,
-                          style: Theme.of(context).textTheme.headlineMedium
-                              ?.copyWith(fontSize: 26, height: 30 / 26),
-                        ),
-                        const SizedBox(height: HazeSpacing.xs),
                         Text(
                           exposure
                               ? ScreenCopy.restoredWordsRemainExposed
@@ -199,17 +197,15 @@ class RecoveryGuide extends StatelessWidget {
             ),
           ),
         ),
-        bottomNavigationBar: HazeActionDock(
-          child: HazeButton(
-            label: controller.guideFromStorage
-                ? ScreenCopy.backToWalletCheck
-                : ScreenCopy.back,
-            onPressed: controller.closeRecoveryGuide,
-            semanticsIdentifier: controller.guideFromStorage
-                ? VaultSemanticIds.setupBackToCheck
-                : VaultSemanticIds.actionPageBack,
-          ),
-        ),
+        bottomNavigationBar: controller.guideFromStorage
+            ? HazeActionDock(
+                child: HazeButton(
+                  label: ScreenCopy.backToWalletCheck,
+                  onPressed: controller.closeRecoveryGuide,
+                  semanticsIdentifier: VaultSemanticIds.setupBackToCheck,
+                ),
+              )
+            : null,
       ),
     );
   }

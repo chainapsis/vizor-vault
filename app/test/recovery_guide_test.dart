@@ -212,6 +212,10 @@ void main() {
             if (surface == 'device-guide' && !compact) {
               expect(
                 find.text('Recover on another offline phone'),
+                findsNothing,
+              );
+              expect(
+                find.text(ScreenCopy.keepUntilRestoredVerified),
                 findsOneWidget,
               );
               expect(
@@ -232,11 +236,17 @@ void main() {
             final terminal = vaultControl(
               surface.endsWith('guide')
                   ? (surface == 'security-guide'
-                        ? VaultSemanticIds.actionPageBack
+                        ? VaultSemanticIds.actionBack
                         : VaultSemanticIds.setupBackToCheck)
                   : VaultSemanticIds.settingsRecheck,
             );
-            await tester.scrollUntilVisible(terminal, 250);
+            if (surface == 'security-guide') {
+              final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+              expect(scaffold.bottomNavigationBar, isNull);
+              expect(find.text('Protect a fresh wallet'), findsNothing);
+            } else {
+              await tester.scrollUntilVisible(terminal, 250);
+            }
             await tester.pumpAndSettle();
             expect(terminal.hitTestable(), findsOneWidget);
             if (surface.endsWith('guide')) {
