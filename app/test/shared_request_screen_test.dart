@@ -504,7 +504,7 @@ Future<void> _reachReview(
 
 Future<void> _finishScanCompletion(WidgetTester tester) async {
   // Advance real painted frames through the ring, pulse, check hold and entry.
-  for (var frame = 0; frame < 30; frame++) {
+  for (var frame = 0; frame < 40; frame++) {
     await tester.pump(const Duration(milliseconds: 50));
   }
   await _pumpFrames(tester);
@@ -852,25 +852,16 @@ void main() {
           find.byKey(const ValueKey('scan-verification-check')),
           findsOneWidget,
         );
-        expect(impacts.map((call) => call.arguments), [
-          'HapticFeedbackType.lightImpact',
-        ]);
-        final check = find.byKey(const ValueKey('scan-verification-check'));
-        expect(tester.getSize(check), const Size(64, 64));
         expect(
-          tester
-              .widget<VaultIcon>(
-                find.descendant(
-                  of: check,
-                  matching: find.byWidgetPredicate(
-                    (widget) =>
-                        widget is VaultIcon && widget.glyph == VaultGlyph.check,
-                  ),
-                ),
-              )
-              .size,
-          32,
+          impacts.map((call) => call.arguments),
+          reduced ? ['HapticFeedbackType.successNotification'] : isEmpty,
         );
+        final check = find.byKey(const ValueKey('scan-verification-check'));
+        expect(tester.getSize(check), const Size(72, 72));
+        final stroke = find.byKey(
+          const ValueKey('scan-verification-check-stroke'),
+        );
+        expect(tester.getSize(stroke), const Size(32, 32));
         final ground = find.byKey(const ValueKey('scan-completion-ground'));
         expect(
           tester.widget<ColoredBox>(ground).color,
@@ -900,9 +891,21 @@ void main() {
             expect(confirmations, 0);
           }
 
-          // The first-mounted-ready case also delays the check's final paint.
+          // Circle growth precedes the stroke and its single success feedback.
+          await tester.pump(const Duration(milliseconds: 241));
+          expect(impacts.map((call) => call.arguments), [
+            'HapticFeedbackType.successNotification',
+          ]);
+          expectClosedScan();
+          // A delayed final stroke paint must still receive the full hold.
           await tester.pump(
-            Duration(milliseconds: initialVerifying ? 460 : 180),
+            Duration(milliseconds: initialVerifying ? 460 : 201),
+          );
+          expect(
+            (tester.widget<CustomPaint>(stroke).painter!
+                    as ScanSuccessCheckPainter)
+                .progress,
+            1,
           );
           expectClosedScan();
           await tester.pump(const Duration(milliseconds: 299));
@@ -976,7 +979,7 @@ void main() {
         SystemChannels.platform,
         (call) async {
           if (call.method == 'HapticFeedback.vibrate' &&
-              call.arguments == 'HapticFeedbackType.lightImpact') {
+              call.arguments == 'HapticFeedbackType.successNotification') {
             impacts++;
           }
           return null;
@@ -1021,7 +1024,8 @@ void main() {
             find.byKey(const ValueKey('scan-verification-check')),
             findsOneWidget,
           );
-          await tester.pump(const Duration(milliseconds: 180));
+          await tester.pump(const Duration(milliseconds: 241));
+          await tester.pump(const Duration(milliseconds: 201));
           await tester.pump(const Duration(milliseconds: 300));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 80));

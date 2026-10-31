@@ -166,33 +166,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
           key: ValueKey(visual?.owner ?? id),
           camera: receiving && !nativeVerifying && !completing
               ? _camera(id, handle)
-              : ColoredBox(
-                  color: AppColors.darkBase,
-                  child: visual?.checkVisible == true
-                      ? Center(
-                          child: Transform.scale(
-                            scale: visual!.checkScale,
-                            child: const DecoratedBox(
-                              key: ValueKey('scan-verification-check'),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                shape: BoxShape.circle,
-                              ),
-                              child: SizedBox.square(
-                                dimension: 64,
-                                child: Center(
-                                  child: VaultIcon(
-                                    VaultGlyph.check,
-                                    size: 32,
-                                    color: Color(0xFF141818),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        )
-                      : null,
-                ),
+              : const ColoredBox(color: AppColors.darkBase),
+          completionVisual: visual,
           message: scanMessage,
           contextLabel: roundLabel,
           progress: completing || nativeVerifying ? 1 : estimate,
