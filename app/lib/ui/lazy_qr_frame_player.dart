@@ -18,6 +18,7 @@ class LazyQrFramePlayer extends StatefulWidget {
     required this.label,
     required this.onUnavailable,
     this.maxSide = 360,
+    this.platePadding = HazeQrPlate.quietZonePadding,
     this.preparing = false,
     this.maximumFrameCount = 12,
     this.frameInterval = const Duration(milliseconds: 500),
@@ -29,6 +30,7 @@ class LazyQrFramePlayer extends StatefulWidget {
   final String label;
   final void Function(NativeFailure failure) onUnavailable;
   final double maxSide;
+  final double platePadding;
   final bool preparing;
   final String Function(int position)? semanticsIdentifierForPosition;
   final Duration? timeLeft;
@@ -425,11 +427,12 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
                 heightFactor: 1,
                 child: HazeQrPlate(
                   size: side,
+                  padding: widget.platePadding,
                   child: visible
                       ? CustomPaint(
                           painter: QrMatrixPainter(
                             frame,
-                            quietZoneOutside: HazeQrPlate.quietZonePadding,
+                            quietZoneOutside: widget.platePadding,
                           ),
                         )
                       : null,

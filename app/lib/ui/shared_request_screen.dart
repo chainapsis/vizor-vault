@@ -569,11 +569,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                     child: SafeArea(
                       child: LayoutBuilder(
                         builder: (context, bounds) {
-                          final inset = showingResponse
-                              ? 24.0
-                              : HazeSpacing.pageInset(
-                                  MediaQuery.sizeOf(context).width,
-                                );
+                          final inset = HazeSpacing.pageInset(
+                            MediaQuery.sizeOf(context).width,
+                          );
                           return Center(
                             child: ConstrainedBox(
                               constraints: const BoxConstraints(
@@ -587,7 +585,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                   controller: scroll,
                                   padding: EdgeInsets.fromLTRB(
                                     inset,
-                                    showingReview && votingRound == null
+                                    showingResponse
+                                        ? 20
+                                        : showingReview && votingRound == null
                                         ? 8
                                         : 12,
                                     inset,
@@ -597,10 +597,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                   ),
                                   child: ConstrainedBox(
                                     constraints: BoxConstraints(
-                                      minHeight: (bounds.maxHeight - 32).clamp(
-                                        0.0,
-                                        double.infinity,
-                                      ),
+                                      minHeight:
+                                          (bounds.maxHeight -
+                                                  (showingResponse ? 40 : 32))
+                                              .clamp(0.0, double.infinity),
                                     ),
                                     child: Column(
                                       crossAxisAlignment:
@@ -628,91 +628,79 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                       .responseSendingInstruction,
                                             textAlign: TextAlign.center,
                                           ),
-                                          SizedBox(
-                                            height: responseTimeLeft == null
-                                                ? 22
-                                                : 10,
-                                          ),
-                                          Center(
-                                            child: ConstrainedBox(
-                                              constraints: BoxConstraints(
-                                                maxWidth: 300,
-                                              ),
-                                              child: QrPresentationSurface(
-                                                key: ValueKey(
+                                          const SizedBox(height: 16),
+                                          QrPresentationSurface(
+                                            key: ValueKey(response.displayId),
+                                            service:
+                                                widget.presentationService ??
+                                                _platformPresentation,
+                                            id: response.displayId,
+                                            onUnavailable: (failure) =>
+                                                _qrUnavailable(
+                                                  response.id,
                                                   response.displayId,
+                                                  ResponseFailureBoundary
+                                                      .presentationLease,
+                                                  failure,
                                                 ),
-                                                service:
-                                                    widget
-                                                        .presentationService ??
-                                                    _platformPresentation,
-                                                id: response.displayId,
-                                                onUnavailable: (failure) =>
-                                                    _qrUnavailable(
-                                                      response.id,
-                                                      response.displayId,
-                                                      ResponseFailureBoundary
-                                                          .presentationLease,
-                                                      failure,
-                                                    ),
-                                                preparing: LazyQrFramePlayer(
-                                                  source: source,
-                                                  label: ScreenCopy
-                                                      .signedResponseQr,
-                                                  maximumFrameCount:
-                                                      response.isSigningRound
-                                                      ? 32
-                                                      : 12,
-                                                  frameInterval: Duration(
-                                                    milliseconds:
-                                                        response.isSigningRound
-                                                        ? 250
-                                                        : 500,
-                                                  ),
-                                                  maxSide: 300,
-                                                  preparing: true,
-                                                  semanticsIdentifierForPosition:
-                                                      VaultSemanticIds
-                                                          .qrResponseFrame,
-                                                  timeLeft: responseTimeLeft,
-                                                  onUnavailable: (failure) =>
-                                                      _qrUnavailable(
-                                                        response.id,
-                                                        response.displayId,
-                                                        ResponseFailureBoundary
-                                                            .responseFrame,
-                                                        failure,
-                                                      ),
-                                                ),
-                                                child: LazyQrFramePlayer(
-                                                  source: source,
-                                                  maxSide: 300,
-                                                  label: ScreenCopy
-                                                      .signedResponseQr,
-                                                  maximumFrameCount:
-                                                      response.isSigningRound
-                                                      ? 32
-                                                      : 12,
-                                                  frameInterval: Duration(
-                                                    milliseconds:
-                                                        response.isSigningRound
-                                                        ? 250
-                                                        : 500,
-                                                  ),
-                                                  semanticsIdentifierForPosition:
-                                                      VaultSemanticIds
-                                                          .qrResponseFrame,
-                                                  timeLeft: responseTimeLeft,
-                                                  onUnavailable: (failure) =>
-                                                      _qrUnavailable(
-                                                        response.id,
-                                                        response.displayId,
-                                                        ResponseFailureBoundary
-                                                            .responseFrame,
-                                                        failure,
-                                                      ),
-                                                ),
+                                            preparing: LazyQrFramePlayer(
+                                              source: source,
+                                              label:
+                                                  ScreenCopy.signedResponseQr,
+                                              maximumFrameCount:
+                                                  response.isSigningRound
+                                                  ? 32
+                                                  : 12,
+                                              frameInterval: Duration(
+                                                milliseconds:
+                                                    response.isSigningRound
+                                                    ? 250
+                                                    : 500,
                                               ),
+                                              maxSide: double.infinity,
+                                              platePadding: 20,
+                                              preparing: true,
+                                              semanticsIdentifierForPosition:
+                                                  VaultSemanticIds
+                                                      .qrResponseFrame,
+                                              timeLeft: responseTimeLeft,
+                                              onUnavailable: (failure) =>
+                                                  _qrUnavailable(
+                                                    response.id,
+                                                    response.displayId,
+                                                    ResponseFailureBoundary
+                                                        .responseFrame,
+                                                    failure,
+                                                  ),
+                                            ),
+                                            child: LazyQrFramePlayer(
+                                              source: source,
+                                              maxSide: double.infinity,
+                                              platePadding: 20,
+                                              label:
+                                                  ScreenCopy.signedResponseQr,
+                                              maximumFrameCount:
+                                                  response.isSigningRound
+                                                  ? 32
+                                                  : 12,
+                                              frameInterval: Duration(
+                                                milliseconds:
+                                                    response.isSigningRound
+                                                    ? 250
+                                                    : 500,
+                                              ),
+                                              semanticsIdentifierForPosition:
+                                                  VaultSemanticIds
+                                                      .qrResponseFrame,
+                                              timeLeft: responseTimeLeft,
+                                              onUnavailable: (failure) =>
+                                                  _qrUnavailable(
+                                                    response.id,
+                                                    response.displayId,
+                                                    ResponseFailureBoundary
+                                                        .responseFrame,
+                                                    failure,
+                                                  ),
                                             ),
                                           ),
                                         ] else if (showingReview) ...[

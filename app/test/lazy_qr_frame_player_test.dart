@@ -15,6 +15,7 @@ import 'package:vault/ui/lazy_qr_frame_player.dart';
 import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/design_capture.dart';
 import 'support/vault_semantic_finders.dart';
 
 class _LoadCall {
@@ -69,6 +70,7 @@ Widget _host(
   required void Function(NativeFailure failure) onUnavailable,
   bool tickerEnabled = true,
   double maxWidth = 280,
+  double platePadding = 28,
   double textScale = 1,
   Brightness brightness = Brightness.light,
   bool reduceMotion = false,
@@ -96,6 +98,7 @@ Widget _host(
               key: boundaryKey,
               child: LazyQrFramePlayer(
                 source: source,
+                platePadding: platePadding,
                 maximumFrameCount: maximumFrameCount,
                 frameInterval: frameInterval,
                 label: 'Signed response QR',
@@ -126,6 +129,7 @@ Future<void> _showFirst(
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadCaptureFonts);
 
   setUp(
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
@@ -178,20 +182,20 @@ void main() {
           );
           expect(
             tester.getSize(find.byKey(const ValueKey('response-position-0'))),
-            const Size(18, 6),
+            Size((240 - (count - 1) * 4) / count, 3),
           );
         } else {
           expect(
             tester
                 .getSize(find.byKey(const ValueKey('response-position-bar')))
                 .width,
-            120,
+            240,
           );
           expect(
             tester
                 .getSize(find.byKey(const ValueKey('response-position-bar')))
                 .height,
-            6,
+            3,
           );
           expect(
             tester
@@ -199,12 +203,16 @@ void main() {
                   find.byKey(const ValueKey('response-position-segment')),
                 )
                 .width,
-            closeTo(120 / count, .01),
+            closeTo(240 / count, .01),
           );
         }
         expect(find.byTooltip('Pause'), findsOneWidget);
-        expect(find.byTooltip('Next'), findsOneWidget);
-        expect(find.text('Pause'), findsNothing);
+        expect(find.byTooltip('Next'), findsNothing);
+        expect(find.text('Pause'), findsOneWidget);
+        await tester.tap(_playPause);
+        await tester.pump();
+        expect(find.text('Play'), findsOneWidget);
+        expect(find.text('Next'), findsOneWidget);
         await tester.tap(_next);
         await tester.pump();
         source.calls.last.completer.complete(_frame(1));
@@ -212,16 +220,16 @@ void main() {
         await tester.pump(const Duration(milliseconds: 140));
         expect(find.text('Part 2 of $count'), findsOneWidget);
         expect(find.byTooltip('Play'), findsOneWidget);
-        final playButton = tester.widget<IconButton>(_playPause);
+        final playButton = tester.widget<TextButton>(_playPause);
+        expect(playButton.style!.backgroundColor, isNull);
         expect(
-          playButton.style!.backgroundColor!.resolve({}),
-          const Color(0xFF2E3232),
+          playButton.style!.foregroundColor!.resolve({}),
+          const Color(0xFF141818),
         );
-        expect(playButton.style!.foregroundColor!.resolve({}), Colors.white);
         if (count <= 8) {
           expect(
             tester.getSize(find.byKey(const ValueKey('response-position-1'))),
-            const Size(18, 6),
+            Size((240 - (count - 1) * 4) / count, 3),
           );
         }
         if (count == 9) {
@@ -244,7 +252,7 @@ void main() {
           final segment = tester.getRect(
             find.byKey(const ValueKey('response-position-segment')),
           );
-          expect(segment.width, closeTo(7.2, .01));
+          expect(segment.width, closeTo(bar.width * .06, .01));
           expect(segment.right, closeTo(bar.right, .01));
         }
         await tester.pumpWidget(const SizedBox.shrink());
@@ -252,8 +260,149 @@ void main() {
     );
   }
 
+  testWidgets('response padding preserves the QR budget and B-line geometry', (
+    tester,
+  ) async {
+    for (final padding in [28.0, 20.0]) {
+      final source = _FakeSource(4);
+      await tester.pumpWidget(
+        _host(
+          source,
+          maxWidth: 358,
+          platePadding: padding,
+          onUnavailable: (_) {},
+        ),
+      );
+      source.calls.single.completer.complete(_frame(0));
+      await tester.pump();
+      final plate = tester.getRect(
+        find.byKey(const ValueKey('qr-plate-square')),
+      );
+      final code = tester.getRect(_plate);
+      final painter =
+          tester.widget<CustomPaint>(_plate).painter as QrMatrixPainter;
+      final first = tester.getRect(
+        find.byKey(const ValueKey('response-position-0')),
+      );
+      final second = tester.getRect(
+        find.byKey(const ValueKey('response-position-1')),
+      );
+      expect(plate.size, const Size.square(358));
+      expect(code.size, Size.square(358 - 2 * padding));
+      expect(code.left - plate.left, padding);
+      expect(code.top - plate.top, padding);
+      expect(painter.quietZoneOutside, padding);
+      expect(first.left - plate.left, 20);
+      expect(first.top - plate.bottom, 14);
+      expect(first.size, const Size(76.5, 3));
+      expect(second.left - first.right, 4);
+      expect(tester.getRect(_playPause).top - first.bottom, 12);
+      expect(tester.getSize(_playPause).height, 44);
+      expect(
+        tester.getRect(_controls).right - tester.getRect(_playPause).right,
+        20,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  testWidgets('response position is discrete and honors reduced motion', (
+    tester,
+  ) async {
+    for (final reduced in [false, true]) {
+      for (final count in [4, 32]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.dark),
+            home: MediaQuery(
+              data: MediaQueryData(disableAnimations: reduced),
+              child: Scaffold(
+                body: SizedBox(
+                  width: 358,
+                  child: ResponseQrControls(
+                    count: count,
+                    index: 0,
+                    playing: true,
+                    onTogglePlaying: () {},
+                    onNext: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final expected = reduced
+            ? Duration.zero
+            : const Duration(milliseconds: 140);
+        final position = count <= 8
+            ? find.byKey(const ValueKey('response-position-0'))
+            : find.byKey(const ValueKey('response-position-segment'));
+        if (count <= 8) {
+          expect(tester.widget<AnimatedContainer>(position).duration, expected);
+        } else {
+          expect(
+            tester.widget<AnimatedPositioned>(position).duration,
+            expected,
+          );
+        }
+        final before = tester.getRect(position);
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.getRect(position), before);
+        expect(find.byType(IconButton), findsNothing);
+        expect(find.text('Pause'), findsOneWidget);
+        expect(_next, findsNothing);
+      }
+    }
+  });
+
+  testWidgets('response text controls retain keyboard focus and semantic IDs', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final strategy = FocusManager.instance.highlightStrategy;
+    FocusManager.instance.highlightStrategy =
+        FocusHighlightStrategy.alwaysTraditional;
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.dark),
+          home: Scaffold(
+            body: ResponseQrControls(
+              count: 4,
+              index: 0,
+              playing: false,
+              onTogglePlaying: () {},
+              onNext: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(
+        Focus.of(tester.element(find.text('Play'))).hasPrimaryFocus,
+        isTrue,
+      );
+      for (final (target, identifier, label) in [
+        (_playPause, VaultSemanticIds.qrPlay, 'Play QR'),
+        (_next, VaultSemanticIds.qrNextFrame, 'Next frame'),
+      ]) {
+        final style = tester.widget<TextButton>(target).style!;
+        final focus = style.side!.resolve({WidgetState.focused})!;
+        expect(focus.color, const Color(0xFF141818));
+        expect(focus.width, 2);
+        expect(focus.strokeAlign, BorderSide.strokeAlignOutside);
+        expect(vaultControl(identifier), findsOneWidget);
+        expect(find.bySemanticsLabel(label), findsOneWidget);
+      }
+    } finally {
+      FocusManager.instance.highlightStrategy = strategy;
+      semantics.dispose();
+    }
+  });
+
   testWidgets(
-    'compact large-text part count stays between full-size controls',
+    'compact large-text controls move below the unscaled part count',
     (tester) async {
       tester.view.physicalSize = const Size(320, 740);
       tester.view.devicePixelRatio = 1;
@@ -272,11 +421,11 @@ void main() {
                   ),
                   child: Scaffold(
                     body: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: ResponseQrControls(
                         index: count - 1,
                         count: count,
-                        playing: true,
+                        playing: false,
                         onTogglePlaying: () {},
                         onNext: () {},
                       ),
@@ -294,17 +443,27 @@ void main() {
               Offset.zero & paragraph.size,
             );
             expect(paragraph.didExceedMaxLines, isFalse);
-            expect(painted.left, greaterThan(tester.getRect(_playPause).right));
-            expect(painted.right, lessThan(tester.getRect(_next).left));
+            expect(
+              painted.bottom,
+              lessThanOrEqualTo(tester.getRect(_playPause).top),
+            );
+            expect(
+              tester.getRect(_next).right,
+              closeTo(tester.getRect(_controls).right - 20, .01),
+            );
+            expect(paragraph.textScaler.scale(15), 30);
             expect(
               paragraph.getBoxesForSelection(
                 TextSelection(baseOffset: 0, extentOffset: label.length),
               ),
               hasLength(1),
             );
-            expect(tester.getSize(_playPause), const Size(44, 44));
-            expect(tester.getSize(_next), const Size(44, 44));
-            expect(tester.getSize(_controls).height, 56);
+            for (final target in [_playPause, _next]) {
+              expect(tester.getSize(target).width, greaterThanOrEqualTo(44));
+              expect(tester.getSize(target).height, greaterThanOrEqualTo(44));
+            }
+            expect(find.bySemanticsLabel('Play QR'), findsOneWidget);
+            expect(find.bySemanticsLabel('Next frame'), findsOneWidget);
             expect(find.bySemanticsLabel(label), findsOneWidget);
             expect(tester.takeException(), isNull);
           }
@@ -615,6 +774,7 @@ void main() {
       expect(_paintedFrame(tester).isDark(1, 0), isTrue);
 
       await tester.tap(_playPause);
+      await tester.pump();
       await tester.tap(_next);
       await tester.pump();
       await tester.pump();
@@ -635,6 +795,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(source.calls.map((call) => call.index), [0, 1]);
 
+    await tester.tap(vaultControl(VaultSemanticIds.qrPause));
+    await tester.pump();
     await tester.tap(vaultControl(VaultSemanticIds.qrNextFrame));
     await tester.tap(vaultControl(VaultSemanticIds.qrNextFrame));
     await tester.pump();
@@ -930,6 +1092,9 @@ void main() {
         expect(plate.height, 280);
         expect(controls.width, closeTo(plate.width, 1));
         expect(controls.top, greaterThanOrEqualTo(plate.bottom));
+        expect(_next, findsNothing);
+        await tester.tap(_playPause);
+        await tester.pump();
         for (final target in [_playPause, _next]) {
           expect(tester.getRect(target).width, greaterThanOrEqualTo(44));
           expect(tester.getRect(target).height, greaterThanOrEqualTo(44));
@@ -956,6 +1121,8 @@ void main() {
           image.dispose();
         });
 
+        await tester.tap(_playPause);
+        await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
         expect(source.calls.map((call) => call.index), [0, 1]);
         final next = _frame(1);

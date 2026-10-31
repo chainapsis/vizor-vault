@@ -343,7 +343,7 @@ class ResponseQrPresentation extends StatelessWidget {
         children: [
           if (bounds.hasBoundedHeight) Flexible(child: card) else card,
           if (timeLeft case final remaining?) ...[
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
             _ResponseTimeLeft(remaining: remaining),
           ],
         ],
@@ -367,165 +367,212 @@ class ResponseQrControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    const foreground = Color(0xFF141818);
+    final textStyle = Theme.of(context).textTheme.bodyMedium!.copyWith(
+      fontSize: 15,
+      height: 20 / 15,
+      fontWeight: FontWeight.w500,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final buttonStyle =
+        TextButton.styleFrom(
+          foregroundColor: foreground,
+          disabledForegroundColor: foreground.withValues(alpha: .38),
+          minimumSize: const Size(44, 44),
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          textStyle: textStyle,
+          shape: const StadiumBorder(),
+        ).copyWith(
+          side: WidgetStateProperty.resolveWith(
+            (states) =>
+                states.contains(WidgetState.focused) &&
+                    FocusManager.instance.highlightMode ==
+                        FocusHighlightMode.traditional
+                ? const BorderSide(
+                    color: foreground,
+                    width: 2,
+                    strokeAlign: BorderSide.strokeAlignOutside,
+                  )
+                : null,
+          ),
+        );
     Widget button({
       required String id,
       required Key key,
       required String label,
+      required String semanticsLabel,
       required VaultGlyph glyph,
       required VoidCallback? onPressed,
-      bool active = false,
     }) => VaultIdentifiedSemantics(
       identifier: id,
-      child: IconButton(
-        key: key,
-        tooltip: label,
-        onPressed: onPressed,
-        style: IconButton.styleFrom(
-          fixedSize: const Size.square(44),
-          minimumSize: const Size.square(44),
-          maximumSize: const Size.square(44),
-          padding: EdgeInsets.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          backgroundColor: active
-              ? const Color(0xFF2E3232)
-              : const Color(0xFFF7F7F7),
-          foregroundColor: active ? Colors.white : const Color(0xFF2E3232),
-          disabledForegroundColor: const Color(0xFF2E3232)
-              .withValues(alpha: .38),
-          disabledBackgroundColor: const Color(0xFFF7F7F7),
-          shape: const CircleBorder(),
+      child: Tooltip(
+        message: label,
+        excludeFromSemantics: true,
+        child: TextButton(
+          key: key,
+          style: buttonStyle,
+          onPressed: onPressed,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              VaultIcon(
+                glyph,
+                size: 16,
+                color: onPressed == null
+                    ? foreground.withValues(alpha: .38)
+                    : foreground,
+              ),
+              const SizedBox(width: 6),
+              Text(label, semanticsLabel: semanticsLabel),
+            ],
+          ),
         ),
-        icon: VaultIcon(glyph, size: 20),
       ),
     );
-    return ConstrainedBox(
+    final part = ScreenCopy.qrPart(index + 1, count);
+    final label = playing ? ScreenCopy.pause : ScreenCopy.play;
+    double textWidth(String value) {
+      final painter = TextPainter(
+        text: TextSpan(text: value, style: textStyle),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout();
+      final width = painter.width;
+      painter.dispose();
+      return width;
+    }
+
+    return Padding(
       key: const ValueKey('qr-frame-controls'),
-      constraints: const BoxConstraints(minHeight: 56),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        child: Row(
-          children: [
-            button(
-              id: playing ? VaultSemanticIds.qrPause : VaultSemanticIds.qrPlay,
-              key: const ValueKey('qr-frame-play-pause'),
-              label: playing ? ScreenCopy.pause : ScreenCopy.play,
-              glyph: playing ? VaultGlyph.pause : VaultGlyph.play,
-              onPressed: onTogglePlaying,
-              active: !playing,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      ScreenCopy.qrPart(index + 1, count),
-                      maxLines: 1,
-                      softWrap: false,
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: const Color(0xFF141818),
-                        fontSize: 14,
-                        height: 20 / 14,
-                        fontWeight: FontWeight.w500,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 7),
-                  ExcludeSemantics(
-                    child: count <= 8
-                        ? Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              for (var i = 0; i < count; i++) ...[
-                                if (i > 0) const SizedBox(width: 5),
-                                AnimatedContainer(
-                                  key: ValueKey('response-position-$i'),
-                                  duration: HazeMotion.reduced(context)
-                                      ? Duration.zero
-                                      : const Duration(milliseconds: 140),
-                                  width: i == index ? 18 : 6,
-                                  height: 6,
-                                  decoration: BoxDecoration(
-                                    color: i == index
-                                        ? const Color(0xFF141818)
-                                        : const Color(0xFFD5D6D6),
-                                    borderRadius: BorderRadius.circular(3),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          )
-                        : ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 120),
-                            child: LayoutBuilder(
-                              builder: (context, bounds) {
-                                final width = math.min(120.0, bounds.maxWidth);
-                                final segment = math.max(.06, 1 / count);
-                                final left = math.min(
-                                  index / count,
-                                  1 - segment,
-                                );
-                                return SizedBox(
-                                  width: width,
-                                  height: 6,
-                                  child: Stack(
-                                    children: [
-                                      Container(
-                                        key: const ValueKey(
-                                          'response-position-bar',
-                                        ),
-                                        height: 6,
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFFD5D6D6),
-                                          borderRadius: BorderRadius.circular(
-                                            3,
-                                          ),
-                                        ),
-                                      ),
-                                      AnimatedPositioned(
-                                        key: const ValueKey(
-                                          'response-position-segment',
-                                        ),
-                                        duration: HazeMotion.reduced(context)
-                                            ? Duration.zero
-                                            : const Duration(milliseconds: 140),
-                                        left: width * left,
-                                        width: width * segment,
-                                        top: 0,
-                                        bottom: 0,
-                                        child: DecoratedBox(
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFF141818),
-                                            borderRadius: BorderRadius.circular(
-                                              3,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              },
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ExcludeSemantics(
+            child: count <= 8
+                ? Row(
+                    children: [
+                      for (var i = 0; i < count; i++) ...[
+                        if (i > 0) const SizedBox(width: 4),
+                        Expanded(
+                          child: AnimatedContainer(
+                            key: ValueKey('response-position-$i'),
+                            duration: HazeMotion.reduced(context)
+                                ? Duration.zero
+                                : const Duration(milliseconds: 140),
+                            height: 3,
+                            decoration: BoxDecoration(
+                              color: i == index
+                                  ? foreground
+                                  : const Color(0xFFD5D6D6),
+                              borderRadius: BorderRadius.circular(1.5),
                             ),
                           ),
+                        ),
+                      ],
+                    ],
+                  )
+                : LayoutBuilder(
+                    builder: (context, bounds) {
+                      final width = bounds.maxWidth;
+                      final segment = math.max(.06, 1 / count);
+                      final left = math.min(index / count, 1 - segment);
+                      return SizedBox(
+                        height: 3,
+                        child: Stack(
+                          children: [
+                            Container(
+                              key: const ValueKey('response-position-bar'),
+                              height: 3,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFD5D6D6),
+                                borderRadius: BorderRadius.circular(1.5),
+                              ),
+                            ),
+                            AnimatedPositioned(
+                              key: const ValueKey('response-position-segment'),
+                              duration: HazeMotion.reduced(context)
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 140),
+                              left: width * left,
+                              width: width * segment,
+                              top: 0,
+                              bottom: 0,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: foreground,
+                                  borderRadius: BorderRadius.circular(1.5),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
+          ),
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (context, bounds) {
+              final actions = Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  button(
+                    id: playing
+                        ? VaultSemanticIds.qrPause
+                        : VaultSemanticIds.qrPlay,
+                    key: const ValueKey('qr-frame-play-pause'),
+                    label: label,
+                    semanticsLabel: playing
+                        ? ScreenCopy.pauseQr
+                        : ScreenCopy.playQr,
+                    glyph: playing ? VaultGlyph.pause : VaultGlyph.play,
+                    onPressed: onTogglePlaying,
+                  ),
+                  if (!playing) ...[
+                    const SizedBox(width: 18),
+                    button(
+                      id: VaultSemanticIds.qrNextFrame,
+                      key: const ValueKey('qr-frame-next'),
+                      label: ScreenCopy.next,
+                      semanticsLabel: ScreenCopy.nextFrame,
+                      glyph: VaultGlyph.skipNext,
+                      onPressed: onNext,
+                    ),
+                  ],
                 ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            button(
-              id: VaultSemanticIds.qrNextFrame,
-              key: const ValueKey('qr-frame-next'),
-              label: ScreenCopy.next,
-              glyph: VaultGlyph.skipNext,
-              onPressed: onNext,
-            ),
-          ],
-        ),
+              );
+              final counter = Text(
+                part,
+                maxLines: 1,
+                softWrap: false,
+                style: textStyle.copyWith(color: foreground),
+              );
+              final actionWidth =
+                  math.max(44.0, 22 + textWidth(label)) +
+                  (playing
+                      ? 0
+                      : 18 + math.max(44.0, 22 + textWidth(ScreenCopy.next)));
+              if (textWidth(part) + 12 + actionWidth > bounds.maxWidth) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    counter,
+                    const SizedBox(height: 4),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: actions,
+                    ),
+                  ],
+                );
+              }
+              return Row(children: [counter, const Spacer(), actions]);
+            },
+          ),
+        ],
       ),
     );
   }
