@@ -56,11 +56,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
       child: Scaffold(
         appBar: hazeAppBar(
           context,
-          title: Text(
-            ScreenCopy.settings,
-            style: Theme.of(context).textTheme.bodyMedium
-                ?.copyWith(fontSize: 15),
-          ),
+          title: const SizedBox.shrink(),
           trailing: HazeCloseButton(
             onPressed: controller.closeRetirement,
             label: controller.canLaunchRetirement

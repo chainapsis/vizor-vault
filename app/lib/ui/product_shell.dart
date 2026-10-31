@@ -399,14 +399,7 @@ class StorageScreen extends StatelessWidget {
     return Scaffold(
       appBar: loading
           ? null
-          : hazeAppBar(
-              context,
-              title: Text(
-                ShellCopy.vizorVault,
-                style: Theme.of(context).textTheme.bodyMedium
-                    ?.copyWith(fontSize: 15),
-              ),
-            ),
+          : hazeAppBar(context, title: const SizedBox.shrink()),
       body: SafeArea(
         child: HazePage(
           child: HazeStatusPanel(

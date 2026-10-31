@@ -80,14 +80,9 @@ class _RevealConsentState extends State<RevealConsent> {
     child: Scaffold(
       appBar: hazeAppBar(
         context,
-        title: Text(
-          widget.presentation == RevealConsentPresentation.recoveryWords
-              ? ScreenCopy.settings
-              : widget.title,
-          style: widget.presentation == RevealConsentPresentation.recoveryWords
-              ? Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 15)
-              : null,
-        ),
+        title: widget.presentation == RevealConsentPresentation.recoveryWords
+            ? const SizedBox.shrink()
+            : Text(widget.title),
         trailing: HazeCloseButton(
           onPressed: widget.onCancel,
           label: widget.cancelLabel,

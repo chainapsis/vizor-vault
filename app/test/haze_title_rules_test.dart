@@ -1,0 +1,221 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/design_tokens.dart';
+import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/haze_status_title.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/retirement_screen.dart';
+import 'package:vault/ui/reveal_consent.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
+
+import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/retirement_fakes.dart';
+import 'support/vault_semantic_finders.dart';
+
+void main() {
+  setUpAll(loadCaptureFonts);
+
+  testWidgets('status balances two lines without changing text or font role', (
+    tester,
+  ) async {
+    const title = 'Remove wallet from this phone';
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: const Scaffold(
+          body: Center(
+            child: SizedBox(width: 358, child: HazeStatusTitle(title)),
+          ),
+        ),
+      ),
+    );
+    final p = tester.renderObject<RenderParagraph>(
+      find.descendant(
+        of: find.byType(HazeStatusTitle),
+        matching: find.byType(RichText),
+      ),
+    );
+    final first = p.getBoxesForSelection(
+      const TextSelection(baseOffset: 0, extentOffset: 'Remove wallet'.length),
+    );
+    final second = p.getBoxesForSelection(
+      const TextSelection(
+        baseOffset: 'Remove wallet '.length,
+        extentOffset: title.length,
+      ),
+    );
+    expect(first, hasLength(1));
+    expect(second, hasLength(1));
+    expect(first.single.top, lessThan(second.single.top));
+    expect(p.text.toPlainText(), title);
+    expect(p.text.style!.fontSize, 28);
+    expect(p.text.style!.height, HazeType.status.height);
+    expect(
+      p.getBoxesForSelection(
+        const TextSelection(baseOffset: 0, extentOffset: title.length),
+      ),
+      hasLength(2),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('large header balances whole words and keeps close geometry', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 740);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    var closed = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Builder(
+          builder: (context) => Scaffold(
+            appBar: hazeAppBar(
+              context,
+              title: const Text(
+                'Review transactions',
+                key: ValueKey('title'),
+                semanticsIdentifier: 'public-title',
+              ),
+              trailing: HazeCloseButton(
+                onPressed: () => closed++,
+                label: 'Close',
+                identifier: 'public-close',
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final p = tester.renderObject<RenderParagraph>(
+      find.descendant(
+        of: find.byKey(const ValueKey('title')),
+        matching: find.byType(RichText),
+      ),
+    );
+    final begin = 'Review transactions'.indexOf('transactions');
+    expect(
+      p.getBoxesForSelection(
+        TextSelection(
+          baseOffset: begin,
+          extentOffset: 'Review transactions'.length,
+        ),
+      ),
+      hasLength(1),
+    );
+    expect(p.text.style!.fontFamily, HazeType.brandFamily);
+    expect(p.text.style!.fontSize, inInclusiveRange(16, 24));
+    expect(tester.widget<AppBar>(find.byType(AppBar)).toolbarHeight, 112);
+    expect(tester.getSize(vaultControl('public-close')), const Size(44, 44));
+    expect(
+      tester.getCenter(vaultControl('public-close')).dy,
+      tester.getCenter(find.byType(AppBar)).dy,
+    );
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('title')))
+          .semanticsIdentifier,
+      'public-title',
+    );
+    await tester.tap(vaultControl('public-close'));
+    expect(closed, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'recovery consent drops header label and preserves close/action',
+    (tester) async {
+      var closed = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: RevealConsent(
+            title: 'Your recovery words',
+            heading: 'View in private',
+            presentation: RevealConsentPresentation.recoveryWords,
+            warning: 'Keep your words secret.',
+            scopeLabels: const [],
+            binding: 'public',
+            label: 'Slide to view words',
+            cancelLabel: 'Close',
+            enabled: true,
+            onApproved: () async {},
+            onCancel: () => closed++,
+            details: const Text('Public fixture guidance.'),
+            approvalSemanticsIdentifier: VaultSemanticIds.phraseApprove,
+            cancelSemanticsIdentifier: VaultSemanticIds.phraseClose,
+          ),
+        ),
+      );
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: find.byType(Text)),
+        findsNothing,
+      );
+      expect(find.text('View in private'), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.phraseApprove), findsOneWidget);
+      await tester.tap(vaultControl(VaultSemanticIds.phraseClose));
+      expect(closed, 1);
+    },
+  );
+
+  for (final retirement in [true, false]) {
+    testWidgets(
+      '${retirement ? 'removal' : 'wallet problem'} has only body title',
+      (tester) async {
+        final signer = VaultController(CustodyObservationNative());
+        final app = AppController(
+          signer,
+          passphraseService: PassphraseFake(),
+          retirementService: RecordingRetirementService(),
+          vaultService: MemoryVaultService(
+            state: retirement ? VaultState.locked : VaultState.missing,
+            profile: retirement ? 'android-strongbox' : null,
+          ),
+        );
+        addTearDown(() {
+          app.dispose();
+          signer.dispose();
+        });
+        await app.refreshInventory();
+        if (retirement) app.openRetirement();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: retirement
+                ? RetirementScreen(
+                    controller: app,
+                    accountName: AccountDisplayName.defaultAccount0,
+                  )
+                : StorageScreen(controller: app),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: find.byType(AppBar), matching: find.byType(Text)),
+          findsNothing,
+        );
+        expect(find.byType(HazeStatusTitle), findsOneWidget);
+        if (retirement) {
+          expect(vaultControl(VaultSemanticIds.retirementKeep), findsOneWidget);
+          await tester.tap(vaultControl(VaultSemanticIds.retirementKeep));
+          expect(app.stage, AppStage.shell);
+        } else {
+          expect(find.text('Protected storage is missing'), findsOneWidget);
+          expect(vaultControl(VaultSemanticIds.settingsEntry), findsOneWidget);
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+}

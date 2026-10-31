@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/review.dart' show formatZat;
 import 'app_theme.dart';
+import 'balanced_title.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_status_title.dart';
@@ -32,7 +33,9 @@ AppBar hazeAppBar(
       softWrap: true,
       maxLines: 2,
       overflow: TextOverflow.visible,
-      child: title,
+      child: title is Text && title.data != null
+          ? HazeBalancedHeaderTitle(title)
+          : title,
     ),
     leading: leading,
     actions: trailing != null
