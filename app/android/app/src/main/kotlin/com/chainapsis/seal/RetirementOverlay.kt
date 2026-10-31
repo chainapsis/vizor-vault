@@ -9,7 +9,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -31,7 +30,7 @@ internal class AndroidRetirementOverlay(
     private val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(16)) }
     private val dock = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(16)) }
-    private val acknowledgment = CheckBox(context)
+    private val acknowledgment = NativeVizorCheckbox(context)
     private val primary = Button(context)
     private val cancelButton = nativeSecretWordClose(context,
         resources.getString(R.string.native_retirement_keep), ground, ink) {
@@ -39,10 +38,10 @@ internal class AndroidRetirementOverlay(
     }.apply { id = R.id.vault_native_retirement_keep }
     private val spinner = ProgressBar(context, null, android.R.attr.progressBarStyleSmall).apply {
         isIndeterminate = true; visibility = View.GONE
-        indeterminateTintList = android.content.res.ColorStateList.valueOf(style.onPlum)
+        indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
-    private val status = TextView(context)
+    private val status = NativeVizorText(context, 14f, 21f)
     private val title = NativeVizorTitle(context, 28f).apply {
         text = resources.getString(R.string.native_retirement_title); typeface = style.title; setTextColor(ink)
         isSaveEnabled = false; setLineSpacing(0f, 1.2f)
@@ -64,6 +63,7 @@ internal class AndroidRetirementOverlay(
         isClickable = true; isFocusableInTouchMode = true
         accessibilityPaneTitle = resources.getString(R.string.native_retirement_pane)
         setBackgroundColor(ground)
+        nativeVizorWindowStyle(this, activity)
         setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
             setPadding(bars.left, bars.top, bars.right, bars.bottom); insets
@@ -96,11 +96,8 @@ internal class AndroidRetirementOverlay(
             setText(R.string.native_retirement_acknowledgment)
             setTextColor(ink); typeface = regular; setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             minHeight = dp(56); isSaveEnabled = false; filterTouchesWhenObscured = true
-            gravity = Gravity.TOP or Gravity.START
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
             background = surface(); setPadding(dp(16), dp(16), dp(16), dp(16))
-            buttonTintList = android.content.res.ColorStateList(
-                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                intArrayOf(style.plum, Color.parseColor("#858686")))
             setOnCheckedChangeListener { _, checked -> enablePrimary(checked && !disabled && !authenticating) }
         }
         column.addView(acknowledgment, row(20))
@@ -158,7 +155,7 @@ internal class AndroidRetirementOverlay(
 
     fun disable() {
         disabled = true
-        acknowledgment.isEnabled = false; primary.isEnabled = false; cancelButton.isEnabled = false
+        acknowledgment.isEnabled = false; acknowledgment.alpha = 0.55f; primary.isEnabled = false; cancelButton.isEnabled = false
         enablePrimary(false)
         primary.setOnClickListener(null); cancelButton.setOnClickListener(null)
         updateDismissPresentation(true)
@@ -192,14 +189,17 @@ internal class AndroidRetirementOverlay(
         primary.setPadding(dp(if (busy) 48 else 12), dp(12), dp(12), dp(12))
     }
 
-    private fun text(value: String, size: Float, font: Typeface, color: Int) = TextView(context).apply {
-        text = value; setTextSize(TypedValue.COMPLEX_UNIT_SP, size); typeface = font; setTextColor(color)
-        setLineSpacing(0f, 1.2f)
+    private fun text(value: String, size: Float, font: Typeface, color: Int) = NativeVizorText(context, if (size == 16f) 15f else size, if (size == 14f) 21f else 22f).apply {
+        text = value; typeface = font; setTextColor(color)
         gravity = Gravity.START; isSaveEnabled = false
     }
     private fun row(top: Int) = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(top) }
     private fun enablePrimary(enabled: Boolean) {
         primary.isEnabled = enabled
+        val fill = if (acknowledgment.isChecked) Color.parseColor("#772E89") else style.plum
+        val ink = if (acknowledgment.isChecked) Color.WHITE else style.onPlum
+        primary.background = nativeRecoveryControl(fill, ink, dp(NativeUiRadii.PILL).toFloat(), dp(2))
+        primary.setTextColor(ink)
         primary.alpha = if (authenticating || disabled) 0.85f else if (enabled) 1f else 0.4f
     }
     private fun surface() = GradientDrawable().apply { setColor(style.base); cornerRadius = dp(16).toFloat() }
@@ -207,7 +207,7 @@ internal class AndroidRetirementOverlay(
         LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(14), 0, dp(14))
             addView(nativeVizorGlyph(context, glyph, glyphInk), LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(10) })
-            addView(text(resources.getString(message), 14f, font, textInk), LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            addView(text(resources.getString(message), 14f, font, textInk).apply { lineBoxSp = 20f }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 }

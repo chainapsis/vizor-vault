@@ -29,6 +29,8 @@ class RecoveryInstrumentation : Instrumentation() {
     private var polishCredential = false
     private var polishNativeEntryOnly = false
     private var polishNativeFollowup = false
+    private var polishReleased2075 = false
+    private var polishHostCapture = false
     private var polishNativeCorrections = false
     private var polishNativeCoverOnly = false
     private var polishCaptureIds: Set<String>? = null
@@ -88,9 +90,12 @@ class RecoveryInstrumentation : Instrumentation() {
         if (lane == "polish-catalog" || lane == "polish-credential") {
             polishCredential = lane == "polish-credential"
             polishNativeEntryOnly = arguments.getString("polishNativeEntryOnly") == "true"
+            polishReleased2075 = arguments.getString("polishReleased2075") == "true"
+            polishHostCapture = arguments.getString("polishHostCapture") == "true"
+            check(!polishHostCapture || polishReleased2075)
             polishNativeCorrections = arguments.getString("polishNativeFollowup") == "compact-corrections"
             polishNativeCoverOnly = arguments.getString("polishNativeFollowup") == "cover"
-            polishNativeFollowup = arguments.getString("polishNativeFollowup") == "true" || polishNativeCorrections || polishNativeCoverOnly
+            polishNativeFollowup = arguments.getString("polishNativeFollowup") == "true" || polishNativeCorrections || polishNativeCoverOnly || polishReleased2075
             polishCaptureIds = arguments.getString("polishCaptureIds")?.split(',')?.toSet()
             check(polishCaptureIds == null || polishNativeFollowup)
             check(!polishNativeFollowup || (!polishCredential && !polishNativeEntryOnly && !arguments.containsKey("polishAppearance")))
@@ -7461,12 +7466,132 @@ class RecoveryInstrumentation : Instrumentation() {
         val serif = activity.assets.open("flutter_assets/assets/fonts/YoungSerif-Regular.ttf").use { it.readBytes() }
         val serifHash = java.security.MessageDigest.getInstance("SHA-256").digest(serif).joinToString("") { "%02x".format(it) }
         check(serif.size == 106608 && serifHash == "42bb2602364b28569fdce5eeb6ab3d81cf8090ba81b211f1229ed69f33155523")
+        // Capture-only supplement: preserve FLAG_SECURE and the existing public
+        // fixture checks. System screenshots may redact the app; keep their raw
+        // pixels separately from the native View.draw layer and report IME bounds.
+        fun catalogImeVisible() = mainNowResult {
+            activity.window.decorView.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true
+        }
+        fun hideCatalogIme() {
+            mainNow {
+                val imm = activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+                    as android.view.inputmethod.InputMethodManager
+                imm.hideSoftInputFromWindow(activity.window.decorView.windowToken, 0)
+            }
+            val deadline = SystemClock.uptimeMillis() + 3000
+            while (catalogImeVisible() && SystemClock.uptimeMillis() < deadline) Thread.sleep(25)
+            waitForIdleSync()
+        }
+        fun recordCatalogIme(id: String, focusObservation: JSONObject? = null) {
+            val observation = focusObservation ?: JSONObject()
+            observation.put("requested", true)
+            if (focusObservation == null) metrics.getJSONObject(metrics.length() - 1).put("keyboard", observation)
+            val focusAt = SystemClock.uptimeMillis()
+            val editor = mainNowResult {
+                val focused = activity.window.decorView.findFocus() as? EditText
+                focused?.takeIf { it.isShown && it.isEnabled } ?: descendants(activity.window.decorView)
+                    .filterIsInstance<EditText>().firstOrNull { it.isShown && it.isEnabled }
+            }
+            if (editor == null) {
+                observation.put("available", false).put("reason", "No enabled visible editor; keyboard is dismissed by the product state")
+                return
+            }
+            mainNow {
+                editor.requestFocus()
+                val imm = activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+                    as android.view.inputmethod.InputMethodManager
+                imm.showSoftInput(editor, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+            }
+            val deadline = SystemClock.uptimeMillis() + 5000
+            while (!catalogImeVisible() && SystemClock.uptimeMillis() < deadline) Thread.sleep(25)
+            waitForIdleSync()
+            if (focusObservation == null) Thread.sleep(300)
+            observation.put("focus_request_uptime_ms", focusAt)
+                .put("observation_uptime_ms", SystemClock.uptimeMillis())
+                .put("manual_scroll_before_capture", focusObservation == null)
+            if (!catalogImeVisible()) {
+                observation.put("available", false).put("reason", "Actual system IME did not become visible")
+                return
+            }
+            observation.put("available", true).put("actual_system_ime", true).put("flag_secure_preserved", true)
+            val scroll = mainNowResult { descendants(activity.window.decorView).filterIsInstance<android.widget.ScrollView>().firstOrNull() }
+            val original = mainNowResult { scroll?.scrollY ?: 0 }
+            val bottom = mainNowResult { maxOf(0, (scroll?.getChildAt(0)?.height ?: 0) - (scroll?.height ?: 0)) }
+            val step = mainNowResult { maxOf(1, (scroll?.height ?: activity.window.decorView.height) - 96) }
+            val pages = if (focusObservation != null) 1 else (1 + (bottom + step - 1) / step).coerceIn(1, 32)
+            val captures = JSONArray()
+            observation.put("captures", captures).put("segments", pages)
+            try {
+                repeat(pages) { page ->
+                    val phase = if (focusObservation != null) "focus-immediate-keyboard" else "keyboard"
+                    val name = "polish-android-$id-$fileProfile-$phase-s${page + 1}"
+                    if (focusObservation == null) mainNow { scroll?.scrollTo(0, minOf(bottom, page * step)) }
+                    waitForIdleSync()
+                    val item = mainNowResult {
+                        val view = activity.window.decorView
+                        check(view.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime()))
+                        check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+                        val location = IntArray(2).also(view::getLocationOnScreen)
+                        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                        try {
+                            view.draw(android.graphics.Canvas(bitmap))
+                            java.io.FileOutputStream(java.io.File(directory, "$name-view.png")).use {
+                                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                            }
+                        } finally { bitmap.recycle() }
+                        JSONObject().put("segment", page + 1).put("view_image", "$name-view.png")
+                            .put("view_x_px", location[0]).put("view_y_px", location[1])
+                            .put("view_width_px", view.width).put("view_height_px", view.height)
+                            .put("ime_bottom_px", view.rootWindowInsets.getInsets(android.view.WindowInsets.Type.ime()).bottom)
+                            .put("scroll_y_px", scroll?.scrollY ?: 0)
+                            .put("input_focused", editor.hasFocus())
+                            .put("input_bounds_px", JSONObject().apply {
+                                val origin = IntArray(2).also(editor::getLocationOnScreen)
+                                put("x", origin[0]); put("y", origin[1]); put("width", editor.width); put("height", editor.height)
+                            })
+                            .put("input_visible_bounds_px", JSONObject().apply {
+                                val visible = android.graphics.Rect()
+                                put("visible", editor.getGlobalVisibleRect(visible))
+                                put("left", visible.left); put("top", visible.top); put("right", visible.right); put("bottom", visible.bottom)
+                            })
+                    }
+                    val system = uiAutomation.takeScreenshot()
+                    if (system != null) {
+                        try {
+                            java.io.FileOutputStream(java.io.File(directory, "$name-system.png")).use {
+                                check(system.compress(Bitmap.CompressFormat.PNG, 100, it))
+                            }
+                            item.put("system_image", "$name-system.png").put("system_width_px", system.width)
+                                .put("system_height_px", system.height)
+                        } finally { system.recycle() }
+                    } else item.put("system_capture_unavailable", true)
+                    if (polishHostCapture) {
+                        val hostName = "$name-host.png"
+                        val acknowledgement = java.io.File(directory, "$hostName.done")
+                        check(!acknowledgement.exists())
+                        java.io.File(directory, "host-capture-request.json").writeText(
+                            JSONObject().put("image_name", hostName).put("screen_id", id)
+                                .put("profile", profile).put("public_fixture_only", true).toString())
+                        val hostDeadline = SystemClock.uptimeMillis() + 15000
+                        while (!acknowledgement.exists() && SystemClock.uptimeMillis() < hostDeadline) Thread.sleep(25)
+                        check(acknowledgement.exists()) { "Owned emulator host screenshot acknowledgement missing" }
+                        item.put("host_image", hostName).put("host_capture_method", "Owned emulator console display screenshot; secure flags unchanged")
+                    }
+                    captures.put(item)
+                }
+            } finally {
+                if (focusObservation == null) {
+                    mainNow { scroll?.scrollTo(0, original) }
+                    hideCatalogIme()
+                }
+            }
+        }
         fun record(id: String) {
             if (polishCaptureIds?.let { id !in it } == true) return
             if (polishNativeCorrections && id !in setOf("create-words", "create-confirm", "create-confirm-partial",
                     "dice-base-words", "dice-entry", "dice-before-minimum", "dice-minimum", "dice-biased", "dice-final-words",
                     "restore-entry", "restore-checksum-error", "restore-review", "restore-keep-current", "privacy-cover")) return
-            if (polishNativeFollowup && id !in setOf("create-words", "create-confirm", "create-confirm-partial", "create-confirm-done", "create-save", "create-protecting", "passphrase-space",
+            if (polishNativeFollowup && !polishReleased2075 && id !in setOf("create-words", "create-confirm", "create-confirm-partial", "create-confirm-done", "create-save", "create-protecting", "passphrase-space",
                     "dice-base-words", "dice-entry", "dice-before-minimum", "dice-minimum", "dice-biased", "dice-final-words",
                     "restore-entry", "restore-checksum-error", "restore-review", "restore-keep-current", "restore-keep-current-suggestions", "restore-protecting",
                     "phrase-unlock", "recovery-words", "remove-native-confirmation", "remove-native-acknowledged",
@@ -7474,6 +7599,13 @@ class RecoveryInstrumentation : Instrumentation() {
             if (polishChangedWords && id !in setOf("create-words", "create-confirm", "create-save", "dice-base-words", "recovery-words")) return
             if (polishAppearance != null && id !in setOf("restore-entry", "restore-invalid", "passphrase-entry", "recovery-words", "remove-native-confirmation")) return
             stage = "native catalog $profile $id"
+            // Observe initial focused input before the ordinary no-IME/full-scroll
+            // capture changes either the keyboard or scroll position. This is
+            // public capture evidence, not compositor frame-timing acceptance.
+            val focusObservation = if (polishReleased2075 && profile.startsWith("dense-") &&
+                id in setOf("create-confirm", "restore-entry")) JSONObject() else null
+            focusObservation?.let { recordCatalogIme(id, it) }
+            if (polishReleased2075) hideCatalogIme()
             waitForIdleSync()
             await {
                 descendants(activity.window.decorView).filter {
@@ -7604,6 +7736,12 @@ class RecoveryInstrumentation : Instrumentation() {
                     .put("chip_geometry", chips)
                     .put("edge_samples", edgeSamples)
                     .put("header_geometry", headers))
+            }
+            focusObservation?.let { metrics.getJSONObject(metrics.length() - 1).put("focused_input_immediate", it) }
+            if (polishReleased2075 && id in setOf("create-confirm", "create-confirm-partial", "create-confirm-done",
+                    "restore-entry", "restore-prefix-unique", "restore-prefix-multiple", "restore-keep-current",
+                    "restore-keep-current-suggestions", "passphrase-entry", "passphrase-masked", "passphrase-empty-error", "passphrase-space")) {
+                recordCatalogIme(id)
             }
         }
         fun recovery() = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().singleOrNull()
@@ -7771,7 +7909,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         record("restore-invalid")
         repeat(3) { enterWord(activity, "abandon") }; record("restore-partial")
-        if (polishNativeEntryOnly) {
+        if (polishNativeEntryOnly || polishReleased2075) {
             mainNow { recoveryWordInput(recovery()!!).setText("cab") }
             record("restore-prefix-multiple")
             mainNow { recoveryWordInput(recovery()!!).setText("abando") }
@@ -7859,6 +7997,14 @@ class RecoveryInstrumentation : Instrumentation() {
                     overlay.findViewById<Button>(R.id.vault_native_passphrase_open).performClick()
                 }
                 record("passphrase-empty-error")
+            }
+            if (polishReleased2075) {
+                mainNow {
+                    val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
+                    passphraseInputs(overlay).forEach { it.setText("public fixture\u00a0\u3000") }
+                    check(overlay.findViewWithTag<View>(R.string.native_passphrase_space_warning).isShown)
+                }
+                record("passphrase-space")
             }
             mainNow { descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single().close() }
             await { passDone != null }

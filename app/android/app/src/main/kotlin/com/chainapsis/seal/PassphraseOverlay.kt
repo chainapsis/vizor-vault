@@ -51,7 +51,7 @@ internal class AndroidPassphraseOverlay(
         resources.getString(R.string.native_passphrase_confirmation_field),
         resources.getString(R.string.native_passphrase_confirmation_hint),
     ).apply { id = R.id.vault_native_passphrase_confirmation }
-    private val status = TextView(context).apply {
+    private val status = NativeVizorText(context, 14f, 21f).apply {
         id = R.id.vault_native_passphrase_status
         textSize = 14f
         typeface = regular
@@ -67,19 +67,17 @@ internal class AndroidPassphraseOverlay(
         setPadding(dp(4), 0, dp(4), 0)
         visibility = View.GONE
         isSaveEnabled = false
-        val ink = android.graphics.Color.parseColor(if (AppAppearance.isDark(context)) "#E6C48F" else "#9A5B00")
+        val ink = style.warning
         addView(nativeVizorGlyph(context, NativeVizorGlyph.WARNING, ink).apply {
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         },
             LinearLayout.LayoutParams(dp(18), dp(18)).apply { topMargin = dp(1); marginEnd = dp(10) })
-        addView(TextView(context).apply {
+        addView(NativeVizorText(context, 14f, 20f).apply {
             text = resources.getString(R.string.native_passphrase_space_warning)
             textSize = 14f
             typeface = medium
             setTextColor(headingInk)
             includeFontPadding = false
-            setLineHeight(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
-                20f, resources.displayMetrics).toInt())
             isSaveEnabled = false
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
         }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
@@ -91,7 +89,7 @@ internal class AndroidPassphraseOverlay(
         resources.getString(R.string.native_cancel), ground, headingInk) { close() }.apply {
         id = R.id.vault_native_passphrase_cancel
     }
-    private val header = NativeVizorHeader(context, null, cancel)
+    private val header = NativeVizorHeader(context, null, cancel).apply { setPadding(dp(16), 0, dp(16), 0) }
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private var closing = false
     private var accepted = false
@@ -110,13 +108,14 @@ internal class AndroidPassphraseOverlay(
         isFocusableInTouchMode = true
         accessibilityPaneTitle = resources.getString(R.string.native_passphrase_title)
         setBackgroundColor(ground)
+        nativeVizorWindowStyle(this, activity)
         setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
             val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
             setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
             insets
         }
-        column.setPadding(dp(16), dp(24), dp(16), dp(16))
+        column.setPadding(dp(16), dp(20), dp(16), dp(16))
         scroll.isSaveEnabled = false
         scroll.isFillViewport = true
         scroll.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -286,12 +285,9 @@ internal class AndroidPassphraseOverlay(
         status.visibility = View.VISIBLE
         status.text = message
         status.setTextColor(if (error) errorInk else bodyInk)
-        status.setPadding(if (error) dp(16) else 0, if (error) dp(12) else 0,
-            if (error) dp(16) else 0, if (error) dp(12) else 0)
-        status.background = if (error) GradientDrawable().apply {
-            setColor(android.graphics.Color.parseColor(if (AppAppearance.isDark(context)) "#33272B" else "#F6E8E9"))
-            cornerRadius = dp(NativeUiRadii.SURFACE).toFloat(); setStroke(dp(1), errorInk)
-        } else null
+        status.setPadding(0, 0, 0, 0)
+        status.background = null
+        status.lineBoxSp = if (error) 20f else 21f
         status.compoundDrawablePadding = dp(8)
         status.setCompoundDrawablesRelative(if (error)
             nativeVizorGlyph(context, NativeVizorGlyph.WARNING, errorInk).drawable.apply { setBounds(0, 0, dp(18), dp(18)) }
@@ -391,7 +387,7 @@ internal class AndroidPassphraseOverlay(
     }
 
     private fun label(value: String, size: Float, heading: Boolean) =
-        (if (heading) NativeVizorTitle(context, size) else TextView(context)).apply {
+        (if (heading) NativeVizorTitle(context, size) else NativeVizorText(context, size, if (size == 15f) 22f else 21f)).apply {
         text = value
         textSize = size
         typeface = if (heading) style.title else regular
@@ -411,14 +407,9 @@ internal class AndroidPassphraseOverlay(
         textSize = 16f
         typeface = medium
         isAllCaps = false
-        setTextColor(if (primary) buttonInk else headingInk)
+        if (primary) setTextColor(nativeVizorPrimaryText(context)) else setTextColor(headingInk)
         backgroundTintList = null
-        background = nativeRecoveryControl(
-            if (primary) buttonFill else ground,
-            if (primary) buttonInk else headingInk,
-            dp(NativeUiRadii.PILL).toFloat(),
-            dp(2),
-        )
+        background = if (primary) nativeVizorPrimaryBackground(context) else nativeRecoveryControl(ground, headingInk, dp(NativeUiRadii.PILL).toFloat(), dp(2))
         minHeight = dp(56)
         minimumWidth = 0
         gravity = if (primary) Gravity.CENTER else Gravity.START

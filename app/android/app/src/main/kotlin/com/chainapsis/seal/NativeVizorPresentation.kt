@@ -1,8 +1,10 @@
 package com.chainapsis.seal
 
 import android.animation.ValueAnimator
+import android.app.Activity
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.Paint
@@ -13,6 +15,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.animation.DecelerateInterpolator
+import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
@@ -31,7 +34,7 @@ internal class NativeVizorStyle(context: Context) {
     val onControl = ground
     val plum = Color.parseColor(if (dark) "#C48AD4" else "#772E89")
     val onPlum = if (dark) ground else Color.parseColor("#F7F7F7")
-    val warning = Color.parseColor(if (dark) "#D7B481" else "#9A5B00")
+    val warning = Color.parseColor(if (dark) "#D7B481" else "#825B29")
     val title: Typeface by lazy(LazyThreadSafetyMode.NONE) {
         Typeface.createFromAsset(context.assets, "flutter_assets/assets/fonts/YoungSerif-Regular.ttf")
     }
@@ -73,12 +76,12 @@ internal class NativeVizorHeader(context: Context, title: View?, close: View) : 
     init {
         fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
         isSaveEnabled = false
-        minimumHeight = dp(56)
+        minimumHeight = dp(if (title == null) 56 else (56 * resources.configuration.fontScale.coerceAtLeast(1f)).toInt())
         title?.let {
             addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER).apply { marginStart = dp(44); marginEnd = dp(44) })
         }
-        addView(close, LayoutParams(dp(44), dp(44), Gravity.END or Gravity.TOP))
+        addView(close, LayoutParams(dp(44), dp(44), Gravity.END or Gravity.CENTER_VERTICAL))
     }
 }
 
@@ -90,6 +93,7 @@ internal class NativeVizorTitle(context: Context, private val nominalSp: Float) 
         letterSpacing = -0.4f / nominalSp
         includeFontPadding = false
         hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+        breakStrategy = android.text.Layout.BREAK_STRATEGY_BALANCED
     }
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec) - compoundPaddingLeft - compoundPaddingRight
@@ -259,4 +263,92 @@ internal fun addNativeVizorCoverMark(cover: FrameLayout) {
             }
         }
     }, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+}
+
+
+/** Public text only. The private word canvases and native EditText stay separate. */
+internal class NativeVizorText(context: Context, sizeSp: Float, var lineBoxSp: Float) : TextView(context) {
+    init { setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp); includeFontPadding = false }
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val leading = kotlin.math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, lineBoxSp, resources.displayMetrics)).toInt().coerceAtLeast(1)
+        if (lineSpacingExtra != 0f || lineSpacingMultiplier != 1f) setLineSpacing(0f, 1f)
+        val paragraph = text as? android.text.Spanned
+        val span = paragraph?.getSpans(0, paragraph.length, android.text.style.LineHeightSpan.Standard::class.java)?.singleOrNull()
+        if (text.isNotEmpty() && span?.height != leading) text = android.text.SpannableString(text.toString()).apply {
+            setSpan(android.text.style.LineHeightSpan.Standard(leading), 0, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+}
+
+/** Only the status-bar presentation is leased; security flags and owner order are untouched. */
+internal fun nativeVizorWindowStyle(view: View, activity: Activity) {
+    view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+        private var previous: Triple<Int, Boolean, Int>? = null
+        override fun onViewAttachedToWindow(v: View) {
+            val window = activity.window
+            val controller = window.insetsController
+            previous = Triple(window.statusBarColor, window.isStatusBarContrastEnforced, controller?.systemBarsAppearance ?: 0)
+            window.statusBarColor = Color.TRANSPARENT
+            window.isStatusBarContrastEnforced = false
+            val lightIcons = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+            controller?.setSystemBarsAppearance(if (AppAppearance.isDark(v.context)) 0 else lightIcons, lightIcons)
+        }
+        override fun onViewDetachedFromWindow(v: View) {
+            previous?.let { (color, contrast, appearance) ->
+                val window = activity.window
+                window.statusBarColor = color
+                window.isStatusBarContrastEnforced = contrast
+                window.insetsController?.setSystemBarsAppearance(appearance, android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS)
+            }
+            previous = null
+        }
+    })
+}
+
+internal fun nativeVizorPrimaryBackground(context: Context): android.graphics.drawable.StateListDrawable {
+    val style = NativeVizorStyle(context)
+    val density = context.resources.displayMetrics.density
+    return android.graphics.drawable.StateListDrawable().apply {
+        addState(intArrayOf(-android.R.attr.state_enabled), nativeRecoveryControl(style.raised, style.secondary, NativeUiRadii.PILL * density, (2 * density).toInt()))
+        addState(intArrayOf(), nativeRecoveryControl(style.control, style.onControl, NativeUiRadii.PILL * density, (2 * density).toInt()))
+    }
+}
+internal fun nativeVizorPrimaryText(context: Context): ColorStateList {
+    val style = NativeVizorStyle(context)
+    return ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(style.secondary, style.onControl))
+}
+
+/** The same CheckBox event/ACK contract, with the approved public C9 drawing. */
+internal class NativeVizorCheckbox(context: Context) : CheckBox(context) {
+    private val style = NativeVizorStyle(context)
+    private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val mark = requireNotNull(context.getDrawable(R.drawable.vault_icon_check)).mutate()
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    init { buttonDrawable = null; buttonTintList = null; gravity = Gravity.CENTER_VERTICAL or Gravity.START; includeFontPadding = false }
+    override fun getCompoundPaddingLeft(): Int = super.getCompoundPaddingLeft() + if (layoutDirection == View.LAYOUT_DIRECTION_RTL) 0 else dp(34)
+    override fun getCompoundPaddingRight(): Int = super.getCompoundPaddingRight() + if (layoutDirection == View.LAYOUT_DIRECTION_RTL) dp(34) else 0
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val leading = kotlin.math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 22f, resources.displayMetrics)).toInt()
+        setLineSpacing(0f, 1f)
+        val paragraph = text as? android.text.Spanned
+        if (text.isNotEmpty() && paragraph?.getSpans(0, paragraph.length, android.text.style.LineHeightSpan.Standard::class.java)?.singleOrNull()?.height != leading) {
+            text = android.text.SpannableString(text.toString()).apply { setSpan(android.text.style.LineHeightSpan.Standard(leading), 0, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val x = (if (layoutDirection == View.LAYOUT_DIRECTION_RTL) width - paddingRight - dp(22) else paddingLeft).toFloat()
+        val y = (height - dp(22)) / 2f
+        val inset = if (isChecked) 0f else dp(1).toFloat()
+        boxPaint.style = if (isChecked) Paint.Style.FILL else Paint.Style.STROKE
+        boxPaint.strokeWidth = dp(2).toFloat(); boxPaint.color = if (isChecked) style.plum else style.heading
+        canvas.drawRoundRect(x + inset, y + inset, x + dp(22) - inset, y + dp(22) - inset, dp(6) - inset, dp(6) - inset, boxPaint)
+        if (isChecked) {
+            mark.setTint(if (AppAppearance.isDark(context)) style.ground else Color.WHITE)
+            mark.setBounds((x + dp(4)).toInt(), (y + dp(4)).toInt(), (x + dp(18)).toInt(), (y + dp(18)).toInt())
+            mark.draw(canvas)
+        }
+    }
 }
