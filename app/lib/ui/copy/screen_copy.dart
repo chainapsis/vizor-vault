@@ -555,7 +555,8 @@ abstract final class ScreenCopy {
       '$count ${count == 1 ? 'input' : 'inputs'}';
 
   // Shared signing request flow.
-  static const checkingRequest = 'Checking this request…';
+  static const checkingRequest = 'Checking request';
+  static const requestReceived = 'Request received';
   static const allowCameraAccess = 'Allow camera access to scan.';
   static const pointCameraAtRequest = 'Point your camera at the request';
   static const receivingRequestLabel = 'Receiving request';

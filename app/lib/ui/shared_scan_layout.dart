@@ -6,6 +6,7 @@ import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'scan_progress_ring.dart';
+import 'scan_completion_motion.dart';
 import 'vault_semantic_ids.dart';
 import 'vault_icon.dart';
 
@@ -25,6 +26,7 @@ class SharedScanPresentation extends StatelessWidget {
     this.mutedCorners = false,
     this.progressStrokeWidth = 5,
     this.onProgressComplete,
+    this.completionVisual,
     this.trailing,
     this.cancelEnabled = true,
   });
@@ -38,6 +40,7 @@ class SharedScanPresentation extends StatelessWidget {
   final bool mutedCorners;
   final double progressStrokeWidth;
   final VoidCallback? onProgressComplete;
+  final ScanCompletionVisual? completionVisual;
   final Widget? trailing;
   final bool cancelEnabled;
 
@@ -84,6 +87,7 @@ class SharedScanPresentation extends StatelessWidget {
                       mutedCorners: mutedCorners,
                       progressStrokeWidth: progressStrokeWidth,
                       onProgressComplete: onProgressComplete,
+                      completionVisual: completionVisual,
                     ),
                   ),
                 ),
@@ -107,6 +111,7 @@ class SharedScanViewport extends StatelessWidget {
     this.mutedCorners = false,
     this.progressStrokeWidth = 5,
     this.onProgressComplete,
+    this.completionVisual,
     this.maxSide = double.infinity,
     this.maxHeight = double.infinity,
     this.compactHeight = false,
@@ -120,14 +125,24 @@ class SharedScanViewport extends StatelessWidget {
   final bool mutedCorners;
   final double progressStrokeWidth;
   final VoidCallback? onProgressComplete;
+  final ScanCompletionVisual? completionVisual;
   final double maxSide;
   final double maxHeight;
   final bool compactHeight;
-  double? get effectiveProgress => verifying ? 1 : progress;
+  double? get effectiveProgress =>
+      verifying || completionVisual?.received == true ? 1 : progress;
+  String get statusLabel => completionVisual?.checkVisible == true
+      ? ScreenCopy.requestReceived
+      : completionVisual?.verifyingOverlay == true
+      ? ScreenCopy.checkingRequest
+      : ScreenCopy.receivingRequestLabel;
   int? get displayPercent => effectiveProgress == null
       ? null
       : (effectiveProgress! * 100).floor().clamp(0, 100).toInt();
-  String get semanticsMessage => verifying
+  String get semanticsMessage =>
+      completionVisual != null && displayPercent != null
+      ? '$statusLabel · $displayPercent%'
+      : verifying
       ? message
       : displayPercent == null
       ? message
@@ -181,12 +196,19 @@ class SharedScanViewport extends StatelessWidget {
     );
     final statusHeight = _lineHeight(context, statusStyle) * 2;
     final percentHeight = _textHeight(context, percentStyle, '100%', width);
-    final receivingLabelHeight = _textHeight(
-      context,
-      receivingLabelStyle,
-      ScreenCopy.receivingRequestLabel,
-      width,
-    );
+    final receivingLabelHeight =
+        [
+              ScreenCopy.receivingRequestLabel,
+              if (completionVisual != null) ...[
+                ScreenCopy.checkingRequest,
+                ScreenCopy.requestReceived,
+              ],
+            ]
+            .map(
+              (label) =>
+                  _textHeight(context, receivingLabelStyle, label, width),
+            )
+            .reduce((a, b) => a > b ? a : b);
     final receivingHeight = percentHeight + receivingLabelHeight + 2;
     final supportingHeight = statusHeight + guidanceHeight + 8;
     final lowerHeight = receivingHeight > supportingHeight
@@ -245,11 +267,25 @@ class SharedScanViewport extends StatelessWidget {
                       key: const ValueKey('shared-scan-progress-percent'),
                       style: percentStyle,
                     ),
-                    Text(
-                      ScreenCopy.receivingRequestLabel,
-                      key: const ValueKey('shared-scan-message-slot'),
-                      style: receivingLabelStyle,
-                    ),
+                    if (completionVisual == null)
+                      Text(
+                        ScreenCopy.receivingRequestLabel,
+                        key: const ValueKey('shared-scan-message-slot'),
+                        style: receivingLabelStyle,
+                      )
+                    else
+                      AnimatedSwitcher(
+                        key: const ValueKey('shared-scan-message-slot'),
+                        duration: HazeMotion.reduced(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 140),
+                        child: Text(
+                          statusLabel,
+                          key: ValueKey(statusLabel),
+                          textAlign: TextAlign.center,
+                          style: receivingLabelStyle,
+                        ),
+                      ),
                   ],
                 ),
         ),
@@ -277,13 +313,22 @@ class SharedScanViewport extends StatelessWidget {
                 color: Color(0xFF232828),
               ),
               camera,
-              if (verifying)
+              if (completionVisual case final visual?)
                 ColoredBox(
-                  color: Color(0xB3000000),
+                  key: const ValueKey('scan-completion-dim'),
+                  color: const Color(0xFF141818)
+                      .withValues(alpha: .6 * visual.backdropProgress),
+                ),
+              if (completionVisual?.verifyingOverlay == true ||
+                  (completionVisual == null && verifying))
+                ColoredBox(
+                  color: completionVisual == null
+                      ? const Color(0xB3000000)
+                      : Colors.transparent,
                   child: Center(
                     child: SizedBox.square(
                       key: const ValueKey('shared-scan-verifying-indicator'),
-                      dimension: 36,
+                      dimension: completionVisual == null ? 36 : 32,
                       child: HazeMotion.reduced(context)
                           ? const VaultIcon(
                               VaultGlyph.hourglass,
@@ -297,12 +342,47 @@ class SharedScanViewport extends StatelessWidget {
                     ),
                   ),
                 ),
+              if (completionVisual?.checkVisible == true)
+                Center(
+                  child: Transform.scale(
+                    scale: completionVisual!.checkScale,
+                    child: DecoratedBox(
+                      key: const ValueKey('scan-verification-check'),
+                      decoration: const BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                      ),
+                      child: SizedBox.square(
+                        dimension: 72,
+                        child: Center(
+                          child: CustomPaint(
+                            key: const ValueKey(
+                              'scan-verification-check-stroke',
+                            ),
+                            size: const Size.square(32),
+                            painter: ScanSuccessCheckPainter(
+                              progress: completionVisual!.checkStrokeProgress,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               IgnorePointer(
-                child: CustomPaint(
-                  painter: _ScanCorners(
-                    color: mutedCorners || verifying
-                        ? AppColors.lightControlOutline
-                        : Colors.white,
+                child: Opacity(
+                  key: const ValueKey('scan-completion-corners'),
+                  opacity: completionVisual == null
+                      ? 1
+                      : 1 - completionVisual!.backdropProgress,
+                  child: CustomPaint(
+                    painter: _ScanCorners(
+                      color:
+                          completionVisual == null &&
+                              (mutedCorners || verifying)
+                          ? AppColors.lightControlOutline
+                          : Colors.white,
+                    ),
                   ),
                 ),
               ),
@@ -376,4 +456,32 @@ class _ScanCorners extends CustomPainter {
   @override
   bool shouldRepaint(covariant _ScanCorners oldDelegate) =>
       color != oldDelegate.color;
+}
+
+/// Draws the verified-success check by path length, independent of its circle.
+class ScanSuccessCheckPainter extends CustomPainter {
+  const ScanSuccessCheckPainter({required this.progress});
+  final double progress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(size.width * .16, size.height * .5)
+      ..lineTo(size.width * .41, size.height * .75)
+      ..lineTo(size.width * .88, size.height * .25);
+    final metric = path.computeMetrics().single;
+    canvas.drawPath(
+      metric.extractPath(0, metric.length * progress.clamp(0, 1)),
+      Paint()
+        ..color = const Color(0xFF141818)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.2
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant ScanSuccessCheckPainter oldDelegate) =>
+      progress != oldDelegate.progress;
 }

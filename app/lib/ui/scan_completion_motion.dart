@@ -15,12 +15,14 @@ class ScanCompletionVisual {
     required this.verifyingOverlay,
     required this.checkVisible,
     required this.checkScale,
+    required this.checkStrokeProgress,
+    required this.backdropProgress,
     required this.strokeWidth,
     required this.onProgressComplete,
   });
   final (String, String)? owner;
   final bool received, verifyingOverlay, checkVisible;
-  final double checkScale, strokeWidth;
+  final double checkScale, checkStrokeProgress, backdropProgress, strokeWidth;
   final VoidCallback onProgressComplete;
 }
 
@@ -52,9 +54,17 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
     vsync: this,
     duration: const Duration(milliseconds: 180),
   )..addStatusListener(_pulseStatus);
-  late final AnimationController _check = AnimationController(
+  late final AnimationController _backdrop = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 160),
+  );
+  late final AnimationController _circle = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 240),
+  )..addStatusListener(_circleStatus);
+  late final AnimationController _check = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 200),
   )..addStatusListener(_checkStatus);
   late final AnimationController _exit = AnimationController(
     vsync: this,
@@ -74,6 +84,7 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
   bool _verified = false, _checkVisible = false, _showReview = false;
   bool _exiting = false;
   bool _verifyingOverlay = false;
+  bool _successNotified = false;
 
   bool get approvalReady =>
       !_background && (_owner == null || (_showReview && _entry.isCompleted));
@@ -92,7 +103,9 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
     _reduced = HazeMotion.reduced(context);
     if (_reduced && !wasReduced && _owner != null) {
       _pulse.stop();
+      _circle.stop();
       _check.stop();
+      _backdrop.stop();
       if (_ringComplete) _pulseComplete = true;
       if (_exiting) {
         _exit.stop();
@@ -119,10 +132,14 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
     _holdTimer?.cancel();
     _verificationTimer = _holdTimer = null;
     _pulse.stop();
+    _circle.stop();
     _check.stop();
+    _backdrop.stop();
     _exit.stop();
     _entry.stop();
-    _pulse.value = _check.value = _exit.value = _entry.value = 0;
+    _pulse.value = _circle.value = _check.value = _backdrop.value =
+        _exit.value = _entry.value = 0;
+    _successNotified = false;
     _owner = null;
     _verifiedIdentity = null;
     _received = _ringComplete = _pulseComplete = _verified = false;
@@ -172,7 +189,6 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
       _verified = true;
       _verifiedIdentity = widget.reviewIdentity;
       _verificationTimer?.cancel();
-      _verifyingOverlay = false;
       _tryShowCheck();
     }
   }
@@ -187,7 +203,10 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
           widget.phase != RequestPhase.verifying) {
         return;
       }
-      setState(() => _verifyingOverlay = true);
+      setState(() {
+        _verifyingOverlay = true;
+        if (!_reduced) _backdrop.forward();
+      });
     });
   }
 
@@ -202,7 +221,6 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
     }
     setState(() {
       _ringComplete = true;
-      unawaited(HapticFeedback.lightImpact());
       if (_reduced) {
         _pulseComplete = true;
         _tryShowCheck();
@@ -221,13 +239,50 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
   }
 
   void _tryShowCheck() {
-    if (!_verified || !_pulseComplete || _checkVisible || _showReview) return;
+    if (_background ||
+        !_verified ||
+        !_pulseComplete ||
+        _checkVisible ||
+        _showReview ||
+        widget.phase != RequestPhase.reviewing) {
+      return;
+    }
     _checkVisible = true;
+    _verifyingOverlay = false;
     if (_reduced) {
       _afterCheckPaint();
     } else {
-      _check.forward(from: 0);
+      _backdrop.forward();
+      _circle.forward(from: 0);
     }
+  }
+
+  void _circleStatus(AnimationStatus status) {
+    if (status != AnimationStatus.completed ||
+        !mounted ||
+        _background ||
+        _reduced ||
+        !_checkVisible ||
+        !_verified ||
+        widget.phase != RequestPhase.reviewing) {
+      return;
+    }
+    _notifySuccess();
+    _check.forward(from: 0);
+  }
+
+  void _notifySuccess() {
+    if (_successNotified ||
+        !mounted ||
+        _background ||
+        _owner == null ||
+        !_verified ||
+        !_checkVisible ||
+        widget.phase != RequestPhase.reviewing) {
+      return;
+    }
+    _successNotified = true;
+    unawaited(HapticFeedback.successNotification());
   }
 
   void _checkStatus(AnimationStatus status) {
@@ -265,6 +320,7 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
           !_background &&
           _checkVisible &&
           _verified) {
+        _notifySuccess();
         setState(_finishCheck);
       }
     });
@@ -327,13 +383,19 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
     received: _received,
     verifyingOverlay: _verifyingOverlay,
     checkVisible: _checkVisible,
-    checkScale: _reduced ? 1 : .8 + .2 * Curves.easeOut.transform(_check.value),
+    checkScale: _reduced
+        ? 1
+        : .6 + .4 * Curves.easeOutBack.transform(_circle.value),
+    checkStrokeProgress: _reduced ? 1 : _check.value,
+    backdropProgress: _reduced
+        ? (_verifyingOverlay || _checkVisible ? 1 : 0)
+        : _backdrop.value,
     strokeWidth: _reduced ? 5 : 5 + 2 * math.sin(math.pi * _pulse.value),
     onProgressComplete: _progressComplete,
   );
 
   Widget _scan() => AnimatedBuilder(
-    animation: Listenable.merge([_pulse, _check]),
+    animation: Listenable.merge([_pulse, _circle, _check, _backdrop]),
     builder: (context, _) => widget.scanBuilder(_visual()),
   );
 
@@ -385,7 +447,9 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
     _verificationTimer?.cancel();
     _holdTimer?.cancel();
     _pulse.dispose();
+    _circle.dispose();
     _check.dispose();
+    _backdrop.dispose();
     _exit.dispose();
     _entry.dispose();
     super.dispose();
