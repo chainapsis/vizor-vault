@@ -92,7 +92,11 @@ void main() {
   test(
     'account QR counts plate whitespace once and keeps four modules',
     () async {
-      Future<int> firstBlackPixel(int size, double outside) async {
+      Future<int> firstBlackPixel(
+        int size,
+        double outside, {
+        int side = 244,
+      }) async {
         final frame = QrFrame.fromNative({
           'size': size,
           'modules': '1' * (size * size),
@@ -101,14 +105,15 @@ void main() {
         QrMatrixPainter(
           frame,
           quietZoneOutside: outside,
-        ).paint(ui.Canvas(recorder), const Size.square(244));
+        ).paint(ui.Canvas(recorder), Size.square(side.toDouble()));
         final picture = recorder.endRecording();
-        final image = await picture.toImage(244, 244);
+        final image = await picture.toImage(side, side);
         final bytes = (await image.toByteData(
           format: ui.ImageByteFormat.rawRgba,
         ))!;
-        final first = Iterable<int>.generate(244)
-            .firstWhere((x) => bytes.getUint8((122 * 244 + x) * 4) == 0);
+        final first = Iterable<int>.generate(
+          side,
+        ).firstWhere((x) => bytes.getUint8(((side ~/ 2) * side + x) * 4) == 0);
         image.dispose();
         picture.dispose();
         frame.close();
@@ -118,6 +123,12 @@ void main() {
       for (final size in [85, 93, 113]) {
         expect(await firstBlackPixel(size, 28), 0);
       }
+      for (final size in [85, 93, 113]) {
+        expect(await firstBlackPixel(size, 20, side: 318), 0);
+      }
+      final accountInset = await firstBlackPixel(21, 20, side: 318);
+      final accountModuleWidth = (318 - 2 * accountInset) / 21;
+      expect(accountInset + 20, greaterThanOrEqualTo(4 * accountModuleWidth));
       expect(await firstBlackPixel(85, 0), greaterThan(0));
       final inset = await firstBlackPixel(21, 28);
       final moduleWidth = (244 - 2 * inset) / 21;

@@ -22,12 +22,14 @@ class QrFramePlayer extends StatefulWidget {
     this.preparing = false,
     this.showControls,
     this.quietZoneInPlate = false,
+    this.platePadding = HazeQrPlate.quietZonePadding,
     this.semanticsIdentifierForPosition,
   });
   final List<QrFrame> frames;
   final bool Function() isClosed;
   final String label;
   final double maxSide;
+  final double platePadding;
   final bool preparing;
 
   /// Counts the white plate padding toward the matrix quiet zone.
@@ -90,13 +92,14 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
                 heightFactor: 1,
                 child: HazeQrPlate(
                   size: side,
+                  padding: widget.platePadding,
                   child: widget.preparing
                       ? null
                       : CustomPaint(
                           painter: QrMatrixPainter(
                             widget.frames[_index],
                             quietZoneOutside: widget.quietZoneInPlate
-                                ? HazeQrPlate.quietZonePadding
+                                ? widget.platePadding
                                 : 0,
                           ),
                         ),

@@ -32,8 +32,6 @@ abstract final class ScreenCopy {
   static const yourZcashUnderSeal = 'Your Zcash, under seal.';
   static const thisPhone = 'This phone';
   static const supportedNetworkUpgrade = 'Supported network upgrade';
-  static const accountQrScanInstruction =
-      'In your wallet app, choose to connect Vizor Vault, then scan this code.';
   static const recoveryWordsConsent =
       'Your recovery words give full access to your funds. View them in private, and never share or record them.';
   static const delegationRecipientLabel = 'Delegation recipient';
@@ -123,26 +121,43 @@ abstract final class ScreenCopy {
 
   // Account connection.
   static const connectWalletApp = 'Connect a wallet app';
-  static const shareViewingAccess = 'Share viewing access';
-  static const viewingAccessDescription =
-      'Your wallet app can see payments, amounts and messages, and create and track public receiving addresses and refunds for this account. Signing keys stay on this phone.';
   static const viewingAccessWarning =
-      'Anyone who copies this QR keeps the same viewing access.';
+      'Anyone who copies this QR keeps the same viewing access, even after you hide it.';
   static const slideToShowAccountQr = 'Slide to show QR';
   static const showAccountQr = 'Show QR';
   static const closeAccountQr = 'Close account QR';
   static const accountQr = 'Account QR';
   static const hideAccountQr = 'Hide account QR';
-  static const viewingAccessDetails =
-      'Viewing access reveals this account’s activity, amounts and memos. Public viewing information lets your wallet app create and track public receiving and refund addresses, follow their payments and refunds, and link them to this account. Show this QR only to your wallet app; hiding it cannot revoke a copied viewing key.';
-  static const accountQrDetails =
-      'Hiding this QR clears this screen but cannot revoke a copied viewing key. Your wallet app should show Account found with the same account and network.';
-  static String createdWalletBirthday(String month) =>
-      'This wallet was created on this phone in $month. In your wallet app, choose that month or an earlier one.';
-  static String restoredWalletBirthday(String month) =>
-      'These recovery words were restored on this phone in $month. In your wallet app, use the wallet’s original date if you know it; otherwise choose an earlier date, not the restore month.';
-  static const unknownWalletBirthday =
-      'This phone does not know when this wallet was first created. In your wallet app, choose an earlier date rather than a later one so history is not missed.';
+  static const viewingAccessCapabilities =
+      'WITH VIEWING ACCESS, YOUR WALLET APP';
+  static const viewingAccessPayments = 'Sees every payment, amount and memo';
+  static const viewingAccessHistory = 'In this account, past and future.';
+  static const viewingAccessPublicAddresses =
+      'Tracks public receiving and refund addresses';
+  static const viewingAccessCreateAddresses =
+      'It can also create them for this account.';
+  static const viewingAccessCannotSpend = 'Can’t spend or sign';
+  static const viewingAccessKeysStay =
+      'Recovery words and signing keys stay on this phone.';
+  static const howToConnect = 'How to connect';
+  static const connectChooseVault =
+      'In your wallet app, choose to connect Vizor Vault.';
+  static const connectScanQr = 'Slide to show the QR, then scan it.';
+  static const connectConfirmAccount =
+      'Your wallet app should show Account found with the same account and network.';
+  static String createdWalletStart(String month) =>
+      'Set the wallet start to $month or earlier.';
+  static String restoredWalletStart(String month) =>
+      'Set the wallet start to the wallet’s original date. If you don’t know it, pick an earlier date, not $month.';
+  static const unknownWalletStart =
+      'This phone doesn’t know when this wallet was created. Pick the earliest date you might have used these recovery words.';
+  static const walletStartEarlierFootnote =
+      'An earlier start date is always safe. Your wallet app just takes longer to catch up.';
+  static String createdWalletStartSummary(String month) =>
+      'Wallet start: $month or earlier';
+  static String restoredWalletStartSummary(String month) =>
+      'Wallet start: its original date, not $month';
+  static const unknownWalletStartSummary = 'Wallet start: pick an early date';
 
   // Receive-address verification.
   static const addressHidden = 'Address hidden';

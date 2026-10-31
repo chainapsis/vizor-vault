@@ -14,6 +14,7 @@ import 'package:vault/data/vault_service.dart';
 import 'package:vault/main.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/account_screen.dart';
+import 'package:vault/ui/product_shell.dart' show HomeScreen;
 import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/vault_controller.dart';
@@ -261,10 +262,6 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          await tester.scrollUntilVisible(
-            find.text('Connect a wallet app'),
-            200,
-          );
           await Scrollable.ensureVisible(
             tester.element(vaultControl(VaultSemanticIds.homeConnectWallet)),
             alignment: 0.5,
@@ -356,15 +353,11 @@ void main() {
           await tester.pumpAndSettle();
           await _captureScreen(tester, captureKey, 'account-display-$suffix');
           await tester.scrollUntilVisible(
-            find.textContaining(
-              'does not know when this wallet was first created',
-            ),
+            find.textContaining('Wallet start: pick an early date'),
             150,
           );
           expect(
-            find.textContaining(
-              'does not know when this wallet was first created',
-            ),
+            find.textContaining('Wallet start: pick an early date'),
             findsOneWidget,
           );
           expect(find.text('Viewing key · shielded account'), findsNothing);
@@ -375,7 +368,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(display.isClosed, isTrue);
           expect(account.cancellations, account.reveals);
-          expect(find.text('Ready to sign'), findsOneWidget);
+          expect(find.byType(HomeScreen), findsOneWidget);
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.pump();
           await account.privacy.close();

@@ -460,9 +460,15 @@ class _ScanCorners extends CustomPainter {
 /// Reserves the exact same square while a native QR presentation is preparing.
 /// The supplied code retains its own quiet zone and square modules.
 class HazeQrPlate extends StatelessWidget {
-  const HazeQrPlate({super.key, this.child, this.size = 280});
+  const HazeQrPlate({
+    super.key,
+    this.child,
+    this.size = 280,
+    this.padding = quietZonePadding,
+  }) : assert(padding >= 0);
   final Widget? child;
   final double size;
+  final double padding;
   static const quietZonePadding = 28.0;
 
   @override
@@ -481,7 +487,7 @@ class HazeQrPlate extends StatelessWidget {
               borderRadius: BorderRadius.circular(HazeRadii.cameraQr),
             ),
             child: Padding(
-              padding: const EdgeInsets.all(quietZonePadding),
+              padding: EdgeInsets.all(padding),
               child:
                   child ??
                   ColoredBox(

@@ -39,23 +39,8 @@ class AccountScreen extends StatelessWidget {
     if (display == null) {
       return RevealConsent(
         title: ScreenCopy.connectWalletApp,
-        heading: ScreenCopy.shareViewingAccess,
-        accountFacts: HazeSurface(
-          child: Column(
-            children: [
-              HazeRequestFactRow(
-                label: ScreenCopy.accountLabel,
-                value: controller.accountDisplayName.signingLabel,
-              ),
-              const Divider(height: 24),
-              HazeRequestFactRow(
-                label: ScreenCopy.networkLabel,
-                value: signerNetworkState.signerNetworkLabel,
-              ),
-            ],
-          ),
-        ),
-        description: ScreenCopy.viewingAccessDescription,
+        heading: ScreenCopy.connectWalletApp,
+        body: _AccountConsentBody(controller: controller),
         warning: ScreenCopy.viewingAccessWarning,
         scopeLabels: [
           controller.accountDisplayName.signingLabel,
@@ -78,15 +63,7 @@ class AccountScreen extends StatelessWidget {
           await controller.revealAccount();
         },
         onCancel: controller.closeAccountReveal,
-        details: const Text(ScreenCopy.viewingAccessDetails),
-        status: controller.accountMessage == null
-            ? null
-            : Semantics(
-                key: const ValueKey('account-reveal-status'),
-                container: true,
-                liveRegion: true,
-                child: Text(AppCopy.message(controller.accountMessage!)),
-              ),
+        details: const SizedBox.shrink(),
         screenSemanticsIdentifier: VaultSemanticIds.screenAccountExport,
         approvalSemanticsIdentifier: VaultSemanticIds.accountExportApprove,
         cancelSemanticsIdentifier: VaultSemanticIds.actionClose,
@@ -96,8 +73,11 @@ class AccountScreen extends StatelessWidget {
     final scope = Text(
       '${controller.accountDisplayName.signingLabel} · ${signerNetworkState.signerNetworkLabel}',
       textAlign: TextAlign.center,
-      style: Theme.of(context).textTheme.bodyMedium
-          ?.copyWith(color: context.secondaryText),
+      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+        color: Theme.of(context).colorScheme.onSurface,
+        fontSize: 15,
+        fontWeight: FontWeight.w500,
+      ),
     );
     return Semantics(
       identifier: VaultSemanticIds.screenAccountQr,
@@ -114,103 +94,59 @@ class AccountScreen extends StatelessWidget {
         ),
         body: SafeArea(
           child: HazePage(
-            child: LayoutBuilder(
-              builder: (context, bodyBounds) => ScrollAffordance(
-                fadeEnabled: false,
-                builder: (scroll) => SingleChildScrollView(
-                  controller: scroll,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: bodyBounds.maxHeight,
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Text(
-                          ScreenCopy.accountQrScanInstruction,
-                          textAlign: TextAlign.center,
+            verticalInset: 0,
+            child: ScrollAffordance(
+              builder: (scroll) => SingleChildScrollView(
+                controller: scroll,
+                padding: const EdgeInsets.only(top: 20, bottom: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (displayId != null)
+                      QrPresentationSurface(
+                        key: ObjectKey(display),
+                        service: presentationService ?? _platformPresentation,
+                        id: displayId,
+                        preparing: QrFramePlayer(
+                          key: const ValueKey('account-qr-preparing'),
+                          frames: display.frames,
+                          isClosed: () => display.isClosed,
+                          label: ScreenCopy.accountQr,
+                          preparing: true,
+                          semanticsIdentifierForPosition:
+                              VaultSemanticIds.qrAccountFrame,
+                          maxSide: double.infinity,
+                          quietZoneInPlate: true,
+                          platePadding: 20,
+                          showControls: display.frameCount > 1,
                         ),
-                        const SizedBox(height: 24),
-                        Center(
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              maxWidth: bodyBounds.maxHeight
-                                  .clamp(0.0, 300.0)
-                                  .toDouble(),
-                            ),
-                            child: displayId == null
-                                ? const SizedBox.shrink()
-                                : QrPresentationSurface(
-                                    key: ObjectKey(display),
-                                    service:
-                                        presentationService ??
-                                        _platformPresentation,
-                                    id: displayId,
-                                    preparing: QrFramePlayer(
-                                      key: const ValueKey(
-                                        'account-qr-preparing',
-                                      ),
-                                      frames: display.frames,
-                                      isClosed: () => display.isClosed,
-                                      label: ScreenCopy.accountQr,
-                                      preparing: true,
-                                      semanticsIdentifierForPosition:
-                                          VaultSemanticIds.qrAccountFrame,
-                                      maxSide: 300,
-                                      quietZoneInPlate: true,
-                                      showControls: display.frameCount > 1,
-                                    ),
-                                    onUnavailable: (_) {
-                                      if (controller.accountDisplayId ==
-                                              displayId &&
-                                          identical(
-                                            controller.accountDisplay,
-                                            display,
-                                          )) {
-                                        unawaited(
-                                          controller.closeAccountReveal(),
-                                        );
-                                      }
-                                    },
-                                    child: QrFramePlayer(
-                                      frames: display.frames,
-                                      isClosed: () => display.isClosed,
-                                      label: ScreenCopy.accountQr,
-                                      maxSide: 300,
-                                      quietZoneInPlate: true,
-                                      showControls: display.frameCount > 1,
-                                      semanticsIdentifierForPosition:
-                                          VaultSemanticIds.qrAccountFrame,
-                                    ),
-                                  ),
-                          ),
+                        onUnavailable: (_) {
+                          if (controller.accountDisplayId == displayId &&
+                              identical(controller.accountDisplay, display)) {
+                            unawaited(controller.closeAccountReveal());
+                          }
+                        },
+                        child: QrFramePlayer(
+                          frames: display.frames,
+                          isClosed: () => display.isClosed,
+                          label: ScreenCopy.accountQr,
+                          maxSide: double.infinity,
+                          quietZoneInPlate: true,
+                          platePadding: 20,
+                          showControls: display.frameCount > 1,
+                          semanticsIdentifierForPosition:
+                              VaultSemanticIds.qrAccountFrame,
                         ),
-                        const SizedBox(height: 12),
-                        scope,
-                        if (controller.hasTimedAccountDisplay) ...[
-                          const SizedBox(height: 8),
-                          Center(
-                            child: _AccountQrTimeLeft(controller: controller),
-                          ),
-                        ],
-                        const SizedBox(height: 20),
-                        _AccountAside(
-                          icon: VaultGlyph.info,
-                          text: _birthdayGuidance(controller.setupMetadata),
-                        ),
-                        const SizedBox(height: 12),
-                        const HazeSurface(
-                          padding: EdgeInsets.symmetric(horizontal: 16),
-                          child: HazeDetailsRow(
-                            label: ScreenCopy.details,
-                            reviewNavigation: true,
-                            child: Text(ScreenCopy.accountQrDetails),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                      ),
+                    const SizedBox(height: 18),
+                    scope,
+                    const SizedBox(height: 8),
+                    _WalletStartLine(metadata: controller.setupMetadata),
+                    if (controller.hasTimedAccountDisplay) ...[
+                      const SizedBox(height: 8),
+                      Center(child: _AccountQrTimeLeft(controller: controller)),
+                    ],
+                  ],
                 ),
               ),
             ),
@@ -280,33 +216,281 @@ class _AccountQrTimeLeftState extends State<_AccountQrTimeLeft>
       QrTimeLeftPill(remaining: widget.controller.accountDisplayRemaining);
 }
 
-String _birthdayGuidance(VaultSetupMetadata? metadata) =>
-    switch (metadata?.origin) {
-      VaultSetupOrigin.created => ScreenCopy.createdWalletBirthday(
-        metadata!.month,
-      ),
-      VaultSetupOrigin.restored => ScreenCopy.restoredWalletBirthday(
-        metadata!.month,
-      ),
-      null => ScreenCopy.unknownWalletBirthday,
-    };
+String? _setupMonth(BuildContext context, VaultSetupMetadata? metadata) =>
+    metadata == null
+    ? null
+    : MaterialLocalizations.of(context)
+          .formatMonthYear(DateTime.parse('${metadata.month}-01'));
 
-class _AccountAside extends StatelessWidget {
-  const _AccountAside({required this.icon, required this.text});
+String _walletStartGuidance(
+  BuildContext context,
+  VaultSetupMetadata? metadata,
+) => switch (metadata?.origin) {
+  VaultSetupOrigin.created => ScreenCopy.createdWalletStart(
+    _setupMonth(context, metadata)!,
+  ),
+  VaultSetupOrigin.restored => ScreenCopy.restoredWalletStart(
+    _setupMonth(context, metadata)!,
+  ),
+  null => ScreenCopy.unknownWalletStart,
+};
+
+class _AccountConsentBody extends StatelessWidget {
+  const _AccountConsentBody({required this.controller});
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) => ScrollAffordance(
+    builder: (scroll) => SingleChildScrollView(
+      controller: scroll,
+      padding: const EdgeInsets.only(top: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          HazeSurface(
+            key: const ValueKey('account-connection-facts'),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 15.5),
+                  child: HazeRequestFactRow(
+                    label: ScreenCopy.accountLabel,
+                    value: controller.accountDisplayName.signingLabel,
+                  ),
+                ),
+                const Divider(height: 0),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 15.5),
+                  child: HazeRequestFactRow(
+                    label: ScreenCopy.networkLabel,
+                    value: signerNetworkState.signerNetworkLabel,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          const _ViewingAccessCapabilities(),
+          const SizedBox(height: 12),
+          const HazeCautionCard(text: ScreenCopy.viewingAccessWarning),
+          const SizedBox(height: 12),
+          HazeSurface(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: HazeDetailsRow(
+              label: ScreenCopy.howToConnect,
+              reviewNavigation: true,
+              semanticsIdentifier: VaultSemanticIds.reviewDetails,
+              child: _ConnectionGuide(metadata: controller.setupMetadata),
+            ),
+          ),
+          if (controller.accountMessage case final message?) ...[
+            const SizedBox(height: 12),
+            Semantics(
+              key: const ValueKey('account-reveal-status'),
+              container: true,
+              liveRegion: true,
+              child: Text(AppCopy.message(message)),
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
+}
+
+class _ViewingAccessCapabilities extends StatelessWidget {
+  const _ViewingAccessCapabilities();
+
+  @override
+  Widget build(BuildContext context) => HazeSurface(
+    padding: const EdgeInsets.fromLTRB(16, 14, 16, 5),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          ScreenCopy.viewingAccessCapabilities,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            letterSpacing: .4,
+          ),
+        ),
+        const SizedBox(height: 4),
+        const _ViewingCapability(
+          icon: VaultGlyph.eye,
+          title: ScreenCopy.viewingAccessPayments,
+          description: ScreenCopy.viewingAccessHistory,
+        ),
+        const Divider(height: 0),
+        const _ViewingCapability(
+          icon: VaultGlyph.link,
+          title: ScreenCopy.viewingAccessPublicAddresses,
+          description: ScreenCopy.viewingAccessCreateAddresses,
+        ),
+        const Divider(height: 0),
+        const _ViewingCapability(
+          icon: VaultGlyph.keyOff,
+          title: ScreenCopy.viewingAccessCannotSpend,
+          description: ScreenCopy.viewingAccessKeysStay,
+        ),
+      ],
+    ),
+  );
+}
+
+class _ViewingCapability extends StatelessWidget {
+  const _ViewingCapability({
+    required this.icon,
+    required this.title,
+    required this.description,
+  });
   final VaultGlyph icon;
-  final String text;
+  final String title, description;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 9),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            color: Theme.of(context).scaffoldBackgroundColor,
+            shape: BoxShape.circle,
+          ),
+          child: VaultIcon(
+            icon,
+            size: 18,
+            color: Theme.of(context).colorScheme.onSurface,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  fontSize: 15,
+                  height: 20 / 15,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                description,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontSize: 13,
+                  height: 18 / 13,
+                  color: context.secondaryText,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _ConnectionGuide extends StatelessWidget {
+  const _ConnectionGuide({required this.metadata});
+  final VaultSetupMetadata? metadata;
+
+  @override
+  Widget build(BuildContext context) {
+    final steps = [
+      ScreenCopy.connectChooseVault,
+      ScreenCopy.connectScanQr,
+      _walletStartGuidance(context, metadata),
+      ScreenCopy.connectConfirmAccount,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < steps.length; i++) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 24,
+                  height: 24,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF2E3232),
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    '${i + 1}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      height: 1,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    steps[i],
+                    style: Theme.of(context).textTheme.bodyMedium
+                        ?.copyWith(fontSize: 15, height: 21 / 15),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (i < steps.length - 1) const Divider(height: 0),
+        ],
+        const SizedBox(height: 12),
+        Text(
+          ScreenCopy.walletStartEarlierFootnote,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            fontSize: 13,
+            height: 19 / 13,
+            color: context.secondaryText,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _WalletStartLine extends StatelessWidget {
+  const _WalletStartLine({required this.metadata});
+  final VaultSetupMetadata? metadata;
 
   @override
   Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
+    mainAxisSize: MainAxisSize.min,
+    mainAxisAlignment: MainAxisAlignment.center,
     children: [
-      VaultIcon(icon, size: 16, color: context.secondaryText),
-      const SizedBox(width: 8),
-      Expanded(
+      VaultIcon(VaultGlyph.clock, size: 16, color: context.secondaryText),
+      const SizedBox(width: 6),
+      Flexible(
         child: Text(
-          text,
-          style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(color: context.secondaryText),
+          switch (metadata?.origin) {
+            VaultSetupOrigin.created => ScreenCopy.createdWalletStartSummary(
+              _setupMonth(context, metadata)!,
+            ),
+            VaultSetupOrigin.restored => ScreenCopy.restoredWalletStartSummary(
+              _setupMonth(context, metadata)!,
+            ),
+            null => ScreenCopy.unknownWalletStartSummary,
+          },
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            fontSize: 14,
+            height: 20 / 14,
+            color: context.secondaryText,
+          ),
         ),
       ),
     ],
