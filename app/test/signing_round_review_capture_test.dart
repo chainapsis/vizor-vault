@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/camera_service.dart';
+import 'package:vault/data/spend_review.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/request_controller.dart';
@@ -12,7 +13,6 @@ import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/slide_to_approve.dart';
-import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
@@ -75,6 +75,7 @@ void main() {
         );
         final controller = SharedRequestController(
           service,
+          expectedNetwork: SpendNetwork.testnet,
           waitForHiddenFrame: () async {},
           camera: _AllowedCamera(),
         );
@@ -106,11 +107,12 @@ void main() {
         await tester.pump();
         if (scenario == 'voting') {
           expect(find.text('Signing with'), findsNothing);
-          final scope = tester.widget<HazeScopeLine>(
-            find.byType(HazeScopeLine).first,
+          final from = tester.widget<Text>(
+            find.byKey(const ValueKey('intent-from-alias')),
           );
-          expect(scope.labels, ['Zcash testnet']);
-          expect(find.text('Account 0'), findsOneWidget);
+          expect(from.textSpan!.toPlainText(), contains('Account 0'));
+          expect(find.text(' · Zcash testnet'), findsOneWidget);
+          expect(find.text('Zcash testnet'), findsNothing);
         }
 
         await captureDesignSurface(
@@ -141,15 +143,11 @@ void main() {
             'capturePosition': 'initial viewport',
           },
         );
-        final target = scenario == 'payment-forty'
-            ? find.byKey(const ValueKey('round-recipient-39-0'))
-            : scenario == 'payment-batch'
-            ? find.text('Transaction details')
-            : find.text(
-                scenario == 'voting'
-                    ? 'Delegation details'
-                    : 'Total leaving Account\u00a00',
-              );
+        final target = vaultControl(
+          scenario == 'voting'
+              ? VaultSemanticIds.reviewDelegationDetails
+              : VaultSemanticIds.reviewTransactionDetails,
+        );
         await tester.scrollUntilVisible(
           target,
           280,

@@ -7,14 +7,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/camera_service.dart';
+import 'package:vault/data/spend_review.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
+import 'package:vault/ui/design_tokens.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/action_dock.dart';
-import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
@@ -347,7 +349,9 @@ void main() {
             canonicalRound: true,
             roundReviewBuilder: (id) {
               var review = service.defaultRoundReview(id);
-              if (scenario == 'shielding') review = _shieldingRound(review);
+              if (scenario == 'shielding') {
+                review = shieldingRoundForDisplay(review);
+              }
               if (scenario == 'forty') {
                 review = repeatIndependentRoundMembers(review, count: 40);
               }
@@ -359,6 +363,7 @@ void main() {
           service.onFinish = (_, _) => finish.future;
           final controller = SharedRequestController(
             service,
+            expectedNetwork: SpendNetwork.testnet,
             camera: _AllowedCamera(),
             waitForHiddenFrame: () async {},
           );
@@ -383,12 +388,17 @@ void main() {
           await _frames(tester);
           expect(controller.phase, RequestPhase.reviewing);
           final frozen = controller.review;
-          final scope = tester.getRect(find.byType(HazeScopeLine).first);
+          final source = tester.getRect(
+            find.byKey(const ValueKey('intent-from-alias')),
+          );
           final request = tester.getRect(find.text('Request 1 of 2'));
           final dock = tester.getRect(find.byType(ReviewApprovalDock));
           if (dense) {
-            expect(find.byType(AppBar), findsNothing);
-            expect(tester.getSize(find.byType(SlideToApprove)).width, 224);
+            expect(find.byType(AppBar), findsOneWidget);
+            expect(
+              tester.getSize(find.byType(SlideToApprove)).width,
+              size.width - 2 * HazeSpacing.pageInset(size.width),
+            );
             expect(dock.height, lessThan(220));
           }
           await _capture(tester, boundary, name, 'review');
@@ -428,16 +438,16 @@ void main() {
           expect(controller.phase, RequestPhase.authorizing);
           expect(controller.review, same(frozen));
           expect(find.byType(SlideToApprove), findsNothing);
-          expect(tester.getRect(find.byType(HazeScopeLine).first), scope);
+          expect(
+            tester.getRect(find.byKey(const ValueKey('intent-from-alias'))),
+            source,
+          );
           expect(tester.getRect(find.text('Request 1 of 2')), request);
           expect(tester.getRect(find.byType(ReviewApprovalDock)), dock);
-          final instruction = switch (scenario) {
-            'shielding' => 'Approve shielding',
-            'forty' => 'Approve 40 transactions',
-            'voting' => 'Approve voting delegation',
-            _ => 'Approve payment',
-          };
-          expect(find.text(instruction).hitTestable(), findsOneWidget);
+          expect(
+            find.text(ScreenCopy.confirmWithScreenLock).hitTestable(),
+            findsOneWidget,
+          );
           await _capture(tester, boundary, name, 'approval');
           finish.completeError(const NativeFailure('authentication_cancelled'));
           await approval;
@@ -495,95 +505,4 @@ Future<void> _capture(
       }),
     );
   });
-}
-
-Map<String, dynamic> _shieldingRound(Map<String, dynamic> source) {
-  final content = Map<String, dynamic>.from(source['content'] as Map);
-  final member = Map<String, dynamic>.from(
-    (content['members'] as List).single as Map,
-  );
-  final review = Map<String, dynamic>.from(member['review'] as Map);
-  final inputs = (review['inputs'] as List)
-      .map((value) => Map<String, dynamic>.from(value as Map))
-      .toList();
-  inputs.first['value_zat'] = 900000;
-  review
-    ..['inputs'] = inputs
-    ..['transparent_inputs'] = [
-      {
-        'action_index': 0,
-        'prevout_txid': '01' * 32,
-        'prevout_index': 0,
-        'value_zat': 100000,
-        'pubkey': '02' * 33,
-        'scope': 'external',
-        'child_index': 0,
-        'sighash_type': 1,
-        'sighash': '03' * 32,
-      },
-    ]
-    ..['outputs'] = [
-      Map<String, dynamic>.from((review['outputs'] as List).last as Map)
-        ..['amount_zat'] = 990000,
-    ]
-    ..['external_payment_zat'] = 0
-    ..['external_debit_zat'] = 10000
-    ..['pool_balances'] = [
-      for (final value in review['pool_balances'] as List)
-        () {
-          final balance = Map<String, dynamic>.from(value as Map);
-          if (balance['pool'] == 'transparent') {
-            balance
-              ..['input_zat'] = 100000
-              ..['net_zat'] = 100000;
-          } else if (balance['pool'] == 'ironwood') {
-            balance
-              ..['input_zat'] = 900000
-              ..['output_zat'] = 990000
-              ..['net_zat'] = -90000;
-          }
-          return balance;
-        }(),
-    ]
-    ..['required_signatures'] = [
-      ...(review['required_signatures'] as List),
-      {'pool': 'transparent', 'action_index': 0},
-    ]
-    ..['action_counts'] = [
-      for (final value in review['action_counts'] as List)
-        () {
-          final count = Map<String, dynamic>.from(value as Map);
-          if (count['pool'] == 'transparent') count['actions'] = 1;
-          return count;
-        }(),
-    ];
-  final resources = Map<String, dynamic>.from(review['resource_usage'] as Map)
-    ..['total_actions'] = 3
-    ..['required_signatures'] = 2;
-  review['resource_usage'] = resources;
-  member['review'] = review;
-  content
-    ..['fee_zat'] = 10000
-    ..['total_leaving_zat'] = 10000
-    ..['members'] = [member]
-    ..['pools'] = [
-      for (final value in content['pools'] as List)
-        () {
-          final pool = Map<String, dynamic>.from(value as Map);
-          if (pool['pool'] == 'transparent') {
-            pool
-              ..['input_zat'] = 100000
-              ..['net_zat'] = '100000';
-          } else if (pool['pool'] == 'ironwood') {
-            pool
-              ..['input_zat'] = 900000
-              ..['owned_output_zat'] = 990000
-              ..['external_output_zat'] = 0
-              ..['net_zat'] = '-90000';
-          }
-          return pool;
-        }(),
-    ];
-  source['content'] = content;
-  return source;
 }

@@ -158,6 +158,76 @@ const _cases = <_Case>[
   ),
 ];
 
+// The approved 2078 unit needs the actual request surface and its real sheet,
+// including the review kinds previously illustrated only as body components.
+const _reviewPolishCases = <_Case>[
+  ..._cases,
+  (
+    id: 'multiple-recipients',
+    flow: 'Multiple recipients',
+    fixture: 'many-recipients',
+    canonical: true,
+    voting: false,
+    round: 0,
+  ),
+  (
+    id: 'migration-single',
+    flow: 'Migration',
+    fixture: '@output-roles/orchard-to-ironwood-mainnet.native-review.json',
+    canonical: true,
+    voting: false,
+    round: 0,
+  ),
+  (
+    id: 'internal-move',
+    flow: 'Internal move',
+    fixture: 'migration-orchard-output',
+    canonical: true,
+    voting: false,
+    round: 0,
+  ),
+  (
+    id: 'shielding',
+    flow: 'Shielding',
+    fixture: null,
+    canonical: true,
+    voting: false,
+    round: 0,
+  ),
+  (
+    id: 'owned-external',
+    flow: 'Own external address',
+    fixture: '@output-roles/self-mainnet.native-review.json',
+    canonical: true,
+    voting: false,
+    round: 0,
+  ),
+  (
+    id: 'voting-single',
+    flow: 'Voting',
+    fixture: null,
+    canonical: true,
+    voting: true,
+    round: 0,
+  ),
+  (
+    id: 'voting-multi',
+    flow: 'Voting',
+    fixture: null,
+    canonical: true,
+    voting: true,
+    round: 0,
+  ),
+  (
+    id: 'voting-next-round',
+    flow: 'Voting',
+    fixture: null,
+    canonical: true,
+    voting: true,
+    round: 1,
+  ),
+];
+
 class _Camera implements CameraService {
   _Camera(this.permission);
   final Future<bool> permission;
@@ -261,7 +331,11 @@ final class _PublicVerificationPreference
 class _Rig {
   _Rig(this.scenario, {bool countdown = false, this.displayAlias}) {
     service = RecordingSharedSpendService(
-      review: scenario.fixture == null || scenario.fixture!.startsWith('@')
+      review: scenario.id == 'shielding'
+          ? jsonDecode(
+              File('test/fixtures/spend_v2_review.json').readAsStringSync(),
+            ) as Map<String, dynamic>
+          : scenario.fixture == null || scenario.fixture!.startsWith('@')
           ? _base
           : _nativeReview(scenario.fixture!),
       canonicalRound: scenario.canonical,
@@ -276,7 +350,14 @@ class _Rig {
                     ..['review_binding'] = sharedSpendFixtureHandle)
                 : _round(
                     scenario.voting
-                        ? service.votingRoundReview(id)
+                        ? service.votingRoundReview(
+                            id,
+                            memberCount: scenario.id == 'voting-single' ? 1 : 2,
+                          )
+                        : scenario.id == 'shielding'
+                        ? shieldingRoundForDisplay(
+                            service.defaultRoundReview(id),
+                          )
                         : service.defaultRoundReview(id),
                     scenario,
                   )
@@ -347,6 +428,25 @@ class _Rig {
     bool captureOpening = false,
     bool openScan = true,
   }) async {
+    // The public examples include both networks. Select their actual native
+    // environment; never rewrite network, addresses or verified review facts.
+    final native = service.roundReview('00' * 32);
+    final first = ((native['content'] as Map)['members'] as List).first as Map;
+    final network = (first['review'] as Map)['network'] == 'mainnet' ? 1 : 2;
+    const channel = MethodChannel('com.chainapsis.seal/native');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'networkState');
+      expect(call.arguments, isNull);
+      return {
+        'version': 1,
+        'network': network,
+        'epoch': signerNetworkState.epoch + 1,
+      };
+    });
+    await verifyNativeSignerNetwork();
+    messenger.setMockMethodCallHandler(channel, null);
     await app.refreshInventory();
     service.installChannel();
     await tester.pumpWidget(
@@ -663,7 +763,11 @@ Future<void> _capture(
         'native_request_admission': 'not_run',
         'native_signing': 'not_run',
         'optical_or_capacity_measurement': 'not_run',
-        'base_review': rig.scenario.fixture == null
+        'base_review': rig.scenario.voting
+            ? 'test/support/shared_spend_fixture_service.dart#votingRoundReview'
+            : rig.scenario.id == 'shielding'
+            ? 'test/fixtures/spend_v2_review.json + existing shieldingRoundForDisplay projection'
+            : rig.scenario.fixture == null
             ? 'test/fixtures/signing_round_schema2_review.json'
             : rig.scenario.fixture!.startsWith('@')
             ? 'test/fixtures/${rig.scenario.fixture!.substring(1)}'
@@ -785,6 +889,31 @@ String _reviewId(_Case scene) =>
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadCaptureFonts);
+  setUp(
+    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+  );
+  for (final scene in _cases.where(
+    (scene) => const {
+      'max-send',
+      'migration-private-round-2',
+      'one-time-input',
+    }.contains(scene.id),
+  )) {
+    testWidgets('public capture fixture reaches review: ${scene.id}', (
+      tester,
+    ) async {
+      _viewport(tester, _views.first);
+      final rig = _Rig(scene);
+      await rig.mount(tester, _views.first);
+      rig.service.emitScanReady(rig.app.requests.operationId!);
+      await _pump(tester);
+      await rig.review(tester);
+      expect(rig.app.requests.review, isNotNull);
+      expect(rig.service.approvals, isEmpty);
+      await rig.dispose(tester);
+    });
+  }
   if (!_captureEnabled) {
     testWidgets(
       'captures the request lifecycle catalog (enable UIUX_ROUND2_CAPTURE)',
@@ -795,7 +924,6 @@ void main() {
   }
   setUpAll(() async {
     _out.createSync(recursive: true);
-    await loadCaptureFonts();
     final prior = File('${_out.path}/manifest.json');
     if (prior.existsSync()) {
       final previous = jsonDecode(prior.readAsStringSync()) as Map;
@@ -827,11 +955,34 @@ void main() {
     await verifyNativeSignerNetwork();
     binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
   });
-  setUp(
-    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
-  );
-
   for (final view in _views) {
+    for (final scene in _reviewPolishCases) {
+      testWidgets('2078 review and details ${scene.id} ${view.field}', (
+        tester,
+      ) async {
+        _viewport(tester, view);
+        final rig = _Rig(scene);
+        await rig.mount(tester, view);
+        rig.service.emitScanReady(rig.app.requests.operationId!);
+        await _pump(tester);
+        await rig.review(tester);
+        // The bound immutable review is ready before the existing scan-success
+        // hold completes. Capture the review, not that transient success frame.
+        await tester.pump(const Duration(milliseconds: 450));
+        await _pump(tester);
+        expect(find.byKey(const ValueKey('intent-from-alias')), findsOneWidget);
+        await _capture(
+          tester,
+          rig,
+          view,
+          '${scene.id}-review',
+          'review',
+          whole: false,
+        );
+        expect(rig.service.approvals, isEmpty);
+        await rig.dispose(tester);
+      });
+    }
     testWidgets('targeted local alias ${view.field}', (tester) async {
       _viewport(tester, view);
       final rig = _Rig(
