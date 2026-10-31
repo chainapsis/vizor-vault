@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/haze_motion.dart';
 
 void main() {
+  _homeEntryMotionTests();
   testWidgets('body changes keep the header dock and current scroll offset', (
     t,
   ) async {
@@ -337,4 +338,162 @@ class _MountProbeState extends State<_MountProbe> {
 
   @override
   Widget build(BuildContext context) => const Text('Home');
+}
+
+void _homeEntryMotionTests() {
+  for (final offset in [Offset.zero, const Offset(0, 24)]) {
+    testWidgets(
+      'Home entry uses specific offset $offset and completion fence',
+      (t) async {
+        final page = ValueNotifier(0);
+        addTearDown(page.dispose);
+        await t.pumpWidget(
+          MaterialApp(
+            home: ValueListenableBuilder(
+              valueListenable: page,
+              builder: (_, value, _) => HazePageTransition(
+                identity: value,
+                retainOutgoing: value == 0,
+                animate: value == 0,
+                animateFrom: value == 1 ? 0 : null,
+                entryOffset: offset,
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: Builder(
+                    builder: (context) => Text(
+                      '$value:${HazePageTransition.entryCompleteOf(context)}',
+                      key: ValueKey('page-$value'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final origin = t.getTopLeft(find.byKey(const ValueKey('page-0')));
+        page.value = 1;
+        await t.pump();
+        expect(
+          t.getTopLeft(find.byKey(const ValueKey('page-1'))),
+          origin + offset,
+        );
+        expect(find.text('1:false'), findsOneWidget);
+        await t.pump(const Duration(milliseconds: 110));
+        final midpoint = t.getTopLeft(find.byKey(const ValueKey('page-1')));
+        expect(midpoint.dx, origin.dx);
+        expect(midpoint.dy, inInclusiveRange(origin.dy, origin.dy + offset.dy));
+        expect(find.text('1:false'), findsOneWidget);
+        // Same-identity model updates must not restart or change this entry.
+        page.notifyListeners();
+        await t.pump();
+        expect(t.getTopLeft(find.byKey(const ValueKey('page-1'))), midpoint);
+        await t.pump(const Duration(milliseconds: 110));
+        expect(t.getTopLeft(find.byKey(const ValueKey('page-1'))), origin);
+        expect(find.text('1:true'), findsOneWidget);
+        await t.pumpAndSettle();
+        expect(find.byKey(const ValueKey('page-0')), findsNothing);
+      },
+    );
+  }
+
+  testWidgets(
+    'non-Home private continuation stays instant despite entry configuration',
+    (t) async {
+      final page = ValueNotifier(2);
+      addTearDown(page.dispose);
+      await t.pumpWidget(
+        MaterialApp(
+          home: ValueListenableBuilder(
+            valueListenable: page,
+            builder: (_, value, _) => HazePageTransition(
+              identity: value,
+              retainOutgoing: false,
+              animate: false,
+              animateFrom: value == 1 ? 0 : null,
+              entryOffset: const Offset(0, 24),
+              child: Builder(
+                builder: (context) => Text(
+                  '$value:${HazePageTransition.entryCompleteOf(context)}',
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      page.value = 1;
+      await t.pump();
+      expect(find.text('1:true'), findsOneWidget);
+      expect(find.text('2:true'), findsNothing);
+      expect(t.hasRunningAnimations, isFalse);
+    },
+  );
+
+  testWidgets(
+    'ordinary Home state survives its outgoing fade and quick reversal',
+    (t) async {
+      final page = ValueNotifier(0);
+      addTearDown(page.dispose);
+      await t.pumpWidget(
+        MaterialApp(
+          home: ValueListenableBuilder(
+            valueListenable: page,
+            builder: (_, value, _) => HazePageTransition(
+              identity: value,
+              retainOutgoing: value == 0,
+              animate: value == 0,
+              animateFrom: value == 1 ? 0 : null,
+              entryOffset: const Offset(0, 24),
+              child: value == 0
+                  ? StatefulBuilder(
+                      key: const ValueKey('ordinary-state'),
+                      builder: (_, _) => const Text('Home'),
+                    )
+                  : const Text('Private scan'),
+            ),
+          ),
+        ),
+      );
+      final before = t.state(find.byKey(const ValueKey('ordinary-state')));
+      page.value = 1;
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 60));
+      expect(
+        t.state(find.byKey(const ValueKey('ordinary-state'))),
+        same(before),
+      );
+      page.value = 0;
+      await t.pump();
+      expect(
+        t.state(find.byKey(const ValueKey('ordinary-state'))),
+        same(before),
+      );
+      expect(find.text('Private scan', skipOffstage: false), findsNothing);
+      await t.pumpAndSettle();
+    },
+  );
+
+  testWidgets('ordinary pages retain their horizontal default', (t) async {
+    final page = ValueNotifier(0);
+    addTearDown(page.dispose);
+    await t.pumpWidget(
+      MaterialApp(
+        home: ValueListenableBuilder(
+          valueListenable: page,
+          builder: (_, value, _) => HazePageTransition(
+            identity: value,
+            retainOutgoing: true,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: Text('Page $value'),
+            ),
+          ),
+        ),
+      ),
+    );
+    final origin = t.getTopLeft(find.text('Page 0'));
+    page.value = 1;
+    await t.pump();
+    expect(t.getTopLeft(find.text('Page 1')), origin + const Offset(24, 0));
+    await t.pumpAndSettle();
+  });
 }

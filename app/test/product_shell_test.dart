@@ -1,4 +1,6 @@
 import 'package:vault/ui/settings_toggle.dart';
+import 'package:vault/ui/haze_motion.dart';
+import 'package:vault/ui/unified_scan_screen.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/copy/model_copy.dart';
 
@@ -14,7 +16,6 @@ import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/main.dart';
-import 'package:vault/ui/action_dock.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/task_components.dart';
@@ -138,6 +139,7 @@ Future<void> _reachProtection(
 }
 
 void main() {
+  _homeEntryRouteTests();
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUp(
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
@@ -439,7 +441,7 @@ void main() {
         expect(find.text('Check device protection'), findsNothing);
         expect(find.byType(ChoiceChip), findsNothing);
         expect(find.byType(ProtectionScreen), findsNothing);
-        expect(find.text('Ready to sign'), findsOneWidget);
+        expect(find.byType(HomeScreen), findsOneWidget);
         expect(find.text('Scan request'), findsOneWidget);
         expect(find.text('Zcash testnet'), findsOneWidget);
         expect(find.textContaining('Zcash testnet ·'), findsNothing);
@@ -468,14 +470,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Ready to sign'), findsOneWidget);
-    expect(find.byType(HazeActionDock), findsOneWidget);
+    expect(find.byType(HomeScreen), findsOneWidget);
     expect(
-      find.ancestor(
-        of: find.text('Scan request'),
-        matching: find.byType(HazeActionDock),
-      ),
-      findsOneWidget,
+      tester
+          .widget<HomeScanPictureButton>(find.byType(HomeScanPictureButton))
+          .onTap,
+      isNotNull,
     );
     expect(
       find.text(
@@ -545,62 +545,57 @@ void main() {
     expect(find.text('Create wallet'), findsNothing);
   });
 
-  testWidgets('busy Home explains why its actions are unavailable', (
-    tester,
-  ) async {
-    final native = ProductNative();
-    final signer = _controller(native);
-    final vault = MemoryVaultService(
-      state: VaultState.locked,
-      profile: RecoveryProfile.androidStrongBox.wireId,
-    );
-    final app = AppController(
-      signer,
-      passphraseService: PassphraseFake(),
-      vaultService: vault,
-    );
-    addTearDown(() {
-      app.dispose();
-      signer.dispose();
-    });
-    await app.refreshInventory();
-    final observed = await vault.inventory();
-    final pendingInventory = Completer<VaultInventory>();
-    vault.onInventory = () => pendingInventory.future;
+  testWidgets(
+    'busy Home keeps its actions unavailable during a quiet refresh',
+    (tester) async {
+      final native = ProductNative();
+      final signer = _controller(native);
+      final vault = MemoryVaultService(
+        state: VaultState.locked,
+        profile: RecoveryProfile.androidStrongBox.wireId,
+      );
+      final app = AppController(
+        signer,
+        passphraseService: PassphraseFake(),
+        vaultService: vault,
+      );
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await app.refreshInventory();
+      final observed = await vault.inventory();
+      final pendingInventory = Completer<VaultInventory>();
+      vault.onInventory = () => pendingInventory.future;
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: ProductShell(controller: app),
-      ),
-    );
-    final refresh = app.refreshInventory();
-    await tester.pump();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
+      );
+      final refresh = app.refreshInventory();
+      await tester.pump();
 
-    expect(find.text('Finish the current action'), findsOneWidget);
-    expect(
-      find.text(
-        'Finish the current action on this phone before scanning or changing settings.',
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('Ready to sign'), findsNothing);
-    expect(
-      tester
-          .widget<FilledButton>(
-            vaultControlDescendant<FilledButton>(
-              VaultSemanticIds.actionScanRequest,
-            ),
-          )
-          .onPressed,
-      isNull,
-    );
-    expect(tester.takeException(), isNull);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(
+        tester
+            .widget<HomeScanPictureButton>(find.byType(HomeScanPictureButton))
+            .onTap,
+        isNull,
+      );
+      for (final tile in tester.widgetList<HomeActionTile>(
+        find.byType(HomeActionTile),
+      )) {
+        expect(tile.onTap, isNull);
+      }
+      expect(tester.takeException(), isNull);
 
-    pendingInventory.complete(observed);
-    await refresh;
-    await tester.pump();
-  });
+      pendingInventory.complete(observed);
+      await refresh;
+      await tester.pump();
+    },
+  );
 
   testWidgets('storage inspection keeps its fixed code in support details', (
     tester,
@@ -861,7 +856,7 @@ void main() {
       await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
       await tester.pumpAndSettle();
       expect(vault.authenticatedInspections, 1);
-      expect(find.text('Ready to sign'), findsOneWidget);
+      expect(find.byType(HomeScreen), findsOneWidget);
     },
   );
 
@@ -889,11 +884,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel(RegExp('Scan request')), findsOneWidget);
-    expect(
-      findWidgetWithVaultIcon(FilledButton, VaultGlyph.qrScan),
-      findsOneWidget,
-    );
-    expect(find.text('Ready to sign'), findsOneWidget);
+    expect(find.byType(HomeScanPictureButton), findsOneWidget);
+    expect(find.byType(HomeScreen), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Scan request').hitTestable(),
       160,
@@ -1879,6 +1871,12 @@ void main() {
             await tester.pumpAndSettle();
           }
           final action = home ? 'Scan request' : 'Check device protection';
+          if (home) {
+            await tester.ensureVisible(
+              vaultControl(VaultSemanticIds.actionScanRequest),
+            );
+            await tester.pumpAndSettle();
+          }
           expect(find.text(action).hitTestable(), findsOneWidget);
           expect(tester.takeException(), isNull);
           if (const bool.fromEnvironment('VAULT_CONNECTION_CAPTURES')) {
@@ -1908,5 +1906,228 @@ void main() {
         });
       }
     }
+  });
+}
+
+void _homeEntryRouteTests() {
+  group('Home private entry motion', () {
+    setUpAll(loadCaptureFonts);
+    Future<
+      ({
+        AppController app,
+        RecordingUnifiedScanService service,
+        List<String> mounts,
+      })
+    >
+    mount(
+      WidgetTester tester, {
+      bool reduced = false,
+      RequestCamera? camera,
+    }) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          FakeAccessibilityFeatures(disableAnimations: reduced);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      final signer = _controller(ProductNative());
+      final service = RecordingUnifiedScanService(timed: false);
+      final mounts = <String>[];
+      await tester.pumpWidget(
+        VaultApp(
+          controller: signer,
+          connectionStateService: ConnectionFake(),
+          passphraseService: PassphraseFake(),
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: RecoveryProfile.androidStrongBox.wireId,
+          ),
+          unifiedScanService: service,
+          unifiedCameraService: camera ?? RequestCamera(),
+          cameraBuilder: (handle, _) {
+            mounts.add(handle);
+            return const ColoredBox(
+              key: ValueKey('mounted-test-camera'),
+              color: Colors.blueGrey,
+            );
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      final app = tester
+          .widget<ProductShell>(find.byType(ProductShell))
+          .controller;
+      expect(app.stage, AppStage.shell);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        signer.dispose();
+        await service.dispose();
+      });
+      return (app: app, service: service, mounts: mounts);
+    }
+
+    for (final action in [
+      VaultSemanticIds.actionScanRequest,
+      'vault.home.check_receive_address',
+    ]) {
+      testWidgets(
+        '$action delays camera only until the actual Home entry finishes',
+        (tester) async {
+          final fixture = await mount(tester);
+          final control = vaultControl(action);
+          await tester.ensureVisible(control);
+          await tester.pumpAndSettle();
+          await tester.tap(control);
+          await tester.pump();
+          expect(fixture.app.stage, AppStage.unifiedScan);
+          expect(fixture.service.starts, hasLength(1));
+          expect(fixture.mounts, isEmpty);
+          expect(
+            find.byKey(const ValueKey('scan-entry-camera-placeholder')),
+            findsOneWidget,
+          );
+          final frame = find.byType(UnifiedScanScreen);
+          final initial = tester.getTopLeft(frame);
+          await tester.pump(const Duration(milliseconds: 110));
+          expect(tester.getTopLeft(frame).dx, initial.dx);
+          expect(tester.getTopLeft(frame).dy, lessThan(initial.dy));
+          expect(fixture.mounts, isEmpty);
+          fixture.app.notifyListeners();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 110));
+          expect(fixture.mounts, hasLength(1));
+          expect(
+            find.byKey(const ValueKey('mounted-test-camera')),
+            findsOneWidget,
+          );
+          final opacity = tester.widget<Opacity>(
+            find
+                .ancestor(
+                  of: find.byKey(const ValueKey('mounted-test-camera')),
+                  matching: find.byType(Opacity),
+                )
+                .first,
+          );
+          expect(opacity.opacity, 1);
+          final closing = fixture.app.closeUnifiedScan();
+          await tester.pumpAndSettle();
+          await closing;
+          expect(fixture.app.stage, AppStage.shell);
+          expect(fixture.service.cancellations, hasLength(1));
+        },
+      );
+    }
+
+    testWidgets('Connect enters without translating its consent or QR area', (
+      tester,
+    ) async {
+      final fixture = await mount(tester);
+      final control = vaultControl(VaultSemanticIds.homeConnectWallet);
+      await tester.ensureVisible(control);
+      await tester.pumpAndSettle();
+      await tester.tap(control);
+      await tester.pump();
+      expect(fixture.app.stage, AppStage.accountReveal);
+      final target = find.text('Share viewing access');
+      final start = tester.getTopLeft(target);
+      final opacity = tester.widget<Opacity>(
+        find.ancestor(of: target, matching: find.byType(Opacity)).first,
+      );
+      expect(opacity.opacity, 0);
+      await tester.pump(const Duration(milliseconds: 110));
+      expect(tester.getTopLeft(target), start);
+      await tester.pump(const Duration(milliseconds: 110));
+      expect(tester.getTopLeft(target), start);
+      expect(fixture.mounts, isEmpty);
+    });
+
+    testWidgets(
+      'quick X before220ms closes the admitted owner without mounting a camera',
+      (tester) async {
+        final fixture = await mount(tester);
+        await fixture.app.openUnifiedScan();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
+        await tester.pumpAndSettle();
+        expect(fixture.app.stage, AppStage.shell);
+        expect(fixture.service.cancellations, hasLength(1));
+        expect(fixture.mounts, isEmpty);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(fixture.mounts, isEmpty);
+        expect(find.byType(UnifiedScanScreen), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'pending permission keeps the entry card static and cancels without a view',
+      (tester) async {
+        final permission = Completer<bool>();
+        final camera = RequestCamera()..onPermission = () => permission.future;
+        final fixture = await mount(tester, camera: camera);
+        final opening = fixture.app.openUnifiedScan();
+        await tester.pump();
+        final card = find.byKey(
+          const ValueKey('scan-entry-camera-placeholder'),
+        );
+        expect(tester.widget<ColoredBox>(card).color, const Color(0xFF1B1F1F));
+        await tester.pump(const Duration(milliseconds: 110));
+        expect(card, findsOneWidget);
+        expect(fixture.service.starts, isEmpty);
+        await fixture.app.closeUnifiedScan();
+        permission.complete(true);
+        await opening;
+        await tester.pumpAndSettle();
+        expect(fixture.app.stage, AppStage.shell);
+        expect(fixture.service.starts, isEmpty);
+        expect(fixture.mounts, isEmpty);
+      },
+    );
+
+    testWidgets('reduced motion mounts immediately without travel', (
+      tester,
+    ) async {
+      final fixture = await mount(tester, reduced: true);
+      await fixture.app.openUnifiedScan();
+      await tester.pump();
+      expect(fixture.mounts, hasLength(1));
+      expect(
+        find.byKey(const ValueKey('scan-entry-camera-placeholder')),
+        findsNothing,
+      );
+      expect(
+        HazePageTransition.entryCompleteOf(
+          tester.element(find.byType(UnifiedScanScreen)),
+        ),
+        isTrue,
+      );
+    });
+
+    testWidgets(
+      'background during entry cannot later mount the cancelled camera',
+      (tester) async {
+        final fixture = await mount(tester);
+        await fixture.app.openUnifiedScan();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 70));
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        await tester.pump();
+        expect(fixture.mounts, isEmpty);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(fixture.mounts, isEmpty);
+        expect(fixture.app.stage, AppStage.shell);
+        expect(fixture.service.cancellations, hasLength(1));
+      },
+    );
   });
 }

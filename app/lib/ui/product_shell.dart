@@ -295,6 +295,17 @@ class _ProductShellState extends State<ProductShell> {
         identity: _pageIdentity,
         retainOutgoing: _ordinaryPage,
         animate: _ordinaryPage && _entrySerial == 0,
+        animateFrom:
+            _entrySerial == 0 &&
+                (controller.stage == AppStage.accountReveal ||
+                    _pageIdentity == 'shared-scan')
+            ? AppStage.shell
+            : null,
+        entryOffset: controller.stage == AppStage.accountReveal
+            ? Offset.zero
+            : _pageIdentity == 'shared-scan'
+            ? const Offset(0, 24)
+            : null,
         reverse:
             controller.stage == AppStage.shell ||
             controller.stage == AppStage.welcome,

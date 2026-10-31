@@ -15,12 +15,21 @@ class HazePageTransition extends StatefulWidget {
     required this.retainOutgoing,
     this.animate = true,
     this.reverse = false,
+    this.entryOffset,
+    this.animateFrom,
   });
 
   final Object identity;
   final Widget child;
   final bool retainOutgoing;
   final bool animate, reverse;
+  final Offset? entryOffset;
+  final Object? animateFrom;
+
+  /// A camera may mount after its incoming frame has settled in the foreground.
+  static bool entryCompleteOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_PageEntryScope>()?.complete ??
+      true;
 
   @override
   State<HazePageTransition> createState() => _HazePageTransitionState();
@@ -35,9 +44,12 @@ class _HazePageTransitionState extends State<HazePageTransition>
   )..addStatusListener(_status);
   Object? _outgoingIdentity;
   Widget? _outgoing;
-  double _outgoingStart = 1, _incomingStart = 0, _offsetStart = 0;
+  double _outgoingStart = 1, _incomingStart = 0;
+  Offset _offsetStart = Offset.zero;
   bool _reduced = false;
   bool _active = true;
+  bool _specificEntry = false;
+  bool get _animateIncoming => widget.animate || _specificEntry;
 
   @override
   void initState() {
@@ -61,7 +73,7 @@ class _HazePageTransitionState extends State<HazePageTransition>
     final p = HazeMotion.enter.transform(_animation.value);
     final reusingOutgoing = widget.identity == _outgoingIdentity;
     final previousOutgoingOpacity = _outgoingStart * (1 - p);
-    final previousIncomingOpacity = oldWidget.animate
+    final previousIncomingOpacity = oldWidget.animate || _specificEntry
         ? _incomingStart + (1 - _incomingStart) * p
         : 1.0;
     _outgoing = oldWidget.retainOutgoing && !_reduced && _active
@@ -70,8 +82,14 @@ class _HazePageTransitionState extends State<HazePageTransition>
     _outgoingIdentity = _outgoing == null ? null : oldWidget.identity;
     _outgoingStart = previousIncomingOpacity;
     _incomingStart = reusingOutgoing ? previousOutgoingOpacity : 0;
-    _offsetStart = reusingOutgoing ? 0 : (widget.reverse ? -24 : 24);
-    if (!_reduced && _active && (widget.animate || _outgoing != null)) {
+    _specificEntry =
+        widget.animateFrom != null && oldWidget.identity == widget.animateFrom;
+    _offsetStart = reusingOutgoing
+        ? Offset.zero
+        : _specificEntry
+        ? widget.entryOffset ?? Offset.zero
+        : Offset(widget.reverse ? -24 : 24, 0);
+    if (!_reduced && _active && (_animateIncoming || _outgoing != null)) {
       _animation.forward(from: 0);
     } else {
       _finish();
@@ -96,8 +114,10 @@ class _HazePageTransitionState extends State<HazePageTransition>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _active = state == AppLifecycleState.resumed;
-    if (!_active) setState(_finish);
+    setState(() {
+      _active = state == AppLifecycleState.resumed;
+      if (!_active) _finish();
+    });
   }
 
   @override
@@ -126,24 +146,40 @@ class _HazePageTransitionState extends State<HazePageTransition>
         children: [
           if (_outgoing case final outgoing?)
             _PageFrame(
-              key: ValueKey(_outgoingIdentity),
+              key: ValueKey<Object>(_outgoingIdentity!),
               active: false,
               opacity: _outgoingStart * (1 - p),
-              child: outgoing,
+              child: _PageEntryScope(complete: false, child: outgoing),
             ),
           _PageFrame(
             key: ValueKey(widget.identity),
             active: true,
-            opacity: widget.animate
+            opacity: _animateIncoming
                 ? _incomingStart + (1 - _incomingStart) * p
                 : 1,
-            offset: widget.animate ? _offsetStart * (1 - p) : 0,
-            child: widget.child,
+            offset: _animateIncoming ? _offsetStart * (1 - p) : Offset.zero,
+            child: _PageEntryScope(
+              complete:
+                  (!_animateIncoming ||
+                      _animation.value == _animation.upperBound) &&
+                  _active,
+              child: widget.child,
+            ),
           ),
         ],
       );
     },
   );
+}
+
+class _PageEntryScope extends InheritedWidget {
+  const _PageEntryScope({required this.complete, required super.child});
+
+  final bool complete;
+
+  @override
+  bool updateShouldNotify(_PageEntryScope oldWidget) =>
+      complete != oldWidget.complete;
 }
 
 class _PageFrame extends StatelessWidget {
@@ -152,11 +188,12 @@ class _PageFrame extends StatelessWidget {
     required this.active,
     required this.opacity,
     required this.child,
-    this.offset = 0,
+    this.offset = Offset.zero,
   });
 
   final bool active;
-  final double opacity, offset;
+  final double opacity;
+  final Offset offset;
   final Widget child;
 
   @override
@@ -169,7 +206,7 @@ class _PageFrame extends StatelessWidget {
         child: Opacity(
           opacity: opacity.clamp(0, 1),
           alwaysIncludeSemantics: true,
-          child: Transform.translate(offset: Offset(offset, 0), child: child),
+          child: Transform.translate(offset: offset, child: child),
         ),
       ),
     ),
@@ -282,7 +319,10 @@ class _HazeSectionStackState extends State<HazeSectionStack>
                     : i == _from
                     ? _fromStart * (1 - p)
                     : 0,
-                offset: i == widget.index ? _offsetStart * (1 - p) : 0,
+                offset: Offset(
+                  i == widget.index ? _offsetStart * (1 - p) : 0,
+                  0,
+                ),
                 child: child,
               ),
             ),

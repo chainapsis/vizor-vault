@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'copy/controller_copy.dart';
 import 'copy/screen_copy.dart';
+import 'haze_motion.dart';
 import 'qr_camera.dart';
 import 'request_controller.dart';
 import 'shared_scan_layout.dart';
@@ -49,13 +50,13 @@ final class UnifiedScanScreen extends StatelessWidget {
           : controllerMessageText(controller.message!);
       return SharedScanPresentation(
         camera: scanning
-            ? QrCameraSurface(
+            ? _EntryCamera(
                 handle: handle,
                 builder: cameraBuilder,
                 onResult: (result) =>
                     controller.acceptCameraResult(id, handle, result),
               )
-            : const ColoredBox(color: Color(0xFF232828)),
+            : const _IdleCamera(),
         verifying: transferring,
         message: message,
         trailing: trailing,
@@ -95,13 +96,13 @@ final class UnifiedScanScreen extends StatelessWidget {
         : null;
     return SharedScanPresentation(
       camera: receiving
-          ? QrCameraSurface(
+          ? _EntryCamera(
               handle: handle,
               builder: cameraBuilder,
               onResult: (result) =>
                   selected.acceptSelectedCameraResult(id, handle, result),
             )
-          : const ColoredBox(color: Color(0xFF232828)),
+          : const _IdleCamera(),
       message: message,
       contextLabel: contextLabel,
       progress: estimate,
@@ -110,5 +111,52 @@ final class UnifiedScanScreen extends StatelessWidget {
       onCancel: onExit,
       cancelEnabled: selected.phase != RequestPhase.closing,
     );
+  }
+}
+
+const _entryCameraPlaceholder = ColoredBox(
+  key: ValueKey('scan-entry-camera-placeholder'),
+  color: Color(0xFF1B1F1F),
+);
+
+class _IdleCamera extends StatelessWidget {
+  const _IdleCamera();
+
+  @override
+  Widget build(BuildContext context) =>
+      HazePageTransition.entryCompleteOf(context)
+      ? const ColoredBox(color: Color(0xFF232828))
+      : _entryCameraPlaceholder;
+}
+
+/// Delay only initial view creation, never a mounted camera's consumer handoff.
+class _EntryCamera extends StatefulWidget {
+  const _EntryCamera({
+    required this.handle,
+    required this.onResult,
+    this.builder,
+  });
+
+  final String handle;
+  final CameraResult onResult;
+  final CameraBuilder? builder;
+
+  @override
+  State<_EntryCamera> createState() => _EntryCameraState();
+}
+
+class _EntryCameraState extends State<_EntryCamera> {
+  bool _entered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    _entered = _entered || HazePageTransition.entryCompleteOf(context);
+    return _entered
+        ? QrCameraSurface(
+            handle: widget.handle,
+            onResult: widget.onResult,
+            builder: widget.builder,
+          )
+        : _entryCameraPlaceholder;
   }
 }
