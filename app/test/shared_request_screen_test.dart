@@ -35,6 +35,7 @@ import 'package:vault/ui/vault_semantic_ids.dart';
 import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart';
 import 'support/spend_review_fixtures.dart';
+import 'support/shared_spend_fixture_service.dart';
 import 'support/vault_icon_finders.dart';
 
 const _channel = MethodChannel('com.chainapsis.seal/native');
@@ -55,6 +56,11 @@ final _review = jsonDecode(
 final class _AllowedCamera implements CameraService {
   @override
   Future<bool> requestPermission() async => true;
+}
+
+final class _DeniedCamera implements CameraService {
+  @override
+  Future<bool> requestPermission() async => false;
 }
 
 final class _CameraPreview {
@@ -263,6 +269,7 @@ final class _ScreenRig {
     this.captureOverlay = false,
     Duration Function()? now,
     Map<String, dynamic>? nativeReview,
+    CameraService? permissionCamera,
   }) : nativeReview = nativeReview ?? _review {
     messenger.setMockMethodCallHandler(_channel, _handleCall);
     controller = SharedRequestController(
@@ -271,7 +278,7 @@ final class _ScreenRig {
         hiddenFrames++;
         await hiddenFrameGate?.future;
       },
-      camera: _AllowedCamera(),
+      camera: permissionCamera ?? _AllowedCamera(),
       now: now,
     );
   }
@@ -458,6 +465,7 @@ Future<void> _mountScreen(
   WidgetTester tester,
   _ScreenRig rig, {
   Future<void> Function()? onOpenVaultSettings,
+  Future<void> Function()? onOpenApplicationSettings,
   bool isPassphraseWallet = false,
 }) async {
   final screen = SharedRequestScreen(
@@ -468,6 +476,7 @@ Future<void> _mountScreen(
     cameraBuilder: rig.camera.build,
     presentationService: rig.presentation,
     onOpenVaultSettings: onOpenVaultSettings,
+    onOpenApplicationSettings: onOpenApplicationSettings,
   );
   final app = MaterialApp(
     debugShowCheckedModeBanner: false,
@@ -731,6 +740,7 @@ void main() {
     AccountDisplayName accountName = AccountDisplayName.defaultAccount0,
     bool captureOverlay = false,
     Map<String, dynamic>? nativeReview,
+    CameraService? permissionCamera,
     Duration Function()? now,
   }) {
     final value = _ScreenRig(
@@ -742,11 +752,212 @@ void main() {
       accountName: accountName,
       captureOverlay: captureOverlay,
       nativeReview: nativeReview,
+      permissionCamera: permissionCamera,
       now: now,
     );
     rigs.add(value);
     return value;
   }
+
+  void expectRequestBodyTop(WidgetTester tester, {required double bottom}) {
+    final finder = find.byKey(const ValueKey('shared-request-scroll'));
+    final scroll = tester.widget<SingleChildScrollView>(finder);
+    final content = scroll.child! as ConstrainedBox;
+    final column = find.byWidget(content.child!);
+    final headerBottom = tester.getBottomLeft(find.byType(AppBar)).dy;
+    expect(tester.getTopLeft(column).dy - headerBottom, closeTo(20, .01));
+    final viewport = tester.getSize(finder).height;
+    expect(content.constraints.minHeight, closeTo(viewport - 20 - bottom, .01));
+  }
+
+  for (final viewport in captureViewports) {
+    testWidgets('common request permission header ${viewport.name}', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, viewport, safeArea: true);
+      final semantics = tester.ensureSemantics();
+      final value = rig(permissionCamera: _DeniedCamera());
+      await value.controller.start();
+      var settingsCalls = 0;
+      await _mountScreen(
+        tester,
+        value,
+        onOpenApplicationSettings: () async {
+          settingsCalls++;
+        },
+      );
+      expect(value.controller.phase, RequestPhase.idle);
+      expect(
+        value.controller.message?.code,
+        ControllerMessageCode.cameraPermissionRequired,
+      );
+      final close = vaultControl(VaultSemanticIds.requestCancel);
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: close),
+        findsOneWidget,
+      );
+      expect(find.byType(HazeCloseButton), findsOneWidget);
+      expect(find.byType(OutlinedButton), findsNothing);
+      expect(tester.getSemantics(close).label, ScreenCopy.cancelRequest);
+      final button = vaultControlDescendant<IconButton>(
+        VaultSemanticIds.requestCancel,
+      );
+      expect(tester.getSize(button), const Size(44, 44));
+      final title = find.text(ScreenCopy.scanRequest);
+      final style = DefaultTextStyle.of(tester.element(title)).style;
+      expect(style.fontFamily, 'Young Serif');
+      expect(style.fontSize, 24);
+      expect(style.height, closeTo(28 / 24, .001));
+      expect(
+        vaultControl(VaultSemanticIds.actionCloseRequest).hitTestable(),
+        findsOneWidget,
+      );
+      await tester.tap(vaultControl(VaultSemanticIds.actionOpenSettings));
+      await _pumpFrames(tester);
+      expect(settingsCalls, 1);
+      await tester.tap(button);
+      await _pumpFrames(tester);
+      expect(value.exitCalls, 1);
+      expect(value.exitCompleted, isTrue);
+      expect(value.controller.hasOwner, isFalse);
+      semantics.dispose();
+    });
+  }
+
+  for (final viewport in captureViewports.where(
+    (v) => v.brightness == Brightness.light,
+  )) {
+    testWidgets('common request review and approval spacing ${viewport.name}', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, viewport, safeArea: true);
+      final finish = Completer<Map<String, dynamic>>();
+      final value = rig(finishReply: finish);
+      await _reachReview(tester, value);
+      expectRequestBodyTop(tester, bottom: 0);
+      final frozen = value.controller.review;
+      final signing = value.controller.approve();
+      await value.flush();
+      await _pumpFrames(tester);
+      expect(value.controller.phase, RequestPhase.authorizing);
+      expect(value.controller.review, same(frozen));
+      expectRequestBodyTop(tester, bottom: 0);
+      finish.complete({
+        'version': 1,
+        'id': value.id,
+        'phase': 'response',
+        'displayId': _display,
+        'frameCount': 1,
+        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+      });
+      await signing;
+      await _pumpFrames(tester, count: 8);
+      expect(value.controller.phase, RequestPhase.responded);
+      expectRequestBodyTop(tester, bottom: 20);
+      if (viewport.textScale == 1) {
+        final scroll = tester.widget<SingleChildScrollView>(
+          find.byKey(const ValueKey('shared-request-scroll')),
+        );
+        expect(scroll.controller!.position.maxScrollExtent, 0);
+      }
+      await _closeController(tester, value.controller);
+    });
+
+    testWidgets('common request voting spacing ${viewport.name}', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, viewport, safeArea: true);
+      late RecordingSharedSpendService service;
+      service = RecordingSharedSpendService(
+        canonicalRound: true,
+        roundReviewBuilder: (id) => service.votingRoundReview(id),
+      )..installChannel();
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: _AllowedCamera(),
+      );
+      addTearDown(() async {
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+      await controller.start();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: SharedRequestScreen(
+            controller: controller,
+            onExit: controller.close,
+            cameraBuilder: _CameraPreview().build,
+            presentationService: _PresentationService(),
+          ),
+        ),
+      );
+      service.emitScanReady(controller.operationId!, remainingMs: 300000);
+      await _pumpFrames(tester);
+      await _finishScanCompletion(tester);
+      expect(find.text(ScreenCopy.delegateVotingPower), findsOneWidget);
+      expectRequestBodyTop(tester, bottom: 20);
+      await _closeController(tester, controller);
+    });
+  }
+
+  testWidgets('common request remaining round owns the sole header close', (
+    tester,
+  ) async {
+    late RecordingSharedSpendService service;
+    service = RecordingSharedSpendService(
+      canonicalRound: true,
+      roundReviewBuilder: (id) => {
+        ...service.defaultRoundReview(id),
+        'roundCount': 2,
+        'final_round': false,
+      },
+    )..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+    await controller.start();
+    service.emitScanReady(controller.operationId!);
+    await _pumpFrames(tester);
+    await controller.approve();
+    await controller.hideResponse(completedNormally: true);
+    await controller.start();
+    expect(controller.phase, RequestPhase.scanning);
+    expect(controller.remainingRoundExitFence, isNotNull);
+    var exits = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: SharedRequestScreen(
+          controller: controller,
+          cameraBuilder: _CameraPreview().build,
+          onExit: () async {
+            exits++;
+            await controller.close(terminal: true);
+          },
+        ),
+      ),
+    );
+    await _pumpFrames(tester);
+    expect(find.byType(HazeCloseButton), findsOneWidget);
+    expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
+    expect(vaultControl(VaultSemanticIds.requestCancel), findsNothing);
+    await tester.tap(
+      vaultControlDescendant<IconButton>(VaultSemanticIds.actionClose),
+    );
+    await _pumpFrames(tester);
+    expect(exits, 1);
+    expect(controller.hasOwner, isFalse);
+  });
 
   for (final (reduced, initialVerifying) in [
     (false, false),

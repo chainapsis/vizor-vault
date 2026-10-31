@@ -34,7 +34,6 @@ import 'spend_review_details.dart';
 import 'signing_intent_review.dart';
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
-import 'vault_identified_semantics.dart';
 import 'vault_icon.dart';
 
 /// The single native-owned signing flow. QR callbacks never supply a review.
@@ -212,15 +211,16 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
       child: Scaffold(
         appBar: hazeAppBar(
           context,
-          title: Text(
-            ScreenCopy.scanRequest,
-            style: Theme.of(context).textTheme.bodyMedium
-                ?.copyWith(fontSize: 15),
-          ),
-          trailing: _remainingRoundClose(
-            controller,
-            label: ScreenCopy.cancelScan,
-          ),
+          title: const Text(ScreenCopy.scanRequest),
+          trailing:
+              _remainingRoundClose(controller, label: ScreenCopy.cancelScan) ??
+              HazeCloseButton(
+                label: controller.phase == RequestPhase.scanning
+                    ? ScreenCopy.cancelScan
+                    : ScreenCopy.cancelRequest,
+                identifier: VaultSemanticIds.requestCancel,
+                onPressed: () => unawaited(widget.onExit()),
+              ),
         ),
         body: SafeArea(
           child: HazePage(
@@ -547,6 +547,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                           final inset = HazeSpacing.pageInset(
                             MediaQuery.sizeOf(context).width,
                           );
+                          final contentPadding = EdgeInsets.fromLTRB(
+                            inset,
+                            20,
+                            inset,
+                            showingReview && votingRound == null ? 0 : 20,
+                          );
                           return Center(
                             child: ConstrainedBox(
                               constraints: const BoxConstraints(
@@ -558,23 +564,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                 builder: (scroll) => SingleChildScrollView(
                                   key: const ValueKey('shared-request-scroll'),
                                   controller: scroll,
-                                  padding: EdgeInsets.fromLTRB(
-                                    inset,
-                                    showingResponse
-                                        ? 20
-                                        : showingReview && votingRound == null
-                                        ? 8
-                                        : 12,
-                                    inset,
-                                    showingReview && votingRound == null
-                                        ? 0
-                                        : 20,
-                                  ),
+                                  padding: contentPadding,
                                   child: ConstrainedBox(
                                     constraints: BoxConstraints(
                                       minHeight:
                                           (bounds.maxHeight -
-                                                  (showingResponse ? 40 : 32))
+                                                  contentPadding.vertical)
                                               .clamp(0.0, double.infinity),
                                     ),
                                     child: Column(
@@ -854,21 +849,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                       approvalSemanticsIdentifier:
                           VaultSemanticIds.reviewApprove,
                       cancelSemanticsIdentifier: VaultSemanticIds.requestCancel,
-                    )
-                  : controller.hasOwner ||
-                        controller.phase == RequestPhase.permission
-                  ? HazeActionDock(
-                      child: VaultIdentifiedSemantics(
-                        identifier: VaultSemanticIds.requestCancel,
-                        child: OutlinedButton(
-                          onPressed: widget.onExit,
-                          child: Text(
-                            controller.phase == RequestPhase.scanning
-                                ? ScreenCopy.cancelScan
-                                : ScreenCopy.cancelRequest,
-                          ),
-                        ),
-                      ),
                     )
                   : null,
             ),
