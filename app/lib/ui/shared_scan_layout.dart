@@ -465,13 +465,15 @@ class ScanSuccessCheckPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final clampedProgress = progress.clamp(0, 1);
+    if (clampedProgress <= 0) return;
     final path = Path()
       ..moveTo(size.width * .16, size.height * .5)
       ..lineTo(size.width * .41, size.height * .75)
       ..lineTo(size.width * .88, size.height * .25);
     final metric = path.computeMetrics().single;
     canvas.drawPath(
-      metric.extractPath(0, metric.length * progress.clamp(0, 1)),
+      metric.extractPath(0, metric.length * clampedProgress),
       Paint()
         ..color = const Color(0xFF141818)
         ..style = PaintingStyle.stroke
