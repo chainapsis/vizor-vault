@@ -8,6 +8,7 @@ import 'disclosure_row.dart';
 import 'haze_components.dart';
 import 'passphrase_wallet_badge.dart';
 import 'vault_icon.dart';
+import 'vault_identified_semantics.dart';
 
 /// A group inside the existing details sheet, never another review step.
 class ReviewDetailsSection extends StatelessWidget {
@@ -139,18 +140,27 @@ class ReviewSigningAccountFacts extends StatelessWidget {
   final String accountLabel, networkLabel;
   final bool isPassphraseWallet;
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      HazeFactRow(
-        label: ScreenCopy.signingWith,
-        valueChild: ReviewSigningAccountValue(
-          accountLabel: accountLabel,
-          isPassphraseWallet: isPassphraseWallet,
-        ),
-      ),
-      HazeFactRow(label: ScreenCopy.networkLabel, value: networkLabel),
-    ],
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final stacked = HazeFactRow.stacks(context, bounds.maxWidth);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          HazeFactRow(
+            label: ScreenCopy.signingWith,
+            valueChild: Align(
+              alignment: stacked ? Alignment.centerLeft : Alignment.centerRight,
+              child: ReviewSigningAccountValue(
+                accountLabel: accountLabel,
+                isPassphraseWallet: isPassphraseWallet,
+                alignment: stacked ? WrapAlignment.start : WrapAlignment.end,
+              ),
+            ),
+          ),
+          HazeFactRow(label: ScreenCopy.networkLabel, value: networkLabel),
+        ],
+      );
+    },
   );
 }
 
@@ -159,19 +169,24 @@ class ReviewSigningAccountValue extends StatelessWidget {
     super.key,
     required this.accountLabel,
     this.isPassphraseWallet = false,
+    this.alignment = WrapAlignment.end,
   });
+  final WrapAlignment alignment;
   final String accountLabel;
   final bool isPassphraseWallet;
   @override
   Widget build(BuildContext context) => Wrap(
-    alignment: WrapAlignment.end,
+    alignment: alignment,
     crossAxisAlignment: WrapCrossAlignment.center,
     spacing: HazeSpacing.xs,
     runSpacing: HazeSpacing.xxs,
     children: [
       Text(
+        key: const ValueKey('review-route-source-icon'),
         isPassphraseWallet ? ModelCopy.account0 : accountLabel,
-        textAlign: TextAlign.end,
+        textAlign: alignment == WrapAlignment.end
+            ? TextAlign.end
+            : TextAlign.start,
         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
           color: Theme.of(context).colorScheme.onSurface,
           fontSize: 15,
@@ -180,5 +195,127 @@ class ReviewSigningAccountValue extends StatelessWidget {
       ),
       if (isPassphraseWallet) const PassphraseWalletBadge(),
     ],
+  );
+}
+
+class ReviewSheetSection extends StatelessWidget {
+  const ReviewSheetSection({
+    super.key,
+    required this.title,
+    required this.children,
+  });
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Padding(
+        padding: const EdgeInsets.only(top: 16, bottom: 2),
+        child: Semantics(
+          header: true,
+          child: Text(
+            title,
+            style: HazeSheetTokens.groupTitle.copyWith(
+              color: Theme.of(context).colorScheme.onSurface,
+              letterSpacing: .2,
+            ),
+          ),
+        ),
+      ),
+      ...children,
+    ],
+  );
+}
+
+class ReviewSheetSummaryRow extends StatelessWidget {
+  const ReviewSheetSummaryRow({
+    super.key,
+    required this.label,
+    required this.value,
+    this.strong = false,
+    this.divider = true,
+    this.flexibleValue = false,
+    this.semanticsIdentifier,
+  });
+
+  final String label;
+  final Widget value;
+  final bool strong;
+  final bool divider;
+  final bool flexibleValue;
+  final String? semanticsIdentifier;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final labelWidget = Text(
+        label,
+        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          color: strong
+              ? Theme.of(context).colorScheme.onSurface
+              : context.secondaryText,
+          fontSize: 15,
+          height: 22 / 15,
+          fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
+        ),
+      );
+      final stacked = HazeFactRow.stacks(context, bounds.maxWidth);
+      final account = value;
+      final alignedValue = account is ReviewSigningAccountValue
+          ? ReviewSigningAccountValue(
+              accountLabel: account.accountLabel,
+              isPassphraseWallet: account.isPassphraseWallet,
+              alignment: stacked ? WrapAlignment.start : WrapAlignment.end,
+            )
+          : value;
+      return VaultIdentifiedSemantics(
+        identifier: semanticsIdentifier,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 48),
+          decoration: divider
+              ? BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(color: Theme.of(context).dividerColor),
+                  ),
+                )
+              : null,
+          child: stacked
+              ? Column(
+                  key: label == ScreenCopy.signingWith
+                      ? const ValueKey('review-route-stacked')
+                      : null,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    labelWidget,
+                    const SizedBox(height: HazeSpacing.xxs),
+                    alignedValue,
+                  ],
+                )
+              : Row(
+                  key: label == ScreenCopy.signingWith
+                      ? const ValueKey('review-route-horizontal')
+                      : null,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(child: labelWidget),
+                    const SizedBox(width: HazeSpacing.sm),
+                    if (flexibleValue)
+                      Flexible(
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: alignedValue,
+                        ),
+                      )
+                    else
+                      alignedValue,
+                  ],
+                ),
+        ),
+      );
+    },
   );
 }

@@ -3,17 +3,16 @@ import 'package:flutter/material.dart';
 import '../data/account_display_name.dart';
 import '../data/native_signing_round_review.dart';
 import '../data/spend_review.dart';
-import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
+import 'copy/model_copy.dart';
 import 'design_tokens.dart';
+import 'disclosure_row.dart';
 import 'haze_components.dart';
 import 'review_details_components.dart';
-import 'verified_value_flow.dart';
-import 'review_route.dart';
-import 'task_components.dart';
 import 'spend_review_details.dart';
+import 'vault_identified_semantics.dart';
 import 'vault_semantic_ids.dart';
-import 'vault_icon.dart';
+import 'verified_value_flow.dart';
 
 class SigningRoundReviewBody extends StatelessWidget {
   const SigningRoundReviewBody({
@@ -29,35 +28,26 @@ class SigningRoundReviewBody extends StatelessWidget {
   final bool isPassphraseWallet;
   final bool showSigningAccount;
   final String? detailsSemanticsIdentifier;
+
   @override
   Widget build(BuildContext context) {
     if (review.voting case final voting?) {
       return _VotingRoundReviewBody(
         review: voting,
-        requestIndex: review.roundIndex,
-        requestCount: review.roundCount,
         accountName: accountName,
         isPassphraseWallet: isPassphraseWallet,
         showSigningAccount: showSigningAccount,
-        detailsSemanticsIdentifier: detailsSemanticsIdentifier,
       );
     }
     if (review.members.length == 1) {
-      final memberReview = review.members.single.review.review;
-      final multiRoundMove =
-          review.roundCount > 1 &&
-          (memberReview.orchardToIronwoodOutput != null ||
-              (memberReview.payments.isEmpty &&
-                  memberReview.internalOutputs.isNotEmpty));
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SpendReviewBody(
-            review: memberReview,
+            review: review.members.single.review.review,
             accountName: accountName,
             isPassphraseWallet: isPassphraseWallet,
             showSigningAccount: showSigningAccount,
-            actionOverride: multiRoundMove ? ScreenCopy.move : null,
             detailsSemanticsIdentifier: detailsSemanticsIdentifier,
           ),
           if (review.intermediates.isNotEmpty)
@@ -65,23 +55,7 @@ class SigningRoundReviewBody extends StatelessWidget {
         ],
       );
     }
-    final payments = [
-      for (final member in review.members) ...member.review.review.payments,
-    ];
-    final roundInputs = [
-      for (final member in review.members) ..._realInputs(member.review.review),
-    ];
-    final roundHasTransparent = review.members.any(
-      (member) => member.review.review.transparentInputs.isNotEmpty,
-    );
-    final addressSource = _inputSourceSummary(
-      roundInputs,
-      hasTransparent: roundHasTransparent,
-    );
-    final publicRecipient = payments.any(
-      (output) => output.pool == SpendPool.transparent,
-    );
-    final publicFunds = review.members.any(
+    final publicSource = review.members.any(
       (m) =>
           m.review.review.transparentInputs.isNotEmpty ||
           m.review.review.internalOutputs.any(
@@ -92,146 +66,65 @@ class SigningRoundReviewBody extends StatelessWidget {
       (m) =>
           m.review.review.poolBalances.where((p) => p.netZat != 0).length > 1,
     );
-    final memberPaymentOffsets = <int>[];
-    final memberOutputOffsets = <int>[];
-    var paymentOffset = 0;
     var outputOffset = 0;
-    for (final member in review.members) {
-      memberPaymentOffsets.add(paymentOffset);
-      memberOutputOffsets.add(outputOffset);
-      outputOffset +=
-          member.review.review.payments.length +
-          member.review.review.internalOutputs.length;
-      paymentOffset += member.review.review.payments.length;
+    final members = <Widget>[];
+    for (final (index, member) in review.members.indexed) {
+      final spend = member.review.review;
+      final outputs = verifiedSpendOutputs(spend, accountName);
+      final recipients = outputs
+          .where((o) => o.ownership == VerifiedOutputOwnership.recipient)
+          .toList();
+      members.add(
+        ReviewSheetSection(
+          key: ValueKey('round-member-${member.globalOrdinal}'),
+          title: ScreenCopy.transactionOf(index + 1, review.members.length),
+          children: [
+            for (final (recipientIndex, output) in recipients.indexed)
+              Padding(
+                key: ValueKey('round-recipient-$index-$recipientIndex'),
+                padding: const EdgeInsets.only(top: HazeSpacing.md),
+                child: SpendRecipientSummary(
+                  output: output,
+                  index: recipientIndex,
+                  count: recipients.length,
+                  semanticIndex: outputOffset + outputs.indexOf(output),
+                  publicSource: publicSource,
+                  crossPool: crossPool,
+                ),
+              ),
+            SpendReviewDetails(
+              review: spend,
+              outputs: outputs,
+              outputIndexOffset: outputOffset,
+              isPassphraseWallet: isPassphraseWallet,
+            ),
+          ],
+        ),
+      );
+      outputOffset += outputs.length;
     }
-    // Dependent members can spend each other's outputs. Do not sum their inputs.
+    // Native aggregate totals already remove dependent intermediate funding.
+    // Never sum member inputs or retained intermediate outputs here.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (showSigningAccount)
+          ..._signingFacts(accountName, review.network, isPassphraseWallet),
         if (review.externalOutgoingZat > 0)
-          ReviewActionAmount(
-            action: ScreenCopy.send,
-            amountZat: review.externalOutgoingZat,
-          )
-        else
-          Text(
-            ScreenCopy.transactionCount(review.members.length),
-            style: Theme.of(context).textTheme.titleLarge,
+          _sheetAmount(
+            ScreenCopy.toRecipients,
+            review.externalOutgoingZat,
+            key: const ValueKey('review-action-amount'),
           ),
-        const SizedBox(height: HazeSpacing.md),
-        if (review.intermediates.isNotEmpty) ...[
-          const Text(ScreenCopy.linkedSequence),
-          const SizedBox(height: HazeSpacing.sm),
-        ],
-        HazeFactRow(
-          label: ScreenCopy.networkFee,
-          valueChild: HazeAmountText(review.feeZat, style: HazeType.value),
+        _sheetAmount(ScreenCopy.networkFee, review.feeZat),
+        _sheetAmount(
+          ScreenCopy.intentTotal,
+          review.totalLeavingZat,
+          strong: true,
+          identifier: VaultSemanticIds.reviewTotalDebit,
         ),
-        HazeFactRow(
-          label: ScreenCopy.intentTotal,
-          valueChild: HazeAmountText(
-            review.totalLeavingZat,
-            style: HazeType.value,
-          ),
-        ),
-        if (addressSource != null)
-          HazeFactRow(label: accountName.signingLabel, value: addressSource),
-        if (review.externalOutgoingZat > 0)
-          HazeFactRow(
-            label: ScreenCopy.toRecipients,
-            valueChild: HazeAmountText(
-              review.externalOutgoingZat,
-              style: HazeType.value,
-            ),
-          ),
-        const SizedBox(height: HazeSpacing.md),
-        ReviewResultBox(
-          title: publicRecipient
-              ? ScreenCopy.includesPublicRecipient
-              : publicFunds
-              ? ScreenCopy.includesPublicFunds
-              : review.externalOutgoingZat == 0
-              ? ScreenCopy.staysInWallet
-              : crossPool
-              ? ScreenCopy.shieldedRecipients
-              : ScreenCopy.privatePayments,
-          message: publicRecipient
-              ? ScreenCopy.publicAmountsDetail
-              : publicFunds
-              ? ScreenCopy.transparentAmountsDetail
-              : crossPool
-              ? ScreenCopy.shieldedRecipientsCrossPoolDetail
-              : null,
-          caution: publicRecipient || publicFunds,
-        ),
-        const SizedBox(height: HazeSpacing.lg),
-        for (final (index, member) in review.members.indexed)
-          if (member.review.review.payments.isNotEmpty) ...[
-            ReviewStepChips(count: review.members.length, ordinal: index),
-            const SizedBox(height: HazeSpacing.sm),
-            for (final (recipientIndex, payment)
-                in member.review.review.payments.indexed) ...[
-              KeyedSubtree(
-                key: ValueKey('round-recipient-$index-$recipientIndex'),
-                child: VerifiedRecipient(
-                  output: VerifiedValueOutput(
-                    ownership: VerifiedOutputOwnership.recipient,
-                    amountZat: payment.amountZat,
-                    poolLabel: _poolLabel(payment.pool),
-                    address: payment.address,
-                    memo: payment.memo == null
-                        ? null
-                        : VerifiedMemoFacts(
-                            displayText: payment.memo!.displayText,
-                            rawHex: payment.memo!.hex,
-                          ),
-                    ownershipNote:
-                        payment.role == SpendOutputRole.ownedExternalPayment
-                        ? ScreenCopy.addressBelongsTo(accountName.signingLabel)
-                        : null,
-                  ),
-                  index: recipientIndex,
-                  semanticIndex: memberPaymentOffsets[index] + recipientIndex,
-                  count: member.review.review.payments.length,
-                  compact: !showSigningAccount,
-                  showAmountAndPool: true,
-                ),
-              ),
-              const SizedBox(height: HazeSpacing.md),
-            ],
-          ],
-        HazeDetailsRow(
-          label: ScreenCopy.transactionDetails,
-          reviewNavigation: true,
-          leading: const VaultIcon(VaultGlyph.list),
-          semanticsIdentifier: detailsSemanticsIdentifier,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (showSigningAccount)
-                ReviewSigningAccountFacts(
-                  accountLabel: accountName.signingLabel,
-                  networkLabel: _networkLabel(review.network),
-                  isPassphraseWallet: isPassphraseWallet,
-                ),
-              for (final (index, member) in review.members.indexed) ...[
-                ReviewStepChips(count: review.members.length, ordinal: index),
-                SpendReviewDetails(
-                  isPassphraseWallet: isPassphraseWallet,
-                  review: member.review.review,
-                  outputIndexOffset: memberOutputOffsets[index],
-                  outputs: verifiedSpendOutputs(
-                    member.review.review,
-                    accountName,
-                  ),
-                ),
-                const SizedBox(height: HazeSpacing.lg),
-              ],
-              if (review.intermediates.isNotEmpty)
-                _RoundDependencies(review: review),
-            ],
-          ),
-        ),
+        ...members,
+        if (review.intermediates.isNotEmpty) _RoundDependencies(review: review),
       ],
     );
   }
@@ -241,111 +134,27 @@ class _RoundDependencies extends StatelessWidget {
   const _RoundDependencies({required this.review});
   final NativeSigningRoundReview review;
   @override
-  Widget build(BuildContext context) => HazeDetailsRow(
-    label: ScreenCopy.linkedTransactionDetails,
-    semanticsIdentifier: VaultSemanticIds.reviewLinkedTransactionDetails,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Text(ScreenCopy.linkedOutputsDetail),
-        for (final item in review.intermediates) ...[
-          HazeFactRow(
-            label: ScreenCopy.fromTransaction(item.parentOrdinal + 1),
-            value: _poolLabel(item.pool),
-          ),
-          HazeFactRow(
-            label: ScreenCopy.outputOrdinal(item.actionIndex + 1),
-            valueChild: HazeAmountText(item.valueZat, style: HazeType.value),
-          ),
-        ],
-      ],
-    ),
-  );
-}
-
-class _VotingRoundReviewBody extends StatelessWidget {
-  const _VotingRoundReviewBody({
-    required this.review,
-    required this.requestIndex,
-    required this.requestCount,
-    required this.accountName,
-    this.isPassphraseWallet = false,
-    required this.showSigningAccount,
-    required this.detailsSemanticsIdentifier,
-  });
-  final NativeVotingRoundContent review;
-  final int requestIndex, requestCount;
-  final AccountDisplayName accountName;
-  final bool isPassphraseWallet;
-  final bool showSigningAccount;
-  final String? detailsSemanticsIdentifier;
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget build(BuildContext context) => ReviewSheetSection(
+    title: ScreenCopy.linkedTransactionDetails,
     children: [
-      ReviewActionAmount(
-        action: ScreenCopy.delegate,
-        amountZat: review.delegatedAmountZat,
-      ),
-      const SizedBox(height: HazeSpacing.lg),
-      ReviewRoute(
-        source: accountName.signingLabel,
-        destinations: const [
-          ReviewRouteNode(label: ScreenCopy.votingAuthority),
-        ],
-        voting: true,
-      ),
-      const SizedBox(height: HazeSpacing.md),
-      const ReviewResultBox(title: ScreenCopy.noFundsSent),
-      const SizedBox(height: HazeSpacing.md),
-      if (showSigningAccount)
-        ReviewSigningAccountFacts(
-          accountLabel: accountName.signingLabel,
-          networkLabel: _networkLabel(review.members.first.network),
-          isPassphraseWallet: isPassphraseWallet,
-        ),
-      HazeRequestFactRow(
-        label: ScreenCopy.round,
-        value: review.roundName,
-        valueFontWeight: FontWeight.w400,
-      ),
-      const Text(ScreenCopy.fromWalletApp),
-      const SizedBox(height: HazeSpacing.sm),
-      const Text(ScreenCopy.delegationRecipient),
-      HazeChunkedValue(
-        review.hotkeyAddress,
-        semanticsLabel: ScreenCopy.delegationRecipientSemantics(
-          review.hotkeyAddress,
-        ),
-      ),
-      HazeDetailsRow(
-        label: ScreenCopy.delegationDetails,
-        semanticsIdentifier: detailsSemanticsIdentifier,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+      VaultIdentifiedSemantics(
+        identifier: VaultSemanticIds.reviewLinkedTransactionDetails,
+        child: HazeDisclosureRow(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: EdgeInsets.zero,
+          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+          title: const Text(ScreenCopy.linkedOutputsDetail),
           children: [
-            HazeFactRow(
-              label: ScreenCopy.amountBeforeRounding,
-              valueChild: HazeAmountText(
-                review.rawAmountZat,
-                style: HazeType.value,
+            for (final item in review.intermediates) ...[
+              _sheetText(
+                ScreenCopy.fromTransaction(item.parentOrdinal + 1),
+                _poolLabel(item.pool),
               ),
-            ),
-            HazeRequestFactRow(
-              label: ScreenCopy.snapshotHeight,
-              value: review.snapshotHeight.toString(),
-              valueFontWeight: FontWeight.w400,
-            ),
-            const Text(ScreenCopy.snapshotFromWallet),
-            if (review.members.length > 1)
-              for (final (index, member) in review.members.indexed)
-                HazeFactRow(
-                  label: ScreenCopy.qrPart(index + 1, review.members.length),
-                  valueChild: HazeAmountText(
-                    member.delegatedAmountZat,
-                    style: HazeType.value,
-                  ),
-                ),
+              _sheetAmount(
+                ScreenCopy.outputOrdinal(item.actionIndex + 1),
+                item.valueZat,
+              ),
+            ],
           ],
         ),
       ),
@@ -353,7 +162,66 @@ class _VotingRoundReviewBody extends StatelessWidget {
   );
 }
 
-/// Read-only presentation of normalized review facts, without signing authority.
+class _VotingRoundReviewBody extends StatelessWidget {
+  const _VotingRoundReviewBody({
+    required this.review,
+    required this.accountName,
+    required this.isPassphraseWallet,
+    required this.showSigningAccount,
+  });
+  final NativeVotingRoundContent review;
+  final AccountDisplayName accountName;
+  final bool isPassphraseWallet, showSigningAccount;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (showSigningAccount)
+        ..._signingFacts(
+          accountName,
+          review.members.first.network,
+          isPassphraseWallet,
+        ),
+      _sheetAmount(
+        ScreenCopy.votingPower,
+        review.delegatedAmountZat,
+        key: const ValueKey('review-action-amount'),
+      ),
+      _sheetAmount(ScreenCopy.amountBeforeRounding, review.rawAmountZat),
+      if (review.members.length > 1)
+        for (final (index, member) in review.members.indexed)
+          _sheetAmount(
+            ScreenCopy.qrPart(index + 1, review.members.length),
+            member.delegatedAmountZat,
+          ),
+      _sheetText(ScreenCopy.votingRoundLabel, review.roundName),
+      _sheetText(ScreenCopy.snapshotHeight, review.snapshotHeight.toString()),
+      Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Text(
+          ScreenCopy.snapshotFromWallet,
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(fontSize: 13, height: 19 / 13),
+        ),
+      ),
+      ReviewSheetSection(
+        title: ScreenCopy.delegationRecipient,
+        children: [
+          HazeChunkedValue(
+            review.hotkeyAddress,
+            semanticsLabel: ScreenCopy.delegationRecipientSemantics(
+              review.hotkeyAddress,
+            ),
+            style: HazeType.value.copyWith(fontSize: 14, height: 22 / 14),
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
+/// Sheet-only read-only facts; this widget owns no review route or approval.
 class SpendReviewBody extends StatelessWidget {
   const SpendReviewBody({
     super.key,
@@ -378,130 +246,93 @@ class SpendReviewBody extends StatelessWidget {
   final String? detailsSemanticsIdentifier;
 
   @override
-  Widget build(BuildContext context) {
-    final activePoolBalances = review.poolBalances
-        .where((balance) => balance.inputZat != 0 || balance.outputZat != 0)
-        .toList(growable: false);
-    final sourcePools = activePoolBalances
-        .where((balance) => balance.inputZat != 0)
-        .map((balance) => _poolLabel(balance.pool))
-        .join(', ');
-    final selectedInputZat =
-        review.inputs
-            .where(
-              (input) =>
-                  input.authorization == SpendInputAuthorization.required,
-            )
-            .fold<int>(0, (sum, input) => sum + input.valueZat) +
-        review.transparentInputs.fold<int>(
-          0,
-          (sum, input) => sum + input.valueZat,
-        );
-    final migrationOutput = review.orchardToIronwoodOutput;
-    final showsCrossPoolAmounts =
-        activePoolBalances.where((balance) => balance.netZat != 0).length > 1;
-
-    return Semantics(
-      container: true,
-      explicitChildNodes: true,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (review.scope case final DependentSpendScope scope) ...[
-            Text(
-              ScreenCopy.stageAndPart(
-                scope.stageIndex + 1,
-                scope.partIndex + 1,
-              ),
-            ),
-            const SizedBox(height: HazeSpacing.lg),
-          ],
-          if (showValueFlow) ...[
-            VerifiedValueFlow(
-              compact: !showSigningAccount,
-              detailsSemanticsIdentifier: detailsSemanticsIdentifier,
-              detailsContent: SpendReviewDetails(
-                isPassphraseWallet: isPassphraseWallet,
-                review: review,
-                outputs: verifiedSpendOutputs(review, accountName),
-                singleSendAccountLabel: isSingleSendDetailsReview(review)
-                    ? accountName.signingLabel
-                    : null,
-              ),
-              facts: VerifiedValueFlowFacts(
-                source: VerifiedValueSource(
-                  accountLabel: accountName.signingLabel,
-                  selectedInputZat: selectedInputZat,
-                  poolLabel: sourcePools.isEmpty ? null : sourcePools,
-                  addressSourceLabel: _inputSourceSummary(
-                    _realInputs(review),
-                    hasTransparent: review.transparentInputs.isNotEmpty,
-                  ),
-                ),
-                outputs: verifiedSpendOutputs(review, accountName),
-                networkFeeZat: review.feeZat,
-                externalDebitZat: showDebit ? review.externalDebitZat : null,
-                showResult: showResult,
-                showFee: showFee,
-                crossPoolAmountsPublic: showsCrossPoolAmounts,
-                action:
-                    actionOverride ??
-                    (migrationOutput != null
-                        ? ScreenCopy.move
-                        : review.payments.isNotEmpty
-                        ? ScreenCopy.send
-                        : review.transparentInputs.isNotEmpty
-                        ? ScreenCopy.shield
-                        : ScreenCopy.keep),
-              ),
-            ),
-          ],
-          if (showSigningAccount) ...[
-            const SizedBox(height: HazeSpacing.lg),
-            HazeSurface(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ReviewSigningAccountFacts(
-                    accountLabel: accountName.signingLabel,
-                    networkLabel: _networkLabel(review.network),
-                    isPassphraseWallet: isPassphraseWallet,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: HazeSpacing.lg),
-          ],
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    explicitChildNodes: true,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SpendReviewSummary(
+          review: review,
+          outputs: verifiedSpendOutputs(review, accountName),
+          accountLabel: accountName.signingLabel,
+          isPassphraseWallet: isPassphraseWallet,
+          outputIndexOffset: 0,
+          showSigningAccount: showSigningAccount,
+          showFee: showFee,
+          showDebit: showDebit,
+        ),
+        SpendReviewDetails(
+          review: review,
+          outputs: verifiedSpendOutputs(review, accountName),
+          isPassphraseWallet: isPassphraseWallet,
+        ),
+      ],
+    ),
+  );
 }
 
-Iterable<SpendInput> _realInputs(SpendReview review) => review.inputs.where(
-  (input) => input.authorization == SpendInputAuthorization.required,
+List<Widget> _signingFacts(
+  AccountDisplayName account,
+  SpendNetwork network,
+  bool passphrase,
+) => [
+  Semantics(
+    key: const ValueKey('verified-value-source'),
+    identifier: VaultSemanticIds.reviewSource,
+    container: true,
+    child: ReviewSheetSummaryRow(
+      label: ScreenCopy.signingWith,
+      flexibleValue: true,
+      value: ReviewSigningAccountValue(
+        accountLabel: account.signingLabel,
+        isPassphraseWallet: passphrase,
+      ),
+    ),
+  ),
+  _sheetText(ScreenCopy.networkLabel, _networkLabel(network)),
+];
+
+Widget _sheetText(String label, String value) => ReviewSheetSummaryRow(
+  label: label,
+  value: Builder(
+    builder: (context) => Text(
+      value,
+      textAlign: TextAlign.end,
+      style: TextStyle(
+        color: Theme.of(context).colorScheme.onSurface,
+        fontSize: 15,
+        height: 22 / 15,
+      ),
+    ),
+  ),
 );
 
-String _addressSourceLabel(SpendInputAddressSource source) => switch (source) {
-  SpendInputAddressSource.standard => ScreenCopy.shieldedAddress,
-  SpendInputAddressSource.oneTime => ScreenCopy.oneTimeAddress,
-  SpendInputAddressSource.refund => ScreenCopy.oneTimeAddress,
-};
-
-String? _inputSourceSummary(
-  Iterable<SpendInput> inputs, {
-  required bool hasTransparent,
-}) {
-  final sources = inputs
-      .map((input) => _addressSourceLabel(input.addressSource))
-      .toSet();
-  if (sources.every((source) => source == ScreenCopy.shieldedAddress)) {
-    return null;
-  }
-  return sources.length == 1 && !hasTransparent
-      ? sources.single
-      : ScreenCopy.mixedAddresses;
-}
+Widget _sheetAmount(
+  String label,
+  int amount, {
+  Key? key,
+  bool strong = false,
+  String? identifier,
+}) => ReviewSheetSummaryRow(
+  key: key,
+  label: label,
+  strong: strong,
+  semanticsIdentifier: identifier,
+  value: Builder(
+    builder: (context) => HazeAmountText(
+      amount,
+      key: key == null ? null : const ValueKey('review-headline-number'),
+      textAlign: TextAlign.end,
+      style: HazeType.value.copyWith(
+        color: Theme.of(context).colorScheme.onSurface,
+        fontSize: 14,
+        height: 22 / 14,
+        fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
+      ),
+    ),
+  ),
+);
 
 String _poolLabel(SpendPool pool) => switch (pool) {
   SpendPool.transparent => ScreenCopy.transparent,
