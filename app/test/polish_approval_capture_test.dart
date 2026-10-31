@@ -443,7 +443,13 @@ void main() {
             source,
           );
           expect(tester.getRect(find.text('Request 1 of 2')), request);
-          expect(tester.getRect(find.byType(ReviewApprovalDock)), dock);
+          // The approved pending dock includes its existing explanatory amount
+          // line. Its content-driven height differs from the idle slider; the
+          // bottom anchor, width and immutable review must remain unchanged.
+          final pendingDock = tester.getRect(find.byType(ReviewApprovalDock));
+          expect(pendingDock.bottom, dock.bottom);
+          expect(pendingDock.left, dock.left);
+          expect(pendingDock.right, dock.right);
           expect(
             find.text(ScreenCopy.confirmWithScreenLock).hitTestable(),
             findsOneWidget,
