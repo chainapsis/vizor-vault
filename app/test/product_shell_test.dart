@@ -2188,7 +2188,7 @@ void _homeEntryRouteTests() {
       await tester.tap(control);
       await tester.pump();
       expect(fixture.app.stage, AppStage.accountReveal);
-      final target = find.text('Share viewing access');
+      final target = find.byKey(const ValueKey('account-connection-facts'));
       final start = tester.getTopLeft(target);
       final opacity = tester.widget<Opacity>(
         find.ancestor(of: target, matching: find.byType(Opacity)).first,
