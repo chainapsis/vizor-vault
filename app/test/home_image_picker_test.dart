@@ -429,33 +429,36 @@ void main() {
     t,
   ) async {
     final semantics = t.ensureSemantics();
-    addTearDown(semantics.dispose);
-    final store = _Store()..value = HomeArt.camp;
-    final controller = HomeArtController(store);
-    addTearDown(controller.dispose);
-    await controller.load();
-    await _open(t, controller, _Preview());
-    await _next(t);
-    expect(
-      find.bySemanticsLabel('Knight sealing the letter, 7 of 7'),
-      findsOneWidget,
-    );
-    expect(find.byKey(const ValueKey('home-image-card-camp')), findsOneWidget);
-    expect(
-      t.getSize(find.byKey(const ValueKey('home-image-dot-stamp'))),
-      const Size(18, 6),
-    );
-    expect(controller.value, HomeArt.camp);
-    expect(store.writes, isEmpty);
-    await t.tap(find.byKey(const ValueKey('home-image-save')));
-    await t.pumpAndSettle();
-    expect(store.writes, [HomeArt.stamp]);
-    final reopened = HomeArtController(store);
-    addTearDown(reopened.dispose);
-    await reopened.load();
-    expect(reopened.value, HomeArt.stamp);
-    expect(HomeArt.defaultValue, HomeArt.letter);
-    expect(t.takeException(), isNull);
+    try {
+      final store = _Store()..value = HomeArt.camp;
+      final controller = HomeArtController(store);
+      addTearDown(controller.dispose);
+      await controller.load();
+      await _open(t, controller, _Preview());
+      await _next(t);
+      expect(
+        find.bySemanticsLabel('Knight sealing the letter, 7 of 7'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('home-image-card-camp')), findsOneWidget);
+      expect(
+        t.getSize(find.byKey(const ValueKey('home-image-dot-stamp'))),
+        const Size(18, 6),
+      );
+      expect(controller.value, HomeArt.camp);
+      expect(store.writes, isEmpty);
+      await t.tap(find.byKey(const ValueKey('home-image-save')));
+      await t.pumpAndSettle();
+      expect(store.writes, [HomeArt.stamp]);
+      final reopened = HomeArtController(store);
+      addTearDown(reopened.dispose);
+      await reopened.load();
+      expect(reopened.value, HomeArt.stamp);
+      expect(HomeArt.defaultValue, HomeArt.letter);
+      expect(t.takeException(), isNull);
+    } finally {
+      semantics.dispose();
+    }
   });
 
   testWidgets(
