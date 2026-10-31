@@ -8,6 +8,7 @@ import 'dart:async';
 import 'dart:ui' show SemanticsAction;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/native_service.dart';
@@ -1523,6 +1524,40 @@ void main() {
       return vault;
     }
 
+    void expectCompleteRadioLabels(WidgetTester tester) {
+      final radios = [
+        ('airplane', 'Airplane Mode'),
+        ('wifi', 'Wi-Fi'),
+        ('bluetooth', 'Bluetooth'),
+        ('cellular', 'Cellular'),
+      ];
+      for (final (id, name) in radios) {
+        final tile = find.byKey(ValueKey('preparation-radio-$id'));
+        final label = find.descendant(of: tile, matching: find.text(name));
+        final circle = find.descendant(
+          of: tile,
+          matching: find.byKey(const ValueKey('preparation-radio-circle')),
+        );
+        final paragraph = tester.renderObject<RenderParagraph>(label);
+        final style = (paragraph.text as TextSpan).style!;
+        expect(style.fontSize, 12);
+        expect(style.fontWeight, FontWeight.w500);
+        expect(style.letterSpacing, .25);
+        expect(paragraph.maxLines, 1);
+        expect(paragraph.softWrap, isFalse);
+        expect(paragraph.didExceedMaxLines, isFalse);
+        expect(
+          paragraph.size.width,
+          closeTo(paragraph.getMaxIntrinsicWidth(double.infinity), .01),
+        );
+        expect(
+          tester.getRect(label).center.dx,
+          closeTo(tester.getRect(circle).center.dx, .01),
+        );
+        expect(tester.getSize(circle), const Size(48, 48));
+      }
+    }
+
     for (final observation in [
       quietConnections,
       const ConnectionObservation.unknown(ConnectionSupport.observed),
@@ -1860,6 +1895,7 @@ void main() {
           final privacy = tester.getRect(
             find.byKey(const ValueKey('preparation-private-space-card')),
           );
+          expectCompleteRadioLabels(tester);
           expect(first.top - tester.getRect(scroll).top, 20);
           expect(offline.top - first.bottom, 10);
           expect(privacy.top - offline.bottom, 10);
@@ -1900,6 +1936,7 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
           await tester.pumpAndSettle();
+          expectCompleteRadioLabels(tester);
           final scroll = find.byKey(const ValueKey('preparation-scroll'));
           final position = tester
               .state<ScrollableState>(

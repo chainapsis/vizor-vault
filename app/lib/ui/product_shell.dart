@@ -8,6 +8,7 @@ import 'copy/model_copy.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 
 import '../data/account_avatar.dart';
 import '../data/home_art.dart';
@@ -976,15 +977,20 @@ class _PreparationRadioTile extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 5),
-            Text(
-              label,
-              maxLines: 1,
-              softWrap: false,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                fontSize: 12,
-                height: 16 / 12,
-                fontWeight: FontWeight.w500,
-                color: foreground,
+            OverflowBox(
+              fit: OverflowBoxFit.deferToChild,
+              minWidth: 0,
+              maxWidth: double.infinity,
+              child: Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  fontSize: 12,
+                  height: 16 / 12,
+                  fontWeight: FontWeight.w500,
+                  color: foreground,
+                ),
               ),
             ),
             const SizedBox(height: 3),
