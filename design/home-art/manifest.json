@@ -116,11 +116,17 @@
     1536,
     864
    ],
-   "sha256": "271d89a741584d11223f9fe9ca9717d5bba47a7e60570f682c1a6476a1831d1e",
+   "sha256": "2796ca0769a5790b0cf9b287f694da63601c282005deb1961a89e217f36bd57a",
    "alignment": [
     0,
     0.3
-   ]
+   ],
+   "treatment": "spotlight",
+   "spotlight": {
+    "center_x": 0.74,
+    "accent": "#5E2A2E",
+    "source": "source/scan_letter_1536x864.png"
+   }
   },
   "ronin": {
    "file": "scan_ronin.webp",
@@ -128,11 +134,17 @@
     1536,
     864
    ],
-   "sha256": "7e63bd6166f19391ed0b65408f2e52e913f846b40e1897dd0d8729f39957ad8b",
+   "sha256": "36127d3960223621d2b0b611569c1887193cc749151ab0210bb3e92052ba7426",
    "alignment": [
     0,
     -0.3
-   ]
+   ],
+   "treatment": "spotlight",
+   "spotlight": {
+    "center_x": 0.69,
+    "accent": "#2A3866",
+    "source": "source/scan_ronin_1536x864.png"
+   }
   },
   "dragon": {
    "file": "scan_dragon.webp",
@@ -140,11 +152,17 @@
     1536,
     864
    ],
-   "sha256": "6f140221eba22e1185f3e4d539bde492feeb3449d3a300181ab01fee7848ca2a",
+   "sha256": "8750a84037c02218a76161401fd17b16528488cf316218a6c9c5f277830ce756",
    "alignment": [
     0,
     0.08
-   ]
+   ],
+   "treatment": "spotlight",
+   "spotlight": {
+    "center_x": 0.71,
+    "accent": "#5A1F24",
+    "source": "source/scan_dragon_1536x864.png"
+   }
   },
   "warden": {
    "file": "scan_warden.webp",
@@ -152,11 +170,17 @@
     1536,
     864
    ],
-   "sha256": "1e754ddd82dc4fe4a390ecf89f7a14216cfdf423abaac8aafec066c883e50229",
+   "sha256": "617ec08e2c928929035c3af7066a8d422034b59ea68493d4f5aeb9b78e433db2",
    "alignment": [
     0,
     -0.38
-   ]
+   ],
+   "treatment": "spotlight",
+   "spotlight": {
+    "center_x": 0.68,
+    "accent": "#22351F",
+    "source": "source/scan_warden_1536x864.png"
+   }
   },
   "seer": {
    "file": "scan_seer.webp",
@@ -164,11 +188,17 @@
     1536,
     864
    ],
-   "sha256": "3170a345da99756075aa781d7a3906942955e5c551867c2830e978590a4403e0",
+   "sha256": "657dae7102e867b5c7f5792021fa264fb88b8eb20df55371504d6c2722e43ecf",
    "alignment": [
     0,
     -0.5
-   ]
+   ],
+   "treatment": "spotlight",
+   "spotlight": {
+    "center_x": 0.69,
+    "accent": "#1F2E5C",
+    "source": "source/scan_seer_1536x864.png"
+   }
   },
   "camp": {
    "file": "scan_camp.webp",
@@ -176,11 +206,17 @@
     1536,
     864
    ],
-   "sha256": "963b14af6fad0bc450aa10734f6d2e5d1e454207a5fc44ab8a88269147ed7dc3",
+   "sha256": "47e9806fd4d00d7f3bbdbe80406bb712796137d17f1a20405f71c5eed1c98e76",
    "alignment": [
     0,
     -0.26
-   ]
+   ],
+   "treatment": "spotlight",
+   "spotlight": {
+    "center_x": 0.76,
+    "accent": "#1B2A44",
+    "source": "source/scan_camp_1536x864.png"
+   }
   },
   "stamp": {
    "file": "scan_stamp.webp",
@@ -188,13 +224,19 @@
     1536,
     864
    ],
-   "sha256": "f707f0f5d7c0fc6d64ff1d1878fe279083c7c2034899c3304e298f6140bd4bcb",
+   "sha256": "9a9f105040c9ffba058a7a9755fd5584c75ac02b63fd7c3fd51879c341b8bb79",
    "alignment": [
     0,
     0.3
-   ]
+   ],
+   "treatment": "spotlight",
+   "spotlight": {
+    "center_x": 0.74,
+    "accent": "#5A2430",
+    "source": "source/scan_stamp_1536x864.png"
+   }
   }
  },
  "scan_shade": "linear-gradient 90deg #141818 84% at 0, 55% at 45%, 12% at 100%",
- "notes": "Home: BoxFit.cover, Alignment(0, focus*2-1). Scan: BoxFit.cover, Alignment(0, scanY*2-1). Names are draft copy."
+ "notes": "Home: BoxFit.cover, Alignment(0, focus*2-1). Scan: BoxFit.cover, Alignment(0, scanY*2-1). Names are draft copy. Scan pictures (2071): spotlight baked into the file; only the prop stays sharp inside a soft circle, the rest fades to the art's dark accent. Same alignment as before."
 }
