@@ -1,7 +1,7 @@
 //! Native-only, one-use recovery viewing after protected vault retrieval.
 
 use super::*;
-use vault_core::native_vault::{PAYLOAD_BYTES, VaultMaterial, WORD_COUNT};
+use vault_core::native_vault::{PAYLOAD_BYTES, VerifiedVaultCustody, WORD_COUNT};
 
 const WORD_BYTES: usize = WORD_COUNT * 2;
 
@@ -107,7 +107,8 @@ impl SessionOwner {
 }
 
 fn compute(payload: &[u8]) -> Result<Zeroizing<[u8; WORD_BYTES]>, VaultNativeStatus> {
-    let material = VaultMaterial::from_protected_payload(payload)
+    let material = VerifiedVaultCustody::from_protected_payload(payload)
+        .map(|custody| custody.derive_network_material(NetworkId::Mainnet))
         .map_err(|_| VaultNativeStatus::InvalidInput)?;
     let words = material
         .word_indices()
@@ -225,7 +226,19 @@ mod tests {
     fn payload() -> Zeroizing<[u8; PAYLOAD_BYTES]> {
         let mut words = Zeroizing::new([0u16; WORD_COUNT]);
         words[23] = 102;
-        let draft = VaultDraft::restore(words.as_slice()).unwrap();
+        let draft = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet).unwrap();
+        let answers = Zeroizing::new(draft.confirmation_positions().map(|i| words[i as usize]));
+        draft
+            .confirm(answers.as_slice())
+            .unwrap()
+            .protected_payload()
+            .unwrap()
+    }
+
+    fn foreign_payload() -> Zeroizing<[u8; PAYLOAD_BYTES]> {
+        let mut words = Zeroizing::new([0u16; WORD_COUNT]);
+        words[23] = 102;
+        let draft = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Testnet).unwrap();
         let answers = Zeroizing::new(draft.confirmation_positions().map(|i| words[i as usize]));
         draft
             .confirm(answers.as_slice())
@@ -266,6 +279,15 @@ mod tests {
         assert_eq!(std::mem::size_of::<VaultPhraseBeginResult>(), 36);
         assert_eq!(std::mem::align_of::<VaultPhraseBeginResult>(), 4);
         assert_eq!(std::mem::offset_of!(VaultPhraseBeginResult, handle), 4);
+    }
+
+    #[test]
+    fn foreign_custody_record_is_rejected_before_phrase_derivation() {
+        assert_eq!(
+            compute(foreign_payload().as_slice()).err(),
+            Some(VaultNativeStatus::InvalidInput)
+        );
+        assert!(compute(payload().as_slice()).is_ok());
     }
 
     #[test]

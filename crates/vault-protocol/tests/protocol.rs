@@ -226,6 +226,53 @@ fn mixed_sessions_fail_and_the_receiver_can_restart() {
 }
 
 #[test]
+fn multipart_checksum_mismatch_fails_and_the_receiver_can_restart() {
+    let rejected = request(22, 2000);
+    let encoded = rejected.encode().unwrap();
+    let fragment_length = encoded.len().div_ceil(2);
+    let mut padded = encoded.clone();
+    padded.resize(fragment_length * 2, 0);
+    let checksum = crc::Crc::<u32>::new(&crc::CRC_32_ISO_HDLC).checksum(&encoded) ^ 1;
+    let first = fountain_fragment(
+        UrMessageType::SignRequest,
+        1,
+        2,
+        encoded.len() as u32,
+        checksum,
+        &padded[..fragment_length],
+    );
+    let second = fountain_fragment(
+        UrMessageType::SignRequest,
+        2,
+        2,
+        encoded.len() as u32,
+        checksum,
+        &padded[fragment_length..],
+    );
+    let mut decoder = UrReassembler::new();
+    assert!(matches!(
+        decoder.receive(&first, Duration::ZERO).unwrap(),
+        ReceiveStatus::Incomplete { .. }
+    ));
+    assert_eq!(
+        decoder.receive(&second, Duration::from_secs(1)),
+        Err(Error::MixedSession)
+    );
+
+    let accepted = request(23, 3000);
+    let mut completed = None;
+    for (index, fragment) in encode_ur_fragments(&accepted).unwrap().iter().enumerate() {
+        if let ReceiveStatus::Complete(message) = decoder
+            .receive(fragment, Duration::from_secs(index as u64 + 2))
+            .unwrap()
+        {
+            completed = Some(message);
+        }
+    }
+    assert_eq!(completed, Some(accepted));
+}
+
+#[test]
 fn cancellation_discards_pending_session() {
     let first = encode_ur_fragments(&request(25, 3000)).unwrap();
     let second_message = request(26, 3000);
