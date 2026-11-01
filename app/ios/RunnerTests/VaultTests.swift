@@ -1758,12 +1758,12 @@ final class VaultTests: XCTestCase {
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
       testBeforeGenericDispatch: { entered.fulfill(); XCTAssertEqual(release.wait(timeout: .now() + 8), .success) })
     let messenger = NativeBridgeTestMessenger()
-    var handle: String?
+    var resetReply: [String: Any]?
     let input = FlutterStandardTypedData(bytes: try JSONSerialization.data(withJSONObject: ["op": "reset"]))
     onMain {
       bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive()
       messenger.call("nativeCall", arguments: input) { reply in
-        handle = self.genericValue(reply)?["handle"] as? String
+        resetReply = self.genericValue(reply)
         self.expectRemovalBlocked(gate, by: .busy)
         replied.fulfill()
       }
@@ -1773,7 +1773,8 @@ final class VaultTests: XCTestCase {
     expectRemovalBlocked(gate, by: .busy)
     release.signal()
     wait(for: [replied], timeout: 8)
-    XCTAssertNotNil(handle)
+    XCTAssertEqual(resetReply?.count, 1)
+    XCTAssertEqual(resetReply?["ok"] as? Bool, true)
     // The barrier belongs only to this first call. Lifecycle reset does not
     // dispatch another test-hooked generic call.
     onMain { bridge.resetSensitiveState() }

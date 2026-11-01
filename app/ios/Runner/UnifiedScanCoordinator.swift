@@ -789,7 +789,7 @@ final class IOSUnifiedScanCoordinator {
               let result else {
           fail(self.operation === current ? .storage : .cancelled); return
         }
-        if [UInt32(11), 13, 19, 20, 21, 22, 23].contains(result.status), !Self.nonzero(result.scan),
+        if [UInt32(1), 3, 8, 11, 13, 19, 20, 21, 22, 23].contains(result.status), !Self.nonzero(result.scan),
            result.unique_fragments == 0, result.expected_fragments == 0,
            result.lifetime_kind == 0, result.remaining_ms == 0,
            result.frame_state == 0 {
