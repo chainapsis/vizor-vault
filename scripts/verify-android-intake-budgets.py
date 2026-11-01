@@ -19,9 +19,9 @@ COMMON = runpy.run_path(str(ROOT / "scripts/verify-android-source-parts.py"))
 run = COMMON["run"]
 digest = COMMON["digest"]
 read_regular = COMMON["read_regular"]
-INTAKE_REQUEST_SHA256 = "56f1db9a11d326c9322209b42bb0ead937a5383ee29841571fabc1710b22fd3f"
-INTAKE_REVIEW_SHA256 = "b98d08ce8b22623cd9ad618b80af28541699fd1f59c19e886773232e121cd773"
-MANIFEST_SHA256 = "1f924b28cc172a0b7b85a27585f06f71a9e90c732dcae0284cfba331baeef48c"
+INTAKE_REQUEST_SHA256 = "871632cd3da8b40565c97aea3d50c850369896605118d4f9d1abce0ac65898a3"
+INTAKE_REVIEW_SHA256 = "0882cdeee5d63bec03f6ea014bd428791d6585ecf14a06bfc98d34b0d25bbd23"
+MANIFEST_SHA256 = "837b6ef85fb11974109f5c5b89e645ff36b60b79af39a8e63b56221529af423b"
 FAILURES = ["ingest-attempt-limit", "cumulative-byte-limit", "unique-fragment-limit", "decoded-ascii-limit"]
 FIXTURE_MANIFEST = None
 

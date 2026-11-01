@@ -4255,6 +4255,23 @@ mod tests {
             VaultNativeStatus::BindingMismatch
         );
         review.schema_version = 3;
+        let mut oversized_address = review.clone();
+        oversized_address.outputs[0].address = "x".repeat(vault_core::MAX_REVIEW_ADDRESS_BYTES + 1);
+        assert_eq!(
+            encode_round_review_json(
+                projection_facts(&[0x11; 32], &[0x12; 32]),
+                std::iter::once((
+                    0,
+                    vault_core::signing_round_verification::SigningMemberReview::Payment(
+                        &oversized_address,
+                    ),
+                    hash
+                )),
+            )
+            .unwrap_err(),
+            VaultNativeStatus::BindingMismatch
+        );
+
         let member_len = |review: &SpendReviewV2, ordinal, hash: ReviewHash| {
             serde_json::to_vec(&RoundMemberEnvelope {
                 global_ordinal: ordinal,
@@ -4263,8 +4280,23 @@ mod tests {
             .unwrap()
             .len()
         };
-        let base_without_address = member_len(&review, 0, hash) - review.outputs[0].address.len();
-        review.outputs[0].address = "x".repeat(MAX_REVIEW_JSON_BYTES - base_without_address);
+        for output in &mut review.outputs {
+            output.address = "x".to_owned();
+        }
+        let padding_output = review.outputs[0].clone();
+        while member_len(&review, 0, hash)
+            + review.outputs.len() * (vault_core::MAX_REVIEW_ADDRESS_BYTES - 1)
+            < MAX_REVIEW_JSON_BYTES
+        {
+            review.outputs.push(padding_output.clone());
+        }
+        let mut member_padding = MAX_REVIEW_JSON_BYTES - member_len(&review, 0, hash);
+        for output in &mut review.outputs {
+            let added = member_padding.min(vault_core::MAX_REVIEW_ADDRESS_BYTES - 1);
+            output.address.push_str(&"x".repeat(added));
+            member_padding -= added;
+        }
+        assert_eq!(member_padding, 0);
         assert_eq!(member_len(&review, 0, hash), MAX_REVIEW_JSON_BYTES);
         encode_round_review_json(
             projection_facts(&[0x11; 32], &[0x12; 32]),
@@ -4276,7 +4308,12 @@ mod tests {
         )
         .unwrap();
 
-        review.outputs[0].address.push('x');
+        let expandable_index = review
+            .outputs
+            .iter()
+            .position(|output| output.address.len() < vault_core::MAX_REVIEW_ADDRESS_BYTES)
+            .unwrap();
+        review.outputs[expandable_index].address.push('x');
         assert_eq!(
             encode_round_review_json(
                 projection_facts(&[0x11; 32], &[0x12; 32]),
@@ -4290,7 +4327,7 @@ mod tests {
             VaultNativeStatus::ResponseLimit
         );
 
-        review.outputs[0].address.pop();
+        review.outputs[expandable_index].address.pop();
         let first = review.clone();
         let mut second = review;
         let aggregate = [0x11; 32];
@@ -4314,9 +4351,14 @@ mod tests {
         )
         .unwrap();
         let wrapper_overage = oversized_wrapper.len() - MAX_OUTPUT_BYTES;
-        assert!(wrapper_overage > 0 && wrapper_overage < second.outputs[0].address.len());
-        let exact_second_address = second.outputs[0].address.len() - wrapper_overage;
-        second.outputs[0].address.truncate(exact_second_address);
+        assert!(wrapper_overage > 0);
+        let mut wrapper_padding = wrapper_overage;
+        for output in &mut second.outputs {
+            let removed = wrapper_padding.min(output.address.len() - 1);
+            output.address.truncate(output.address.len() - removed);
+            wrapper_padding -= removed;
+        }
+        assert_eq!(wrapper_padding, 0);
 
         let mut two_member_facts = projection_facts(&aggregate, &prefix);
         two_member_facts.end_ordinal = 2;

@@ -3099,7 +3099,10 @@ final class SharedSpendTests: XCTestCase {
         let begin = coordinator.adopt(id: String(repeating: "a", count: 64),
           begin: failAtBegin ? roundScanFailure(9) : roundScan(10), storageOwner: owner)
         if failAtBegin { XCTAssertEqual(begin.failure, .storage) }
-        else { XCTAssertNil(coordinator.acceptFrame(roundScanFailure(9), handle: try! begin.get().handle)) }
+        else {
+          let handle = try! begin.get().handle
+          XCTAssertNil(coordinator.acceptFrame(roundScanFailure(9), handle: handle))
+        }
         XCTAssertTrue(coordinator.hasCleanupFault)
         XCTAssertFalse(coordinator.hasOwner)
         XCTAssertThrowsError(try gate.reserveOwner())

@@ -19,8 +19,8 @@ COMMON = runpy.run_path(str(ROOT / "scripts/verify-android-source-parts.py"))
 run = COMMON["run"]
 digest = COMMON["digest"]
 read_regular = COMMON["read_regular"]
-SOURCE_REQUEST_SHA256 = "56f1db9a11d326c9322209b42bb0ead937a5383ee29841571fabc1710b22fd3f"
-MANIFEST_SHA256 = "76d071f47d043ac4149e1ef090f4463ce817bd1d7f9d724d71424ccee130cd78"
+SOURCE_REQUEST_SHA256 = "871632cd3da8b40565c97aea3d50c850369896605118d4f9d1abce0ac65898a3"
+MANIFEST_SHA256 = "518ff7fdfa799990b056f7b08faf49dd4ad06f9ccccc6397eed4ba16592552d3"
 CASE_IDS = ["pczt-at-limit", "pczt-over-limit", "envelope-at-limit", "envelope-over-limit"]
 SEQUENCE = ["pczt-at-limit", "pczt-over-limit", "pczt-over-limit-recovery", "envelope-at-limit",
     "envelope-at-limit-recovery", "envelope-over-limit", "envelope-over-limit-recovery"]

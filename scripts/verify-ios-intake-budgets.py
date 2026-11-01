@@ -21,8 +21,8 @@ OWNED_SIMULATOR = "53B16394-4442-496F-9589-E6FF31BACCA8"
 TEST = "AppFlowUITests/testIOSIntakeBudgetRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSIntakeBudgetRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
-MANIFEST_SHA256 = "17927112c589d6447723d48133aa8ef3f16db1d4e7548e4d9c19fe3f967fab58"
-EXPECTED_REVIEW_SHA256 = "b98d08ce8b22623cd9ad618b80af28541699fd1f59c19e886773232e121cd773"
+MANIFEST_SHA256 = "837b6ef85fb11974109f5c5b89e645ff36b60b79af39a8e63b56221529af423b"
+EXPECTED_REVIEW_SHA256 = "0882cdeee5d63bec03f6ea014bd428791d6585ecf14a06bfc98d34b0d25bbd23"
 REVIEW_BINDING_FIELDS = {
     "handle", "requestId", "requestDigest", "accountCommitment",
     "reviewHash", "effectHash", "shieldedSighash",
@@ -156,7 +156,7 @@ def validate_fixture_root(root):
     if len(request) != 20_788 or sha256(request) != manifest["requestSha256"]:
         raise RuntimeError("Generated request identity changed")
     review_data = regular_bytes(root / "expected-review.json", 16 * 1024)
-    if len(review_data) != 7_730 or sha256(review_data) != EXPECTED_REVIEW_SHA256:
+    if len(review_data) != 7_757 or sha256(review_data) != EXPECTED_REVIEW_SHA256:
         raise RuntimeError("Expected review identity changed")
     review = json.loads(review_data)
     if (not isinstance(review, dict) or review.get("network") != "testnet"

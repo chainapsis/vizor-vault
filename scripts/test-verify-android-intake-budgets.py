@@ -12,9 +12,9 @@ MANIFEST = {'failureCases': [
     {'id': name, 'deliveredAttempts': delivered, 'acceptedAttempts': accepted,
      'acceptedCumulativeBytes': size, 'uniqueBeforeRejection': unique}
     for name, delivered, accepted, size, unique in [
-        ('ingest-attempt-limit',513,512,230912,2),
-        ('cumulative-byte-limit',259,258,523740,2),
-        ('unique-fragment-limit',257,256,116386,256),
+        ('ingest-attempt-limit',513,512,236544,2),
+        ('cumulative-byte-limit',257,256,522496,2),
+        ('unique-fragment-limit',257,256,119196,256),
         ('decoded-ascii-limit',1,0,0,0),
     ]
 ]}

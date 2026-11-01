@@ -10,9 +10,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TYPES = runpy.run_path(str(ROOT / "scripts/check-mobile-abi.py"))
-Token, Binding, Buffer, FinishResult, LeaseResult, PhraseBeginResult, QrLifetimeLeaseResult = (
+Token, Binding, Buffer, FinishResult, LeaseResult, PhraseBeginResult, QrLifetimeLeaseResult, ScanResult, ViewingInstallResult = (
     TYPES[name] for name in ("Token", "Binding", "Buffer", "FinishResult", "LeaseResult",
-                             "PhraseBeginResult", "QrLifetimeLeaseResult"))
+                             "PhraseBeginResult", "QrLifetimeLeaseResult", "ScanResult", "ViewingInstallResult"))
 
 
 def main():
@@ -33,6 +33,11 @@ def main():
         "vault_custody_create": ([], LeaseResult),
         "vault_custody_restore": ([pointer, ctypes.c_size_t], LeaseResult),
         "vault_custody_complete_restore": ([Token], FinishResult),
+        "vault_custody_begin_review_scan": ([], ScanResult),
+        "vault_viewing_install_begin": ([], ViewingInstallResult),
+        "vault_custody_viewing_install_prepare": ([Token, pointer, ctypes.c_size_t], ctypes.c_uint32),
+        "vault_viewing_install_commit": ([Token], ctypes.c_uint32),
+        "vault_viewing_invalidate": ([], ctypes.c_uint32),
     }
     for name, (arguments, result) in functions.items():
         function = getattr(library, name)
@@ -99,6 +104,10 @@ def main():
         pending()
         payload = take(library.vault_custody_complete_restore(draft.lease))
         assert len(payload) == 80
+        install = library.vault_viewing_install_begin()
+        assert install.status == 0 and any(install.install.bytes)
+        assert library.vault_custody_viewing_install_prepare(install.install, payload, len(payload)) == 0
+        assert library.vault_viewing_install_commit(install.install) == 0
         handle = begin()
         pending()
         assert library.vault_custody_create().status == 4
@@ -108,7 +117,10 @@ def main():
         binding.handle = handle
         assert library.vault_native_begin(binding).status == 2
         account = (ROOT / "fixtures/native-vault-v2/mainnet/mainnet-account-export.cbor").read_bytes().hex()
-        assert call({"op": "scanbegin", "account": account}) == {"ok": False, "error": "session_pending"}
+        request = library.vault_custody_begin_review_scan()
+        assert request.status == 4 and not any(request.handle.bytes)
+        assert call({"op": "scanbegin", "account": account}) == {"ok": False, "error": "invalid_json"}
+        pending()
         for operation in ("phrase", "words", "revealphrase", "reveal", "seed", "recover"):
             assert call({"op": operation, "handle": bytes(handle.bytes).hex()}) == {"ok": False, "error": "invalid_json"}
         reveal(Token(), payload, 2)
@@ -152,15 +164,16 @@ def main():
         assert address.status == 0
         pending()
         assert library.vault_native_cancel_handle(address.lease) == 0
-        request = call({"op": "scanbegin", "account": account})
-        assert request["ok"] is True
+        request = library.vault_custody_begin_review_scan()
+        assert request.status == 0 and any(request.handle.bytes)
         pending()
-        assert call({"op": "cancel", "handle": request["handle"]}) == {"ok": True}
+        assert library.vault_native_cancel_handle(request.handle) == 0
     finally:
         if payload is not None:
             erase(payload)
         erase(words)
         assert call({"op": "reset"}) == {"ok": True}
+        assert library.vault_viewing_invalidate() == 0
     report.parent.mkdir(exist_ok=True)
     report.write_text(json.dumps({
         "schema": "seal.mobile-phrase-abi.v1", "result": "passed", "syntheticOnly": True,
@@ -171,7 +184,8 @@ def main():
                    "draft/request/address mutual exclusion without spending authority",
                    "pre-admission rejection preserves one-use owner",
                    "corrupt profile, entropy or commitment consumes the operation",
-                   "stale reveal/cancellation preserves replacement", "no JSON phrase getter"],
+                   "stale reveal/cancellation preserves replacement", "no JSON phrase getter",
+                   "removed JSON scan admission rejected without replacing phrase owner"],
         "notEstablished": ["platform protected retrieval", "native phrase-viewing UI",
                            "JNI runtime delivery", "real OS authentication or capture protection"],
     }, indent=2) + "\n")
