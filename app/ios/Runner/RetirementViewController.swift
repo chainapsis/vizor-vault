@@ -97,7 +97,7 @@ final class IOSRetirementViewController: UIViewController {
     NSLayoutConstraint.activate([trash.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
       trash.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
       trash.widthAnchor.constraint(equalToConstant: 28), trash.heightAnchor.constraint(equalToConstant: 28)])
-    let heading = IOSNativeTitleLabel(size: 28)
+    let heading = IOSNativeTitleLabel.statusTitle()
     heading.text = IOSNativeCopy.retirementTitle; heading.textAlignment = .center
     heading.accessibilityIdentifier = IOSNativeAccessibilityID.retirementScreen
     let detail = makeText(IOSNativeCopy.retirementDetail); detail.textAlignment = .center
