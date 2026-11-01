@@ -32,6 +32,7 @@ import 'package:vault/ui/shared_scan_layout.dart';
 import 'package:vault/ui/scan_progress_ring.dart';
 import 'package:vault/ui/scan_presentation_commit.dart';
 import 'package:vault/ui/slide_to_approve.dart';
+import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
@@ -1628,7 +1629,7 @@ void main() {
                   find.byKey(const ValueKey('review-action-amount')),
                 )
                 .label,
-            'You send $exact ZEC\nFrom Account 0',
+            'You send $exact ZEC\nFrom Account 0\n · Zcash testnet',
           );
           final number = tester
               .widget<RichText>(
@@ -1765,7 +1766,13 @@ void main() {
       await _pumpFrames(tester);
 
       expect(find.text(title), findsOneWidget);
-      expect(findVaultIcon(icon), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(HazeStatusPanel),
+          matching: findVaultIcon(icon),
+        ),
+        findsOneWidget,
+      );
       expect(
         find.text(controllerMessageText(message)),
         body == controllerMessageText(message) ? findsOneWidget : findsNothing,
@@ -1905,7 +1912,9 @@ void main() {
           'Slide to send $expected ZEC',
         );
         expect(
-          find.bySemanticsLabel('You send $expected ZEC\nFrom Account 0'),
+          find.bySemanticsLabel(
+            'You send $expected ZEC\nFrom Account 0\n · Zcash testnet',
+          ),
           findsOneWidget,
         );
         expect(tester.takeException(), isNull);
@@ -2171,7 +2180,7 @@ void main() {
       tester
           .getSemantics(find.byKey(const ValueKey('review-action-amount')))
           .label,
-      'You move 142.22500001 ZEC\nFrom Account 0',
+      'You move 142.22500001 ZEC\nFrom Account 0\n · Zcash testnet',
     );
     expect(find.text('Spending from'), findsNothing);
     await tester.ensureVisible(
@@ -2650,7 +2659,7 @@ void main() {
           expect(find.text('Total'), findsOneWidget);
           expect(find.text('Spending from'), findsNothing);
           expect(find.text('Spending from (checked total)'), findsNothing);
-          expect(find.text('Zcash testnet'), findsOneWidget);
+          expect(find.text(' · Zcash testnet'), findsOneWidget);
           final scroll = tester.state<ScrollableState>(
             find
                 .descendant(
@@ -2970,7 +2979,7 @@ void main() {
             tester
                 .widget<SharedScanViewport>(find.byType(SharedScanViewport))
                 .semanticsMessage,
-            ScreenCopy.checkingRequest,
+            '${ScreenCopy.checkingRequest} · 100%',
           );
           expect(
             tester
