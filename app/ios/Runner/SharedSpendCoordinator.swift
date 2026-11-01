@@ -285,7 +285,7 @@ final class IOSSharedSpendReview {
     "account_commitment", "transaction_version", "consensus_branch_id",
     "expiry_height", "scope", "effect_hash", "shielded_sighash", "inputs",
     "outputs", "pool_balances", "fee_zat", "conventional_fee_zat",
-    "fee_overpay_zat", "external_payment_zat", "external_debit_zat",
+    "fee_overpay_zat", "fee_above_standard", "external_payment_zat", "external_debit_zat",
     "required_signatures", "action_counts", "resource_usage",
   ]
 
@@ -326,7 +326,7 @@ final class IOSSharedSpendReview {
     ]
     let reviewFields: Set<String> = [
       "network", "account_commitment", "batch_id", "batch_digest", "items",
-      "total_recipient_zat", "total_fee_zat", "total_debit_zat",
+      "total_recipient_zat", "total_fee_zat", "fee_above_standard", "total_debit_zat",
     ]
     guard binding.profile == .independentBatch, !bytes.isEmpty, bytes.count <= Self.maximumBytes,
           let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
@@ -344,6 +344,11 @@ final class IOSSharedSpendReview {
           let batchId = Self.byteArray(review["batch_id"], count: 32),
           let batchDigest = Self.byteArray(review["batch_digest"], count: 32),
           let items = review["items"] as? [[String: Any]], (2...4).contains(items.count),
+          let feeAboveStandard = Self.boolean(review["fee_above_standard"]),
+          feeAboveStandard == items.contains(where: { item in
+            guard let child = item["review"] as? [String: Any] else { return false }
+            return Self.boolean(child["fee_above_standard"]) == true
+          }),
           let totalRecipient = Self.unsigned(review["total_recipient_zat"], maximum: Self.maximumAmountZat),
           let totalFee = Self.unsigned(review["total_fee_zat"], maximum: Self.maximumAmountZat),
           let totalDebit = Self.unsigned(review["total_debit_zat"], maximum: Self.maximumAmountZat),
@@ -456,7 +461,7 @@ final class IOSSharedSpendReview {
   ) -> (recipient: Int, fee: Int, debit: Int)? {
     let fields: Set<String> = [
       "network", "account_commitment", "transaction_version", "consensus_branch_id", "pool",
-      "inputs", "external", "change", "fee_zat", "expiry_height", "action_count",
+      "inputs", "external", "change", "fee_zat", "fee_above_standard", "expiry_height", "action_count",
     ]
     guard Set(review.keys) == fields, review["network"] as? String == network,
           byteArray(review["account_commitment"], count: 32) == accountCommitment,
@@ -467,6 +472,7 @@ final class IOSSharedSpendReview {
           let external = review["external"] as? [String: Any],
           let change = review["change"] as? [String: Any],
           let fee = unsigned(review["fee_zat"], maximum: maximumAmountZat),
+          boolean(review["fee_above_standard"]) != nil,
           unsigned(review["expiry_height"], maximum: Int(UInt32.max)) != nil,
           integer(review["action_count"]) == 2,
           let externalAmount = validIndependentBatchOutput(external, requireEmptyMemo: false),
@@ -530,6 +536,7 @@ final class IOSSharedSpendReview {
   }
 
   private static func validateSupportedReviewFacts(_ review: [String: Any]) -> Bool {
+    guard boolean(review["fee_above_standard"]) != nil else { return false }
     let pools: Set<String> = ["transparent", "orchard", "ironwood"]
     for field in ["inputs", "outputs", "pool_balances", "required_signatures", "action_counts"] {
       guard let items = review[field] as? [[String: Any]],
@@ -1831,12 +1838,18 @@ final class IOSSigningRoundReview {
           }) else { return false }
     switch purpose {
     case "payment":
-      guard Set(content.keys) == ["fee_zat", "total_leaving_zat", "pools", "verified_intermediates", "members"],
+      guard Set(content.keys) == ["fee_zat", "fee_above_standard", "total_leaving_zat", "pools", "verified_intermediates", "members"],
             uint(content["fee_zat"]) != nil, uint(content["total_leaving_zat"]) != nil,
+            let feeAboveStandard = Self.boolean(content["fee_above_standard"]),
+            feeAboveStandard == members.contains(where: { envelope in
+              guard let member = envelope["review"] as? [String: Any] else { return false }
+              return Self.boolean(member["fee_above_standard"]) == true
+            }),
             let pools = content["pools"] as? [[String: Any]], (1...3).contains(pools.count), pools.allSatisfy(validPool),
             members.allSatisfy({ envelope in
               guard let member = envelope["review"] as? [String: Any],
-                    Self.integer(member["schema_version"]) == 3 else { return false }
+                    Self.integer(member["schema_version"]) == 3,
+                    Self.boolean(member["fee_above_standard"]) != nil else { return false }
               return IOSSharedSpendReview.validShieldedInputs(member["inputs"])
             }),
             let intermediates = content["verified_intermediates"] as? [[String: Any]], intermediates.count <= 64, intermediates.allSatisfy(validIntermediate)

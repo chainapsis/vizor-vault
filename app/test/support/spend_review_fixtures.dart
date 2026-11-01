@@ -7,7 +7,7 @@ import 'package:vault/data/spend_review.dart';
 /// evidence that native custody accepts the illustrated transaction shapes.
 Map<String, dynamic> spendReviewFields(String scenario) {
   final legacy = jsonDecode(
-    File('../fixtures/native-vault/review.json').readAsStringSync(),
+    File('../fixtures/native-vault/native-review.json').readAsStringSync(),
   ) as Map<String, dynamic>;
   final external = legacy['external'] as Map<String, dynamic>;
   final change = legacy['change'] as Map<String, dynamic>;
@@ -242,6 +242,7 @@ Map<String, dynamic> spendReviewFields(String scenario) {
     'pool_balances': balances,
     'fee_zat': 10000,
     'conventional_fee_zat': 10000,
+    'fee_above_standard': false,
     'fee_overpay_zat': 0,
     'external_payment_zat': payment,
     'external_debit_zat': nonOwnedPayment + 10000,

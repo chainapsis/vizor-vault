@@ -463,6 +463,7 @@ abstract final class ScreenCopy {
   static String recipientOf(int index, int count) =>
       'Recipient $index of $count';
   static const networkFee = 'Network fee';
+  static const feeAboveStandardWarning = 'Higher than the usual network fee';
   static const backToYou = 'Back to you';
   static String backToYouOf(int index, int count) =>
       'Back to you $index of $count';

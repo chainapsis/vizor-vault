@@ -110,6 +110,19 @@ class IOSByteBoundaryVerifierTests(unittest.TestCase):
         LANE["verify_evidence"](evidence(self.manifest, self.boundary_review, self.recovery_review),
                                 self.manifest, self.boundary_review, self.recovery_review)
 
+    def test_fee_warning_requires_boolean_even_when_expected_facts_agree(self):
+        for bad in (None, 0, 1, "false"):
+            changed = copy.deepcopy(self.boundary_review)
+            changed["fee_above_standard"] = bad
+            value = evidence(self.manifest, changed, self.recovery_review)
+            with self.subTest(value=bad), self.assertRaisesRegex(RuntimeError, "Exact review evidence changed"):
+                LANE["verify_evidence"](value, self.manifest, changed, self.recovery_review)
+        changed = copy.deepcopy(self.boundary_review)
+        del changed["fee_above_standard"]
+        with self.assertRaisesRegex(RuntimeError, "Exact review evidence changed"):
+            LANE["verify_evidence"](evidence(self.manifest, changed, self.recovery_review),
+                self.manifest, changed, self.recovery_review)
+
     def test_exact_pczt_limit_must_reach_the_boundary_review(self):
         value = evidence(self.manifest, self.boundary_review, self.recovery_review)
         value["owners"][0]["review"]["review"] = copy.deepcopy(self.recovery_review)

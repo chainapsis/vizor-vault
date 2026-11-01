@@ -11,9 +11,8 @@ import 'support/signing_round_display_fixtures.dart';
 
 const _id = 'abababababababababababababababababababababababababababababababab';
 
-// Exact second-round review emitted by the native C ABI transparent continuation
-// host test. The UTF-8 fixture is 3,165 bytes and has SHA-256
-// e028f92c155674f76876baa9807a2ec0edea47f8f7b89a2da49b428310b14e5a.
+// Native C ABI transparent continuation snapshot, with the current Rust
+// fee-warning JSON projection. Original signing bytes and hashes are unchanged.
 final String _ownedTransparentReviewSource = File(
   'test/fixtures/signing_round_owned_transparent_review.json',
 ).readAsStringSync();
@@ -35,6 +34,27 @@ void _prepareRoundSession(RecordingSharedSpendService service) {
   );
 }
 
+// Historical native snapshots retain their original provenance. Verify the
+// current Rust JSON projection with the existing project host Python tool.
+Map<String, dynamic> _expectRustProjection(String path) {
+  final metadata = jsonDecode(
+    File('test/fixtures/fee-warning-projection-provenance.json')
+        .readAsStringSync(),
+  ) as Map<String, dynamic>;
+  final projection = (metadata['files'] as List).singleWhere(
+    (row) => row['target'] == 'app/$path',
+  ) as Map<String, dynamic>;
+  expect(projection['all_original_values_and_array_order_preserved'], isTrue);
+  final checksum = Process.runSync('python3', [
+    '-c',
+    'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())',
+    path,
+  ]);
+  expect(checksum.exitCode, 0, reason: checksum.stderr.toString());
+  expect((checksum.stdout as String).trim(), projection['projection_sha256']);
+  return projection;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test(
@@ -48,7 +68,10 @@ void main() {
           'test/fixtures/signing_round_one_time_mixed_review.provenance.json',
         ).readAsStringSync(),
       ) as Map<String, dynamic>;
-      expect(bytes.length, provenance['bytes']);
+      final projection = _expectRustProjection(
+        'test/fixtures/signing_round_one_time_mixed_review.json',
+      );
+      expect(projection['source_sha256'], provenance['sha256']);
       expect(
         provenance['producer_source'],
         '0abed494a7b8aa6a4c2fc8018683e0f7d920c526',
@@ -142,7 +165,10 @@ void main() {
         File('test/fixtures/signing_round_schema2_review.provenance.json')
             .readAsStringSync(),
       ) as Map<String, dynamic>;
-      expect(bytes, hasLength(provenance['bytes'] as int));
+      final projection = _expectRustProjection(
+        'test/fixtures/signing_round_schema2_review.json',
+      );
+      expect(projection['source_sha256'], provenance['sha256']);
       final source = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
       expect(source['schema_version'], 2);
       expect(source['roundCount'], 1);
@@ -629,7 +655,9 @@ void main() {
   });
 
   test('decodes the canonical owned-transparent continuation review', () {
-    expect(utf8.encode(_ownedTransparentReviewSource), hasLength(3165));
+    _expectRustProjection(
+      'test/fixtures/signing_round_owned_transparent_review.json',
+    );
     final review = _ownedTransparentReview();
 
     final parsed = NativeSigningRoundReview.fromNative(

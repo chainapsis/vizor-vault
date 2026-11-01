@@ -22,6 +22,37 @@ class ReviewMotion extends InheritedWidget {
       progress != oldWidget.progress;
 }
 
+/// Presents the native fee warning without interpreting fee policy in Dart.
+class NetworkFeeWarning extends StatelessWidget {
+  const NetworkFeeWarning({super.key});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 2, bottom: 8),
+    child: MergeSemantics(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ExcludeSemantics(
+            child: VaultIcon(
+              VaultGlyph.warning,
+              size: 14,
+              color: context.warningMark,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              ScreenCopy.feeAboveStandardWarning,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 class ReviewActionAmount extends StatelessWidget {
   const ReviewActionAmount({
     super.key,

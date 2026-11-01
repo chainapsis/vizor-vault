@@ -289,9 +289,8 @@ final class SpendReview {
         _maximumMoney,
       );
       final feeOverpayZat = _uint(value['fee_overpay_zat'], _maximumMoney);
-      if (conventionalFeeZat + feeOverpayZat != feeZat) {
-        throw const FormatException();
-      }
+      final feeAboveStandard = value['fee_above_standard'];
+      if (feeAboveStandard is! bool) throw const FormatException();
       final externalPaymentZat = _uint(
         value['external_payment_zat'],
         _maximumMoney,
@@ -352,6 +351,7 @@ final class SpendReview {
         feeZat: feeZat,
         conventionalFeeZat: conventionalFeeZat,
         feeOverpayZat: feeOverpayZat,
+        feeAboveStandard: feeAboveStandard,
         externalPaymentZat: externalPaymentZat,
         externalDebitZat: externalDebitZat,
         requiredSignatures: List<SpendSignatureLocation>.unmodifiable(
@@ -396,6 +396,7 @@ final class SpendReview {
     required this.feeZat,
     required this.conventionalFeeZat,
     required this.feeOverpayZat,
+    required this.feeAboveStandard,
     required this.externalPaymentZat,
     required this.externalDebitZat,
     required this.requiredSignatures,
@@ -423,6 +424,7 @@ final class SpendReview {
     'fee_zat',
     'conventional_fee_zat',
     'fee_overpay_zat',
+    'fee_above_standard',
     'external_payment_zat',
     'external_debit_zat',
     'required_signatures',
@@ -452,6 +454,7 @@ final class SpendReview {
   final int feeZat;
   final int conventionalFeeZat;
   final int feeOverpayZat;
+  final bool feeAboveStandard;
   final int externalPaymentZat;
   final int externalDebitZat;
   final List<SpendSignatureLocation> requiredSignatures;

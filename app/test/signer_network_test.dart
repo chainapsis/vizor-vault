@@ -123,7 +123,7 @@ void main() {
   });
 
   test('ordinary review presentation rejects the other network', () {
-    final fields = jsonFixture('../fixtures/ordinary-send/review.json');
+    final fields = jsonFixture('../fixtures/ordinary-send/native-review.json');
     fields['network'] = kSignerNetwork;
     final envelope = {
       'ok': true,

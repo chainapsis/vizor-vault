@@ -140,7 +140,7 @@ Map<String, dynamic> requestReviewFixture(String handle) {
     File('../fixtures/native-vault/manifest.json').readAsStringSync(),
   ) as Map<String, dynamic>;
   final review = jsonDecode(
-    File('../fixtures/native-vault/review.json').readAsStringSync(),
+    File('../fixtures/native-vault/native-review.json').readAsStringSync(),
   ) as Map<String, dynamic>;
   review['network'] = kSignerNetwork;
   return {

@@ -74,6 +74,7 @@ class IndependentBatchReviewBody extends StatelessWidget {
         label: ScreenCopy.networkFee,
         valueChild: HazeAmountText(review.totalFeeZat, style: HazeType.value),
       ),
+      if (review.feeAboveStandard) const NetworkFeeWarning(),
       HazeFactRow(
         label: ScreenCopy.intentTotal,
         valueChild: HazeAmountText(review.totalDebitZat, style: HazeType.value),

@@ -9,6 +9,7 @@ import 'design_tokens.dart';
 import 'disclosure_row.dart';
 import 'haze_components.dart';
 import 'review_details_components.dart';
+import 'review_route.dart';
 import 'spend_review_details.dart';
 import 'vault_identified_semantics.dart';
 import 'vault_semantic_ids.dart';
@@ -97,6 +98,7 @@ class SigningRoundReviewBody extends StatelessWidget {
               outputs: outputs,
               outputIndexOffset: outputOffset,
               isPassphraseWallet: isPassphraseWallet,
+              showFeeWarning: false,
             ),
           ],
         ),
@@ -117,6 +119,7 @@ class SigningRoundReviewBody extends StatelessWidget {
             key: const ValueKey('review-action-amount'),
           ),
         _sheetAmount(ScreenCopy.networkFee, review.feeZat),
+        if (review.feeAboveStandard) const NetworkFeeWarning(),
         _sheetAmount(
           ScreenCopy.intentTotal,
           review.totalLeavingZat,
@@ -266,6 +269,7 @@ class SpendReviewBody extends StatelessWidget {
           review: review,
           outputs: verifiedSpendOutputs(review, accountName),
           isPassphraseWallet: isPassphraseWallet,
+          showFeeWarning: !showFee,
         ),
       ],
     ),

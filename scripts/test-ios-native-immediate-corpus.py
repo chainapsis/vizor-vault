@@ -21,6 +21,7 @@ def review_for(case):
         "external_debit_zat": case.fee_zat,
         "external_payment_zat": 0,
         "fee_overpay_zat": 0,
+        "fee_above_standard": False,
         "fee_zat": case.fee_zat,
         "inputs": [
             *[{"action_index": index, "authorization": "required", "pool": "orchard",
@@ -53,6 +54,22 @@ class ImmediateCorpusTests(unittest.TestCase):
         self.assertEqual([case.identifier for case in cases], list(corpus.CASE_IDS))
         self.assertEqual(hashes["INDEX.json"], corpus.INDEX_SHA256)
         self.assertEqual(len(hashes), 23)
+
+    def test_required_fee_warning_is_a_boolean_without_policy_recalculation(self):
+        case = corpus.select_cases("mainnet")[0]
+        for flag in (False, True):
+            value = review_for(case)
+            value["fee_above_standard"] = flag
+            self.assertIs(case.verify_review(value), value)
+        for bad in (None, 0, 1, "false"):
+            value = review_for(case)
+            value["fee_above_standard"] = bad
+            with self.subTest(value=bad), self.assertRaises(RuntimeError):
+                case.verify_review(value)
+        value = review_for(case)
+        del value["fee_above_standard"]
+        with self.assertRaises(RuntimeError):
+            case.verify_review(value)
 
     def test_full_review_requires_migration_amount_fee_target_and_signatures(self):
         case = corpus.select_cases("mainnet")[0]

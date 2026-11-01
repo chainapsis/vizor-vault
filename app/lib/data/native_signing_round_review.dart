@@ -269,6 +269,7 @@ final class NativeSigningRoundReview {
   bool get isPayment => purpose == NativeSigningRoundPurpose.payment;
   bool get isVoting => purpose == NativeSigningRoundPurpose.votingDelegation;
   int get feeZat => _paymentContent!.feeZat;
+  bool get feeAboveStandard => _paymentContent!.feeAboveStandard;
   int get totalLeavingZat => _paymentContent!.totalLeavingZat;
   List<NativeSigningRoundPool> get pools => _paymentContent!.pools;
   List<NativeSigningRoundMember> get members => _paymentContent!.members;
@@ -281,12 +282,14 @@ final class NativeSigningRoundReview {
 final class _PaymentContent {
   const _PaymentContent({
     required this.feeZat,
+    required this.feeAboveStandard,
     required this.totalLeavingZat,
     required this.pools,
     required this.members,
     required this.intermediates,
   });
   final int feeZat;
+  final bool feeAboveStandard;
   final int totalLeavingZat;
   final List<NativeSigningRoundPool> pools;
   final List<NativeSigningRoundMember> members;
@@ -313,6 +316,7 @@ _ParsedContent _payment(
 }) {
   _keys(content, const {
     'fee_zat',
+    'fee_above_standard',
     'total_leaving_zat',
     'pools',
     'verified_intermediates',
@@ -384,6 +388,12 @@ _ParsedContent _payment(
     );
   }
   final fee = _uint(content['fee_zat'], _maximumMoney);
+  final feeAboveStandard = content['fee_above_standard'];
+  if (feeAboveStandard is! bool ||
+      members.any((member) => member.review.review.feeAboveStandard) !=
+          feeAboveStandard) {
+    throw const FormatException();
+  }
   final leaving = _uint(content['total_leaving_zat'], _maximumMoney);
   final external = pools.fold<int>(
     0,
@@ -417,6 +427,7 @@ _ParsedContent _payment(
   return _ParsedContent(
     payment: _PaymentContent(
       feeZat: fee,
+      feeAboveStandard: feeAboveStandard,
       totalLeavingZat: leaving,
       pools: List.unmodifiable(pools),
       members: List.unmodifiable(members),

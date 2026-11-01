@@ -9,6 +9,7 @@ import 'package:vault/data/spend_review.dart';
 
 // Current native fixture copied from core source 6a14a035. Standard inputs
 // explicitly carry address_source while their original CBOR/hash stays intact.
+// The current Rust JSON projection adds the required native fee-warning flag.
 // Adapter tests do not establish native cryptographic or custody acceptance.
 final String _fixtureSource = File('test/fixtures/spend_v2_review.json')
     .readAsStringSync();

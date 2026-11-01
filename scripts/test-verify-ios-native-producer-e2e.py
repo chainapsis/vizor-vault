@@ -206,6 +206,24 @@ def native_case(profile="testnet-maximum-no-change"):
 
 
 class NativeProducerVerifierTests(unittest.TestCase):
+    def test_fee_warning_requires_boolean_even_when_expected_facts_agree(self):
+        for flag in (False, True):
+            evidence, packaged, matrices = native_case()
+            evidence["review"]["json"]["fee_above_standard"] = flag
+            LANE["verify_native_evidence"](evidence, "testnet-maximum-no-change", packaged,
+                matrices, expected_review=evidence["review"]["json"])
+        for bad in (None, 0, 1, "false"):
+            evidence, packaged, matrices = native_case()
+            evidence["review"]["json"]["fee_above_standard"] = bad
+            with self.subTest(value=bad), self.assertRaises(RuntimeError):
+                LANE["verify_native_evidence"](evidence, "testnet-maximum-no-change", packaged,
+                    matrices, expected_review=evidence["review"]["json"])
+        evidence, packaged, matrices = native_case()
+        del evidence["review"]["json"]["fee_above_standard"]
+        with self.assertRaises(RuntimeError):
+            LANE["verify_native_evidence"](evidence, "testnet-maximum-no-change", packaged,
+                matrices, expected_review=evidence["review"]["json"])
+
     def test_synthetic_authentication_tracks_the_selected_network(self):
         for network, expected_count in (("mainnet", 1), ("testnet", 2)):
             with self.subTest(network=network):

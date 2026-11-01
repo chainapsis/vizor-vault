@@ -79,7 +79,8 @@ final class SharedSpendTests: XCTestCase {
           "receiver": [Int](repeating: 70 + index, count: 43),
           "amount_zat": change, "memo": emptyMemo, "memo_kind": "empty",
         ],
-        "fee_zat": fee, "expiry_height": 4_134_060, "action_count": 2,
+        "fee_zat": fee, "fee_above_standard": false,
+        "expiry_height": 4_134_060, "action_count": 2,
       ]
       return [
         "index": index,
@@ -98,6 +99,7 @@ final class SharedSpendTests: XCTestCase {
       "items": items,
       "total_recipient_zat": 500_000,
       "total_fee_zat": 20_000,
+      "fee_above_standard": false,
       "total_debit_zat": 520_000,
     ]
     mutate(&review)
@@ -177,6 +179,7 @@ final class SharedSpendTests: XCTestCase {
       "fee_zat": 10_000,
       "conventional_fee_zat": 10_000,
       "fee_overpay_zat": 0,
+      "fee_above_standard": false,
       "external_payment_zat": 1,
       "external_debit_zat": 10_001,
       "required_signatures": [["pool": "orchard"]],
@@ -362,7 +365,7 @@ final class SharedSpendTests: XCTestCase {
         "max_qr_side": NSNull(), "qr_payload_bytes": NSNull(),
       ],
       "content": [
-      "fee_zat": 10_000, "total_leaving_zat": 10_001,
+      "fee_zat": 10_000, "fee_above_standard": false, "total_leaving_zat": 10_001,
       "pools": [[
         "pool": "orchard", "input_zat": 10_001, "owned_output_zat": 0,
         "external_output_zat": 1, "net_zat": "10001",
@@ -1248,6 +1251,75 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNil(parse(nil, remove: true))
     XCTAssertNil(parse("one_time", pool: "orchard"))
     for bad: Any in [NSNull(), "unknown", "oneTime", 0, true] { XCTAssertNil(parse(bad)) }
+  }
+
+  func testPaymentRoundFeeWarningRequiresExactAnyMemberBoolean() {
+    let fixture = rustSchemaTwoRoundFixture()
+    func parse(_ top: Any?, _ memberFlag: Any?) -> IOSSigningRoundReview? {
+      var value = fixture.review
+      var content = value["content"] as! [String: Any]
+      var members = content["members"] as! [[String: Any]]
+      for index in members.indices {
+        var member = members[index]["review"] as! [String: Any]
+        member["fee_above_standard"] = memberFlag
+        members[index]["review"] = member
+      }
+      content["members"] = members; content["fee_above_standard"] = top
+      value["content"] = content
+      return parseRustSchemaTwoRound(value, binding: fixture.binding)
+    }
+    // Parser controls only; native remains the authority for the fee policy.
+    for flag in [false, true] { XCTAssertNotNil(parse(flag, flag)) }
+    XCTAssertNil(parse(false, true)); XCTAssertNil(parse(true, false))
+    XCTAssertNil(parse(nil, false)); XCTAssertNil(parse(false, nil))
+    for bad: Any in [NSNull(), 0, 1, "false"] {
+      XCTAssertNil(parse(bad, false)); XCTAssertNil(parse(false, bad))
+    }
+  }
+
+  func testReviewFeeWarningRequiresJSONBooleanWithoutDefault() {
+    func parse(_ mutate: (inout [String: Any]) -> Void) -> IOSSharedSpendReview? {
+      let expected = binding()
+      return reviewBytes(expected, mutate: mutate).withUnsafeBytes {
+        IOSSharedSpendReview(bytes: UnsafeBufferPointer(
+          start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count), binding: expected)
+      }
+    }
+    for flag in [false, true] {
+      XCTAssertNotNil(parse { $0["fee_above_standard"] = flag })
+    }
+    XCTAssertNil(parse { _ = $0.removeValue(forKey: "fee_above_standard") })
+    for bad: Any in [NSNull(), 0, 1, "false"] {
+      XCTAssertNil(parse { $0["fee_above_standard"] = bad })
+    }
+  }
+
+  func testIndependentBatchFeeWarningRequiresExactAnyChildBoolean() {
+    func parse(_ mutate: (inout [String: Any]) -> Void) -> IOSSharedSpendReview? {
+      let expected = independentBatchBinding()
+      return independentBatchReviewBytes(expected, mutate: mutate).withUnsafeBytes {
+        IOSSharedSpendReview(independentBatchBytes: UnsafeBufferPointer(
+          start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count), binding: expected)
+      }
+    }
+    func setFirstFlag(_ value: inout [String: Any], _ flag: Any?) {
+      var items = value["items"] as! [[String: Any]]
+      var child = items[0]["review"] as! [String: Any]
+      child["fee_above_standard"] = flag
+      items[0]["review"] = child; value["items"] = items
+    }
+    XCTAssertNotNil(parse { _ in })
+    XCTAssertNotNil(parse { value in
+      setFirstFlag(&value, true); value["fee_above_standard"] = true
+    })
+    XCTAssertNil(parse { value in setFirstFlag(&value, true) })
+    XCTAssertNil(parse { value in setFirstFlag(&value, nil) })
+    XCTAssertNil(parse { $0["fee_above_standard"] = true })
+    XCTAssertNil(parse { _ = $0.removeValue(forKey: "fee_above_standard") })
+    for bad: Any in [NSNull(), 0, 1, "false"] {
+      XCTAssertNil(parse { $0["fee_above_standard"] = bad })
+      XCTAssertNil(parse { value in setFirstFlag(&value, bad) })
+    }
   }
 
   func testReviewParserBindsSchemaTwoToNativeFacts() {

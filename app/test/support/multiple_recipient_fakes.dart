@@ -5,7 +5,7 @@ import 'package:vault/data/signer_network.dart';
 
 Map<String, dynamic> multipleRecipientReview({int count = 3, String? handle}) {
   final ordinary = jsonDecode(
-    File('../fixtures/ordinary-send/review.json').readAsStringSync(),
+    File('../fixtures/ordinary-send/native-review.json').readAsStringSync(),
   ) as Map<String, dynamic>..['network'] = kSignerNetwork;
   final manifest = jsonDecode(
     File('../fixtures/ordinary-send/manifest.json').readAsStringSync(),
@@ -58,6 +58,7 @@ Map<String, dynamic> multipleRecipientReview({int count = 3, String? handle}) {
       'recipients': recipients,
       'change': change,
       'fee_zat': fee,
+      'fee_above_standard': false,
       'recipient_total_zat': recipientTotal,
       'total_debit_zat': totalDebit,
       'expiry_height': ordinary['expiry_height'],

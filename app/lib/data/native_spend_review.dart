@@ -146,6 +146,7 @@ final class NativeSpendReview {
         'fee_zat': native['fee_zat'],
         'conventional_fee_zat': native['conventional_fee_zat'],
         'fee_overpay_zat': native['fee_overpay_zat'],
+        'fee_above_standard': native['fee_above_standard'],
         'external_payment_zat': native['external_payment_zat'],
         'external_debit_zat': native['external_debit_zat'],
         'required_signatures': _list(native['required_signatures'])
@@ -210,6 +211,7 @@ final class NativeSpendReview {
     'fee_zat',
     'conventional_fee_zat',
     'fee_overpay_zat',
+    'fee_above_standard',
     'external_payment_zat',
     'external_debit_zat',
     'required_signatures',

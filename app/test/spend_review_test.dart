@@ -109,6 +109,7 @@ Map<String, dynamic> _review() => {
   ],
   'fee_zat': 100,
   'conventional_fee_zat': 100,
+  'fee_above_standard': false,
   'fee_overpay_zat': 0,
   'external_payment_zat': 1100,
   'external_debit_zat': 500,
@@ -562,8 +563,8 @@ void main() {
         (value) => value['fee_zat'] = -1,
         (value) => value['fee_zat'] = 1.0,
         (value) => value['fee_zat'] = 2100000000000001,
-        (value) => value['conventional_fee_zat'] = 99,
-        (value) => value['fee_overpay_zat'] = 1,
+        (value) => value['conventional_fee_zat'] = -1,
+        (value) => value['fee_overpay_zat'] = 1.0,
         (value) => value['external_payment_zat'] = 1099,
         (value) => value['external_debit_zat'] = 499,
         (value) =>

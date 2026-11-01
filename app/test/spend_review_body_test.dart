@@ -453,7 +453,7 @@ void main() {
     // presentation facts do not claim native PCZT admission.
     final canonical = jsonDecode(
       File(
-        '../crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/review.json',
+        '../crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/native-review.json',
       ).readAsStringSync(),
     ) as Map<String, dynamic>;
     final recipients = (canonical['recipients'] as List)

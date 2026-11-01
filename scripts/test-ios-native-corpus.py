@@ -16,6 +16,7 @@ def shape_review(case):
     source = case.manifest["review"]
     value = copy.deepcopy(source)
     value.update({"schema_version": 2, "network": case.network, "scope": {"kind": "single"},
+                  "fee_above_standard": False,
                   "request_id": "12" * 32, "request_digest": "34" * 32,
                   "account_commitment": case.manifest["base_account_commitment"]})
     for name in ("inputs", "pool_balances", "required_signatures"):
@@ -128,6 +129,22 @@ class NativeCorpusDescriptorTests(unittest.TestCase):
                     mutated[case.identifier]["expiry_height"] = changed
                     with self.subTest(case=case.identifier, expiry=changed), self.assertRaises(RuntimeError):
                         corpus.lane_descriptor(network, mutated)
+
+    def test_required_fee_warning_is_a_boolean_without_policy_recalculation(self):
+        case = self.cases[0]
+        for flag in (False, True):
+            value = shape_review(case)
+            value["fee_above_standard"] = flag
+            self.assertIs(case.verify_review(value), value)
+        for bad in (None, 0, 1, "false"):
+            value = shape_review(case)
+            value["fee_above_standard"] = bad
+            with self.subTest(value=bad), self.assertRaises(RuntimeError):
+                case.verify_review(value)
+        value = shape_review(case)
+        del value["fee_above_standard"]
+        with self.assertRaises(RuntimeError):
+            case.verify_review(value)
 
     def test_changed_network_account_scope_amount_role_fee_inputs_and_locations_rejected(self):
         case = next(case for case in self.cases if case.identifier == "mainnet-self-payment")

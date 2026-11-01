@@ -99,6 +99,7 @@ class TransactionReview implements ReviewedOperation {
     'external',
     'change',
     'fee_zat',
+    'fee_above_standard',
     'expiry_height',
     'action_count',
   };
@@ -112,6 +113,7 @@ class TransactionReview implements ReviewedOperation {
     'recipients',
     'change',
     'fee_zat',
+    'fee_above_standard',
     'recipient_total_zat',
     'total_debit_zat',
     'expiry_height',
@@ -132,7 +134,8 @@ class TransactionReview implements ReviewedOperation {
         fields['transaction_version'] != 6 ||
         !_supportedConsensusBranch(fields['consensus_branch_id']) ||
         !_integer(fields['expiry_height'], 0xffffffff) ||
-        !_integer(fields['fee_zat'], maximumMoney)) {
+        !_integer(fields['fee_zat'], maximumMoney) ||
+        fields['fee_above_standard'] is! bool) {
       throw const FormatException('Invalid native review');
     }
     if (isMultipleRecipient) {
@@ -157,6 +160,7 @@ class TransactionReview implements ReviewedOperation {
         !_supportedConsensusBranch(fields['consensus_branch_id']) ||
         !_integer(fields['expiry_height'], 0xffffffff) ||
         !_integer(fields['fee_zat'], maximumMoney) ||
+        fields['fee_above_standard'] is! bool ||
         !_integer(fields['action_count'], 2) ||
         fields['action_count'] != 2) {
       throw const FormatException('Invalid native review');
@@ -322,6 +326,7 @@ class TransactionReview implements ReviewedOperation {
   final bool isMultipleRecipient;
 
   int get feeZat => fields['fee_zat'] as int;
+  bool get feeAboveStandard => fields['fee_above_standard'] as bool;
   Map<String, dynamic> get external =>
       fields['external'] as Map<String, dynamic>;
   List<Map<String, dynamic>> get recipients => List.unmodifiable(
@@ -359,6 +364,7 @@ class IndependentBatchItemReview {
     (fields['inputs'] as List).cast<Map<String, dynamic>>(),
   );
   int get feeZat => fields['fee_zat'] as int;
+  bool get feeAboveStandard => fields['fee_above_standard'] as bool;
   int get recipientZat => external['amount_zat'] as int;
   int get totalDebitZat => recipientZat + feeZat;
   int get expiryHeight => fields['expiry_height'] as int;
@@ -482,6 +488,7 @@ class IndependentBatchReview implements ReviewedOperation {
     'items',
     'total_recipient_zat',
     'total_fee_zat',
+    'fee_above_standard',
     'total_debit_zat',
   };
   static const _itemKeys = {
@@ -503,6 +510,7 @@ class IndependentBatchReview implements ReviewedOperation {
 
   int get totalRecipientZat => fields['total_recipient_zat'] as int;
   int get totalFeeZat => fields['total_fee_zat'] as int;
+  bool get feeAboveStandard => fields['fee_above_standard'] as bool;
   int get totalDebitZat => fields['total_debit_zat'] as int;
   SpendNetwork get network => switch (fields['network']) {
     'mainnet' => SpendNetwork.mainnet,
@@ -518,6 +526,7 @@ class IndependentBatchReview implements ReviewedOperation {
     if (fields.length != _reviewKeys.length ||
         !fields.keys.every(_reviewKeys.contains) ||
         fields['network'] != kSignerNetwork ||
+        fields['fee_above_standard'] is! bool ||
         !TransactionReview._bytes(fields['account_commitment'], 32) ||
         !TransactionReview._bytes(fields['batch_id'], 32) ||
         !TransactionReview._bytes(fields['batch_digest'], 32) ||
@@ -606,7 +615,8 @@ class IndependentBatchReview implements ReviewedOperation {
       }
       parsed.add(item);
     }
-    if (recipientTotal != totalRecipientZat ||
+    if (parsed.any((item) => item.feeAboveStandard) != feeAboveStandard ||
+        recipientTotal != totalRecipientZat ||
         feeTotal != totalFeeZat ||
         debitTotal != totalDebitZat ||
         totalDebitZat != totalRecipientZat + totalFeeZat) {

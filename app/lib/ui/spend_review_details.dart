@@ -8,6 +8,7 @@ import 'design_tokens.dart';
 import 'disclosure_row.dart';
 import 'haze_components.dart';
 import 'review_details_components.dart';
+import 'review_route.dart';
 import 'vault_identified_semantics.dart';
 import 'vault_semantic_ids.dart';
 import 'verified_value_flow.dart';
@@ -22,12 +23,14 @@ class SpendReviewDetails extends StatelessWidget {
     this.outputIndexOffset = 0,
     this.singleSendAccountLabel,
     this.isPassphraseWallet = false,
+    this.showFeeWarning = true,
   });
   final SpendReview review;
   final List<VerifiedValueOutput> outputs;
   final int outputIndexOffset;
   final String? singleSendAccountLabel;
   final bool isPassphraseWallet;
+  final bool showFeeWarning;
 
   @override
   Widget build(BuildContext context) {
@@ -46,10 +49,12 @@ class SpendReviewDetails extends StatelessWidget {
             outputs: outputs,
             accountLabel: accountLabel,
             isPassphraseWallet: isPassphraseWallet,
+            showFeeWarning: showFeeWarning,
             outputIndexOffset: outputIndexOffset,
           ),
         _SingleSendLowerDetails(
           review: review,
+          showFeeWarning: showFeeWarning && singleSendAccountLabel == null,
           inputs: inputs,
           balances: balances,
           outputs: outputs,
@@ -89,6 +94,7 @@ class _SingleSendLowerDetails extends StatelessWidget {
     required this.outputs,
     required this.outputIndexOffset,
     required this.hashBuilder,
+    required this.showFeeWarning,
   });
 
   final SpendReview review;
@@ -97,6 +103,7 @@ class _SingleSendLowerDetails extends StatelessWidget {
   final List<VerifiedValueOutput> outputs;
   final int outputIndexOffset;
   final _HashBuilder hashBuilder;
+  final bool showFeeWarning;
 
   @override
   Widget build(BuildContext context) {
@@ -170,6 +177,8 @@ class _SingleSendLowerDetails extends StatelessWidget {
               label: ScreenCopy.networkFee,
               amount: review.feeZat,
             ),
+            if (showFeeWarning && review.feeAboveStandard)
+              const NetworkFeeWarning(),
             _SingleSendFactRow(
               key: const ValueKey('single-send-fee-1'),
               label: ScreenCopy.expiresAtBlock,
@@ -705,10 +714,11 @@ class SpendReviewSummary extends StatelessWidget {
     required this.outputIndexOffset,
     this.showSigningAccount = true,
     this.showFee = true,
+    this.showFeeWarning = true,
     this.showDebit = true,
   });
 
-  final bool showSigningAccount, showFee, showDebit;
+  final bool showSigningAccount, showFee, showDebit, showFeeWarning;
   final SpendReview review;
   final List<VerifiedValueOutput> outputs;
   final String accountLabel;
@@ -773,6 +783,8 @@ class SpendReviewSummary extends StatelessWidget {
             ),
           if (showFee)
             _summaryAmountRow(context, ScreenCopy.networkFee, review.feeZat),
+          if (showFee && showFeeWarning && review.feeAboveStandard)
+            const NetworkFeeWarning(),
           if (showDebit)
             _summaryAmountRow(
               context,

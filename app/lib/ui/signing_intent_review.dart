@@ -125,6 +125,12 @@ class SigningIntentReview extends StatelessWidget {
         ? null
         : batch?.totalFeeZat ??
               (round?.isPayment == true ? round!.feeZat : review!.feeZat);
+    final feeAboveStandard =
+        voting == null &&
+        (batch?.feeAboveStandard ??
+            (round?.isPayment == true
+                ? round!.feeAboveStandard
+                : review!.feeAboveStandard));
     final debit = voting != null
         ? null
         : batch?.totalDebitZat ??
@@ -524,6 +530,7 @@ class SigningIntentReview extends StatelessWidget {
                   const Divider(),
                 ],
                 IntentSummaryRow(label: ScreenCopy.networkFee, amountZat: fee),
+                if (feeAboveStandard) const NetworkFeeWarning(),
                 const Divider(),
                 VaultIdentifiedSemantics(
                   identifier: VaultSemanticIds.reviewTotalDebit,

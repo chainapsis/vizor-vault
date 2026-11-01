@@ -348,7 +348,7 @@ void main() {
     (tester) async {
       final canonical = jsonDecode(
         File(
-          '../crates/vault-mobile/test-fixtures/independent-batch-native-vault/review.json',
+          '../crates/vault-mobile/test-fixtures/independent-batch-native-vault/native-review.json',
         ).readAsStringSync(),
       ) as Map<String, dynamic>;
       final items = (canonical['items'] as List).cast<Map<String, dynamic>>();

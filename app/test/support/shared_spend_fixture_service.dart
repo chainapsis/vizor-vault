@@ -450,6 +450,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
       },
       'content': {
         'fee_zat': _review['fee_zat'],
+        'fee_above_standard': _review['fee_above_standard'],
         'total_leaving_zat': _review['external_debit_zat'],
         'pools': pools,
         'verified_intermediates': <Object>[],

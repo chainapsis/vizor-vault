@@ -33,7 +33,7 @@ FILES = {
 REVIEW_KEYS = {
     "account_commitment", "action_counts", "consensus_branch_id", "conventional_fee_zat",
     "effect_hash", "expiry_height", "external_debit_zat", "external_payment_zat",
-    "fee_overpay_zat", "fee_zat", "inputs", "network", "outputs", "pool_balances",
+    "fee_overpay_zat", "fee_zat", "fee_above_standard", "inputs", "network", "outputs", "pool_balances",
     "request_digest", "request_id", "required_signatures", "resource_usage", "review_hash",
     "schema_version", "scope", "shielded_sighash", "transaction_version",
 }
@@ -112,6 +112,7 @@ class CorpusCase:
 
     def verify_review(self, value: object) -> dict:
         if not isinstance(value, dict) or set(value) != REVIEW_KEYS or \
+                type(value.get("fee_above_standard")) is not bool or \
                 value.get("network") != self.network or type(value.get("schema_version")) is not int or \
                 value["schema_version"] != 2 or value.get("scope") != {"kind": "single"} or \
                 value.get("account_commitment") != self.manifest["base_account_commitment"]:

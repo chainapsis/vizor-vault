@@ -5,7 +5,7 @@ import 'package:vault/data/signer_network.dart';
 
 Map<String, dynamic> independentBatchReview({int count = 3}) {
   final ordinary = jsonDecode(
-    File('../fixtures/ordinary-send/review.json').readAsStringSync(),
+    File('../fixtures/ordinary-send/native-review.json').readAsStringSync(),
   ) as Map<String, dynamic>..['network'] = kSignerNetwork;
   const amounts = [200000, 350000, 100000, 150000];
   const fee = 10000;
@@ -24,6 +24,7 @@ Map<String, dynamic> independentBatchReview({int count = 3}) {
     change['address'] = '${change['address']}$index';
     change['amount_zat'] = 1000000 - amount - fee;
     review['fee_zat'] = fee;
+    review['fee_above_standard'] = false;
     items.add({
       'index': index,
       'request_id': List<int>.filled(32, 0x10 + index),
@@ -50,6 +51,7 @@ Map<String, dynamic> independentBatchReview({int count = 3}) {
       'items': items,
       'total_recipient_zat': recipientTotal,
       'total_fee_zat': feeTotal,
+      'fee_above_standard': false,
       'total_debit_zat': recipientTotal + feeTotal,
     },
   };

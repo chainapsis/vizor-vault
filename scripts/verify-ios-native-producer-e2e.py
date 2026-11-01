@@ -40,7 +40,7 @@ EXPECTED_ACTIONS = [
 REVIEW_KEYS = {
     "account_commitment", "action_counts", "consensus_branch_id", "conventional_fee_zat",
     "effect_hash", "expiry_height", "external_debit_zat", "external_payment_zat",
-    "fee_overpay_zat", "fee_zat", "inputs", "network", "outputs", "pool_balances",
+    "fee_overpay_zat", "fee_zat", "fee_above_standard", "inputs", "network", "outputs", "pool_balances",
     "request_digest", "request_id", "required_signatures", "resource_usage", "review_hash",
     "schema_version", "scope", "shielded_sighash", "transaction_version",
 }
@@ -368,6 +368,7 @@ def verify_native_evidence(value: object, profile: str, packaged: dict,
             not isinstance(binding, dict) or set(binding) != set(binding_names) or \
             any(not _hex64(binding[name]) for name in binding_names) or not isinstance(facts, dict) or \
             set(facts) != REVIEW_KEYS or facts.get("network") != expected_network or \
+            type(facts.get("fee_above_standard")) is not bool or \
             facts.get("schema_version") != 2 or facts.get("scope") != {"kind": "single"}:
         raise RuntimeError("Native-producer review packet or binding changed")
     mapping = {"requestId": "request_id", "requestDigest": "request_digest",
@@ -376,6 +377,7 @@ def verify_native_evidence(value: object, profile: str, packaged: dict,
     if any(binding[key] != facts.get(source) for key, source in mapping.items()):
         raise RuntimeError("Native-producer binding is not self-consistent")
     if not isinstance(expected_review, dict) or set(expected_review) != REVIEW_KEYS or \
+            type(expected_review.get("fee_above_standard")) is not bool or \
             not _same_json(facts, expected_review):
         raise RuntimeError("Native corpus review differs from the complete expected review")
 

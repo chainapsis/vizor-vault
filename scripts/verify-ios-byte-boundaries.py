@@ -21,9 +21,9 @@ OWNED_SIMULATOR = "53B16394-4442-496F-9589-E6FF31BACCA8"
 TEST = "AppFlowUITests/testIOSByteBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSByteBoundaryRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
-MANIFEST_SHA256 = "002ddd596a27c5b51b03185afa071fdb7783a35708f34fa04c3738587bf50740"
-BOUNDARY_REVIEW_SHA256 = "c64cf1a7325b20266c65d7c0771b39ed6ad09e446493482ba7bd5ab746be42b9"
-RECOVERY_REVIEW_SHA256 = "b98d08ce8b22623cd9ad618b80af28541699fd1f59c19e886773232e121cd773"
+MANIFEST_SHA256 = "518ff7fdfa799990b056f7b08faf49dd4ad06f9ccccc6397eed4ba16592552d3"
+BOUNDARY_REVIEW_SHA256 = "2847f3df39cc0634550f4e196c436737d5c22f12d4fbc01a8997585ecfc3e2e3"
+RECOVERY_REVIEW_SHA256 = "0882cdeee5d63bec03f6ea014bd428791d6585ecf14a06bfc98d34b0d25bbd23"
 REVIEW_BINDING_FIELDS = COMMON["REVIEW_BINDING_FIELDS"]
 RECORD_KEYS = {
     "acceptedAttempts", "acceptedCumulativeBytes", "canonicalProtocolMessage",
@@ -42,7 +42,7 @@ CASES = (
         "payloadBytes": 65652, "payloadSha256": "1d0c3acd5b3572a5418c787288d1746dce68c1ef7aef0f06dbe34b047c3127a8",
         "urPayloadBytes": 65652, "urPayloadSha256": "1d0c3acd5b3572a5418c787288d1746dce68c1ef7aef0f06dbe34b047c3127a8",
         "pcztBytes": 65536, "category": "review", "terminal": "preflightComplete",
-        "protocolTerminal": None, "reviewSha256": "c64cf1a7325b20266c65d7c0771b39ed6ad09e446493482ba7bd5ab746be42b9",
+        "protocolTerminal": None, "reviewSha256": "2847f3df39cc0634550f4e196c436737d5c22f12d4fbc01a8997585ecfc3e2e3",
         "sourceRelation": "metadata-only mutation of test-immediate-17",
     },
     {
@@ -87,7 +87,7 @@ RECOVERY = {
     "payloadBytes": 20788, "payloadSha256": "871632cd3da8b40565c97aea3d50c850369896605118d4f9d1abce0ac65898a3",
     "urPayloadBytes": 20788, "urPayloadSha256": "871632cd3da8b40565c97aea3d50c850369896605118d4f9d1abce0ac65898a3",
     "pcztBytes": 20674, "category": "review", "terminal": "preflightComplete",
-    "protocolTerminal": None, "reviewSha256": "b98d08ce8b22623cd9ad618b80af28541699fd1f59c19e886773232e121cd773",
+    "protocolTerminal": None, "reviewSha256": "0882cdeee5d63bec03f6ea014bd428791d6585ecf14a06bfc98d34b0d25bbd23",
     "sourceRelation": "exact unchanged test-immediate-17 producer request",
 }
 
@@ -160,7 +160,7 @@ def _validate_record(root, record, spec):
     review = None
     if spec["reviewSha256"]:
         review_data = regular_bytes(root / record["expectedReview"], 16 * 1024)
-        if len(review_data) != 7_730 or sha256(review_data) != spec["reviewSha256"]:
+        if len(review_data) != 7_757 or sha256(review_data) != spec["reviewSha256"]:
             raise RuntimeError(f"Byte-boundary review changed for {spec['id']}")
         review = json.loads(review_data)
         if (not isinstance(review, dict) or review.get("network") != "testnet"
@@ -219,7 +219,7 @@ def validate_fixture_root(root):
         raise RuntimeError("Byte-boundary review identities changed")
     invariant_keys = {"network", "account_commitment", "transaction_version", "consensus_branch_id",
                       "expiry_height", "scope", "effect_hash", "shielded_sighash", "inputs", "outputs",
-                      "pool_balances", "fee_zat", "conventional_fee_zat", "fee_overpay_zat",
+                      "pool_balances", "fee_zat", "conventional_fee_zat", "fee_overpay_zat", "fee_above_standard",
                       "external_payment_zat", "external_debit_zat", "required_signatures", "action_counts"}
     if any(boundary_review.get(key) != recovery_review.get(key) for key in invariant_keys):
         raise RuntimeError("Metadata boundary changed an economic review field")
@@ -268,6 +268,9 @@ def _verify_review_owner(owner, spec, expected_review):
     if (not isinstance(ready, dict) or set(ready) != {"handle", "remainingMs"}
             or ready.get("handle") != owner["handle"] or not _remaining(ready.get("remainingMs"), 300_000)
             or not isinstance(review, dict) or set(review) != {"review", "binding", "remainingMs"}
+            or not isinstance(review.get("review"), dict)
+            or type(review["review"].get("fee_above_standard")) is not bool
+            or type(expected_review.get("fee_above_standard")) is not bool
             or review.get("review") != expected_review or not _remaining(review.get("remainingMs"), 300_000)
             or not isinstance(review.get("binding"), dict)
             or set(review["binding"]) != REVIEW_BINDING_FIELDS
