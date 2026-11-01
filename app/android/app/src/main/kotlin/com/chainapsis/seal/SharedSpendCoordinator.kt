@@ -1045,6 +1045,10 @@ internal class AndroidSharedSpendCoordinator(
     private fun canonicalProtocolFailure(packet: ByteArray): VaultFailureCode? {
         if (packet.size != 44 || (4 until 44).any { packet[it] != 0.toByte() }) return null
         return when (ByteBuffer.wrap(packet).int) {
+            1 -> VaultFailureCode.INVALID_INPUT
+            3 -> VaultFailureCode.BINDING_MISMATCH
+            8 -> VaultFailureCode.SIGNING_FAILED
+            11 -> VaultFailureCode.NETWORK_MISMATCH
             22 -> VaultFailureCode.UNSUPPORTED_REQUEST
             23 -> VaultFailureCode.UNSUPPORTED_VERSION
             else -> null

@@ -852,6 +852,9 @@ internal class AndroidSigningRoundAdapter(
     private fun fail(code: VaultFailureCode): Nothing = throw VaultFailure(code)
     private fun <T> failure(code: VaultFailureCode): Result<T> = Result.failure(VaultFailure(code))
     private fun statusCode(status: Int): VaultFailureCode = when (status) {
+        1 -> VaultFailureCode.INVALID_INPUT
+        3 -> VaultFailureCode.BINDING_MISMATCH
+        8 -> VaultFailureCode.SIGNING_FAILED
         4 -> VaultFailureCode.BUSY
         5 -> VaultFailureCode.EXPIRED
         11 -> VaultFailureCode.NETWORK_MISMATCH
