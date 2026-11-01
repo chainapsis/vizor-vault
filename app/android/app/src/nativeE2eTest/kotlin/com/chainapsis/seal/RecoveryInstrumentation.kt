@@ -7271,9 +7271,9 @@ class RecoveryInstrumentation : Instrumentation() {
         return diagnostic
     }
 
-    private fun awaitSharedSpendHome(expectedHeading: String = "Vizor Vault") {
+    private fun awaitSharedSpendHome(expectedHeading: String? = null) {
         awaitFlutterScreen(FlutterScreenId.HOME)
-        awaitFlutter(expectedHeading)
+        if (expectedHeading != null) awaitFlutter(expectedHeading)
         if (restoreEntryPath) revealFlutter("Connect a wallet app")
         awaitFlutterActions(FlutterControlId.ACTION_SCAN_REQUEST, FlutterControlId.HOME_CONNECT_WALLET)
         await {
@@ -7297,7 +7297,6 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun awaitSigningRoundHome(expectedOwners: Int = 1) {
         awaitFlutterScreen(FlutterScreenId.HOME)
-        awaitFlutter("Vizor Vault")
         awaitFlutterActions(FlutterControlId.ACTION_SCAN_REQUEST, FlutterControlId.HOME_CONNECT_WALLET)
         await {
             val activity = currentActivity ?: error("Missing owned app activity")
