@@ -120,10 +120,14 @@ final class _Handoffs implements CredentialHandoffEvents {
   final events = StreamController<CredentialHandoffEvent>.broadcast(sync: true);
   @override
   Stream<CredentialHandoffEvent> get credentialHandoffs => events.stream;
-  void send(bool begin) {
+  void send(bool begin, {bool launched = false}) {
     final event = CredentialHandoffEvent.parse({
       'version': 1,
-      'phase': begin ? 'begin' : 'end',
+      'phase': launched
+          ? 'launched'
+          : begin
+          ? 'begin'
+          : 'end',
       'purpose': 'entry',
       'id': null,
       'token': 'ab' * 32,
@@ -399,6 +403,7 @@ void main() {
 
             if (outcome == _Outcome.credential) {
               handoffs.send(true);
+              handoffs.send(true, launched: true);
               for (final state in [
                 AppLifecycleState.inactive,
                 AppLifecycleState.hidden,

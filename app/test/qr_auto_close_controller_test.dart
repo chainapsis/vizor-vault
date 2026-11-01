@@ -174,6 +174,103 @@ void main() {
     },
   );
 
+  for (final launched in [false, true]) {
+    test(
+      'a QR setting reservation exempts background only after launch=$launched',
+      () async {
+        service.value = _on;
+        await controller.load();
+        final reply = Completer<QrAutoCloseResult>();
+        service.pending = () => reply.future;
+        final pending = controller.set(false);
+        Map<String, Object?> event(String phase) => {
+          'version': 1,
+          'phase': phase,
+          'purpose': 'qrPreference',
+          'id': controller.operationId,
+          'token': 'ab' * 32,
+          'remainingMs': 120000,
+        };
+        expect(
+          controller.acceptCredentialHandoff(
+            CredentialHandoffEvent.parse(event('begin'))!,
+          ),
+          isTrue,
+        );
+        expect(controller.hasLaunchedCredentialHandoff, isFalse);
+        if (launched) {
+          expect(
+            controller.acceptCredentialHandoff(
+              CredentialHandoffEvent.parse(event('launched'))!,
+            ),
+            isTrue,
+          );
+        }
+        controller.onLifecycle(AppLifecycleState.hidden);
+        controller.onLifecycle(AppLifecycleState.paused);
+        expect(service.cancelled.isEmpty, launched);
+        if (launched) {
+          controller.onLifecycle(AppLifecycleState.resumed);
+          controller.onLifecycle(AppLifecycleState.hidden);
+          expect(service.cancelled, hasLength(1));
+        }
+        reply.complete(
+          const QrAutoCloseResult(_on, QrAutoCloseOutcome.cancelled),
+        );
+        await pending;
+        expect(controller.hasLaunchedCredentialHandoff, isFalse);
+      },
+    );
+  }
+
+  testWidgets('a launch cannot extend the original QR setting deadline', (
+    tester,
+  ) async {
+    controller.dispose();
+    var now = Duration.zero;
+    controller = QrAutoCloseController(service, now: () => now);
+    service.value = _on;
+    await controller.load();
+    final reply = Completer<QrAutoCloseResult>();
+    service.pending = () => reply.future;
+    final pending = controller.set(false);
+    final id = controller.operationId!;
+    Map<String, Object?> event(String phase, int remaining) => {
+      'version': 1,
+      'phase': phase,
+      'purpose': 'qrPreference',
+      'id': id,
+      'token': 'ab' * 32,
+      'remainingMs': remaining,
+    };
+    expect(
+      controller.acceptCredentialHandoff(
+        CredentialHandoffEvent.parse(event('begin', 100))!,
+      ),
+      isTrue,
+    );
+    now = const Duration(milliseconds: 60);
+    await tester.pump(now);
+    expect(
+      controller.acceptCredentialHandoff(
+        CredentialHandoffEvent.parse(event('launched', 100))!,
+      ),
+      isTrue,
+    );
+    now = const Duration(milliseconds: 100);
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(service.cancelled, [id]);
+    expect(controller.hasLaunchedCredentialHandoff, isFalse);
+    expect(
+      controller.acceptCredentialHandoff(
+        CredentialHandoffEvent.parse(event('launched', 100))!,
+      ),
+      isFalse,
+    );
+    reply.complete(const QrAutoCloseResult(_on, QrAutoCloseOutcome.cancelled));
+    await pending;
+  });
+
   test('actual teardown cancels even an accepted handoff', () async {
     service.value = _on;
     await controller.load();

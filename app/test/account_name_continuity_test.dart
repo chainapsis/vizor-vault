@@ -60,10 +60,14 @@ class _Handoffs implements CredentialHandoffEvents {
   final events = StreamController<CredentialHandoffEvent>.broadcast(sync: true);
   @override
   Stream<CredentialHandoffEvent> get credentialHandoffs => events.stream;
-  bool send(String id, {required bool begin}) {
+  bool send(String id, {required bool begin, bool launched = false}) {
     final e = CredentialHandoffEvent.parse({
       'version': 1,
-      'phase': begin ? 'begin' : 'end',
+      'phase': launched
+          ? 'launched'
+          : begin
+          ? 'begin'
+          : 'end',
       'purpose': 'qrPreference',
       'id': id,
       'token': 'ab' * 32,
@@ -199,6 +203,7 @@ class _Rig {
     await t.pump();
     credentialId = app.qrAutoClose.operationId!;
     expect(handoffs.send(credentialId!, begin: true), isTrue);
+    expect(handoffs.send(credentialId!, begin: true, launched: true), isTrue);
     app.onLifecycle(AppLifecycleState.inactive);
     app.onLifecycle(AppLifecycleState.hidden);
     app.onLifecycle(AppLifecycleState.paused);
@@ -510,7 +515,7 @@ void main() {
       await r.finish(t, r.app.refreshInventory());
       expect(r.app.settingsAccountNamePresentation, isNull);
       expect(r.app.accountNameAvailable, isFalse);
-      expect(find.text('Main'), findsNothing);
+    expect(find.text('Main'), findsNothing);
     },
   );
   testWidgets('network change retires cached paint before acknowledgement', (

@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/native_service.dart';
+import 'package:vault/data/account_service.dart';
 import 'package:vault/data/privacy_events.dart';
+import 'package:vault/data/passphrase_service.dart';
 import 'package:vault/data/qr_auto_close_service.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/data/vault_service.dart';
@@ -31,15 +33,20 @@ Map<String, Object?> _event({
   String? id,
   String token = _token,
   bool begin = true,
+  bool launched = false,
   String reason = 'completed',
   int remainingMs = 120000,
 }) => {
   'version': 1,
-  'phase': begin ? 'begin' : 'end',
+  'phase': launched
+      ? 'launched'
+      : begin
+      ? 'begin'
+      : 'end',
   'purpose': purpose,
   'id': id,
   'token': token,
-  if (begin) 'remainingMs': remainingMs else 'reason': reason,
+  if (begin || launched) 'remainingMs': remainingMs else 'reason': reason,
 };
 
 final class _Handoffs implements CredentialHandoffEvents {
@@ -106,7 +113,7 @@ final class _Rig {
     request.installChannel();
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: passphrase,
       vaultService: vault,
       accountService: account,
       phraseService: phrase,
@@ -126,6 +133,7 @@ final class _Rig {
   );
   final account = RecordingAccountService();
   final phrase = RecordingPhraseService();
+  final passphrase = PassphraseFake();
   final address = RecordingAddressService();
   final request = RecordingSharedSpendService();
   final handoffs = _Handoffs();
@@ -214,6 +222,7 @@ void main() {
       await _settle();
       expect(rig.handoffs.send(_event(id: _other)), isFalse);
       expect(rig.handoffs.send(_event(id: id)), isTrue);
+      expect(rig.handoffs.send(_event(id: id, launched: true)), isTrue);
       expect(rig.handoffs.send(_event(id: id)), isFalse);
       final frozen = rig.app.requests.review!;
 
@@ -262,6 +271,12 @@ void main() {
 
       expect(
         rig.handoffs.send(_event(purpose: 'qrPreference', id: id)),
+        isTrue,
+      );
+      expect(
+        rig.handoffs.send(
+          _event(purpose: 'qrPreference', id: id, launched: true),
+        ),
         isTrue,
       );
       rig.app.onLifecycle(AppLifecycleState.inactive);
@@ -322,6 +337,183 @@ void main() {
     expect(find.text('Wallet records do not match'), findsOneWidget);
   });
 
+  test(
+    'native-only credential evidence must belong to the current operation',
+    () async {
+      await rig.app.refreshInventory();
+      for (final purpose in [
+        'creation',
+        'legacySigning',
+        'phraseReveal',
+        'passphraseOpen',
+        'retirement',
+      ]) {
+        expect(rig.handoffs.send(_event(purpose: purpose)), isFalse);
+        expect(
+          rig.handoffs.send(_event(purpose: purpose, launched: true)),
+          isFalse,
+        );
+      }
+    },
+  );
+
+  test(
+    'an account disclosure in flight never exempts actual background',
+    () async {
+      await rig.app.refreshInventory();
+      final reply = Completer<AccountDisplay>();
+      rig.account.onReveal = () => reply.future;
+      rig.app.openAccountReveal();
+      rig.app.accountAcknowledged = true;
+      final reveal = rig.app.revealAccount();
+      await _settle();
+      expect(rig.app.accountBusy, isTrue);
+      rig.app.onLifecycle(AppLifecycleState.hidden);
+      await _settle();
+      expect(rig.app.hasViewingContext, isFalse);
+      expect(rig.account.cancellations, isNotEmpty);
+      reply.completeError(const NativeFailure('vault_cancelled'));
+      await reveal;
+      expect(rig.app.accountDisplay, isNull);
+    },
+  );
+
+  test('a local QR credential deadline retires cached context without waiting for native END', () async {
+    await rig.app.refreshInventory();
+    rig.app.selectSection(AppSection.settings);
+    await rig.app.qrAutoClose.load();
+    final reply = Completer<QrAutoCloseResult>();
+    rig.qrPreference.onSet = () => reply.future;
+    final changing = rig.app.setQrAutoClose(false);
+    final id = rig.app.qrAutoClose.operationId!;
+    expect(
+      rig.handoffs.send(
+        _event(purpose: 'qrPreference', id: id, remainingMs: 30),
+      ),
+      isTrue,
+    );
+    expect(
+      rig.handoffs.send(
+        _event(
+          purpose: 'qrPreference',
+          id: id,
+          launched: true,
+          remainingMs: 30,
+        ),
+      ),
+      isTrue,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 45));
+    expect(rig.app.hasViewingContext, isFalse);
+    expect(
+      rig.handoffs.send(
+        _event(purpose: 'qrPreference', id: id, launched: true),
+      ),
+      isFalse,
+    );
+    reply.complete(
+      QrAutoCloseResult(rig.qrPreference.value, QrAutoCloseOutcome.cancelled),
+    );
+    await changing;
+  });
+
+  test('a reserved signing ticket does not exempt actual background', () async {
+    await rig.reviewing();
+    final id = rig.app.requests.operationId!;
+    final reply = Completer<SharedSpendResponse>();
+    rig.request.onFinish = (_, _) => reply.future;
+    final signing = rig.app.requests.approve();
+    await _settle();
+    expect(rig.handoffs.send(_event(id: id)), isTrue);
+    expect(rig.app.requests.hasLaunchedCredentialHandoff, isFalse);
+    rig.app.onLifecycle(AppLifecycleState.hidden);
+    await _settle();
+    expect(rig.app.hasViewingContext, isFalse);
+    expect(rig.handoffs.send(_event(id: id, launched: true)), isFalse);
+    reply.completeError(const NativeFailure('vault_cancelled'));
+    await signing;
+    expect(rig.app.requests.response, isNull);
+  });
+
+  for (final evidence in ['busy', 'reserved', 'launched']) {
+    test(
+      'passphrase $evidence preserves only a real bounded credential launch',
+      () async {
+        await rig.app.refreshInventory();
+        final reply = Completer<PassphraseOutcome>();
+        rig.passphrase.onLaunch = () => reply.future;
+        final opening = rig.app.openPassphraseWallet();
+        await _settle();
+        expect(rig.app.passphraseBusy, isTrue);
+        if (evidence != 'busy') {
+          expect(rig.handoffs.send(_event(purpose: 'passphraseOpen')), isTrue);
+        }
+        if (evidence == 'launched') {
+          expect(
+            rig.handoffs.send(
+              _event(purpose: 'passphraseOpen', launched: true),
+            ),
+            isTrue,
+          );
+        }
+        rig.app.onLifecycle(AppLifecycleState.hidden);
+        rig.app.onLifecycle(AppLifecycleState.paused);
+        if (evidence == 'launched') {
+          expect(
+            rig.handoffs.send(_event(purpose: 'passphraseOpen', begin: false)),
+            isTrue,
+          );
+        }
+        rig.passphrase.selected = evidence == 'launched'
+            ? WalletContextKind.passphrase
+            : WalletContextKind.base;
+        reply.complete(PassphraseOutcome.opened);
+        await _settle();
+        rig.app.onLifecycle(AppLifecycleState.resumed);
+        await opening;
+        expect(rig.app.hasPassphraseWallet, evidence == 'launched');
+        expect(
+          CredentialHandoffEvent.parse(_event(purpose: 'accountExport')),
+          isNull,
+        );
+      },
+    );
+  }
+
+  test(
+    'revoke after an expected passphrase pause retires late success',
+    () async {
+      await rig.app.refreshInventory();
+      final reply = Completer<PassphraseOutcome>();
+      rig.passphrase.onLaunch = () => reply.future;
+      final opening = rig.app.openPassphraseWallet();
+      await _settle();
+      expect(rig.handoffs.send(_event(purpose: 'passphraseOpen')), isTrue);
+      expect(
+        rig.handoffs.send(_event(purpose: 'passphraseOpen', launched: true)),
+        isTrue,
+      );
+      rig.app.onLifecycle(AppLifecycleState.hidden);
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      expect(
+        rig.handoffs.send(
+          _event(purpose: 'passphraseOpen', begin: false, reason: 'revoked'),
+        ),
+        isTrue,
+      );
+      rig.passphrase.selected = WalletContextKind.base;
+      reply.complete(PassphraseOutcome.opened);
+      await _settle();
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await opening;
+      expect(rig.app.hasPassphraseWallet, isFalse);
+      expect(
+        rig.handoffs.send(_event(purpose: 'passphraseOpen', launched: true)),
+        isFalse,
+      );
+    },
+  );
+
   test('authorizing alone does not survive actual background', () async {
     await rig.reviewing();
     final reply = Completer<SharedSpendResponse>();
@@ -345,6 +537,7 @@ void main() {
     final signing = rig.app.requests.approve();
     await _settle();
     expect(rig.handoffs.send(_event(id: id)), isTrue);
+    expect(rig.handoffs.send(_event(id: id, launched: true)), isTrue);
     final binding = rig.app.requests.review!.binding;
     rig.app.onLifecycle(AppLifecycleState.hidden);
     rig.app.onLifecycle(AppLifecycleState.paused);
@@ -370,6 +563,10 @@ void main() {
       final signing = rig.app.requests.approve();
       await _settle();
       expect(rig.handoffs.send(_event(id: id, remainingMs: 1)), isTrue);
+      expect(
+        rig.handoffs.send(_event(id: id, launched: true, remainingMs: 1)),
+        isTrue,
+      );
       final binding = rig.app.requests.review!.binding;
       rig.app.onLifecycle(AppLifecycleState.hidden);
       rig.app.onLifecycle(AppLifecycleState.paused);
@@ -399,6 +596,7 @@ void main() {
         final signing = rig.app.requests.approve();
         await _settle();
         expect(rig.handoffs.send(_event(id: id)), isTrue);
+        expect(rig.handoffs.send(_event(id: id, launched: true)), isTrue);
         if (detached) {
           rig.app.onLifecycle(AppLifecycleState.detached);
         } else {
@@ -433,6 +631,10 @@ void main() {
       final signing = rig.app.requests.approve();
       await _settle();
       expect(rig.handoffs.send(_event(id: id, remainingMs: 1)), isTrue);
+      expect(
+        rig.handoffs.send(_event(id: id, launched: true, remainingMs: 1)),
+        isTrue,
+      );
       final cancelled = Completer<void>();
       rig.request.onCancel = (cancelledId) async {
         expect(cancelledId, id);
@@ -464,6 +666,10 @@ void main() {
       await _settle();
       expect(rig.vault.authenticatedInspections, 1);
       expect(rig.handoffs.send(_event(purpose: 'entry')), isTrue);
+      expect(
+        rig.handoffs.send(_event(purpose: 'entry', launched: true)),
+        isTrue,
+      );
       rig.app.onLifecycle(AppLifecycleState.inactive);
       rig.app.onLifecycle(AppLifecycleState.hidden);
       rig.app.onLifecycle(AppLifecycleState.paused);
@@ -494,6 +700,10 @@ void main() {
       final entry = rig.app.refreshInventory();
       await _settle();
       expect(rig.handoffs.send(_event(purpose: 'entry')), isTrue);
+      expect(
+        rig.handoffs.send(_event(purpose: 'entry', launched: true)),
+        isTrue,
+      );
       rig.app.onLifecycle(AppLifecycleState.hidden);
       expect(
         rig.handoffs.send(
@@ -525,6 +735,12 @@ void main() {
     final entry = rig.app.refreshInventory();
     await _settle();
     expect(rig.handoffs.send(_event(purpose: 'entry', remainingMs: 1)), isTrue);
+    expect(
+      rig.handoffs.send(
+        _event(purpose: 'entry', launched: true, remainingMs: 1),
+      ),
+      isTrue,
+    );
     rig.app.onLifecycle(AppLifecycleState.hidden);
     rig.app.onLifecycle(AppLifecycleState.paused);
     expect(rig.handoffs.send(_event(purpose: 'entry', begin: false)), isTrue);
@@ -552,6 +768,12 @@ void main() {
       await _settle();
       expect(
         rig.handoffs.send(_event(purpose: 'entry', remainingMs: 1)),
+        isTrue,
+      );
+      expect(
+        rig.handoffs.send(
+          _event(purpose: 'entry', launched: true, remainingMs: 1),
+        ),
         isTrue,
       );
       rig.app.onLifecycle(AppLifecycleState.hidden);

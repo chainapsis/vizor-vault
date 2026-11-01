@@ -127,6 +127,57 @@ final class _EntryInspectionFailure {
   final NativeSupportDiagnostic? diagnostic;
 }
 
+/// Exact native launch evidence; this never authorizes a protected read.
+final class _CredentialWindow {
+  _CredentialWindow(CredentialHandoffEvent event, this.now, this.onExpired)
+    : purpose = event.purpose,
+      id = event.id,
+      token = event.token,
+      deadline = now() + Duration(milliseconds: event.remainingMs!) {
+    timer = Timer(deadline - now(), onExpired);
+  }
+  final CredentialHandoffPurpose purpose;
+  final String? id;
+  final String token;
+  final Duration Function() now;
+  final void Function() onExpired;
+  Duration deadline;
+  Timer? timer;
+  bool launched = false;
+  bool completed = false;
+  bool get preserves => launched && !completed && now() < deadline;
+  bool accept(CredentialHandoffEvent event) {
+    if (event.begin ||
+        event.purpose != purpose ||
+        event.id != id ||
+        event.token != token ||
+        now() >= deadline) {
+      return false;
+    }
+    if (event.launched) {
+      if (launched || completed) return false;
+      final tightened = now() + Duration(milliseconds: event.remainingMs!);
+      if (tightened < deadline) {
+        deadline = tightened;
+        timer?.cancel();
+        timer = Timer(deadline - now(), onExpired);
+      }
+      launched = true;
+    } else {
+      if (completed && !event.revoked) return false;
+      if (event.revoked) close();
+      completed = true;
+    }
+    return true;
+  }
+
+  void close() {
+    timer?.cancel();
+    timer = null;
+    launched = false;
+  }
+}
+
 class _RetirementAttempt {
   _RetirementAttempt(this.id);
   final String id;
@@ -286,7 +337,7 @@ class AppController extends ChangeNotifier {
           _walletContext == WalletContextKind.base,
     )..addListener(_forwardAccountNameChange);
     signer.addListener(_forwardSignerChange);
-    qrAutoClose.addListener(_forwardAccountNameChange);
+    qrAutoClose.addListener(_forwardQrPreferenceChange);
     oneTimeAddressVerification.addListener(_forwardAccountNameChange);
     requests.addListener(_forwardSignerChange);
     addresses.addListener(_forwardSignerChange);
@@ -303,6 +354,7 @@ class AppController extends ChangeNotifier {
 
   final VaultController signer;
   final QrAutoCloseController qrAutoClose;
+  int _qrCredentialRetirementGeneration = 0;
   final OneTimeAddressVerificationController oneTimeAddressVerification;
   late final AccountDisplayNameController accountNames;
   late final AccountAvatarController accountAvatars;
@@ -337,11 +389,17 @@ class AppController extends ChangeNotifier {
       AppMessage.appSettingsUnavailable;
   StreamSubscription<String>? _privacySubscription;
   StreamSubscription<CredentialHandoffEvent>? _credentialSubscription;
-  String? _entryCredentialToken;
+  _CredentialWindow? _entryCredentialWindow;
   int? _entryCredentialEpoch;
   int? _entryCredentialUsedEpoch;
-  bool _entryCredentialCompleted = false;
-  Timer? _entryCredentialTimer;
+  _CredentialWindow? _nativeCredentialWindow;
+  PrivateOperationLease? _nativeCredentialOwner;
+  PrivateOperationLease? _nativeCredentialTokenOwner;
+  final Set<String> _nativeCredentialTokens = {};
+  final Set<PrivateOperationLease> _credentialRetiredOwners = {};
+  final Set<AppLifecycleState> _credentialPauseStates = {};
+  String? _credentialPauseToken;
+
   final AppState _state;
   AppStage get stage => _state.stage;
   bool _dispatch(AppEvent event, {AppRouteStamp? from}) =>
@@ -358,7 +416,17 @@ class AppController extends ChangeNotifier {
     PrivateOperationLease? lease,
     PrivateCloseOutcome outcome,
   ) {
-    if (lease != null) _privateOwner.settle(lease, outcome);
+    if (lease != null) {
+      if (identical(_nativeCredentialOwner, lease)) {
+        _clearNativeCredentialWindow();
+      }
+      if (identical(_nativeCredentialTokenOwner, lease)) {
+        _nativeCredentialTokenOwner = null;
+        _nativeCredentialTokens.clear();
+      }
+      _credentialRetiredOwners.remove(lease);
+      _privateOwner.settle(lease, outcome);
+    }
   }
 
   AppSection section = AppSection.home;
@@ -376,19 +444,17 @@ class AppController extends ChangeNotifier {
   bool _coldEntryAttempted = false;
 
   bool get _ownsEntryCredentialHandoff =>
-      _entryCredentialToken != null &&
+      _entryCredentialWindow != null &&
       _entryCredentialEpoch == _inventoryAuthenticationEpoch &&
       _entryCredentialEpoch == _inventoryEpoch;
 
   bool get _hasEntryCredentialHandoff =>
-      _ownsEntryCredentialHandoff && !_entryCredentialCompleted;
+      _ownsEntryCredentialHandoff && _entryCredentialWindow!.preserves;
 
   void _clearEntryCredentialHandoff() {
-    _entryCredentialTimer?.cancel();
-    _entryCredentialTimer = null;
-    _entryCredentialToken = null;
+    _entryCredentialWindow?.close();
+    _entryCredentialWindow = null;
     _entryCredentialEpoch = null;
-    _entryCredentialCompleted = false;
   }
 
   void _revokeEntryCredentialHandoff() {
@@ -398,94 +464,190 @@ class AppController extends ChangeNotifier {
       ++_inventoryEpoch;
       _inventoryAuthenticationEpoch = null;
       inventoryBusy = false;
-      // The exact credential handoff has retired. Its lost channel reply is
-      // not a public observation to drain; native ownership still gates a
-      // replacement protected read requested explicitly by the user.
       _inventoryFlight = null;
     }
   }
 
-  void _acceptCredentialHandoff(CredentialHandoffEvent event) {
-    if (_disposed) return;
-    if (event.begin && !_active) return;
-    if (event.purpose == CredentialHandoffPurpose.qrPreference) {
-      if (qrAutoClose.acceptCredentialHandoff(event)) event.accept();
-      return;
+  bool _credentialOperationIsCurrent(PrivateOperationLease lease) =>
+      _privateOwner.owns(lease) && !_credentialRetiredOwners.contains(lease);
+
+  void _clearNativeCredentialWindow() {
+    _nativeCredentialWindow?.close();
+    _nativeCredentialWindow = null;
+    _nativeCredentialOwner = null;
+  }
+
+  void _retireCredentialContext() {
+    _credentialPauseToken = null;
+    _credentialPauseStates.clear();
+    _retainHomePresentationForForegroundRefresh(endsPassphraseContext: true);
+    ++_walletContextEpoch;
+    _walletContext = WalletContextKind.unavailable;
+    _backgrounded = true;
+    final owner = _privateOwner.current;
+    if (owner != null) _credentialRetiredOwners.add(owner);
+    _clearNativeCredentialWindow();
+    _networkCredentialWindow?.close();
+    _networkCredentialWindow = null;
+    _revokeEntryCredentialHandoff();
+  }
+
+  bool _acceptNativeCredentialHandoff(CredentialHandoffEvent event) {
+    final kind = switch (event.purpose) {
+      CredentialHandoffPurpose.creation => PrivateOperationKind.recovery,
+      CredentialHandoffPurpose.legacySigning => PrivateOperationKind.request,
+      CredentialHandoffPurpose.phraseReveal => PrivateOperationKind.phrase,
+      CredentialHandoffPurpose.passphraseOpen =>
+        PrivateOperationKind.passphrase,
+      CredentialHandoffPurpose.retirement => PrivateOperationKind.retirement,
+      _ => null,
+    };
+    final owner = _privateOwner.current;
+    if (kind == null ||
+        owner == null ||
+        owner.kind != kind ||
+        (owner.phase == PrivateOperationPhase.closing &&
+            (event.begin || event.launched)) ||
+        !_credentialOperationIsCurrent(owner)) {
+      return false;
     }
-    if (networkBusy && event.purpose == CredentialHandoffPurpose.entry) {
-      if (event.begin) {
-        if (_networkCredentialUsed || _networkCredentialToken != null) return;
-        _networkCredentialUsed = true;
-        _networkCredentialToken = event.token;
-        _networkCredentialTimer = Timer(
-          Duration(milliseconds: event.remainingMs!),
-          () {
-            if (_networkCredentialToken == event.token) {
-              _networkCredentialToken = null;
-            }
-          },
-        );
-        event.accept();
-      } else if (_networkCredentialToken == event.token) {
-        if (event.revoked) _networkCredentialToken = null;
-        event.accept();
+    if (event.begin) {
+      if (!_active || (_nativeCredentialWindow?.completed == false)) {
+        return false;
+      }
+      if (!identical(_nativeCredentialTokenOwner, owner)) {
+        _nativeCredentialTokenOwner = owner;
+        _nativeCredentialTokens.clear();
+      }
+      if (!_nativeCredentialTokens.add(event.token)) return false;
+      _clearNativeCredentialWindow();
+      _nativeCredentialOwner = owner;
+      _nativeCredentialWindow = _CredentialWindow(event, _accountNow, () {
+        if (identical(_nativeCredentialOwner, owner)) {
+          _retireCredentialContext();
+        }
+      });
+      return true;
+    }
+    if (!identical(_nativeCredentialOwner, owner) ||
+        _nativeCredentialWindow?.accept(event) != true) {
+      return false;
+    }
+    if (event.revoked) _retireCredentialContext();
+    return true;
+  }
+
+  void _forwardQrPreferenceChange() {
+    if (_disposed) return;
+    final generation = qrAutoClose.credentialRetirementGeneration;
+    if (_qrCredentialRetirementGeneration != generation) {
+      _qrCredentialRetirementGeneration = generation;
+      _retireCredentialContext();
+    }
+    _forwardAccountNameChange();
+  }
+
+  void _acceptCredentialEvent(CredentialHandoffEvent event) {
+    event.accept();
+    if (event.launched) {
+      _credentialPauseToken = event.token;
+      _credentialPauseStates.clear();
+    } else if (!event.begin) {
+      _credentialPauseToken = null;
+      _credentialPauseStates.clear();
+    }
+  }
+
+  bool _consumeCredentialPause(AppLifecycleState state) {
+    if (_credentialPauseToken == null || state == AppLifecycleState.detached) {
+      return false;
+    }
+    if (state == AppLifecycleState.hidden &&
+        _credentialPauseStates.contains(AppLifecycleState.paused)) {
+      return false;
+    }
+    return _credentialPauseStates.add(state);
+  }
+
+  void _acceptCredentialHandoff(CredentialHandoffEvent event) {
+    if (_disposed || (event.begin && !_active)) return;
+    if (event.purpose == CredentialHandoffPurpose.qrPreference) {
+      if (qrAutoClose.acceptCredentialHandoff(event)) {
+        _acceptCredentialEvent(event);
+        if (event.revoked) _retireCredentialContext();
       }
       return;
     }
     if (event.purpose == CredentialHandoffPurpose.signing) {
       if (stage != AppStage.requestReview) return;
       final id = event.id!;
-      if (event.begin) {
-        if (requests.beginCredentialHandoff(
-          id,
-          event.token,
-          event.remainingMs!,
-        )) {
-          event.accept();
+      final accepted = event.begin
+          ? requests.beginCredentialHandoff(id, event.token, event.remainingMs!)
+          : event.launched
+          ? requests.markCredentialHandoffLaunched(
+              id,
+              event.token,
+              event.remainingMs!,
+            )
+          : requests.endCredentialHandoff(
+              id,
+              event.token,
+              revoked: event.revoked,
+            );
+      if (accepted) {
+        _acceptCredentialEvent(event);
+        if (event.revoked) {
+          _retireCredentialContext();
+          unawaited(closeRequestReview());
         }
-      } else if (requests.endCredentialHandoff(
-        id,
-        event.token,
-        revoked: event.revoked,
-      )) {
-        event.accept();
-        if (event.revoked) unawaited(closeRequestReview());
       }
       return;
     }
+    if (event.purpose != CredentialHandoffPurpose.entry) {
+      if (_acceptNativeCredentialHandoff(event)) _acceptCredentialEvent(event);
+      return;
+    }
+    if (networkBusy) {
+      if (event.begin) {
+        if (_networkCredentialUsed ||
+            _networkCredentialWindow != null ||
+            !_credentialOperationIsCurrent(_privateOwner.current!)) {
+          return;
+        }
+        _networkCredentialUsed = true;
+        _networkCredentialWindow = _CredentialWindow(
+          event,
+          _accountNow,
+          _retireCredentialContext,
+        );
+      } else if (_networkCredentialWindow?.accept(event) != true) {
+        return;
+      }
+      if (event.revoked) _retireCredentialContext();
+      _acceptCredentialEvent(event);
+      return;
+    }
     if (event.begin) {
-      if (!_active ||
-          !inventoryBusy ||
+      if (!inventoryBusy ||
           _inventoryAuthenticationEpoch == null ||
           _inventoryAuthenticationEpoch != _inventoryEpoch ||
           _entryCredentialUsedEpoch == _inventoryAuthenticationEpoch ||
-          _entryCredentialToken != null) {
+          _entryCredentialWindow != null) {
         return;
       }
-      _entryCredentialToken = event.token;
       _entryCredentialEpoch = _inventoryAuthenticationEpoch;
       _entryCredentialUsedEpoch = _inventoryAuthenticationEpoch;
-      _entryCredentialCompleted = false;
-      _entryCredentialTimer = Timer(
-        Duration(milliseconds: event.remainingMs!),
-        () {
-          if (_entryCredentialToken == event.token) {
-            _revokeEntryCredentialHandoff();
-          }
-        },
+      _entryCredentialWindow = _CredentialWindow(
+        event,
+        _accountNow,
+        _retireCredentialContext,
       );
-      event.accept();
-    } else if (_entryCredentialToken == event.token &&
-        (event.revoked || !_entryCredentialCompleted)) {
-      if (event.revoked) {
-        _revokeEntryCredentialHandoff();
-      } else {
-        // Flutter's resumed notification can follow native END. Keep the
-        // original timer through that tail, without granting another pause.
-        _entryCredentialCompleted = true;
-      }
-      event.accept();
+    } else if (!_ownsEntryCredentialHandoff ||
+        _entryCredentialWindow?.accept(event) != true) {
+      return;
     }
+    if (event.revoked) _retireCredentialContext();
+    _acceptCredentialEvent(event);
   }
 
   bool get networkBusy => _privateOwner.isKind(PrivateOperationKind.network);
@@ -493,8 +655,7 @@ class AppController extends ChangeNotifier {
   NativeFailure? networkFailure;
   AppNetworkTarget? networkTargetLabel;
   String? _networkOperationId;
-  String? _networkCredentialToken;
-  Timer? _networkCredentialTimer;
+  _CredentialWindow? _networkCredentialWindow;
   bool _networkCredentialUsed = false;
 
   bool get canSwitchNetwork =>
@@ -531,7 +692,7 @@ class AppController extends ChangeNotifier {
       committed = true;
       if (!_active && !_disposed) await (_resume ??= Completer<void>()).future;
       if (_disposed ||
-          !_privateOwner.owns(lease) ||
+          !_credentialOperationIsCurrent(lease) ||
           _networkOperationId != operation) {
         return;
       }
@@ -558,7 +719,9 @@ class AppController extends ChangeNotifier {
       _coldEntryAttempted = false;
       _networkVerified = true;
       final observed = await _vault.inventory();
-      if (_disposed || !_privateOwner.owns(lease) || route != _state.stamp) {
+      if (_disposed ||
+          !_credentialOperationIsCurrent(lease) ||
+          route != _state.stamp) {
         return;
       }
       inventory = observed;
@@ -567,7 +730,9 @@ class AppController extends ChangeNotifier {
       } else if (observed.state == VaultState.locked) {
         _establishedProfile = observed.profile;
         await _refreshWalletContext();
-        if (_disposed || !_privateOwner.owns(lease) || route != _state.stamp) {
+        if (_disposed ||
+            !_credentialOperationIsCurrent(lease) ||
+            route != _state.stamp) {
           return;
         }
         if (_walletContext != WalletContextKind.base &&
@@ -580,7 +745,7 @@ class AppController extends ChangeNotifier {
       }
     } on NativeFailure catch (failure) {
       if (!_disposed &&
-          _privateOwner.owns(lease) &&
+          _credentialOperationIsCurrent(lease) &&
           (committed ||
               failure is NetworkActivationUncertain ||
               const {
@@ -601,7 +766,7 @@ class AppController extends ChangeNotifier {
         );
         _entryInspectionFailure = _EntryInspectionFailure.fromNative(failure);
         _dispatch(AppEvent.storageFault);
-      } else if (!_disposed && _privateOwner.owns(lease)) {
+      } else if (!_disposed && _credentialOperationIsCurrent(lease)) {
         if (!const {
           NativeFailureKind.cancelled,
           NativeFailureKind.denied,
@@ -620,9 +785,8 @@ class AppController extends ChangeNotifier {
     } finally {
       if (_networkOperationId == operation) {
         _networkOperationId = null;
-        _networkCredentialToken = null;
-        _networkCredentialTimer?.cancel();
-        _networkCredentialTimer = null;
+        _networkCredentialWindow?.close();
+        _networkCredentialWindow = null;
       }
       _settleOperation(lease, PrivateCloseOutcome.released);
       notifyListeners();
@@ -1619,7 +1783,11 @@ class AppController extends ChangeNotifier {
         readReturn = result.protectedReadReturn;
         opened = result.valueOrThrow == PassphraseOutcome.opened;
       }
-      if (_disposed || epoch != _passphraseEpoch) return;
+      if (_disposed ||
+          epoch != _passphraseEpoch ||
+          !_credentialOperationIsCurrent(lease)) {
+        return;
+      }
       final contextEpoch = ++_walletContextEpoch;
       final selected = await _passphrase.context();
       if (_disposed ||
@@ -1738,7 +1906,10 @@ class AppController extends ChangeNotifier {
     try {
       if (_disposed || !_active) return;
       outcome = await _recovery.launch(mode, profile);
-      if (_disposed) return;
+      if (_disposed || !_credentialOperationIsCurrent(lease)) {
+        outcome = null;
+        return;
+      }
       if (outcome == RecoveryOutcome.completed) {
         _expectedCreatedProfile = profile;
       } else {
@@ -1846,7 +2017,11 @@ class AppController extends ChangeNotifier {
       );
       read.readReturn = result.protectedReadReturn;
       final outcome = result.valueOrThrow;
-      if (_disposed || epoch != _phraseEpoch) return;
+      if (_disposed ||
+          epoch != _phraseEpoch ||
+          !_credentialOperationIsCurrent(lease)) {
+        return;
+      }
       _phraseAttemptFailure = null;
       phraseMessage = outcome == PhraseOutcome.closed
           ? AppMessage.phraseHidden
@@ -2001,16 +2176,16 @@ class AppController extends ChangeNotifier {
       AppLifecycleState.detached,
     }.contains(state)) {
       final credentialPause =
-          _ownsEntryCredentialHandoff ||
-          (networkBusy && _networkCredentialToken != null) ||
-          qrAutoClose.hasCredentialHandoff ||
-          requests.hasCredentialHandoff ||
-          accountBusy ||
-          phraseBusy ||
-          passphraseBusy ||
-          recoveryBusy;
+          _hasEntryCredentialHandoff ||
+          (networkBusy && (_networkCredentialWindow?.preserves ?? false)) ||
+          qrAutoClose.hasLaunchedCredentialHandoff ||
+          requests.hasLaunchedCredentialHandoff ||
+          (_nativeCredentialWindow?.preserves == true &&
+              _nativeCredentialOwner != null &&
+              _nativeCredentialOwner!.phase != PrivateOperationPhase.closing &&
+              _credentialOperationIsCurrent(_nativeCredentialOwner!));
       final actualBackground =
-          state == AppLifecycleState.detached || !credentialPause;
+          !credentialPause || !_consumeCredentialPause(state);
       _retainHomePresentationForForegroundRefresh(
         endsPassphraseContext: actualBackground,
       );
@@ -2040,15 +2215,10 @@ class AppController extends ChangeNotifier {
             custodyFault == null &&
             !_setupCleanupFault,
       );
-      if (!networkBusy &&
-          !qrAutoClose.hasCredentialHandoff &&
-          !_inventoryAuthenticating &&
-          !requests.hasCredentialHandoff &&
-          !accountBusy &&
-          !phraseBusy &&
-          !passphraseBusy) {
-        ++_walletContextEpoch;
-        _walletContext = WalletContextKind.unavailable;
+      if (actualBackground) {
+        _retireCredentialContext();
+        if (stage == AppStage.accountReveal) unawaited(closeAccountReveal());
+        if (stage == AppStage.requestReview) unawaited(closeRequestReview());
       }
       if (_inventoryAuthenticating &&
           (state == AppLifecycleState.detached ||
@@ -2076,7 +2246,7 @@ class AppController extends ChangeNotifier {
           AppLifecycleState.detached,
         }.contains(state)) &&
         stage == AppStage.requestReview &&
-        !requests.hasCredentialHandoff) {
+        !requests.hasLaunchedCredentialHandoff) {
       unawaited(closeRequestReview());
     }
   }
@@ -3143,6 +3313,8 @@ class AppController extends ChangeNotifier {
       unawaited(_passphrase.cancel(passphraseId).catchError((_) {}));
     }
     _clearEntryCredentialHandoff();
+    _clearNativeCredentialWindow();
+    _networkCredentialWindow?.close();
     unawaited(_credentialSubscription?.cancel());
     ++_navigationEpoch;
     ++_inventoryEpoch;
@@ -3185,7 +3357,7 @@ class AppController extends ChangeNotifier {
     _resume?.complete();
     _resume = null;
     signer.removeListener(_forwardSignerChange);
-    qrAutoClose.removeListener(_forwardAccountNameChange);
+    qrAutoClose.removeListener(_forwardQrPreferenceChange);
     qrAutoClose.dispose();
     oneTimeAddressVerification.removeListener(_forwardAccountNameChange);
     oneTimeAddressVerification.dispose();
