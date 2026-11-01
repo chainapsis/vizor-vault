@@ -38,6 +38,7 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
         script = SCRIPT.with_name("verify-ios-pairing-qr.swift").read_text()
         selector = re.search(r'private let requiredTest\s*=\s*"VaultTests/([^"()]+)\(\)"', script)
         self.assertIsNotNone(selector)
+        self.assertIn(f"VaultTests/{selector[1]}()", MODULE.NATIVE_WORK_TESTS)
         source = (MODULE.ROOT / "app/ios/RunnerTests/VaultTests.swift").read_text()
         body = source.split(f"func {selector[1]}(", 1)[1].split("\n  func ", 1)[0]
         self.assertIn('"native-pairing-qr-evidence.json"', body)

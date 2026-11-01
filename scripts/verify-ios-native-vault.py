@@ -55,7 +55,6 @@ SCAN_TESTS = [f"VaultTests/{name}()" for name in (
     "testReviewOwnerFinalCameraCommitRechecksDeadlineAndReentrantRevocation",
     "testReviewOwnerOccupiedCameraRejectsBeforeKeychainAndCleanupFaultNeverResets",
     "testNativeReviewChannelRequiresPermissionAndSeparateHiddenAck",
-    "testNativeGenericCameraLifecycleExactCleanupPreservesReplacement",
     "testNativeReviewCameraRejectsMalformedRequestAndRetainsCoverUntilAck",
     "testNativeAccountPrivacyEventCarriesExactPurposeAndIdentity",
 )]
@@ -177,13 +176,9 @@ NATIVE_WORK_TESTS = [f"NativeWorkTests/{name}()" for name in (
     "testDetachedCameraStopRetainsExclusionThroughActualQueueDrain",
     "testUnconfirmedCameraStopPoisonsCustodyBeforeCompletion",
 )] + [f"VaultTests/{name}()" for name in (
-    "testGenericBridgeKeepsOpenRootThroughWrongHandleUntilExactCancel",
-    "testGenericBridgeRequiresValidatedLifetimeOnReviewCompletion",
-    "testGenericBridgeRejectsMissingOrMalformedScanLifetimeAndVerifiesReset",
-    "testGenericScanFrameErrorVerifiesResetAndDropsConsumedSession",
-    "testGenericExpiredReviewAndCancelReplyRequireVerifiedResetBeforeRelease",
+    "testViewingAccountRevealExportsSingleAccountMapWithoutProtectedRead",
     "testPrivateHiddenAckWaitersRetainExclusionUntilReplyReturns",
-    "testGenericBridgeRejectsQueuedResetUntilOpenReplyFinalizes",
+    "testGenericBridgeRejectsQueuedResetUntilResetReplyFinalizes",
     "testGenericBridgeInterruptedQueuedWorkCannotReopenBeforeDrain",
     "testGenericBridgeMalformedMutatingReplyResetsOrPoisonsSharedGate",
     "testMetadataObservationHoldsExclusionThroughReplyAndDropsStaleResult",
@@ -212,7 +207,7 @@ RETIREMENT_FLOW_TESTS = [f"RetirementTests/{name}()" for name in (
 )] + [f"VaultTests/{name}()" for name in (
     "testNativeRetirementPresentationDoesNotCancelDuringInitialAttachment",
     "testRetirementChannelRejectsExpandedIntentAndReplaysExactTerminalAcrossBridges",
-    "testRetirementChannelRefusesLiveGenericRootWithoutClearingIt",
+    "testRetirementChannelRefusesLiveTypedReviewWithoutClearingIt",
     "testRetirementFlowUsesOriginalPreparedIdentityBeforeKeychainMutation",
     "testRetirementFlowRetainsRealPreparedAfterFirstCloseFailure",
     "testCommittedRetirementRealWorkerDrainsAcrossBackgroundBeforeDismissalAndReply",
