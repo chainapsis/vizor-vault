@@ -511,12 +511,75 @@ struct ScanProgressResponse {
     lifetime: qr_lifetime::QrLifetimeJson,
 }
 
+/// Presentation-only derived facts stay outside core postcard/CBOR hashes.
+#[derive(Serialize)]
+struct FeeWarningReview<'a, T: Serialize> {
+    #[serde(flatten)]
+    source: &'a T,
+    fee_above_standard: bool,
+}
+
+#[derive(Serialize)]
+struct IndependentBatchItemReviewJson<'a> {
+    index: u32,
+    request_id: &'a [u8; 32],
+    request_digest: &'a [u8; 32],
+    review_hash: &'a [u8; 32],
+    effect_hash: &'a [u8; 32],
+    review: FeeWarningReview<'a, vault_core::Review>,
+}
+
+#[derive(Serialize)]
+struct IndependentBatchReviewJson<'a> {
+    network: vault_core::ReviewNetwork,
+    account_commitment: &'a [u8; 32],
+    batch_id: &'a [u8; 32],
+    batch_digest: &'a [u8; 32],
+    items: Vec<IndependentBatchItemReviewJson<'a>>,
+    total_recipient_zat: u64,
+    total_fee_zat: u64,
+    total_debit_zat: u64,
+    fee_above_standard: bool,
+}
+
+impl<'a> From<&'a IndependentBatchReview> for IndependentBatchReviewJson<'a> {
+    fn from(source: &'a IndependentBatchReview) -> Self {
+        let items: Vec<_> = source
+            .items
+            .iter()
+            .map(|item| IndependentBatchItemReviewJson {
+                index: item.index,
+                request_id: &item.request_id,
+                request_digest: &item.request_digest,
+                review_hash: &item.review_hash,
+                effect_hash: &item.effect_hash,
+                review: FeeWarningReview {
+                    source: &item.review,
+                    fee_above_standard: item.review.fee_above_standard(),
+                },
+            })
+            .collect();
+        let fee_above_standard = items.iter().any(|item| item.review.fee_above_standard);
+        Self {
+            network: source.network,
+            account_commitment: &source.account_commitment,
+            batch_id: &source.batch_id,
+            batch_digest: &source.batch_digest,
+            items,
+            total_recipient_zat: source.total_recipient_zat,
+            total_fee_zat: source.total_fee_zat,
+            total_debit_zat: source.total_debit_zat,
+            fee_above_standard,
+        }
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ReviewResponse<'a> {
     ok: bool,
     handle: String,
-    review: &'a vault_core::Review,
+    review: FeeWarningReview<'a, vault_core::Review>,
     review_hash: String,
     request_digest: String,
     effect_hash: String,
@@ -529,7 +592,7 @@ struct MultipleRecipientReviewResponse<'a> {
     ok: bool,
     handle: String,
     profile: &'static str,
-    review: &'a MultipleRecipientReview,
+    review: FeeWarningReview<'a, MultipleRecipientReview>,
     review_hash: String,
     request_digest: String,
     effect_hash: String,
@@ -542,7 +605,7 @@ struct IndependentBatchReviewResponse<'a> {
     ok: bool,
     handle: String,
     profile: &'static str,
-    review: &'a IndependentBatchReview,
+    review: IndependentBatchReviewJson<'a>,
     batch_digest: String,
     review_hash: String,
     lifetime: qr_lifetime::QrLifetimeJson,
@@ -911,7 +974,10 @@ impl SessionOwner {
             PendingRequest::Ordinary(request) => serialize_json(&ReviewResponse {
                 ok: true,
                 handle: hex::encode(pending.handle),
-                review: request.review(),
+                review: FeeWarningReview {
+                    source: request.review(),
+                    fee_above_standard: request.review().fee_above_standard(),
+                },
                 review_hash: hex::encode(request.review_hash().as_bytes()),
                 request_digest: hex::encode(request.request_digest().as_bytes()),
                 effect_hash: hex::encode(request.effect_hash()),
@@ -922,7 +988,10 @@ impl SessionOwner {
                     ok: true,
                     handle: hex::encode(pending.handle),
                     profile: "multiple_recipient_v1",
-                    review: request.review(),
+                    review: FeeWarningReview {
+                        source: request.review(),
+                        fee_above_standard: request.review().fee_above_standard(),
+                    },
                     review_hash: hex::encode(request.review_hash().as_bytes()),
                     request_digest: hex::encode(request.request_digest().as_bytes()),
                     effect_hash: hex::encode(request.effect_hash()),
@@ -934,7 +1003,7 @@ impl SessionOwner {
                     ok: true,
                     handle: hex::encode(pending.handle),
                     profile: "independent_transaction_batch_v1",
-                    review: request.review(),
+                    review: request.review().into(),
                     batch_digest: hex::encode(request.batch_digest().as_bytes()),
                     review_hash: hex::encode(request.review_hash()),
                     lifetime: pending.lifetime.as_json(),

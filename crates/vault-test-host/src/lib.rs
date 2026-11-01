@@ -75,5 +75,5 @@ pub mod ufvk_round_measurement;
 pub mod qr_fixture;
 pub mod receive_fixture;
 pub mod round_tex_fixture;
-pub(crate) mod schema2_review;
+pub mod schema2_review;
 pub mod vault_fixture;

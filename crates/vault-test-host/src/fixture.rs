@@ -552,6 +552,7 @@ struct OrdinaryFixtureValues<'a> {
     external_value: u64,
     change_value: u64,
     memo_text: &'a str,
+    fee_zat: Option<u64>,
 }
 
 fn build_fixture_variant(variant: FixtureVariant, create_proof: bool) -> Result<FixtureBuild> {
@@ -566,6 +567,7 @@ fn build_fixture_variant(variant: FixtureVariant, create_proof: bool) -> Result<
             external_value: EXTERNAL_VALUE,
             change_value: CHANGE_VALUE,
             memo_text: EXTERNAL_MEMO_TEXT,
+            fee_zat: None,
         },
     )
 }
@@ -588,6 +590,7 @@ pub fn build_vault_fixture_for_network(network: vault_protocol::NetworkId) -> Re
             external_value: EXTERNAL_VALUE,
             change_value: CHANGE_VALUE,
             memo_text: EXTERNAL_MEMO_TEXT,
+            fee_zat: None,
         },
     )
 }
@@ -610,8 +613,43 @@ pub fn build_vault_nu7_fixture_for_network(
             external_value: EXTERNAL_VALUE,
             change_value: CHANGE_VALUE,
             memo_text: EXTERNAL_MEMO_TEXT,
+            fee_zat: None,
         },
         synthetic_nu7_target_height(network)?,
+    )
+}
+
+/// Builds real SDK commitments for a selected fee without mutating a PCZT.
+/// Two padded Ironwood actions make a 2,000-zat fee exactly 1,000 per action.
+/// Proof production is unnecessary for the compact signer view returned here.
+pub fn build_vault_fee_fixture_for_network(
+    network: vault_protocol::NetworkId,
+    branch: vault_core::SupportedConsensusBranch,
+    fee_zat: u64,
+    ordinal: u8,
+) -> Result<FixtureBuild> {
+    let target = match branch {
+        vault_core::SupportedConsensusBranch::Nu6_3 => synthetic_nu6_3_target_height(network)?,
+        vault_core::SupportedConsensusBranch::Nu7 => synthetic_nu7_target_height(network)?,
+    };
+    let change_value = INPUT_VALUE
+        .checked_sub(EXTERNAL_VALUE)
+        .and_then(|amount| amount.checked_sub(fee_zat))
+        .context("synthetic fixture fee exceeds verified input")?;
+    build_for_seed_at_height(
+        FixtureVariant::Normal,
+        false,
+        &SYNTHETIC_VAULT_SEED,
+        true,
+        network,
+        OrdinaryFixtureValues {
+            ordinal,
+            external_value: EXTERNAL_VALUE,
+            change_value,
+            memo_text: EXTERNAL_MEMO_TEXT,
+            fee_zat: Some(fee_zat),
+        },
+        target,
     )
 }
 
@@ -692,6 +730,7 @@ fn build_independent_batch_item_for_seed_and_network_at_height(
             external_value,
             change_value,
             memo_text: &memo,
+            fee_zat: None,
         },
         target_height,
     )
@@ -1092,6 +1131,7 @@ fn build_for_seed_at_height(
         external_value,
         change_value,
         memo_text,
+        fee_zat,
     } = values;
     let params = match network {
         vault_protocol::NetworkId::Mainnet => Network::MainNetwork,
@@ -1243,9 +1283,20 @@ fn build_for_seed_at_height(
         pczt_parts,
         ironwood_meta,
         ..
-    } = builder
-        .build_for_pczt(&mut tx_rng, &zip317::FeeRule::standard())
-        .map_err(|e| anyhow::anyhow!("build synthetic PCZT parts: {e:?}"))?;
+    } = if let Some(fee) = fee_zat {
+        builder
+            .build_for_pczt(
+                &mut tx_rng,
+                &zcash_primitives::transaction::fees::fixed::FeeRule::non_standard(
+                    Zatoshis::from_u64(fee).context("synthetic fixture fee amount")?,
+                ),
+            )
+            .map_err(|e| anyhow::anyhow!("build fixed-fee synthetic PCZT parts: {e:?}"))?
+    } else {
+        builder
+            .build_for_pczt(&mut tx_rng, &zip317::FeeRule::standard())
+            .map_err(|e| anyhow::anyhow!("build synthetic PCZT parts: {e:?}"))?
+    };
     ensure!(
         pczt_parts.version == zcash_primitives::transaction::TxVersion::V6,
         "fixture must use transaction V6"
@@ -1461,6 +1512,7 @@ mod tests {
                     external_value: EXTERNAL_VALUE,
                     change_value: CHANGE_VALUE,
                     memo_text: EXTERNAL_MEMO_TEXT,
+                    fee_zat: None,
                 },
             )
             .unwrap();
@@ -1503,6 +1555,7 @@ mod tests {
                     external_value: EXTERNAL_VALUE,
                     change_value: CHANGE_VALUE,
                     memo_text: EXTERNAL_MEMO_TEXT,
+                    fee_zat: None,
                 },
                 ORIGINAL_POST_NU7_TARGET_HEIGHT,
             )

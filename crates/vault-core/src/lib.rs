@@ -166,6 +166,12 @@ pub struct Review {
     pub action_count: u32,
 }
 
+impl Review {
+    pub fn fee_above_standard(&self) -> bool {
+        spend_v2::fee_above_zip317_rev0(self.fee_zat, self.action_count)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewNetwork {

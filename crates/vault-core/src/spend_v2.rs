@@ -22,9 +22,7 @@ use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
 use thiserror::Error;
 use zcash_keys::address::Address as ZcashAddress;
-use zcash_primitives::transaction::fees::zip317::{
-    GRACE_ACTIONS, MARGINAL_FEE, P2PKH_STANDARD_OUTPUT_SIZE,
-};
+use zcash_primitives::transaction::fees::zip317::P2PKH_STANDARD_OUTPUT_SIZE;
 use zcash_protocol::{
     constants::{V5_TX_VERSION, V5_VERSION_GROUP_ID, V6_TX_VERSION, V6_VERSION_GROUP_ID},
     value::MAX_MONEY,
@@ -59,9 +57,9 @@ pub const PROVISIONAL_MAX_TOTAL_ACTIONS: usize = 128;
 pub const PROVISIONAL_MAX_REQUIRED_SIGNATURES: usize = 64;
 pub const PROVISIONAL_MAX_REVIEW_ITEMS: usize = 128;
 pub const PROVISIONAL_MAX_REVIEW_CBOR_BYTES: usize = 64 * 1024;
-// The pinned producer emits the standard ZIP-317 fee exactly. Widen this only
-// with a versioned producer policy and fixtures proving the intended padding.
-pub const PROVISIONAL_MAX_FEE_OVERPAY_ZAT: u64 = 0;
+/// Fixed ZIP-317 revision-0 comparison baseline, not a signing fee limit.
+pub const ZIP317_REV0_MARGINAL_FEE_ZAT: u64 = 5_000;
+const ZIP317_REV0_GRACE_ACTIONS: u32 = 2;
 /// Host-side proof/finalization budget. It is intentionally separate from the compact
 /// signer PCZT budget: frozen valid proven PCZTs are already larger than 64 KiB.
 /// This is a conservative PoC allocation guard, not a measured phone capability.
@@ -102,7 +100,6 @@ pub struct SpendPolicyV2 {
     pub max_required_signatures: usize,
     pub max_review_items: usize,
     pub max_review_cbor_bytes: usize,
-    pub max_fee_overpay_zat: u64,
     allow_dependent: bool,
 }
 
@@ -125,9 +122,6 @@ impl SpendPolicyV2 {
             max_required_signatures: PROVISIONAL_MAX_REQUIRED_SIGNATURES,
             max_review_items: PROVISIONAL_MAX_REVIEW_ITEMS,
             max_review_cbor_bytes: PROVISIONAL_MAX_REVIEW_CBOR_BYTES,
-            // The pinned Vizor producer uses the standard rule exactly. The
-            // reviewed bound remains explicit even though this version is zero.
-            max_fee_overpay_zat: 0,
             allow_dependent: false,
         }
     }
@@ -165,9 +159,6 @@ impl SpendPolicyV2 {
             || self.max_review_cbor_bytes > PROVISIONAL_MAX_REVIEW_CBOR_BYTES
         {
             return Err(SpendError::InvalidPolicy("max_review_cbor_bytes"));
-        }
-        if self.max_fee_overpay_zat > PROVISIONAL_MAX_FEE_OVERPAY_ZAT {
-            return Err(SpendError::InvalidPolicy("max_fee_overpay_zat"));
         }
         Ok(())
     }
@@ -378,6 +369,12 @@ pub struct SpendReviewV2 {
     pub required_signatures: Vec<SignatureLocationV2>,
     pub action_counts: Vec<ActionCountV2>,
     pub resource_usage: ResourceUsageV2,
+}
+
+impl SpendReviewV2 {
+    pub fn fee_above_standard(&self) -> bool {
+        fee_above_zip317_rev0(self.fee_zat, self.resource_usage.total_actions)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -893,7 +890,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         .checked_sub(total_output)
         .ok_or(SpendError::InvalidBalance)?;
     let conventional_fee_zat = conventional_fee(total_actions)?;
-    let fee_overpay_zat = admit_fee(fee_zat, conventional_fee_zat, policy.max_fee_overpay_zat)?;
+    let fee_overpay_zat = fee_zat.saturating_sub(conventional_fee_zat);
 
     let external_payment_zat = outputs
         .iter()
@@ -1448,32 +1445,21 @@ fn transparent_logical_actions(pczt: &Pczt) -> Result<usize, SpendError> {
         .max(serialized_output_bytes.div_ceil(P2PKH_STANDARD_OUTPUT_SIZE)))
 }
 
-fn conventional_fee(logical_actions: usize) -> Result<u64, SpendError> {
-    MARGINAL_FEE
-        .into_u64()
-        .checked_mul(logical_actions.max(GRACE_ACTIONS) as u64)
-        .ok_or(SpendError::Overflow)
+/// Derived comparison only; the caller supplies verified transaction facts.
+/// A u32 action count times the fixed marginal fee always fits u64.
+pub fn zip317_rev0_fee(logical_actions: u32) -> u64 {
+    u64::from(logical_actions.max(ZIP317_REV0_GRACE_ACTIONS)) * ZIP317_REV0_MARGINAL_FEE_ZAT
 }
 
-fn admit_fee(
-    actual_zat: u64,
-    conventional_zat: u64,
-    allowed_overpay_zat: u64,
-) -> Result<u64, SpendError> {
-    let overpay = actual_zat
-        .checked_sub(conventional_zat)
-        .ok_or(SpendError::Underfee {
-            actual_zat,
-            conventional_zat,
-        })?;
-    if overpay > allowed_overpay_zat {
-        return Err(SpendError::ExcessiveFee {
-            actual_zat,
-            conventional_zat,
-            allowed_overpay_zat,
-        });
-    }
-    Ok(overpay)
+/// Presentation warning only; this predicate never refuses a balanced spend.
+pub fn fee_above_zip317_rev0(fee_zat: u64, logical_actions: u32) -> bool {
+    fee_zat > zip317_rev0_fee(logical_actions)
+}
+
+fn conventional_fee(logical_actions: usize) -> Result<u64, SpendError> {
+    ZIP317_REV0_MARGINAL_FEE_ZAT
+        .checked_mul(logical_actions.max(ZIP317_REV0_GRACE_ACTIONS as usize) as u64)
+        .ok_or(SpendError::Overflow)
 }
 
 fn stabilize_review_size(
@@ -2283,19 +2269,6 @@ pub enum SpendError {
     InvalidAddress(String),
     #[error("invalid transaction balance")]
     InvalidBalance,
-    #[error("transaction fee {actual_zat} is below ZIP-317 conventional fee {conventional_zat}")]
-    Underfee {
-        actual_zat: u64,
-        conventional_zat: u64,
-    },
-    #[error(
-        "transaction fee {actual_zat} exceeds ZIP-317 conventional fee {conventional_zat} plus allowed overpay {allowed_overpay_zat}"
-    )]
-    ExcessiveFee {
-        actual_zat: u64,
-        conventional_zat: u64,
-        allowed_overpay_zat: u64,
-    },
     #[error("integer overflow")]
     Overflow,
     #[error("review binding changed")]
@@ -2574,32 +2547,21 @@ mod tests {
     }
 
     #[test]
-    fn zip317_fee_admission_rejects_underfee_and_bounds_overpay() {
-        let mut unsupported_padding = SpendPolicyV2::provisional(NetworkId::Testnet);
-        unsupported_padding.max_fee_overpay_zat = 1;
-        assert_eq!(
-            unsupported_padding.validate(),
-            Err(SpendError::InvalidPolicy("max_fee_overpay_zat"))
-        );
+    fn zip317_revision_zero_is_a_fixed_comparison_without_fee_admission() {
         assert_eq!(conventional_fee(0).unwrap(), 10_000);
         assert_eq!(conventional_fee(18).unwrap(), 90_000);
-        assert_eq!(admit_fee(10_000, 10_000, 0), Ok(0));
-        assert_eq!(
-            admit_fee(9_999, 10_000, 0),
-            Err(SpendError::Underfee {
-                actual_zat: 9_999,
-                conventional_zat: 10_000,
-            })
-        );
-        assert_eq!(admit_fee(15_000, 10_000, 5_000), Ok(5_000));
-        assert_eq!(
-            admit_fee(15_001, 10_000, 5_000),
-            Err(SpendError::ExcessiveFee {
-                actual_zat: 15_001,
-                conventional_zat: 10_000,
-                allowed_overpay_zat: 5_000,
-            })
-        );
+        assert_eq!(conventional_fee(usize::MAX), Err(SpendError::Overflow));
+        assert_eq!(zip317_rev0_fee(0), 10_000);
+        assert_eq!(zip317_rev0_fee(18), 90_000);
+        for (actual, standard, surplus, warning) in [
+            (0u64, 10_000u64, 0u64, false),
+            (2_000, 10_000, 0, false),
+            (10_000, 10_000, 0, false),
+            (15_001, 10_000, 5_001, true),
+        ] {
+            assert_eq!(actual.saturating_sub(standard), surplus);
+            assert_eq!(fee_above_zip317_rev0(actual, 2), warning);
+        }
     }
 
     #[cfg(feature = "native-vault")]

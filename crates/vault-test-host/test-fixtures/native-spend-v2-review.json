@@ -20,6 +20,7 @@
   "expiry_height": 10000040,
   "external_debit_zat": 210000,
   "external_payment_zat": 200000,
+  "fee_above_standard": false,
   "fee_overpay_zat": 0,
   "fee_zat": 10000,
   "inputs": [

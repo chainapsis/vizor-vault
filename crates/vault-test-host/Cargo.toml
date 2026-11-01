@@ -45,7 +45,7 @@ zcash_client_sqlite = { package = "zakura-client-sqlite", version = "=0.1.0-rc9.
 zcash_address = { package = "zakura-address", version = "=4.0.0", default-features = false }
 zcash_keys = { package = "zakura-keys", version = "=4.0.0", default-features = false, features = ["orchard", "transparent-inputs"] }
 zcash_note_encryption = { package = "zakura-note-encryption", version = "=4.0.0" }
-zcash_primitives = { package = "zakura-primitives", version = "=4.0.0" }
+zcash_primitives = { package = "zakura-primitives", version = "=4.0.0", features = ["non-standard-fees"] }
 zcash_protocol = { package = "zakura-protocol", version = "=4.0.0" }
 zip32 = "0.2"
 zip321 = { package = "zakura-zip321", version = "=4.0.0" }

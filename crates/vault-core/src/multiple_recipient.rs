@@ -66,6 +66,12 @@ pub struct MultipleRecipientReview {
     pub action_count: u32,
 }
 
+impl MultipleRecipientReview {
+    pub fn fee_above_standard(&self) -> bool {
+        crate::spend_v2::fee_above_zip317_rev0(self.fee_zat, self.action_count)
+    }
+}
+
 pub struct ValidatedMultipleRecipientRequest {
     exact_pczt: Zeroizing<Vec<u8>>,
     policy: MultipleRecipientPolicy,

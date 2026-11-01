@@ -7,7 +7,7 @@ use vault_core::{
         GovernanceContext, PaddingOpening, RealNoteOpening, context_key, validate_delegation,
     },
     signing_account::SigningAccountContext,
-    spend_v2::{SpendError, SpendPolicyV2, SpendScopeV2, validate_spend_v2},
+    spend_v2::{SpendPolicyV2, SpendScopeV2, validate_spend_v2},
 };
 
 #[path = "support/governance.rs"]
@@ -105,7 +105,7 @@ fn governance_predicate_matches_all_sdk_pczts_and_original_reference_signatures(
 }
 
 #[test]
-fn governance_context_free_pczts_remain_underfee_payments() {
+fn governance_context_free_pczts_keep_delegation_refusal_without_a_payment_fee_floor() {
     for fixture in &FIXTURES {
         let context = account(fixture);
         let account = context.account_context();
@@ -113,8 +113,11 @@ fn governance_context_free_pczts_remain_underfee_payments() {
         for pczt in fixture.pczts {
             let original = request(&context, pczt.to_vec());
             assert!(validate_delegation(&context, policy, &original).is_err());
-            let result = validate_spend_v2(policy, &original, account, SpendScopeV2::Single);
-            assert!(matches!(result, Err(SpendError::Underfee { .. })));
+            let result =
+                validate_spend_v2(policy, &original, account, SpendScopeV2::Single).unwrap();
+            assert_eq!(result.review().fee_zat, 1);
+            assert_eq!(result.review().fee_overpay_zat, 0);
+            assert!(!result.review().fee_above_standard());
         }
     }
 }

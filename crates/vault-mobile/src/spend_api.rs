@@ -712,6 +712,7 @@ struct StrictReviewJson {
     fee_zat: u64,
     conventional_fee_zat: u64,
     fee_overpay_zat: u64,
+    fee_above_standard: bool,
     external_payment_zat: u64,
     external_debit_zat: u64,
     required_signatures: Vec<JsonSignature>,
@@ -737,10 +738,11 @@ fn strict_review_json(bytes: &[u8]) -> Result<StrictReviewJson, ()> {
         let _ = item.pool;
         total.checked_add(item.actions)
     });
-    let fee_matches = value
-        .conventional_fee_zat
-        .checked_add(value.fee_overpay_zat)
-        == Some(value.fee_zat);
+    let fee_matches = value.fee_overpay_zat
+        == value.fee_zat.saturating_sub(value.conventional_fee_zat)
+        && value.fee_above_standard == (value.fee_zat > value.conventional_fee_zat)
+        && value.conventional_fee_zat
+            == vault_core::spend_v2::zip317_rev0_fee(value.resource_usage.total_actions);
     let resources_match = action_total == Some(value.resource_usage.total_actions)
         && usize::try_from(value.resource_usage.required_signatures).ok()
             == Some(value.required_signatures.len())
@@ -875,6 +877,7 @@ fn encode_review_json(
         "fee_zat": review.fee_zat,
         "conventional_fee_zat": review.conventional_fee_zat,
         "fee_overpay_zat": review.fee_overpay_zat,
+        "fee_above_standard": review.fee_above_standard(),
         "external_payment_zat": review.external_payment_zat,
         "external_debit_zat": review.external_debit_zat,
         "required_signatures": review.required_signatures.iter().map(signature_json).collect::<Vec<_>>(),
@@ -1161,6 +1164,7 @@ struct RoundMemberJson<'a> {
     fee_zat: u64,
     conventional_fee_zat: u64,
     fee_overpay_zat: u64,
+    fee_above_standard: bool,
     external_payment_zat: u64,
     external_debit_zat: u64,
     required_signatures: RoundSignatures<'a>,
@@ -1194,6 +1198,7 @@ impl<'a> RoundMemberJson<'a> {
             fee_zat: review.fee_zat,
             conventional_fee_zat: review.conventional_fee_zat,
             fee_overpay_zat: review.fee_overpay_zat,
+            fee_above_standard: review.fee_above_standard(),
             external_payment_zat: review.external_payment_zat,
             external_debit_zat: review.external_debit_zat,
             required_signatures: RoundSignatures(&review.required_signatures),
@@ -1341,6 +1346,7 @@ struct RoundReviewJson<'a, C: Serialize> {
 #[derive(Serialize)]
 struct RoundPaymentContent<'a> {
     fee_zat: u64,
+    fee_above_standard: bool,
     total_leaving_zat: u64,
     pools: RoundAggregatePools<'a>,
     verified_intermediates: RoundIntermediates<'a>,
@@ -1587,6 +1593,9 @@ fn encode_round_review_json_with_cap<'a>(
         },
         content: RoundPaymentContent {
             fee_zat: facts.fee_zat,
+            fee_above_standard: projected
+                .iter()
+                .any(|member| member.review.fee_above_standard),
             total_leaving_zat: facts.total_leaving_zat,
             pools: RoundAggregatePools(facts.pools),
             verified_intermediates: RoundIntermediates(facts.verified_intermediates),
@@ -1634,6 +1643,7 @@ struct StrictRoundMember {
     fee_zat: u64,
     conventional_fee_zat: u64,
     fee_overpay_zat: u64,
+    fee_above_standard: bool,
     external_payment_zat: u64,
     external_debit_zat: u64,
     required_signatures: Vec<JsonSignature>,
@@ -1701,6 +1711,7 @@ struct StrictRoundEnvelope {
 #[serde(deny_unknown_fields)]
 struct StrictPaymentContent {
     fee_zat: u64,
+    fee_above_standard: bool,
     total_leaving_zat: u64,
     pools: Vec<StrictRoundPool>,
     verified_intermediates: Vec<StrictRoundIntermediate>,
@@ -1793,6 +1804,10 @@ fn strict_round_review_json(
         || value.final_round != facts.final_round
         || value.review_binding != hex::encode(facts.review_binding)
         || content.fee_zat != facts.fee_zat
+        || content.fee_above_standard
+            != expected_members
+                .iter()
+                .any(|member| member.review.fee_above_standard)
         || content.total_leaving_zat != facts.total_leaving_zat
         || value.projected_response_geometry.canonical_bytes
             != facts.projected_response_canonical_bytes
@@ -1849,10 +1864,9 @@ fn strict_round_review_json(
             .action_counts
             .iter()
             .try_fold(0u32, |total, item| total.checked_add(item.actions));
-        let fee_matches = member
-            .conventional_fee_zat
-            .checked_add(member.fee_overpay_zat)
-            == Some(member.fee_zat);
+        let fee_matches = member.fee_overpay_zat
+            == member.fee_zat.saturating_sub(member.conventional_fee_zat)
+            && member.fee_above_standard == expected_projection.review.fee_above_standard;
         if envelope.global_ordinal != expected_ordinal
             || u32::try_from(index)
                 .ok()
@@ -1876,6 +1890,7 @@ fn strict_round_review_json(
             || member.fee_zat != expected.fee_zat
             || member.conventional_fee_zat != expected.conventional_fee_zat
             || member.fee_overpay_zat != expected.fee_overpay_zat
+            || member.fee_above_standard != expected_projection.review.fee_above_standard
             || member.external_payment_zat != expected.external_payment_zat
             || member.external_debit_zat != expected.external_debit_zat
             || member.inputs.len() != expected.inputs.len()
@@ -2482,7 +2497,7 @@ fn validate_independent_batch_review(
         ok: true,
         handle: hex::encode(handle.bytes),
         profile: "independent_transaction_batch_v1",
-        review: validated.review(),
+        review: validated.review().into(),
         batch_digest: hex::encode(binding.batch_digest),
         review_hash: hex::encode(binding.review_hash),
         lifetime: review_lifetime.as_json(),
@@ -3591,6 +3606,21 @@ mod tests {
         for mutation in [
             {
                 let mut value = review.clone();
+                value.as_object_mut().unwrap().remove("fee_above_standard");
+                value
+            },
+            {
+                let mut value = review.clone();
+                value["fee_above_standard"] = json!("false");
+                value
+            },
+            {
+                let mut value = review.clone();
+                value["fee_above_standard"] = json!(true);
+                value
+            },
+            {
+                let mut value = review.clone();
                 value["inputs"][0]
                     .as_object_mut()
                     .unwrap()
@@ -4344,6 +4374,24 @@ mod tests {
             review: RoundMemberJson::new(&review, *hash.as_bytes()),
         }];
         for mutate in [
+            |value: &mut Value| {
+                value["content"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("fee_above_standard");
+            },
+            |value: &mut Value| {
+                value["content"]["fee_above_standard"] = json!(true);
+            },
+            |value: &mut Value| {
+                value["content"]["members"][0]["review"]["fee_above_standard"] = json!(true);
+            },
+            |value: &mut Value| {
+                value["content"]["members"][0]["review"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("fee_above_standard");
+            },
             |value: &mut Value| {
                 value["content"]["members"][0]["review"]["inputs"][0]
                     .as_object_mut()

@@ -1291,9 +1291,10 @@ mod tests {
         assert!(matches!(owner.state, SessionState::Reviewing(_)));
         let review: serde_json::Value =
             serde_json::from_slice(&owner.review(&hex::encode(token.bytes), now).unwrap()).unwrap();
-        let expected: serde_json::Value =
-            serde_json::from_str(include_str!("../../../fixtures/native-vault/review.json"))
-                .unwrap();
+        let expected: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/native-vault/native-review.json"
+        ))
+        .unwrap();
         match selected_network() {
             NetworkId::Testnet => assert_eq!(review["review"], expected),
             NetworkId::Mainnet => {
@@ -1426,7 +1427,7 @@ mod tests {
         assert_eq!(review["profile"], "multiple_recipient_v1");
         if selected_network() == NetworkId::Testnet {
             let expected: serde_json::Value = serde_json::from_slice(include_bytes!(
-                "../test-fixtures/multiple-recipient-native-vault/review.json"
+                "../test-fixtures/multiple-recipient-native-vault/native-review.json"
             ))
             .unwrap();
             assert_eq!(review["review"], expected);

@@ -90,6 +90,14 @@ pub struct IndependentBatchReview {
     pub total_debit_zat: u64,
 }
 
+impl IndependentBatchReview {
+    pub fn fee_above_standard(&self) -> bool {
+        self.items
+            .iter()
+            .any(|item| item.review.fee_above_standard())
+    }
+}
+
 pub struct ValidatedIndependentBatchRequest {
     request: IndependentBatchRequest,
     policy: IndependentBatchPolicy,

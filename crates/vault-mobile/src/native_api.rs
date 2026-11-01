@@ -1945,7 +1945,7 @@ mod tests {
         assert_eq!(review["profile"], "multiple_recipient_v1");
         if selected_network() == NetworkId::Testnet {
             let expected_review: Value = serde_json::from_slice(include_bytes!(
-                "../test-fixtures/multiple-recipient-native-vault/review.json"
+                "../test-fixtures/multiple-recipient-native-vault/native-review.json"
             ))
             .unwrap();
             assert_eq!(review["review"], expected_review);

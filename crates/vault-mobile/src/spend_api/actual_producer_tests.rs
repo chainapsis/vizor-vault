@@ -476,3 +476,352 @@ fn opposite_network_corpus_never_reaches_protected_review() {
         );
     }
 }
+
+/// Fresh SDK outputs exercise the fee policy without editing encrypted PCZT values.
+/// Optional exports are public fixtures for the parallel Dart/iOS contract tests.
+#[test]
+fn k4_fee_policy_real_pczt_native_reviews_and_nu7_exports() {
+    use sha2::{Digest as _, Sha256};
+    use vault_core::{SupportedConsensusBranch, native_operation::NativeSigningRoundLimits};
+    use vault_protocol::logical_manifest::{
+        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
+    };
+    use vault_protocol::signing_round::{SigningRoundRequest, SigningRoundRequestChild};
+    let _guard = lock_process_owner_for_test();
+    let output = std::env::var_os("VAULT_FEE_REVIEW_EXPORT_DIR").map(std::path::PathBuf::from);
+    if let Some(path) = &output {
+        assert!(
+            !path.exists(),
+            "public fee export must use a fresh destination"
+        );
+        std::fs::create_dir_all(path).unwrap();
+    }
+    let mut provenance = Vec::new();
+    let network = selected_network();
+    for (era, branch) in [
+        ("nu6_3", SupportedConsensusBranch::Nu6_3),
+        ("nu7", SupportedConsensusBranch::Nu7),
+    ] {
+        for (label, fee, high) in [
+            ("low", 2_000, false),
+            ("standard", 10_000, false),
+            ("high", 50_000, true),
+        ] {
+            reset_process_owner_for_test();
+            let mut words = [0u16; 24];
+            words[23] = 102;
+            let draft = vault_core::native_vault::VaultDraft::restore_for_network(
+                &words,
+                NetworkId::Mainnet,
+            )
+            .unwrap();
+            let answers = draft
+                .confirmation_positions()
+                .map(|index| words[index as usize]);
+            let material = draft.confirm(&answers).unwrap();
+            let payload = material.protected_payload().unwrap();
+            crate::install_viewing_for_test(payload.as_slice());
+            let selected = crate::viewing_api::snapshot().unwrap();
+            let fixture = vault_test_host::fixture::build_vault_fee_fixture_for_network(
+                network, branch, fee, 0,
+            )
+            .unwrap();
+            let child = vault_protocol::SigningRequest::new(
+                vault_protocol::RequestId::new([0x4f; 32]),
+                network,
+                selected
+                    .identity
+                    .signing_account()
+                    .account_context()
+                    .account_commitment(),
+                fixture.signer_pczt.clone(),
+            )
+            .unwrap();
+            let scan = vault_spend_scan_begin();
+            assert_eq!(scan.status, VaultNativeStatus::Ok);
+            let mut status = VaultNativeStatus::Pending;
+            for fragment in encode_ur_fragments(&Message::SigningRequest(child.clone())).unwrap() {
+                status = unsafe {
+                    vault_spend_scan_frame(scan.handle, fragment.as_ptr(), fragment.len())
+                }
+                .status;
+            }
+            assert_eq!(status, VaultNativeStatus::Ok, "{era}/{label}");
+            assert_eq!(
+                vault_spend_camera_stopped(scan.handle),
+                VaultNativeStatus::Ok
+            );
+            let reviewed = vault_custody_spend_review(scan.handle);
+            assert_eq!(reviewed.status, VaultNativeStatus::Ok, "{era}/{label}");
+            let direct_json = copied_buffer(reviewed.review_json);
+            let review = strict_review_json(&direct_json).unwrap();
+            assert_eq!(review.fee_zat, fee);
+            assert_eq!(review.conventional_fee_zat, 10_000);
+            assert_eq!(review.fee_overpay_zat, fee.saturating_sub(10_000));
+            assert_eq!(review.fee_above_standard, high);
+            let approved = vault_spend_begin(reviewed.binding);
+            assert_eq!(approved.status, VaultNativeStatus::Ok);
+            let finished = unsafe {
+                vault_custody_spend_finish(approved.lease, payload.as_ptr(), payload.len())
+            };
+            assert_eq!(finished.status, VaultNativeStatus::Ok, "{era}/{label}");
+            let response_bytes = copied_buffer(finished.response);
+            let Message::SigningResponse(response) =
+                Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), &response_bytes)
+                    .unwrap()
+            else {
+                panic!("signing response")
+            };
+            // Applying every returned signature to the original immutable PCZT
+            // invokes the SDK's original shielded-sighash verification.
+            let mut original =
+                pczt::roles::signer::Signer::new(pczt::Pczt::parse(&fixture.signer_pczt).unwrap())
+                    .unwrap();
+            assert_eq!(
+                response.signatures.len(),
+                fixture.expected_signing_actions.len()
+            );
+            for signature in response.signatures {
+                assert_eq!(signature.pool, vault_protocol::PoolId::Ironwood);
+                original
+                    .apply_ironwood_signature(
+                        signature.action_index as usize,
+                        signature.signature.into(),
+                    )
+                    .unwrap();
+            }
+            assert_eq!(vault_spend_abort(approved.lease), VaultNativeStatus::Ok);
+            let manifest = LogicalSigningManifest::new(
+                LogicalOperationId::new([0x4f; 32]),
+                network,
+                child.account_commitment,
+                vec![LogicalManifestChild::new(
+                    0,
+                    child.request_id,
+                    child.request_digest,
+                )],
+                vec![LogicalManifestRound::new(0, 0, 1)],
+                vec![],
+            )
+            .unwrap();
+            let request = SigningRoundRequest::round_zero(
+                manifest,
+                vec![SigningRoundRequestChild::new(0, child)],
+            )
+            .unwrap();
+            let request_bytes = request.encode().unwrap();
+            let begun = crate::round_api::prepare_round_zero(
+                request,
+                SpendPolicyV2::provisional_exact(network, branch),
+                NativeSigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64)
+                    .unwrap(),
+            )
+            .unwrap();
+            let snapshot = crate::round_api::review(begun.review()).unwrap();
+            let round_json = snapshot.review_json().to_vec();
+            let round: serde_json::Value = serde_json::from_slice(&round_json).unwrap();
+            assert_eq!(round["content"]["fee_above_standard"], high);
+            assert_eq!(
+                round["content"]["members"][0]["review"]["fee_above_standard"],
+                high
+            );
+            assert_eq!(round["content"]["members"][0]["review"]["fee_zat"], fee);
+            assert_eq!(
+                round["content"]["members"][0]["review"]["consensus_branch_id"],
+                u32::from(branch)
+            );
+            if let Some(root) = &output {
+                let directory = root.join(format!("{era}-{label}"));
+                std::fs::create_dir(&directory).unwrap();
+                std::fs::write(directory.join("signer.pczt"), &fixture.signer_pczt).unwrap();
+                std::fs::write(directory.join("spend-review.json"), &direct_json).unwrap();
+                std::fs::write(directory.join("round-review.json"), &round_json).unwrap();
+                std::fs::write(directory.join("round-request.cbor"), request_bytes).unwrap();
+                provenance.push(serde_json::json!({
+                    "case":format!("{era}-{label}"),"builder":"zakura Builder::build_for_pczt with SDK fixed FeeRule",
+                    "network":format!("{network:?}"),"branch":u32::from(branch),"target_height":fixture.target_height,
+                    "fee_zat":fee,"conventional_fee_zat":10_000,"fee_above_standard":high,
+                    "signer_pczt_sha256":hex::encode(Sha256::digest(&fixture.signer_pczt)),
+                    "spend_review_sha256":hex::encode(Sha256::digest(&direct_json)),
+                    "round_review_sha256":hex::encode(Sha256::digest(&round_json)),
+                    "original_pczt_signatures_verified":true,"fixture_bytes_mutated":false,
+                    "proof_generation":"not needed for compact signer view; no proof/finalization claim"
+                }));
+            }
+            drop(snapshot);
+            crate::round_api::terminal_cancel(begun.terminal_cancel()).unwrap();
+            assert!(
+                native_api::with_owner(|owner| matches!(owner.state, SessionState::Idle)).unwrap()
+            );
+        }
+    }
+    if let Some(root) = output {
+        std::fs::write(
+            root.join("provenance.json"),
+            serde_json::to_vec_pretty(&provenance).unwrap(),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn k4_fee_batch_warning_is_any_member_even_below_the_aggregate_baseline() {
+    use vault_core::native_operation::NativeSigningRoundLimits;
+    use vault_core::{SupportedConsensusBranch, native_vault::VaultDraft};
+    use vault_protocol::logical_manifest::{
+        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
+    };
+    use vault_protocol::signing_round::{SigningRoundRequest, SigningRoundRequestChild};
+    use vault_protocol::{
+        BatchId, EffectHash, IndependentBatchRequest, IndependentBatchRequestItem, RequestId,
+        SigningRequest,
+    };
+    let _guard = lock_process_owner_for_test();
+    reset_process_owner_for_test();
+    let network = selected_network();
+    let branch = SupportedConsensusBranch::Nu7;
+    let mut words = [0u16; 24];
+    words[23] = 102;
+    let draft = VaultDraft::restore_for_network(&words, NetworkId::Mainnet).unwrap();
+    let answers = draft
+        .confirmation_positions()
+        .map(|index| words[index as usize]);
+    let material = draft.confirm(&answers).unwrap();
+    let payload = material.protected_payload().unwrap();
+    crate::install_viewing_for_test(payload.as_slice());
+    let selected = crate::viewing_api::snapshot().unwrap();
+    let account = selected.identity.signing_account();
+    for (fees, high) in [
+        ([2_000, 10_000], false),
+        ([15_000, 0], true),
+        ([50_000, 10_000], true),
+    ] {
+        let mut round_children = Vec::new();
+        let items = fees
+            .into_iter()
+            .enumerate()
+            .map(|(index, fee)| {
+                let fixture = vault_test_host::fixture::build_vault_fee_fixture_for_network(
+                    network,
+                    branch,
+                    fee,
+                    index as u8 + 1,
+                )
+                .unwrap();
+                let request_id = RequestId::new([index as u8 + 1; 32]);
+                let request = SigningRequest::new(
+                    request_id,
+                    network,
+                    account.account_context().account_commitment(),
+                    fixture.signer_pczt.clone(),
+                )
+                .unwrap();
+                let validated = vault_core::validate_signing_request(
+                    Policy::exact(network, branch),
+                    &request,
+                    account.account_context(),
+                )
+                .unwrap();
+                let review = validated.review();
+                assert_eq!(review.fee_zat, fee);
+                let item = IndependentBatchRequestItem::new(
+                    index as u32,
+                    request_id,
+                    network,
+                    request.account_commitment,
+                    fixture.signer_pczt,
+                    *validated.review_hash(),
+                    EffectHash::new(*validated.effect_hash()),
+                    review.external.amount_zat,
+                    review.fee_zat,
+                    review
+                        .external
+                        .amount_zat
+                        .checked_add(review.fee_zat)
+                        .unwrap(),
+                )
+                .unwrap();
+                round_children.push(request);
+                item
+            })
+            .collect();
+        let request = IndependentBatchRequest::new(
+            BatchId::new([0x4f; 32]),
+            network,
+            account.account_context().account_commitment(),
+            items,
+        )
+        .unwrap();
+        let validated = validate_independent_batch_request(
+            IndependentBatchPolicy::exact(network, branch),
+            &request,
+            account,
+        )
+        .unwrap();
+        assert_eq!(validated.review().fee_above_standard(), high);
+        let projection = IndependentBatchReviewJson::from(validated.review());
+        let json = serde_json::to_value(projection).unwrap();
+        assert_eq!(json["fee_above_standard"], high);
+        for (index, fee) in fees.into_iter().enumerate() {
+            assert_eq!(
+                json["items"][index]["review"]["fee_above_standard"],
+                fee > 10_000
+            );
+        }
+        if fees == [15_000, 0] {
+            assert!(validated.review().total_fee_zat < 20_000);
+            assert_eq!(json["fee_above_standard"], true);
+        }
+        // Core postcard serialization remains unchanged by JSON-only flags.
+        let core = serde_json::to_value(validated.review()).unwrap();
+        assert!(core.get("fee_above_standard").is_none());
+        assert!(
+            core["items"][0]["review"]
+                .get("fee_above_standard")
+                .is_none()
+        );
+
+        let manifest = LogicalSigningManifest::new(
+            LogicalOperationId::new([0x4f; 32]),
+            network,
+            account.account_context().account_commitment(),
+            round_children
+                .iter()
+                .enumerate()
+                .map(|(index, child)| {
+                    LogicalManifestChild::new(index as u32, child.request_id, child.request_digest)
+                })
+                .collect(),
+            vec![LogicalManifestRound::new(0, 0, round_children.len() as u32)],
+            vec![],
+        )
+        .unwrap();
+        let request = SigningRoundRequest::round_zero(
+            manifest,
+            round_children
+                .into_iter()
+                .enumerate()
+                .map(|(index, child)| SigningRoundRequestChild::new(index as u32, child))
+                .collect(),
+        )
+        .unwrap();
+        let begun = crate::round_api::prepare_round_zero(
+            request,
+            SpendPolicyV2::provisional_exact(network, branch),
+            NativeSigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64)
+                .unwrap(),
+        )
+        .unwrap();
+        let snapshot = crate::round_api::review(begun.review()).unwrap();
+        let round: serde_json::Value = serde_json::from_slice(snapshot.review_json()).unwrap();
+        assert_eq!(round["content"]["fee_above_standard"], high);
+        for (index, fee) in fees.into_iter().enumerate() {
+            assert_eq!(
+                round["content"]["members"][index]["review"]["fee_above_standard"],
+                fee > 10_000
+            );
+        }
+        drop(snapshot);
+        crate::round_api::terminal_cancel(begun.terminal_cancel()).unwrap();
+    }
+}

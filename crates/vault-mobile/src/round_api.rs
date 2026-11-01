@@ -6091,7 +6091,10 @@ mod tests {
             .expect("VAULT_ROUND_REVIEW_EXPORT_PATH");
         let _guard = crate::lock_process_owner_for_test();
         let _selection = install_base_selection();
-        let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+        let request = match std::env::var_os("VAULT_ROUND_REVIEW_REQUEST_PATH") {
+            Some(path) => SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap(),
+            None => retained_round_fixture(RetainedRoundCase::Ordinary).request,
+        };
         let account = crate::viewing_api::snapshot()
             .unwrap()
             .identity
