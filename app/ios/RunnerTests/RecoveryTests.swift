@@ -745,6 +745,115 @@ final class RecoveryTests: XCTestCase {
     }
   }
 
+  #if VAULT_NATIVE_POLISH_CAPTURE
+  func testNativeStatusTitleC10PublicCatalog() throws {
+    try IOSRecoveryStyle.registerFonts()
+    let scene = try waitForForegroundScene()
+    func capture(_ profile: NativePolishCapture.Profile) throws {
+      var window: UIWindow!, previous: UIWindow?
+      var status: IOSNativeStatusContent!, retirement: IOSRetirementViewController!
+      var retirementTitle: IOSNativeTitleLabel!
+      var control: UIViewController!, leftTitle: IOSNativeTitleLabel!
+      var body: IOSNativeTextLabel!, button: IOSRecoveryButton!
+      try onMain {
+        previous = scene.windows.first { $0.isKeyWindow }
+        window = UIWindow(windowScene: scene)
+        window.overrideUserInterfaceStyle = profile.style
+        let shared = UIViewController()
+        shared.view.backgroundColor = IOSRecoveryStyle.ground
+        status = IOSNativeStatusContent(title: IOSNativeCopy.phraseUnlockTitle,
+          body: IOSNativeCopy.phraseUnlockBody)
+        status.translatesAutoresizingMaskIntoConstraints = false
+        shared.view.addSubview(status)
+        NSLayoutConstraint.activate([
+          status.leadingAnchor.constraint(equalTo: shared.view.leadingAnchor),
+          status.trailingAnchor.constraint(equalTo: shared.view.trailingAnchor),
+          status.topAnchor.constraint(equalTo: shared.view.topAnchor),
+          status.bottomAnchor.constraint(equalTo: shared.view.bottomAnchor),
+        ])
+        window.rootViewController = shared; window.makeKeyAndVisible()
+        try NativePolishCapture.record("c10-shared-status", profile: profile,
+          controller: shared, test: self)
+
+        retirement = IOSRetirementViewController()
+        window.rootViewController = retirement
+        NativePolishCapture.apply(profile, to: retirement)
+      }
+      defer { onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() } }
+      NativePolishCapture.awaitEntryEndpoint(controller: retirement, test: self)
+      try onMain {
+        try NativePolishCapture.record("c10-retirement-status", profile: profile,
+          controller: retirement, test: self)
+        retirementTitle = try XCTUnwrap(NativeRecoveryTestUI.descendants(retirement.view)
+          .compactMap { $0 as? IOSNativeTitleLabel }
+          .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.retirementScreen })
+
+        control = UIViewController()
+        control.view.backgroundColor = IOSRecoveryStyle.ground
+        let scroll = IOSNativeOverflowScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false
+        let stack = UIStackView(); stack.axis = .vertical; stack.spacing = 20
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        leftTitle = IOSNativeTitleLabel(size: 28)
+        leftTitle.text = IOSNativeCopy.passphraseTitle; leftTitle.textAlignment = .left
+        body = IOSNativeTextLabel(); body.text = IOSNativeCopy.passphraseExplanation
+        button = IOSRecoveryButton(title: IOSNativeCopy.openWallet, filled: true)
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
+        stack.addArrangedSubview(leftTitle); stack.addArrangedSubview(body); stack.addArrangedSubview(button)
+        control.view.addSubview(scroll); scroll.addSubview(stack)
+        NSLayoutConstraint.activate([
+          scroll.leadingAnchor.constraint(equalTo: control.view.leadingAnchor),
+          scroll.trailingAnchor.constraint(equalTo: control.view.trailingAnchor),
+          scroll.topAnchor.constraint(equalTo: control.view.topAnchor),
+          scroll.bottomAnchor.constraint(equalTo: control.view.bottomAnchor),
+          stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 24),
+          stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -24),
+          stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 24),
+          stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
+          stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
+        ])
+        window.rootViewController = control
+        try NativePolishCapture.record("c10-unclamped-controls", profile: profile,
+          controller: control, test: self)
+
+        let traits = control.traitCollection
+        let expectedStatus = min(IOSRecoveryStyle.serif(28, compatibleWith: traits).pointSize, 42)
+        let expectedTitle = IOSRecoveryStyle.serif(28, compatibleWith: traits).pointSize
+        let expectedBody = IOSRecoveryStyle.font(15, "Regular", compatibleWith: traits).pointSize
+        let expectedButton = IOSRecoveryStyle.font(16, "Medium", compatibleWith: traits).pointSize
+        XCTAssertEqual(status.titleLabel.font.pointSize, expectedStatus, accuracy: 0.01)
+        XCTAssertEqual(retirementTitle.font.pointSize, expectedStatus, accuracy: 0.01)
+        XCTAssertEqual(leftTitle.font.pointSize, expectedTitle, accuracy: 0.01)
+        XCTAssertEqual(body.font.pointSize, expectedBody, accuracy: 0.01)
+        XCTAssertEqual(button.titleLabel?.font.pointSize ?? 0, expectedButton, accuracy: 0.01)
+
+        func lineHeight(_ label: UILabel) -> CGFloat {
+          guard let attributed = label.attributedText, attributed.length > 0,
+                let paragraph = attributed.attribute(.paragraphStyle, at: 0,
+                  effectiveRange: nil) as? NSParagraphStyle else { return label.font.lineHeight }
+          return paragraph.maximumLineHeight
+        }
+        let facts: [String: Any] = [
+          "profile": profile.name, "public_fixture_only": true,
+          "shared_component_not_full_wallet_flow": true,
+          "status_title_point_size": status.titleLabel.font.pointSize,
+          "status_title_line_height": lineHeight(status.titleLabel),
+          "retirement_title_point_size": retirementTitle.font.pointSize,
+          "left_title_point_size": leftTitle.font.pointSize,
+          "body_point_size": body.font.pointSize,
+          "body_line_height": lineHeight(body),
+          "button_point_size": button.titleLabel?.font.pointSize ?? 0,
+          "status_maximum_point_size": 42,
+        ]
+        let attachment = XCTAttachment(data: try JSONSerialization.data(
+          withJSONObject: facts, options: [.sortedKeys]), uniformTypeIdentifier: "public.json")
+        attachment.name = "polish-ios-c10-metrics-\(profile.name).json"
+        attachment.lifetime = .keepAlways; add(attachment)
+      }
+    }
+    for profile in NativePolishCapture.n1Profiles { try capture(profile) }
+  }
+  #endif
+
   func testSecretWordHeaderWrapsLongTitleWithoutScalingOrClipping() throws {
     try IOSRecoveryStyle.registerFonts()
     onMain {
