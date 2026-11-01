@@ -4636,12 +4636,13 @@ class RecoveryInstrumentation : Instrumentation() {
         val expectedKeys = setOf(
             "account_commitment", "action_counts", "consensus_branch_id",
             "conventional_fee_zat", "effect_hash", "expiry_height", "external_debit_zat",
-            "external_payment_zat", "fee_overpay_zat", "fee_zat", "inputs", "network",
+            "external_payment_zat", "fee_above_standard", "fee_overpay_zat", "fee_zat", "inputs", "network",
             "outputs", "pool_balances", "request_digest", "request_id", "required_signatures",
             "resource_usage", "review_hash", "schema_version", "scope", "shielded_sighash",
             "transaction_version",
         )
         check(review.keys().asSequence().toSet() == expectedKeys)
+        check(review.get("fee_above_standard") is Boolean)
         check(review.getString("network") == network)
 
         val outputs = review.getJSONArray("outputs")

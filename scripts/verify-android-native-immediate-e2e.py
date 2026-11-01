@@ -94,7 +94,7 @@ def verify_evidence(case: str, evidence: dict, expected_bytes: bytes, response: 
     review_bytes = packet[224:]
     review = json.loads(review_bytes)
     expected_review = json.loads(expected_bytes)
-    if not isinstance(review, dict) or set(review) != REVIEW_KEYS or review != expected_review:
+    if not isinstance(review, dict) or set(review) != REVIEW_KEYS or review != expected_review or not isinstance(review.get("fee_above_standard"), bool):
         raise RuntimeError("Immediate native schema-2 review differs from the host fixture")
     if (
         review.get("network") != facts["network"]

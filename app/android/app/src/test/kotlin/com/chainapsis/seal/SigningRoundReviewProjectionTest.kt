@@ -35,15 +35,42 @@ class SigningRoundReviewProjectionTest {
         assertTrue(valid(projection()))
     }
 
-    @Test fun acceptsTheUnmodifiedActualRustSchema2PaymentProjection() {
+    @Test fun acceptsTheRustFeeWarningProjectionWithOriginalNativeFacts() {
         val bytes = javaClass.getResourceAsStream("/round-review-schema2.json")!!.use { it.readBytes() }
-        assertEquals(6364, bytes.size)
+        assertEquals(6418, bytes.size)
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
-        assertEquals("8c1cb6fe9cae53e3f8126739375e1a11728229ea547fd87ecc32d05830cd7f6f", digest)
+        assertEquals("dc518aac204715089d36dfa62352392f8ff500d52b2b535bc243577bee3fc4fc", digest)
         val native = actualRustSchema2PaymentReview()
         assertEquals(1, native["roundCount"])
         assertTrue(validSigningRoundReview(native, native["review_binding"] as String) { "mainnet" })
+    }
+
+    @Test fun paymentFeeWarningsRequireNativeBooleansAndAnyMemberAgreement() {
+        val original = actualRustSchema2PaymentReview()
+        fun projected(top: Any?, memberFlag: Any?, omitMember: Boolean = false): Map<String, Any?> {
+            @Suppress("UNCHECKED_CAST")
+            val content = (original["content"] as Map<String, Any?>).toMutableMap()
+            @Suppress("UNCHECKED_CAST")
+            val members = (content["members"] as List<Map<String, Any?>>).map { member ->
+                @Suppress("UNCHECKED_CAST")
+                val review = (member["review"] as Map<String, Any?>).toMutableMap()
+                if (omitMember) review.remove("fee_above_standard") else review["fee_above_standard"] = memberFlag
+                member + ("review" to review)
+            }
+            content["members"] = members
+            if (top == null) content.remove("fee_above_standard") else content["fee_above_standard"] = top
+            return original + ("content" to content)
+        }
+        fun accepted(value: Map<String, Any?>) = validSigningRoundReview(value,
+            original["review_binding"] as String) { "mainnet" }
+        assertTrue(accepted(projected(false, false)))
+        // Android checks the native boolean contract, not a second fee policy.
+        assertTrue(accepted(projected(true, true)))
+        for ((top, member) in listOf(false to true, true to false, 1 to false, false to "false", null to false)) {
+            assertFalse(accepted(projected(top, member)))
+        }
+        assertFalse(accepted(projected(false, false, omitMember = true)))
     }
     @Test fun derivedProjectionBoundsFortyMembersIndependentlyOfLogicalRoundCount() {
         assertTrue(valid(projection(40)))

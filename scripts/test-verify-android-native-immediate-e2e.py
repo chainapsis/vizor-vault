@@ -37,6 +37,7 @@ def review() -> dict:
         "external_debit_zat": 20000,
         "external_payment_zat": 0,
         "fee_overpay_zat": 0,
+        "fee_above_standard": False,
         "fee_zat": 20000,
         "inputs": [],
         "network": "mainnet",
@@ -149,7 +150,7 @@ class AndroidNativeImmediateEvidenceTests(unittest.TestCase):
             camera.index('getStringExtra("vaultNativeCorpusCase")'),
         )
         self.assertIn(
-            "if (nativeProducerProfile == null && nativeCorpusCase == null &&",
+            "val noNativeFixture = nativeProducerProfile == null && nativeCorpusCase == null &&",
             instrumentation,
         )
         self.assertIn("nativeImmediateCase == null", instrumentation)
@@ -206,6 +207,20 @@ class AndroidNativeImmediateEvidenceTests(unittest.TestCase):
         self.assertEqual(
             evidence["reviewVisibility"]["internalAddresses"], ["u1-full-internal"],
         )
+
+    def test_requires_a_native_boolean_fee_warning_even_when_fixture_bytes_match(self):
+        evidence, expected, response = fixture()
+        for flag in (None, 0, "false"):
+            value = json.loads(expected)
+            if flag is None:
+                del value["fee_above_standard"]
+            else:
+                value["fee_above_standard"] = flag
+            changed_bytes = json.dumps(value).encode()
+            changed = copy.deepcopy(evidence)
+            changed["reviewPacketHex"] = (bytes.fromhex(evidence["reviewPacketHex"])[:224] + changed_bytes).hex()
+            with self.subTest(flag=flag), self.assertRaises(RuntimeError):
+                MODULE.verify_evidence("main-immediate-3", changed, changed_bytes, response)
 
     def test_rejects_scope_binding_address_and_lifecycle_mutations(self):
         evidence, expected, response = fixture()

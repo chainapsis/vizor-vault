@@ -32,6 +32,7 @@ def review() -> dict:
         "external_debit_zat": 20000,
         "external_payment_zat": 10000,
         "fee_overpay_zat": 0,
+        "fee_above_standard": False,
         "fee_zat": 20000,
         "inputs": [],
         "network": "mainnet",
@@ -141,10 +142,11 @@ class AndroidNativeCorpusEvidenceTest(unittest.TestCase):
             camera.index('getStringExtra("vaultNativeProducerProfile")'),
         )
         self.assertIn(
-            "if (nativeProducerProfile == null && nativeCorpusCase == null &&",
+            "val noNativeFixture = nativeProducerProfile == null && nativeCorpusCase == null &&",
             instrumentation,
         )
         self.assertIn("nativeImmediateCase == null", instrumentation)
+        self.assertIn("if (noNativeFixture)", instrumentation)
         self.assertIn(
             "project.delete(e2eNativeCorpusQr.get().dir(case))",
             gradle,
@@ -172,6 +174,20 @@ class AndroidNativeCorpusEvidenceTest(unittest.TestCase):
         self.assertEqual(facts["outputs"][0]["role"], "owned_external_payment")
         self.assertEqual(evidence["reviewVisibility"]["paymentAddresses"], ["u1-self"])
         self.assertEqual(evidence["reviewVisibility"]["internalAddresses"], ["u1-change"])
+
+    def test_requires_a_native_boolean_fee_warning_even_when_fixture_bytes_match(self):
+        evidence, expected, response = fixture()
+        for flag in (None, 0, "false"):
+            value = json.loads(expected)
+            if flag is None:
+                del value["fee_above_standard"]
+            else:
+                value["fee_above_standard"] = flag
+            changed_bytes = json.dumps(value).encode()
+            changed = copy.deepcopy(evidence)
+            changed["reviewPacketHex"] = (bytes.fromhex(evidence["reviewPacketHex"])[:224] + changed_bytes).hex()
+            with self.subTest(flag=flag), self.assertRaises(RuntimeError):
+                MODULE.verify_evidence("mainnet-self-payment", changed, changed_bytes, response)
 
     def test_rejects_hidden_or_reclassified_output(self):
         evidence, expected, response = fixture()

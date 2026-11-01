@@ -1134,7 +1134,7 @@ private val SHARED_SPEND_REVIEW_FIELDS = setOf(
     "schema_version", "request_id", "request_digest", "review_hash", "network",
     "account_commitment", "transaction_version", "consensus_branch_id", "expiry_height",
     "scope", "effect_hash", "shielded_sighash", "inputs", "outputs", "pool_balances",
-    "fee_zat", "conventional_fee_zat", "fee_overpay_zat", "external_payment_zat",
+    "fee_zat", "conventional_fee_zat", "fee_overpay_zat", "fee_above_standard", "external_payment_zat",
     "external_debit_zat", "required_signatures", "action_counts", "resource_usage",
 )
 
@@ -1166,7 +1166,7 @@ private val INDEPENDENT_BATCH_REVIEW_ENVELOPE_FIELDS = setOf(
 
 private val INDEPENDENT_BATCH_REVIEW_FIELDS = setOf(
     "network", "account_commitment", "batch_id", "batch_digest", "items",
-    "total_recipient_zat", "total_fee_zat", "total_debit_zat",
+    "total_recipient_zat", "total_fee_zat", "total_debit_zat", "fee_above_standard",
 )
 
 private val INDEPENDENT_BATCH_ITEM_FIELDS = setOf(
@@ -1224,9 +1224,13 @@ private fun validateIndependentBatchReview(value: Map<String, Any?>, batchDigest
         !value["batch_digest"].bytes(32) || (value["batch_digest"] as List<*>).joinToString("") {
             "%02x".format((it as Number).toInt())
         } != batchDigest || !value["total_recipient_zat"].uint() || !value["total_fee_zat"].uint() ||
-        !value["total_debit_zat"].uint()) return false
+        !value["total_debit_zat"].uint() || value["fee_above_standard"] !is Boolean) return false
     val items = value["items"] as? List<*> ?: return false
-    return items.size in 2..4 && items.withIndex().all { (index, raw) ->
+    return value["fee_above_standard"] == items.any { raw ->
+        @Suppress("UNCHECKED_CAST") val item = raw as? Map<String, Any?> ?: return@any false
+        @Suppress("UNCHECKED_CAST") val review = item["review"] as? Map<String, Any?> ?: return@any false
+        review["fee_above_standard"] == true
+    } && items.size in 2..4 && items.withIndex().all { (index, raw) ->
         @Suppress("UNCHECKED_CAST") val item = raw as? Map<String, Any?> ?: return@all false
         @Suppress("UNCHECKED_CAST") val review = item["review"] as? Map<String, Any?> ?: return@all false
         item.keys == INDEPENDENT_BATCH_ITEM_FIELDS && item["index"] == index &&
@@ -1252,10 +1256,10 @@ private fun validateIndependentItemReview(value: Map<String, Any?>): Boolean {
     }
     if (value.keys != setOf(
             "network", "account_commitment", "transaction_version", "consensus_branch_id",
-            "pool", "inputs", "external", "change", "fee_zat", "expiry_height", "action_count",
+            "pool", "inputs", "external", "change", "fee_zat", "fee_above_standard", "expiry_height", "action_count",
         ) || value["network"] !in setOf("mainnet", "testnet") || !value["account_commitment"].bytes(32) ||
         !value["transaction_version"].uint() || !value["consensus_branch_id"].uint() ||
-        value["pool"] != "ironwood" || !value["fee_zat"].uint() || !value["expiry_height"].uint() ||
+        value["pool"] != "ironwood" || !value["fee_zat"].uint() || value["fee_above_standard"] !is Boolean || !value["expiry_height"].uint() ||
         !value["action_count"].uint() || !output(value["external"]) || !output(value["change"])) return false
     val inputs = value["inputs"] as? List<*> ?: return false
     return inputs.isNotEmpty() && inputs.size <= 64 && inputs.all { raw ->
@@ -1476,6 +1480,7 @@ internal fun validateSharedSpendReview(value: Map<String, Any?>): Boolean {
         value["transaction_version"] !in setOf(5, 6) || !(value["consensus_branch_id"].uint()) ||
         !(value["expiry_height"].uint()) || !(value["fee_zat"].uint()) ||
         !(value["conventional_fee_zat"].uint()) || !(value["fee_overpay_zat"].uint()) ||
+        value["fee_above_standard"] !is Boolean ||
         !(value["external_payment_zat"].uint()) || !(value["external_debit_zat"].uint()) ||
         !value["request_id"].hex(32) || !value["request_digest"].hex(32) ||
         !value["review_hash"].hex(32) || !value["account_commitment"].hex(32) ||

@@ -29,7 +29,7 @@ CASES = {
 REVIEW_KEYS = {
     "account_commitment", "action_counts", "consensus_branch_id",
     "conventional_fee_zat", "effect_hash", "expiry_height",
-    "external_debit_zat", "external_payment_zat", "fee_overpay_zat",
+    "external_debit_zat", "external_payment_zat", "fee_above_standard", "fee_overpay_zat",
     "fee_zat", "inputs", "network", "outputs", "pool_balances",
     "request_digest", "request_id", "required_signatures", "resource_usage",
     "review_hash", "schema_version", "scope", "shielded_sighash",
@@ -193,7 +193,7 @@ def verify_evidence(case: str, evidence: dict, expected_bytes: bytes, response: 
     review_bytes = packet[224:]
     review = json.loads(review_bytes)
     expected_review = json.loads(expected_bytes)
-    if not isinstance(review, dict) or set(review) != REVIEW_KEYS or review != expected_review:
+    if not isinstance(review, dict) or set(review) != REVIEW_KEYS or review != expected_review or not isinstance(review.get("fee_above_standard"), bool):
         raise RuntimeError("Native schema-2 review differs from the immutable host fixture")
     if review.get("network") != network:
         raise RuntimeError("Native schema-2 review uses the wrong network")

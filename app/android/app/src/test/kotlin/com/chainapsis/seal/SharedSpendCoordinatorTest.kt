@@ -846,6 +846,7 @@ class SharedSpendCoordinatorTest {
             "fee_zat" to 10_000,
             "conventional_fee_zat" to 10_000,
             "fee_overpay_zat" to 0,
+            "fee_above_standard" to false,
             "external_payment_zat" to 1,
             "external_debit_zat" to 10_001,
             "request_id" to "11".repeat(32),
@@ -872,6 +873,12 @@ class SharedSpendCoordinatorTest {
             "resource_usage" to mapOf("signer_pczt_bytes" to 1, "total_actions" to 1, "required_signatures" to 1, "review_cbor_bytes" to 1),
         )
         assertTrue(validateSharedSpendReview(review()))
+        for (flag in listOf(null, "false", 0)) {
+            val changed = review()
+            if (flag == null) changed.remove("fee_above_standard") else changed["fee_above_standard"] = flag
+            assertFalse(validateSharedSpendReview(changed))
+        }
+        assertTrue(validateSharedSpendReview(review().apply { this["fee_above_standard"] = true }))
         for (source in listOf(null, "otivk", 16, 21)) {
             val changed = review()
             @Suppress("UNCHECKED_CAST")

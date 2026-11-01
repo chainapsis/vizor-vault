@@ -2,7 +2,8 @@ package com.chainapsis.seal
 
 // Lossless typed projection of the verbatim round-review-schema2.json test resource.
 // Emitted by vault-mobile export_actual_schema2_round_review_artifact at
-// 0abed494; byte-identical to the source-contract export; no values are rewritten.
+// 0abed494; original facts are preserved by the Rust fee-warning projection.
+// See app/test/fixtures/fee-warning-projection-provenance.json.
 // Host Android org.json methods are stubs, so the projection validator consumes
 // this generated map while the separate resource pins the original JSON bytes.
 internal fun actualRustSchema2PaymentReview(): Map<String, Any?> = mapOf<String, Any?>(
@@ -27,6 +28,7 @@ internal fun actualRustSchema2PaymentReview(): Map<String, Any?> = mapOf<String,
     ),
     "content" to mapOf<String, Any?>(
         "fee_zat" to 20000,
+        "fee_above_standard" to false,
         "total_leaving_zat" to 30000,
         "pools" to listOf<Any?>(
             mapOf<String, Any?>(
@@ -158,6 +160,7 @@ internal fun actualRustSchema2PaymentReview(): Map<String, Any?> = mapOf<String,
                     "fee_zat" to 20000,
                     "conventional_fee_zat" to 20000,
                     "fee_overpay_zat" to 0,
+                    "fee_above_standard" to false,
                     "external_payment_zat" to 10000,
                     "external_debit_zat" to 30000,
                     "required_signatures" to listOf<Any?>(
