@@ -868,7 +868,7 @@ internal class AndroidRecoveryOverlay(
         (column.layoutParams as LayoutParams).height = LayoutParams.MATCH_PARENT
         column.addView(nativeVizorGlyph(context, glyph, ink, circled = true),
             LinearLayout.LayoutParams(dp(64), dp(64)).apply { gravity = Gravity.CENTER_HORIZONTAL })
-        column.addView(NativeVizorTitle(context, 28f).apply {
+        column.addView(NativeVizorTitle(context, 28f, NativeVizorTitleRole.STATUS).apply {
             text = title; typeface = style.title; setTextColor(heading); gravity = Gravity.CENTER
             isAccessibilityHeading = true; isSaveEnabled = false
             id = R.id.vault_native_recovery_title

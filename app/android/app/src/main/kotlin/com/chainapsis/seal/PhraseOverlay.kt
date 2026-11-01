@@ -83,7 +83,7 @@ internal class AndroidPhraseOverlay(
             nativeSecretWordClose(context, resources.getString(R.string.native_cancel), ground, heading) { close() }))
         column.addView(nativeVizorGlyph(context, NativeVizorGlyph.LOCK, heading, circled = true),
             LinearLayout.LayoutParams(dp(64), dp(64)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(24) })
-        column.addView(heading(resources.getString(R.string.native_phrase_unlock_title), 28f).apply {
+        column.addView(heading(resources.getString(R.string.native_phrase_unlock_title), 28f, NativeVizorTitleRole.STATUS).apply {
             maxWidth = dp(310)
         }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         column.addView(text(resources.getString(R.string.native_phrase_unlock_body), 16f, regular, body, 10).apply {
@@ -209,7 +209,7 @@ internal class AndroidPhraseOverlay(
         setPadding(0, dp(top), 0, 0)
         isSaveEnabled = false; setTextIsSelectable(false)
     }
-    private fun heading(value: String, size: Float = 24f) = NativeVizorTitle(context, size).apply {
+    private fun heading(value: String, size: Float = 24f, role: NativeVizorTitleRole = NativeVizorTitleRole.STANDARD) = NativeVizorTitle(context, size, role).apply {
         text = value; typeface = style.title; setTextColor(heading); isSaveEnabled = false
         setLineSpacing(0f, 1.2f)
         isAccessibilityHeading = true
