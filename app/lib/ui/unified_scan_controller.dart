@@ -151,11 +151,16 @@ final class UnifiedScanController extends ChangeNotifier {
     'camera_permission',
     'network_mismatch',
     'resource_limit',
+    'unsupported_address',
+    'consensus_branch_expiry',
     'unsupported_request',
     'unsupported_version',
     'one_time_address_verification_disabled',
     'storage',
     'native',
+    'invalid_input',
+    'binding_mismatch',
+    'signing_failed',
   };
   static const _localSupportCodes = {
     _genericSupportCode,
@@ -940,6 +945,12 @@ final class UnifiedScanController extends ChangeNotifier {
       ControllerMessageCode.cameraPermissionRequired,
     ),
     'network_mismatch' => networkMismatchMessage,
+    'invalid_input' => SharedRequestController.invalidInputMessage,
+    'binding_mismatch' => SharedRequestController.bindingMismatchMessage,
+    'signing_failed' => SharedRequestController.signingFailedMessage,
+    'unsupported_address' => SharedRequestController.unsupportedAddressMessage,
+    'consensus_branch_expiry' =>
+      SharedRequestController.consensusBranchExpiryMessage,
     'resource_limit' => SharedRequestController.resourceLimitMessage,
     'one_time_address_verification_disabled' =>
       SharedRequestController.oneTimeAddressVerificationDisabledMessage,

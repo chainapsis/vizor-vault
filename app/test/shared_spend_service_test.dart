@@ -669,7 +669,13 @@ void main() {
     ) as SharedSpendError;
     expect(limited.failure.code, 'resource_limit');
 
-    for (final code in ['unsupported_request', 'unsupported_version']) {
+    for (final code in [
+      'invalid_input',
+      'binding_mismatch',
+      'signing_failed',
+      'unsupported_request',
+      'unsupported_version',
+    ]) {
       final refusal = SharedSpendEvent.fromNative(
         _event('error', {'code': code}),
       ) as SharedSpendError;
@@ -823,6 +829,9 @@ void main() {
         ('vault_corrupt', 'corrupt'),
         ('vault_storage', 'storage'),
         ('vault_native', 'native'),
+        ('vault_invalid_input', 'invalid_input'),
+        ('vault_binding_mismatch', 'binding_mismatch'),
+        ('vault_signing_failed', 'signing_failed'),
         ('vault_camera_permission', 'camera_permission'),
         ('vault_network_mismatch', 'network_mismatch'),
         (

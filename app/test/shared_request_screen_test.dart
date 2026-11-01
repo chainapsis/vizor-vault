@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/custody_fault.dart';
+import 'package:vault/data/native_service.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/data/qr_lifetime.dart';
@@ -720,6 +721,64 @@ Future<void> _captureVault2064SendDetails(
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   final rigs = <_ScreenRig>[];
+
+  for (final (code, title, body, retry) in [
+    (
+      'invalid_input',
+      ScreenCopy.requestMalformed,
+      ScreenCopy.retryUnreadableRequest,
+      true,
+    ),
+    (
+      'binding_mismatch',
+      ScreenCopy.requestAccountMismatch,
+      ScreenCopy.checkRequestAccount,
+      false,
+    ),
+    (
+      'signing_failed',
+      ScreenCopy.requestSigningFailed,
+      ScreenCopy.prepareNewRequest,
+      false,
+    ),
+  ]) {
+    testWidgets(
+      'local refusal $code shows its cause and the appropriate next action',
+      (tester) async {
+        final service = RecordingSharedSpendService();
+        service.onStart = (_) async => throw NativeFailure(code);
+        service.installChannel();
+        final controller = SharedRequestController(
+          service,
+          camera: _AllowedCamera(),
+          waitForHiddenFrame: () async {},
+        );
+        addTearDown(service.dispose);
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: SharedRequestScreen(
+              controller: controller,
+              onExit: () async {},
+              presentationService: _PresentationService(),
+            ),
+          ),
+        );
+        final starting = controller.start();
+        await _pumpFrames(tester, count: 12);
+        await starting;
+        expect(find.text(title), findsOneWidget);
+        expect(find.text(body), findsOneWidget);
+        expect(
+          find.text(ScreenCopy.tryAgain),
+          retry ? findsOneWidget : findsNothing,
+        );
+        expect(find.text("Request could not be opened"), findsNothing);
+        expect(find.textContaining('Update'), findsNothing);
+        expect(service.approvals, isEmpty);
+      },
+    );
+  }
 
   setUpAll(loadCaptureFonts);
   setUp(

@@ -893,6 +893,15 @@ String? _requestStatusMessage(SharedRequestController controller) {
   if (message == null) {
     return ScreenCopy.requestScanGuidance;
   }
+  if (message == SharedRequestController.bindingMismatchMessage) {
+    return ScreenCopy.checkRequestAccount;
+  }
+  if (message == SharedRequestController.invalidInputMessage) {
+    return ScreenCopy.retryUnreadableRequest;
+  }
+  if (message == SharedRequestController.signingFailedMessage) {
+    return ScreenCopy.prepareNewRequest;
+  }
   if (message == SharedRequestController.wrongNetworkMessage) {
     return ScreenCopy.wrongNetworkCause;
   }
@@ -951,6 +960,8 @@ Widget? _supportDetails(SharedRequestController controller) {
 
 bool _needsNewPreparation(SharedRequestController controller) => {
   SharedRequestController.wrongNetworkMessage,
+  SharedRequestController.bindingMismatchMessage,
+  SharedRequestController.signingFailedMessage,
   SharedRequestController.resourceLimitMessage,
   SharedRequestController.unsupportedAddressMessage,
   SharedRequestController.oneTimeAddressVerificationDisabledMessage,
@@ -994,6 +1005,15 @@ bool _needsNewPreparation(SharedRequestController controller) => {
   }
   if (message == SharedRequestController.walletAccessMessage) {
     return (icon: VaultGlyph.wallet, title: ScreenCopy.walletAccessUnavailable);
+  }
+  if (message == SharedRequestController.invalidInputMessage) {
+    return (icon: VaultGlyph.qr, title: ScreenCopy.requestMalformed);
+  }
+  if (message == SharedRequestController.bindingMismatchMessage) {
+    return (icon: VaultGlyph.wallet, title: ScreenCopy.requestAccountMismatch);
+  }
+  if (message == SharedRequestController.signingFailedMessage) {
+    return (icon: VaultGlyph.warning, title: ScreenCopy.requestSigningFailed);
   }
   if (message == SharedRequestController.resourceLimitMessage) {
     return (icon: VaultGlyph.warning, title: ScreenCopy.requestExceedsLimits);

@@ -1985,9 +1985,12 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
-  func testCoordinatorTypesOnlyCanonicalUnsupportedRequestAndVersionFailures() {
+  func testCoordinatorPreservesOnlyCanonicalTypedRequestRefusals() {
     onMain {
       for (status, expectedCode): (UInt32, String) in [
+        (1, "invalid_input"), (3, "binding_mismatch"), (8, "signing_failed"),
+        (11, "network_mismatch"), (13, "resource_limit"), (19, "unsupported_address"),
+        (20, "consensus_branch_expiry"), (21, "one_time_address_verification_disabled"),
         (22, "unsupported_request"), (23, "unsupported_version"),
       ] {
         let gate = IOSVaultStorageGate()
@@ -3008,9 +3011,12 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
-  func testSigningRoundTypesOnlyCanonicalUnsupportedRequestAndVersionFailures() {
+  func testSigningRoundPreservesOnlyCanonicalTypedRequestRefusals() {
     onMain {
       for (status, expectedCode): (UInt32, String) in [
+        (1, "invalid_input"), (3, "binding_mismatch"), (8, "signing_failed"),
+        (11, "network_mismatch"), (13, "resource_limit"), (19, "unsupported_address"),
+        (20, "consensus_branch_expiry"), (21, "one_time_address_verification_disabled"),
         (22, "unsupported_request"), (23, "unsupported_version"),
       ] {
         let id = String(repeating: status == 22 ? "2" : "3", count: 64)

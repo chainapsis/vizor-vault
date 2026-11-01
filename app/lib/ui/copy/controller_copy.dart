@@ -38,6 +38,9 @@ String controllerMessageText(
   ControllerMessageCode.walletAccessFailed => 'Could not open your wallet on this phone. Review recovery steps before trying again.',
   ControllerMessageCode.signingNetworkUnverified =>
     'The signing network could not be verified.',
+  ControllerMessageCode.requestMalformed => "This request couldn't be read. Scan it again. If it still cannot be read, create a new request in your wallet app.",
+  ControllerMessageCode.requestAccountMismatch => "This request doesn't match this wallet. Check that your wallet app is connected to this account, then create the request again.",
+  ControllerMessageCode.requestSigningFailed => "This request couldn't be signed. Return to your wallet app to prepare a new request.",
   ControllerMessageCode.requestResourceLimit => 'This request exceeds the supported limits. Return to your wallet app to prepare a new request.',
   ControllerMessageCode.unsupportedRequest => "Vizor Vault can’t read this signing request. Update Vizor Vault, then create a new request in your wallet app.",
   ControllerMessageCode.unsupportedRequestVersion => "This signing request uses a format Vizor Vault doesn’t support. Update Vizor Vault, then create a new request in your wallet app.",

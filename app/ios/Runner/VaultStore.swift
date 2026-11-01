@@ -9,6 +9,7 @@ enum IOSVaultFailure: Error, Equatable {
   case alreadyExists, missing, corrupt, storage, native, invalidInput, passphraseMismatch
   case resourceLimit, unsupportedAddress, consensusBranchExpiry, oneTimeAddressVerificationDisabled
   case unsupportedRequest, unsupportedVersion
+  case bindingMismatch, signingFailed
   case custodyMissing, custodyCorrupt
   /// Request or native-selected transaction network mismatch.
   case networkMismatch
@@ -27,8 +28,27 @@ enum IOSVaultFailure: Error, Equatable {
     case .authenticationRequired: return "vault_authentication_required"
     case .authenticationCancelled: return "vault_authentication_cancelled"
     case .invalidInput: return "vault_invalid_input"
+    case .bindingMismatch: return "vault_binding_mismatch"
+    case .signingFailed: return "vault_signing_failed"
     case .passphraseMismatch: return "vault_passphrase_mismatch"
     default: return "vault_\(self)"
+    }
+  }
+
+  /// Typed request refusals only; custody and cleanup status policies stay at their call sites.
+  static func requestRefusal(_ status: UInt32) -> Self? {
+    switch status {
+    case 1: return .invalidInput
+    case 3: return .bindingMismatch
+    case 8: return .signingFailed
+    case 11: return .networkMismatch
+    case 13: return .resourceLimit
+    case 19: return .unsupportedAddress
+    case 20: return .consensusBranchExpiry
+    case 21: return .oneTimeAddressVerificationDisabled
+    case 22: return .unsupportedRequest
+    case 23: return .unsupportedVersion
+    default: return nil
     }
   }
 
@@ -1272,7 +1292,7 @@ private final class IOSVaultStore {
             case 22: return .failure(.unsupportedRequest)
             case 23: return .failure(.unsupportedVersion)
 
-            default: return .failure(.native)
+            default: return .failure(IOSVaultFailure.requestRefusal(native.status) ?? .native)
             }
           }
           let binding = IOSSharedSpendBinding(taking: &nativeBinding)
@@ -1313,7 +1333,7 @@ private final class IOSVaultStore {
             case 22: return .failure(.unsupportedRequest)
             case 23: return .failure(.unsupportedVersion)
 
-            default: return .failure(.native)
+            default: return .failure(IOSVaultFailure.requestRefusal(response.status) ?? .native)
             }
           }
           return .success(.sharedSpendResponse(transferred, response))
@@ -1343,7 +1363,7 @@ private final class IOSVaultStore {
             case 21: failure = .oneTimeAddressVerificationDisabled
             case 22: failure = .unsupportedRequest
             case 23: failure = .unsupportedVersion
-            default: failure = .native
+            default: failure = IOSVaultFailure.requestRefusal(native.status) ?? .native
             }
             diagnostics?.fail(failure.diagnosticReason, nativeStatus: native.status)
             return .failure(failure)
@@ -1464,7 +1484,7 @@ private final class IOSVaultStore {
           case 21: return .failure(.oneTimeAddressVerificationDisabled)
           case 22: return .failure(.unsupportedRequest)
           case 23: return .failure(.unsupportedVersion)
-          default: return .failure(.native)
+          default: return .failure(IOSVaultFailure.requestRefusal(native.status) ?? .native)
           }
         }
         let binding = IOSSharedSpendBinding(taking: &nativeBinding)
@@ -1491,7 +1511,7 @@ private final class IOSVaultStore {
         case 21: return .failure(.oneTimeAddressVerificationDisabled)
         case 22: return .failure(.unsupportedRequest)
         case 23: return .failure(.unsupportedVersion)
-        default: return .failure(.native)
+        default: return .failure(IOSVaultFailure.requestRefusal(native.status) ?? .native)
         }
       }
       let binding = IOSSharedSpendBinding(taking: &nativeBinding)
@@ -1532,7 +1552,7 @@ private final class IOSVaultStore {
       case 21: return .failure(.oneTimeAddressVerificationDisabled)
       case 22: return .failure(.unsupportedRequest)
       case 23: return .failure(.unsupportedVersion)
-      default: return .failure(.native)
+      default: return .failure(IOSVaultFailure.requestRefusal(native.status) ?? .native)
       }
     }
     guard IOSSharedSpendBinding.hex(native.review) == IOSSharedSpendBinding.hex(token),
@@ -2889,12 +2909,12 @@ final class IOSVaultCoordinator {
       guard begun.status == 0, nonzero else {
         guard !nonzero else { latchCleanupFault(custody); return .storage }
         switch begun.status {
-        case 3: return .native
+        case 3: return .bindingMismatch
         case 4: return .busy
         case 5: return .expired
         case 7: return .unavailable
         case 21: return .oneTimeAddressVerificationDisabled
-        default: return .native
+        default: return IOSVaultFailure.requestRefusal(begun.status) ?? .native
         }
       }
       let phase = sessions.phaseSpend(begun.lease)
@@ -3066,7 +3086,7 @@ final class IOSVaultCoordinator {
         case 7, 14, 15: mapped = .unavailable
         case 13: mapped = .resourceLimit
         case 21: mapped = .oneTimeAddressVerificationDisabled
-        default: mapped = .native
+        default: mapped = IOSVaultFailure.requestRefusal(begun.status) ?? .native
         }
         diagnostics.fail(mapped.diagnosticReason, nativeStatus: begun.status)
         return mapped
@@ -3197,7 +3217,7 @@ final class IOSVaultCoordinator {
         case 21: failure = .oneTimeAddressVerificationDisabled
         case 22: failure = .unsupportedRequest
         case 23: failure = .unsupportedVersion
-        default: failure = .native
+        default: failure = IOSVaultFailure.requestRefusal(native.status) ?? .native
         }
         diagnostics.fail(failure.diagnosticReason, nativeStatus: native.status)
         parsed = .failure(failure)
@@ -3245,7 +3265,9 @@ final class IOSVaultCoordinator {
       guard lease.status == 0 else {
         lifetime.cancel(ticket)
         switch lease.status {
-        case 1, 2, 3: return .native
+        case 1: return .invalidInput
+        case 2: return .native
+        case 3: return .bindingMismatch
         case 4: return .busy
         case 5: return .expired
         case 7: return .unavailable

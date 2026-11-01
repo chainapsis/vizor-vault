@@ -610,6 +610,13 @@ abstract final class ScreenCopy {
   static const cancelScan = 'Cancel scan';
   static const requestScanGuidance =
       'Show the request QR in your wallet app, then scan it here.';
+  static const retryUnreadableRequest =
+      'Scan the request again. If it still cannot be read, create a new request in your wallet app.';
+  static const requestMalformed = "Request couldn't be read";
+  static const requestAccountMismatch = "Request doesn't match this wallet";
+  static const requestSigningFailed = "Couldn't sign this request";
+  static const checkRequestAccount =
+      'Check that your wallet app is connected to this account, then create the request again.';
   static const prepareNewRequest =
       'Return to your wallet app to prepare a new request.';
   static const checkWalletBeforeSigning =

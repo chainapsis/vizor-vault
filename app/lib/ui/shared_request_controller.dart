@@ -57,6 +57,9 @@ const _responseFailureCodes = {
   'custody_corrupt',
   'storage',
   'native',
+  'invalid_input',
+  'binding_mismatch',
+  'signing_failed',
   'camera_permission',
   'network_mismatch',
   'resource_limit',
@@ -196,6 +199,15 @@ final class SharedRequestController extends ChangeNotifier {
   );
   static const wrongNetworkMessage = ControllerMessage(
     ControllerMessageCode.signingNetworkUnverified,
+  );
+  static const invalidInputMessage = ControllerMessage(
+    ControllerMessageCode.requestMalformed,
+  );
+  static const bindingMismatchMessage = ControllerMessage(
+    ControllerMessageCode.requestAccountMismatch,
+  );
+  static const signingFailedMessage = ControllerMessage(
+    ControllerMessageCode.requestSigningFailed,
   );
   static const resourceLimitMessage = ControllerMessage(
     ControllerMessageCode.requestResourceLimit,
@@ -1945,6 +1957,9 @@ final class SharedRequestController extends ChangeNotifier {
     NativeFailure(code: 'camera_permission') => const ControllerMessage(
       ControllerMessageCode.cameraPermissionRequired,
     ),
+    NativeFailure(code: 'invalid_input') => invalidInputMessage,
+    NativeFailure(code: 'binding_mismatch') => bindingMismatchMessage,
+    NativeFailure(code: 'signing_failed') => signingFailedMessage,
     NativeFailure(code: 'network_mismatch') => wrongNetworkMessage,
     NativeFailure(code: 'resource_limit') when !signing => resourceLimitMessage,
     NativeFailure(code: 'unsupported_request') => const ControllerMessage(
