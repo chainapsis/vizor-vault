@@ -579,6 +579,22 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                           MainAxisAlignment.start,
                                       children: [
                                         if (showingResponse) ...[
+                                          if (roundLabel != null) ...[
+                                            Text(
+                                              roundLabel,
+                                              textAlign: TextAlign.center,
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodySmall
+                                                  ?.copyWith(
+                                                    color:
+                                                        context.secondaryText,
+                                                    fontSize: 14,
+                                                    height: 21 / 14,
+                                                  ),
+                                            ),
+                                            const SizedBox(height: 8),
+                                          ],
                                           Text(
                                             votingRound != null
                                                 ? ScreenCopy
