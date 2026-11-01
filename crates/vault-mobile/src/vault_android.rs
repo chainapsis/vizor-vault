@@ -1500,7 +1500,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendRenderResponse
             };
             return native_packet(&env, status, &[]).unwrap_or(ptr::null_mut());
         }
-        let Ok(response) = env.convert_byte_array(&response) else {
+        let Ok(response) = env.convert_byte_array(&response).map(Zeroizing::new) else {
             return ptr::null_mut();
         };
         // SAFETY: The owned response remains live through the native call.

@@ -1862,6 +1862,9 @@ impl BoundedUrReassembler {
                 .message()
                 .map_err(|_| Error::InvalidUrFraming)?
                 .ok_or(Error::InvalidUrFraming)?;
+            if Crc::<u32>::new(&CRC_32_ISO_HDLC).checksum(&bytes) != metadata.checksum {
+                return Err(Error::MixedSession);
+            }
             let result = decode_ur_bytes_payload(&bytes, decode);
             self.reset();
             return result.map(BoundedReceiveStatus::Complete);
