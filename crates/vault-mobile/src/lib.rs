@@ -378,6 +378,7 @@ enum StableError {
     InvalidInput,
     InvalidUtf8,
     InvalidJson,
+    #[cfg(test)]
     InvalidHex,
     InvalidAccount,
     InvalidRequest,
@@ -403,6 +404,7 @@ impl StableError {
             Self::InvalidInput => "invalid_input",
             Self::InvalidUtf8 => "invalid_utf8",
             Self::InvalidJson => "invalid_json",
+            #[cfg(test)]
             Self::InvalidHex => "invalid_hex",
             Self::InvalidAccount => "invalid_account",
             Self::InvalidRequest => "invalid_request",
@@ -489,6 +491,7 @@ struct OkResponse {
     ok: bool,
 }
 
+#[cfg(test)]
 #[derive(Serialize)]
 struct ScanBeginResponse {
     ok: bool,
@@ -1037,6 +1040,7 @@ fn map_request_decode_error(error: vault_protocol::Error) -> StableError {
     }
 }
 
+#[cfg(test)]
 fn decode_hex(value: &str) -> Result<Vec<u8>, StableError> {
     if value.len() > MAX_INPUT_BYTES * 2 || !value.len().is_multiple_of(2) {
         return Err(StableError::InvalidHex);

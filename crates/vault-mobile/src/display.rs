@@ -1,7 +1,9 @@
 //! Bounded QR presentation, with no spending authorization or key access.
 
+#[cfg(test)]
+use crate::decode_hex;
 use crate::{
-    SigningProfile, StableError, decode_hex,
+    SigningProfile, StableError,
     native_api::{NativeDisplayBinding, ResponseAuthority},
     selected_network, serialize_json,
 };
