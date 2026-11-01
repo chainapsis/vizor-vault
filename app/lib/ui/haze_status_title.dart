@@ -23,7 +23,7 @@ class HazeStatusTitle extends StatelessWidget {
         color: color ?? Theme.of(context).colorScheme.onSurface,
       ),
     );
-    final scaler = MediaQuery.textScalerOf(context);
+    final scaler = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5);
     final direction = Directionality.of(context);
     final locale = Localizations.maybeLocaleOf(context);
     return LayoutBuilder(

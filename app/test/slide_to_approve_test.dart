@@ -702,6 +702,17 @@ void main() {
 
     final gesture = await startSlide(tester);
     await gesture.moveTo(track.center);
+    await tester.pump();
+    final labelOpacity = tester.widget<Opacity>(
+      find
+          .ancestor(
+            of: find.byKey(const ValueKey('slide-to-approve-label')),
+            matching: find.byType(Opacity),
+          )
+          .first,
+    );
+    expect(labelOpacity.opacity, lessThan(1));
+    expect(labelOpacity.opacity, greaterThanOrEqualTo(0));
     await gesture.up();
     await tester.pump();
     expect(

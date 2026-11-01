@@ -303,11 +303,7 @@ class _SlideToApproveState extends State<SlideToApprove>
     Key? key,
   }) => Opacity(
     // Fade before the handle reaches the lettering; the control owns semantics.
-    opacity: _completed
-        ? 0
-        : HazeMotion.reduced(context)
-        ? 1
-        : (1 - _position.value / .6).clamp(0.0, 1.0),
+    opacity: _completed ? 0 : (1 - _position.value / .6).clamp(0.0, 1.0),
     child: Padding(
       padding: EdgeInsets.fromLTRB(knobDiameter + 8, 8, 12, 8),
       child: Center(

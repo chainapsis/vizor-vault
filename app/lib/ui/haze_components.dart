@@ -685,22 +685,33 @@ class HazeAmountText extends StatelessWidget {
   final String? semanticsLabel;
 
   @override
-  Widget build(BuildContext context) => Text.rich(
-    TextSpan(
-      style: (style ?? const TextStyle()).copyWith(
-        fontFeatures:
-            style?.fontFeatures ?? const [FontFeature.tabularFigures()],
+  Widget build(BuildContext context) => FittedBox(
+    fit: BoxFit.scaleDown,
+    alignment: switch (textAlign) {
+      TextAlign.end => AlignmentDirectional.centerEnd,
+      TextAlign.right => Alignment.centerRight,
+      TextAlign.center => Alignment.center,
+      _ => AlignmentDirectional.centerStart,
+    },
+    child: Text.rich(
+      TextSpan(
+        style: (style ?? const TextStyle()).copyWith(
+          fontFeatures:
+              style?.fontFeatures ?? const [FontFeature.tabularFigures()],
+        ),
+        children: hazeAmountSpans(
+          context,
+          amount,
+          sign: sign,
+          unit: unit,
+          unitStyle: unitStyle,
+        ),
       ),
-      children: hazeAmountSpans(
-        context,
-        amount,
-        sign: sign,
-        unit: unit,
-        unitStyle: unitStyle,
-      ),
+      textAlign: textAlign,
+      softWrap: false,
+      maxLines: 1,
+      semanticsLabel: semanticsLabel ?? '$sign${formatZat(amount)}',
     ),
-    textAlign: textAlign,
-    semanticsLabel: semanticsLabel ?? '$sign${formatZat(amount)}',
   );
 }
 

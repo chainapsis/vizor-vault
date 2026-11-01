@@ -144,10 +144,13 @@ class HazeStatusPanel extends StatelessWidget {
         secondary,
       ],
       if (supportDetails case final details?)
-        HazeDetailsRow(
-          label: ScreenCopy.detailsForSupport,
-          semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
-          child: details,
+        HazeSurface(
+          padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.md),
+          child: HazeDetailsRow(
+            label: ScreenCopy.detailsForSupport,
+            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
+            child: details,
+          ),
         ),
     ];
     if (centerContent) {

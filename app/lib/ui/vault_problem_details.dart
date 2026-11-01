@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'copy/screen_copy.dart';
+import 'design_tokens.dart';
+import 'haze_components.dart';
 import 'vault_problem.dart';
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
@@ -16,10 +18,13 @@ class VaultProblemDetails extends StatelessWidget {
     final details = content(problem);
     return details == null
         ? const SizedBox.shrink()
-        : HazeDetailsRow(
-            label: ScreenCopy.detailsForSupport,
-            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
-            child: details,
+        : HazeSurface(
+            padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.md),
+            child: HazeDetailsRow(
+              label: ScreenCopy.detailsForSupport,
+              semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
+              child: details,
+            ),
           );
   }
 

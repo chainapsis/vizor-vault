@@ -155,7 +155,7 @@ void main() {
         ),
       );
       final paragraph = _paragraph(tester);
-      expect(paragraph.textScaler, scaler);
+      expect(paragraph.textScaler.scale(28), scaler.scale(28).clamp(0, 42));
       expect(paragraph.textDirection, TextDirection.rtl);
       expect(paragraph.locale, const Locale('en', 'GB'));
       expect(paragraph.text.style!.letterSpacing, 2);
@@ -190,7 +190,7 @@ void main() {
       );
       final paragraph = _paragraph(tester);
       expect(paragraph.text.style!.fontSize, 16);
-      expect(paragraph.textScaler.scale(16), 32);
+      expect(paragraph.textScaler.scale(16), 24);
       expect(_wordWidth(paragraph, word), greaterThan(100));
       expect(
         paragraph.getBoxesForSelection(
