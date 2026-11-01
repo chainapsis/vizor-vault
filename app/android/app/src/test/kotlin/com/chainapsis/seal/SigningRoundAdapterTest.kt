@@ -33,6 +33,8 @@ internal class RoundScheduler : VaultScheduler {
 
 internal class RoundNativeFake : SigningRoundNative {
     var frameStatusOverride: Int? = null
+    var framePacketOverride: ByteArray? = null
+    var returnedScanPacket: ByteArray? = null
     var frameState = 3
     var uniqueOverride: Int? = null
     var expectedOverride: Int? = null
@@ -66,11 +68,10 @@ internal class RoundNativeFake : SigningRoundNative {
     override fun begin() = packet(
         scan, number(0), number(0), number(lifetimeKind), number(remaining), number(beginState),
     ).also { begins++; beginDelay() }
-    override fun frame(scan: ByteArray, fragment: ByteArray) = packet(this.scan, number(uniqueOverride ?: 1),
+    override fun frame(scan: ByteArray, fragment: ByteArray) = (framePacketOverride?.copyOf() ?: packet(this.scan, number(uniqueOverride ?: 1),
         number(expectedOverride ?: if (frameState == 3) 1 else 2), number(lifetimeKind), number(remaining), number(frameState)).also {
-        intakeFrames++
         ByteBuffer.wrap(it).putInt(frameStatusOverride ?: if (frameState == 3) 0 else 4)
-    }
+    }).also { intakeFrames++; returnedScanPacket = it }
     override fun stopped(scan: ByteArray) = packet(this.scan, number(lifetimeKind), number(remaining)).also { physicalStops++ }
     override fun hidden(hidden: ByteArray): ByteArray {
         if (hiddenStatus != 0) return ByteBuffer.allocate(176).putInt(hiddenStatus).array()
@@ -201,7 +202,8 @@ class SigningRoundAdapterTest {
     @Test fun hiddenAcknowledgementPreservesNetworkCauseAndOtherFailureCleanup() {
         for ((status, expected) in listOf(5 to VaultFailureCode.EXPIRED,
             11 to VaultFailureCode.NETWORK_MISMATCH,
-            21 to VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED, 3 to VaultFailureCode.NATIVE,
+            21 to VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED, 3 to VaultFailureCode.BINDING_MISMATCH,
+            1 to VaultFailureCode.INVALID_INPUT, 8 to VaultFailureCode.SIGNING_FAILED,
             9 to VaultFailureCode.NATIVE, 99 to VaultFailureCode.NATIVE)) {
             val f = Fixture(); f.native.hiddenStatus = status
             val alias = f.capture()
@@ -467,8 +469,55 @@ class SigningRoundAdapterTest {
         assertEquals(0, f.protected.reads)
     }
 
+    @Test fun `canonical local round refusals stay typed without protected access`() {
+        for ((status, expected) in mapOf(
+            1 to VaultFailureCode.INVALID_INPUT, 3 to VaultFailureCode.BINDING_MISMATCH,
+            8 to VaultFailureCode.SIGNING_FAILED, 11 to VaultFailureCode.NETWORK_MISMATCH,
+        )) {
+            val f = Fixture()
+            val alias = f.coordinator.start(f.id).getOrThrow().handle
+            f.native.framePacketOverride = ByteBuffer.allocate(56).putInt(status).array()
+            val result = f.coordinator.scanFrame(alias, byteArrayOf(1))
+            assertEquals(expected, (result.exceptionOrNull() as VaultFailure).code)
+            assertTrue(f.native.returnedScanPacket!!.all { it == 0.toByte() })
+            f.scheduler.drain()
+            assertEquals(expected.name.lowercase(), (f.events.single()["result"] as Map<*, *>)["code"])
+            var cleaned: Result<Boolean>? = null
+            f.coordinator.cancelScan(f.id, alias) { cleaned = it }
+            f.scheduler.drain()
+            assertTrue(cleaned!!.isSuccess)
+            assertEquals(1, f.native.cancellations)
+            assertEquals(0, f.protected.reads + f.native.approvals + f.native.displays)
+            assertFalse(f.coordinator.hasOwner)
+        }
+    }
+
+    @Test fun `round progress token mismatch and truncated refusals keep native failure and cleanup`() {
+        val wrongToken = ByteBuffer.allocate(56).putInt(0).put(ByteArray(32) { 9 })
+            .putInt(1).putInt(1).putInt(AndroidQrLifetime.TIMED_TAG).putInt(60_000).putInt(3).array()
+        val malformed = listOf(wrongToken) + listOf(1, 3, 8, 11).map {
+            ByteBuffer.allocate(56).putInt(it).array().copyOf(55)
+        }
+        for (packet in malformed) {
+            val f = Fixture()
+            val alias = f.coordinator.start(f.id).getOrThrow().handle
+            f.native.framePacketOverride = packet
+            val result = f.coordinator.scanFrame(alias, byteArrayOf(1))
+            assertEquals(VaultFailureCode.NATIVE, (result.exceptionOrNull() as VaultFailure).code)
+            assertTrue(f.native.returnedScanPacket!!.all { it == 0.toByte() })
+            var cleaned: Result<Boolean>? = null
+            f.coordinator.cancelScan(f.id, alias) { cleaned = it }
+            f.scheduler.drain()
+            assertTrue(cleaned!!.isSuccess)
+            assertEquals(1, f.native.cancellations)
+            assertEquals(0, f.protected.reads + f.native.approvals + f.native.displays)
+            assertFalse(f.coordinator.hasOwner)
+        }
+    }
+
     @Test fun `rejected staged frames publish actionable errors and preserve the predecessor`() {
         for ((status, code) in listOf(
+            1 to "invalid_input", 3 to "binding_mismatch", 8 to "signing_failed", 11 to "network_mismatch",
             13 to "resource_limit",
             19 to "unsupported_address",
             20 to "consensus_branch_expiry",

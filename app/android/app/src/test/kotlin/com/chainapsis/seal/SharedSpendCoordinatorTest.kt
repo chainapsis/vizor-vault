@@ -55,12 +55,13 @@ private class SharedSpendNativeFake : SharedSpendNative {
     var phase = 1
     var lifetimeKind = AndroidQrLifetime.TIMED_TAG
     var remainingMs = 42_000
+    var returnedFramePacket: ByteArray? = null
     override fun beginScan() = scanPacket(0, handle, 0, 0)
     override fun scanFrame(handle: ByteArray, fragment: ByteArray): ByteArray {
         onScan()
         if (throwOnFrame) throw IllegalStateException("synthetic scan failure")
         if (malformedFrame) return byteArrayOf(1, 2, 3)
-        framePacket?.let { return it.copyOf() }
+        framePacket?.let { return it.copyOf().also { owned -> returnedFramePacket = owned } }
         return if (completeFrame) scanPacket(0, this.handle, 0, 0).also { phase = 2 }
         else scanPacket(4, this.handle, 2, 5)
     }
@@ -360,6 +361,52 @@ class SharedSpendCoordinatorTest {
                 expected.name.lowercase(),
                 (f.events.single()["result"] as Map<*, *>)["code"],
             )
+        }
+    }
+
+    @Test fun canonicalLocalRefusalsRetireBeforeReviewAndKeepTheirTypedCause() {
+        for ((status, expected) in mapOf(
+            1 to VaultFailureCode.INVALID_INPUT, 3 to VaultFailureCode.BINDING_MISMATCH,
+            8 to VaultFailureCode.SIGNING_FAILED, 11 to VaultFailureCode.NETWORK_MISMATCH,
+            22 to VaultFailureCode.UNSUPPORTED_REQUEST, 23 to VaultFailureCode.UNSUPPORTED_VERSION,
+        )) {
+            val f = Fixture()
+            f.native.framePacket = SharedSpendNativeFake.scanPacket(status, ByteArray(32), 0, 0)
+            f.coordinator.start(f.id).getOrThrow()
+            var result: Result<SharedSpendScanProgress>? = null
+            f.scheduler.workerCall { result = f.coordinator.scanFrame(f.handle, byteArrayOf(1)) }
+            assertEquals(expected, (result!!.exceptionOrNull() as VaultFailure).code)
+            assertTrue(f.native.returnedFramePacket!!.all { it == 0.toByte() })
+            assertEquals(1, f.native.cancels)
+            assertEquals(0, f.native.begins + f.protected.reviews + f.protected.finishes + f.protected.cancels)
+            assertTrue(f.coordinator.hasOwner)
+            f.scheduler.drainMain()
+            assertEquals(1, f.protected.cancels)
+            assertFalse(f.coordinator.hasOwner)
+            assertEquals(expected.name.lowercase(), (f.events.single()["result"] as Map<*, *>)["code"])
+        }
+    }
+
+    @Test fun malformedLocalRefusalPacketsRemainNativeFailuresAndCannotReachSigning() {
+        for (status in listOf(1, 3, 8, 11)) {
+            val canonical = SharedSpendNativeFake.scanPacket(status, ByteArray(32), 0, 0)
+            for (packet in listOf(
+                canonical.copyOf().also { it[4] = 1 },
+                canonical.copyOf().also { it[36] = 1 },
+                canonical.copyOf().also { it[43] = 1 },
+                canonical.copyOf(43), canonical.copyOf(45),
+            )) {
+                val f = Fixture()
+                f.native.framePacket = packet
+                f.coordinator.start(f.id).getOrThrow()
+                val result = f.coordinator.scanFrame(f.handle, byteArrayOf(1))
+                assertEquals(VaultFailureCode.NATIVE, (result.exceptionOrNull() as VaultFailure).code)
+                assertTrue(f.native.returnedFramePacket!!.all { it == 0.toByte() })
+                f.scheduler.drainMain()
+                assertEquals(1, f.native.cancels)
+                assertEquals(0, f.native.begins + f.protected.reviews + f.protected.finishes)
+                assertFalse(f.coordinator.hasOwner)
+            }
         }
     }
 
