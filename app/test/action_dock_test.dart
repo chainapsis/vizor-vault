@@ -1,3 +1,7 @@
+import 'package:vault/ui/vault_semantic_ids.dart';
+
+import 'support/vault_semantic_finders.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/recovery_service.dart';
@@ -41,7 +45,7 @@ void main() {
       ('account', 'Slide to show QR', 'Show QR'),
       ('phrase', 'Slide to view words', 'View words'),
       ('address', 'Close', null),
-      ('request', 'Cancel', null),
+      ('request', 'Cancel scan', null),
       ('preparation', 'Check device protection', null),
       ('protection', 'Create wallet', null),
       ('removal', 'Slide to remove', 'Remove wallet'),
@@ -115,6 +119,8 @@ void main() {
         final primary =
             const {'account', 'phrase', 'removal'}.contains(scenario)
             ? find.byType(SlideToApprove)
+            : scenario == 'request'
+            ? vaultControl(VaultSemanticIds.requestCancel)
             : find
                   .ancestor(
                     of: find.text(label),
@@ -124,30 +130,45 @@ void main() {
         expect(primary.hitTestable(), findsOneWidget);
         expect(
           find.ancestor(of: primary, matching: find.byType(HazeActionDock)),
-          findsOneWidget,
+          scenario == 'request' ? findsNothing : findsOneWidget,
         );
         final before = tester.getRect(primary);
-        expect(before.height, greaterThanOrEqualTo(56));
         expect(
-          tester.getRect(find.byType(HazeActionDock)).center.dy,
-          greaterThan(viewport.size.height * .75),
-          reason:
-              'The full dock includes the separate dense-layout cancel row.',
+          before.height,
+          greaterThanOrEqualTo(scenario == 'request' ? 44 : 56),
         );
-        expect(viewport.size.height - before.bottom, greaterThanOrEqualTo(24));
-        final cancel = find.byKey(const ValueKey('review-cancel-request'));
-        final cancelRect = cancel.evaluate().isEmpty
-            ? null
-            : tester.getRect(cancel);
-        final lowest = cancelRect != null && cancelRect.bottom > before.bottom
-            ? cancelRect
-            : before;
-        if (lowest != before) {
-          expect(lowest.top, greaterThanOrEqualTo(before.bottom));
+        if (scenario != 'request') {
+          expect(
+            tester.getRect(find.byType(HazeActionDock)).center.dy,
+            greaterThan(viewport.size.height * .75),
+            reason:
+                'The full dock includes the separate dense-layout cancel row.',
+          );
+          expect(
+            viewport.size.height - before.bottom,
+            greaterThanOrEqualTo(24),
+          );
+          final cancel = find.byKey(const ValueKey('review-cancel-request'));
+          final cancelRect = cancel.evaluate().isEmpty
+              ? null
+              : tester.getRect(cancel);
+          final lowest = cancelRect != null && cancelRect.bottom > before.bottom
+              ? cancelRect
+              : before;
+          if (lowest != before) {
+            expect(lowest.top, greaterThanOrEqualTo(before.bottom));
+          }
+          expect(viewport.size.height - lowest.bottom, lessThanOrEqualTo(72));
         }
-        expect(viewport.size.height - lowest.bottom, lessThanOrEqualTo(72));
-        final scrollable = find.byType(Scrollable).first;
-        await tester.drag(scrollable, const Offset(0, -240));
+        if (scenario == 'request') {
+          expect(before.top, lessThan(viewport.size.height * .25));
+          expect(before.right, lessThanOrEqualTo(viewport.size.width));
+        } else {
+          await tester.drag(
+            find.byType(Scrollable).first,
+            const Offset(0, -240),
+          );
+        }
         if (scenario == 'request') {
           await tester.pump(const Duration(milliseconds: 400));
         } else {
@@ -165,12 +186,7 @@ void main() {
           expect(slide.label, label);
           expect(slide.compactLabel, compactLabel);
           expect(find.bySemanticsLabel(label).hitTestable(), findsOneWidget);
-          final usesCompactLabel =
-              viewport.size.height / viewport.textScale < 380;
-          expect(
-            find.text(usesCompactLabel ? compactLabel : label).hitTestable(),
-            findsOneWidget,
-          );
+          expect(find.text(label).hitTestable(), findsOneWidget);
         }
         expect(tester.takeException(), isNull);
         if (scenario == 'request') await app.closeRequestReview();

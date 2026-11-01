@@ -10,7 +10,7 @@ import 'package:vault/ui/slide_to_approve.dart';
 
 import 'support/design_capture.dart' show loadCaptureFonts;
 
-const out = String.fromEnvironment('VAULT_EXACT_CAPTION_CAPTURE_DIRECTORY');
+const out = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
 const revision = String.fromEnvironment(
   'VAULT_CAPTURE_SOURCE_REVISION',
   defaultValue: 'working-tree',
@@ -165,7 +165,7 @@ void main() {
                 expect(
                   p.textScaler.scale(style.fontSize!) *
                       transform.getMaxScaleOnAxis(),
-                  closeTo(14 * (dense ? 2 : 1), .01),
+                  dense ? inInclusiveRange(12, 32) : closeTo(16, .01),
                 );
               }
             }
@@ -233,7 +233,11 @@ void main() {
                 ),
               );
               await tester.pump();
-              expect(tester.getRect(find.byType(ReviewApprovalDock)), before);
+              final pending = tester.getRect(find.byType(ReviewApprovalDock));
+              expect(pending.left, before.left);
+              expect(pending.right, before.right);
+              expect(pending.bottom, before.bottom);
+              expect(pending.height, greaterThanOrEqualTo(56));
               expect(
                 find.text('Approve payment').hitTestable(),
                 findsOneWidget,

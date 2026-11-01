@@ -204,6 +204,16 @@ void main() {
     );
     final opening = rig.app.openUnifiedScan();
     await tester.pump();
+    await opening;
+    await tester.pump();
+    expect(_StableCameraProbe.initializations, 0);
+    expect(
+      find.byKey(const ValueKey('scan-entry-camera-placeholder')),
+      findsOneWidget,
+    );
+    // The live entry scope admits the camera only after its 220ms page entrance.
+    await tester.pump(const Duration(milliseconds: 220));
+    await tester.pump();
     expect(_StableCameraProbe.initializations, 1);
     expect(_StableCameraProbe.disposals, 0);
     expect(_StableCameraProbe.handles.last, rig.unified.session.handle);

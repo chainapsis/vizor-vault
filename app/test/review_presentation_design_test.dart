@@ -135,15 +135,15 @@ void main() {
     }
   });
   for (final viewport in captureViewports) {
-    for (final (amount, expected, fixed) in const [
-      (0, '0', '0.00000000'),
-      (1, '0.00000001', '0.00000001'),
-      (200000, '0.002', '0.00200000'),
-      (100000000, '1', '1.00000000'),
-      (100000001, '1.00000001', '1.00000001'),
-      (14222500001, '142.22500001', '142.22500001'),
-      (2099999999999999, '20999999.99999999', '20999999.99999999'),
-      (2100000000000000, '21000000', '21000000.00000000'),
+    for (final (amount, expected) in const [
+      (0, '0'),
+      (1, '0.00000001'),
+      (200000, '0.002'),
+      (100000000, '1'),
+      (100000001, '1.00000001'),
+      (14222500001, '142.22500001'),
+      (2099999999999999, '20999999.99999999'),
+      (2100000000000000, '21000000'),
     ]) {
       for (final bold in [false, true]) {
         for (final inset
@@ -225,7 +225,7 @@ void main() {
               expect(visibleText(number), '$expected ZEC');
               expect(
                 visibleText(find.byType(ReviewValueBar)),
-                contains('$fixed\u00a0ZEC'),
+                contains('$expected\u00a0ZEC'),
               );
               expect(
                 tester.getRect(find.text('Send')).bottom,

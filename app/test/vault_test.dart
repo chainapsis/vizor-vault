@@ -1,3 +1,5 @@
+import 'support/design_capture.dart' show loadCaptureFonts;
+
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -25,6 +27,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() async {
+    await loadCaptureFonts();
     final fontDirectory = Platform.environment['VAULT_TEST_FONT_DIR'];
     if (fontDirectory == null) return;
     for (final entry in {
@@ -175,9 +178,14 @@ void main() {
     await tester.runAsync(() async {
       final pixels = await rendered.toImage();
       final png = await pixels.toByteData(format: ui.ImageByteFormat.png);
-      final destination = File('../artifacts/vault-home.png');
-      await destination.parent.create(recursive: true);
-      await destination.writeAsBytes(png!.buffer.asUint8List());
+      const captureDirectory = String.fromEnvironment(
+        'VAULT_CAPTURE_DIRECTORY',
+      );
+      if (captureDirectory.isNotEmpty) {
+        final destination = File('$captureDirectory/vault-home.png');
+        await destination.parent.create(recursive: true);
+        await destination.writeAsBytes(png!.buffer.asUint8List());
+      }
       pixels.dispose();
     });
     expect(find.text('Scan request'), findsOneWidget);

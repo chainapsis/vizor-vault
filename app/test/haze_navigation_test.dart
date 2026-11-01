@@ -52,8 +52,10 @@ void main() {
         );
         expect(find.byType(NavigationBar), findsNothing);
         expect(find.byType(BottomNavigationBar), findsNothing);
-        await tester.scrollUntilVisible(find.text('Ready to sign'), 100);
-        expect(find.text('Ready to sign'), findsOneWidget);
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.homeConnectWallet),
+        );
+        expect(find.text('Account 0'), findsOneWidget);
         await tester.scrollUntilVisible(
           vaultControl(VaultSemanticIds.homeConnectWallet),
           200,
@@ -63,10 +65,10 @@ void main() {
           100,
         );
         expect(find.text('Scan request'), findsOneWidget);
-        final homeOffset = tester
-            .state<ScrollableState>(find.byType(Scrollable).first)
-            .position
-            .pixels;
+        final homeScrolls = find.byType(Scrollable);
+        final homeOffset = homeScrolls.evaluate().isEmpty
+            ? null
+            : tester.state<ScrollableState>(homeScrolls.first).position.pixels;
         final settings = find.bySemanticsIdentifier(
           VaultSemanticIds.settingsEntry,
         );
@@ -110,16 +112,25 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.byType(HomeScreen), findsOneWidget);
+        expect(vaultControl(VaultSemanticIds.settingsEntry), findsOneWidget);
+        if (homeOffset == null) {
+          expect(find.byType(Scrollable), findsNothing);
+        } else {
+          expect(
+            tester
+                .state<ScrollableState>(find.byType(Scrollable).first)
+                .position
+                .pixels,
+            closeTo(homeOffset, 1),
+          );
+        }
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.settingsEntry),
+        );
+        await tester.pumpAndSettle();
         expect(
           vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
           findsOneWidget,
-        );
-        expect(
-          tester
-              .state<ScrollableState>(find.byType(Scrollable).first)
-              .position
-              .pixels,
-          closeTo(homeOffset, 1),
         );
         expect(find.byType(NavigationBar), findsNothing);
         expect(tester.takeException(), isNull);

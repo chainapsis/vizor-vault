@@ -1,3 +1,5 @@
+import 'package:vault/ui/home_presentation.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -95,7 +97,18 @@ void main() {
           );
           expect(find.text('Public base alias'), findsNothing);
           expect(find.text('Ready to sign'), findsNothing);
-          expect(find.text('Connect a wallet app'), findsNothing);
+          expect(find.text('Connect a wallet app'), findsOneWidget);
+          expect(
+            tester
+                .widget<HomeActionTile>(
+                  find.ancestor(
+                    of: find.text('Connect a wallet app'),
+                    matching: find.byType(HomeActionTile),
+                  ),
+                )
+                .onTap,
+            isNull,
+          );
           expect(find.text('This phone'), findsNothing);
           expect(find.text('Scan request'), findsNothing);
           expect(find.text('Check this wallet'), findsOneWidget);
@@ -107,6 +120,10 @@ void main() {
             vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
             findsOneWidget,
           );
+          await tester.ensureVisible(
+            vaultControl(VaultSemanticIds.settingsRecheck),
+          );
+          await tester.pumpAndSettle();
           final retry = vaultControl(VaultSemanticIds.settingsRecheck)
               .hitTestable();
           expect(retry, findsOneWidget);

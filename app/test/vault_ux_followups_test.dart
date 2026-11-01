@@ -20,6 +20,7 @@ import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/vault_problem.dart';
 import 'package:vault/ui/task_components.dart';
+import 'package:vault/ui/haze_components.dart' show HazeCloseButton;
 import 'package:vault/ui/vault_problem_details.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
@@ -233,7 +234,7 @@ void main() {
 
       expect(applicationSettings.calls, 1);
       expect(app.stage, AppStage.shell);
-      expect(find.text('Ready to sign'), findsOneWidget);
+      expect(find.text('Account 0'), findsOneWidget);
       expect(
         find.text(
           AppCopy.message(AppController.applicationSettingsFailureMessage),
@@ -330,20 +331,14 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('Ready to sign'), findsOneWidget);
+      expect(find.text('Account 0'), findsOneWidget);
       await tester.ensureVisible(
         vaultControl(VaultSemanticIds.actionScanRequest),
       );
       await tester.pumpAndSettle();
       expect(find.text('Scan request').hitTestable(), findsOneWidget);
       expect(
-        tester
-            .getRect(
-              vaultControlDescendant<FilledButton>(
-                VaultSemanticIds.actionScanRequest,
-              ),
-            )
-            .bottom,
+        tester.getRect(vaultControl(VaultSemanticIds.actionScanRequest)).bottom,
         lessThanOrEqualTo(viewport.size.height),
       );
       expect(find.textContaining('this payment again'), findsNothing);
@@ -415,7 +410,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(app.networkFailure, isNotNull);
-      await tester.scrollUntilVisible(find.text('Details for support'), 160);
+      await Scrollable.ensureVisible(
+        tester.element(find.text('Details for support')),
+        alignment: 0.5,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Details for support').hitTestable());
       await tester.pumpAndSettle();
       expect(find.text('Network switch'), findsOneWidget);
@@ -438,7 +437,7 @@ void main() {
       expect(find.text('Remove this wallet?'), findsNothing);
       expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
       expect(
-        vaultControlAncestor<HazeButton>(VaultSemanticIds.actionPageClose),
+        vaultControlAncestor<HazeCloseButton>(VaultSemanticIds.actionClose),
         findsOneWidget,
       );
       expect(find.text('Keep wallet'), findsNothing);

@@ -306,6 +306,10 @@ final class RecordingSharedSpendService implements SharedSpendService {
   Future<Object?> _handleChannelCall(MethodCall call) async {
     channelCalls.add(call);
     final arguments = Map<String, dynamic>.from(call.arguments as Map);
+    if (call.method == 'notePresentationActivity') {
+      expect(arguments, {'version': 1});
+      return {'version': 1, 'status': 'noted'};
+    }
     final id = arguments['id'] as String;
     final reply = switch (call.method) {
       'startSigningScan' => {

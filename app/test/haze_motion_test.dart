@@ -146,7 +146,7 @@ void main() {
         await t.pump();
         await t.pump(const Duration(milliseconds: 80));
         expect(find.text('Home action'), findsOneWidget);
-        expect(find.bySemanticsLabel('Home action'), findsNothing);
+        expect(find.semantics.byLabel('Home action'), findsNothing);
         await t.tapAt(oldPoint);
         expect(homeTaps, 0);
         await t.tap(find.text('Settings action'));

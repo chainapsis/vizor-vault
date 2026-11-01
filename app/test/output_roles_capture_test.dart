@@ -10,14 +10,13 @@ import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/review_details_components.dart';
+import 'package:vault/ui/spend_review_details.dart';
 import 'package:vault/ui/review_presentation.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/spend_review_body.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
-import 'package:vault/ui/verified_value_flow.dart';
 
 import 'support/design_capture.dart';
-import 'support/vault_semantic_finders.dart';
 
 SpendReview readReview(String fixture) {
   final raw =
@@ -164,17 +163,16 @@ void main() {
           },
         );
         await shot('review');
-        final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
-        await Scrollable.ensureVisible(tester.element(details));
-        await tester.tap(details);
-        await tester.pumpAndSettle();
-        final rows = find.byType(VerifiedOutputDetails);
+        expect(find.byType(SpendReviewDetails), findsOneWidget);
+        final rows = find.byKey(const ValueKey('single-send-outputs'));
         final group = find.byWidgetPredicate(
-          (w) => w is ReviewDetailsSection && w.title == ScreenCopy.outputs,
+          (w) => w is ReviewSheetSection && w.title == ScreenCopy.outputs,
         );
         await Scrollable.ensureVisible(tester.element(group), alignment: 0.05);
         await tester.pumpAndSettle();
-        final projected = tester.widget<VerifiedOutputDetails>(rows).outputs;
+        final projected = tester
+            .widget<SpendReviewDetails>(find.byType(SpendReviewDetails))
+            .outputs;
         final original = [...review.payments, ...review.internalOutputs];
         expect(
           projected.map((o) => o.amountZat),
@@ -242,7 +240,7 @@ void main() {
           await tester.pumpAndSettle();
           await shot('owned-output');
         }
-        await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+        // This body is already the flat details content; viewing it never approves.
         await tester.pumpAndSettle();
         expect(approvals, 0);
         expect(

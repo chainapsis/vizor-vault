@@ -112,19 +112,34 @@ void main() {
                   reason: 'The source moves the entire badge to its next line',
                 );
               } else {
-                expect(
-                  badge.center.dy,
-                  closeTo(
-                    tester
-                        .getRect(
-                          find.byKey(const ValueKey('intent-from-alias')),
-                        )
-                        .center
-                        .dy,
-                    .01,
-                  ),
-                  reason: 'The normal-size badge remains inline with From',
+                final aliasBounds = tester.getRect(
+                  find.byKey(const ValueKey('intent-from-alias')),
                 );
+                if (badge.top >= aliasBounds.bottom) {
+                  expect(
+                    badge.left,
+                    greaterThanOrEqualTo(
+                      tester
+                          .getRect(
+                            find.byKey(const ValueKey('verified-value-source')),
+                          )
+                          .left,
+                    ),
+                  );
+                  expect(
+                    badge.right,
+                    lessThanOrEqualTo(
+                      tester
+                          .getRect(
+                            find.byKey(const ValueKey('verified-value-source')),
+                          )
+                          .right,
+                    ),
+                  );
+                } else {
+                  expect(badge.center.dy, closeTo(aliasBounds.center.dy, .01));
+                  expect(badge.left, greaterThanOrEqualTo(aliasBounds.right));
+                }
               }
             }
             expect(tester.takeException(), isNull);

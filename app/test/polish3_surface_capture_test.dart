@@ -1,3 +1,5 @@
+import 'package:vault/ui/slide_to_approve.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -104,7 +106,7 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 300));
 
-      expect(find.text('Ready to sign'), findsOneWidget);
+      expect(find.text('Account 0'), findsOneWidget);
       expect(find.byType(HazeZcashSeal), findsNothing);
       await captureDesignSurface(
         tester,
@@ -120,7 +122,12 @@ void main() {
       vault.onInventory = () => pendingInventory.future;
       final refresh = rig.app.refreshInventory();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Finish the current action'), findsOneWidget);
+      expect(
+        find.text(
+          'Finish the current action on this phone before scanning or changing settings.',
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Ready to sign'), findsNothing);
       await captureDesignSurface(
         tester,
@@ -180,9 +187,13 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 300));
 
-        final expectedVisualLabel = viewport.textScale == 2
-            ? compactLabel
-            : fullLabel;
+        final expectedVisualLabel = fullLabel;
+        expect(
+          tester
+              .widget<SlideToApprove>(find.byType(SlideToApprove))
+              .compactLabel,
+          compactLabel,
+        );
         expect(find.text(expectedVisualLabel).hitTestable(), findsOneWidget);
         expect(find.bySemanticsLabel(fullLabel).hitTestable(), findsOneWidget);
         expect(

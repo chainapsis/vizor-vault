@@ -299,7 +299,8 @@ void main() {
     await app.refreshInventory();
     await app.openPassphraseWallet();
     expect(app.hasPassphraseWallet, isTrue);
-    expect(app.homeAccountLabel, contains('Passphrase'));
+    expect(app.homeAccountLabel, 'Account 0');
+    expect(app.homeShowsPassphraseBadge, isTrue);
     final pending = Completer<VaultInventory>();
     vault.onInventory = () => pending.future;
 

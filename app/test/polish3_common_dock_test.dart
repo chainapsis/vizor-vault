@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/action_dock.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/design_tokens.dart';
@@ -17,7 +19,7 @@ import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart' show loadCaptureFonts;
 import 'support/approval_caption_visibility.dart';
 
-const output = String.fromEnvironment('VAULT_POLISH3_CAPTURE_DIRECTORY');
+const output = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
 const source = String.fromEnvironment(
   'VAULT_CAPTURE_SOURCE_REVISION',
   defaultValue: 'working-tree',
@@ -44,7 +46,7 @@ void main() {
   setUpAll(loadCaptureFonts);
   for (final dense in [false, true]) {
     testWidgets(
-      'short compact approval preserves its pending footprint $dense',
+      'short compact approval preserves the pending control footprint $dense',
       (tester) async {
         final size = dense ? const Size(320, 568) : const Size(375, 812);
         tester.view
@@ -58,6 +60,7 @@ void main() {
           home: Scaffold(
             bottomNavigationBar: ReviewApprovalDock(
               binding: 'delegate',
+              showCancel: false,
               label: 'Slide to delegate',
               compactLabel: 'Delegate',
               progressLabel: progress,
@@ -68,13 +71,43 @@ void main() {
         );
         await tester.pumpWidget(subject(null));
         final dock = tester.getRect(find.byType(ReviewApprovalDock));
-        await tester.pumpWidget(subject('Approve voting delegation'));
+        final readyPill = tester.getRect(find.byType(SlideToApprove));
+        await tester.pumpWidget(subject(ScreenCopy.confirmWithScreenLock));
         await tester.pump();
-        expect(tester.getRect(find.byType(ReviewApprovalDock)), dock);
-        expect(
-          find.text('Approve voting delegation').hitTestable(),
-          findsOneWidget,
+        final pendingDock = tester.getRect(find.byType(ReviewApprovalDock));
+        expect(pendingDock.left, dock.left);
+        expect(pendingDock.right, dock.right);
+        expect(pendingDock.bottom, dock.bottom);
+        final caption = find.text(ScreenCopy.confirmWithScreenLock);
+        final captionRect = tester.getRect(caption);
+        final pill = tester.getRect(
+          find.byKey(const ValueKey('review-approval-progress')),
         );
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(of: caption, matching: find.byType(RichText)),
+        );
+        if (dense) {
+          expect(
+            pill.height,
+            moreOrLessEquals(
+              math.max(56, math.max(20, captionRect.height) + 28),
+            ),
+          );
+          expect(
+            pendingDock.height - dock.height,
+            moreOrLessEquals(pill.height - readyPill.height),
+          );
+        } else {
+          expect(pendingDock, dock);
+        }
+        expect(paragraph.text.style!.fontSize, 16);
+        expect(paragraph.textScaler.scale(16), dense ? 32 : 16);
+        expect(paragraph.didExceedMaxLines, isFalse);
+        expect(pill.contains(captionRect.topLeft), isTrue);
+        expect(pill.contains(captionRect.bottomRight), isTrue);
+        expect(pendingDock.top, greaterThanOrEqualTo(0));
+        expect(pendingDock.bottom, lessThanOrEqualTo(size.height));
+        expect(caption.hitTestable(), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -152,35 +185,36 @@ void main() {
       },
     );
   }
-  testWidgets('shared amount digits stay exact and caller typography survives', (
-    tester,
-  ) async {
-    for (final amount in [1, 100000, 123456789, 2100000000000000]) {
-      for (final family in [null, 'Geist Mono']) {
-        await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
-              body: HazeAmountText(
-                amount,
-                style: family == null ? null : TextStyle(fontFamily: family),
+  testWidgets(
+    'shared amount digits stay exact and caller typography survives',
+    (tester) async {
+      for (final amount in [1, 100000, 123456789, 2100000000000000]) {
+        for (final family in [null, 'Geist Mono']) {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: HazeAmountText(
+                  amount,
+                  style: family == null ? null : TextStyle(fontFamily: family),
+                ),
               ),
             ),
-          ),
-        );
-        final text = tester.widget<Text>(find.byType(Text).first);
-        expect(
-          text.textSpan!.toPlainText(),
-          '${splitZat(amount).significant}\u00a0ZEC',
-        );
-        expect(text.semanticsLabel, formatZat(amount));
-        expect(
-          text.textSpan!.style!.fontFeatures,
-          contains(const ui.FontFeature.tabularFigures()),
-        );
-        expect(text.textSpan!.style!.fontFamily, family);
+          );
+          final text = tester.widget<Text>(find.byType(Text).first);
+          expect(
+            text.textSpan!.toPlainText(),
+            '${splitZat(amount).significant}\u00a0ZEC',
+          );
+          expect(text.semanticsLabel, formatZat(amount));
+          expect(
+            text.textSpan!.style!.fontFeatures,
+            contains(const ui.FontFeature.tabularFigures()),
+          );
+          expect(text.textSpan!.style!.fontFamily, family);
+        }
       }
-    }
-  });
+    },
+  );
   for (final dense in [false, true]) {
     for (final dark in [false, true]) {
       for (final bottom in [34.0, 48.0]) {
@@ -330,10 +364,7 @@ void main() {
                   ),
                 );
                 final value = valueParagraph.text.toPlainText();
-                expect(
-                  value,
-                  '${splitZat(amount).significant}\u00a0ZEC',
-                );
+                expect(value, '${splitZat(amount).significant}\u00a0ZEC');
                 final numberBoxes = valueParagraph.getBoxesForSelection(
                   TextSelection(
                     baseOffset: 0,

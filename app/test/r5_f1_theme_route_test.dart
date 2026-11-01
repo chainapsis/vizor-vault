@@ -1,3 +1,5 @@
+import 'support/design_capture.dart' show loadCaptureFonts;
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -47,6 +49,7 @@ final class F1NavigationObserver extends NavigatorObserver {
 }
 
 void main() {
+  setUpAll(loadCaptureFonts);
   testWidgets('closing pending Theme cannot pop the underlying app on late ACK', (
     tester,
   ) async {
@@ -242,7 +245,9 @@ void main() {
         await tester.pump();
         await tester.tap(vaultControl(VaultSemanticIds.actionClose));
         await tester.pump(const Duration(milliseconds: 16));
-        expect(outgoingElement.mounted, isTrue);
+        expect(outgoingElement.mounted, isFalse);
+        expect(outgoingRoute.isCurrent, isFalse);
+        expect(outgoingRoute.animation!.status, AnimationStatus.reverse);
         // Model a caller opening a replacement before the exit transition ends.
         switch (replacement) {
           case 'Theme':

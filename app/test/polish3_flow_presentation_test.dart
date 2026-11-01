@@ -1,3 +1,9 @@
+import 'package:vault/ui/lazy_qr_frame_player.dart';
+import 'package:vault/ui/verified_value_flow.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
+import 'package:vault/ui/review_presentation.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -9,7 +15,6 @@ import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/request_controller.dart';
-import 'package:vault/ui/review_route.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/shared_scan_layout.dart';
@@ -123,6 +128,7 @@ Map<String, dynamic> _round(
   final outputs = (member['outputs'] as List).cast<Map>();
   value['content'] = {
     'fee_zat': member['fee_zat'],
+    'fee_above_standard': member['fee_above_standard'],
     'total_leaving_zat': member['external_debit_zat'],
     'pools': [
       for (final p in (member['pool_balances'] as List).cast<Map>())
@@ -373,36 +379,46 @@ void main() {
             fullIntent.replaceAll(RegExp(r'[^0-9.]'), ''),
           );
         } else {
-          expect(
-            renderedCaption,
-            viewport.textScale == 2 ? compactCaption : fullIntent,
-          );
+          expect(renderedCaption, fullIntent);
         }
         if (scenario == 'multiple-recipient-review') {
-          final route = tester.widget<ReviewRoute>(find.byType(ReviewRoute));
-          expect(route.destinations, hasLength(1));
-          expect(route.destinations.single.label, '4 recipients');
+          expect(find.text('To 4 recipients'), findsOneWidget);
+          expect(find.byType(VerifiedRecipient), findsNWidgets(4));
           expect(find.byType(HazeChunkedValue), findsNWidgets(4));
           if (viewport.textScale == 1) {
             final dock = tester.getRect(find.byType(SlideToApprove));
+            await tester.ensureVisible(find.text('Network fee'));
+            await tester.pumpAndSettle();
+            expect(tester.getRect(find.byType(SlideToApprove)), dock);
             expect(
               tester.getRect(find.text('Network fee')).bottom,
               lessThan(dock.top),
             );
+            await tester.ensureVisible(
+              find.bySemanticsIdentifier(VaultSemanticIds.reviewTotalDebit),
+            );
+            await tester.pumpAndSettle();
+            expect(tester.getRect(find.byType(SlideToApprove)), dock);
             expect(
-              tester.getRect(find.byType(ReviewResultBox)).bottom,
+              tester
+                  .getRect(
+                    find.bySemanticsIdentifier(
+                      VaultSemanticIds.reviewTotalDebit,
+                    ),
+                  )
+                  .bottom,
               lessThan(dock.top),
             );
           }
         } else if (scenario == 'migration-immediate-single-review') {
           expect(find.text('Review migration'), findsOneWidget);
           expect(find.text('Review transfer'), findsNothing);
-          expect(find.text('Move'), findsOneWidget);
+          expect(find.text('You move'), findsOneWidget);
           expect(find.text('Keep'), findsNothing);
         } else if (scenario == 'migration-private-round-1-review' ||
             scenario == 'migration-private-round-2-review') {
           expect(find.text('Review transfer'), findsOneWidget);
-          expect(find.text('Move'), findsOneWidget);
+          expect(find.text('You move'), findsOneWidget);
           expect(find.text('Keep'), findsNothing);
           expect(
             find.text(
@@ -415,7 +431,7 @@ void main() {
           expect(findVaultIcon(VaultGlyph.arrowOutward), findsNothing);
           expect(find.text('Back to you'), findsNothing);
           expect(
-            find.byKey(const ValueKey('review-route-path')),
+            find.byKey(const ValueKey('verified-value-source')),
             findsOneWidget,
           );
         } else if (scenario == 'voting-round-2-review') {
@@ -433,7 +449,7 @@ void main() {
           expect(controller.phase, RequestPhase.responded);
           expect(find.text('Part 1 of 2'), findsOneWidget);
           expect(find.textContaining(' .... '), findsNothing);
-          expect(find.text('Transaction details'), findsOneWidget);
+          expect(find.text('Transaction details'), findsNothing);
         }
         await _captureAll(tester, key, viewport, scenario, flow);
         if (scenario == 'migration-immediate-single-review' ||
@@ -453,9 +469,17 @@ void main() {
             expect(controller.phase, RequestPhase.authorizing);
             expect(
               find.text(
-                scenario == 'migration-immediate-single-review'
-                    ? 'Approve migration'
-                    : 'Approve transfer',
+                ScreenCopy.approvingAmount(
+                  ScreenCopy.moveFundsVerb,
+                  formatReviewZecAmount(
+                    spendReviewFixture(
+                          scenario == 'migration-immediate-single-review'
+                              ? 'migration-full-precision'
+                              : 'migration-ironwood-input',
+                        ).internalOutputs
+                        .fold<int>(0, (sum, output) => sum + output.amountZat),
+                  ),
+                ),
               ),
               findsOneWidget,
             );
@@ -484,15 +508,11 @@ void main() {
           }
           await tester.pumpAndSettle();
           expect(controller.phase, RequestPhase.responded);
-          expect(
-            find.text('Signing request'),
-            scenario == 'migration-immediate-single-review'
-                ? findsNothing
-                : findsOneWidget,
-          );
+          expect(find.text('Signing request'), findsNothing);
+          expect(find.byType(LazyQrFramePlayer), findsOneWidget);
           expect(find.text('Part 1 of 2'), findsOneWidget);
           final expected = switch (scenario) {
-            'migration-immediate-single-review' => 'Step 2 of 2',
+            'migration-immediate-single-review' => ScreenCopy.scanResponse,
             'migration-private-round-2-review' ||
             'voting-round-2-review' => 'Request 2 of 2',
             _ => 'Request 1 of 2',

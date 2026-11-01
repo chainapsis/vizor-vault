@@ -1,3 +1,4 @@
+import 'package:vault/ui/shared_scan_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/camera_service.dart';
@@ -82,16 +83,19 @@ void main() {
         find.byKey(const ValueKey('scan-viewport-square')),
       );
       final appBar = tester.getRect(find.byType(AppBar));
-      final cancel = tester.getRect(find.text('Cancel'));
-      final usableCenter = (appBar.bottom + cancel.top) / 2;
+      final cancel = tester.getRect(find.byTooltip('Cancel scan'));
+      final bodyBottom = viewport.size.height - tester.view.padding.bottom;
+      final usableCenter = (appBar.bottom + bodyBottom) / 2;
       expect(preview.top, greaterThan(appBar.bottom));
-      expect(preview.bottom, lessThan(cancel.top));
+      expect(preview.bottom, lessThanOrEqualTo(bodyBottom));
+      expect(cancel.bottom, lessThanOrEqualTo(appBar.bottom));
       if (viewport.textScale == 1) {
         expect(
-          (preview.center.dy - usableCenter).abs(),
+          (tester.getRect(find.byType(SharedScanViewport)).center.dy -
+                  usableCenter)
+              .abs(),
           lessThan(48),
-          reason:
-              'The camera stays centered between the header and fixed dock.',
+          reason: 'The complete scan viewport stays centered in the body below the header.',
         );
       }
       expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsNothing);
@@ -101,7 +105,7 @@ void main() {
         boundaryKey: boundary,
         scenario: 'flutter-polish-scan',
         viewport: viewport,
-        primaryControls: const ['Cancel'],
+        primaryControls: const ['Cancel scan'],
         evidence: {
           'cameraRect': {
             'left': preview.left,

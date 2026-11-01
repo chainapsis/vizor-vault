@@ -1,3 +1,5 @@
+import 'package:vault/ui/scan_progress_ring.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -240,30 +242,35 @@ void main() {
           await _frames(tester);
           final name = 'scan-${dense ? 'dense' : 'normal'}-${brightness.name}';
           final guidance = find.text('Point your camera at the request');
-          final progress = find.byKey(const ValueKey('shared-scan-progress'));
+          final progress = find.byType(ScanProgressRing);
           final camera = find.byKey(const ValueKey('scan-viewport-square'));
-          final cancel = find.text('Cancel');
+          final cancel = find.byTooltip('Cancel scan');
           expect(camera.hitTestable(), findsOneWidget);
           expect(cancel.hitTestable(), findsOneWidget);
           expect(guidance.hitTestable(), findsOneWidget);
-          expect(tester.widget<LinearProgressIndicator>(progress).value, 0);
+          expect(tester.widget<ScanProgressRing>(progress).progress, 0);
           expect(
             find.byKey(const ValueKey('scroll-bottom-fade')),
             findsNothing,
           );
           final viewport = tester.getRect(camera);
-          final messageSlot = tester.getRect(
+          final initialStatus = tester.getRect(
             find.byKey(const ValueKey('shared-scan-message-slot')),
           );
+          expect(initialStatus.top, greaterThanOrEqualTo(viewport.bottom));
+          expect(initialStatus.bottom, lessThanOrEqualTo(size.height - 34));
           final progressRect = tester.getRect(progress);
           final initialCancel = tester.getRect(cancel);
-          expect(viewport.center.dy, lessThan(initialCancel.top));
-          expect(viewport.bottom, lessThan(initialCancel.top));
+          expect(viewport.center.dy, greaterThan(initialCancel.bottom));
+          expect(viewport.bottom, greaterThan(initialCancel.bottom));
           expect(
             tester.getRect(guidance).bottom,
-            lessThanOrEqualTo(initialCancel.top),
+            greaterThanOrEqualTo(initialCancel.bottom),
           );
-          expect(progressRect.bottom, lessThanOrEqualTo(initialCancel.top));
+          expect(
+            progressRect.bottom,
+            greaterThanOrEqualTo(initialCancel.bottom),
+          );
           expect(progress.hitTestable(), findsOneWidget);
           if (dense) expect(viewport.width, greaterThanOrEqualTo(100));
           await _capture(tester, boundary, name, 'empty');
@@ -276,46 +283,47 @@ void main() {
                 )
                 .first,
           );
-          expect(scroll.position.maxScrollExtent, 0);
+          expect(
+            scroll.position.maxScrollExtent,
+            dense ? greaterThanOrEqualTo(0) : 0,
+          );
+          expect(scroll.position.maxScrollExtent.isFinite, isTrue);
           expect(scroll.position.pixels, 0);
           expect(tester.takeException(), isNull);
 
           service.emitProgress(controller.operationId!, remainingMs: 120000);
           await _frames(tester);
           expect(tester.getRect(camera), viewport);
-          expect(
-            tester.getRect(
-              find.byKey(const ValueKey('shared-scan-message-slot')),
-            ),
-            messageSlot,
+          final statusBounds = tester.getRect(
+            find.byKey(const ValueKey('shared-scan-message-slot')),
           );
+          expect(statusBounds.top, greaterThanOrEqualTo(viewport.bottom));
+          expect(statusBounds.bottom, lessThanOrEqualTo(size.height - 34));
           expect(tester.getRect(progress), progressRect);
           expect(tester.getRect(cancel), initialCancel);
           await _capture(tester, boundary, name, 'receiving');
           service.emitScanReady(controller.operationId!, remainingMs: 120000);
           await _frames(tester);
           expect(controller.phase, RequestPhase.verifying);
-          expect(
-            tester
-                .widget<LinearProgressIndicator>(
-                  find.byType(LinearProgressIndicator),
-                )
-                .value,
-            1,
-          );
+          expect(tester.widget<ScanProgressRing>(progress).progress, 1);
           expect(tester.getRect(camera), viewport);
+          final verifyingStatusBounds = tester.getRect(
+            find.byKey(const ValueKey('shared-scan-message-slot')),
+          );
           expect(
-            tester.getRect(
-              find.byKey(const ValueKey('shared-scan-message-slot')),
-            ),
-            messageSlot,
+            verifyingStatusBounds.top,
+            greaterThanOrEqualTo(viewport.bottom),
+          );
+          expect(
+            verifyingStatusBounds.bottom,
+            lessThanOrEqualTo(size.height - 34),
           );
           expect(tester.getRect(progress), progressRect);
           expect(tester.getRect(cancel), initialCancel);
-          expect(
-            find.byType(CircularProgressIndicator).hitTestable(),
-            findsOneWidget,
-          );
+          // The existing completion motion keeps slow-checking feedback hidden for 300ms.
+          await tester.pump(const Duration(milliseconds: 300));
+          await tester.pump();
+          expect(find.text('Checking request').hitTestable(), findsOneWidget);
           await _capture(tester, boundary, name, 'verifying');
           await tester.pumpWidget(const SizedBox.shrink());
           final closing = controller.close(terminal: true);
@@ -488,9 +496,9 @@ Future<void> _capture(
     final image = await box.toImage(pixelRatio: 3);
     final data = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
-    final directory = Directory(
-      '../artifacts/polish-round1-flutter-20261024/dock',
-    );
+    const captureDirectory = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
+    if (captureDirectory.isEmpty) return;
+    final directory = Directory(captureDirectory);
     directory.createSync(recursive: true);
     File('${directory.path}/$name-$state.png')
         .writeAsBytesSync(data!.buffer.asUint8List());

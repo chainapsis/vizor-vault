@@ -183,7 +183,7 @@ void main() {
             find.ancestor(of: label, matching: find.byType(Opacity)).first,
           )
           .opacity,
-      1,
+      closeTo(1 - .4 / .6, .001),
     );
     await gesture.up();
     await tester.pump();

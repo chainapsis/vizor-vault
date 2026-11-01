@@ -1,3 +1,5 @@
+import 'package:vault/ui/spend_review_details.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,7 +12,6 @@ import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/review_details_components.dart';
 import 'package:vault/ui/spend_review_body.dart';
-import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/verified_value_flow.dart';
 
 import 'support/spend_review_fixtures.dart';
@@ -28,12 +29,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byType(HazeDetailsRow));
-    await tester.tap(find.byType(HazeDetailsRow));
-    await tester.pumpAndSettle();
+    expect(find.byType(SpendReviewDetails), findsOneWidget);
   }
 
-  Finder outputs() => find.byType(VerifiedOutputDetails);
+  Finder outputs() => find.byKey(const ValueKey('single-send-outputs'));
   Finder outputText(String label) =>
       find.descendant(of: outputs(), matching: find.text(label));
 
@@ -62,7 +61,7 @@ void main() {
         ).members.single.review.review;
         await details(tester, review);
         final projected = tester
-            .widget<VerifiedOutputDetails>(outputs())
+            .widget<SpendReviewDetails>(find.byType(SpendReviewDetails))
             .outputs;
         final original = [...review.payments, ...review.internalOutputs];
         expect(projected.length, original.length);
@@ -129,7 +128,7 @@ void main() {
         final review = spendReviewFixture(scenario);
         await details(tester, review);
         final projected = tester
-            .widget<VerifiedOutputDetails>(outputs())
+            .widget<SpendReviewDetails>(find.byType(SpendReviewDetails))
             .outputs;
         expect(
           projected.map((o) => o.amountZat),
@@ -196,7 +195,7 @@ void main() {
     expect(review.internalOutputs, isEmpty);
     await details(tester, review);
     final group = find.byWidgetPredicate(
-      (w) => w is ReviewDetailsSection && w.title == ScreenCopy.outputs,
+      (w) => w is ReviewSheetSection && w.title == ScreenCopy.outputs,
     );
     expect(
       find.descendant(of: group, matching: find.text(ScreenCopy.backToYou)),
@@ -207,7 +206,11 @@ void main() {
       findsNothing,
     );
     expect(
-      tester.widget<VerifiedOutputDetails>(outputs()).outputs.single.amountZat,
+      tester
+          .widget<SpendReviewDetails>(find.byType(SpendReviewDetails))
+          .outputs
+          .single
+          .amountZat,
       review.payments.single.amountZat,
     );
     expect(find.text(ScreenCopy.networkFee), findsWidgets);
@@ -242,7 +245,12 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(tester.widget<VerifiedOutputDetails>(outputs()).outputs, [zero]);
+    expect(
+      tester
+          .widget<VerifiedOutputDetails>(find.byType(VerifiedOutputDetails))
+          .outputs,
+      [zero],
+    );
     expect(tester.takeException(), isNull);
   });
 

@@ -479,7 +479,7 @@ void main() {
     await controller.approve();
     await _pumpWidgetFrames(tester);
 
-    expect(find.text('Show response'), findsOneWidget);
+    expect(find.text('Scan response'), findsOneWidget);
     expect(find.byType(LazyQrFramePlayer), findsOneWidget);
     await tester.tap(vaultControl(VaultSemanticIds.actionScanNextRequest));
     await tester.pump();
@@ -503,7 +503,7 @@ void main() {
     service.emitScanReady(id);
     await _pumpWidgetFrames(tester);
 
-    expect(find.text('Show response'), findsOneWidget);
+    expect(find.text('Scan response'), findsOneWidget);
     expect(find.byType(LazyQrFramePlayer), findsOneWidget);
     expect(service.approvals, [id]);
     expect(

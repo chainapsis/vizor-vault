@@ -295,10 +295,7 @@ void main() {
       final accountText = accountParagraph.text.toPlainText();
       expect(
         accountParagraph.getBoxesForSelection(
-          TextSelection(
-            baseOffset: 0,
-            extentOffset: accountText.length,
-          ),
+          TextSelection(baseOffset: 0, extentOffset: accountText.length),
         ),
         hasLength(1),
       );

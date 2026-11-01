@@ -15,9 +15,7 @@ import 'package:vault/ui/vault_semantic_ids.dart';
 import 'support/design_capture.dart' show loadCaptureFonts;
 import 'support/vault_semantic_finders.dart';
 
-const _captureDirectory = String.fromEnvironment(
-  'VAULT_POLISH2_CAPTURE_DIRECTORY',
-);
+const _captureDirectory = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
 const _source = String.fromEnvironment(
   'VAULT_CAPTURE_SOURCE_REVISION',
   defaultValue: 'working-tree',
@@ -141,7 +139,7 @@ void main() {
           });
           await gesture.moveTo(Offset(track.center.dx, track.center.dy));
           await tester.pump();
-          expect(labelOpacity(), 0);
+          expect(labelOpacity(), closeTo(1 - .5 / .6, .001));
           expectSemanticLabel();
           final movingKnob = tester.getRect(knob);
           final progress = find.byKey(
@@ -269,7 +267,10 @@ void main() {
                 find.descendant(of: scroll, matching: find.byType(Scrollable)),
               );
               final expectedBottom =
-                  size.height - math.max(navigation, keyboard) - HazeSpacing.lg;
+                  size.height -
+                  keyboard -
+                  HazeSheetTokens.margin -
+                  HazeSheetTokens.bottom;
               var segment = 0;
               while (true) {
                 final rect = tester.getRect(scroll);
@@ -288,7 +289,9 @@ void main() {
                 expect(rect.bottom, closeTo(expectedBottom, 0.01));
                 expect(
                   rect.bottom,
-                  lessThanOrEqualTo(size.height - navigation),
+                  lessThanOrEqualTo(
+                    size.height - keyboard - HazeSheetTokens.margin,
+                  ),
                 );
                 expect(tester.takeException(), isNull);
                 if (scrollState.position.pixels >=
@@ -313,9 +316,13 @@ void main() {
               );
               final close = vaultControl(VaultSemanticIds.actionClose);
               expect(close.hitTestable(), findsOneWidget);
+              expect(tester.getSize(close).width, greaterThanOrEqualTo(32));
+              expect(tester.getSize(close).height, greaterThanOrEqualTo(32));
               expect(
                 tester.getRect(close).bottom,
-                lessThanOrEqualTo(size.height - math.max(navigation, keyboard)),
+                lessThanOrEqualTo(
+                  size.height - keyboard - HazeSheetTokens.margin,
+                ),
               );
               await tester.tap(close);
               await tester.pumpAndSettle();

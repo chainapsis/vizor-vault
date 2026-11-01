@@ -139,6 +139,7 @@ void main() {
         verifying: true,
       );
       expect(checking.semanticsMessage, 'Checking request');
+      expect(checking.statusLabel, 'Checking request');
       const next = SharedScanViewport(
         camera: SizedBox(),
         message: 'Point camera',
@@ -364,7 +365,14 @@ void main() {
             );
           } else {
             expect(find.text('$percent%'), findsOneWidget);
-            expect(find.text(ScreenCopy.receivingRequestLabel), findsOneWidget);
+            expect(
+              find.text(
+                state.verifying
+                    ? ScreenCopy.checkingRequest
+                    : ScreenCopy.receivingRequestLabel,
+              ),
+              findsOneWidget,
+            );
             expect(find.text(ScreenCopy.scanKeepCameraGuidance), findsNothing);
             final semantics = state.verifying
                 ? state.message

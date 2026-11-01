@@ -100,14 +100,16 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Wallet unavailable'), findsOneWidget);
+      expect(find.text('Check this wallet'), findsOneWidget);
       expect(
         tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
-        isNull,
+        isNotNull,
       );
+      expect(find.text('Scan request'), findsNothing);
       await tester.ensureVisible(
         vaultControl(VaultSemanticIds.settingsRecheck),
       );
+      await tester.pumpAndSettle();
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,
@@ -123,7 +125,7 @@ void main() {
       await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
       await tester.pumpAndSettle();
       expect(app.hasViewingContext, isTrue);
-      expect(find.text('Wallet unavailable'), findsNothing);
+      expect(find.text('Check this wallet'), findsNothing);
       expect(vault.authenticatedInspections, 0);
     });
     for (final derived in [false, true]) {

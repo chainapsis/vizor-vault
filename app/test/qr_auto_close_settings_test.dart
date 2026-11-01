@@ -181,7 +181,9 @@ void main() {
                 ? (viewport.brightness == Brightness.dark
                       ? AppColors.darkSeal
                       : AppColors.accent)
-                : theme.colorScheme.surfaceContainerHighest,
+                : (viewport.brightness == Brightness.dark
+                      ? AppColors.darkOffTrack
+                      : AppColors.lightRaised),
           );
         } else {
           final tile = tester.widget<Semantics>(control);

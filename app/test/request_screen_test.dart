@@ -69,6 +69,10 @@ void main() {
         messenger.setMockMethodCallHandler(_sharedChannel, (call) async {
           channelCalls.add(call);
           final arguments = Map<String, dynamic>.from(call.arguments as Map);
+          if (call.method == 'notePresentationActivity') {
+            expect(arguments, {'version': 1});
+            return {'version': 1, 'status': 'noted'};
+          }
           final id = arguments['id'] as String;
           return switch (call.method) {
             'startSigningScan' => {
@@ -208,9 +212,10 @@ void main() {
         service.emitProgress(firstId, uniqueFragments: 9, expectedFragments: 9);
         await _pumpSharedRoute(tester);
         expect(
-          find.text('Receiving request · 95%', skipOffstage: false),
+          find.text('Receiving request', skipOffstage: false),
           findsOneWidget,
         );
+        expect(find.text('95%', skipOffstage: false), findsOneWidget);
         expect(find.text('Review send'), findsNothing);
 
         service.emitScanReady(firstId);
@@ -222,7 +227,7 @@ void main() {
           ),
           same(requestCameraElement),
         );
-        expect(find.text('Checking this request…'), findsOneWidget);
+        expect(find.text('Checking request'), findsOneWidget);
         expect(find.text('Review payment'), findsNothing);
         expect(service.approvals, isEmpty);
         expect(service.roundScanAcknowledgements, [firstId]);
@@ -266,7 +271,7 @@ void main() {
 
         await tester.tap(vaultControl(VaultSemanticIds.responseDone));
         await _pumpSharedRoute(tester);
-        expect(find.text('Ready to sign'), findsOneWidget);
+        expect(find.text('Account 0'), findsOneWidget);
         expect(find.text('Show response again'), findsNothing);
         expect(
           find.text('Response shown. Finish in your wallet app.'),
@@ -303,7 +308,7 @@ void main() {
         );
         await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
         await _pumpSharedRoute(tester);
-        expect(find.text('Ready to sign'), findsOneWidget);
+        expect(find.text('Account 0'), findsOneWidget);
         expect(find.text('Show response again'), findsNothing);
         expect(tester.takeException(), isNull);
       },

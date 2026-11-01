@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_avatar.dart';
+import 'package:vault/data/home_art.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/app_appearance.dart';
 import 'package:vault/data/app_version_service.dart';
@@ -163,7 +164,7 @@ void main() {
         await tester.pumpAndSettle();
         if (scene == 'home') {
           expect(find.text('Unavailable'), findsNothing);
-          expect(find.text('Off'), findsOneWidget);
+          expect(find.text('Zcash testnet'), findsOneWidget);
         } else if (scene == 'settings') {
           expect(find.text('Theme'), findsOneWidget);
           expect(find.text('System'), findsOneWidget);
@@ -286,15 +287,24 @@ void main() {
           final artFinder = find.byWidgetPredicate(
             (widget) =>
                 widget is Image &&
-                widget.image ==
-                    const AssetImage('assets/artwork/home-ink.webp'),
+                widget.image == AssetImage(HomeArt.letter.homeAsset),
           );
           expect(artFinder, findsOneWidget);
           final art = tester.getRect(artFinder);
           final scan = tester.getRect(
             vaultControl(VaultSemanticIds.actionScanRequest),
           );
+          expect(
+            art,
+            tester.getRect(find.byKey(const ValueKey('home-artwork'))),
+          );
           expect(art.bottom, lessThanOrEqualTo(scan.top));
+          expect(tester.widget<Image>(artFinder).fit, BoxFit.cover);
+          final panel = tester.getRect(
+            find.byKey(const ValueKey('home-action-panel')),
+          );
+          expect(panel.contains(scan.topLeft), isTrue);
+          expect(panel.contains(scan.bottomRight), isTrue);
         }
         if (scene == 'removal') {
           expect(findVaultIcon(VaultGlyph.document), findsOneWidget);

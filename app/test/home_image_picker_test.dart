@@ -440,7 +440,10 @@ void main() {
         find.bySemanticsLabel('Knight sealing the letter, 7 of 7'),
         findsOneWidget,
       );
-      expect(find.byKey(const ValueKey('home-image-card-camp')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('home-image-card-camp')),
+        findsOneWidget,
+      );
       expect(
         t.getSize(find.byKey(const ValueKey('home-image-dot-stamp'))),
         const Size(18, 6),

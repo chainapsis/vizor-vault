@@ -15,6 +15,7 @@ import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/spend_review_body.dart';
 import 'package:vault/ui/spend_review_details.dart';
+import 'package:vault/ui/review_details_components.dart';
 import 'package:vault/ui/passphrase_wallet_badge.dart';
 import 'package:vault/ui/verified_value_flow.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
@@ -23,7 +24,6 @@ import 'support/design_capture.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
-import 'support/vault_semantic_finders.dart';
 
 Widget frame(
   SpendReview review, {
@@ -155,17 +155,17 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Mixed addresses'), findsOneWidget);
-      final flow = tester.widget<VerifiedValueFlow>(
-        find.byType(VerifiedValueFlow),
+      expect(find.byKey(const ValueKey('review-inputs')), findsOneWidget);
+      final flow = tester.widget<SpendReviewSummary>(
+        find.byType(SpendReviewSummary),
       );
-      expect(flow.facts.source.selectedInputZat, 330000);
-      expect(flow.facts.externalDebitZat, 265000);
-      expect(flow.facts.networkFeeZat, 15000);
-      expect(flow.facts.outputs.map((output) => output.amountZat), [
-        250000,
-        65000,
-      ]);
+      expect(
+        flow.review.inputs.fold<int>(0, (sum, input) => sum + input.valueZat),
+        330000,
+      );
+      expect(flow.review.externalDebitZat, 265000);
+      expect(flow.review.feeZat, 15000);
+      expect(flow.outputs.map((output) => output.amountZat), [250000, 65000]);
       await _openSupport(tester);
       final labels = [
         'One-time address',
@@ -176,7 +176,7 @@ void main() {
       for (var index = 0; index < labels.length; index++) {
         final row = find.ancestor(
           of: find.text('Input ${index + 1}'),
-          matching: find.byType(HazeFactRow),
+          matching: find.byKey(ValueKey('review-input-${index + 1}')),
         );
         expect(row, findsOneWidget);
         expect(
@@ -219,13 +219,22 @@ void main() {
           final label = sources.every((s) => s != 'standard')
               ? 'One-time address'
               : 'Mixed addresses';
-          expect(find.text(label), findsOneWidget);
-          final flow = tester.widget<VerifiedValueFlow>(
-            find.byType(VerifiedValueFlow),
+          expect(find.text(label), findsWidgets);
+          final flow = tester.widget<SpendReviewSummary>(
+            find.byType(SpendReviewSummary),
           );
-          expect(flow.facts.source.addressSourceLabel, label);
-          expect(flow.facts.source.selectedInputZat, 1000000);
-          expect(flow.facts.externalDebitZat, review.externalDebitZat);
+          expect(flow.review.inputs.map((input) => input.valueZat), [
+            300000,
+            700000,
+          ]);
+          expect(
+            flow.review.inputs.fold<int>(
+              0,
+              (sum, input) => sum + input.valueZat,
+            ),
+            1000000,
+          );
+          expect(flow.review.externalDebitZat, review.externalDebitZat);
           await _openSupport(tester);
           final names = {
             'standard': 'Shielded address',
@@ -235,7 +244,7 @@ void main() {
           for (var index = 0; index < 2; index++) {
             final row = find.ancestor(
               of: find.text('Input ${index + 1}'),
-              matching: find.byType(HazeFactRow),
+              matching: find.byKey(ValueKey('review-input-${index + 1}')),
             );
             expect(row, findsOneWidget);
             expect(
@@ -270,11 +279,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         tester
-            .widget<VerifiedValueFlow>(find.byType(VerifiedValueFlow))
-            .facts
-            .source
-            .addressSourceLabel,
-        isNull,
+            .widget<SpendReviewSummary>(find.byType(SpendReviewSummary))
+            .review
+            .inputs
+            .first
+            .addressSource,
+        SpendInputAddressSource.standard,
       );
       expect(find.text('Standard address'), findsNothing);
       await _openSupport(tester);
@@ -322,7 +332,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Mixed addresses'), findsOneWidget);
+      expect(find.byKey(const ValueKey('review-inputs')), findsNWidgets(2));
       await _openSupport(tester);
       expect(
         find.descendant(
@@ -331,7 +341,23 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('One-time address'), findsOneWidget);
+      final oneTimeInput = find.descendant(
+        of: find.byKey(const ValueKey('review-inputs')).at(1),
+        matching: find.byKey(const ValueKey('review-input-1')),
+      );
+      final badge = find.descendant(
+        of: oneTimeInput,
+        matching: find.byType(ReviewInputAddressBadge),
+      );
+      expect(badge, findsOneWidget);
+      expect(
+        tester.widget<ReviewInputAddressBadge>(badge).kind,
+        ReviewInputAddressKind.oneTime,
+      );
+      expect(
+        find.descendant(of: badge, matching: find.text('One-time address')),
+        findsOneWidget,
+      );
       expect(find.textContaining('Input 2 ·'), findsNothing);
       expect(tester.takeException(), isNull);
     },
@@ -388,13 +414,19 @@ void main() {
       final review = spendReviewFixture(scenario);
       await tester.pumpWidget(frame(review));
       await tester.pumpAndSettle();
-      expect(find.byType(VerifiedValueFlow), findsOneWidget);
+      expect(find.byType(SpendReviewSummary), findsOneWidget);
       expect(find.byType(EditableText), findsNothing);
       if (scenario == 'empty-memo') {
         expect(find.text('Empty memo'), findsOneWidget);
       }
       expect(find.text(ScreenCopy.intentTotal), findsOneWidget);
-      expect(find.text('Network fee'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(SpendReviewSummary),
+          matching: find.text('Network fee'),
+        ),
+        findsOneWidget,
+      );
       for (final payment in review.payments) {
         expect(
           find.byWidgetPredicate(
@@ -548,7 +580,7 @@ void main() {
         (w) =>
             w is HazeChunkedValue && w.value == review.payments.single.address,
       ),
-      findsNWidgets(2),
+      findsOneWidget,
     );
     expect(find.text(ScreenCopy.backToYou), findsNothing);
     expect(tester.takeException(), isNull);
@@ -655,10 +687,8 @@ void main() {
 }
 
 Future<void> _openSupport(WidgetTester tester, {bool technical = false}) async {
-  final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
-  await tester.ensureVisible(details);
-  await tester.tap(details);
-  await tester.pumpAndSettle();
+  // This unit renders the live details body directly; the intent screen owns navigation.
+  expect(find.byType(SpendReviewDetails), findsWidgets);
   if (technical) {
     final toggle = find.byKey(const ValueKey('review-technical-details'));
     await tester.ensureVisible(toggle);

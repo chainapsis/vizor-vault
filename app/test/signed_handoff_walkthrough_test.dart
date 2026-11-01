@@ -161,7 +161,10 @@ void main() {
         await _pumpSharedRoute(tester);
         expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
         expect(find.text('Start scan'), findsNothing);
-        expect(find.text('Cancel').hitTestable(), findsOneWidget);
+        expect(
+          vaultControl(VaultSemanticIds.requestCancel).hitTestable(),
+          findsOneWidget,
+        );
 
         final firstId = unified.starts.single;
         service.emitScanReady(firstId);
@@ -187,7 +190,7 @@ void main() {
 
         await tester.tap(vaultControl(VaultSemanticIds.responseDone));
         await _pumpSharedRoute(tester);
-        expect(find.text('Ready to sign'), findsOneWidget);
+        expect(find.text('Account 0'), findsOneWidget);
         expect(find.text('Show response again'), findsNothing);
         expect(
           find.text('Response shown. Finish in your wallet app.'),
@@ -236,7 +239,7 @@ void main() {
         );
         await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
         await _pumpSharedRoute(tester);
-        expect(find.text('Ready to sign'), findsOneWidget);
+        expect(find.text('Account 0'), findsOneWidget);
         expect(find.text('Show response again'), findsNothing);
         expect(tester.takeException(), isNull);
       },
@@ -315,7 +318,7 @@ void main() {
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await _pumpUntilRequestRouteCloses(tester);
       expect(find.byType(SharedRequestScreen), findsNothing);
-      expect(find.text('Ready to sign'), findsOneWidget);
+      expect(find.text('Account 0'), findsOneWidget);
       expect(find.text('Show response again'), findsNothing);
       await tester.ensureVisible(
         vaultControl(VaultSemanticIds.actionScanRequest),
@@ -353,7 +356,7 @@ void main() {
       await _pumpUntilRequestRouteCloses(tester);
       expect(find.byType(SharedRequestScreen), findsNothing);
       expect(visibleQr, findsNothing);
-      expect(find.text('Ready to sign'), findsOneWidget);
+      expect(find.text('Account 0'), findsOneWidget);
       expect(find.text('Show response again'), findsNothing);
       expect(service.cancellations, isEmpty);
       expect(service.acknowledgements, isEmpty);
@@ -376,7 +379,7 @@ void main() {
       expect(find.text('Start scan'), findsNothing);
       await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
       await _pumpSharedRoute(tester);
-      expect(find.text('Ready to sign'), findsOneWidget);
+      expect(find.text('Account 0'), findsOneWidget);
       expect(find.text('Show response again'), findsNothing);
       expect(tester.takeException(), isNull);
     },

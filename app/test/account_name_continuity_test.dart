@@ -464,7 +464,21 @@ void main() {
         Future.error(StateError('Synthetic inventory failure'));
     await r.finish(t, r.app.refreshInventory());
     expect(r.app.settingsAccountNamePresentation, isNull);
-    expect(find.text('Main'), findsNothing);
+    expect(r.app.accountNameAvailable, isFalse);
+    expect(r.app.stage, AppStage.storageBlocked);
+    await t.pumpAndSettle();
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is HazeSettingsRow &&
+            widget.label == 'Name' &&
+            widget.value == 'Main',
+      ),
+      findsNothing,
+    );
+    expect(find.byType(SettingsScreen), findsNothing);
+    expect(find.byType(StorageScreen), findsOneWidget);
+    expect(r.app.accountNameAvailable, isFalse);
   });
   testWidgets('uncertain name mutation retires the retained display', (
     t,
@@ -515,7 +529,20 @@ void main() {
       await r.finish(t, r.app.refreshInventory());
       expect(r.app.settingsAccountNamePresentation, isNull);
       expect(r.app.accountNameAvailable, isFalse);
-      expect(find.text('Main'), findsNothing);
+      expect(r.app.accountNameAvailable, isFalse);
+      expect(r.app.stage, AppStage.storageBlocked);
+      await t.pumpAndSettle();
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is HazeSettingsRow &&
+              widget.label == 'Name' &&
+              widget.value == 'Main',
+        ),
+        findsNothing,
+      );
+      expect(find.byType(SettingsScreen), findsNothing);
+      expect(find.byType(StorageScreen), findsOneWidget);
     },
   );
   testWidgets('network change retires cached paint before acknowledgement', (

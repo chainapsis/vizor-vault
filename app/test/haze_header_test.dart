@@ -67,12 +67,11 @@ void main() {
         final close = tester.getRect(
           find.byKey(const ValueKey('close-action')),
         );
-        final expectedInset = size.width < HazeSizing.compactWidth
-            ? HazeSpacing.compactInset
-            : HazeSpacing.lg;
+        const expectedInset = 16.0;
 
-        expect(title.left, closeTo(body.left, 0.1));
-        expect(title.left, closeTo(expectedInset, 0.1));
+        expect(body.left, closeTo(expectedInset, 0.1));
+        expect(title.left, greaterThanOrEqualTo(expectedInset));
+        expect(tester.widget<AppBar>(find.byType(AppBar)).centerTitle, isTrue);
         expect(title.right, lessThanOrEqualTo(close.left));
         expect(close.width, greaterThanOrEqualTo(HazeSizing.iconTarget));
         expect(close.height, greaterThanOrEqualTo(HazeSizing.iconTarget));

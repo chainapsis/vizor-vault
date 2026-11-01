@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/native_signing_round_review.dart';
+import 'package:vault/data/account_display_name.dart';
+import 'package:vault/ui/signing_intent_review.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/haze_components.dart';
@@ -80,19 +82,27 @@ void main() {
                 appBar: hazeAppBar(context, title: const Text('Review send')),
                 body: SingleChildScrollView(
                   padding: const EdgeInsets.all(24),
-                  child: round == null
-                      ? SpendReviewBody(
-                          review: review,
-                          showSigningAccount: false,
-                          detailsSemanticsIdentifier:
-                              VaultSemanticIds.reviewTransactionDetails,
-                        )
-                      : SigningRoundReviewBody(
-                          review: round,
-                          showSigningAccount: false,
-                          detailsSemanticsIdentifier:
-                              VaultSemanticIds.reviewTransactionDetails,
-                        ),
+                  child: SigningIntentReview(
+                    amountZat: review.externalPaymentZat,
+                    action: ScreenCopy.youSend,
+                    accountName: AccountDisplayName.defaultAccount0,
+                    roundReview: round,
+                    review: round == null ? review : null,
+                    detailsIncludeAccount: false,
+                    detailsContent: round == null
+                        ? SpendReviewBody(
+                            review: review,
+                            showSigningAccount: false,
+                            detailsSemanticsIdentifier:
+                                VaultSemanticIds.reviewTransactionDetails,
+                          )
+                        : SigningRoundReviewBody(
+                            review: round,
+                            showSigningAccount: false,
+                            detailsSemanticsIdentifier:
+                                VaultSemanticIds.reviewTransactionDetails,
+                          ),
+                  ),
                 ),
                 bottomNavigationBar: ReviewApprovalDock(
                   binding: 'public-presentation-only',
@@ -179,9 +189,7 @@ void main() {
       }
       await shot('inputs');
       if (scenario != 'transparent') {
-        final outputs = find.byWidgetPredicate(
-          (w) => w is ReviewDetailsSection && w.title == ScreenCopy.outputs,
-        );
+        final outputs = find.byKey(const ValueKey('single-send-outputs'));
         await Scrollable.ensureVisible(
           tester.element(outputs),
           alignment: 0.05,

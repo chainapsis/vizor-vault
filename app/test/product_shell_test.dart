@@ -130,10 +130,24 @@ Future<void> _reachProtection(
     isNotNull,
   );
   expect(find.byType(CheckboxListTile), findsNothing);
-  expect(find.text('Set a screen lock'), findsOneWidget);
-  expect(find.text('Keep this phone offline'), findsOneWidget);
-  expect(find.text('Install current OS updates'), findsNothing);
-  expect(find.text('Prepare a private space'), findsNothing);
+  for (final task in [
+    'Set a screen lock',
+    'Install current OS updates',
+    'Keep this phone offline',
+    'Prepare a private space',
+  ]) {
+    await tester.scrollUntilVisible(
+      find.text(task),
+      task == 'Set a screen lock' ? -200 : 200,
+    );
+    await tester.ensureVisible(find.text(task));
+    await tester.pumpAndSettle();
+    expect(find.text(task).hitTestable(), findsOneWidget);
+  }
+  await tester.scrollUntilVisible(
+    vaultControl(VaultSemanticIds.setupCheckProtection),
+    200,
+  );
   await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
   await tester.pumpAndSettle();
   expect(find.text('Device protection'), findsOneWidget);
@@ -960,7 +974,7 @@ void main() {
       ),
     );
     expect(chevron.top, greaterThanOrEqualTo(titleRect.top));
-    expect(chevron.bottom, lessThanOrEqualTo(titleRect.top + 42.5));
+    expect(chevron.bottom, lessThanOrEqualTo(titleRect.bottom));
     expect(tester.takeException(), isNull);
   });
 

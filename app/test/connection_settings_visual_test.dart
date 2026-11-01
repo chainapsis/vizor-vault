@@ -1,3 +1,5 @@
+import 'package:vault/ui/home_presentation.dart';
+
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -13,7 +15,6 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
-import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/custody_fakes.dart';
@@ -37,7 +38,9 @@ Future<void> _capture(GlobalKey key, String name) async {
   final image = await boundary.toImage();
   final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
   image.dispose();
-  final output = File('../artifacts/connection-settings/$name.png');
+  const captureDirectory = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
+  if (captureDirectory.isEmpty) return;
+  final output = File('$captureDirectory/$name.png');
   await output.parent.create(recursive: true);
   await output.writeAsBytes(bytes!.buffer.asUint8List());
 }
@@ -94,7 +97,7 @@ void main() {
             origin: VaultSetupOrigin.created,
             month: '2026-10',
           ),
-          heading: 'Connect your wallet app',
+          heading: 'Account 0',
         ),
         (
           name: 'restored',
@@ -103,13 +106,13 @@ void main() {
             origin: VaultSetupOrigin.restored,
             month: '2026-10',
           ),
-          heading: 'Connect your wallet app',
+          heading: 'Account 0',
         ),
         (
           name: 'established',
           pending: false,
           metadata: null,
-          heading: 'Ready to sign',
+          heading: 'Account 0',
         ),
       ];
 
@@ -173,7 +176,7 @@ void main() {
             );
           }
           expect(
-            vaultControlAncestor<HazeSettingsRow>(
+            vaultControlAncestor<HomeActionTile>(
               VaultSemanticIds.homeConnectWallet,
             ),
             findsOneWidget,
@@ -190,12 +193,15 @@ void main() {
         } else {
           expect(find.text('Scan request'), findsOneWidget);
           expect(
-            vaultControlDescendant<FilledButton>(
+            vaultControlAncestor<HomeScanPictureButton>(
               VaultSemanticIds.actionScanRequest,
             ),
             findsOneWidget,
           );
-          expect(find.text('Connect your wallet app'), findsNothing);
+          expect(
+            find.byKey(const ValueKey('home-guidance-introduction')),
+            findsNothing,
+          );
         }
         expect(tester.takeException(), isNull);
         await tester.runAsync(
@@ -215,6 +221,8 @@ void main() {
             scroll.jumpTo(scroll.maxScrollExtent);
             await tester.pumpAndSettle();
           }
+          await tester.ensureVisible(find.text('Scan request'));
+          await tester.pumpAndSettle();
           expect(find.text('Scan request').hitTestable(), findsOneWidget);
         }
 

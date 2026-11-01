@@ -113,7 +113,7 @@ Widget _captureShell(
   ),
 );
 
-Finder _text(String value) => find.text(value, skipOffstage: false);
+Finder _text(String value) => find.text(value);
 
 const _accountPublicAddressDisclosure =
     'Your wallet app can see payments, amounts and messages, and create and track public receiving addresses and refunds for this account. Signing keys stay on this phone.';
@@ -123,11 +123,7 @@ Future<void> _renderStableFrame(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 300));
 }
 
-Future<void> _makeVisible(
-  WidgetTester tester,
-  String label, {
-  double delta = 220,
-}) async {
+Future<void> _makeVisible(WidgetTester tester, String label) async {
   final finder = _text(label);
   if (find.text(label).hitTestable().evaluate().isNotEmpty) {
     return;
@@ -148,11 +144,7 @@ Future<void> _makeVisible(
     findsWidgets,
     reason: 'A hidden control must remain in flow',
   );
-  await tester.scrollUntilVisible(
-    finder.first,
-    delta,
-    scrollable: scrollable.first,
-  );
+  await tester.ensureVisible(finder.first);
   await _renderStableFrame(tester);
 }
 
@@ -205,7 +197,7 @@ void main() {
     'restore': ['Restore wallet'],
     'locked-home': ['Scan request'],
     'account-consent': ['Slide to show QR'],
-    'account-reveal': ['Hide account QR'],
+    'account-reveal': ['Done'],
     'receive-verified': ['Hide and return home'],
     'security': ['Protected by'],
     'settings': ['Name'],
@@ -218,8 +210,8 @@ void main() {
         tester,
       ) async {
         final primaryControls = switch ((entry.key, viewport.textScale)) {
-          ('account-consent', 2) => const ['Show QR'],
-          ('removal', 2) => const ['Remove wallet'],
+          ('account-consent', 2) => const ['Slide to show QR'],
+          ('removal', 2) => const ['Slide to remove'],
           _ => entry.value,
         };
         configureCaptureViewport(tester, viewport, safeArea: true);
@@ -248,11 +240,16 @@ void main() {
           await _makeVisible(tester, 'Privacy');
         }
         if (entry.key == 'account-consent') {
-          await _makeVisible(tester, _accountPublicAddressDisclosure);
-          expect(
-            _text(_accountPublicAddressDisclosure).hitTestable(),
-            findsOneWidget,
-          );
+          for (final disclosure in [
+            'Sees every payment, amount and memo',
+            'Tracks public receiving and refund addresses',
+            'It can also create them for this account.',
+            'Can’t spend or sign',
+            'Recovery words and signing keys stay on this phone.',
+          ]) {
+            await _makeVisible(tester, disclosure);
+            expect(_text(disclosure).hitTestable(), findsOneWidget);
+          }
         }
         if (viewport.textScale == 2) {
           _expectActionPlacement(tester, primaryControls);
@@ -267,7 +264,7 @@ void main() {
           expect(find.semantics.byLabel(fullSemanticLabel), findsOneWidget);
           semantics.dispose();
           if (viewport.textScale == 2) {
-            expect(_text(fullSemanticLabel), findsNothing);
+            expect(_text(fullSemanticLabel), findsWidgets);
             expect(_text(primaryControls.single), findsWidgets);
           }
         }
