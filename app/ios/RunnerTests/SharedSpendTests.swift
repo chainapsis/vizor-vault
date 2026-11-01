@@ -1177,7 +1177,7 @@ final class SharedSpendTests: XCTestCase {
   func testSigningRoundActualMixedSourceFixturePreservesAmountsAndBinding() throws {
     let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "one-time-mixed-round-review", withExtension: "json"))
     let data = try Data(contentsOf: url)
-    XCTAssertEqual(data.count, 6129)
+    XCTAssertEqual(data.count, 6183)
     let source = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     let hex = try XCTUnwrap(source["review_binding"] as? String)
     let binding = stride(from: 0, to: hex.count, by: 2).map { offset -> UInt8 in
@@ -2400,7 +2400,7 @@ final class SharedSpendTests: XCTestCase {
       for (status, expected, malformed): (UInt32, IOSVaultFailure, Bool) in [
         (5, .expired, false), (11, .networkMismatch, false),
         (21, .oneTimeAddressVerificationDisabled, false), (21, .native, true),
-        (3, .native, false), (9, .native, false), (99, .native, false)
+        (3, .bindingMismatch, false), (9, .storage, false), (99, .native, false)
       ] {
         let id = String(repeating: "a", count: 64)
         let gate = IOSVaultStorageGate()
@@ -2432,11 +2432,24 @@ final class SharedSpendTests: XCTestCase {
         }
         XCTAssertEqual(observed, expected, "Native status \(status)")
         XCTAssertEqual(completions, 1); XCTAssertEqual(cancelled, 1)
-        XCTAssertFalse(coordinator.hasOwner); XCTAssertFalse(coordinator.hasCleanupFault)
+        XCTAssertFalse(coordinator.hasOwner)
+        XCTAssertEqual(coordinator.hasCleanupFault, expected == .storage)
         XCTAssertFalse(owner.isCurrent)
         let code = expected.channelCode.replacingOccurrences(of: "vault_", with: "")
         XCTAssertEqual((events.last?["result"] as? [String: Any])?["code"] as? String, code)
-        let fresh = try! gate.reserveOwner(); fresh.close()
+        if expected == .storage {
+          XCTAssertTrue(gate.hasCleanupFault)
+          do {
+            let unexpected = try gate.reserveOwner()
+            unexpected.close()
+            XCTFail("Storage fault must block another owner")
+          } catch {
+            XCTAssertEqual(error as? IOSVaultFailure, .storage)
+          }
+        } else {
+          XCTAssertFalse(gate.hasCleanupFault)
+          let fresh = try! gate.reserveOwner(); fresh.close()
+        }
       }
     }
   }

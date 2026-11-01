@@ -3694,7 +3694,12 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(controller.testSubmitButton.isEnabled)
       XCTAssertTrue(controller.testCancelButton.superview === controller.view)
       XCTAssertFalse(controller.testSubmitButton.superview === controller.testCancelButton.superview)
-      XCTAssertLessThanOrEqual(cancelRect.maxY, scroll.frame.minY - 15)
+      let safe = controller.view.safeAreaLayoutGuide.layoutFrame
+      XCTAssertEqual(cancelRect.minY, safe.minY + 6)
+      XCTAssertEqual(cancelRect.size, CGSize(width: 44, height: 44))
+      XCTAssertEqual(cancelRect.maxX, safe.maxX - 16)
+      XCTAssertEqual(scroll.frame.minY, safe.minY + 56)
+      XCTAssertEqual(scroll.frame.minY - cancelRect.maxY, 6)
       XCTAssertGreaterThan(controller.testScrollView.contentSize.height, 0)
       controller.testSubmit()
       XCTAssertEqual(controller.testError, "Enter a passphrase.")
@@ -6805,7 +6810,7 @@ final class VaultTests: XCTestCase {
 
   func testInspectionChannelReportsViewingDeriveAndInstallFailures() {
     for (phase, code, configure): (String, String, (FaultVaultSessions) -> Void) in [
-      ("viewing-derive", "vault_native", { $0.viewingPrepareStatus = 9 }),
+      ("viewing-derive", "vault_storage", { $0.viewingPrepareStatus = 9 }),
       ("viewing-install", "vault_storage", { $0.viewingCommitStatus = 5 }),
     ] {
       let keychain = SyntheticVaultKeychain(), expectations = SyntheticVaultExpectations()
@@ -6832,7 +6837,7 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(details?["version"] as? Int, 1, phase)
       XCTAssertEqual(details?["phase"] as? String, phase, phase)
       XCTAssertEqual(details?["reason"] as? String,
-                     phase == "viewing-install" ? "storage" : "native", phase)
+                     "storage", phase)
       XCTAssertFalse(coordinator.isBusy, phase)
     }
   }
@@ -8250,7 +8255,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testKnownBeginRejectionsNeverResetButUnknownStatusBlocksCustody() {
-    let rejections: [(UInt32, IOSVaultFailure)] = [(1, .native), (2, .native), (3, .native),
+    let rejections: [(UInt32, IOSVaultFailure)] = [(1, .invalidInput), (2, .native), (3, .bindingMismatch),
       (4, .busy), (5, .expired), (7, .unavailable), (9, .storage), (100, .storage)]
     for (status, expected) in rejections {
       let keychain = SyntheticVaultKeychain()

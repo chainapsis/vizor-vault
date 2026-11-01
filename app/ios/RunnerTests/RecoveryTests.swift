@@ -535,7 +535,7 @@ final class RecoveryTests: XCTestCase {
       XCTAssertFalse(image.isSymbolImage); XCTAssertEqual(image.renderingMode, .alwaysTemplate)
       XCTAssertEqual(button.backgroundColor, .clear)
       XCTAssertEqual(button.bounds.size, CGSize(width: 44, height: 44))
-      XCTAssertEqual(button.imageView?.bounds.size, CGSize(width: 22, height: 22))
+      XCTAssertEqual(button.imageView?.bounds.size, CGSize(width: 24, height: 24))
       XCTAssertEqual(button.imageView?.contentMode, .scaleAspectFit)
       for style in [UIUserInterfaceStyle.light, .dark] {
         button.overrideUserInterfaceStyle = style
@@ -2270,7 +2270,7 @@ final class RecoveryTests: XCTestCase {
     try onMain {
       let input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
         .compactMap { $0 as? UITextField }.first)
-      XCTAssertEqual(input.textAlignment, .left)
+      XCTAssertEqual(input.textAlignment, .center)
       XCTAssertEqual(input.placeholderRect(forBounds: input.bounds).minX, 20)
       XCTAssertGreaterThan(input.placeholderRect(forBounds: input.bounds).minX, 16,
         "The empty public placeholder starts after the custom caret, not beneath it")
@@ -2434,26 +2434,48 @@ final class RecoveryTests: XCTestCase {
         wait(for: [shown], timeout: 8)
         try onMain {
           let controller = ui!.controller
-          func capture(_ name: String) {
+          defer { ui!.hide() }
+          func capture(_ name: String) -> Bool {
             controller.view.frame = CGRect(x: 0, y: 0, width: width, height: height)
             controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
             let cells = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? IOSSecretWordCell }
-            guard cells.enumerated().allSatisfy({ $0.element.accessibilityValue == ($0.offset == 23 ? "art" : "abandon") }) else {
-              controller.close(); XCTFail("Public display fixture did not match; no screenshot retained"); return
+            let publicWords = Dictionary(uniqueKeysWithValues: (1...24).map {
+              (IOSNativeAccessibilityID.recoveryWord($0), $0 == 24 ? "art" : "abandon")
+            })
+            let roles = cells.compactMap { $0.accessibilityIdentifier }
+            let publicRoles = Set(publicWords.keys)
+            let allowed: Bool
+            switch name {
+            case "create-grid", "dice-base-grid":
+              allowed = cells.count == 24 && Set(roles) == publicRoles &&
+                cells.allSatisfy { cell in
+                  guard let role = cell.accessibilityIdentifier, let word = publicWords[role] else { return false }
+                  return cell.accessibilityValue == word
+                }
+            case "create-backup-challenge":
+              allowed = cells.count == 3 && roles.count == 3 && Set(roles).count == 3 &&
+                Set(roles).isSubset(of: publicRoles) && cells.allSatisfy { $0.accessibilityValue == nil }
+            case "dice-entry":
+              allowed = cells.isEmpty
+            default:
+              allowed = false
+            }
+            guard allowed else {
+              controller.close(); XCTFail("Public display fixture did not match \(name); no screenshot retained"); return false
             }
             let attachment = XCTAttachment(data: ui!.capture(), uniformTypeIdentifier: "public.png")
             attachment.name = "native-\(name)-\(profile).png"; attachment.lifetime = .keepAlways; add(attachment)
+            return true
           }
           if mode == .create {
-            capture("create-grid")
+            guard capture("create-grid") else { return }
             try ui!.click("I've written all 24 words")
-            capture("create-backup-challenge")
+            guard capture("create-backup-challenge") else { return }
           } else {
-            capture("dice-base-grid")
+            guard capture("dice-base-grid") else { return }
             try ui!.click("I've written all 24 starting words")
-            capture("dice-entry")
+            guard capture("dice-entry") else { return }
           }
-          ui!.hide()
         }
         wait(for: [done], timeout: 8)
       }
