@@ -8,6 +8,7 @@ import 'design_tokens.dart';
 import 'disclosure_row.dart';
 import 'haze_components.dart';
 import 'review_details_components.dart';
+import 'review_presentation.dart' show memoDirectionalText;
 import 'review_route.dart';
 import 'vault_identified_semantics.dart';
 import 'vault_semantic_ids.dart';
@@ -889,6 +890,7 @@ class SpendRecipientSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final publicRecipient = output.poolLabel == ScreenCopy.transparent;
+    final memoText = output.memo?.displayText ?? ScreenCopy.intentNone;
     final (title, body) = publicRecipient
         ? (ScreenCopy.publicRecipient, ScreenCopy.publicRecipientDetail)
         : publicSource
@@ -992,9 +994,11 @@ class SpendRecipientSummary extends StatelessWidget {
         ReviewSheetSummaryRow(
           label: ScreenCopy.memo,
           divider: false,
+          stackedValue: true,
           value: Text(
-            output.memo?.displayText ?? ScreenCopy.intentNone,
-            textAlign: TextAlign.end,
+            memoDirectionalText(memoText),
+            semanticsLabel: memoText,
+            textAlign: TextAlign.start,
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
               color: context.secondaryText,
               fontSize: 15,

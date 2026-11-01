@@ -238,6 +238,7 @@ class ReviewSheetSummaryRow extends StatelessWidget {
     this.strong = false,
     this.divider = true,
     this.flexibleValue = false,
+    this.stackedValue = false,
     this.semanticsIdentifier,
   });
 
@@ -246,6 +247,7 @@ class ReviewSheetSummaryRow extends StatelessWidget {
   final bool strong;
   final bool divider;
   final bool flexibleValue;
+  final bool stackedValue;
   final String? semanticsIdentifier;
 
   @override
@@ -262,7 +264,8 @@ class ReviewSheetSummaryRow extends StatelessWidget {
           fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
         ),
       );
-      final stacked = HazeFactRow.stacks(context, bounds.maxWidth);
+      final stacked =
+          stackedValue || HazeFactRow.stacks(context, bounds.maxWidth);
       final account = value;
       final alignedValue = account is ReviewSigningAccountValue
           ? ReviewSigningAccountValue(

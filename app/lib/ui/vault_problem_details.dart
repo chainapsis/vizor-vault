@@ -53,6 +53,19 @@ class VaultProblemDetails extends StatelessWidget {
             entryDiagnostic == null)) {
       return null;
     }
+    final diagnostics = <(String, String, int?, int?, int?)>{};
+    bool firstDiagnostic(NativeSupportDiagnostic? diagnostic) =>
+        diagnostic != null &&
+        diagnostics.add((
+          diagnostic.phase,
+          diagnostic.reason,
+          diagnostic.osStatus,
+          diagnostic.nativeStatus,
+          diagnostic.keystoreStatus,
+        ));
+    final showCustodyDiagnostic = firstDiagnostic(custodyDiagnostic);
+    final showEntryDiagnostic = firstDiagnostic(entryDiagnostic);
+    final showInventoryDiagnostic = firstDiagnostic(inventoryDiagnostic);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -60,7 +73,7 @@ class VaultProblemDetails extends StatelessWidget {
         if (problem.requiresRestart)
           const Text(ScreenCopy.walletAccessCheckLimit),
         if (custody != null) Text(ScreenCopy.supportCode(custody.code)),
-        if (custodyDiagnostic != null) ...[
+        if (custodyDiagnostic != null && showCustodyDiagnostic) ...[
           Text(
             ShellCopy.diagnostic(
               custodyDiagnostic.phase,
@@ -71,7 +84,7 @@ class VaultProblemDetails extends StatelessWidget {
         ],
         if (entryCode != null && entryCode != custody?.code)
           Text(ScreenCopy.vaultInspectionError(entryCode)),
-        if (entryDiagnostic != null) ...[
+        if (entryDiagnostic != null && showEntryDiagnostic) ...[
           Text(
             ScreenCopy.vaultInspectionDiagnostic(
               entryDiagnostic.phase,
@@ -93,7 +106,7 @@ class VaultProblemDetails extends StatelessWidget {
           ),
           ..._statusDetails(primaryDiagnostic),
         ],
-        if (inventoryDiagnostic != null) ...[
+        if (inventoryDiagnostic != null && showInventoryDiagnostic) ...[
           Text(
             ScreenCopy.storageInspectionDiagnostic(
               inventoryDiagnostic.phase,
