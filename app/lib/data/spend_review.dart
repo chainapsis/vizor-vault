@@ -1,4 +1,5 @@
 import 'review_memo.dart';
+import 'supported_consensus_branches.dart';
 
 const int _schemaVersion = 2;
 const int _roundMemberSchemaVersion = 3;
@@ -253,7 +254,7 @@ final class SpendReview {
         value['consensus_branch_id'],
         _maximumUint32,
       );
-      if (consensusBranchId != 0x37a5165b) {
+      if (!supportedConsensusBranches.contains(consensusBranchId)) {
         throw const FormatException();
       }
       final expiryHeight = _uint(value['expiry_height'], _maximumUint32);

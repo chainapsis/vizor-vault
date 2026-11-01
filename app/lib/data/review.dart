@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'signer_network.dart';
 import 'qr_lifetime.dart';
 import 'spend_review.dart';
+import 'supported_consensus_branches.dart';
 
 sealed class ReviewedOperation {
   String get handle;
@@ -117,7 +118,6 @@ class TransactionReview implements ReviewedOperation {
     'action_count',
   };
   static const maximumMoney = 2100000000000000;
-  static const _supportedConsensusBranches = {0x37a5165b, 0x77190ad9};
 
   void _validatePresentation() {
     final expectedKeys = isMultipleRecipient
@@ -306,8 +306,7 @@ class TransactionReview implements ReviewedOperation {
   static bool _integer(Object? value, int maximum) =>
       value is int && value is! double && value >= 0 && value <= maximum;
   static bool _supportedConsensusBranch(Object? value) =>
-      _integer(value, 0xffffffff) &&
-      _supportedConsensusBranches.contains(value);
+      _integer(value, 0xffffffff) && supportedConsensusBranches.contains(value);
   static bool _bytes(Object? value, int length) =>
       value is List &&
       value.length == length &&

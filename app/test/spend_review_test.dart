@@ -161,6 +161,35 @@ Matcher get _invalidReview => throwsA(
 );
 
 void main() {
+  test(
+    'strict spend and payment member facts reject unknown consensus branches',
+    () {
+      for (final schema in [2, 3]) {
+        final baseline = _review();
+        if (schema == 3) {
+          baseline['schema_version'] = 3;
+          baseline['transparent_inputs'] = <Object>[];
+        }
+        expect(
+          SpendReview.fromVerifiedFacts(baseline).consensusBranchId,
+          0x37a5165b,
+        );
+        for (final branch in [
+          null,
+          0,
+          -1,
+          0x5437f330,
+          0xffffffff,
+          0x77190ad9.toDouble(),
+          true,
+        ]) {
+          final invalid = _copy(baseline)..['consensus_branch_id'] = branch;
+          expect(() => SpendReview.fromVerifiedFacts(invalid), _invalidReview);
+        }
+      }
+    },
+  );
+
   test('normalized inputs require a known address source without fallback', () {
     for (final bad in [null, '', 'oneTime', 1]) {
       final value = _review();
