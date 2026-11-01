@@ -1038,17 +1038,9 @@ final class IOSSharedSpendCoordinator {
   ) -> Result<(session: [String: Any], requestState: String), IOSVaultFailure> {
     precondition(Thread.isMainThread)
     let zeroHandle = IOSSharedSpendBinding.hex(result.handle) == String(repeating: "0", count: 64)
-    if [UInt32(13), 19, 20, 21, 22, 23].contains(result.status) {
+    if let failure = IOSVaultFailure.requestRefusal(result.status) {
       let canonical = zeroHandle && result.unique_fragments == 0 && result.expected_fragments == 0
-      let failure: IOSVaultFailure
-      switch result.status {
-      case 13: failure = .resourceLimit
-      case 19: failure = .unsupportedAddress
-      case 20: failure = .consensusBranchExpiry
-      case 21: failure = .oneTimeAddressVerificationDisabled
-      case 22: failure = .unsupportedRequest
-      default: failure = .unsupportedVersion
-      }
+
       return .failure(canonical ? failure : .native)
     }
     let nonzero = !zeroHandle
@@ -1156,33 +1148,13 @@ final class IOSSharedSpendCoordinator {
     guard foreground(), current.storageOwner.isCurrent else {
       retire(current, current.storageOwner.isCurrent ? .cancelled : .storage); return nil
     }
-    switch result.status {
-    case 13:
+    if let failure = IOSVaultFailure.requestRefusal(result.status) {
       let zeroHandle = IOSSharedSpendBinding.hex(result.handle) == String(repeating: "0", count: 64)
       let canonical = zeroHandle && result.unique_fragments == 0 && result.expected_fragments == 0
-      retire(current, canonical ? .resourceLimit : .native)
-      return nil
-    case 19:
-      let zeroHandle = IOSSharedSpendBinding.hex(result.handle) == String(repeating: "0", count: 64)
-      let canonical = zeroHandle && result.unique_fragments == 0 && result.expected_fragments == 0
-      retire(current, canonical ? .unsupportedAddress : .native)
-      return nil
-    case 20:
-      let zeroHandle = IOSSharedSpendBinding.hex(result.handle) == String(repeating: "0", count: 64)
-      let canonical = zeroHandle && result.unique_fragments == 0 && result.expected_fragments == 0
-      retire(current, canonical ? .consensusBranchExpiry : .native)
-      return nil
-    case 21:
-      let zeroHandle = IOSSharedSpendBinding.hex(result.handle) == String(repeating: "0", count: 64)
-      let canonical = zeroHandle && result.unique_fragments == 0 && result.expected_fragments == 0
-      retire(current, canonical ? .oneTimeAddressVerificationDisabled : .native)
-      return nil
-    case 22, 23:
-      let zeroHandle = IOSSharedSpendBinding.hex(result.handle) == String(repeating: "0", count: 64)
-      let canonical = zeroHandle && result.unique_fragments == 0 && result.expected_fragments == 0
-      let failure: IOSVaultFailure = result.status == 22 ? .unsupportedRequest : .unsupportedVersion
       retire(current, canonical ? failure : .native)
       return nil
+    }
+    switch result.status {
     case 4:
       guard IOSSharedSpendBinding.hex(result.handle) == handle else { retire(current, .native); return nil }
       let lifetime: IOSQrLifetime
@@ -1673,7 +1645,10 @@ final class IOSSharedSpendCoordinator {
     case .missing: return "missing"
     case .corrupt: return "corrupt"
     case .storage: return "storage"
-    case .native, .invalidInput, .passphraseMismatch: return "native"
+    case .native, .passphraseMismatch: return "native"
+    case .invalidInput: return "invalid_input"
+    case .bindingMismatch: return "binding_mismatch"
+    case .signingFailed: return "signing_failed"
     case .resourceLimit: return "resource_limit"
     case .unsupportedAddress: return "unsupported_address"
     case .unsupportedRequest: return "unsupported_request"
@@ -2038,7 +2013,7 @@ final class IOSSigningRoundFrameBuffer {
       case 21: return .failure(.oneTimeAddressVerificationDisabled)
       case 22: return .failure(.unsupportedRequest)
       case 23: return .failure(.unsupportedVersion)
-      default: return .failure(.native)
+      default: return .failure(IOSVaultFailure.requestRefusal(result.status) ?? .native)
       }
     }
     guard result.index == index, result.frame_count == metadata.frameCount,
@@ -2387,18 +2362,10 @@ final class IOSSigningRoundCoordinator {
     precondition(Thread.isMainThread)
     guard let current = operation, let stage = current.stage,
           stage.alias == alias, stage.phase == .scanning else { return nil }
-    if [UInt32(13), 19, 20, 21, 22, 23].contains(result.status) {
+    if let failure = IOSVaultFailure.requestRefusal(result.status) {
       let canonical = Self.zero(result.scan) && result.unique_fragments == 0 &&
         result.expected_fragments == 0 && result.remaining_ms == 0 && result.frame_state == 0
-      let failure: IOSVaultFailure
-      switch result.status {
-      case 13: failure = .resourceLimit
-      case 19: failure = .unsupportedAddress
-      case 20: failure = .consensusBranchExpiry
-      case 22: failure = .unsupportedRequest
-      case 23: failure = .unsupportedVersion
-      default: failure = .oneTimeAddressVerificationDisabled
-      }
+
       rollbackStage(current, stage: stage, failure: canonical ? failure : .native)
       return nil
     }
@@ -2519,6 +2486,12 @@ final class IOSSigningRoundCoordinator {
         switch native.status {
         case 5: failure = .expired
         case 11: failure = .networkMismatch
+        case 1, 3, 8, 13, 19, 20, 22, 23:
+          let canonical = native.outcome == 0 && Self.zero(native.review) &&
+            Self.zero(native.request_retire) && Self.zero(native.terminal_cancel) &&
+            Self.zero(native.response.display) && Self.zero(native.response.acknowledgement) &&
+            native.lifetime_kind == 0 && native.remaining_ms == 0
+          failure = canonical ? (IOSVaultFailure.requestRefusal(native.status) ?? .native) : .native
         case 21:
           let canonical = native.outcome == 0 && Self.zero(native.review) &&
             Self.zero(native.request_retire) && Self.zero(native.terminal_cancel) &&
@@ -3145,6 +3118,9 @@ final class IOSSigningRoundCoordinator {
   }
   private func errorCode(_ failure: IOSVaultFailure) -> String {
     switch failure {
+    case .invalidInput: return "invalid_input"
+    case .bindingMismatch: return "binding_mismatch"
+    case .signingFailed: return "signing_failed"
     case .inactive: return "inactive"
     case .busy: return "busy"
     case .cancelled: return "cancelled"

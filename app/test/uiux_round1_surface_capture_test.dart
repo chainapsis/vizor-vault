@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/settings_toggle.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/account_service.dart';
 import 'package:vault/data/address_service.dart';
@@ -457,6 +458,21 @@ final _requestFailureStates = <String, _ExpectedCatalogState>{
     title: 'Wrong network',
     reason: controllerMessageText(SharedRequestController.wrongNetworkMessage),
     controls: ['Open Vault settings', 'Close request'],
+  ),
+  'request-error-invalid-input': (
+    title: ScreenCopy.requestMalformed,
+    reason: ScreenCopy.retryUnreadableRequest,
+    controls: [ScreenCopy.tryAgain, ScreenCopy.closeRequest],
+  ),
+  'request-error-account-mismatch': (
+    title: ScreenCopy.requestAccountMismatch,
+    reason: ScreenCopy.checkRequestAccount,
+    controls: [ScreenCopy.closeRequest],
+  ),
+  'request-error-signing-failed': (
+    title: ScreenCopy.requestSigningFailed,
+    reason: ScreenCopy.prepareNewRequest,
+    controls: [ScreenCopy.closeRequest],
   ),
   'request-error-resource-limit': (
     title: 'Request exceeds supported limits',
@@ -1816,6 +1832,9 @@ void main() {
         'request-error-cancelled': 'cancelled',
         'request-error-camera-permission': 'camera_permission',
         'request-error-wrong-network': 'network_mismatch',
+        'request-error-invalid-input': 'invalid_input',
+        'request-error-account-mismatch': 'binding_mismatch',
+        'request-error-signing-failed': 'signing_failed',
         'request-error-resource-limit': 'resource_limit',
         'request-error-sapling': 'unsupported_address',
         'request-error-verification': 'verification_failed',
@@ -2833,6 +2852,33 @@ void main() {
         'Keep the app closed or retry cleanup guidance.',
       ),
     ];
+
+    entries.addAll([
+      shown(
+        'Errors and recovery',
+        12,
+        'request-error-invalid-input',
+        'unreadable request',
+        ScreenCopy.requestMalformed,
+        ScreenCopy.retryUnreadableRequest,
+      ),
+      shown(
+        'Errors and recovery',
+        13,
+        'request-error-account-mismatch',
+        'account binding refusal',
+        ScreenCopy.requestAccountMismatch,
+        ScreenCopy.checkRequestAccount,
+      ),
+      shown(
+        'Errors and recovery',
+        14,
+        'request-error-signing-failed',
+        'signing refusal',
+        ScreenCopy.requestSigningFailed,
+        ScreenCopy.prepareNewRequest,
+      ),
+    ]);
 
     final counts = <String, Map<String, int>>{};
     for (final entry in entries) {

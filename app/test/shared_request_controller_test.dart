@@ -1322,6 +1322,36 @@ void main() {
     return value;
   }
 
+  test('typed request refusals preserve cause before any approval', () async {
+    for (final (code, expected) in [
+      ('invalid_input', SharedRequestController.invalidInputMessage),
+      ('binding_mismatch', SharedRequestController.bindingMismatchMessage),
+      ('signing_failed', SharedRequestController.signingFailedMessage),
+      ('resource_limit', SharedRequestController.resourceLimitMessage),
+      (
+        'unsupported_address',
+        SharedRequestController.unsupportedAddressMessage,
+      ),
+      (
+        'consensus_branch_expiry',
+        SharedRequestController.consensusBranchExpiryMessage,
+      ),
+    ]) {
+      final value = rig();
+      await value.controller.start();
+      await value.emit(_event(value.id!, 'error', {'code': code}));
+      await value.waitForClosed();
+      expect(value.controller.message, expected);
+      expect(controllerMessageText(expected), isNot(contains('Update')));
+      expect(value.controller.review, isNull);
+      expect(value.controller.response, isNull);
+      expect(
+        value.calls.where((call) => call.method == 'finishSharedSpend'),
+        isEmpty,
+      );
+    }
+  });
+
   test(
     'reservation alone cannot preserve signing across actual background',
     () async {
@@ -1894,6 +1924,7 @@ void main() {
       await value.scanReady();
       await value.reviewReady();
       final approval = value.controller.approve();
+      await value.flush();
       expect(value.controller.phase, RequestPhase.authorizing);
       await value.emit(_event(value.id!, 'error', {'code': 'resource_limit'}));
       await value.waitForClosed();
@@ -1967,6 +1998,7 @@ void main() {
 
       final approval = value.controller.approve();
       await value.flush();
+      await value.flush();
       expect(value.controller.phase, RequestPhase.authorizing);
       final closing = value.controller.close();
       await value.flush();
@@ -2016,6 +2048,7 @@ void main() {
       await value.reviewReady();
 
       final approval = value.controller.approve();
+      await value.flush();
       await value.flush();
       await value.emit(_event(value.id!, 'revoked', <String, dynamic>{}));
       await approval;

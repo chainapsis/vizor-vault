@@ -3068,7 +3068,6 @@ final class NativeBridge {
       // Errors can consume the Rust scan or clear an expired session. Verify
       // fixed reset before releasing their root; an error alone proves no idle.
       if error == "session_expired" ||
-          ((operation == "open" || operation == "scanbegin") && error != "session_pending") ||
           (operation == "scanframe" && command?["handle"] as? String == scope.priorHandle) {
         return .retain(nil)
       }
@@ -3078,18 +3077,11 @@ final class NativeBridge {
           let operation = command["op"] as? String else { return nil }
     let reviewKeys: Set<String> = ["ok", "handle", "review", "reviewHash", "requestDigest", "effectHash", "lifetime"]
     switch operation {
-    case "open", "review":
+    case "review":
       guard keys == reviewKeys, let handle = value["handle"] as? String,
             let binding = IOSVaultReviewBinding.fromCompleted(value, handle: handle) else { return nil }
       binding.close()
-      if operation == "review", handle != scope.priorHandle || handle != command["handle"] as? String { return nil }
-      if operation == "open" { cameraAdmissions.invalidate()?() }
-      return .retain(handle)
-    case "scanbegin":
-      guard keys == ["ok", "handle", "status", "lifetime"], value["status"] as? String == "scanning",
-            IOSQrLifetime.validatesChannelValue(value["lifetime"]),
-            let handle = value["handle"] as? String, Self.nativeToken(handle) != nil,
-            cameraAdmissions.beginScan(handle, purpose: .requestReview) else { return nil }
+      if handle != scope.priorHandle || handle != command["handle"] as? String { return nil }
       return .retain(handle)
     case "scanframe":
       guard let handle = value["handle"] as? String, handle == scope.priorHandle,
@@ -3111,10 +3103,6 @@ final class NativeBridge {
         cameraAdmissions.clearHandle(handle)?()
       } else { cameraAdmissions.invalidate()?() }
       return .release
-    case "displayaccount":
-      guard keys == ["ok", "kind", "protocolVersion", "network", "accountIndex", "frames"],
-            value["kind"] as? String == "account", value["frames"] is [[String: Any]] else { return nil }
-      return scope.priorHandle.map { .retain($0) } ?? .release
     default: return nil
     }
   }

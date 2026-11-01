@@ -1379,7 +1379,7 @@ final class IOSUnifiedScanCoordinator {
     case 21: return .oneTimeAddressVerificationDisabled
     case 22: return .unsupportedRequest
     case 23: return .unsupportedVersion
-    default: return .native
+    default: return IOSVaultFailure.requestRefusal(status) ?? .native
     }
   }
   private static func errorCode(_ failure: IOSVaultFailure) -> String {

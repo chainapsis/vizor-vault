@@ -928,6 +928,41 @@ void main() {
     },
   );
 
+  test(
+    'typed local refusals retain cause and next action without update advice',
+    () async {
+      for (final (code, expected) in [
+        ('invalid_input', SharedRequestController.invalidInputMessage),
+        ('binding_mismatch', SharedRequestController.bindingMismatchMessage),
+        ('signing_failed', SharedRequestController.signingFailedMessage),
+        (
+          'unsupported_address',
+          SharedRequestController.unsupportedAddressMessage,
+        ),
+        (
+          'consensus_branch_expiry',
+          SharedRequestController.consensusBranchExpiryMessage,
+        ),
+      ]) {
+        final value = rig();
+        await value.controller.start();
+        value.service.eventsController.add(
+          _event(value.service.session, 'error', errorCode: code),
+        );
+        await _flush();
+        expect(value.controller.phase, UnifiedScanPhase.idle);
+        expect(value.controller.terminalFailure?.supportCode, code);
+        expect(value.controller.terminalFailure?.message, expected);
+        expect(controllerMessageText(expected), isNot(contains('Update')));
+        expect(value.prepared, isEmpty);
+        expect(value.service.selectionAcks, isEmpty);
+        expect(value.service.cancels, hasLength(1));
+        await value.controller.start();
+        expect(value.controller.phase, UnifiedScanPhase.scanning);
+      }
+    },
+  );
+
   test('unsupported request errors retain exact update guidance', () async {
     for (final refusal in [
       (

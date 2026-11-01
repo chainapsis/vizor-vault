@@ -1612,18 +1612,21 @@ final class VaultTests: XCTestCase {
     XCTAssertTrue(expected.present); XCTAssertFalse(gate.hasCleanupFault)
   }
 
-  func testRetirementChannelRefusesLiveGenericRootWithoutClearingIt() throws {
+  func testRetirementChannelRefusesLiveTypedReviewWithoutClearingIt() throws {
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), admission: admission)
-    let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true })
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
     onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
-    let opened = genericValue(genericCall(messenger, ["op": "open", "account": fixture("account-export", "cbor").hex,
-      "request": fixture("request", "cbor").hex]))
-    let handle = try XCTUnwrap(opened?["handle"] as? String)
-    XCTAssertEqual((bridgeCall(messenger, "launchVaultRetirement", ["version": 1, "id": String(repeating: "c", count: 64)]) as? FlutterError)?.code, "vault_busy")
-    XCTAssertEqual(genericValue(genericCall(messenger, ["op": "review", "handle": handle]))?["ok"] as? Bool, true)
-    _ = genericCall(messenger, ["op": "cancel", "handle": handle])
+    create(coordinator)
+    let arguments: [String: Any] = ["version": 1, "id": String(repeating: "c", count: 64)]
+    let started = try XCTUnwrap(bridgeCall(messenger, "startVaultReviewScan", arguments) as? [String: Any])
+    XCTAssertEqual(started["id"] as? String, arguments["id"] as? String)
+    XCTAssertEqual((bridgeCall(messenger, "launchVaultRetirement", ["version": 1, "id": String(repeating: "d", count: 64)]) as? FlutterError)?.code, "vault_busy")
+    XCTAssertNotNil(bridgeCall(messenger, "cancelVaultReviewScan", arguments) as? [String: Any])
+    let closed = try XCTUnwrap(bridgeCall(messenger, "acknowledgeVaultReviewScanHidden", arguments) as? [String: Any])
+    XCTAssertEqual(closed["status"] as? String, "closed")
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
@@ -1723,153 +1726,6 @@ final class VaultTests: XCTestCase {
     return try? JSONSerialization.jsonObject(with: typed.data) as? [String: Any]
   }
 
-  func testGenericBridgeKeepsOpenRootThroughWrongHandleUntilExactCancel() throws {
-    let admission = IOSRustAdmission(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      admission: admission, sessions: sessions)
-    let bridge = NativeBridge(testVault: coordinator, admission: admission)
-    let messenger = NativeBridgeTestMessenger()
-    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
-    let opened = genericValue(genericCall(messenger, ["op": "open", "account": fixture("account-export", "cbor").hex,
-      "request": fixture("request", "cbor").hex]))
-    let handle = try XCTUnwrap(opened?["handle"] as? String)
-    expectRemovalBlocked(coordinator.storageGate, by: .busy)
-    onMain { coordinator.removeConfirmedVault { XCTAssertEqual($0.failure, .busy) } }
-    let rejected = genericValue(genericCall(messenger, ["op": "cancel", "handle": String(repeating: "0", count: 64)]))
-    XCTAssertEqual(rejected?["ok"] as? Bool, false)
-    expectRemovalBlocked(coordinator.storageGate, by: .busy)
-    XCTAssertEqual(genericValue(genericCall(messenger, ["op": "review", "handle": handle]))?["handle"] as? String, handle)
-    XCTAssertEqual(genericValue(genericCall(messenger, ["op": "cancel", "handle": handle]))?["ok"] as? Bool, true)
-    XCTAssertEqual(sessions.resets, 0)
-    let removal = try coordinator.storageGate.reserveRemoval(); removal.close()
-  }
-
-  func testGenericBridgeRequiresValidatedLifetimeOnReviewCompletion() throws {
-    for mode in ["valid", "missing", "malformed"] {
-      let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-        testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: gate)
-      var resets = 0
-      let bridge = NativeBridge(testVault: coordinator, admission: admission,
-        testGenericResult: { actual in
-          guard mode != "valid", let actual,
-                var value = try? JSONSerialization.jsonObject(with: actual) as? [String: Any],
-                value["review"] != nil else { return actual }
-          if mode == "missing" { value.removeValue(forKey: "lifetime") }
-          else { value["lifetime"] = ["kind": "timed", "remainingMs": 0] }
-          return try? JSONSerialization.data(withJSONObject: value)
-        }, testGenericReset: { resets += 1; return IOSNativeOwner.reset() })
-      let messenger = NativeBridgeTestMessenger()
-      onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
-      let reply = genericCall(messenger, ["op": "open", "account": fixture("account-export", "cbor").hex,
-        "request": fixture("request", "cbor").hex])
-      if mode == "valid" {
-        let completed = try XCTUnwrap(genericValue(reply))
-        XCTAssertTrue(IOSQrLifetime.validatesChannelValue(completed["lifetime"]))
-        let handle = try XCTUnwrap(completed["handle"] as? String)
-        expectRemovalBlocked(gate, by: .busy)
-        XCTAssertEqual(genericValue(genericCall(messenger, ["op": "cancel", "handle": handle]))?["ok"] as? Bool, true)
-        XCTAssertEqual(resets, 0)
-      } else {
-        XCTAssertEqual((reply as? FlutterError)?.code, "native_failure")
-        XCTAssertEqual(resets, 1)
-      }
-      let removal = try gate.reserveRemoval(); removal.close()
-    }
-  }
-
-  func testGenericScanFrameErrorVerifiesResetAndDropsConsumedSession() throws {
-    let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      admission: admission, storageGate: gate)
-    let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true }, testCameraAuthorized: { true })
-    let messenger = NativeBridgeTestMessenger()
-    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
-    let started = genericValue(genericCall(messenger, ["op": "scanbegin", "account": fixture("account-export", "cbor").hex]))
-    let handle = try XCTUnwrap(started?["handle"] as? String)
-    XCTAssertTrue(IOSQrLifetime.validatesChannelValue(started?["lifetime"]))
-    expectRemovalBlocked(gate, by: .busy)
-    let document = try XCTUnwrap(
-      try JSONSerialization.jsonObject(with: fixture("request-frames", "json")) as? [String: Any])
-    let fragment = try XCTUnwrap((document["frames"] as? [String])?.first)
-    let progress = genericValue(genericCall(messenger, ["op": "scanframe", "handle": handle, "fragment": fragment]))
-    XCTAssertEqual(progress?["handle"] as? String, handle)
-    XCTAssertEqual(progress?["status"] as? String, "incomplete")
-    XCTAssertTrue(IOSQrLifetime.validatesChannelValue(progress?["lifetime"]))
-    let invalid = genericValue(genericCall(messenger, ["op": "scanframe", "handle": handle, "fragment": "invalid-fragment"]))
-    XCTAssertEqual(invalid?["ok"] as? Bool, false)
-    onMain { XCTAssertNil(bridge.reserveCamera(viewId: 32, handle: handle)) }
-    let removal = try gate.reserveRemoval(); removal.close()
-    XCTAssertEqual(vault_custody_create().status, 0)
-    _ = nativeJSON(["op": "reset"])
-  }
-
-  func testGenericBridgeRejectsMissingOrMalformedScanLifetimeAndVerifiesReset() throws {
-    for stage in ["begin", "progress"] {
-      for mutation in ["missing", "malformed"] {
-        let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
-        let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-          testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: gate)
-        var resets = 0
-        let bridge = NativeBridge(testVault: coordinator, admission: admission,
-          testPresentationSafe: { true }, testCameraAuthorized: { true },
-          testGenericResult: { actual in
-            guard let actual,
-                  var value = try? JSONSerialization.jsonObject(with: actual) as? [String: Any],
-                  (stage == "begin" && value["status"] as? String == "scanning") ||
-                    (stage == "progress" && value["status"] as? String == "incomplete") else { return actual }
-            if mutation == "missing" { value.removeValue(forKey: "lifetime") }
-            else { value["lifetime"] = ["kind": "timed", "remainingMs": 0] }
-            return try? JSONSerialization.data(withJSONObject: value)
-          }, testGenericReset: { resets += 1; return IOSNativeOwner.reset() })
-        let messenger = NativeBridgeTestMessenger()
-        onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
-        let started = genericCall(messenger, ["op": "scanbegin", "account": fixture("account-export", "cbor").hex])
-        if stage == "begin" {
-          XCTAssertEqual((started as? FlutterError)?.code, "native_failure")
-        } else {
-          let handle = try XCTUnwrap(genericValue(started)?["handle"] as? String)
-          let document = try XCTUnwrap(
-            try JSONSerialization.jsonObject(with: fixture("request-frames", "json")) as? [String: Any])
-          let fragment = try XCTUnwrap((document["frames"] as? [String])?.first)
-          let reply = genericCall(messenger, ["op": "scanframe", "handle": handle, "fragment": fragment])
-          XCTAssertEqual((reply as? FlutterError)?.code, "native_failure")
-        }
-        XCTAssertEqual(resets, 1)
-        let removal = try gate.reserveRemoval(); removal.close()
-        let available = vault_custody_create()
-        XCTAssertEqual(available.status, 0)
-        XCTAssertEqual(vault_custody_abort(available.lease), 0)
-      }
-    }
-  }
-
-  func testGenericExpiredReviewAndCancelReplyRequireVerifiedResetBeforeRelease() throws {
-    for operation in ["review", "cancel"] {
-      let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-        admission: admission, storageGate: gate)
-      var calls = 0, resets = 0
-      let bridge = NativeBridge(testVault: coordinator, admission: admission,
-        testGenericResult: { actual in
-          calls += 1
-          if calls == 2 { return Data(#"{"ok":false,"error":"session_expired"}"#.utf8) }
-          return actual
-        }, testGenericReset: { resets += 1; return IOSNativeOwner.reset() })
-      let messenger = NativeBridgeTestMessenger()
-      onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
-      let opened = genericValue(genericCall(messenger, ["op": "open", "account": fixture("account-export", "cbor").hex,
-        "request": fixture("request", "cbor").hex]))
-      let handle = try XCTUnwrap(opened?["handle"] as? String)
-      let expired = genericValue(genericCall(messenger, ["op": operation, "handle": handle]))
-      XCTAssertEqual(expired?["error"] as? String, "session_expired")
-      XCTAssertEqual(resets, 1)
-      let removal = try gate.reserveRemoval(); removal.close()
-      XCTAssertEqual(vault_custody_create().status, 0)
-      _ = nativeJSON(["op": "reset"])
-    }
-  }
-
   func testPrivateHiddenAckWaitersRetainExclusionUntilReplyReturns() throws {
     for purpose in ["Review", "Address"] {
       let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
@@ -1893,18 +1749,17 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testGenericBridgeRejectsQueuedResetUntilOpenReplyFinalizes() throws {
+  func testGenericBridgeRejectsQueuedResetUntilResetReplyFinalizes() throws {
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
       admission: admission, storageGate: gate)
-    let entered = expectation(description: "queued open admitted"), replied = expectation(description: "open finalized")
+    let entered = expectation(description: "queued reset admitted"), replied = expectation(description: "reset finalized")
     let release = DispatchSemaphore(value: 0)
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
       testBeforeGenericDispatch: { entered.fulfill(); XCTAssertEqual(release.wait(timeout: .now() + 8), .success) })
     let messenger = NativeBridgeTestMessenger()
     var handle: String?
-    let input = FlutterStandardTypedData(bytes: try JSONSerialization.data(withJSONObject: ["op": "open",
-      "account": fixture("account-export", "cbor").hex, "request": fixture("request", "cbor").hex]))
+    let input = FlutterStandardTypedData(bytes: try JSONSerialization.data(withJSONObject: ["op": "reset"]))
     onMain {
       bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive()
       messenger.call("nativeCall", arguments: input) { reply in
@@ -1934,8 +1789,7 @@ final class VaultTests: XCTestCase {
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
       testBeforeGenericDispatch: { entered.fulfill(); XCTAssertEqual(release.wait(timeout: .now() + 8), .success) })
     let messenger = NativeBridgeTestMessenger()
-    let input = FlutterStandardTypedData(bytes: try JSONSerialization.data(withJSONObject: ["op": "open",
-      "account": fixture("account-export", "cbor").hex, "request": fixture("request", "cbor").hex]))
+    let input = FlutterStandardTypedData(bytes: try JSONSerialization.data(withJSONObject: ["op": "reset"]))
     onMain {
       bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive()
       messenger.call("nativeCall", arguments: input) {
@@ -1961,8 +1815,7 @@ final class VaultTests: XCTestCase {
         testGenericResult: { _ in nil }, testGenericReset: { verified && IOSNativeOwner.reset() })
       let messenger = NativeBridgeTestMessenger()
       onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
-      let reply = genericCall(messenger, ["op": "open", "account": fixture("account-export", "cbor").hex,
-        "request": fixture("request", "cbor").hex])
+      let reply = genericCall(messenger, ["op": "reset"])
       XCTAssertEqual((reply as? FlutterError)?.code, "native_failure")
       XCTAssertEqual(gate.hasCleanupFault, !verified)
       if verified { let removal = try gate.reserveRemoval(); removal.close() }
@@ -4102,7 +3955,7 @@ final class VaultTests: XCTestCase {
     let shown = expectation(description: "public warning input shown"), done = expectation(description: "public warning input closed")
     var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
     var announcements: [String] = []
-    try polishOnMain {
+    try onMain {
       let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive })
       previous = scene.windows.first { $0.isKeyWindow }; window = UIWindow(windowScene: scene)
       let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
@@ -4149,7 +4002,7 @@ final class VaultTests: XCTestCase {
     }
     let shown = expectation(description: "public matching warning shown"), done = expectation(description: "matching warning opens")
     var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-    try polishOnMain {
+    try onMain {
       let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive })
       previous = scene.windows.first { $0.isKeyWindow }; window = UIWindow(windowScene: scene)
       let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
@@ -5883,15 +5736,15 @@ final class VaultTests: XCTestCase {
     attachment.name = "native-pairing-qr-evidence.json"
     attachment.lifetime = .keepAlways
     add(attachment)
-    // Rendering already supplied public viewing bytes is not a custody export.
-    // The JSON renderer must not obtain an account from protected storage.
-    let publicDisplay = nativeJSON(["op": "displayaccount", "account": pairingBytes.hex])
-    XCTAssertEqual(publicDisplay["ok"] as? Bool, true)
-    XCTAssertEqual(publicDisplay["kind"] as? String, "account")
-    XCTAssertNil(publicDisplay["accountCommitment"])
-    XCTAssertNil(publicDisplay["seedFingerprint"])
-    XCTAssertEqual(nativeJSON(["op": "displayaccount"])["ok"] as? Bool, false)
-    XCTAssertEqual(nativeJSON(["op": "displayaccount", "account": Data([0xa0]).hex])["ok"] as? Bool, false)
+    // Account presentation is the typed viewing-context export above. The JSON
+    // command path cannot obtain an account or start an unsigned request owner.
+    for retired in [
+      ["op": "displayaccount", "account": pairingBytes.hex],
+      ["op": "scanbegin", "account": pairingBytes.hex],
+      ["op": "open", "account": pairingBytes.hex, "request": fixture("request", "cbor").hex],
+    ] {
+      XCTAssertEqual(nativeJSON(retired)["ok"] as? Bool, false)
+    }
     XCTAssertEqual(keychain.readPolicies.count, readsBefore)
     XCTAssertEqual(sessions.pairingExports, 1)
   }
@@ -8739,7 +8592,7 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(withUnsafeBytes(of: handle.bytes) { $0.count }, 32)
       XCTAssertEqual(vault_native_status(handle), 6)
       XCTAssertTrue(keychain.readPolicies.isEmpty)
-      XCTAssertEqual(nativeJSON(["op": "scanbegin", "account": fixture("account-export", "cbor").hex])["error"] as? String, "session_pending")
+      XCTAssertEqual(vault_unified_scan_begin().status, 4)
       XCTAssertEqual(vault_custody_create().status, 4)
       XCTAssertTrue(coordinator.isBusy)
       awaitCleanup(coordinator)
@@ -8771,7 +8624,7 @@ final class VaultTests: XCTestCase {
     XCTAssertNil(owner.copyHandle())
     XCTAssertEqual(sessions.cancellations, 0)
     XCTAssertEqual(sessions.resets, 0)
-    XCTAssertEqual(nativeJSON(["op": "scanbegin", "account": fixture("account-export", "cbor").hex])["error"] as? String, "session_pending")
+    XCTAssertEqual(vault_unified_scan_begin().status, 4)
     XCTAssertEqual(vault_native_cancel_handle(handle), 0)
     let replacement = scan(coordinator)!
     let nextHandle = replacement.copyHandle()!
@@ -9458,13 +9311,13 @@ final class VaultTests: XCTestCase {
     let owner = reviewOwner(coordinator, registry: registry, sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
-    let existing = try XCTUnwrap(nativeJSON([
-      "op": "scanbegin", "account": fixture("account-export", "cbor").hex,
-    ])["handle"] as? String)
+    let neutral = vault_unified_scan_begin()
+    XCTAssertEqual(neutral.status, 0)
+    let existing = IOSSharedSpendBinding.hex(neutral.lease)
     XCTAssertTrue(registry.beginScan(existing, purpose: .requestReview))
     onMain { owner.start(id: "rejected") { XCTAssertEqual($0.failure, .busy) } }
     XCTAssertTrue(keychain.readPolicies.isEmpty)
-    XCTAssertEqual(nativeJSON(["op": "cancel", "handle": existing])["ok"] as? Bool, true)
+    XCTAssertEqual(vault_native_cancel_handle(neutral.lease), 0)
     registry.clearHandle(existing)?()
     _ = startReview(owner, id: "current")
     sessions.cancelStatus = 9
@@ -9611,53 +9464,6 @@ final class VaultTests: XCTestCase {
     onMain { window.isHidden = true; previous?.makeKey() }
   }
 
-
-  func testNativeGenericCameraLifecycleExactCleanupPreservesReplacement() {
-    let admission = IOSRustAdmission()
-    let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
-    let bridge = NativeBridge(testVault: coordinator, admission: admission,
-      testPresentationSafe: { true }, testCameraAuthorized: { true })
-    let messenger = NativeBridgeTestMessenger()
-    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
-    let begin = FlutterStandardTypedData(bytes: try! JSONSerialization.data(withJSONObject: [
-      "op": "scanbegin", "account": fixture("account-export", "cbor").hex,
-    ]))
-    func startGeneric() -> String {
-      let response = bridgeCall(messenger, "nativeCall", begin) as! FlutterStandardTypedData
-      let value = try! JSONSerialization.jsonObject(with: response.data) as! [String: Any]
-      XCTAssertEqual(value["ok"] as? Bool, true)
-      return value["handle"] as! String
-    }
-    let first = startGeneric()
-    var old: IOSCameraAdmission!
-    var closed = 0
-    onMain {
-      old = bridge.reserveCamera(viewId: 1, handle: first)
-      XCTAssertTrue(bridge.attachCamera(old) { closed += 1 })
-      bridge.willResignActive()
-      bridge.willResignActive()
-      bridge.resetSensitiveState()
-      bridge.resetSensitiveState()
-    }
-    XCTAssertEqual(sessions.resets, 0)
-    XCTAssertEqual(closed, 1)
-    let available = vault_custody_create()
-    XCTAssertEqual(available.status, 0)
-    XCTAssertEqual(vault_custody_abort(available.lease), 0)
-    onMain { bridge.didBecomeActive() }
-    let second = startGeneric()
-    onMain {
-      let current = bridge.reserveCamera(viewId: 1, handle: second)!
-      XCTAssertTrue(bridge.attachCamera(current) {})
-      bridge.releaseCamera(old)
-      XCTAssertTrue(bridge.canStartCamera(current))
-      XCTAssertEqual(vault_custody_create().status, 4)
-      bridge.releaseCamera(current)
-      XCTAssertFalse(bridge.canStartCamera(current))
-    }
-    XCTAssertEqual(sessions.resets, 0)
-  }
 
   func testNativeReviewCameraRejectsMalformedRequestAndRetainsCoverUntilAck() {
     let admission = IOSRustAdmission()
@@ -10002,8 +9808,8 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  private func onMain(_ action: () -> Void) {
-    if Thread.isMainThread { action() } else { DispatchQueue.main.sync(execute: action) }
+  private func onMain(_ action: () throws -> Void) rethrows {
+    if Thread.isMainThread { try action() } else { try DispatchQueue.main.sync(execute: action) }
   }
 }
 

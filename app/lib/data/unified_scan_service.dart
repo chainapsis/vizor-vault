@@ -17,11 +17,16 @@ const _stableUnifiedFailureCodes = {
   'camera_permission',
   'network_mismatch',
   'resource_limit',
+  'unsupported_address',
+  'consensus_branch_expiry',
   'unsupported_request',
   'unsupported_version',
   'one_time_address_verification_disabled',
   'storage',
   'native',
+  'invalid_input',
+  'binding_mismatch',
+  'signing_failed',
 };
 
 final class UnifiedScanSession {

@@ -322,8 +322,13 @@ final class UnifiedScanTests: XCTestCase {
     }
   }
 
-  func testUnsupportedVersionOrTypeAtFirstRoundFrameFailsBeforeSelectedCapture() throws {
-    for status: UInt32 in [22, 23] {
+  func testTypedRequestRefusalAtFirstRoundFrameFailsBeforeSelectedCapture() throws {
+    for (status, failure): (UInt32, IOSVaultFailure) in [
+      (1, .invalidInput), (3, .bindingMismatch), (8, .signingFailed),
+      (11, .networkMismatch), (13, .resourceLimit), (19, .unsupportedAddress),
+      (20, .consensusBranchExpiry), (21, .oneTimeAddressVerificationDisabled),
+      (22, .unsupportedRequest), (23, .unsupportedVersion),
+    ] {
       let rig = Rig(begin: begin())
       rig.roundNative = roundFailure(status)
       let started = try rig.coordinator.start(id: id).get()
@@ -334,7 +339,7 @@ final class UnifiedScanTests: XCTestCase {
       var result: Result<[String: Any], IOSVaultFailure>?
       rig.coordinator.acknowledgeHidden(
         startedCommand(started, method: "adoptUnifiedScan")) { result = $0 }
-      XCTAssertEqual(result?.failure, status == 22 ? .unsupportedRequest : .unsupportedVersion)
+      XCTAssertEqual(result?.failure, failure)
       XCTAssertEqual(rig.prepareRoundCalls, 0)
       XCTAssertEqual(rig.roundAdoptCalls, 0)
       XCTAssertEqual(rig.spendAdoptCalls, 0)

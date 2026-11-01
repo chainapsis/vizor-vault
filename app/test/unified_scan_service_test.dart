@@ -606,6 +606,11 @@ void main() {
       );
 
       for (final code in [
+        'invalid_input',
+        'binding_mismatch',
+        'signing_failed',
+        'unsupported_address',
+        'consensus_branch_expiry',
         'unsupported_request',
         'unsupported_version',
         'one_time_address_verification_disabled',
