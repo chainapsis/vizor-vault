@@ -1240,15 +1240,20 @@ final class IOSNativeTextLabel: UILabel {
 /// Body copy and secret-word cells keep their own scaling rules.
 final class IOSNativeTitleLabel: UILabel {
   private let baseSize: CGFloat
-  init(size: CGFloat) {
-    baseSize = size
+  private let maximumScaleFactor: CGFloat?
+  init(size: CGFloat, maximumScaleFactor: CGFloat? = nil) {
+    baseSize = size; self.maximumScaleFactor = maximumScaleFactor
     super.init(frame: .zero)
     numberOfLines = 0; lineBreakMode = .byWordWrapping
-    font = IOSRecoveryStyle.serif(size)
+    let preferred = IOSRecoveryStyle.serif(size)
+    font = maximumScaleFactor.map { preferred.withSize(min(preferred.pointSize, size * $0)) } ?? preferred
     textColor = IOSRecoveryStyle.heading
     accessibilityTraits.insert(.header)
   }
   required init?(coder: NSCoder) { nil }
+  static func statusTitle() -> IOSNativeTitleLabel {
+    IOSNativeTitleLabel(size: 28, maximumScaleFactor: 1.5)
+  }
   private func applyLineHeight() {
     guard let text, !text.isEmpty else { return }
     let height = font.pointSize * (baseSize == 24 ? 28 / 24 : 32 / 28)
@@ -1264,7 +1269,10 @@ final class IOSNativeTitleLabel: UILabel {
   override func sizeThatFits(_ size: CGSize) -> CGSize { applyLineHeight(); return super.sizeThatFits(size) }
   override func layoutSubviews() {
     guard bounds.width > 0 else { super.layoutSubviews(); return }
-    let preferred = IOSRecoveryStyle.serif(baseSize, compatibleWith: traitCollection)
+    var preferred = IOSRecoveryStyle.serif(baseSize, compatibleWith: traitCollection)
+    if let maximumScaleFactor {
+      preferred = preferred.withSize(min(preferred.pointSize, baseSize * maximumScaleFactor))
+    }
     let width = max(1, bounds.width)
     let longest = (text ?? "").split(whereSeparator: { $0.isWhitespace }).map {
       (String($0) as NSString).size(withAttributes: [.font: preferred]).width
@@ -1374,7 +1382,7 @@ private final class IOSNativeScrollEdge: UIView {
 final class IOSNativeStatusContent: UIView {
   private let content = UIStackView()
   private let badge = UIView()
-  let titleLabel = IOSNativeTitleLabel(size: 28)
+  let titleLabel = IOSNativeTitleLabel.statusTitle()
   init(title: String, body: String, icon: IOSVaultIcon = .lock) {
     super.init(frame: .zero)
     backgroundColor = IOSRecoveryStyle.ground; isOpaque = true

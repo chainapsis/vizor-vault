@@ -700,6 +700,51 @@ final class RecoveryTests: XCTestCase {
     }
   }
 
+  func testNativeStatusTitleCapsScaleWithoutChangingGeneralTitleOrBody() throws {
+    try IOSRecoveryStyle.registerFonts()
+    try onMain {
+      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive })
+      let previous = scene.windows.first { $0.isKeyWindow }
+      let window = UIWindow(windowScene: scene), parent = UIViewController(), child = UIViewController()
+      window.rootViewController = parent; window.makeKeyAndVisible()
+      defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+      parent.addChild(child); parent.view.addSubview(child.view); child.didMove(toParent: parent)
+      child.view.frame = CGRect(x: 0, y: 0, width: 1000, height: 800)
+      if #available(iOS 17.0, *) {
+        child.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+      }
+      child.view.setNeedsLayout(); child.view.layoutIfNeeded()
+
+      let status = IOSNativeStatusContent(title: IOSNativeCopy.backupConfirmed,
+        body: IOSNativeCopy.backupConfirmedDetail)
+      let general = IOSNativeTitleLabel(size: 28)
+      general.text = IOSNativeCopy.restoreWallet
+      let body = IOSNativeTextLabel()
+      body.text = IOSNativeCopy.backupConfirmedDetail
+      for view in [status, general, body] {
+        child.view.addSubview(view)
+        view.frame = CGRect(x: 0, y: 0, width: 1000, height: 240)
+        view.setNeedsLayout(); view.layoutIfNeeded()
+      }
+
+      let traits = child.traitCollection
+      let expectedGeneral = IOSRecoveryStyle.serif(28, compatibleWith: traits).pointSize
+      let expectedBody = IOSRecoveryStyle.font(15, "Regular", compatibleWith: traits).pointSize
+      XCTAssertEqual(status.titleLabel.font.pointSize, 42, accuracy: 0.01)
+      XCTAssertEqual(general.font.pointSize, expectedGeneral, accuracy: 0.01)
+      XCTAssertGreaterThan(general.font.pointSize, status.titleLabel.font.pointSize)
+      XCTAssertEqual(body.font.pointSize, expectedBody, accuracy: 0.01)
+      XCTAssertGreaterThan(body.font.pointSize, 15)
+
+      _ = status.titleLabel.sizeThatFits(CGSize(width: 1000, height: 240))
+      let paragraph = try XCTUnwrap(status.titleLabel.attributedText?
+        .attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+      XCTAssertEqual(paragraph.maximumLineHeight, 48, accuracy: 0.01)
+      XCTAssertEqual(status.titleLabel.attributedText?.string, IOSNativeCopy.backupConfirmed)
+    }
+  }
+
   func testSecretWordHeaderWrapsLongTitleWithoutScalingOrClipping() throws {
     try IOSRecoveryStyle.registerFonts()
     onMain {
