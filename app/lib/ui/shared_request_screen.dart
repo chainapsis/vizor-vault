@@ -966,6 +966,8 @@ bool _needsNewPreparation(SharedRequestController controller) => {
   SharedRequestController.unsupportedAddressMessage,
   SharedRequestController.oneTimeAddressVerificationDisabledMessage,
   SharedRequestController.consensusBranchExpiryMessage,
+  const ControllerMessage(ControllerMessageCode.unsupportedRequest),
+  const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
 }.contains(controller.message);
 
 ({VaultGlyph icon, String title}) _requestStatusPresentation(

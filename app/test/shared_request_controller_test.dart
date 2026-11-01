@@ -1327,6 +1327,7 @@ void main() {
       ('invalid_input', SharedRequestController.invalidInputMessage),
       ('binding_mismatch', SharedRequestController.bindingMismatchMessage),
       ('signing_failed', SharedRequestController.signingFailedMessage),
+      ('network_mismatch', SharedRequestController.wrongNetworkMessage),
       ('resource_limit', SharedRequestController.resourceLimitMessage),
       (
         'unsupported_address',
@@ -1336,13 +1337,33 @@ void main() {
         'consensus_branch_expiry',
         SharedRequestController.consensusBranchExpiryMessage,
       ),
+      (
+        'one_time_address_verification_disabled',
+        SharedRequestController.oneTimeAddressVerificationDisabledMessage,
+      ),
+      (
+        'unsupported_request',
+        const ControllerMessage(ControllerMessageCode.unsupportedRequest),
+      ),
+      (
+        'unsupported_version',
+        const ControllerMessage(
+          ControllerMessageCode.unsupportedRequestVersion,
+        ),
+      ),
     ]) {
       final value = rig();
       await value.controller.start();
       await value.emit(_event(value.id!, 'error', {'code': code}));
       await value.waitForClosed();
       expect(value.controller.message, expected);
-      expect(controllerMessageText(expected), isNot(contains('Update')));
+      expect(value.controller.responseFailureCode, code);
+      expect(
+        controllerMessageText(expected),
+        code == 'unsupported_request' || code == 'unsupported_version'
+            ? contains('Update Vizor Vault')
+            : isNot(contains('Update')),
+      );
       expect(value.controller.review, isNull);
       expect(value.controller.response, isNull);
       expect(

@@ -741,6 +741,24 @@ void main() {
       ScreenCopy.prepareNewRequest,
       false,
     ),
+    (
+      'unsupported_request',
+      ScreenCopy.requestUnavailable,
+      controllerMessageText(
+        const ControllerMessage(ControllerMessageCode.unsupportedRequest),
+      ),
+      false,
+    ),
+    (
+      'unsupported_version',
+      ScreenCopy.requestUnavailable,
+      controllerMessageText(
+        const ControllerMessage(
+          ControllerMessageCode.unsupportedRequestVersion,
+        ),
+      ),
+      false,
+    ),
   ]) {
     testWidgets(
       'local refusal $code shows its cause and the appropriate next action',
@@ -774,7 +792,18 @@ void main() {
           retry ? findsOneWidget : findsNothing,
         );
         expect(find.text("Request could not be opened"), findsNothing);
-        expect(find.textContaining('Update'), findsNothing);
+        expect(find.text(ScreenCopy.scanNewRequest), findsNothing);
+        expect(controller.responseFailureCode, code);
+        expect(find.text(ScreenCopy.failureCode(code)), findsNothing);
+        await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
+        await _pumpFrames(tester);
+        expect(find.text(ScreenCopy.failureCode(code)), findsOneWidget);
+        expect(
+          find.textContaining('Update Vizor Vault'),
+          code == 'unsupported_request' || code == 'unsupported_version'
+              ? findsOneWidget
+              : findsNothing,
+        );
         expect(service.approvals, isEmpty);
       },
     );

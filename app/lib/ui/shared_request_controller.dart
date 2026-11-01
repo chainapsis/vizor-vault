@@ -1890,6 +1890,7 @@ final class SharedRequestController extends ChangeNotifier {
   void _recordFailure(Object failure) {
     if (failure is NativeFailure) {
       _supportDiagnostic ??= failure.diagnostic;
+      _responseFailureCode ??= _boundedResponseFailureCode(failure.code);
     }
     if (failure is CustodyFault) _custodyFault ??= failure;
     if (failure is NativeFailure && failure.code == 'storage') {
