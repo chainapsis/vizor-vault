@@ -515,7 +515,7 @@ void main() {
       await r.finish(t, r.app.refreshInventory());
       expect(r.app.settingsAccountNamePresentation, isNull);
       expect(r.app.accountNameAvailable, isFalse);
-    expect(find.text('Main'), findsNothing);
+      expect(find.text('Main'), findsNothing);
     },
   );
   testWidgets('network change retires cached paint before acknowledgement', (
