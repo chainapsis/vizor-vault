@@ -133,7 +133,8 @@ class SharedScanViewport extends StatelessWidget {
       verifying || completionVisual?.received == true ? 1 : progress;
   String get statusLabel => completionVisual?.checkVisible == true
       ? ScreenCopy.requestReceived
-      : completionVisual?.verifyingOverlay == true
+      : completionVisual?.verifyingOverlay == true ||
+            (completionVisual == null && verifying)
       ? ScreenCopy.checkingRequest
       : ScreenCopy.receivingRequestLabel;
   int? get displayPercent => effectiveProgress == null
@@ -201,7 +202,7 @@ class SharedScanViewport extends StatelessWidget {
     final receivingLabelHeight =
         [
               ScreenCopy.receivingRequestLabel,
-              if (completionVisual != null) ...[
+              if (completionVisual != null || verifying) ...[
                 ScreenCopy.checkingRequest,
                 ScreenCopy.requestReceived,
               ],
@@ -271,7 +272,7 @@ class SharedScanViewport extends StatelessWidget {
                     ),
                     if (completionVisual == null)
                       Text(
-                        ScreenCopy.receivingRequestLabel,
+                        statusLabel,
                         key: const ValueKey('shared-scan-message-slot'),
                         style: receivingLabelStyle,
                       )

@@ -1678,9 +1678,19 @@ class AppController extends ChangeNotifier {
     // Actual background ends a hidden wallet. Its public Home snapshot must
     // not imply that the old hidden identity remains selected on return.
     final returningToBase = endsPassphraseContext && hasPassphraseWallet;
-    _homePresentationContext = returningToBase
+    final retainedContext = returningToBase
         ? WalletContextKind.base
         : _walletContext;
+    // Lifecycle and credential retirement can both arrive before the refresh.
+    // Keep the verified snapshot rather than replacing it with the fallback
+    // after the first notification has invalidated the live name.
+    if (_foregroundPresentationRefresh &&
+        _homePresentationContext == retainedContext &&
+        _homePresentationName != null &&
+        !_accountNameAvailable) {
+      return;
+    }
+    _homePresentationContext = retainedContext;
     _homePresentationName = returningToBase
         ? _accountNameAvailable
               ? accountNames.value
