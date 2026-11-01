@@ -7,6 +7,7 @@ import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'disclosure_row.dart';
 import 'haze_components.dart';
+import 'haze_status_title.dart';
 import 'scroll_affordance.dart';
 import 'task_components.dart';
 import 'vault_identified_semantics.dart';
@@ -95,12 +96,7 @@ class UnlockHelpScreen extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: HazeSpacing.md),
-                        Text(
-                          ScreenCopy.retryScreenLock,
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.headlineMedium
-                              ?.copyWith(fontSize: 26, height: 30 / 26),
-                        ),
+                        const HazeStatusTitle(ScreenCopy.retryScreenLock),
                       ],
                     ),
                   ),

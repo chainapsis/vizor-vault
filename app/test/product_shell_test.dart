@@ -174,6 +174,15 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
     await tester.pumpAndSettle();
 
+    for (final number in ['1', '2']) {
+      final label = find.text(number);
+      expect(tester.widget<Text>(label).style!.fontSize, 11);
+      expect(tester.widget<Text>(label).style!.fontWeight, FontWeight.w600);
+      final badge = find
+          .ancestor(of: label, matching: find.byType(Container))
+          .first;
+      expect(tester.getSize(badge), const Size(36, 36));
+    }
     expect(
       find.textContaining('Set a screen lock and keep this phone offline'),
       findsNothing,

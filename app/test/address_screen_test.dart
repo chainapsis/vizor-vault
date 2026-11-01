@@ -340,6 +340,15 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(find.text(title), findsOneWidget);
+          expect(
+            tester
+                    .getRect(
+                      find.byKey(const ValueKey('address-account-network')),
+                    )
+                    .top -
+                tester.getRect(find.byType(AppBar)).bottom,
+            20,
+          );
           if (name != 'rotated_external') {
             expect(find.text(_externalTitle), findsNothing);
           }

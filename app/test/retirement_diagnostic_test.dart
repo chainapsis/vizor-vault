@@ -263,7 +263,7 @@ void main() {
       );
       expect(
         find.bySemanticsIdentifier(VaultSemanticIds.actionPageClose),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         find.text('Removal phase: retirement-keychain-delete'),

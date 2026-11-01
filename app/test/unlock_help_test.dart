@@ -5,6 +5,7 @@ import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/action_dock.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/haze_status_title.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/disclosure_row.dart';
 import 'package:vault/ui/product_shell.dart';
@@ -38,6 +39,14 @@ void main() {
         final secondAnswer = android
             ? ScreenCopy.androidUnlockPhoneInstruction
             : ScreenCopy.iosUnlockPhoneInstruction;
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is HazeStatusTitle &&
+                widget.title == ScreenCopy.retryScreenLock,
+          ),
+          findsOneWidget,
+        );
         expect(find.byType(HazeDisclosureRow), findsNWidgets(4));
         expect(find.text(firstAnswer), findsNothing);
         expect(find.text(secondAnswer), findsNothing);
@@ -175,7 +184,8 @@ void main() {
       expect(attempts, 3);
       expect(rig.vault.authenticatedInspections, 3);
       expect(rig.app.stage, AppStage.shell);
-      expect(find.text('Ready to sign'), findsOneWidget);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.actionScanRequest), findsOneWidget);
       expect(find.text('Trouble unlocking'), findsNothing);
       expect(find.text('Not unlocked. You can try again.'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -239,7 +249,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(attempts, 2);
     expect(rig.app.stage, AppStage.shell);
-    expect(find.text('Ready to sign'), findsOneWidget);
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(vaultControl(VaultSemanticIds.actionScanRequest), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

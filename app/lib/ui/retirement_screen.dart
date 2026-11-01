@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../data/account_display_name.dart';
 import 'app_controller.dart';
 import 'app_theme.dart';
-import 'action_dock.dart';
 import 'copy/app_copy.dart';
 import 'copy/app_messages.dart';
 import 'copy/model_copy.dart';
@@ -139,17 +138,55 @@ class _RetirementScreenState extends State<RetirementScreen> {
                   ],
                   if (controller.retirementBusy) ...[
                     const SizedBox(height: 16),
-                    const LinearProgressIndicator(),
+                    LinearProgressIndicator(color: context.plumForeground),
                   ],
                   if (controller.retirementMessage case final message?) ...[
                     const SizedBox(height: 16),
                     Semantics(
                       liveRegion: true,
                       child: message == AppMessage.removalCancelled
-                          ? const HazeNotice(
-                              tone: HazeNoticeTone.info,
-                              title: ScreenCopy.removalCancelled,
-                              body: ScreenCopy.walletRemains,
+                          ? HazeSurface(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 14,
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  VaultIcon(
+                                    VaultGlyph.info,
+                                    size: 20,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurface,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: DefaultTextStyle.merge(
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium
+                                          ?.copyWith(
+                                            fontSize: 15,
+                                            height: 21 / 15,
+                                            fontWeight: FontWeight.w500,
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .onSurface,
+                                          ),
+                                      child: const Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(ScreenCopy.removalCancelled),
+                                          SizedBox(height: 4),
+                                          Text(ScreenCopy.walletRemains),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             )
                           : HazeNotice(
                               tone: HazeNoticeTone.caution,
@@ -190,15 +227,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
                 approvalSemanticsIdentifier: VaultSemanticIds.retirementApprove,
                 cancelSemanticsIdentifier: VaultSemanticIds.retirementKeep,
               )
-            : HazeActionDock(
-                key: const ValueKey('retirement-primary-action-dock'),
-                child: HazeButton(
-                  label: ScreenCopy.close,
-                  kind: HazeButtonKind.secondary,
-                  onPressed: controller.closeRetirement,
-                  semanticsIdentifier: VaultSemanticIds.actionPageClose,
-                ),
-              ),
+            : null,
       ),
     );
   }

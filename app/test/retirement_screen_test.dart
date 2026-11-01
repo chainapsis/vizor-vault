@@ -11,6 +11,7 @@ import 'package:vault/data/retirement_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/retirement_screen.dart';
 import 'package:vault/ui/task_components.dart';
@@ -162,25 +163,27 @@ void main() {
               findsOneWidget,
             );
             expect(tester.takeException(), isNull);
-            final rendered =
-                boundary.currentContext!.findRenderObject()
-                    as RenderRepaintBoundary;
-            await tester.runAsync(() async {
-              final image = await rendered.toImage();
-              final bytes = await image.toByteData(
-                format: ui.ImageByteFormat.png,
-              );
-              image.dispose();
-              const directory = String.fromEnvironment(
-                'VAULT_CAPTURE_DIRECTORY',
-                defaultValue: '../artifacts/flutter-retirement',
-              );
-              final output = File(
-                '$directory/retirement-${brightness.name}-${compact ? 'narrow-large-text' : 'phone'}.png',
-              );
-              await output.parent.create(recursive: true);
-              await output.writeAsBytes(bytes!.buffer.asUint8List());
-            });
+            if (const bool.fromEnvironment('UIUX_ROUND2_CAPTURE')) {
+              final rendered =
+                  boundary.currentContext!.findRenderObject()
+                      as RenderRepaintBoundary;
+              await tester.runAsync(() async {
+                final image = await rendered.toImage();
+                final bytes = await image.toByteData(
+                  format: ui.ImageByteFormat.png,
+                );
+                image.dispose();
+                const directory = String.fromEnvironment(
+                  'VAULT_CAPTURE_DIRECTORY',
+                  defaultValue: '../artifacts/flutter-retirement',
+                );
+                final output = File(
+                  '$directory/retirement-${brightness.name}-${compact ? 'narrow-large-text' : 'phone'}.png',
+                );
+                await output.parent.create(recursive: true);
+                await output.writeAsBytes(bytes!.buffer.asUint8List());
+              });
+            }
             final receipt = Completer<RetirementStatus>();
             service.onLaunch = (_) => receipt.future;
             tester.semantics.tap(
@@ -196,14 +199,29 @@ void main() {
               vaultControlAncestor<HazeButton>(
                 VaultSemanticIds.actionPageClose,
               ),
-              findsOneWidget,
+              findsNothing,
             );
-            expect(find.text('Close'), findsOneWidget);
+            expect(find.text('Close'), findsNothing);
+            expect(
+              tester
+                  .widget<LinearProgressIndicator>(
+                    find.byType(LinearProgressIndicator),
+                  )
+                  .color,
+              tester.element(find.byType(RetirementScreen)).plumForeground,
+            );
             receipt.complete(RetirementStatus.cancelled);
             await tester.pumpAndSettle();
             expect(find.text('Removal cancelled'), findsOneWidget);
             expect(
               find.text('Your wallet remains on this phone.'),
+              findsOneWidget,
+            );
+            expect(
+              find.ancestor(
+                of: find.text('Removal cancelled'),
+                matching: find.byType(HazeSurface),
+              ),
               findsOneWidget,
             );
             expect(app.custodyFault, isNull);
