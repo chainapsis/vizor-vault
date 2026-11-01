@@ -236,9 +236,6 @@ impl Drop for ProcessOwnerTestGuard {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Command {
-    DisplayAccount { account: String },
-    Open { account: String, request: String },
-    ScanBegin { account: String },
     ScanFrame { handle: String, fragment: String },
     Review { handle: String },
     Cancel { handle: String },
@@ -248,11 +245,6 @@ enum Command {
 impl Command {
     fn zeroize(&mut self) {
         match self {
-            Self::Open { account, request } => {
-                account.zeroize();
-                request.zeroize();
-            }
-            Self::ScanBegin { account } | Self::DisplayAccount { account } => account.zeroize(),
             Self::ScanFrame { handle, fragment } => {
                 handle.zeroize();
                 fragment.zeroize();
@@ -392,10 +384,11 @@ enum StableError {
     InvalidFragment,
     TransportLimit,
     WrongNetwork,
+    BindingMismatch,
+    SigningFailed,
     UnsupportedRequest,
     UnsupportedVersion,
     UnsupportedAddress,
-    ValidationFailed,
     ConsensusBranchExpiry,
     SessionPending,
     InvalidHandle,
@@ -416,10 +409,11 @@ impl StableError {
             Self::InvalidFragment => "invalid_fragment",
             Self::TransportLimit => "transport_limit",
             Self::WrongNetwork => "wrong_network",
+            Self::BindingMismatch => "binding_mismatch",
+            Self::SigningFailed => "signing_failed",
             Self::UnsupportedRequest => "unsupported_request",
             Self::UnsupportedVersion => "unsupported_version",
             Self::UnsupportedAddress => "unsupported_address",
-            Self::ValidationFailed => "validation_failed",
             Self::ConsensusBranchExpiry => "consensus_branch_expiry",
             Self::SessionPending => "session_pending",
             Self::InvalidHandle => "invalid_handle",
@@ -430,27 +424,59 @@ impl StableError {
 }
 
 fn validation_failure(error: vault_core::Error) -> StableError {
+    stable_validation_status(validation_status(error))
+}
+
+fn stable_validation_status(status: VaultNativeStatus) -> StableError {
+    match status {
+        VaultNativeStatus::NetworkMismatch => StableError::WrongNetwork,
+        VaultNativeStatus::BindingMismatch => StableError::BindingMismatch,
+        VaultNativeStatus::SigningFailed => StableError::SigningFailed,
+        VaultNativeStatus::ResourceLimit => StableError::TransportLimit,
+        VaultNativeStatus::UnsupportedSapling => StableError::UnsupportedAddress,
+        VaultNativeStatus::ConsensusBranchExpiry => StableError::ConsensusBranchExpiry,
+        VaultNativeStatus::Internal => StableError::InternalError,
+        _ => StableError::InvalidInput,
+    }
+}
+
+fn validation_status(error: vault_core::Error) -> VaultNativeStatus {
+    use vault_core::Error;
     match error {
-        vault_core::Error::UnsupportedSapling => StableError::UnsupportedAddress,
-        vault_core::Error::ConsensusBranchExpiry => StableError::ConsensusBranchExpiry,
-        _ => StableError::ValidationFailed,
+        Error::NetworkMismatch => VaultNativeStatus::NetworkMismatch,
+        Error::AccountCommitmentMismatch
+        | Error::SeedDoesNotMatchAccount
+        | Error::RequestDigestMismatch
+        | Error::AuthorizationBindingMismatch
+        | Error::InvalidPczt(_) => VaultNativeStatus::BindingMismatch,
+        Error::PcztTooLarge | Error::CollectionTooLarge => VaultNativeStatus::ResourceLimit,
+        Error::UnsupportedSapling => VaultNativeStatus::UnsupportedSapling,
+        Error::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
+        Error::Signing(_) | Error::MissingProducedSignature(_) => VaultNativeStatus::SigningFailed,
+        Error::Internal(_) => VaultNativeStatus::Internal,
+        _ => VaultNativeStatus::InvalidInput,
+    }
+}
+
+fn independent_batch_validation_status(
+    error: vault_core::independent_batch::IndependentBatchError,
+) -> VaultNativeStatus {
+    use vault_core::independent_batch::IndependentBatchError;
+    match error {
+        IndependentBatchError::Policy(source)
+        | IndependentBatchError::Ordinary { source, .. }
+        | IndependentBatchError::Seed(source)
+        | IndependentBatchError::Signing { source, .. } => validation_status(source),
+        IndependentBatchError::ItemBinding(_)
+        | IndependentBatchError::AuthorizationBindingMismatch => VaultNativeStatus::BindingMismatch,
+        _ => VaultNativeStatus::InvalidInput,
     }
 }
 
 fn independent_batch_validation_failure(
     error: vault_core::independent_batch::IndependentBatchError,
 ) -> StableError {
-    match error {
-        vault_core::independent_batch::IndependentBatchError::Ordinary {
-            source: vault_core::Error::ConsensusBranchExpiry,
-            ..
-        } => StableError::ConsensusBranchExpiry,
-        vault_core::independent_batch::IndependentBatchError::Ordinary {
-            source: vault_core::Error::UnsupportedSapling,
-            ..
-        } => StableError::UnsupportedAddress,
-        _ => StableError::ValidationFailed,
-    }
+    stable_validation_status(independent_batch_validation_status(error))
 }
 
 #[derive(Serialize)]
@@ -523,9 +549,6 @@ struct IndependentBatchReviewResponse<'a> {
 impl SessionOwner {
     fn dispatch(&mut self, command: &Command, now: Instant) -> Result<Vec<u8>, StableError> {
         match command {
-            Command::DisplayAccount { account } => display::account_display(account),
-            Command::Open { account, request } => self.open(account, request, now),
-            Command::ScanBegin { account } => self.scan_begin(account, now),
             Command::ScanFrame { handle, fragment } => self.scan_frame(handle, fragment, now),
             Command::Review { handle } => self.review(handle, now),
             Command::Cancel { handle } => self.cancel(handle, now),
@@ -540,7 +563,8 @@ impl SessionOwner {
         }
     }
 
-    fn open(
+    #[cfg(test)]
+    fn open_public_fixture(
         &mut self,
         account_hex: &str,
         request_hex: &str,
@@ -598,7 +622,12 @@ impl SessionOwner {
         self.review_for_handle(handle)
     }
 
-    fn scan_begin(&mut self, account_hex: &str, now: Instant) -> Result<Vec<u8>, StableError> {
+    #[cfg(test)]
+    fn scan_public_fixture(
+        &mut self,
+        account_hex: &str,
+        now: Instant,
+    ) -> Result<Vec<u8>, StableError> {
         self.clear_expired(now);
         if !matches!(self.state, SessionState::Idle) || vault_api::has_draft(now) {
             return Err(StableError::SessionPending);
@@ -963,7 +992,9 @@ fn map_transport_error(error: vault_protocol::Error) -> StableError {
 
     match error {
         Error::UnsupportedVersion(_) => StableError::UnsupportedVersion,
-        Error::UnsupportedMessageKind(_) | Error::InvalidUrType => StableError::UnsupportedRequest,
+        Error::UnsupportedRequest | Error::UnsupportedMessageKind(_) | Error::InvalidUrType => {
+            StableError::UnsupportedRequest
+        }
         Error::ResourceLimit
         | Error::PcztTooLarge(_)
         | Error::EnvelopeTooLarge(_)
@@ -976,10 +1007,18 @@ fn map_transport_error(error: vault_protocol::Error) -> StableError {
         | Error::IngestAttemptLimit
         | Error::CumulativeByteLimit => StableError::TransportLimit,
         Error::SessionTimedOut => StableError::SessionExpired,
+        Error::AccountCommitmentMismatch
+        | Error::RequestDigestMismatch
+        | Error::RequestBindingMismatch
+        | Error::ReviewBindingMismatch
+        | Error::BatchDigestMismatch
+        | Error::BatchBindingMismatch
+        | Error::BatchItemBindingMismatch(_) => StableError::BindingMismatch,
         _ => StableError::InvalidFragment,
     }
 }
 
+#[cfg(test)]
 fn map_account_decode_error(error: vault_protocol::Error) -> StableError {
     match map_transport_error(error) {
         StableError::UnsupportedRequest => StableError::UnsupportedRequest,
@@ -989,6 +1028,7 @@ fn map_account_decode_error(error: vault_protocol::Error) -> StableError {
     }
 }
 
+#[cfg(test)]
 fn map_request_decode_error(error: vault_protocol::Error) -> StableError {
     match map_transport_error(error) {
         StableError::UnsupportedRequest => StableError::UnsupportedRequest,
@@ -1419,6 +1459,99 @@ mod android {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn request_refusal_codes_preserve_account_network_policy_and_format_causes() {
+        use vault_core::Error;
+        for (error, expected, channel) in [
+            (
+                Error::AccountCommitmentMismatch,
+                VaultNativeStatus::BindingMismatch,
+                "binding_mismatch",
+            ),
+            (
+                Error::SeedDoesNotMatchAccount,
+                VaultNativeStatus::BindingMismatch,
+                "binding_mismatch",
+            ),
+            (
+                Error::NetworkMismatch,
+                VaultNativeStatus::NetworkMismatch,
+                "wrong_network",
+            ),
+            (
+                Error::PcztTooLarge,
+                VaultNativeStatus::ResourceLimit,
+                "transport_limit",
+            ),
+            (
+                Error::UnsupportedSapling,
+                VaultNativeStatus::UnsupportedSapling,
+                "unsupported_address",
+            ),
+            (
+                Error::ConsensusBranchExpiry,
+                VaultNativeStatus::ConsensusBranchExpiry,
+                "consensus_branch_expiry",
+            ),
+            (
+                Error::InvalidHeader,
+                VaultNativeStatus::InvalidInput,
+                "invalid_input",
+            ),
+            (
+                Error::Signing("public fixture".into()),
+                VaultNativeStatus::SigningFailed,
+                "signing_failed",
+            ),
+        ] {
+            let actual = validation_status(error);
+            assert_eq!(actual, expected);
+            assert_eq!(stable_validation_status(actual).code(), channel);
+        }
+    }
+
+    #[test]
+    fn batch_refusal_keeps_wrapped_account_and_policy_causes() {
+        use vault_core::{Error, independent_batch::IndependentBatchError};
+        for (error, expected) in [
+            (
+                IndependentBatchError::Policy(Error::AccountCommitmentMismatch),
+                VaultNativeStatus::BindingMismatch,
+            ),
+            (
+                IndependentBatchError::Ordinary {
+                    index: 1,
+                    source: Error::NetworkMismatch,
+                },
+                VaultNativeStatus::NetworkMismatch,
+            ),
+            (
+                IndependentBatchError::Ordinary {
+                    index: 0,
+                    source: Error::UnsupportedSapling,
+                },
+                VaultNativeStatus::UnsupportedSapling,
+            ),
+            (
+                IndependentBatchError::Ordinary {
+                    index: 0,
+                    source: Error::PcztTooLarge,
+                },
+                VaultNativeStatus::ResourceLimit,
+            ),
+            (
+                IndependentBatchError::ItemBinding(0),
+                VaultNativeStatus::BindingMismatch,
+            ),
+            (
+                IndependentBatchError::Protocol("public malformed request".into()),
+                VaultNativeStatus::InvalidInput,
+            ),
+        ] {
+            assert_eq!(independent_batch_validation_status(error), expected);
+        }
+    }
+
     thread_local! {
         static OUTPUT_SOURCE_DROPS: std::cell::Cell<(usize, usize)> = const {
             std::cell::Cell::new((0, 0))
@@ -1600,12 +1733,12 @@ mod tests {
         .unwrap();
         let mut owner = SessionOwner::default();
         assert!(matches!(
-            owner.open(
+            owner.open_public_fixture(
                 &hex::encode(Message::AccountExport(account.clone()).encode().unwrap()),
                 &hex::encode(Message::SigningRequest(selected_request).encode().unwrap()),
                 Instant::now(),
             ),
-            Err(StableError::ValidationFailed)
+            Err(StableError::InvalidInput)
         ));
 
         let foreign = match selected_network() {
@@ -1620,7 +1753,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            owner.open(
+            owner.open_public_fixture(
                 &hex::encode(Message::AccountExport(account).encode().unwrap()),
                 &hex::encode(Message::SigningRequest(foreign_request).encode().unwrap()),
                 Instant::now(),
@@ -1695,26 +1828,25 @@ mod tests {
     }
 
     fn open(owner: &mut SessionOwner, now: Instant) -> Value {
-        call(
-            owner,
-            json!({
-                "op": "open",
-                "account": hex::encode(account()),
-                "request": hex::encode(request()),
-            }),
-            now,
+        open_with(owner, &hex::encode(account()), &hex::encode(request()), now)
+    }
+
+    fn open_with(owner: &mut SessionOwner, account: &str, request: &str, now: Instant) -> Value {
+        serde_json::from_slice(
+            &owner
+                .open_public_fixture(account, request, now)
+                .unwrap_or_else(error_json),
         )
+        .unwrap()
     }
 
     fn scan_begin(owner: &mut SessionOwner, now: Instant) -> Value {
-        call(
-            owner,
-            json!({
-                "op": "scanbegin",
-                "account": hex::encode(account()),
-            }),
-            now,
+        serde_json::from_slice(
+            &owner
+                .scan_public_fixture(&hex::encode(account()), now)
+                .unwrap_or_else(error_json),
         )
+        .unwrap()
     }
 
     #[test]
@@ -1798,13 +1930,10 @@ mod tests {
         let mut owner = SessionOwner::default();
         let now = Instant::now();
         let account_hex = hex::encode(Message::AccountExport(account.clone()).encode().unwrap());
-        let rejected = call(
+        let rejected = open_with(
             &mut owner,
-            json!({
-                "op": "open",
-                "account": account_hex,
-                "request": hex::encode(make_request(0x7b, invalid)),
-            }),
+            &account_hex,
+            &hex::encode(make_request(0x7b, invalid)),
             now,
         );
         assert_eq!(
@@ -1813,13 +1942,10 @@ mod tests {
         );
         assert!(matches!(owner.state, SessionState::Idle));
 
-        let accepted = call(
+        let accepted = open_with(
             &mut owner,
-            json!({
-                "op": "open",
-                "account": account_hex,
-                "request": hex::encode(make_request(0x7c, fixture.signer_pczt)),
-            }),
+            &account_hex,
+            &hex::encode(make_request(0x7c, fixture.signer_pczt)),
             now,
         );
         assert_eq!(accepted["ok"], true);
@@ -2359,7 +2485,7 @@ mod tests {
                 }),
                 now,
             ),
-            json!({"ok": false, "error": "invalid_account"})
+            json!({"ok": false, "error": "invalid_json"})
         );
         assert_eq!(
             call(
@@ -2371,12 +2497,32 @@ mod tests {
                 }),
                 now,
             ),
-            json!({"ok": false, "error": "invalid_request"})
+            json!({"ok": false, "error": "invalid_json"})
         );
 
-        for op in ["sign", "authorize", "seed", "recover"] {
+        for op in [
+            "open",
+            "scanbegin",
+            "displayaccount",
+            "sign",
+            "authorize",
+            "seed",
+            "recover",
+        ] {
             let rejected = call(&mut owner, json!({"op": op}), now);
             assert_eq!(rejected, json!({"ok": false, "error": "invalid_json"}));
+        }
+
+        for command in [
+            json!({"op": "open", "account": hex::encode(account()), "request": hex::encode(request())}),
+            json!({"op": "scanbegin", "account": hex::encode(account())}),
+            json!({"op": "displayaccount", "account": hex::encode(account())}),
+        ] {
+            assert_eq!(
+                call(&mut owner, command, now),
+                json!({"ok": false, "error": "invalid_json"})
+            );
+            assert!(matches!(owner.state, SessionState::Idle));
         }
 
         for command in [
@@ -2527,23 +2673,19 @@ mod tests {
     fn concurrent_open_race_accepts_exactly_one_request() {
         let owner = Arc::new(Mutex::new(SessionOwner::default()));
         let barrier = Arc::new(Barrier::new(3));
-        let payload = serde_json::to_vec(&json!({
-            "op": "open",
-            "account": hex::encode(account()),
-            "request": hex::encode(request()),
-        }))
-        .unwrap();
+        let account = hex::encode(account());
+        let request = hex::encode(request());
         let now = Instant::now();
         let workers = (0..2)
             .map(|_| {
                 let owner = Arc::clone(&owner);
                 let barrier = Arc::clone(&barrier);
-                let payload = payload.clone();
+                let account = account.clone();
+                let request = request.clone();
                 thread::spawn(move || {
                     barrier.wait();
                     let mut owner = owner.lock().unwrap();
-                    serde_json::from_slice::<Value>(&dispatch_with_owner(&mut owner, &payload, now))
-                        .unwrap()
+                    open_with(&mut owner, &account, &request, now)
                 })
             })
             .collect::<Vec<_>>();
@@ -2598,13 +2740,10 @@ mod tests {
         let account_wire = Message::AccountExport(foreign_account).encode().unwrap();
         let request_wire = Message::SigningRequest(foreign_request).encode().unwrap();
         let mut owner = SessionOwner::default();
-        let rejected = call(
+        let rejected = open_with(
             &mut owner,
-            json!({
-                "op": "open",
-                "account": hex::encode(account_wire),
-                "request": hex::encode(request_wire),
-            }),
+            &hex::encode(account_wire),
+            &hex::encode(request_wire),
             Instant::now(),
         );
         assert_eq!(rejected, json!({"ok": false, "error": "wrong_network"}));

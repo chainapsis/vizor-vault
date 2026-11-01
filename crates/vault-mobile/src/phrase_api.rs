@@ -431,7 +431,7 @@ mod tests {
         let phrase = owner.phrase_begin(now).unwrap();
         let account = hex::encode(&crate::tests::selected_vault_wires().0);
         assert!(matches!(
-            owner.scan_begin(&account, now),
+            owner.scan_public_fixture(&account, now),
             Err(StableError::SessionPending)
         ));
         assert_eq!(
@@ -440,7 +440,7 @@ mod tests {
         );
         assert!(owner.review(&hex::encode(phrase.bytes), now).is_err());
         owner.cancel_handle(phrase.bytes, now).unwrap();
-        owner.scan_begin(&account, now).unwrap();
+        owner.scan_public_fixture(&account, now).unwrap();
         let request = owner.active_handle().unwrap();
         assert_eq!(
             owner.phrase_begin(now).err(),

@@ -3654,8 +3654,33 @@ fn malformed_transport_and_concurrent_begin_retire_only_the_exact_scan() {
         Err(VaultNativeStatus::Pending)
     ));
     assert!(matches!(
-        scan_frame(begun.scan, "not-a-ur-fragment"),
-        Err(VaultNativeStatus::BindingMismatch)
+        scan_frame(
+            begun.scan,
+            &format!(
+                "ur:{}/invalid",
+                vault_protocol::UrMessageType::RoundRequest.as_str()
+            )
+        ),
+        Err(VaultNativeStatus::InvalidInput)
+    ));
+    assert!(matches!(
+        scan_status(begun.scan),
+        Err(VaultNativeStatus::InvalidHandle)
+    ));
+}
+
+#[test]
+fn unknown_round_request_family_is_distinct_from_malformed_known_family() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let begun = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    assert!(matches!(
+        scan_frame(begun.scan, "ur:future-request/invalid"),
+        Err(VaultNativeStatus::UnsupportedRequest)
     ));
     assert!(matches!(
         scan_status(begun.scan),

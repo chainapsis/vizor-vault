@@ -1136,15 +1136,12 @@ mod tests {
 
     fn reviewed(owner: &mut SessionOwner, now: Instant) -> VaultNativeBinding {
         let (account, request) = ordinary_wires();
-        let value = command(
-            owner,
-            json!({
-                "op": "open",
-                "account": hex::encode(account),
-                "request": hex::encode(request),
-            }),
-            now,
-        );
+        let value: Value = serde_json::from_slice(
+            &owner
+                .open_public_fixture(&hex::encode(account), &hex::encode(request), now)
+                .unwrap_or_else(error_json),
+        )
+        .unwrap();
         assert_eq!(value["ok"], true);
         let field = |name: &str| -> [u8; 32] {
             hex::decode(value[name].as_str().unwrap())

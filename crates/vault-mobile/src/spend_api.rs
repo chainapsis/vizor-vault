@@ -2098,7 +2098,9 @@ fn scan_transport_failure(error: vault_protocol::Error) -> VaultNativeStatus {
     use vault_protocol::Error as E;
     match error {
         E::UnsupportedVersion(_) => VaultNativeStatus::UnsupportedVersion,
-        E::UnsupportedMessageKind(_) | E::InvalidUrType => VaultNativeStatus::UnsupportedRequest,
+        E::UnsupportedRequest | E::UnsupportedMessageKind(_) | E::InvalidUrType => {
+            VaultNativeStatus::UnsupportedRequest
+        }
         E::ResourceLimit
         | E::PcztTooLarge(_)
         | E::EnvelopeTooLarge(_)
@@ -2135,6 +2137,13 @@ fn scan_preflight_failure(error: vault_core::spend_v2::SpendError) -> VaultNativ
         | E::ResourceReviewBytes => VaultNativeStatus::ResourceLimit,
         E::UnsupportedSapling => VaultNativeStatus::UnsupportedSapling,
         E::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
+        E::NetworkMismatch => VaultNativeStatus::NetworkMismatch,
+        E::AccountMismatch
+        | E::SeedMismatch
+        | E::ReviewBinding
+        | E::InvalidCommitment(_)
+        | E::TransparentInput(_) => VaultNativeStatus::BindingMismatch,
+        E::Signing(_) | E::MissingSignature { .. } => VaultNativeStatus::SigningFailed,
         _ => VaultNativeStatus::InvalidInput,
     }
 }
@@ -2333,11 +2342,9 @@ fn validate_review(
             let account = snapshot.identity.signing_account().account_context();
             if request.account_commitment() != account.account_commitment() {
                 let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle.bytes));
-                return Err(VaultNativeStatus::SigningFailed);
+                return Err(VaultNativeStatus::BindingMismatch);
             }
-            request
-                .validate(account)
-                .map_err(|_| VaultNativeStatus::SigningFailed)
+            request.validate(account).map_err(scan_preflight_failure)
         }
         SpendPreflightRequest::IndependentBatch(_) => Err(VaultNativeStatus::BindingMismatch),
     };
@@ -2449,12 +2456,7 @@ fn validate_independent_batch_review(
     );
     let validated =
         validate_independent_batch_request(policy, &request, snapshot.identity.signing_account())
-            .map_err(independent_batch_validation_failure)
-            .map_err(|error| match error {
-                StableError::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
-                StableError::UnsupportedAddress => VaultNativeStatus::UnsupportedSapling,
-                _ => VaultNativeStatus::InvalidInput,
-            })
+            .map_err(independent_batch_validation_status)
             .inspect_err(|_| {
                 let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle.bytes));
             })?;
@@ -3827,8 +3829,9 @@ mod tests {
         );
         assert_eq!(
             vault_custody_spend_review(begun.handle).status,
-            VaultNativeStatus::SigningFailed
+            VaultNativeStatus::BindingMismatch
         );
+        native_api::with_owner(|owner| assert!(matches!(owner.state, SessionState::Idle))).unwrap();
     }
 
     #[test]

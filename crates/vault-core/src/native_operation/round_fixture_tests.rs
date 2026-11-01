@@ -492,6 +492,103 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
 }
 
 #[test]
+fn linked_tex_member_with_shielded_inputs_is_refused_before_review_or_signing() {
+    let root = fixture_root()
+        .join("transparent-tex-operations")
+        .join("linked-ordinary-shielded-parent-testnet");
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("manifest.json")).unwrap()).unwrap();
+    let Message::SigningRoundRequest(request) = Message::decode_for_ur_type(
+        UrMessageType::RoundRequest.as_str(),
+        &read_bound(&root, &manifest, "request.cbor"),
+    )
+    .unwrap() else {
+        panic!("linked request shape")
+    };
+    let original_manifest = request.manifest().unwrap();
+    let parent = request.children()[0].request();
+    let pczt = pczt::Pczt::parse(parent.pczt()).unwrap();
+    let output = pczt.transparent().outputs().first().unwrap();
+    let script = zcash_script::script::PubKey::parse(&zcash_script::script::Code(
+        output.script_pubkey().clone(),
+    ))
+    .unwrap();
+    let Some(transparent::address::TransparentAddress::PublicKeyHash(hash)) =
+        transparent::address::TransparentAddress::from_script_pubkey(&script)
+    else {
+        panic!("public parent uses a P2PKH intermediate")
+    };
+    let tex =
+        zcash_keys::address::Address::Tex(hash).encode(&zcash_protocol::consensus::TEST_NETWORK);
+    // The TEX spelling preserves the exact script/value/transaction effects.
+    // Rebuild the request and manifest hashes so rejection cannot be a stale digest.
+    let changed = pczt::roles::updater::Updater::new(pczt)
+        .update_transparent_with(|mut bundle| {
+            bundle.update_output_with(0, |mut output| {
+                output.set_user_address(tex);
+                Ok(())
+            })
+        })
+        .unwrap()
+        .finish()
+        .serialize()
+        .unwrap();
+    let changed_parent = SigningRequest::new(
+        parent.request_id,
+        parent.network,
+        parent.account_commitment,
+        changed,
+    )
+    .unwrap();
+    let mut children = request.children().to_vec();
+    children[0] = SigningRoundRequestChild::new(0, changed_parent);
+    let child_bindings = children
+        .iter()
+        .map(|child| {
+            LogicalManifestChild::new(
+                child.global_ordinal(),
+                child.request().request_id,
+                child.request().request_digest,
+            )
+        })
+        .collect();
+    let changed_manifest = LogicalSigningManifest::new(
+        original_manifest.operation_id(),
+        original_manifest.network(),
+        original_manifest.account_commitment(),
+        child_bindings,
+        original_manifest.rounds().to_vec(),
+        original_manifest.edges().to_vec(),
+    )
+    .unwrap();
+    let request = SigningRoundRequest::round_zero(changed_manifest, children).unwrap();
+    let material = public_vault(NetworkId::Testnet);
+    let identity = material.process_viewing_identity().unwrap();
+    let result = identity.signing_account().validate_member(
+        SpendPolicyV2::provisional(NetworkId::Testnet),
+        request.children()[0].request(),
+        crate::spend_v2::SpendScopeV2::Single,
+    );
+    assert!(matches!(
+        result,
+        Err(crate::spend_v2::SpendError::UnsupportedShape(
+            "TEX transparent-only source"
+        ))
+    ));
+    reset_bundle_sign_observer();
+    assert!(
+        identity
+            .prepare_signing_round_zero(
+                SpendPolicyV2::provisional(NetworkId::Testnet),
+                request,
+                limits(),
+            )
+            .is_err()
+    );
+    assert_eq!(bundle_sign_observer(), 0);
+}
+
+#[test]
 fn linked_external_transparent_parents_cannot_move_to_a_future_round() {
     for fixture in [
         "linked-ordinary-shielded-parent-testnet",

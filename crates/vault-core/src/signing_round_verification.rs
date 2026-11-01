@@ -190,6 +190,8 @@ pub enum SigningRoundPrepareError {
     Binding,
     Validation,
     ConsensusBranchExpiry,
+    NetworkMismatch,
+    UnsupportedSapling,
     Graph,
     FutureTransparentDependencyUnproven,
     Conservation,
@@ -401,10 +403,11 @@ pub(crate) fn prepare_round(
                     == Some(AcceptedPrefixDigest::new(prefix.inner.digest())) => {}
         Some(_) => return Err(SigningRoundPrepareError::Binding),
     }
-    if request.network() != policy.network
-        || request.network() != context.account_export().network
-        || request.account_commitment() != context.account_export().account_commitment
+    if request.network() != policy.network || request.network() != context.account_export().network
     {
+        return Err(SigningRoundPrepareError::NetworkMismatch);
+    }
+    if request.account_commitment() != context.account_export().account_commitment {
         return Err(SigningRoundPrepareError::Binding);
     }
     if request.children().len() > limits.max_members
@@ -658,15 +661,29 @@ pub(crate) fn spend_error_is_resource(error: &SpendError) -> bool {
 }
 
 pub(crate) fn map_member_prepare_error(error: MemberError) -> SigningRoundPrepareError {
-    if matches!(
-        &error,
-        MemberError::Spend(crate::spend_v2::SpendError::ConsensusBranchExpiry)
-    ) {
-        SigningRoundPrepareError::ConsensusBranchExpiry
-    } else if error.is_resource() {
-        SigningRoundPrepareError::ResourceLimit
-    } else {
-        SigningRoundPrepareError::Validation
+    use crate::spend_v2::SpendError;
+    match error {
+        MemberError::Spend(SpendError::ConsensusBranchExpiry) => {
+            SigningRoundPrepareError::ConsensusBranchExpiry
+        }
+        MemberError::Spend(SpendError::NetworkMismatch) => {
+            SigningRoundPrepareError::NetworkMismatch
+        }
+        MemberError::Spend(SpendError::UnsupportedSapling) => {
+            SigningRoundPrepareError::UnsupportedSapling
+        }
+        MemberError::Spend(
+            SpendError::AccountMismatch
+            | SpendError::SeedMismatch
+            | SpendError::ReviewBinding
+            | SpendError::InvalidCommitment(_)
+            | SpendError::TransparentInput(_),
+        )
+        | MemberError::Voting(crate::governance::GovernanceValidationError::Account) => {
+            SigningRoundPrepareError::Binding
+        }
+        error if error.is_resource() => SigningRoundPrepareError::ResourceLimit,
+        _ => SigningRoundPrepareError::Validation,
     }
 }
 

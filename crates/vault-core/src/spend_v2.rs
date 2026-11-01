@@ -813,6 +813,14 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
 
     let transparent_output_analysis =
         analyze_transparent_outputs(policy.network, &pczt, transparent_context)?;
+    if (orchard.input_zat != 0 || ironwood.input_zat != 0)
+        && transparent_output_analysis
+            .review
+            .iter()
+            .any(|output| output.address_kind == AddressKindV2::Tex)
+    {
+        return Err(SpendError::UnsupportedShape("TEX transparent-only source"));
+    }
     let transparent_actions = transparent_logical_actions(&pczt)?;
     let total_actions = orchard
         .action_count

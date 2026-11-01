@@ -113,6 +113,7 @@ impl Drop for QrFrame {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn account_display(account_hex: &str) -> Result<Vec<u8>, StableError> {
     if account_hex.len() > MAX_ACCOUNT_BYTES * 2 {
         return Err(StableError::InputTooLarge);

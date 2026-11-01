@@ -809,7 +809,7 @@ mod tests {
             "../../../fixtures/native-vault/account-export.cbor"
         ));
         assert!(matches!(
-            owner.scan_begin(&account, now),
+            owner.scan_public_fixture(&account, now),
             Err(StableError::SessionPending)
         ));
         assert!(matches!(

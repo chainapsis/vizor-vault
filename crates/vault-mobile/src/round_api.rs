@@ -1335,6 +1335,8 @@ fn map_prepare(error: vault_core::native_operation::SigningRoundPrepareError) ->
     use vault_core::native_operation::SigningRoundPrepareError;
     match error {
         SigningRoundPrepareError::Binding => VaultNativeStatus::BindingMismatch,
+        SigningRoundPrepareError::NetworkMismatch => VaultNativeStatus::NetworkMismatch,
+        SigningRoundPrepareError::UnsupportedSapling => VaultNativeStatus::UnsupportedSapling,
         SigningRoundPrepareError::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
         SigningRoundPrepareError::ResourceLimit | SigningRoundPrepareError::Arithmetic => {
             VaultNativeStatus::ResourceLimit
@@ -2179,7 +2181,7 @@ fn map_intake_transport(error: vault_protocol::Error) -> VaultNativeStatus {
     use vault_protocol::Error;
     match error {
         Error::UnsupportedVersion(_) => VaultNativeStatus::UnsupportedVersion,
-        Error::UnsupportedMessageKind(_) | Error::InvalidUrType => {
+        Error::UnsupportedRequest | Error::UnsupportedMessageKind(_) | Error::InvalidUrType => {
             VaultNativeStatus::UnsupportedRequest
         }
         Error::SessionTimedOut => VaultNativeStatus::Expired,
@@ -2194,7 +2196,14 @@ fn map_intake_transport(error: vault_protocol::Error) -> VaultNativeStatus {
         | Error::UniqueFragmentLimit
         | Error::IngestAttemptLimit
         | Error::CumulativeByteLimit => VaultNativeStatus::ResourceLimit,
-        _ => VaultNativeStatus::BindingMismatch,
+        Error::AccountCommitmentMismatch
+        | Error::RequestDigestMismatch
+        | Error::RequestBindingMismatch
+        | Error::ReviewBindingMismatch
+        | Error::BatchDigestMismatch
+        | Error::BatchBindingMismatch
+        | Error::BatchItemBindingMismatch(_) => VaultNativeStatus::BindingMismatch,
+        _ => VaultNativeStatus::InvalidInput,
     }
 }
 
