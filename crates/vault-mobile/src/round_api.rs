@@ -8942,7 +8942,7 @@ mod tests {
                 limits(),
             )
             .err(),
-            Some(VaultNativeStatus::InvalidInput)
+            Some(VaultNativeStatus::BindingMismatch)
         );
         {
             let viewing = viewing_api::owner().lock().unwrap();
@@ -8998,7 +8998,7 @@ mod tests {
 
             assert_eq!(
                 try_next_request_through_intake(&requests.later(digest)).err(),
-                Some(VaultNativeStatus::InvalidInput)
+                Some(VaultNativeStatus::BindingMismatch)
             );
             assert_exact_predecessor(&prior);
 
@@ -9539,7 +9539,7 @@ mod tests {
             release_cleanup_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
             assert_eq!(
                 worker.join().unwrap().err(),
-                Some(VaultNativeStatus::InvalidInput)
+                Some(VaultNativeStatus::BindingMismatch)
             );
             assert!(old_wrapper.upgrade().is_none());
             assert!(old_response.upgrade().is_none());

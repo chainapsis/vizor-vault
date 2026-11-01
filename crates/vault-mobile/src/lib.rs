@@ -447,8 +447,7 @@ fn validation_status(error: vault_core::Error) -> VaultNativeStatus {
         Error::AccountCommitmentMismatch
         | Error::SeedDoesNotMatchAccount
         | Error::RequestDigestMismatch
-        | Error::AuthorizationBindingMismatch
-        | Error::InvalidPczt(_) => VaultNativeStatus::BindingMismatch,
+        | Error::AuthorizationBindingMismatch => VaultNativeStatus::BindingMismatch,
         Error::PcztTooLarge | Error::CollectionTooLarge => VaultNativeStatus::ResourceLimit,
         Error::UnsupportedSapling => VaultNativeStatus::UnsupportedSapling,
         Error::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
@@ -2252,7 +2251,7 @@ mod tests {
                     current.pczt().to_vec(),
                 )
                 .unwrap(),
-                "validation_failed",
+                "binding_mismatch",
             ),
             (
                 SigningRequest::new(
@@ -2262,7 +2261,7 @@ mod tests {
                     vec![1],
                 )
                 .unwrap(),
-                "validation_failed",
+                "invalid_input",
             ),
         ];
         for (request, expected_error) in invalid_requests {
@@ -2345,7 +2344,7 @@ mod tests {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let (begun, rejected) = scan_message(&mut owner, Message::SigningRequest(tampered), now);
-        assert_eq!(rejected, json!({"ok": false, "error": "validation_failed"}));
+        assert_eq!(rejected, json!({"ok": false, "error": "invalid_input"}));
         assert!(matches!(owner.state, SessionState::Idle));
         assert_eq!(
             call(

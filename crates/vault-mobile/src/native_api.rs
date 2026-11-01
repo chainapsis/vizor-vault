@@ -2282,7 +2282,7 @@ mod tests {
                 now,
             );
         }
-        assert_eq!(terminal, json!({"ok":false,"error":"validation_failed"}));
+        assert_eq!(terminal, json!({"ok":false,"error":"invalid_input"}));
         assert!(matches!(ordinary.state, SessionState::Idle));
 
         let mut multiple = SessionOwner::default();
@@ -2301,7 +2301,7 @@ mod tests {
                 now,
             );
         }
-        assert_eq!(terminal, json!({"ok":false,"error":"validation_failed"}));
+        assert_eq!(terminal, json!({"ok":false,"error":"invalid_input"}));
         assert!(matches!(multiple.state, SessionState::Idle));
     }
 
@@ -2583,14 +2583,12 @@ mod tests {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let (account, request) = ordinary_wires();
-        let start = command(
-            &mut owner,
-            json!({
-                "op":"scanbegin",
-                "account":hex::encode(account),
-            }),
-            now,
-        );
+        let start: Value = serde_json::from_slice(
+            &owner
+                .scan_public_fixture(&hex::encode(account), now)
+                .unwrap(),
+        )
+        .unwrap();
         let message =
             Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), request).unwrap();
         for fragment in vault_protocol::encode_ur_fragments(&message).unwrap() {
