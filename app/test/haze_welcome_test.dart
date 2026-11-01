@@ -3,6 +3,8 @@ import 'dart:ui' show SemanticsAction;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/copy/app_copy.dart';
+import 'package:vault/ui/copy/app_messages.dart';
 import 'package:vault/ui/welcome_screen.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
@@ -11,6 +13,53 @@ import 'support/vault_icon_finders.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
+  for (final viewport in captureViewports) {
+    testWidgets(
+      'welcome notice and growing actions do not overlap at ${viewport.name}',
+      (tester) async {
+        configureCaptureViewport(tester, viewport);
+        tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+        addTearDown(tester.view.resetPadding);
+        final notice = AppCopy.message(AppMessage.walletRemoved);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(viewport.brightness),
+            home: WelcomeScreen(
+              onCreate: () {},
+              onRestore: () {},
+              notice: notice,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final noticeRect = tester.getRect(find.text(notice));
+        final create = find.byKey(const ValueKey('welcome-create'));
+        final restore = find.byKey(const ValueKey('welcome-restore'));
+        expect(noticeRect.bottom, lessThan(tester.getRect(create).top));
+        for (final (button, label) in [
+          (create, 'Create wallet'),
+          (restore, 'Restore wallet'),
+        ]) {
+          final text = find.descendant(of: button, matching: find.text(label));
+          final rect = tester.getRect(button);
+          final textRect = tester.getRect(text);
+          expect(rect.height, greaterThanOrEqualTo(56));
+          expect(textRect.top, greaterThanOrEqualTo(rect.top));
+          expect(textRect.bottom, lessThanOrEqualTo(rect.bottom));
+          expect(textRect.center.dx, closeTo(rect.center.dx, .01));
+          expect(tester.widget<Text>(text).textAlign, TextAlign.center);
+          expect(
+            MediaQuery.textScalerOf(tester.element(text)).scale(19),
+            19 * viewport.textScale,
+          );
+        }
+        await tester.ensureVisible(restore);
+        await tester.pumpAndSettle();
+        expect(restore.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
   for (final viewport in [
     ...captureViewports,
     (
@@ -106,19 +155,21 @@ void main() {
             find.byKey(const ValueKey('scroll-bottom-fade')),
             findsNothing,
           );
-          await captureDesignSurface(
-            tester,
-            boundaryKey: boundary,
-            scenario: 'haze-welcome-initial',
-            viewport: viewport,
-            primaryControls: const ['Create wallet', 'Restore wallet'],
-            evidence: const {
-              'scrollOffset': 0,
-              'safeAreaTop': 47,
-              'safeAreaBottom': 34,
-              'settingsEntry': false,
-            },
-          );
+          if (const bool.fromEnvironment('UIUX_ROUND2_CAPTURE')) {
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario: 'haze-welcome-initial',
+              viewport: viewport,
+              primaryControls: const ['Create wallet', 'Restore wallet'],
+              evidence: const {
+                'scrollOffset': 0,
+                'safeAreaTop': 47,
+                'safeAreaBottom': 34,
+                'settingsEntry': false,
+              },
+            );
+          }
           await tester.ensureVisible(create);
           await tester.pumpAndSettle();
         }
@@ -129,19 +180,21 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(restoreAction);
         expect(choices, ['create', 'restore']);
-        await captureDesignSurface(
-          tester,
-          boundaryKey: boundary,
-          scenario: 'haze-welcome',
-          viewport: viewport,
-          primaryControls: const ['Create wallet', 'Restore wallet'],
-          evidence: const {
-            'safeAreaTop': 47,
-            'safeAreaBottom': 34,
-            'bundledFonts': true,
-            'settingsEntry': false,
-          },
-        );
+        if (const bool.fromEnvironment('UIUX_ROUND2_CAPTURE')) {
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'haze-welcome',
+            viewport: viewport,
+            primaryControls: const ['Create wallet', 'Restore wallet'],
+            evidence: const {
+              'safeAreaTop': 47,
+              'safeAreaBottom': 34,
+              'bundledFonts': true,
+              'settingsEntry': false,
+            },
+          );
+        }
       } finally {
         semantics.dispose();
       }

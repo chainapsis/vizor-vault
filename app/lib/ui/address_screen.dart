@@ -67,7 +67,11 @@ class AddressScreen extends StatelessWidget {
               absorbing: controller.presentationPending,
               child: SafeArea(
                 child: HazePage(
-                  verticalInset: unavailable ? 0 : HazeSpacing.lg,
+                  verticalInset: result != null
+                      ? 20
+                      : unavailable
+                      ? 0
+                      : HazeSpacing.lg,
                   child: LayoutBuilder(
                     builder: (context, bounds) => ScrollAffordance(
                       fadeEnabled: result != null || unavailable,

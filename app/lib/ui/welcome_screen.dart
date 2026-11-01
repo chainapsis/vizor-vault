@@ -153,6 +153,10 @@ class WelcomeScreen extends StatelessWidget {
                                               0xFF1E1A16,
                                             ),
                                             minimumSize: const Size(272, 56),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 24,
+                                              vertical: 12,
+                                            ),
                                             textStyle: HazeType.action.copyWith(
                                               fontFamily: HazeType.brandFamily,
                                               fontSize: 19,
@@ -162,6 +166,7 @@ class WelcomeScreen extends StatelessWidget {
                                           onPressed: onCreate,
                                           child: const Text(
                                             ScreenCopy.createWallet,
+                                            textAlign: TextAlign.center,
                                           ),
                                         ),
                                       ),
@@ -185,6 +190,10 @@ class WelcomeScreen extends StatelessWidget {
                                               width: 1.5,
                                             ),
                                             minimumSize: const Size(272, 56),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 24,
+                                              vertical: 12,
+                                            ),
                                             textStyle: HazeType.action.copyWith(
                                               fontFamily: HazeType.brandFamily,
                                               fontSize: 19,
@@ -194,6 +203,7 @@ class WelcomeScreen extends StatelessWidget {
                                           onPressed: onRestore,
                                           child: const Text(
                                             ScreenCopy.restoreWallet,
+                                            textAlign: TextAlign.center,
                                           ),
                                         ),
                                       ),

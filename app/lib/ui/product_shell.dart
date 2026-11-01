@@ -587,7 +587,7 @@ class _PreparationStepMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scale = (MediaQuery.textScalerOf(context).scale(9.5) / 9.5).clamp(
+    final scale = (MediaQuery.textScalerOf(context).scale(11) / 11).clamp(
       1.0,
       double.infinity,
     );
@@ -612,8 +612,8 @@ class _PreparationStepMark extends StatelessWidget {
                 right: -4 * scale,
                 top: -4 * scale,
                 child: Container(
-                  width: 15 * scale,
-                  height: 15 * scale,
+                  width: 18 * scale,
+                  height: 18 * scale,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: const Color(0xFF2E3232),
@@ -628,7 +628,7 @@ class _PreparationStepMark extends StatelessWidget {
                   child: Text(
                     '$step',
                     style: const TextStyle(
-                      fontSize: 9.5,
+                      fontSize: 11,
                       height: 1,
                       fontWeight: FontWeight.w600,
                       color: Colors.white,
@@ -1363,52 +1363,91 @@ class HomeScreen extends StatelessWidget {
         16,
         0,
       ),
-      child: Row(
-        children: [
-          if (!unavailable) ...[
-            AccountAvatarImage(
-              avatar: showBadge ? null : controller.accountAvatar,
-              size: 32,
-            ),
-            const SizedBox(width: 12),
-          ],
-          if (unavailable)
-            const Spacer()
-          else
-            Expanded(
-              child: showBadge
-                  ? Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(ModelCopy.account0, style: titleStyle),
-                        const PassphraseWalletBadge(),
-                      ],
-                    )
-                  : Text(
-                      controller.homeAccountLabel ?? AppCopy.walletUnavailable,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: titleStyle,
+      child: LayoutBuilder(
+        builder: (context, bounds) {
+          var separateBadge = false;
+          if (showBadge) {
+            final name = TextPainter(
+              text: TextSpan(text: ModelCopy.account0, style: titleStyle),
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context),
+              locale: Localizations.maybeLocaleOf(context),
+            )..layout();
+            separateBadge =
+                name.width + 8 + PassphraseWalletBadge.naturalWidth(context) >
+                bounds.maxWidth - 44 - 44;
+            name.dispose();
+          }
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  if (!unavailable) ...[
+                    AccountAvatarImage(
+                      avatar: showBadge ? null : controller.accountAvatar,
+                      size: 32,
                     ),
-            ),
-          VaultIdentifiedSemantics(
-            identifier: VaultSemanticIds.settingsEntry,
-            child: IconButton(
-              tooltip: ShellCopy.settings,
-              constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-              style: IconButton.styleFrom(
-                foregroundColor: Colors.white,
-                disabledForegroundColor: Colors.white.withValues(alpha: .38),
+                    const SizedBox(width: 12),
+                  ],
+                  if (unavailable)
+                    const Spacer()
+                  else
+                    Expanded(
+                      child: showBadge && !separateBadge
+                          ? Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(ModelCopy.account0, style: titleStyle),
+                                const PassphraseWalletBadge(),
+                              ],
+                            )
+                          : Text(
+                              showBadge
+                                  ? ModelCopy.account0
+                                  : controller.homeAccountLabel ??
+                                        AppCopy.walletUnavailable,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: titleStyle,
+                            ),
+                    ),
+                  VaultIdentifiedSemantics(
+                    identifier: VaultSemanticIds.settingsEntry,
+                    child: IconButton(
+                      tooltip: ShellCopy.settings,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 44,
+                        height: 44,
+                      ),
+                      style: IconButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        disabledForegroundColor: Colors.white.withValues(
+                          alpha: .38,
+                        ),
+                      ),
+                      onPressed: controller.busy
+                          ? null
+                          : () => controller.selectSection(AppSection.settings),
+                      icon: const VaultIcon(VaultGlyph.settings, size: 22),
+                    ),
+                  ),
+                ],
               ),
-              onPressed: controller.busy
-                  ? null
-                  : () => controller.selectSection(AppSection.settings),
-              icon: const VaultIcon(VaultGlyph.settings, size: 22),
-            ),
-          ),
-        ],
+              if (separateBadge)
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: PassphraseWalletBadge(),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
