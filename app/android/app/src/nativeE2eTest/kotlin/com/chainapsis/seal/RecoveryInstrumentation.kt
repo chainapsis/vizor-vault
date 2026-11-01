@@ -2467,9 +2467,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activateFlutterAssistive(FlutterControlId.REVIEW_APPROVE)
             allow(activity)
         }
-        awaitFlutter(if (fixture.case in setOf(
-            "base-owned-transparent-two-round", "nfkd-hidden-owned-transparent-two-round",
-        )) "Show response" else "Step 2 of 2")
+        awaitFlutterScreenText(FlutterScreenId.RESPONSE, "Scan response")
         val frameEvidence = signingRoundFrameSnapshot(activity)
             ?: error("Missing signing-round response matrices")
         val decodedFrames = decodeSigningRoundMatrices(frameEvidence)
@@ -3134,7 +3132,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.twoAppRequestFrames = linked1.frames
             scrollFlutterToTop()
             clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-            awaitFlutter("Try again")
+            awaitFlutterScreenText(FlutterScreenId.REQUEST_SCAN, "Request doesn't match this wallet")
             check(E2EVaultKeys.protectedReads.get() == readsBeforeBadStage)
             clickFlutter(FlutterControlId.ACTION_CLOSE_REQUEST)
             awaitSigningRoundHome(expectedOwners = 0)
