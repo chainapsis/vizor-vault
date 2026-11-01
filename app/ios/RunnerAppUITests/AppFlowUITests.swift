@@ -4903,8 +4903,8 @@ final class AppFlowUITests: XCTestCase {
   }
   private func waitForLockedHome() {
     wait(identifier: "vault.screen.home")
-    reveal("Account\u{00A0}0")
-    XCTAssertTrue(element("Account\u{00A0}0").isHittable)
+    reveal("Account 0")
+    XCTAssertTrue(element("Account 0").isHittable)
     reveal(identifier: "vault.action.scan_request")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     selectFixtureNetworkAfterWalletReady()
