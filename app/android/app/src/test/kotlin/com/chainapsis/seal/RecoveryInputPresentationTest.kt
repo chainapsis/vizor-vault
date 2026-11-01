@@ -181,6 +181,68 @@ class RecoveryInputPresentationTest {
     @Test fun publicSerifTitlesUseTheBoardLineBoxesWithoutClipping() = checkTitleLeading(1f)
     @Test fun largeSerifTitlesKeepWordFitAndScaledLeadingWithoutClipping() = checkTitleLeading(2f)
 
+    @Test fun statusTitleCapLeavesContentHeaderBodyAndButtonsAtSystemScale() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java).invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+        try {
+            for (scale in listOf(1f, 1.3f, 1.5005f, 2f, 3f)) {
+                activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply { fontScale = scale }, activity.resources.displayMetrics)
+                fun platformSp(size: Float) = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, size, activity.resources.displayMetrics)
+                fun measureTitle(size: Float, role: NativeVizorTitleRole = NativeVizorTitleRole.STANDARD) = NativeVizorTitle(activity, size, role).apply {
+                    text = "Ready"; typeface = NativeVizorStyle(activity).title
+                    measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                    layout(0, 0, measuredWidth, measuredHeight)
+                }
+                val status = measureTitle(28f, NativeVizorTitleRole.STATUS)
+                // Android35 nonlinear SP can already be below42px at fontScale2;
+                // the cap must never enlarge the platform's requested text.
+                val expectedStatus = platformSp(28f).coerceAtMost(42f * activity.resources.displayMetrics.density)
+                assertEquals(expectedStatus, status.textSize, 0.1f)
+                assertTrue(status.textSize <= 42f * activity.resources.displayMetrics.density)
+                assertEquals(platformSp(28f), measureTitle(28f).textSize, 0.1f)
+                assertEquals(platformSp(24f), measureTitle(24f).textSize, 0.1f)
+                assertEquals(platformSp(15f), NativeVizorText(activity, 15f, 22f).textSize, 0.1f)
+                assertEquals(platformSp(16f), Button(activity).apply { textSize = 16f }.textSize, 0.1f)
+                assertEquals("Ready", status.text.toString())
+            }
+        } finally { controller.pause().stop().destroy(); check(fonts.delete()) }
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun statusTitleCapPreservesWordBoundariesAndLineBoxesAtCompactWidth() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java).invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+        activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply { fontScale = 2f }, activity.resources.displayMetrics)
+        try {
+            val copy = "Protecting your wallet"
+            val title = NativeVizorTitle(activity, 28f, NativeVizorTitleRole.STATUS).apply {
+                text = copy; typeface = NativeVizorStyle(activity).title
+            }
+            title.measure(View.MeasureSpec.makeMeasureSpec(288, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            title.layout(0, 0, title.measuredWidth, title.measuredHeight)
+            assertTrue(title.textSize <= 42f * activity.resources.displayMetrics.density)
+            // The320dp compact product viewport has16dp content insets.
+            // Native hinting rounds advance widths to pixels; the actual line
+            // boundaries below must still preserve every complete word.
+            assertTrue(title.paint.measureText("Protecting") <= title.width + 1f)
+            assertEquals(android.text.Layout.BREAK_STRATEGY_BALANCED, title.breakStrategy)
+            assertEquals(android.text.Layout.HYPHENATION_FREQUENCY_NONE, title.hyphenationFrequency)
+            assertEquals("lnum", title.fontFeatureSettings)
+            val leading = kotlin.math.round(title.textSize * 32f / 28f).toInt()
+            for (line in 0 until title.lineCount) {
+                assertEquals(leading, title.layout.getLineBottom(line) - title.layout.getLineTop(line))
+                val end = title.layout.getLineEnd(line)
+                assertTrue(end == copy.length || copy[end - 1].isWhitespace() || copy[end].isWhitespace())
+                assertEquals(0, title.layout.getEllipsisCount(line))
+            }
+            assertEquals(copy, title.text.toString())
+        } finally { controller.pause().stop().destroy(); check(fonts.delete()) }
+    }
+
     private fun checkTitleLeading(scale: Float) {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
@@ -552,6 +614,9 @@ class RecoveryInputPresentationTest {
         try {
             overlay.present(parent)
             settle(parent, 320, 568)
+            val platformTitle = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 28f, activity.resources.displayMetrics)
+            assertEquals(platformTitle.coerceAtMost(42f * activity.resources.displayMetrics.density),
+                overlay.findViewById<TextView>(R.id.vault_native_retirement_title).textSize, 0.1f)
             val primary = overlay.findViewById<Button>(R.id.vault_native_retirement_confirm)
             val close = overlay.findViewById<ImageButton>(R.id.vault_native_retirement_keep)
             val ack = overlay.findViewById<android.widget.CheckBox>(R.id.vault_native_retirement_acknowledge)

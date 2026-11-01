@@ -42,7 +42,7 @@ internal class AndroidRetirementOverlay(
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private val status = NativeVizorText(context, 14f, 21f)
-    private val title = NativeVizorTitle(context, 28f).apply {
+    private val title = NativeVizorTitle(context, 28f, NativeVizorTitleRole.STATUS).apply {
         text = resources.getString(R.string.native_retirement_title); typeface = style.title; setTextColor(ink)
         isSaveEnabled = false; setLineSpacing(0f, 1.2f)
         id = R.id.vault_native_retirement_title

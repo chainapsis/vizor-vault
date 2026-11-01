@@ -85,8 +85,14 @@ internal class NativeVizorHeader(context: Context, title: View?, close: View) : 
     }
 }
 
+internal enum class NativeVizorTitleRole { STANDARD, STATUS }
+
 /** Public serif headings only; private word canvases and body scaling are separate. */
-internal class NativeVizorTitle(context: Context, private val nominalSp: Float) : TextView(context) {
+internal class NativeVizorTitle(
+    context: Context,
+    private val nominalSp: Float,
+    private val role: NativeVizorTitleRole = NativeVizorTitleRole.STANDARD,
+) : TextView(context) {
     init {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, nominalSp)
         fontFeatureSettings = "lnum"
@@ -97,12 +103,16 @@ internal class NativeVizorTitle(context: Context, private val nominalSp: Float) 
     }
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec) - compoundPaddingLeft - compoundPaddingRight
-        val nominal = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, nominalSp, resources.displayMetrics)
+        val systemNominal = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, nominalSp, resources.displayMetrics)
+        // Cap the effective status size, including nonlinear platform SP scaling.
+        // Standard content/header titles retain the platform conversion in full.
+        val nominal = if (role == NativeVizorTitleRole.STATUS)
+            minOf(systemNominal, nominalSp * resources.displayMetrics.density * 1.5f) else systemNominal
         val measuring = Paint(paint).apply { textSize = nominal }
         val longest = text.toString().split(Regex("\\s+")).maxOfOrNull(measuring::measureText) ?: 0f
         val fitted = if (width > 0 && MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED && longest > width)
             nominal * width / longest else nominal
-        if (kotlin.math.abs(textSize - fitted) > 0.1f) setTextSize(TypedValue.COMPLEX_UNIT_PX, fitted)
+        if (kotlin.math.abs(textSize - fitted) > 0.1f || (role == NativeVizorTitleRole.STATUS && textSize > nominal)) setTextSize(TypedValue.COMPLEX_UNIT_PX, fitted)
         val leading = kotlin.math.round(fitted * (nominalSp + 4f) / nominalSp).toInt().coerceAtLeast(1)
         // Use one line-box authority: TextView spacing plus a height span would
         // apply the natural-font correction twice on real native font metrics.
