@@ -1,7 +1,7 @@
 //! Current typed message maps. Security hashes use separate semantic preimages.
 use super::*;
 use crate::logical_manifest::{LogicalManifestDigest, LogicalOperationId, LogicalSigningManifest};
-use crate::map_cbor::{Fields, Schema, fields};
+use crate::map_cbor::{Fields, Schema, check_message_version, fields};
 use crate::signing_round::{
     AcceptedPrefixDigest, SigningRoundDigest, SigningRoundRequest, SigningRoundRequestChild,
     SigningRoundResponse, SigningRoundResponseItem,
@@ -52,14 +52,6 @@ fn bytes<'a>(f: &Fields<'a>, k: u8) -> Result<&'a [u8], Error> {
     Decoder::new(f.require(k)?)
         .bytes()
         .map_err(|_| Error::CborDecode)
-}
-fn version(f: &Fields<'_>, expected: u8) -> Result<(), Error> {
-    let v = small(f, 1)?;
-    if v != expected {
-        Err(Error::UnsupportedVersion(v))
-    } else {
-        Ok(())
-    }
 }
 fn array_values(bytes: &[u8], max: usize) -> Result<Vec<&[u8]>, Error> {
     let mut d = Decoder::new(bytes);
@@ -262,20 +254,20 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
     if body.is_empty() || body.len() > MAX_ENVELOPE_BYTES {
         return Err(Error::EnvelopeTooLarge(body.len()));
     }
-    let schema = match kind {
-        UrMessageType::Account => Schema::Account,
-        UrMessageType::SignRequest => Schema::SignRequest,
-        UrMessageType::SignResponse => Schema::SignResponse,
-        UrMessageType::BatchRequest => Schema::BatchRequest,
-        UrMessageType::BatchResponse => Schema::BatchResponse,
-        UrMessageType::RoundRequest => Schema::RoundRequest,
-        UrMessageType::RoundResponse => Schema::RoundResponse,
+    let (schema, expected_version) = match kind {
+        UrMessageType::Account => (Schema::Account, ACCOUNT_VERSION),
+        UrMessageType::SignRequest => (Schema::SignRequest, SIGN_REQUEST_VERSION),
+        UrMessageType::SignResponse => (Schema::SignResponse, SIGN_RESPONSE_VERSION),
+        UrMessageType::BatchRequest => (Schema::BatchRequest, BATCH_REQUEST_VERSION),
+        UrMessageType::BatchResponse => (Schema::BatchResponse, BATCH_RESPONSE_VERSION),
+        UrMessageType::RoundRequest => (Schema::RoundRequest, ROUND_REQUEST_VERSION),
+        UrMessageType::RoundResponse => (Schema::RoundResponse, ROUND_RESPONSE_VERSION),
         UrMessageType::Unknown => return Err(Error::UnsupportedRequest),
     };
+    check_message_version(body, expected_version)?;
     let f = fields(body, schema)?;
     match kind {
         UrMessageType::Account => {
-            version(&f, ACCOUNT_VERSION)?;
             if body.len() > 2048 {
                 return Err(Error::ResourceLimit);
             }
@@ -313,7 +305,6 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
             Ok(Message::AccountExport(a))
         }
         UrMessageType::SignRequest => {
-            version(&f, SIGN_REQUEST_VERSION)?;
             let r = SigningRequest::new(
                 RequestId(fixed(&f, 2)?),
                 NetworkId::try_from(small(&f, 3)?)?,
@@ -325,21 +316,17 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
             }
             Ok(Message::SigningRequest(r))
         }
-        UrMessageType::SignResponse => {
-            version(&f, SIGN_RESPONSE_VERSION)?;
-            Ok(Message::SigningResponse(
-                SigningResponse::new(
-                    RequestId(fixed(&f, 2)?),
-                    AccountCommitment(fixed(&f, 3)?),
-                    RequestDigest(fixed(&f, 4)?),
-                    ReviewHash(fixed(&f, 5)?),
-                    read_signatures(f.require(6)?)?,
-                )?
-                .with_software_version(metadata_version(&f)?),
-            ))
-        }
+        UrMessageType::SignResponse => Ok(Message::SigningResponse(
+            SigningResponse::new(
+                RequestId(fixed(&f, 2)?),
+                AccountCommitment(fixed(&f, 3)?),
+                RequestDigest(fixed(&f, 4)?),
+                ReviewHash(fixed(&f, 5)?),
+                read_signatures(f.require(6)?)?,
+            )?
+            .with_software_version(metadata_version(&f)?),
+        )),
         UrMessageType::BatchRequest => {
-            version(&f, BATCH_REQUEST_VERSION)?;
             let network = NetworkId::try_from(small(&f, 3)?)?;
             let account = AccountCommitment(fixed(&f, 4)?);
             let mut items = Vec::new();
@@ -376,7 +363,6 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
             Ok(Message::IndependentBatchRequest(value))
         }
         UrMessageType::BatchResponse => {
-            version(&f, BATCH_RESPONSE_VERSION)?;
             let account = AccountCommitment(fixed(&f, 3)?);
             let mut items = Vec::new();
             for raw in array_values(f.require(5)?, MAX_INDEPENDENT_BATCH_ITEMS)? {
@@ -404,7 +390,6 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
             Ok(Message::IndependentBatchResponse(value))
         }
         UrMessageType::RoundRequest => {
-            version(&f, ROUND_REQUEST_VERSION)?;
             let network = NetworkId::try_from(small(&f, 3)?)?;
             let account = AccountCommitment(fixed(&f, 4)?);
             let manifest = f
@@ -460,7 +445,6 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
             Ok(Message::SigningRoundRequest(Box::new(value)))
         }
         UrMessageType::RoundResponse => {
-            version(&f, ROUND_RESPONSE_VERSION)?;
             let account = AccountCommitment(fixed(&f, 4)?);
             let mut children = Vec::new();
             for raw in array_values(f.require(10)?, MAX_SIGNING_ROUND_MEMBERS)? {

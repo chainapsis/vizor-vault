@@ -58,6 +58,34 @@ pub(crate) fn fields(bytes: &[u8], schema: Schema) -> Result<Fields<'_>, Error> 
     Ok(result)
 }
 
+/// Read the version before its schema. Unsupported versions still require
+/// canonical, globally bounded original CBOR, without assuming v1 child fields.
+/// Supported versions must continue through `fields`, including its early caps.
+pub(crate) fn check_message_version(bytes: &[u8], expected: u8) -> Result<(), Error> {
+    let mut reader = Reader { bytes, at: 0 };
+    let (major, len, _) = reader.head()?;
+    if major != 5 || len == 0 {
+        return Err(Error::CborShape);
+    }
+    Reader::count(len)?;
+    let (major, key, _) = reader.head()?;
+    let version = if major == 0 && key == 1 {
+        let (major, value, _) = reader.head()?;
+        (major == 0).then(|| u8::try_from(value).ok()).flatten()
+    } else {
+        None
+    };
+    if version == Some(expected) {
+        return Ok(());
+    }
+    let mut reader = Reader { bytes, at: 0 };
+    reader.value(1, false)?;
+    if reader.at != bytes.len() {
+        return Err(Error::TrailingCbor);
+    }
+    Err(version.map_or(Error::CborShape, Error::UnsupportedVersion))
+}
+
 struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,

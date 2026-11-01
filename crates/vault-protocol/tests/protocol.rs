@@ -73,6 +73,59 @@ fn receive_all(fragments: impl IntoIterator<Item = String>) -> Message {
 }
 
 #[test]
+fn message_version_precedes_v1_defined_keys_for_every_ur_family() {
+    for (kind, new_key) in [
+        (UrMessageType::Account, 7),
+        (UrMessageType::SignRequest, 7),
+        (UrMessageType::SignResponse, 7),
+        (UrMessageType::BatchRequest, 10),
+        (UrMessageType::BatchResponse, 6),
+        (UrMessageType::RoundRequest, 11),
+        (UrMessageType::RoundResponse, 11),
+    ] {
+        for (version, expected) in [(2, Error::UnsupportedVersion(2)), (1, Error::CborShape)] {
+            let body = [0xa2, 1, version, new_key, 0];
+            assert_eq!(
+                Message::decode_for_ur_type(kind.as_str(), &body),
+                Err(expected.clone()),
+                "{kind:?} version {version}",
+            );
+            let fragment = format!(
+                "ur:{}/{}",
+                kind.as_str(),
+                ur::bytewords::encode(&body, ur::bytewords::Style::Minimal),
+            );
+            assert_eq!(
+                UrReassembler::new_for(kind).receive(&fragment, Duration::ZERO),
+                Err(expected),
+            );
+        }
+    }
+}
+
+#[test]
+fn future_version_does_not_use_v1_child_schemas_but_requires_canonical_bounded_cbor() {
+    // Key 9 is a child array in v1; a future version must not interpret it as v1.
+    let future = [0xa3, 1, 2, 9, 0, 11, 0];
+    assert_eq!(
+        vault_protocol::signing_round::SigningRoundRequest::decode(&future),
+        Err(Error::UnsupportedVersion(2)),
+    );
+    for (body, expected) in [
+        (&[0xa2, 1, 2, 11, 0, 0][..], Error::TrailingCbor),
+        (&[0xb8, 2, 1, 2, 11, 0][..], Error::NonCanonicalCbor),
+        (&[0xa3, 1, 2, 11, 0, 11, 0][..], Error::NonCanonicalCbor),
+        (&[0xa2, 1, 2, 11, 0x9f, 0xff][..], Error::IndefiniteCbor),
+        (&[0xa2, 1, 2, 11, 0x98, 65][..], Error::ResourceLimit),
+    ] {
+        assert_eq!(
+            Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), body),
+            Err(expected),
+        );
+    }
+}
+
+#[test]
 fn canonical_request_preserves_exact_pczt_and_detects_digest_tampering() {
     let message = request(7, 257);
     let encoded = message.encode().unwrap();

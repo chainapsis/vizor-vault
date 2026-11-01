@@ -3689,6 +3689,36 @@ fn unknown_round_request_family_is_distinct_from_malformed_known_family() {
 }
 
 #[test]
+fn future_round_version_with_new_defined_key_keeps_status_23_before_review() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    // Canonical public {1: version, 11: 0}, bytewords with the transport CRC32.
+    for (fragment, expected) in [
+        ("oeadaobdaemwasgydn", VaultNativeStatus::UnsupportedVersion),
+        ("oeadadbdaemtgwwsjp", VaultNativeStatus::InvalidInput),
+    ] {
+        let begun = scan_begin(
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
+        let fragment = format!(
+            "ur:{}/{fragment}",
+            vault_protocol::UrMessageType::RoundRequest.as_str()
+        );
+        assert!(matches!(scan_frame(begun.scan, &fragment), Err(status) if status == expected));
+        assert!(matches!(
+            scan_status(begun.scan),
+            Err(VaultNativeStatus::InvalidHandle)
+        ));
+        assert!(matches!(
+            OWNER.get().unwrap().lock().unwrap().state,
+            SessionState::Idle
+        ));
+    }
+}
+
+#[test]
 fn full_invalidation_waits_for_a_receiving_worker_payload() {
     let _guard = crate::lock_process_owner_for_test();
     let (_selection, request, begun) = begin_base();

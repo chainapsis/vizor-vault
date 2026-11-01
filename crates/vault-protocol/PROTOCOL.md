@@ -22,8 +22,12 @@ indefinite containers, trailing bytes, and non-minimal encodings are invalid.
 
 Key `1` is the message-local version (`1` for every v1 message). Keys `2..=19`
 are defined fields. Keys `20..=63` are optional non-authority information.
-Key `0`, keys `64..=255`, and unknown keys in `2..=19` are invalid. An unknown
-information value may be skipped only after the complete original message has
+After original canonicality and global resource checks, read key `1` before
+applying the supported version's field rules. An unknown message-local version
+is `UnsupportedVersion` (`23`), including when it introduces new defined keys
+or changes child schemas. For supported version `1`, key `0`, keys `64..=255`,
+and unknown keys in `2..=19` are invalid. An unknown information value may be
+skipped only after the complete original message has
 passed canonical and resource checks. Information keys never affect admission,
 review, policy, binding, signatures, or hashes.
 
@@ -236,8 +240,12 @@ its manifest. Do not hand-author or update digest hex in this document.
 
 The Vault accepts only the three request UR types above. After selecting the
 expected UR family it validates the entire original CBOR for canonicality and
-resource bounds, then reads the version and defined fields. Network and account
-binding, ownership, proprietary metadata and policy must all pass before review
+global resource bounds, then reads the message-local version. Unknown versions
+are refused with `UnsupportedVersion` (`23`) before applying v1 defined-key or
+child-schema rules; only supported versions proceed to those checks and field
+decoding. This applies to round intake as well as single and batch requests.
+Network and account binding, ownership, proprietary metadata and policy must all
+pass before review
 or authentication. A refusal signs zero times, emits no response QR, and changes
 no account or history state.
 
