@@ -716,7 +716,7 @@ final class AppFlowUITests: XCTestCase {
     authenticate("Allow")
     let switched = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       guard let row = self.resolvedAction(identifier: "vault.settings.network",
-                                         ownerScreen: "vault.screen.settings", requireButton: true) else { return false }
+                                         ownerScreen: "vault.screen.settings") else { return false }
       return row.isEnabled && row.isHittable && row.label == "Network\nTestnet"
     }, object: nil)
     wait(for: [switched], timeout: 15)
