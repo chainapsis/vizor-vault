@@ -255,6 +255,8 @@ final class SharedRequestController extends ChangeNotifier {
   String? _credentialHandoffId;
   bool _credentialHandoffUsed = false;
   bool _credentialHandoffCompleted = false;
+  bool _credentialHandoffLaunched = false;
+  Duration? _credentialHandoffDeadline;
   Timer? _credentialHandoffTimer;
   Duration? _deadline;
   QrLifetime? _budgetLifetime;
@@ -459,6 +461,12 @@ final class SharedRequestController extends ChangeNotifier {
       _operation?.cleanup == null &&
       phase == RequestPhase.authorizing;
 
+  bool get hasLaunchedCredentialHandoff =>
+      hasCredentialHandoff &&
+      _credentialHandoffLaunched &&
+      _credentialHandoffDeadline != null &&
+      _now() < _credentialHandoffDeadline!;
+
   bool beginCredentialHandoff(String id, String token, int remainingMs) {
     if (_disposed ||
         !_active ||
@@ -477,13 +485,42 @@ final class SharedRequestController extends ChangeNotifier {
     _credentialHandoffToken = token;
     _credentialHandoffUsed = true;
     _credentialHandoffCompleted = false;
-    _credentialHandoffTimer = Timer(Duration(milliseconds: remainingMs), () {
+    _credentialHandoffLaunched = false;
+    _credentialHandoffDeadline = _now() + Duration(milliseconds: remainingMs);
+    _armCredentialHandoffTimer(id, token, Duration(milliseconds: remainingMs));
+    return true;
+  }
+
+  bool markCredentialHandoffLaunched(String id, String token, int remainingMs) {
+    final deadline = _credentialHandoffDeadline;
+    final now = _now();
+    if (_disposed ||
+        !hasCredentialHandoff ||
+        _credentialHandoffId != id ||
+        _credentialHandoffToken != token ||
+        _credentialHandoffLaunched ||
+        deadline == null ||
+        deadline <= now ||
+        remainingMs < 1 ||
+        remainingMs > 120000) {
+      return false;
+    }
+    final reportedDeadline = now + Duration(milliseconds: remainingMs);
+    final tightened = reportedDeadline < deadline ? reportedDeadline : deadline;
+    _credentialHandoffDeadline = tightened;
+    _credentialHandoffLaunched = true;
+    _armCredentialHandoffTimer(id, token, tightened - now);
+    return true;
+  }
+
+  void _armCredentialHandoffTimer(String id, String token, Duration remaining) {
+    _credentialHandoffTimer?.cancel();
+    _credentialHandoffTimer = Timer(remaining, () {
       if (_credentialHandoffId == id && _credentialHandoffToken == token) {
         _clearCredentialHandoff();
         unawaited(close(message: expiredMessage));
       }
     });
-    return true;
   }
 
   bool endCredentialHandoff(String id, String token, {required bool revoked}) {
@@ -499,6 +536,7 @@ final class SharedRequestController extends ChangeNotifier {
       // Native END may precede Flutter resume. Bound the delivery tail with
       // the original timer, while removing the Activity-pause exemption.
       _credentialHandoffCompleted = true;
+      _credentialHandoffLaunched = false;
     }
     return true;
   }
@@ -509,6 +547,8 @@ final class SharedRequestController extends ChangeNotifier {
     _credentialHandoffId = null;
     _credentialHandoffToken = null;
     _credentialHandoffCompleted = false;
+    _credentialHandoffLaunched = false;
+    _credentialHandoffDeadline = null;
   }
 
   bool get hasTimedBudget => _budgetLifetime is TimedQrLifetime;
@@ -2067,13 +2107,13 @@ final class SharedRequestController extends ChangeNotifier {
     } else if (!hasOwner &&
         (phase == RequestPhase.idle || phase == RequestPhase.blocked)) {
       _notify();
-    } else if (hasCredentialHandoff &&
+    } else if (hasLaunchedCredentialHandoff &&
         const {
           AppLifecycleState.hidden,
           AppLifecycleState.paused,
         }.contains(state)) {
-      // Only a positively acknowledged native credential ticket can bridge
-      // its framework Activity transition. The content remains covered.
+      // Only exact native evidence of a launched credential window bridges
+      // its framework Activity transition. Reservation alone cannot do so.
       _notify();
     } else {
       unawaited(close(terminal: true));

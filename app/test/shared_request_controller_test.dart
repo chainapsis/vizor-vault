@@ -1323,6 +1323,153 @@ void main() {
   }
 
   test(
+    'reservation alone cannot preserve signing across actual background',
+    () async {
+      final finish = Completer<Map<String, dynamic>>();
+      final value = rig(finishReply: finish);
+      await value.controller.start();
+      await value.scanReady();
+      await value.reviewReady();
+      final approval = value.controller.approve();
+      await value.flush();
+      expect(
+        value.controller.beginCredentialHandoff(value.id!, _foreign, 100000),
+        isTrue,
+      );
+      expect(value.controller.hasCredentialHandoff, isTrue);
+      expect(value.controller.hasLaunchedCredentialHandoff, isFalse);
+      value.controller.onLifecycle(AppLifecycleState.paused);
+      expect(
+        value.controller.markCredentialHandoffLaunched(
+          value.id!,
+          _foreign,
+          100000,
+        ),
+        isFalse,
+      );
+      finish.completeError(PlatformException(code: 'vault_cancelled'));
+      await approval;
+      await value.waitForClosed();
+      expect(value.controller.response, isNull);
+      expect(value.controller.hasLaunchedCredentialHandoff, isFalse);
+    },
+  );
+
+  test('exact launched credential evidence bridges only the expected signing pause', () async {
+    final finish = Completer<Map<String, dynamic>>();
+    final value = rig(finishReply: finish);
+    await value.controller.start();
+    await value.scanReady();
+    await value.reviewReady();
+    final approval = value.controller.approve();
+    await value.flush();
+    expect(
+      value.controller.beginCredentialHandoff(value.id!, _foreign, 100000),
+      isTrue,
+    );
+    expect(
+      value.controller.markCredentialHandoffLaunched(
+        _display,
+        _foreign,
+        100000,
+      ),
+      isFalse,
+    );
+    expect(
+      value.controller.markCredentialHandoffLaunched(
+        value.id!,
+        _display,
+        100000,
+      ),
+      isFalse,
+    );
+    value.controller.onLifecycle(AppLifecycleState.inactive);
+    expect(
+      value.controller.markCredentialHandoffLaunched(
+        value.id!,
+        _foreign,
+        90000,
+      ),
+      isTrue,
+    );
+    expect(
+      value.controller.markCredentialHandoffLaunched(
+        value.id!,
+        _foreign,
+        120000,
+      ),
+      isFalse,
+    );
+    value.controller.onLifecycle(AppLifecycleState.paused);
+    expect(value.controller.phase, RequestPhase.authorizing);
+    expect(value.controller.hasOwner, isTrue);
+    expect(value.controller.hasLaunchedCredentialHandoff, isTrue);
+    expect(
+      value.controller.endCredentialHandoff(
+        value.id!,
+        _foreign,
+        revoked: false,
+      ),
+      isTrue,
+    );
+    expect(value.controller.hasLaunchedCredentialHandoff, isFalse);
+    expect(
+      value.controller.markCredentialHandoffLaunched(
+        value.id!,
+        _foreign,
+        100000,
+      ),
+      isFalse,
+    );
+    value.controller.onLifecycle(AppLifecycleState.resumed);
+    finish.complete({
+      'version': 1,
+      'id': value.id!,
+      'phase': 'response',
+      'displayId': _display,
+      'frameCount': 2,
+      'lifetime': {'kind': 'timed', 'remainingMs': 1200},
+    });
+    await approval;
+    expect(value.controller.phase, RequestPhase.responded);
+  });
+
+  test(
+    'launched evidence cannot extend its original deadline and can tighten it',
+    () async {
+      for (final reported in [2000, 120000]) {
+        final clock = _Clock();
+        final finish = Completer<Map<String, dynamic>>();
+        final value = rig(clock: clock, finishReply: finish);
+        await value.controller.start();
+        await value.scanReady();
+        await value.reviewReady();
+        final approval = value.controller.approve();
+        await value.flush();
+        expect(
+          value.controller.beginCredentialHandoff(value.id!, _foreign, 100000),
+          isTrue,
+        );
+        expect(
+          value.controller.markCredentialHandoffLaunched(
+            value.id!,
+            _foreign,
+            reported,
+          ),
+          isTrue,
+        );
+        clock.advance(Duration(milliseconds: reported == 2000 ? 2001 : 100001));
+        expect(value.controller.hasLaunchedCredentialHandoff, isFalse);
+        value.controller.onLifecycle(AppLifecycleState.paused);
+        finish.completeError(PlatformException(code: 'vault_expired'));
+        await approval;
+        await value.waitForClosed();
+        expect(value.controller.response, isNull);
+      }
+    },
+  );
+
+  test(
     'scanReady alone stops scanning and binds the typed native review',
     () async {
       final value = rig();
