@@ -133,9 +133,15 @@ For every accepted transaction:
   payment is a self payment and must not be rejected or renamed as change.
 - Disclose all positive owned internal outputs and their pools. Multiple
   internal outputs are valid producer shapes; no positive change is required.
-- Recompute checked per-pool totals, declared value balances and actual fee.
-  Validate the fee against the pinned producer's ZIP-317 policy, including its
-  padding/conservative rules; do not infer a fee from input count alone.
+- Recompute checked per-pool totals, declared value balances and actual fee;
+  preserve MAX_MONEY and overflow checks. Fee size alone never rejects a
+  payment. Rust compares each transaction's fee with the ZIP-317 Rev0 reference,
+  5,000 zats times max(2, logical actions), and exposes `fee_above_standard` as a
+  non-blocking review warning only when the fee exceeds that reference. Lower
+  fees are accepted. Apply this to every spend path and every independent-batch
+  item; the batch warning is true if any item exceeds its own reference. Dart
+  displays the Rust result without a second fee policy. The voting-specific
+  fixed 1-zat rule is unchanged; never infer a fee from input count alone.
 - Reject duplicate/nullifier conflicts, arithmetic overflow, changed effects,
   wrong signature locations, unsupported spending pools and undeclared data.
 - Enforce measured PCZT, QR, action, allocation and signature limits. An
