@@ -155,10 +155,7 @@ void main() {
           });
           expect(
             fillRect.right,
-            closeTo(
-              math.min(track.right, movingKnob.center.dx + track.height / 2),
-              0.01,
-            ),
+            closeTo(math.min(track.right, movingKnob.right), 0.01),
           );
           final paint = tester.widget<DecoratedBox>(
             find.descendant(of: progress, matching: find.byType(DecoratedBox)),
@@ -166,16 +163,46 @@ void main() {
           final decoration = paint.decoration as BoxDecoration;
           expect(
             decoration.borderRadius,
-            BorderRadius.circular(track.height / 2),
+            BorderRadius.circular(HazeRadii.approval),
           );
-          final labelMask = tester
+          final trackClip = tester
               .widgetList<ClipRRect>(
                 find.descendant(of: control, matching: find.byType(ClipRRect)),
               )
-              .singleWhere((widget) => widget.clipper != null);
-          final clip = labelMask.clipper!.getClip(track.size);
-          expect(clip.right, closeTo(fillRect.width, 0.01));
-          expect(clip.trRadiusX, track.height / 2);
+              .single;
+          expect(trackClip.clipper, isNull);
+          expect(
+            trackClip.borderRadius,
+            BorderRadius.circular(HazeRadii.approval),
+          );
+          final clip = trackClip.borderRadius
+              .resolve(Directionality.of(tester.element(control)))
+              .toRRect(Offset.zero & track.size);
+          expect(clip.trRadiusX, HazeRadii.approval);
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: label, matching: find.byType(RichText)),
+          );
+          final boxes = paragraph.getBoxesForSelection(
+            TextSelection(
+              baseOffset: 0,
+              extentOffset: paragraph.text.toPlainText().length,
+            ),
+          );
+          expect(boxes, isNotEmpty);
+          for (final box in boxes) {
+            final rect = box.toRect();
+            for (final point in [
+              rect.topLeft,
+              rect.topRight,
+              rect.bottomLeft,
+              rect.bottomRight,
+            ]) {
+              expect(
+                clip.contains(paragraph.localToGlobal(point) - track.topLeft),
+                isTrue,
+              );
+            }
+          }
           expect(completed, 0);
           await gesture.cancel();
           await tester.pumpAndSettle();

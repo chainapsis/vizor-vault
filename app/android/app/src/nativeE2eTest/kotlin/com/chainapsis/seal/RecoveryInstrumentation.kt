@@ -2550,7 +2550,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         revealFlutter("Snapshot height")
         revealFlutter(expected.getInt("snapshotHeight").toString())
-        revealFlutter("Delegation recipient, ${expected.getString("hotkeyAddress")}")
+        revealFlutter("Delegation recipient, ${fullAddressLabel(expected.getString("hotkeyAddress")).removePrefix("Full address, ")}")
         clickFlutter(FlutterControlId.ACTION_CLOSE)
     }
 
@@ -3788,7 +3788,7 @@ class RecoveryInstrumentation : Instrumentation() {
         revealFlutter("Delegate ${formatZat(facts.delegatedAmountZat)} ZEC")
         revealFlutter("No funds are sent")
         revealFlutter("Round\n${facts.roundName}")
-        revealFlutter("Delegation recipient, ${facts.hotkeyAddress}")
+        revealFlutter("Delegation recipient, ${fullAddressLabel(facts.hotkeyAddress).removePrefix("Full address, ")}")
         clickFlutter(FlutterControlId.REVIEW_DELEGATION_DETAILS)
         revealFlutter("Amount before rounding\n${formatZat(facts.rawAmountZat)} ZEC")
         revealFlutter("Snapshot height\n${facts.snapshotHeight}")
