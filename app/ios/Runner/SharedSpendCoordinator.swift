@@ -1012,7 +1012,7 @@ final class IOSSharedSpendCoordinator {
     let nonzero = withUnsafeBytes(of: begin.handle) { $0.contains { $0 != 0 } }
     if begin.status == 9 {
       hasCleanupFault = true; storageOwner.block()
-      if nonzero { _ = cancelIntake(begin.handle) }
+      if nonzero { _ = abortHandle(begin.handle) }
       storageOwner.close(); return .failure(.storage)
     }
     guard begin.status == 0, nonzero else {
