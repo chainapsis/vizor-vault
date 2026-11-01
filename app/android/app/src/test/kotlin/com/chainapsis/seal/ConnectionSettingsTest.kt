@@ -20,6 +20,22 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [31, 36])
 class ConnectionSettingsTest {
+    @Test fun jsonAdmissionRejectsRemovedCommandsAndRetainsOnlyTheFourCurrentCommands() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val call = MainActivity::class.java.getDeclaredMethod("nativeCall", ByteArray::class.java)
+            .apply { isAccessible = true }
+        for (op in listOf("open", "scanbegin", "displayaccount")) {
+            val result = call.invoke(activity, "{\"op\":\"$op\"}".encodeToByteArray()) as ByteArray
+            assertEquals("{\"ok\":false,\"error\":\"invalid_input\"}", result.decodeToString())
+        }
+        // An unstarted host has no foreground admission. Reaching that refusal
+        // proves the command was admitted without starting a Flutter engine or JNI.
+        for (op in listOf("cancel", "scanframe", "review", "reset")) {
+            val result = call.invoke(activity, "{\"op\":\"$op\"}".encodeToByteArray()) as ByteArray
+            assertEquals("{\"ok\":false,\"error\":\"session_inactive\"}", result.decodeToString())
+        }
+    }
+
     @Test fun everyDocumentedIntegerAndUnexpectedValueIsNormalized() {
         val expected = mapOf(
             Settings.Global.AIRPLANE_MODE_ON to mapOf(0 to "off", 1 to "on"),

@@ -83,6 +83,7 @@ private class ManualVaultAuthenticator : VaultAuthenticator {
     val reasons = mutableListOf<VaultAuthReason>()
     var cancelCallsBack = false
     var succeedSynchronously = false
+    var throwAfterCallback = false
     override fun authenticate(
         cipher: Cipher, reason: VaultAuthReason, success: (Cipher?) -> Unit,
         failure: (VaultFailureCode) -> Unit,
@@ -90,6 +91,7 @@ private class ManualVaultAuthenticator : VaultAuthenticator {
         reasons.add(reason)
         prompts.add(it)
         if (succeedSynchronously) success(cipher)
+        if (throwAfterCallback) throw IllegalStateException("Synthetic prompt launch failure")
     }
 }
 
@@ -317,11 +319,38 @@ private class RecordingCredentialHandoff : CredentialHandoff {
         nativeBegins++
         completion(Result.success(CredentialHandoffTicket(purpose, null, "02".repeat(32))))
     }
+    override fun launched(ticket: CredentialHandoffTicket) = true
     override fun complete(ticket: CredentialHandoffTicket, delivery: () -> Unit) = delivery()
     override fun revoke(ticket: CredentialHandoffTicket) = Unit
 }
 
 class VaultCoordinatorTest {
+    @Test fun typedLocalRefusalsRetainTheirCauseAcrossNativePackets() {
+        val cases = mapOf(
+            1 to VaultFailureCode.INVALID_INPUT, 3 to VaultFailureCode.BINDING_MISMATCH,
+            8 to VaultFailureCode.SIGNING_FAILED, 11 to VaultFailureCode.NETWORK_MISMATCH,
+            13 to VaultFailureCode.RESOURCE_LIMIT, 19 to VaultFailureCode.UNSUPPORTED_ADDRESS,
+            20 to VaultFailureCode.CONSENSUS_BRANCH_EXPIRY,
+            21 to VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED,
+            22 to VaultFailureCode.UNSUPPORTED_REQUEST, 23 to VaultFailureCode.UNSUPPORTED_VERSION,
+        )
+        for ((status, code) in cases) {
+            assertEquals(code, unifiedFailure(status))
+            assertEquals(code, VaultBeginRejection(status).code)
+            for (consume in listOf<(ByteArray) -> ByteArray>(
+                    { consumeNativeProductPacket(it, 1024) }, ::consumeNativeDisplayPacket)) {
+                val packet = ByteBuffer.allocate(4).putInt(status).array()
+                val failure = runCatching { consume(packet) }.exceptionOrNull() as VaultFailure
+                assertEquals(code, failure.code)
+                assertTrue(packet.all { it == 0.toByte() })
+            }
+            val account = ByteBuffer.allocate(12).putInt(status).array()
+            val failure = runCatching { consumeNativeAccountDisplayPacket(account) }.exceptionOrNull() as VaultFailure
+            assertEquals(code, failure.code)
+            assertTrue(account.all { it == 0.toByte() })
+        }
+    }
+
     @Test fun credentialPromptUsesTheProductTitle() {
         assertEquals(R.string.native_auth_vault_title, VaultAuthPrompt.titleResource)
     }
@@ -331,6 +360,7 @@ class VaultCoordinatorTest {
     private class Fixture(
         path: Path,
         decrypt: (Cipher, ByteArray) -> ByteArray = { cipher, ciphertext -> cipher.doFinal(ciphertext) },
+        realHandoff: Boolean = false,
     ) {
         val keys = SyntheticVaultKeys()
         val native = SyntheticVaultNative()
@@ -347,9 +377,22 @@ class VaultCoordinatorTest {
         val admission = AndroidRustAdmission()
         val cameras = CameraAdmissionRegistry()
         val handoff = RecordingCredentialHandoff()
+        val handoffPhases = mutableListOf<String>()
+        private val exactHandoff: AndroidCredentialHandoff by lazy {
+            AndroidCredentialHandoff(
+                channel = { null }, foreground = { foreground }, now = scheduler::now,
+                onRevoked = { coordinator.retireForInactivity() },
+                transport = { packet, reply ->
+                    handoffPhases += packet.getValue("phase") as String
+                    reply?.success(mapOf("version" to 1, "accepted" to true))
+                    true
+                },
+                timeout = scheduler::timeout,
+            )
+        }
         val sharedSpendAborts = mutableListOf<ByteArray>()
         val sharedSpendRollbacks = mutableListOf<ByteArray>()
-        val coordinator = AndroidVaultCoordinator(
+        val coordinator: AndroidVaultCoordinator = AndroidVaultCoordinator(
             store = { exact -> check(exact === owner); store },
             admission = admission,
             authenticator = auth,
@@ -371,7 +414,7 @@ class VaultCoordinatorTest {
                     .array()
             },
             nativeAccess = native,
-            credentialHandoff = handoff,
+            credentialHandoff = if (realHandoff) exactHandoff else handoff,
         )
         var foreground = true
         var registerSucceeds = true
@@ -421,6 +464,32 @@ class VaultCoordinatorTest {
     private fun fixture(
         decrypt: (Cipher, ByteArray) -> ByteArray = { cipher, ciphertext -> cipher.doFinal(ciphertext) },
     ) = Fixture(temporary.newFolder().toPath(), decrypt)
+
+    @Test fun realHandoffBlocksSynchronousSuccessWhenAuthenticateThenThrows() {
+        val f = Fixture(temporary.newFolder().toPath(), realHandoff = true)
+        f.existingVault()
+        f.auth.succeedSynchronously = true
+        f.auth.throwAfterCallback = true
+        f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { f.results.add(it.map { null }) }
+        f.scheduler.drain()
+        assertEquals(listOf("begin", "end"), f.handoffPhases)
+        assertEquals(0, f.native.signatures)
+        assertTrue(f.results.single().isFailure)
+        assertEquals(1, f.sessions.passphraseClosePackets.size)
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun realHandoffDeliversSynchronousSuccessOnlyAfterNormalAuthenticateReturn() {
+        val f = Fixture(temporary.newFolder().toPath(), realHandoff = true)
+        f.existingVault()
+        f.auth.succeedSynchronously = true
+        f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { f.results.add(it.map { null }) }
+        f.scheduler.drain()
+        assertEquals(listOf("begin", "launched", "end"), f.handoffPhases)
+        assertEquals(1, f.native.signatures)
+        assertTrue(f.results.single().isSuccess)
+        assertTrue(f.sessions.passphraseClosePackets.isEmpty())
+    }
 
     @Test fun coldViewingBootstrapRequiresOneCredentialReadAndThenServesMetadataOnly() {
         AndroidViewingBootstrapState.removed()
@@ -778,6 +847,20 @@ class VaultCoordinatorTest {
         assertFalse(f.coordinator.retryPassphraseAuthentication(id))
         assertEquals(1, f.sessions.passphraseCancels)
         assertEquals(0, f.native.passphrasePrepares)
+    }
+
+    @Test fun explicitCredentialRetirementDrainsPendingBeforeSelectedContextClose() {
+        val f = fixture(); f.existingVault()
+        f.coordinator.beginPassphrase("ab".repeat(32), {}) {}
+        f.sessions.beforePassphraseClose = { assertEquals(1, f.sessions.passphraseCancels) }
+        f.coordinator.retireForInactivity()
+        f.coordinator.retireForInactivity()
+        assertTrue(f.coordinator.isBusy)
+        assertTrue(f.sessions.passphraseClosePackets.isEmpty())
+        f.scheduler.drain()
+        assertEquals(1, f.sessions.passphraseCancels)
+        assertEquals(1, f.sessions.passphraseClosePackets.size)
+        assertFalse(f.coordinator.isBusy)
     }
 
     @Test fun inactivityWaitsForExactPendingCancelBeforeSelectedContextClose() {
@@ -3402,8 +3485,8 @@ class VaultCoordinatorTest {
     }
 
     @Test fun knownBeginRejectionsPreserveOtherNativeOwnershipAndReleaseTheTicket() {
-        for ((status, code) in listOf(1 to VaultFailureCode.NATIVE, 2 to VaultFailureCode.NATIVE,
-            3 to VaultFailureCode.NATIVE, 4 to VaultFailureCode.BUSY,
+        for ((status, code) in listOf(1 to VaultFailureCode.INVALID_INPUT, 2 to VaultFailureCode.NATIVE,
+            3 to VaultFailureCode.BINDING_MISMATCH, 4 to VaultFailureCode.BUSY,
             5 to VaultFailureCode.EXPIRED, 7 to VaultFailureCode.UNAVAILABLE)) {
             val f = fixture()
             f.existingVault()

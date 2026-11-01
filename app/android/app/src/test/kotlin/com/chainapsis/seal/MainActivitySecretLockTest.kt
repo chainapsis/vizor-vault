@@ -8,6 +8,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import java.io.File
 import java.lang.reflect.Proxy
+import java.nio.ByteBuffer
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import javax.crypto.Cipher
@@ -40,7 +41,10 @@ class MainActivitySecretLockTest {
                 override fun authenticate(cipher: Cipher, reason: VaultAuthReason, success: (Cipher?) -> Unit,
                     failure: (VaultFailureCode) -> Unit): AutoCloseable = error("No authentication")
             }, scheduler, Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-                arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
+                arrayOf(VaultNativeSessions::class.java)) { _, method, _ ->
+                    if (method.name == "beginPassphraseClose") ByteBuffer.allocate(36).putInt(15).array()
+                    else error("No native session")
+                } as VaultNativeSessions,
             { error("No custody owner") }, {})
         var revoked = false
         val handoff = AndroidCredentialHandoff({ null }, { true }, { revoked = true }, { 100L },
@@ -60,7 +64,9 @@ class MainActivitySecretLockTest {
             activity.setContentView(parent)
             MainActivity::class.java.getDeclaredField("credentialHandoff\$delegate")
                 .apply { isAccessible = true }.set(activity, lazyOf(handoff))
-            handoff.beginNative("creation", 120_000) { assertTrue(it.isSuccess) }
+            MainActivity::class.java.getDeclaredField("nativeVault\$delegate")
+                .apply { isAccessible = true }.set(activity, lazyOf(coordinator))
+            handoff.beginNative("creation", 120_000) { assertTrue(it.isSuccess); assertTrue(handoff.launched(it.getOrThrow())) }
             assertTrue(handoff.isActive)
         }
         fun lock() {
@@ -68,6 +74,18 @@ class MainActivitySecretLockTest {
                 .apply { isAccessible = true }.get(activity) as BroadcastReceiver
             receiver.onReceive(activity, Intent(Intent.ACTION_SCREEN_OFF))
         }
+    }
+
+    @Test fun screenOffRetiresSelectedContextEvenWithoutAnActiveCredentialTicket() {
+        val f = Fixture()
+        f.handoff.userLeft()
+        assertFalse(f.handoff.isActive)
+        assertFalse(f.coordinator.isBusy)
+        f.lock()
+        assertTrue(f.coordinator.isBusy)
+        f.scheduler.drain()
+        assertFalse(f.coordinator.isBusy)
+        assertFalse(f.coordinator.hasCleanupFault)
     }
 
     @Test fun screenOffRevokesCredentialThenClearsRecoveryWithoutActivityPause() {
@@ -104,6 +122,7 @@ class MainActivitySecretLockTest {
         inputs.forEach { it.setText("public synthetic input") }
         f.lock()
         assertTrue(inputs.all { it.text.isEmpty() })
+        f.scheduler.drain()
         assertNull(overlay.parent)
         f.lock()
         assertEquals(1, completions)
@@ -134,6 +153,7 @@ class MainActivitySecretLockTest {
         assertEquals("Done viewing", overlay.findViewById<android.widget.Button>(R.id.vault_native_phrase_done).text)
         f.lock()
         assertTrue(packet.all { it == 0.toByte() })
+        f.scheduler.drain()
         assertNull(overlay.parent)
         f.lock()
     }

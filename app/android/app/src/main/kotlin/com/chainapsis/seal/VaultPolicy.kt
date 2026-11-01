@@ -9,6 +9,9 @@ internal enum class VaultFailureCode {
     ONE_TIME_ADDRESS_VERIFICATION_DISABLED, ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE,
     // Valid custody that is unbound or bound to another network; never corrupt.
     NETWORK_MISMATCH,
+    INVALID_INPUT,
+    BINDING_MISMATCH,
+    SIGNING_FAILED,
 }
 
 // Stable codes only: provider exception messages can contain private metadata.

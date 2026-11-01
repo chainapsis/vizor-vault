@@ -219,6 +219,7 @@ open class MainActivity : FlutterActivity() {
         frozenPreview.clearAll()
         // Every native credential intent is revoked, even without a QR-setting request.
         credentialHandoff.screenLocked()
+        nativeVault.retireForInactivity()
         recoveryOverlay?.close()
         phraseOverlay?.close()
         passphraseOverlay?.close()
@@ -249,6 +250,7 @@ open class MainActivity : FlutterActivity() {
                     var ticket: CredentialHandoffTicket? = null
                     var closed = false
                     var completing = false
+                    override fun launched(): Boolean = !closed && ticket?.let(credentialHandoff::launched) == true
                     override fun complete(delivery: () -> Unit) {
                         if (closed || completing) return
                         completing = true
@@ -312,7 +314,9 @@ open class MainActivity : FlutterActivity() {
                 qrPreferenceEpoch += 1
                 qrAutoClose.cancelAll()
                 qrPreferenceTicket = null
-                nativeVault.cancel()
+                nativeVault.retireForInactivity()
+                recoveryOverlay?.close()
+                phraseOverlay?.close()
                 passphraseOverlay?.close()
                 retirementFlow?.cancel {}
                 interruptScanOwners()
@@ -1034,9 +1038,20 @@ open class MainActivity : FlutterActivity() {
                 val exact = result.getOrNull()
                 if (exact == null) completion(QrAutoCloseCredentialResult.UNAVAILABLE)
                 else {
+                    if (closed) { credentialHandoff.revoke(exact); return@beginNative }
                     ticket = exact
-                    prompt = retirementCredentialPrompt { outcome ->
-                        credentialHandoff.complete(exact) { if (!closed) completion(outcome) }
+                    try {
+                        prompt = retirementCredentialPrompt { outcome ->
+                            credentialHandoff.complete(exact) { if (!closed) completion(outcome) }
+                        }
+                        if (!credentialHandoff.launched(exact)) {
+                            prompt?.close(); prompt = null
+                            if (!closed) completion(QrAutoCloseCredentialResult.CANCELLED)
+                        }
+                    } catch (_: Exception) {
+                        prompt?.close(); prompt = null
+                        credentialHandoff.revoke(exact)
+                        if (!closed) completion(QrAutoCloseCredentialResult.UNAVAILABLE)
                     }
                 }
             }
@@ -2101,10 +2116,12 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onUserLeaveHint() {
+        isForeground = false
         frozenPreview.clearAll()
         qrPreferenceEpoch += 1
         qrAutoClose.cancelAll()
         credentialHandoff.userLeft()
+        nativeVault.retireForInactivity()
         retirementFlow?.cancel {}
         super.onUserLeaveHint()
     }
@@ -2221,7 +2238,7 @@ open class MainActivity : FlutterActivity() {
         if (payload == null || payload.size > MAX_NATIVE_BYTES) return INVALID_INPUT
         val command = payload.decodeJsonOrNull() ?: return INVALID_INPUT
         val op = command.optString("op")
-        if (op !in setOf("open", "scanbegin", "scanframe", "review", "cancel", "reset", "displayaccount")) return INVALID_INPUT
+        if (op !in setOf("scanframe", "review", "cancel", "reset")) return INVALID_INPUT
         if (!isForeground) return SESSION_INACTIVE
         if (custodyFault) return NATIVE_UNAVAILABLE
         if (custodyBusy || nativeScope?.kind?.let { it != ScopeKind.GENERIC } == true) return SESSION_PENDING

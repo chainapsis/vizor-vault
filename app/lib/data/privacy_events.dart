@@ -7,7 +7,16 @@ import 'native_service.dart';
 
 enum PrivateOperation { account, reviewScan, addressScan, unifiedScan }
 
-enum CredentialHandoffPurpose { entry, signing, qrPreference }
+enum CredentialHandoffPurpose {
+  entry,
+  signing,
+  qrPreference,
+  creation,
+  legacySigning,
+  phraseReveal,
+  passphraseOpen,
+  retirement,
+}
 
 /// A native credential UI transition, never authorization to read or sign.
 final class CredentialHandoffEvent {
@@ -16,6 +25,7 @@ final class CredentialHandoffEvent {
     this.id,
     this.token,
     this.begin,
+    this.launched,
     this.remainingMs,
     this.revoked,
   );
@@ -24,6 +34,7 @@ final class CredentialHandoffEvent {
   final String? id;
   final String token;
   final bool begin;
+  final bool launched;
   final int? remainingMs;
   final bool revoked;
   bool _accepted = false;
@@ -42,23 +53,32 @@ final class CredentialHandoffEvent {
       'entry' => CredentialHandoffPurpose.entry,
       'signing' => CredentialHandoffPurpose.signing,
       'qrPreference' => CredentialHandoffPurpose.qrPreference,
+      'creation' => CredentialHandoffPurpose.creation,
+      'legacySigning' => CredentialHandoffPurpose.legacySigning,
+      'phraseReveal' => CredentialHandoffPurpose.phraseReveal,
+      'passphraseOpen' => CredentialHandoffPurpose.passphraseOpen,
+      'retirement' => CredentialHandoffPurpose.retirement,
       _ => null,
     };
     if (purpose == null ||
-        (purpose == CredentialHandoffPurpose.entry
-            ? arguments['id'] != null
-            : !isPrivateOperationId(arguments['id']))) {
+        (const {
+              CredentialHandoffPurpose.signing,
+              CredentialHandoffPurpose.qrPreference,
+            }.contains(purpose)
+            ? !isPrivateOperationId(arguments['id'])
+            : arguments['id'] != null)) {
       return null;
     }
     final begin = arguments['phase'] == 'begin';
-    final keys = begin
+    final launched = arguments['phase'] == 'launched';
+    final keys = begin || launched
         ? const {'version', 'phase', 'purpose', 'id', 'token', 'remainingMs'}
         : const {'version', 'phase', 'purpose', 'id', 'token', 'reason'};
     if (arguments.length != keys.length ||
         !arguments.keys.every(keys.contains)) {
       return null;
     }
-    if (begin) {
+    if (begin || launched) {
       final remaining = arguments['remainingMs'];
       if (remaining is! int || remaining < 1 || remaining > 120000) return null;
     } else if (arguments['phase'] != 'end' ||
@@ -70,7 +90,8 @@ final class CredentialHandoffEvent {
       arguments['id'] as String?,
       arguments['token'] as String,
       begin,
-      begin ? arguments['remainingMs'] as int : null,
+      launched,
+      begin || launched ? arguments['remainingMs'] as int : null,
       arguments['reason'] == 'revoked',
     );
   }

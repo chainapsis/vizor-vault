@@ -57,6 +57,9 @@ internal data class UnifiedScanCommand(
 }
 
 internal fun unifiedFailure(status: Int): VaultFailureCode = when (status) {
+    1 -> VaultFailureCode.INVALID_INPUT
+    3 -> VaultFailureCode.BINDING_MISMATCH
+    8 -> VaultFailureCode.SIGNING_FAILED
     2, 6 -> VaultFailureCode.CANCELLED
     4 -> VaultFailureCode.BUSY
     5 -> VaultFailureCode.EXPIRED

@@ -8,7 +8,14 @@ import 'copy/controller_messages.dart';
 
 /// Presentation state only; native code owns the commit and credential intent.
 final class QrAutoCloseController extends ChangeNotifier {
-  QrAutoCloseController(this._service);
+  QrAutoCloseController(this._service, {Duration Function()? now})
+    : _now = now ?? _newClock();
+  static Duration Function() _newClock() {
+    final clock = Stopwatch()..start();
+    return () => clock.elapsed;
+  }
+
+  final Duration Function() _now;
 
   final QrAutoCloseService _service;
   QrAutoClosePreference? preference;
@@ -19,10 +26,22 @@ final class QrAutoCloseController extends ChangeNotifier {
   bool get busy => _loading || _closing || _id != null;
   bool get changing => _closing || _id != null;
   bool get hasCredentialHandoff => _credentialToken != null;
+  bool get hasLaunchedCredentialHandoff =>
+      hasCredentialHandoff &&
+      _credentialLaunched &&
+      !_credentialCompleted &&
+      _credentialDeadline != null &&
+      _now() < _credentialDeadline!;
   String? get operationId => _id;
   String? _id;
   String? _credentialToken;
   bool _credentialUsed = false;
+  bool _credentialLaunched = false;
+  bool _credentialCompleted = false;
+  int _credentialRetirementGeneration = 0;
+  int get credentialRetirementGeneration => _credentialRetirementGeneration;
+  final Set<AppLifecycleState> _credentialPauses = {};
+  Duration? _credentialDeadline;
   Timer? _credentialTimer;
   bool _loading = false;
   bool _closing = false;
@@ -133,11 +152,34 @@ final class QrAutoCloseController extends ChangeNotifier {
       if (!_active || _credentialUsed || _credentialToken != null) return false;
       _credentialUsed = true;
       _credentialToken = event.token;
+      _credentialLaunched = false;
+      _credentialCompleted = false;
+      _credentialDeadline = _now() + Duration(milliseconds: event.remainingMs!);
       _credentialTimer = Timer(Duration(milliseconds: event.remainingMs!), () {
         unawaited(cancel());
       });
     } else {
-      if (_credentialToken != event.token) return false;
+      if (_credentialToken != event.token ||
+          _credentialDeadline == null ||
+          _now() >= _credentialDeadline!) {
+        return false;
+      }
+      if (event.launched) {
+        if (_credentialLaunched || _credentialCompleted) return false;
+        final tightened = _now() + Duration(milliseconds: event.remainingMs!);
+        if (tightened < _credentialDeadline!) {
+          _credentialDeadline = tightened;
+          _credentialTimer?.cancel();
+          _credentialTimer = Timer(tightened - _now(), () {
+            unawaited(cancel());
+          });
+        }
+        _credentialLaunched = true;
+        _credentialPauses.clear();
+        return true;
+      }
+      if (_credentialCompleted && !event.revoked) return false;
+      _credentialCompleted = true;
       if (event.revoked) {
         unawaited(cancel());
       }
@@ -150,6 +192,10 @@ final class QrAutoCloseController extends ChangeNotifier {
     _credentialTimer?.cancel();
     _credentialTimer = null;
     _credentialToken = null;
+    _credentialLaunched = false;
+    _credentialCompleted = false;
+    _credentialDeadline = null;
+    _credentialPauses.clear();
   }
 
   Future<void> cancel() async {
@@ -158,7 +204,12 @@ final class QrAutoCloseController extends ChangeNotifier {
     final epoch = ++_epoch;
     _closing = true;
     _id = null;
+    final retiredCredential = _credentialToken != null;
     _clearHandoff();
+    if (retiredCredential) {
+      ++_credentialRetirementGeneration;
+      _notify();
+    }
     _resume?.complete();
     _resume = null;
     try {
@@ -183,7 +234,11 @@ final class QrAutoCloseController extends ChangeNotifier {
       _resume?.complete();
       _resume = null;
     } else if (state == AppLifecycleState.detached ||
-        (!hasCredentialHandoff && state != AppLifecycleState.inactive)) {
+        (state != AppLifecycleState.inactive &&
+            (!hasLaunchedCredentialHandoff ||
+                (state == AppLifecycleState.hidden &&
+                    _credentialPauses.contains(AppLifecycleState.paused)) ||
+                !_credentialPauses.add(state)))) {
       unawaited(cancel());
     } else if (!hasCredentialHandoff && _id != null) {
       unawaited(cancel());
