@@ -1968,7 +1968,7 @@ void main() {
               matching: find.byType(HazeChunkedValue),
             ),
           );
-          expect(full.semanticsLabel, 'Full address, ${full.value}');
+          expect(full.semanticsLabel, ScreenCopy.fullAddress(full.value));
           expect(tester.getRect(find.byType(SlideToApprove)), dock);
           expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
           await captureDesignSurface(
@@ -2136,7 +2136,7 @@ void main() {
       );
       expect(find.text('Details for support'), findsOneWidget);
       expect(find.text('Response boundary: response frame'), findsNothing);
-      expect(find.text('Failure code: busy'), findsNothing);
+      expect(find.text('Code: busy'), findsNothing);
       expect(
         find.text('Signing phase: signing-response-frame-0'),
         findsNothing,
@@ -2147,7 +2147,7 @@ void main() {
       await _pumpFrames(tester);
 
       expect(find.text('Response boundary: response frame'), findsOneWidget);
-      expect(find.text('Failure code: busy'), findsOneWidget);
+      expect(find.text('Code: busy'), findsOneWidget);
       expect(
         find.text('Signing phase: signing-response-frame-0'),
         findsOneWidget,
@@ -2653,7 +2653,7 @@ void main() {
             ),
           );
           expect(chunked.value, address);
-          expect(chunked.semanticsLabel, 'Full address, $address');
+          expect(chunked.semanticsLabel, ScreenCopy.fullAddress(address));
           expect(find.text('Signing with'), findsNothing);
           expect(find.text('Network fee'), findsOneWidget);
           expect(find.text('Total'), findsOneWidget);

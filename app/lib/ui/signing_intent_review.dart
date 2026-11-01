@@ -12,6 +12,7 @@ import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'passphrase_wallet_badge.dart';
 import 'review_route.dart';
+import 'review_presentation.dart' show memoDirectionalText;
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
 import 'vault_identified_semantics.dart';
@@ -712,7 +713,20 @@ class IntentSummaryRow extends StatelessWidget {
           );
           final valueWidget = amountZat == null
               ? Text(
-                  value ?? '',
+                  label == ScreenCopy.memo ||
+                          label.startsWith('${ScreenCopy.memo} ')
+                      ? memoDirectionalText(value ?? '')
+                      : value ?? '',
+                  semanticsLabel:
+                      label == ScreenCopy.memo ||
+                          label.startsWith('${ScreenCopy.memo} ')
+                      ? value
+                      : null,
+                  textDirection:
+                      label == ScreenCopy.memo ||
+                          label.startsWith('${ScreenCopy.memo} ')
+                      ? TextDirection.ltr
+                      : null,
                   textAlign: stacked ? TextAlign.start : TextAlign.end,
                 )
               : HazeAmountText(

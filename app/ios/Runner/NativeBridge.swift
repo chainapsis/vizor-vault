@@ -1588,6 +1588,14 @@ final class NativeBridge {
   }
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    if call.method == "notePresentationActivity" {
+      guard IOSPresentationRequest.read(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid presentation activity.")); return
+      }
+      if UIApplication.shared.applicationState == .active { idlePreferences.noteUserActivity() }
+      result(["version": 1, "status": "noted"])
+      return
+    }
     bootstrapOneTimeAddressVerification()
     if IOSApplicationSettingsLauncher.route(call, open: { url, completion in
       UIApplication.shared.open(url, options: [:], completionHandler: completion)
@@ -2704,7 +2712,7 @@ final class NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid QR presentation request.")); return
       }
       do {
-        guard let qrPresentation, try qrPresentation.begin(id: request.0, boostBrightness: request.1,
+        guard let qrPresentation, try qrPresentation.begin(id: request.0, boostBrightness: request.1 && request.0 == self.responseDisplayId && request.0 != self.accountDisplayId,
           authorized: { $0 == self.accountDisplayId || $0 == self.responseDisplayId }) else {
           result(Self.flutterError(code: "vault_unavailable", message: "QR presentation has no current native owner.")); return
         }

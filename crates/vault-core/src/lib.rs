@@ -67,8 +67,35 @@ pub const MAX_PCZT_BYTES: usize = 64 * 1024;
 pub const MAX_ACTIONS: usize = 16;
 pub const G1_ACTIONS: usize = 2;
 pub const ACCOUNT_INDEX: u32 = 0;
+/// Maximum encoded printable-ASCII address retained in a transaction review.
+pub const MAX_REVIEW_ADDRESS_BYTES: usize = 512;
 /// Software bound for the supported canonical single-Orchard address profile.
 pub const MAX_RECEIVE_ADDRESS_BYTES: usize = 128;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReviewAddressInputError {
+    ResourceLimit,
+    InvalidInput,
+}
+
+impl From<ReviewAddressInputError> for Error {
+    fn from(error: ReviewAddressInputError) -> Self {
+        match error {
+            ReviewAddressInputError::ResourceLimit => Self::ResourceLimit,
+            ReviewAddressInputError::InvalidInput => Self::InvalidAddress,
+        }
+    }
+}
+
+pub(crate) fn validate_review_address_input(encoded: &str) -> Result<(), ReviewAddressInputError> {
+    if encoded.len() > MAX_REVIEW_ADDRESS_BYTES {
+        return Err(ReviewAddressInputError::ResourceLimit);
+    }
+    if encoded.is_empty() || !encoded.bytes().all(|byte| (0x21..=0x7e).contains(&byte)) {
+        return Err(ReviewAddressInputError::InvalidInput);
+    }
+    Ok(())
+}
 
 fn network_params(network: NetworkId) -> Network {
     match network {
@@ -500,6 +527,7 @@ pub fn validate_signing_request(
         return Err(Error::UnsupportedSapling);
     }
     validate_global(policy, &pczt)?;
+    validate_external_review_addresses(&pczt, &account.orchard_fvk)?;
     let memos = capture_ironwood_memos(&pczt)?;
     // The pinned builder does not populate OCK. The compact signer view instead
     // carries MemoPlaintext, and upstream resolve_fields deterministically
@@ -1022,6 +1050,10 @@ fn verify_user_address(
     encoded: &str,
     recipient: &orchard::Address,
 ) -> Result<(), &'static str> {
+    validate_review_address_input(encoded).map_err(|error| match error {
+        ReviewAddressInputError::ResourceLimit => "user address exceeds review limit",
+        ReviewAddressInputError::InvalidInput => "invalid user address",
+    })?;
     let params = network_params(network);
     let decoded = ZcashAddress::decode(&params, encoded).ok_or("invalid user address")?;
     if decoded.encode(&params) != encoded {
@@ -1032,6 +1064,37 @@ fn verify_user_address(
         ZcashAddress::Unified(_) => Err("user address does not contain output receiver"),
         _ => Err("user address is not unified"),
     }
+}
+
+fn validate_external_review_addresses(
+    pczt: &Pczt,
+    fvk: &FullViewingKey,
+) -> Result<(), ReviewAddressInputError> {
+    for bundle in [pczt.orchard(), pczt.ironwood()] {
+        for action in bundle.actions() {
+            let Some(value) = action.output().value() else {
+                continue;
+            };
+            if *value == 0 {
+                continue;
+            }
+            let Some(recipient) = action
+                .output()
+                .recipient()
+                .and_then(|bytes| Option::from(orchard::Address::from_raw_address_bytes(&bytes)))
+            else {
+                continue;
+            };
+            if fvk.scope_for_address(&recipient).is_some() {
+                continue;
+            }
+            let Some(address) = action.output().user_address().as_deref() else {
+                continue;
+            };
+            validate_review_address_input(address)?;
+        }
+    }
+    Ok(())
 }
 
 fn orchard_only_address(network: NetworkId, recipient: &orchard::Address) -> String {
@@ -1170,6 +1233,8 @@ pub enum Error {
     PcztTooLarge,
     #[error("PCZT contains an oversized collection")]
     CollectionTooLarge,
+    #[error("review address exceeds the byte limit")]
+    ResourceLimit,
     #[error("invalid PCZT header")]
     InvalidHeader,
     #[error("unsupported PCZT encoding version")]
@@ -1274,6 +1339,64 @@ mod tests {
         )
         .unwrap();
         validate_signing_request(Policy::nu6_3(NetworkId::Testnet), &request, &account).unwrap()
+    }
+
+    fn canonical_addresses_around_review_limit(receiver: &[u8]) -> (String, String) {
+        let orchard: [u8; 43] = receiver.try_into().unwrap();
+        let mut within = None;
+        for unknown_bytes in 0..MAX_REVIEW_ADDRESS_BYTES {
+            let address = RawUnifiedAddress::try_from_items(vec![
+                Receiver::Orchard(orchard),
+                Receiver::Unknown {
+                    typecode: 16,
+                    data: vec![0x42; unknown_bytes],
+                },
+            ])
+            .unwrap()
+            .encode(&network_params(NetworkId::Testnet).network_type());
+            if address.len() <= MAX_REVIEW_ADDRESS_BYTES {
+                within = Some(address);
+            } else {
+                return (within.unwrap(), address);
+            }
+        }
+        panic!("canonical UA family did not cross the review-address limit")
+    }
+
+    fn frozen_request_with_external_address(address: String) -> (SigningRequest, AccountContext) {
+        let validated = frozen_validated_request();
+        let wire: pczt::v2::Pczt = postcard::from_bytes(&validated.exact_pczt[8..]).unwrap();
+        let mut json = serde_json::to_value(wire).unwrap();
+        json["ironwood"]["actions"][validated.review.external.action_index as usize]["output"]["user_address"] =
+            serde_json::json!(address);
+        let wire: pczt::v2::Pczt = serde_json::from_value(json).unwrap();
+        let account = validated.account;
+        let request = SigningRequest::new(
+            validated.request_id,
+            NetworkId::Testnet,
+            validated.account_commitment,
+            wire.serialize(),
+        )
+        .unwrap();
+        (request, account)
+    }
+
+    #[test]
+    fn ordinary_canonical_external_address_limit_is_resource_bounded() {
+        let validated = frozen_validated_request();
+        let (within, over) =
+            canonical_addresses_around_review_limit(&validated.review.external.receiver);
+        assert!(within.len() <= MAX_REVIEW_ADDRESS_BYTES);
+        assert!(over.len() > MAX_REVIEW_ADDRESS_BYTES);
+
+        let (accepted, account) = frozen_request_with_external_address(within);
+        validate_signing_request(Policy::nu6_3(NetworkId::Testnet), &accepted, &account).unwrap();
+
+        let (rejected, account) = frozen_request_with_external_address(over);
+        assert!(matches!(
+            validate_signing_request(Policy::nu6_3(NetworkId::Testnet), &rejected, &account),
+            Err(Error::ResourceLimit)
+        ));
     }
 
     fn sample_review() -> Review {

@@ -16,9 +16,11 @@ class QrPresentationSurface extends StatefulWidget {
     required this.child,
     required this.onUnavailable,
     this.preparing,
+    this.boostBrightness = true,
   });
 
   final QrPresentationService service;
+  final bool boostBrightness;
   final String id;
   final Widget child;
   final void Function(NativeFailure failure) onUnavailable;
@@ -99,12 +101,14 @@ class _QrPresentationSurfaceState extends State<QrPresentationSurface>
     if (_eligible &&
         current != null &&
         identical(current.service, widget.service) &&
-        current.id == widget.id) {
+        current.id == widget.id &&
+        current.boostBrightness == widget.boostBrightness) {
       return;
     }
     final next = _eligible
         ? _PresentationIntent(
             service: widget.service,
+            boostBrightness: widget.boostBrightness,
             id: widget.id,
             serial: ++_nextIntent,
           )
@@ -173,7 +177,10 @@ class _QrPresentationSurfaceState extends State<QrPresentationSurface>
     if (desired == null || _failedIntents.contains(desired.serial)) return;
 
     try {
-      await desired.service.begin(desired.id);
+      await desired.service.begin(
+        desired.id,
+        boostBrightness: desired.boostBrightness,
+      );
     } catch (error) {
       final stillDesired = identical(_desired, desired);
       _failedIntents.add(desired.serial);
@@ -252,9 +259,11 @@ final class _PresentationIntent {
     required this.service,
     required this.id,
     required this.serial,
+    required this.boostBrightness,
   });
 
   final QrPresentationService service;
+  final bool boostBrightness;
   final String id;
   final int serial;
 }

@@ -219,7 +219,10 @@ pub unsafe extern "C" fn vault_unified_scan_adopt_address(
 ) -> VaultQrLifetimeLeaseResult {
     let _network_entry = network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
-        if address.is_null() || len == 0 || len > MAX_SCANNED_ADDRESS_BYTES {
+        if len > MAX_SCANNED_ADDRESS_BYTES {
+            return Err(VaultNativeStatus::ResourceLimit);
+        }
+        if address.is_null() || len == 0 {
             return Err(VaultNativeStatus::InvalidInput);
         }
         // SAFETY: The bounded caller-owned bytes satisfy this function's contract.
@@ -367,6 +370,12 @@ mod tests {
         let rejected =
             unsafe { vault_unified_scan_adopt_address(neutral.lease, uri.as_ptr(), uri.len()) };
         assert_eq!(rejected.status, VaultNativeStatus::InvalidInput);
+        let over_limit = vec![b'a'; MAX_SCANNED_ADDRESS_BYTES + 1];
+        // SAFETY: The test-owned bytes remain readable for this call.
+        let rejected = unsafe {
+            vault_unified_scan_adopt_address(neutral.lease, over_limit.as_ptr(), over_limit.len())
+        };
+        assert_eq!(rejected.status, VaultNativeStatus::ResourceLimit);
         assert_eq!(
             crate::vault_native_cancel_handle(neutral.lease),
             VaultNativeStatus::Ok

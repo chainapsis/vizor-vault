@@ -728,6 +728,12 @@ fn is_lower_hex(value: &str, exact_bytes: Option<usize>) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+fn is_review_address_text(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= vault_core::MAX_REVIEW_ADDRESS_BYTES
+        && value.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
+}
+
 fn strict_review_json(bytes: &[u8]) -> Result<StrictReviewJson, ()> {
     let value: StrictReviewJson = serde_json::from_slice(bytes).map_err(|_| ())?;
     let network_matches = matches!(
@@ -802,7 +808,7 @@ fn strict_review_json(bytes: &[u8]) -> Result<StrictReviewJson, ()> {
                         || !matches!(input.authorization, JsonAuthorization::Required)))
         })
         || value.outputs.iter().any(|output| {
-            output.address.is_empty()
+            !is_review_address_text(&output.address)
                 || output.receiver_hex.is_empty()
                 || !is_lower_hex(&output.receiver_hex, None)
                 || output
@@ -1942,7 +1948,7 @@ fn strict_round_review_json(
                             != authorization(expected.authorization)
                 })
             || member.outputs.iter().any(|output| {
-                output.address.is_empty()
+                !is_review_address_text(&output.address)
                     || output.receiver_hex.is_empty()
                     || !is_lower_hex(&output.receiver_hex, None)
                     || output
@@ -2149,7 +2155,8 @@ fn scan_preflight_failure(error: vault_core::spend_v2::SpendError) -> VaultNativ
         | E::ResourceActions
         | E::ResourceSignatures
         | E::ResourceReviewItems
-        | E::ResourceReviewBytes => VaultNativeStatus::ResourceLimit,
+        | E::ResourceReviewBytes
+        | E::ResourceAddress => VaultNativeStatus::ResourceLimit,
         E::UnsupportedSapling => VaultNativeStatus::UnsupportedSapling,
         E::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
         E::NetworkMismatch => VaultNativeStatus::NetworkMismatch,
@@ -3545,6 +3552,10 @@ mod tests {
                 VaultNativeStatus::ResourceLimit
             );
         }
+        assert_eq!(
+            scan_preflight_failure(vault_core::spend_v2::SpendError::ResourceAddress),
+            VaultNativeStatus::ResourceLimit
+        );
     }
 
     #[test]
@@ -3655,6 +3666,17 @@ mod tests {
             {
                 let mut value = review.clone();
                 value["outputs"][0]["role"] = json!("host_owned");
+                value
+            },
+            {
+                let mut value = review.clone();
+                value["outputs"][0]["address"] =
+                    json!("x".repeat(vault_core::MAX_REVIEW_ADDRESS_BYTES + 1));
+                value
+            },
+            {
+                let mut value = review.clone();
+                value["outputs"][0]["address"] = json!("not printable\n");
                 value
             },
         ] {
@@ -4424,6 +4446,14 @@ mod tests {
                     .as_object_mut()
                     .unwrap()
                     .insert("unknown".to_owned(), json!(true));
+            },
+            |value: &mut Value| {
+                value["content"]["members"][0]["review"]["outputs"][0]["address"] =
+                    json!("x".repeat(vault_core::MAX_REVIEW_ADDRESS_BYTES + 1));
+            },
+            |value: &mut Value| {
+                value["content"]["members"][0]["review"]["outputs"][0]["address"] =
+                    json!("not printable\n");
             },
         ] {
             let mut value: Value = serde_json::from_slice(&bytes).unwrap();

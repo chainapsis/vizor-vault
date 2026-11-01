@@ -61,12 +61,12 @@ Compare the two inputs after the same NFKD normalization.
   Do not persist a passphrase verifier, wallet-presence marker or hidden-account
   fingerprint on the signer. Memory-only permits shorter per-operation key
   lifetimes; it is not a reason to cache spending keys for the whole session.
-- Session-open authentication is not reusable signing/export authorization.
+- Session-open authentication is not reusable signing authorization.
   After each immutable transaction review, freshly retrieve the protected base
   vault, combine it natively with the session passphrase, derive/sign briefly and
-  retire derived spending material. Consented account export retains its own
-  fresh protected read; review and address verification use only the coherent
-  derived viewing context. Preserve the base vault's record and commitment.
+  retire derived spending material. Consented account export, review and address
+  verification use only the coherent derived viewing context, without another
+  protected read or authentication. Preserve the base vault's record and commitment.
   Independently bind review, signing, account export and address verification to
   the derived context, account, network and exact session. A QR request cannot
   select a passphrase or switch contexts.
@@ -87,8 +87,9 @@ Compare the two inputs after the same NFKD normalization.
 
 ### Decided authentication boundary
 
-The base wallet retains credential prompts at cold launch, post-approval signing
-and post-consent account QR reveal; recovery-word viewing remains separate.
+The base wallet retains credential prompts at cold launch and post-approval
+signing; recovery-word viewing remains separate. Account QR reveal uses the active
+viewing context after explicit consent, without a protected read or new prompt.
 Deliberately opening a passphrase wallet adds one explicit OS device-credential
 authentication. That protected read retrieves the existing mnemonic material,
 applies standard BIP39 mnemonic/passphrase derivation, and installs only a
@@ -97,11 +98,11 @@ publishing review readiness. Do not transform an already-derived BIP39 seed as
 an alternative derivation.
 
 Review and address checking use that viewing identity without authentication or
-another protected read. Signing approval and account-QR consent each require a
-fresh protected read bound to the exact active context, account, network and
-request or export intent. One approved independent bundle has one such read,
-not one per child. A context-open credential result cannot authorize signing or
-account sharing.
+another protected read. Signing approval requires a fresh protected read bound
+to the exact active context, account, network and request. One approved independent
+bundle has one such read, not one per child. Account sharing is bound to that
+viewing context and its explicit consent, not to reusable credential authorization.
+A context-open credential result cannot authorize signing or replace consent.
 
 Actual background entry or locking ends the hidden session: revoke presentation,
 drain accepted work, erase the session passphrase and viewing identity, and reject

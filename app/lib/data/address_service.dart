@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 
 import 'native_service.dart';
+import 'native_support_diagnostic.dart';
 import 'qr_lifetime.dart';
 import 'custody_fault.dart';
 import 'privacy_events.dart';
@@ -356,7 +357,8 @@ class PlatformAddressService implements AddressService {
         'id': id,
       });
     } on PlatformException catch (failure) {
-      throw CustodyFault.fromCode(failure.code) ??
+      final diagnostic = NativeSupportDiagnostic.tryParse(failure.details);
+      throw CustodyFault.fromCode(failure.code, diagnostic: diagnostic) ??
           NativeFailure(
             const {
                   'vault_inactive',
@@ -371,6 +373,7 @@ class PlatformAddressService implements AddressService {
                 }.contains(failure.code)
                 ? failure.code
                 : 'address_unavailable',
+            diagnostic: diagnostic,
           );
     } catch (_) {
       throw const NativeFailure('address_unavailable');

@@ -269,7 +269,7 @@ void main() {
       expect(find.text('Details for support'), findsOneWidget);
       await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pump();
-      expect(find.text('Failure code: inactive'), findsOneWidget);
+      expect(find.text('Code: inactive'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -330,10 +330,7 @@ void main() {
       expect(find.text('Details for support'), findsOneWidget);
       await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pump();
-      expect(
-        find.text('Failure code: invalid_selected_scan_state'),
-        findsOneWidget,
-      );
+      expect(find.text('Code: invalid_selected_scan_state'), findsOneWidget);
       expect(find.text('Signing phase: signing-admission'), findsOneWidget);
       expect(find.text('Failure reason: inactive'), findsOneWidget);
       expect(find.text('Native status: 5'), findsOneWidget);

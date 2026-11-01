@@ -595,6 +595,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                           ),
                                           const SizedBox(height: 16),
                                           QrPresentationSurface(
+                                            boostBrightness: true,
                                             key: ValueKey(response.displayId),
                                             service:
                                                 widget.presentationService ??

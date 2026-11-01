@@ -104,6 +104,7 @@ class AccountScreen extends StatelessWidget {
                   children: [
                     if (displayId != null)
                       QrPresentationSurface(
+                        boostBrightness: false,
                         key: ObjectKey(display),
                         service: presentationService ?? _platformPresentation,
                         id: displayId,

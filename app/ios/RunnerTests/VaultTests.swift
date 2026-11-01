@@ -4093,7 +4093,7 @@ final class VaultTests: XCTestCase {
     let mismatch = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       var matches = false
       self.onMain {
-        matches = controller.testError == "The passphrases do not match." &&
+        matches = controller.testError == "The passphrases do not match. Enter them again." &&
           focus === controller.testFirstField && controller.testFirstField.isFirstResponder
       }
       return matches

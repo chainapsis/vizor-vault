@@ -269,7 +269,7 @@ void main() {
       final id = rig.account.reveals.single;
       expect(rig.app.accountDisplayId, id);
       expect(rig.presentation.begins, [id]);
-      expect(rig.presentation.brightness, [true]);
+      expect(rig.presentation.brightness, [false]);
       expect(find.text('Preparing QR…'), findsOneWidget);
       expect(
         find.byWidgetPredicate(

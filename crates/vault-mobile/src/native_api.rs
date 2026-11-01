@@ -1134,6 +1134,26 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn poisoned_process_owner_remains_fail_closed_until_process_replacement() {
+        let _guard = crate::global_c_abi_test_guard();
+        assert!(
+            std::thread::spawn(|| {
+                let _owner = crate::OWNER
+                    .get_or_init(|| std::sync::Mutex::new(SessionOwner::default()))
+                    .lock()
+                    .unwrap();
+                panic!("test-only process-owner poison");
+            })
+            .join()
+            .is_err()
+        );
+
+        assert_eq!(with_owner(|_| ()), Err(VaultNativeStatus::Internal));
+        assert_eq!(with_owner(|_| ()), Err(VaultNativeStatus::Internal));
+        assert!(crate::OWNER.get().unwrap().is_poisoned());
+    }
+
     fn reviewed(owner: &mut SessionOwner, now: Instant) -> VaultNativeBinding {
         let (account, request) = ordinary_wires();
         let value: Value = serde_json::from_slice(

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../data/native_support_diagnostic.dart';
 import 'copy/screen_copy.dart';
+import 'copy/shell_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'vault_problem.dart';
@@ -36,13 +38,16 @@ class VaultProblemDetails extends StatelessWidget {
     final primaryDiagnostic = problem.primaryPhraseDiagnostic;
     final inventoryDiagnostic = problem.inventoryDiagnostic;
     final retirementDiagnostic = problem.retirementDiagnostic;
+    final custody = problem.custodyFault;
+    final custodyDiagnostic = custody?.diagnostic;
     if ((code == null &&
             entryCode == null &&
             entryDiagnostic == null &&
             primaryCode == null &&
             primaryDiagnostic == null &&
             inventoryDiagnostic == null &&
-            retirementDiagnostic == null) ||
+            retirementDiagnostic == null &&
+            custody == null) ||
         (problem.kind == VaultProblemKind.authenticationRequired &&
             entryCode == null &&
             entryDiagnostic == null)) {
@@ -54,30 +59,52 @@ class VaultProblemDetails extends StatelessWidget {
       children: [
         if (problem.requiresRestart)
           const Text(ScreenCopy.walletAccessCheckLimit),
-        if (entryCode != null) Text(ScreenCopy.vaultInspectionError(entryCode)),
-        if (entryDiagnostic != null)
+        if (custody != null) Text(ScreenCopy.supportCode(custody.code)),
+        if (custodyDiagnostic != null) ...[
+          Text(
+            ShellCopy.diagnostic(
+              custodyDiagnostic.phase,
+              custodyDiagnostic.reason,
+            ),
+          ),
+          ..._statusDetails(custodyDiagnostic),
+        ],
+        if (entryCode != null && entryCode != custody?.code)
+          Text(ScreenCopy.vaultInspectionError(entryCode)),
+        if (entryDiagnostic != null) ...[
           Text(
             ScreenCopy.vaultInspectionDiagnostic(
               entryDiagnostic.phase,
               entryDiagnostic.reason,
             ),
           ),
-        if (primaryCode != null) Text(ScreenCopy.phraseErrorCode(primaryCode)),
-        if (primaryDiagnostic != null)
+          ..._statusDetails(entryDiagnostic),
+        ],
+        if (primaryCode != null &&
+            primaryCode != custody?.code &&
+            primaryCode != entryCode)
+          Text(ScreenCopy.phraseErrorCode(primaryCode)),
+        if (primaryDiagnostic != null) ...[
           Text(
             ScreenCopy.phraseDiagnostic(
               primaryDiagnostic.phase,
               primaryDiagnostic.reason,
             ),
           ),
-        if (inventoryDiagnostic != null)
+          ..._statusDetails(primaryDiagnostic),
+        ],
+        if (inventoryDiagnostic != null) ...[
           Text(
             ScreenCopy.storageInspectionDiagnostic(
               inventoryDiagnostic.phase,
               inventoryDiagnostic.reason,
             ),
           ),
-        if (code != null) Text(ScreenCopy.supportCode(code.wireId)),
+          ..._statusDetails(inventoryDiagnostic),
+        ],
+        if (code != null &&
+            !{custody?.code, entryCode, primaryCode}.contains(code.wireId))
+          Text(ScreenCopy.supportCode(code.wireId)),
         if (retirementDiagnostic != null) ...[
           Text(ScreenCopy.removalPhase(retirementDiagnostic.phase)),
           if (retirementDiagnostic.osStatus case final status?)
@@ -88,4 +115,13 @@ class VaultProblemDetails extends StatelessWidget {
       ],
     );
   }
+
+  static List<Widget> _statusDetails(NativeSupportDiagnostic diagnostic) => [
+    if (diagnostic.osStatus case final status?)
+      Text(ScreenCopy.keychainStatus(status)),
+    if (diagnostic.nativeStatus case final status?)
+      Text(ScreenCopy.nativeStatus(status)),
+    if (diagnostic.keystoreStatus case final status?)
+      Text(ScreenCopy.keystoreStatus(status)),
+  ];
 }

@@ -2556,7 +2556,7 @@ class VaultCoordinatorTest {
             f.coordinator.renderSigningResponse { outcome = it }
             f.scheduler.drain()
             val uncertain = abort !in setOf(0, 5, 6)
-            assertEquals(if (uncertain) VaultFailureCode.STORAGE else VaultFailureCode.NATIVE,
+            assertEquals(VaultFailureCode.STORAGE,
                 (outcome!!.exceptionOrNull() as VaultFailure).code)
             assertEquals(uncertain, f.coordinator.hasCleanupFault)
             assertTrue(f.sessions.renderedSources.single().all { it == 0.toByte() })
@@ -2707,6 +2707,26 @@ class VaultCoordinatorTest {
             val failure = ByteBuffer.allocate(36).putInt(status).put(ByteArray(32)).array()
             assertThrows(VaultBeginRejection::class.java) { consumeNativeBeginPacket(failure) }
             assertTrue(failure.all { it == 0.toByte() })
+        }
+    }
+
+    @Test fun internalBeginAndDisplayFailuresRequireStorageRecoveryWithoutStableAdmission() {
+        val packets = listOf(
+            ByteBuffer.allocate(36).putInt(9).array() to
+                { bytes: ByteArray -> consumeNativeBeginPacket(bytes) },
+            ByteBuffer.allocate(44).putInt(9).array() to
+                { bytes: ByteArray -> consumeQrLifetimeLeasePacket(bytes, 100L) },
+            ByteBuffer.allocate(4).putInt(9).array() to
+                { bytes: ByteArray -> consumeNativeDisplayPacket(bytes) },
+            ByteBuffer.allocate(12).putInt(9).array() to
+                { bytes: ByteArray -> consumeNativeAccountDisplayPacket(bytes) },
+        )
+        for ((packet, consume) in packets) {
+            val failure = runCatching { consume(packet) }.exceptionOrNull()
+            assertTrue(failure is VaultFailure)
+            assertFalse(failure is VaultBeginRejection)
+            assertEquals(VaultFailureCode.STORAGE, (failure as VaultFailure).code)
+            assertTrue(packet.all { it == 0.toByte() })
         }
     }
 

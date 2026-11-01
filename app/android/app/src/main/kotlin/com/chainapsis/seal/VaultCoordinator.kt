@@ -184,6 +184,7 @@ internal fun consumeNativeBeginPacket(packet: ByteArray): ByteArray {
         val status = ByteBuffer.wrap(packet).int
         if (status != 0) {
             if ((4 until packet.size).any { packet[it] != 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
+            if (status == 9) throw VaultFailure(VaultFailureCode.STORAGE)
             throw VaultBeginRejection(status)
         }
         if ((4 until packet.size).all { packet[it] == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
@@ -203,6 +204,7 @@ internal fun consumeQrLifetimeLeasePacket(packet: ByteArray, now: Long): Android
         if (status != 0) {
             lease.fill(0)
             if (nonzero || kind != 0 || remainingMs != 0) throw VaultFailure(VaultFailureCode.NATIVE)
+            if (status == 9) throw VaultFailure(VaultFailureCode.STORAGE)
             throw VaultBeginRejection(status)
         }
         val lifetime = AndroidQrLifetime.capture(kind, remainingMs, now)
@@ -264,6 +266,7 @@ internal fun consumeNativeDisplayPacket(packet: ByteArray): ByteArray {
                 1 -> VaultFailureCode.INVALID_INPUT
                 3 -> VaultFailureCode.BINDING_MISMATCH
                 8 -> VaultFailureCode.SIGNING_FAILED
+                9 -> VaultFailureCode.STORAGE
                 5 -> VaultFailureCode.EXPIRED
                 22 -> VaultFailureCode.UNSUPPORTED_REQUEST
                 23 -> VaultFailureCode.UNSUPPORTED_VERSION
@@ -295,6 +298,7 @@ internal fun consumeNativeAccountDisplayPacket(packet: ByteArray): ByteArray {
                 1 -> VaultFailureCode.INVALID_INPUT
                 3 -> VaultFailureCode.BINDING_MISMATCH
                 8 -> VaultFailureCode.SIGNING_FAILED
+                9 -> VaultFailureCode.STORAGE
                 5 -> VaultFailureCode.EXPIRED
                 22 -> VaultFailureCode.UNSUPPORTED_REQUEST
                 23 -> VaultFailureCode.UNSUPPORTED_VERSION
@@ -347,6 +351,7 @@ internal fun consumeNativeProductPacket(packet: ByteArray, maximumSize: Int): By
                 1 -> VaultFailureCode.INVALID_INPUT
                 3 -> VaultFailureCode.BINDING_MISMATCH
                 8 -> VaultFailureCode.SIGNING_FAILED
+                9 -> VaultFailureCode.STORAGE
                 4 -> VaultFailureCode.BUSY
                 5 -> VaultFailureCode.EXPIRED
                 21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
@@ -1141,6 +1146,7 @@ internal class AndroidVaultCoordinator(
                     1 -> VaultFailureCode.INVALID_INPUT
                     3 -> VaultFailureCode.BINDING_MISMATCH
                     8 -> VaultFailureCode.SIGNING_FAILED
+                    9 -> VaultFailureCode.STORAGE
                     5 -> VaultFailureCode.EXPIRED
                     7, 14, 15 -> VaultFailureCode.UNAVAILABLE
                     else -> VaultFailureCode.NATIVE
@@ -1914,6 +1920,7 @@ internal class AndroidVaultCoordinator(
                             1 -> VaultFailureCode.INVALID_INPUT
                             3 -> VaultFailureCode.BINDING_MISMATCH
                             8 -> VaultFailureCode.SIGNING_FAILED
+                            9 -> VaultFailureCode.STORAGE
                             11 -> VaultFailureCode.NETWORK_MISMATCH
                             13 -> VaultFailureCode.RESOURCE_LIMIT
                             19 -> VaultFailureCode.UNSUPPORTED_ADDRESS

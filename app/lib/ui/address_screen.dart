@@ -465,6 +465,7 @@ class _AddressWell extends StatelessWidget {
         const SizedBox(height: HazeSpacing.xs),
         HazeChunkedValue(
           address,
+          semanticsLabel: ScreenCopy.fullAddress(address),
           style: HazeType.value.copyWith(
             fontSize: 15,
             height: 24 / 15,

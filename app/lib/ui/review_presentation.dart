@@ -51,3 +51,18 @@ List<String> reviewAddressGroups(String address) {
       ),
   ]);
 }
+
+/// Isolates numeric and visible-escape runs only in mixed-direction memo paint.
+/// The original sanitized semantic label and immutable memo bytes stay separate.
+String memoDirectionalText(String value) {
+  final rtl = RegExp(
+    r'[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1eeff}]',
+    unicode: true,
+  );
+  if (!rtl.hasMatch(value)) return value;
+  final runs = RegExp(
+    r'\\u[0-9a-fA-F]{4,6}|\p{Nd}+(?:[ .,:/_+%\-]\p{Nd}+)*',
+    unicode: true,
+  );
+  return value.replaceAllMapped(runs, (match) => '\u2066${match[0]}\u2069');
+}

@@ -4,6 +4,7 @@ import 'package:vault/data/account_service.dart';
 import 'package:vault/data/address_service.dart';
 import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/native_service.dart';
+import 'package:vault/data/native_support_diagnostic.dart';
 import 'package:vault/data/phrase_service.dart';
 import 'package:vault/data/review.dart';
 import 'package:vault/data/review_scan_service.dart';
@@ -17,6 +18,54 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final id = 'ab' * 32, handle = 'cd' * 32;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  test(
+    'address custody errors retain only admitted typed diagnostics',
+    () async {
+      for (final details in <Object?>[
+        {
+          'version': 1,
+          'phase': 'signing-protected-read',
+          'reason': 'item-not-found',
+          'osStatus': -25300,
+        },
+        {'version': 1, 'phase': 'private-provider-detail', 'reason': 'missing'},
+        {
+          'version': 1,
+          'phase': 'protected-read',
+          'reason': 'missing',
+          'private': 1,
+        },
+        null,
+      ]) {
+        messenger.setMockMethodCallHandler(channel, (_) async {
+          throw PlatformException(
+            code: 'vault_custody_missing',
+            details: details,
+            message: 'never-forward-provider-text',
+          );
+        });
+        final admitted = NativeSupportDiagnostic.tryParse(details);
+        await expectLater(
+          PlatformAddressService().verify(id, handle),
+          throwsA(
+            isA<CustodyFault>()
+                .having((fault) => fault.code, 'code', 'vault_custody_missing')
+                .having(
+                  (fault) => fault.diagnostic?.phase,
+                  'phase',
+                  admitted?.phase,
+                )
+                .having(
+                  (fault) => fault.diagnostic?.osStatus,
+                  'status',
+                  admitted?.osStatus,
+                ),
+          ),
+        );
+      }
+    },
+  );
 
   List<Future<Object?> Function()> protectedActions() {
     final review = TransactionReview.fromNative(requestReviewFixture(handle));

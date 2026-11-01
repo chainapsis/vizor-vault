@@ -2,6 +2,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/review_presentation.dart';
 
 void main() {
+  test(
+    'mixed RTL memo isolates complete numeric groups and visible escapes',
+    () {
+      const text = r'שלום 123 456 \u200b 78.90';
+      expect(
+        memoDirectionalText(text),
+        'שלום \u2066123 456\u2069 \u2066\\u200b\u2069 \u206678.90\u2069',
+      );
+      expect(memoDirectionalText('rent 123 456'), 'rent 123 456');
+      expect(memoDirectionalText('مرحبا ١٢٣ ٤٥٦'), 'مرحبا \u2066١٢٣ ٤٥٦\u2069');
+    },
+  );
+
   for (final (address, expected) in <(String, List<String>)>[
     ('u1abcd0123x', ['u1', 'abcd', '0123', 'x']),
     ('utest1abcd0123x', ['utest1', 'abcd', '0123', 'x']),

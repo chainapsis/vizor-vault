@@ -17,6 +17,41 @@ void main() {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   });
 
+  testWidgets('account role opts out of brightness while response opts in', (
+    tester,
+  ) async {
+    final service = _RecordingQrPresentationService();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: QrPresentationSurface(
+          service: service,
+          id: 'account',
+          boostBrightness: false,
+          onUnavailable: (_) {},
+          child: const SizedBox(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(service.brightnessRequests, [false]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: QrPresentationSurface(
+          service: service,
+          id: 'response',
+          boostBrightness: true,
+          onUnavailable: (_) {},
+          child: const SizedBox(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(service.brightnessRequests, [false, true]);
+    expect(service.endIds, ['account']);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('keeps QR out of the tree until native begin succeeds', (
     tester,
   ) async {
@@ -36,7 +71,7 @@ void main() {
     );
 
     begin.complete();
-    await tester.pump();
+    await tester.pumpAndSettle();
 
     expect(_privateQr(), findsOneWidget);
     expect(service.endIds, isEmpty);
@@ -114,7 +149,7 @@ void main() {
     expect(_privateQr(), findsNothing);
 
     beginB.complete();
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(_privateQr(), findsOneWidget);
   });
 
@@ -225,9 +260,12 @@ void main() {
         },
       ),
     );
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(_privateQr(), findsOneWidget);
 
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pumpAndSettle();
+    expect(_privateQr(), findsNothing);
     binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     await tester.pump();
     expect(_privateQr(), findsNothing);

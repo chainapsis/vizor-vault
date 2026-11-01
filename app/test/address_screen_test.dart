@@ -493,12 +493,12 @@ void main() {
       final spoken = tester.getSemantics(fullAddress).label;
       expect(
         spoken,
-        contains(address),
-        reason: 'Grouping is visual; assistive technology reads the value.',
+        ScreenCopy.fullAddress(address),
+        reason: 'Spoken grouping follows the complete visible address.',
       );
       expect(
         spoken,
-        isNot(contains(HazeChunkedValue.groups(address).take(2).join(' '))),
+        contains(HazeChunkedValue.groups(address).take(2).join(' ')),
       );
       final verification = controller.verification;
       await tester.scrollUntilVisible(

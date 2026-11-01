@@ -972,3 +972,40 @@ final class AppHomeImageTests: XCTestCase {
     XCTAssertThrowsError(try IOSAppHomeImageCommand.write(.letter).apply(to: store))
   }
 }
+
+extension PresentationPreferencesTests {
+  func testIdleActivityBudgetExpiresWithoutClosingLogicalOwners() {
+    var now: TimeInterval = 0, disabled = false, active = true
+    var timers: [() -> Void] = []
+    let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 },
+      clock: { now }, schedule: { _, callback in timers.append(callback); return {} }, foreground: { active })
+    XCTAssertTrue(idle.begin(owner: "request")); XCTAssertTrue(disabled)
+    now = 60
+    XCTAssertTrue(idle.begin(owner: "request"))
+    XCTAssertTrue(idle.begin(owner: "qr"))
+    now = 120; timers.last?(); XCTAssertFalse(disabled)
+    // A deliberate input can reacquire only the grant, on the still-live owners.
+    idle.noteUserActivity(); XCTAssertTrue(disabled)
+    active = false; now = 180; idle.noteUserActivity()
+    now = 240; timers.last?(); XCTAssertFalse(disabled)
+    XCTAssertTrue(idle.end(owner: "request")); XCTAssertTrue(idle.end(owner: "qr"))
+    idle.noteUserActivity(); XCTAssertFalse(disabled)
+  }
+
+  func testIdleStaleTimerCannotExpireReplacementAndRestoresPriorState() {
+    var now: TimeInterval = 0, disabled = false
+    var timers: [() -> Void] = []
+    let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 },
+      clock: { now }, schedule: { _, callback in timers.append(callback); return {} }, foreground: { true })
+    _ = idle.begin(owner: "old"); let stale = timers.last!
+    _ = idle.end(owner: "old"); XCTAssertFalse(disabled)
+    now = 10; idle.noteUserActivity(); _ = idle.begin(owner: "new")
+    now = 120; stale(); XCTAssertTrue(disabled)
+    now = 130; timers.last?(); XCTAssertFalse(disabled)
+    disabled = true // An external owner changes idle state after our grant expired.
+    _ = idle.end(owner: "new"); XCTAssertTrue(disabled)
+    idle.noteUserActivity(); _ = idle.begin(owner: "prior-on")
+    now = 250; timers.last?(); XCTAssertTrue(disabled)
+    XCTAssertTrue(idle.end(owner: "prior-on")); XCTAssertTrue(disabled)
+  }
+}

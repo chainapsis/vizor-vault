@@ -6,6 +6,7 @@ import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'task_components.dart';
 import 'review_route.dart';
+import 'review_presentation.dart' show memoDirectionalText;
 import 'vault_semantic_ids.dart';
 import 'vault_identified_semantics.dart';
 import 'design_tokens.dart';
@@ -590,7 +591,8 @@ class VerifiedRecipient extends StatelessWidget {
                 label: ScreenCopy.messageSemantics(memo.displayText),
                 excludeSemantics: true,
                 child: Text(
-                  memo.displayText,
+                  memoDirectionalText(memo.displayText),
+                  semanticsLabel: memo.displayText,
                   textDirection: TextDirection.ltr,
                   style: Theme.of(context).textTheme.bodyMedium
                       ?.copyWith(fontSize: 15),
@@ -676,7 +678,11 @@ class VerifiedRecipient extends StatelessWidget {
                   color: context.groupedSurface,
                   borderRadius: BorderRadius.circular(HazeRadii.surface),
                 ),
-                child: Text(memo.displayText, textDirection: TextDirection.ltr),
+                child: Text(
+                  memoDirectionalText(memo.displayText),
+                  semanticsLabel: memo.displayText,
+                  textDirection: TextDirection.ltr,
+                ),
               ),
             ),
         ],

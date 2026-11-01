@@ -204,7 +204,7 @@ class SigningRoundAdapterTest {
             11 to VaultFailureCode.NETWORK_MISMATCH,
             21 to VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED, 3 to VaultFailureCode.BINDING_MISMATCH,
             1 to VaultFailureCode.INVALID_INPUT, 8 to VaultFailureCode.SIGNING_FAILED,
-            9 to VaultFailureCode.NATIVE, 99 to VaultFailureCode.NATIVE)) {
+            9 to VaultFailureCode.STORAGE, 99 to VaultFailureCode.NATIVE)) {
             val f = Fixture(); f.native.hiddenStatus = status
             val alias = f.capture()
             var result: Result<Map<String, Any?>>? = null
@@ -214,8 +214,15 @@ class SigningRoundAdapterTest {
             assertEquals(0, f.native.approvals); assertEquals(0, f.native.displays)
             assertEquals(1, f.native.cancellations)
             assertFalse(f.coordinator.hasOwner)
-            assertFalse(f.coordinator.hasCleanupFault)
+            assertEquals(status == 9, f.coordinator.hasCleanupFault)
             f.native.hiddenStatus = 0
+            if (status == 9) {
+                val begins = f.native.begins
+                val next = f.coordinator.start(f.id)
+                assertEquals(VaultFailureCode.STORAGE, (next.exceptionOrNull() as VaultFailure).code)
+                assertEquals(begins, f.native.begins)
+                continue
+            }
             val next = f.coordinator.start(f.id).getOrThrow()
             assertNotEquals(alias, next.handle)
             f.coordinator.cancelScan(f.id, next.handle) {}; f.scheduler.drain()

@@ -991,6 +991,26 @@ class RecoveryInputPresentationTest {
         assertEquals("Recovery word input", node.contentDescription)
         assertFalse(input.isSaveEnabled)
         assertFalse(input.onTextContextMenuItem(android.R.id.copy))
+        assertFalse(input.isLongClickable)
+        assertFalse(input.isTextSelectable)
+        assertFalse(input.performLongClick())
+        val drag = org.robolectric.util.ReflectionHelpers.callConstructor(android.view.DragEvent::class.java)
+        for (action in listOf(android.view.DragEvent.ACTION_DRAG_STARTED, android.view.DragEvent.ACTION_DROP)) {
+            org.robolectric.util.ReflectionHelpers.setField(drag, "mAction", action)
+            assertFalse(input.onDragEvent(drag))
+        }
+        for (callback in listOf(input.customSelectionActionModeCallback,
+            input.customInsertionActionModeCallback)) {
+            assertNotNull(callback)
+            assertFalse(callback!!.onCreateActionMode(null, null))
+            assertFalse(callback.onPrepareActionMode(null, null))
+            assertFalse(callback.onActionItemClicked(null, null))
+        }
+        assertTrue(input.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI != 0)
+        assertTrue(input.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+        val editor = EditorInfo()
+        input.onCreateInputConnection(editor)
+        assertTrue(editor.imeOptions and EditorInfo.IME_FLAG_NO_EXTRACT_UI != 0)
     }
 
     private fun settle(root: View, width: Int = 375, height: Int = 812) {

@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/review_memo.dart';
+import 'package:vault/data/account_display_name.dart';
 
 List<int> paddedText(String value) {
   final encoded = utf8.encode(value);
@@ -11,6 +12,29 @@ List<int> paddedText(String value) {
 }
 
 void main() {
+  test(
+    'invisible memo paint never changes exact bytes or account validation',
+    () {
+      final input = 'memo\u00ad\u200b\u200c\u200d\u2060\ufeff\u{e0061}';
+      final bytes = paddedText(input);
+      final memo = ReviewMemo(bytes: bytes, kind: ReviewMemoKind.text);
+      expect(
+        memo.decodedText,
+        r'memo\u00ad\u200b\u200c\u200d\u2060\ufeff\ue0061',
+      );
+      expect(memo.bytes, bytes);
+      expect(memo.hex.length, 1024);
+      expect(
+        AccountDisplayName.fromLocalInput('local\u200bname').customLabel,
+        'local\u200bname',
+      );
+      expect(
+        () => AccountDisplayName.fromLocalInput('local\u202ename'),
+        throwsFormatException,
+      );
+    },
+  );
+
   test('empty memo requires f6 followed by zero padding', () {
     final bytes = [0xf6, ...List<int>.filled(511, 0)];
     final memo = ReviewMemo(bytes: bytes, kind: ReviewMemoKind.empty);

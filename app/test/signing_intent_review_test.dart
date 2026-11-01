@@ -1,3 +1,5 @@
+import 'package:flutter/rendering.dart' show RenderParagraph;
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -25,6 +27,54 @@ import 'support/shared_spend_fixture_service.dart';
 import 'support/vault_icon_finders.dart';
 
 void main() {
+  testWidgets(
+    'RTL memo preserves numeric group paint order and exact semantic text',
+    (tester) async {
+      const memo = 'שלום 123 456';
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Directionality(
+              textDirection: TextDirection.rtl,
+              child: const Scaffold(
+                body: SizedBox(
+                  width: 390,
+                  child: IntentSummaryRow(label: ScreenCopy.memo, value: memo),
+                ),
+              ),
+            ),
+          ),
+        );
+        final field = find.byWidgetPredicate(
+          (w) => w is Text && w.semanticsLabel == memo,
+        );
+        expect(field, findsOneWidget);
+        final text = tester.widget<Text>(field).data!;
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(of: field, matching: find.byType(RichText)),
+        );
+        final first = paragraph.getBoxesForSelection(
+          TextSelection(
+            baseOffset: text.indexOf('123'),
+            extentOffset: text.indexOf('123') + 3,
+          ),
+        );
+        final second = paragraph.getBoxesForSelection(
+          TextSelection(
+            baseOffset: text.indexOf('456'),
+            extentOffset: text.indexOf('456') + 3,
+          ),
+        );
+        expect(first.single.left, lessThan(second.single.left));
+        expect(find.bySemanticsLabel(memo), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
   for (final scale in [1.0, 2.0]) {

@@ -7,6 +7,7 @@ import 'package:vault/data/account_service.dart';
 import 'package:vault/data/address_service.dart';
 import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/native_service.dart';
+import 'package:vault/data/native_support_diagnostic.dart';
 import 'package:vault/data/phrase_service.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/data/vault_service.dart';
@@ -68,6 +69,8 @@ class FaultRig {
     expect(app.hasLockedVault, isFalse);
     expect(app.canAttemptRecovery, isFalse);
     expect(app.storageProblem.canInspect, isFalse);
+    expect(app.storageProblem.custodyFault?.code, fault.code);
+    expect(app.storageProblem.custodyFault?.diagnostic, same(fault.diagnostic));
     await app.refreshInventory();
     app.openAccountReveal();
     app.openPhraseView();
@@ -90,7 +93,14 @@ void main() {
 
   for (final fault in [
     const CustodyFault.missing(),
-    const CustodyFault.corrupt(),
+    CustodyFault.corrupt(
+      diagnostic: NativeSupportDiagnostic.fromNative({
+        'version': 1,
+        'phase': 'signing-custody-validate',
+        'reason': 'corrupt',
+        'nativeStatus': 16,
+      }),
+    ),
   ]) {
     for (final afterCleanup in [false, true]) {
       for (final purpose in ['request start', 'request approval', 'address']) {

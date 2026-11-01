@@ -1463,6 +1463,7 @@ mod tests {
             SpendError::ResourceSignatures,
             SpendError::ResourceReviewItems,
             SpendError::ResourceReviewBytes,
+            SpendError::ResourceAddress,
         ];
         for error in resource_errors {
             assert_eq!(
@@ -1470,13 +1471,15 @@ mod tests {
                 SigningRoundPrepareError::ResourceLimit
             );
         }
-        assert_eq!(
-            map_member_finish_error(
-                MemberError::Spend(SpendError::ResourceReviewBytes),
-                SigningRoundFinishError::Revalidation,
-            ),
-            SigningRoundFinishError::ResourceLimit
-        );
+        for error in [SpendError::ResourceReviewBytes, SpendError::ResourceAddress] {
+            assert_eq!(
+                map_member_finish_error(
+                    MemberError::Spend(error),
+                    SigningRoundFinishError::Revalidation,
+                ),
+                SigningRoundFinishError::ResourceLimit
+            );
+        }
         assert_eq!(
             map_aggregate_finish_error(map_prefix_prepare_error(PrefixError::EncodingBound)),
             SigningRoundFinishError::ResourceLimit

@@ -759,6 +759,14 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         return Err(SpendError::UnsupportedSapling);
     }
     validate_global(policy, &pczt)?;
+    crate::validate_external_review_addresses(&pczt, &account.orchard_fvk).map_err(|error| {
+        match error {
+            crate::ReviewAddressInputError::ResourceLimit => SpendError::ResourceAddress,
+            crate::ReviewAddressInputError::InvalidInput => {
+                SpendError::InvalidAddress("invalid user address".to_owned())
+            }
+        }
+    })?;
     validate_shape_limits(policy, &pczt, &scope)?;
     if transparent_context.is_none() && !pczt.transparent().inputs().is_empty() {
         return Err(SpendError::UnsupportedInputPool);
@@ -2239,6 +2247,8 @@ pub enum SpendError {
     ResourceReviewItems,
     #[error("canonical review exceeds the byte budget")]
     ResourceReviewBytes,
+    #[error("review address exceeds the byte limit")]
+    ResourceAddress,
     #[error("unsupported input pool")]
     UnsupportedInputPool,
     #[error("Sapling spends and outputs are not supported")]
@@ -2325,7 +2335,9 @@ mod tests {
         assert_eq!(result.signatures.capacity(), result.signatures.len());
     }
     use super::*;
+    use crate::MAX_REVIEW_ADDRESS_BYTES;
     use serde_json::Value;
+    use zcash_protocol::consensus::Parameters as _;
 
     const SEED: [u8; 32] = [0; 32];
 
@@ -2373,6 +2385,57 @@ mod tests {
             &request,
             &account,
             SpendScopeV2::Single,
+        )
+        .unwrap()
+    }
+
+    fn canonical_addresses_around_review_limit(
+        network: NetworkId,
+        receiver: &[u8],
+    ) -> (String, String) {
+        use zcash_address::unified::{Address, Encoding, Receiver};
+
+        let orchard: [u8; 43] = receiver.try_into().unwrap();
+        let mut within = None;
+        for unknown_bytes in 0..MAX_REVIEW_ADDRESS_BYTES {
+            let address = Address::try_from_items(vec![
+                Receiver::Orchard(orchard),
+                Receiver::Unknown {
+                    typecode: 16,
+                    data: vec![0x42; unknown_bytes],
+                },
+            ])
+            .unwrap()
+            .encode(&network_params(network).network_type());
+            if address.len() <= MAX_REVIEW_ADDRESS_BYTES {
+                within = Some(address);
+            } else {
+                return (within.unwrap(), address);
+            }
+        }
+        panic!("canonical UA family did not cross the review-address limit")
+    }
+
+    fn replace_external_address(
+        source: &ValidatedSpendV2,
+        external: &SpendOutputV2,
+        address: String,
+    ) -> SigningRequest {
+        let wire: pczt::v2::Pczt = postcard::from_bytes(&source.exact_pczt[8..]).unwrap();
+        let mut json = serde_json::to_value(wire).unwrap();
+        let pool = match external.pool {
+            ReviewPoolV2::Orchard => "orchard",
+            ReviewPoolV2::Ironwood => "ironwood",
+            _ => unreachable!(),
+        };
+        json[pool]["actions"][external.action_index as usize]["output"]["user_address"] =
+            serde_json::json!(address);
+        let wire: pczt::v2::Pczt = serde_json::from_value(json).unwrap();
+        SigningRequest::new(
+            source.request_id,
+            source.policy.network,
+            source.account_commitment,
+            wire.serialize(),
         )
         .unwrap()
     }
@@ -3046,6 +3109,64 @@ mod tests {
                 SpendScopeV2::Single,
             ),
             Err(SpendError::InvalidCommitment(_))
+        ));
+    }
+
+    #[test]
+    fn canonical_external_address_limit_is_typed_and_preserves_version_ordering() {
+        let source = fixture("ordinary-positive-change");
+        let external = source
+            .review
+            .outputs
+            .iter()
+            .find(|output| output.role == OutputRoleV2::ExternalPayment)
+            .unwrap();
+        let (within, over) = canonical_addresses_around_review_limit(
+            source.policy.network,
+            external.receiver.as_slice(),
+        );
+        assert!(within.len() <= MAX_REVIEW_ADDRESS_BYTES);
+        assert!(over.len() > MAX_REVIEW_ADDRESS_BYTES);
+
+        let accepted = replace_external_address(&source, external, within);
+        validate_spend_v2(
+            source.policy,
+            &accepted,
+            &source.account,
+            SpendScopeV2::Single,
+        )
+        .unwrap();
+
+        let rejected = replace_external_address(&source, external, over);
+        assert!(matches!(
+            validate_spend_v2(
+                source.policy,
+                &rejected,
+                &source.account,
+                SpendScopeV2::Single,
+            ),
+            Err(SpendError::ResourceAddress)
+        ));
+
+        let wire: pczt::v2::Pczt = postcard::from_bytes(&rejected.pczt()[8..]).unwrap();
+        let mut json = serde_json::to_value(wire).unwrap();
+        json["global"]["tx_version"] = serde_json::json!(4);
+        let wire: pczt::v2::Pczt = serde_json::from_value(json).unwrap();
+        let unsupported = SigningRequest::new(
+            rejected.request_id,
+            rejected.network,
+            rejected.account_commitment,
+            wire.serialize(),
+        )
+        .unwrap();
+        assert!(matches!(
+            validate_spend_v2(
+                source.policy,
+                &unsupported,
+                &source.account,
+                SpendScopeV2::Single,
+            ),
+            Err(SpendError::UnsupportedTransactionVersion)
         ));
     }
 

@@ -122,6 +122,12 @@ void main() {
       expect(find.text('Leave blank to use Account 0.'), findsOneWidget);
       expect(find.text('Use Account 0'), findsNothing);
       expect(input.decoration!.hintText, 'Account 0');
+      expect(input.autocorrect, isFalse);
+      expect(input.enableSuggestions, isFalse);
+      expect(input.enableIMEPersonalizedLearning, isFalse);
+      expect(input.enableInteractiveSelection, isFalse);
+      expect(input.contextMenuBuilder, isNull);
+      expect(input.autofillHints, isNull);
       expect(find.byTooltip('Clear name'), findsOneWidget);
       expect(find.byType(BottomSheet), findsNothing);
     } finally {

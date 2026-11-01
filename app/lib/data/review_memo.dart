@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'review.dart' show escapeControls;
+import 'review.dart' show escapeMemoControls;
 
 enum ReviewMemoKind { empty, text, arbitrary }
 
@@ -59,7 +59,7 @@ final class ReviewMemo {
       end--;
     }
     try {
-      return escapeControls(utf8.decode(bytes.sublist(0, end)));
+      return escapeMemoControls(utf8.decode(bytes.sublist(0, end)));
     } on FormatException {
       throw const FormatException('Invalid review text memo encoding');
     }

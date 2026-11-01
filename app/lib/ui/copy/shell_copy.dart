@@ -183,7 +183,7 @@ abstract final class ShellCopy {
   static String autoCloseSemantics(String title, String description) =>
       '$title. $description';
   static String targetNetwork(String? label) => '$label network';
-  static String vaultError(String code) => 'Vault error: $code';
+  static String vaultError(String code) => supportCode(code);
   static String diagnostic(String phase, String reason) =>
       'Diagnostic: $phase / $reason';
   static String reportedLevel(String level, bool hardwareAuthentication) =>

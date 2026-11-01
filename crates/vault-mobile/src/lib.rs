@@ -450,7 +450,9 @@ fn validation_status(error: vault_core::Error) -> VaultNativeStatus {
         | Error::SeedDoesNotMatchAccount
         | Error::RequestDigestMismatch
         | Error::AuthorizationBindingMismatch => VaultNativeStatus::BindingMismatch,
-        Error::PcztTooLarge | Error::CollectionTooLarge => VaultNativeStatus::ResourceLimit,
+        Error::PcztTooLarge | Error::CollectionTooLarge | Error::ResourceLimit => {
+            VaultNativeStatus::ResourceLimit
+        }
         Error::UnsupportedSapling => VaultNativeStatus::UnsupportedSapling,
         Error::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
         Error::Signing(_) | Error::MissingProducedSignature(_) => VaultNativeStatus::SigningFailed,
@@ -1566,6 +1568,11 @@ mod tests {
                 "consensus_branch_expiry",
             ),
             (
+                Error::ResourceLimit,
+                VaultNativeStatus::ResourceLimit,
+                "transport_limit",
+            ),
+            (
                 Error::InvalidHeader,
                 VaultNativeStatus::InvalidInput,
                 "invalid_input",
@@ -1608,6 +1615,13 @@ mod tests {
                 IndependentBatchError::Ordinary {
                     index: 0,
                     source: Error::PcztTooLarge,
+                },
+                VaultNativeStatus::ResourceLimit,
+            ),
+            (
+                IndependentBatchError::Ordinary {
+                    index: 0,
+                    source: Error::ResourceLimit,
                 },
                 VaultNativeStatus::ResourceLimit,
             ),

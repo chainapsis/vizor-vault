@@ -470,7 +470,7 @@ fn raw_input_edges_and_nearest_valid_size_boundaries_are_separate() {
     );
     assert!(matches!(
         verify_address(&f.account, &above, |_| true),
-        Err(AddressCheckError::InvalidInput)
+        Err(AddressCheckError::ResourceLimit)
     ));
     let recognition_below = recognition_below.unwrap();
     let recognition_above = recognition_above.unwrap();

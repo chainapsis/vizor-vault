@@ -139,14 +139,16 @@ class SharedScanViewport extends StatelessWidget {
   int? get displayPercent => effectiveProgress == null
       ? null
       : (effectiveProgress! * 100).floor().clamp(0, 100).toInt();
+  int? get announcementPercent =>
+      displayPercent == null ? null : (displayPercent! ~/ 25) * 25;
   String get semanticsMessage =>
-      completionVisual != null && displayPercent != null
-      ? '$statusLabel · $displayPercent%'
+      completionVisual != null && announcementPercent != null
+      ? '$statusLabel · $announcementPercent%'
       : verifying
       ? message
-      : displayPercent == null
+      : announcementPercent == null
       ? message
-      : ScreenCopy.receivingRequest(displayPercent!);
+      : ScreenCopy.receivingRequest(announcementPercent!);
 
   @override
   Widget build(BuildContext context) {

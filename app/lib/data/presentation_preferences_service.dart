@@ -15,6 +15,40 @@ enum PresentationNetwork {
   final int wireValue;
 }
 
+abstract interface class PresentationActivityService {
+  Future<void> noteUserActivity();
+}
+
+/// Native monotonic time and logical owners remain authoritative.
+final class PlatformPresentationActivityService
+    implements PresentationActivityService {
+  const PlatformPresentationActivityService();
+
+  static const _channel = MethodChannel('com.chainapsis.seal/native');
+
+  @override
+  Future<void> noteUserActivity() async {
+    try {
+      final reply = await _channel.invokeMethod<Object?>(
+        'notePresentationActivity',
+        const {'version': 1},
+      );
+      if (reply is! Map ||
+          reply.length != 2 ||
+          !reply.keys.every(const {'version', 'status'}.contains) ||
+          reply['version'] is! int ||
+          reply['version'] != 1 ||
+          reply['status'] != 'noted') {
+        throw const NativeFailure('invalid_presentation_response');
+      }
+    } on PlatformException {
+      throw const NativeFailure('vault_unavailable');
+    } on MissingPluginException {
+      throw const NativeFailure('vault_unavailable');
+    }
+  }
+}
+
 /// Reads and writes the display-only name owned by the current native vault.
 ///
 /// Native storage is authoritative. This adapter intentionally keeps no cache

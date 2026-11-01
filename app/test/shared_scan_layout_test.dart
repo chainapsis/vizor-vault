@@ -117,6 +117,36 @@ final _states =
     ];
 
 void main() {
+  test(
+    'spoken scan progress is bucketed while visual percentage stays exact',
+    () {
+      for (final percent in [1, 24, 25, 26, 49, 50, 99, 100]) {
+        final view = SharedScanViewport(
+          camera: const SizedBox(),
+          message: 'Scanning',
+          progress: percent / 100,
+        );
+        expect(view.displayPercent, percent);
+        expect(
+          view.semanticsMessage,
+          ScreenCopy.receivingRequest((percent ~/ 25) * 25),
+        );
+      }
+      const checking = SharedScanViewport(
+        camera: SizedBox(),
+        message: 'Checking request',
+        progress: 1,
+        verifying: true,
+      );
+      expect(checking.semanticsMessage, 'Checking request');
+      const next = SharedScanViewport(
+        camera: SizedBox(),
+        message: 'Point camera',
+      );
+      expect(next.semanticsMessage, 'Point camera');
+    },
+  );
+
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
 
@@ -338,7 +368,7 @@ void main() {
             expect(find.text(ScreenCopy.scanKeepCameraGuidance), findsNothing);
             final semantics = state.verifying
                 ? state.message
-                : ScreenCopy.receivingRequest(percent);
+                : ScreenCopy.receivingRequest((percent ~/ 25) * 25);
             final semanticsLabel = state.contextLabel == null
                 ? semantics
                 : ScreenCopy.scanSemantics(state.contextLabel!, semantics);

@@ -1,3 +1,5 @@
+import '../review_presentation.dart' show reviewAddressGroups;
+
 /// User-visible copy shared by Vault's Dart screens and components.
 ///
 /// Keep protocol identifiers, diagnostic codes, asset paths, and internal
@@ -471,7 +473,8 @@ abstract final class ScreenCopy {
   static const transactionDetails = 'Transaction details';
   static String amountSemantics(String label, String amount) =>
       '$label, $amount';
-  static String fullAddress(String address) => 'Full address, $address';
+  static String fullAddress(String address) =>
+      'Full address, ${reviewAddressGroups(address).join(' ')}';
   static const rawMemoBytes = 'Raw memo bytes';
   static const amount = 'Amount';
   static String messageSemantics(String message) => 'Message, $message';
@@ -516,7 +519,7 @@ abstract final class ScreenCopy {
   static const round = 'Round';
   static const delegationRecipient = 'Delegation recipient';
   static String delegationRecipientSemantics(String address) =>
-      'Delegation recipient, $address';
+      'Delegation recipient, ${reviewAddressGroups(address).join(' ')}';
   static const delegationDetails = 'Delegation details';
   static const amountBeforeRounding = 'Amount before rounding';
   static const snapshotHeight = 'Snapshot height';
@@ -625,7 +628,7 @@ abstract final class ScreenCopy {
   static String requestOf(int index, int count) => 'Request $index of $count';
   static String responseBoundary(String boundary) =>
       'Response boundary: $boundary';
-  static String failureCode(String code) => 'Failure code: $code';
+  static String failureCode(String code) => supportCode(code);
   static String signingPhase(String phase) => 'Signing phase: $phase';
   static String failureReason(String reason) => 'Failure reason: $reason';
   static String keychainStatus(int status) => 'Keychain OSStatus: $status';
@@ -673,11 +676,10 @@ abstract final class ScreenCopy {
   // Support details.
   static const walletAccessCheckLimit =
       'Checking wallet access does not show recovery words or sign a transaction.';
-  static String vaultInspectionError(String code) =>
-      'Vault inspection error: $code';
+  static String vaultInspectionError(String code) => supportCode(code);
   static String vaultInspectionDiagnostic(String phase, String reason) =>
       'Vault inspection diagnostic: $phase / $reason';
-  static String phraseErrorCode(String code) => 'Phrase error code: $code';
+  static String phraseErrorCode(String code) => supportCode(code);
   static String phraseDiagnostic(String phase, String reason) =>
       'Phrase diagnostic: $phase / $reason';
   static String storageInspectionDiagnostic(String phase, String reason) =>

@@ -382,7 +382,7 @@ class IndependentBatchItemReview {
     while (bytes.isNotEmpty && bytes.last == 0) {
       bytes.removeLast();
     }
-    return escapeControls(utf8.decode(bytes));
+    return escapeMemoControls(utf8.decode(bytes));
   }
 
   String get requestIdHex => _hex(requestId);
@@ -636,7 +636,7 @@ void _validateMemoText(Map<String, dynamic> output) {
   while (bytes.isNotEmpty && bytes.last == 0) {
     bytes.removeLast();
   }
-  escapeControls(utf8.decode(bytes));
+  escapeMemoControls(utf8.decode(bytes));
 }
 
 bool _hex64(String value) => RegExp(r'^[0-9a-f]{64}$').hasMatch(value);
@@ -680,3 +680,17 @@ String escapeControls(String text) => text.runes.map((rune) {
       ? '\\u${rune.toRadixString(16).padLeft(4, '0')}'
       : String.fromCharCode(rune);
 }).join();
+
+/// Escapes memo-only invisible formatting without changing local name policy.
+String escapeMemoControls(String text) =>
+    escapeControls(text).runes.map((rune) {
+      final invisible =
+          rune == 0x00ad ||
+          (rune >= 0x200b && rune <= 0x200d) ||
+          rune == 0x2060 ||
+          rune == 0xfeff ||
+          (rune >= 0xe0000 && rune <= 0xe007f);
+      return invisible
+          ? '\\u${rune.toRadixString(16).padLeft(4, '0')}'
+          : String.fromCharCode(rune);
+    }).join();

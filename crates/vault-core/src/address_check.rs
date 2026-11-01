@@ -18,10 +18,13 @@ use zcash_address::{
 use zcash_protocol::consensus::NetworkType;
 use zeroize::Zeroizing;
 
-use crate::{AccountContext, NetworkId};
+use crate::{
+    AccountContext, MAX_REVIEW_ADDRESS_BYTES, NetworkId, ReviewAddressInputError,
+    validate_review_address_input,
+};
 
 pub const MAX_ADDRESS_RECOGNITION_BYTES: usize = 4096;
-pub const MAX_SCANNED_ADDRESS_BYTES: usize = 512;
+pub const MAX_SCANNED_ADDRESS_BYTES: usize = MAX_REVIEW_ADDRESS_BYTES;
 /// Provisional, pending host measurement and Root's candidate-default review.
 pub const TRANSPARENT_SEARCH_LIMIT: u32 = 256;
 const CHECK_INTERVAL: u32 = 8;
@@ -483,9 +486,10 @@ pub fn verify_address(
         child_derivations: 0,
     };
     checkpoint(&mut current, progress)?;
-    if encoded.is_empty() || encoded.len() > MAX_SCANNED_ADDRESS_BYTES || !encoded.is_ascii() {
-        return Err(AddressCheckError::InvalidInput);
-    }
+    validate_review_address_input(encoded).map_err(|error| match error {
+        ReviewAddressInputError::ResourceLimit => AddressCheckError::ResourceLimit,
+        ReviewAddressInputError::InvalidInput => AddressCheckError::InvalidInput,
+    })?;
     let parsed = parse(encoded).map_err(|_| AddressCheckError::NotAdmitted)?;
     // The paired account is mandatory even when a receiver needs no T search.
     let public_key = &account.transparent_account_pubkey;

@@ -23,6 +23,17 @@ import org.json.JSONArray
 /// Separate actual Flutter recovery/account/review and native component lanes.
 /// Synthetic custody and a virtual scene do not establish OS authentication or physical camera behavior.
 class RecoveryInstrumentation : Instrumentation() {
+    private fun fullAddressLabel(address: String): String {
+        val value = address.trim()
+        val prefixes = listOf("zregtestsapling1", "ztestsapling1", "texregtest1", "uregtest1",
+            "textest1", "utest1", "tex1", "zs1", "u1")
+        val prefix = prefixes.firstOrNull { value.startsWith(it, ignoreCase = true) }
+        val offset = prefix?.length ?: 0
+        val groups = (if (offset == 0) emptyList() else listOf(value.take(offset))) +
+            value.drop(offset).chunked(4)
+        return "Full address, " + groups.joinToString(" ")
+    }
+
     private var requestedFixtureNetwork: String? = null
     private var realKeystoreProbe = false
     private var polishProfile: String? = null
@@ -2523,7 +2534,7 @@ class RecoveryInstrumentation : Instrumentation() {
             "c899dbddac2427987a1c685bdb646b7f5c344a575ed2c3fca95961687c9711b0")
         check(expected.getLong("feeZat") == 0L && expected.getLong("totalLeavingZat") == 0L)
         revealFlutter("Voting power ${formatZat(expected.getLong("delegatedAmountZat"))} ZEC")
-        revealFlutter("Full address, ${expected.getString("hotkeyAddress")}")
+        revealFlutter(fullAddressLabel(expected.getString("hotkeyAddress")))
         revealFlutter("No funds are sent")
         revealFlutter("Voting round\n${expected.getString("roundName")}")
         clickFlutter(FlutterControlId.REVIEW_DELEGATION_DETAILS)
@@ -3392,7 +3403,7 @@ class RecoveryInstrumentation : Instrumentation() {
             else -> listOf(
                 "From Account 0, spending from 0.01 ZEC, input pool Ironwood",
                 "To recipient, 0.002 ZEC",
-                "Full address, utest1synx0adsrnsph3m9rtxkv5tqlllcncaddn7nkutp0u360r0m0t8w5ehzgqhe4z3ys67aqnzkxrx0hsg7zggy3z2w73qvuy05rukd64gj",
+                fullAddressLabel("utest1synx0adsrnsph3m9rtxkv5tqlllcncaddn7nkutp0u360r0m0t8w5ehzgqhe4z3ys67aqnzkxrx0hsg7zggy3z2w73qvuy05rukd64gj"),
                 "Network fee, 0.0001 ZEC",
                 "Signing with", "Account 0 · Zcash testnet",
                 "Total leaving Account 0", "0.0021 ZEC",
@@ -3405,7 +3416,7 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter(FlutterControlId.REVIEW_TRANSACTION_DETAILS)
             revealFlutter("Back to you, 0.0079 ZEC")
             revealFlutter("Change pool, Ironwood")
-            revealFlutter("Full address, utest1ha8pvk7kvp75ucl8skheqsvka4wjzdhx9dz2qtmg4qu66lsh77eugyqp5pxqvv6z0ed77qfel0jld456znzktzz2lsqrk2thwya3rkg3")
+            revealFlutter(fullAddressLabel("utest1ha8pvk7kvp75ucl8skheqsvka4wjzdhx9dz2qtmg4qu66lsh77eugyqp5pxqvv6z0ed77qfel0jld456znzktzz2lsqrk2thwya3rkg3"))
             clickFlutter(FlutterControlId.ACTION_CLOSE)
         }
         val reviewPacket = activity.sharedSpendReviewPacket ?: error("Missing native shared-spend review")
@@ -4684,7 +4695,7 @@ class RecoveryInstrumentation : Instrumentation() {
             val title = if (payments.size == 1) "To recipient" else "Recipient ${index + 1} of ${payments.size}"
             revealFlutter("$title, ${formatZat(output.getLong("amount_zat"))} ZEC")
             revealFlutter("Recipient pool, ${poolLabel(output.getString("pool"))}")
-            revealFlutter("Full address, ${output.getString("address")}")
+            revealFlutter(fullAddressLabel(output.getString("address")))
             if (output.getString("role") == "owned_external_payment") revealFlutter("This address belongs to Account 0")
             check(output.getString("memo_kind") == "empty")
             revealFlutter("Message, Empty memo")
@@ -4700,7 +4711,7 @@ class RecoveryInstrumentation : Instrumentation() {
         internal.forEach { output ->
             revealFlutter("Back to you, ${formatZat(output.getLong("amount_zat"))} ZEC")
             revealFlutter("Change pool, ${poolLabel(output.getString("pool"))}")
-            revealFlutter("Full address, ${output.getString("address")}")
+            revealFlutter(fullAddressLabel(output.getString("address")))
         }
         repeat(outputs.length()) { index ->
             val output = outputs.getJSONObject(index)

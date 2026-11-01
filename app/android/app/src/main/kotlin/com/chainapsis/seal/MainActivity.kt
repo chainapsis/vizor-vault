@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -15,8 +16,11 @@ import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
+import io.flutter.FlutterInjector
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterActivityLaunchConfigs.BackgroundMode
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.FlutterShellArgs
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodCall
@@ -31,6 +35,11 @@ internal fun verifiedCustodyCleanup(outcome: Result<*>, cleanupFault: Boolean): 
     if (outcome.isSuccess) return true
     return (outcome.exceptionOrNull() as? VaultFailure)?.code
         ?.let { it != VaultFailureCode.STORAGE } == true
+}
+
+internal fun vaultLauncherIntent(component: ComponentName): Intent = Intent(Intent.ACTION_MAIN).apply {
+    this.component = component
+    addCategory(Intent.CATEGORY_LAUNCHER)
 }
 
 internal fun publishQrWithLifetime(
@@ -98,6 +107,28 @@ internal fun publishAccountDisplayAfterRetirement(
 }
 
 open class MainActivity : FlutterActivity() {
+    // The exported launcher has no Intent transport. Keep engine configuration
+    // fixed even when another application explicitly addresses this Activity.
+    override fun getCachedEngineId(): String? = null
+    override fun getCachedEngineGroupId(): String? = null
+    override fun getDartEntrypointFunctionName(): String = "main"
+    override fun getDartEntrypointLibraryUri(): String? = null
+    override fun getDartEntrypointArgs(): List<String>? = null
+    override fun getInitialRoute(): String = "/"
+    override fun getAppBundlePath(): String = FlutterInjector.instance().flutterLoader().findAppBundlePath()
+    override fun getFlutterShellArgs() = FlutterShellArgs(emptyArray<String>())
+    public override fun getBackgroundMode(): BackgroundMode = BackgroundMode.opaque
+    override fun shouldHandleDeeplinking(): Boolean = false
+    override fun shouldDestroyEngineWithHost(): Boolean = true
+    override fun shouldRestoreAndSaveState(): Boolean = true
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(vaultLauncherIntent(componentName))
+    }
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (isForeground) idlePreferences.noteUserActivity()
+    }
+
     private enum class ScopeKind { NETWORK, RECOVERY, PHRASE, PASSPHRASE, ACCOUNT, REVIEW, SHARED_SPEND, ADDRESS, UNIFIED, GENERIC }
     private class NativeScope(var kind: ScopeKind, var id: String, val owner: AndroidVaultStorageGate.Owner,
         val captureRootGeneration: Long) {
@@ -293,13 +324,14 @@ open class MainActivity : FlutterActivity() {
             },
         )
     }
-    private val idlePreferences by lazy { AndroidIdlePreferenceController(
+    private val idlePreferences = AndroidIdlePreferenceController(
         { window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 },
         { enabled ->
             if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         },
-    ) }
+        SystemVaultScheduler(),
+    )
     private val requestKeepAwake by lazy { AndroidRequestKeepAwakeController(idlePreferences) }
     private val qrPresentation by lazy {
         QrPresentationController(AndroidWindowQrPresentationEffects(window, idlePreferences))
@@ -1844,6 +1876,9 @@ open class MainActivity : FlutterActivity() {
                         if (!PresentationRequest.read(call.arguments)) result.error("invalid_argument", "Invalid presentation read.", null)
                         else readPresentation(result)
                     }
+                    "notePresentationActivity" -> {
+                        notePresentationActivity(call.arguments, isForeground, idlePreferences, result)
+                    }
                     "vaultSetupMetadataRead" -> {
                         if (!PresentationRequest.read(call.arguments)) result.error("invalid_argument", "Invalid setup metadata read.", null)
                         else readSetupMetadata(result)
@@ -1858,7 +1893,7 @@ open class MainActivity : FlutterActivity() {
                         when {
                             request == null -> result.error("invalid_argument", "Invalid QR presentation request.", null)
                             !isForeground -> result.error("vault_inactive", "QR presentation is unavailable now.", null)
-                            !qrPresentation.begin(request.first, request.second) { id ->
+                            !qrPresentation.begin(request.first, request.second, accountDisplayId) { id ->
                                 id == accountDisplayId || id == responseDisplayId || id == sharedDisplayId
                             } -> result.error("vault_unavailable", "QR presentation has no current native owner.", null)
                             else -> result.success(mapOf("version" to 1, "id" to request.first, "status" to "active"))

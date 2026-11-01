@@ -23,6 +23,10 @@ import android.text.TextWatcher
 import android.text.method.DigitsKeyListener
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.ActionMode
+import android.view.DragEvent
+import android.view.Menu
+import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -366,7 +370,8 @@ internal class AndroidRecoveryOverlay(
             setSingleLine(true)
             setRawInputType(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
                 InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
-            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_ACTION_NEXT
+            imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+                EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_ACTION_NEXT
             privateImeOptions = SECRET_INPUT_PRIVATE_IME_OPTIONS
             importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
@@ -399,6 +404,7 @@ internal class AndroidRecoveryOverlay(
                 if (actionId != EditorInfo.IME_ACTION_NEXT && actionId != EditorInfo.IME_ACTION_DONE) false
                 else { acceptTypedWord(text?.toString().orEmpty()); true }
             }
+            blockTextActions()
         }.also {
             prefixView = it
             inputColumn.addView(it, rowParams(8))
@@ -793,12 +799,27 @@ internal class AndroidRecoveryOverlay(
             canvas.drawText(complete, prefix.length, complete.length, x, baseline.toFloat(), ghost)
         }
         init {
-            isLongClickable = false
-            setTextIsSelectable(false)
+            blockTextActions()
             SensitiveAccessibility.protect(this) {
                 resources.getString(R.string.native_recovery_word_input)
             }
         }
+        fun blockTextActions() {
+            // TextView's key-listener setup enables long-click again. Apply this
+            // after the field's final input configuration as well as at creation.
+            setTextIsSelectable(false)
+            val blocked = object : ActionMode.Callback {
+                override fun onCreateActionMode(mode: ActionMode?, menu: Menu?) = false
+                override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?) = false
+                override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?) = false
+                override fun onDestroyActionMode(mode: ActionMode?) = Unit
+            }
+            customSelectionActionModeCallback = blocked
+            customInsertionActionModeCallback = blocked
+            isLongClickable = false
+        }
+        override fun performLongClick(): Boolean = false
+        override fun onDragEvent(event: DragEvent): Boolean = false
         override fun onTextContextMenuItem(id: Int): Boolean = false
     }
 

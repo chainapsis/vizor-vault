@@ -26,7 +26,8 @@ class VaultProblem {
     this.primaryPhraseDiagnostic,
     this.inventoryDiagnostic,
     this.retirementDiagnostic,
-  }) : canInspect = true;
+  }) : custodyFault = null,
+       canInspect = true;
   const VaultProblem.custody(
     CustodyFaultKind fault, {
     this.inspectionCode,
@@ -36,6 +37,7 @@ class VaultProblem {
     this.primaryPhraseDiagnostic,
     this.inventoryDiagnostic,
     this.retirementDiagnostic,
+    this.custodyFault,
   }) : kind = fault == CustodyFaultKind.missing
            ? VaultProblemKind.missing
            : VaultProblemKind.corrupt,
@@ -48,6 +50,7 @@ class VaultProblem {
     this.primaryPhraseDiagnostic,
     this.inventoryDiagnostic,
     this.retirementDiagnostic,
+    this.custodyFault,
   }) : kind = VaultProblemKind.cleanupUncertain,
        canInspect = false;
   final VaultProblemKind kind;
@@ -59,6 +62,7 @@ class VaultProblem {
   final NativeSupportDiagnostic? primaryPhraseDiagnostic;
   final NativeSupportDiagnostic? inventoryDiagnostic;
   final RetirementDiagnostic? retirementDiagnostic;
+  final CustodyFault? custodyFault;
 
   bool get requiresRestart =>
       kind == VaultProblemKind.unavailable &&

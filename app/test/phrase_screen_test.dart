@@ -210,10 +210,7 @@ void main() {
       );
       await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
-      expect(
-        find.text('Phrase error code: phrase_unavailable'),
-        findsOneWidget,
-      );
+      expect(find.text('Code: phrase_unavailable'), findsOneWidget);
       expect(
         find.text('Phrase diagnostic: protected-attributes / IOS-A03'),
         findsOneWidget,

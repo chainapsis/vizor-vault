@@ -726,10 +726,7 @@ void main() {
 
     await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
     await tester.pumpAndSettle();
-    expect(
-      find.text('Phrase error code: vault_custody_corrupt'),
-      findsOneWidget,
-    );
+    expect(find.text('Code: vault_custody_corrupt'), findsOneWidget);
     expect(
       find.text('Phrase diagnostic: protected-attributes / viewing-internal'),
       findsOneWidget,
@@ -771,7 +768,7 @@ void main() {
       expect(find.textContaining('protected-read'), findsNothing);
       await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
-      expect(find.text('Vault inspection error: vault_denied'), findsOneWidget);
+      expect(find.text('Code: vault_denied'), findsOneWidget);
       expect(
         find.text('Vault inspection diagnostic: protected-read / auth-failed'),
         findsOneWidget,
@@ -798,7 +795,7 @@ void main() {
       expect(find.textContaining('IOS-K03'), findsNothing);
       await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
-      expect(find.text('Vault inspection error: IOS-K03'), findsOneWidget);
+      expect(find.text('Code: IOS-K03'), findsOneWidget);
     },
   );
 

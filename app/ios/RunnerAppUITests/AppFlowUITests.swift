@@ -370,6 +370,18 @@ final class AppFlowUITests: XCTestCase {
     String(format: "%lld.%08lld ZEC", value / 100_000_000, value % 100_000_000)
   }
 
+  private func spokenAddress(_ raw: String) -> String {
+    let prefixes = ["zregtestsapling1", "ztestsapling1", "texregtest1", "uregtest1", "textest1", "utest1", "tex1", "zs1", "u1"]
+    let prefix = prefixes.first { raw.lowercased().hasPrefix($0) }
+    let offset = prefix?.count ?? 0
+    let chars = Array(raw)
+    var groups = offset == 0 ? [] : [String(chars.prefix(offset))]
+    for start in stride(from: offset, to: chars.count, by: 4) {
+      groups.append(String(chars[start..<min(start + 4, chars.count)]))
+    }
+    return "Full address, " + groups.joined(separator: " ")
+  }
+
   private func semanticAmount(_ value: Int64) -> String {
     let whole = value / 100_000_000
     let remainder = value % 100_000_000
@@ -395,7 +407,7 @@ final class AppFlowUITests: XCTestCase {
       reveal(identifier: summaryIdentifier)
       XCTAssertEqual(element(identifier: summaryIdentifier).label, summary)
       if sharedFields && index == 0 { reveal("Recipient output, Ironwood") }
-      reveal("Full address, \(recipient.address)")
+      reveal(spokenAddress(recipient.address))
       if index == 0, let capturePrefix {
         recordDesignScreen("\(capturePrefix)-recipient-detail.png")
       }
@@ -404,7 +416,7 @@ final class AppFlowUITests: XCTestCase {
     reveal("Change retained, \(semanticAmount(expected.change))")
     reveal("Back to Account 0 · verified by this phone")
     reveal("Change output, Ironwood")
-    reveal("Full address, \(expected.changeAddress)")
+    reveal(spokenAddress(expected.changeAddress))
     if sharedFields {
       tap(identifier: "vault.review.support_details")
       reveal("Expires at block")
@@ -1154,7 +1166,7 @@ final class AppFlowUITests: XCTestCase {
       let role = expected.recipients.count == 1 ? "To recipient" : "Recipient \(index + 1) of \(expected.recipients.count)"
       reveal("\(role), \(semanticAmount(recipient.amount))")
       reveal("Recipient pool, Ironwood")
-      reveal("Full address, \(recipient.address)")
+      reveal(spokenAddress(recipient.address))
     }
     reveal("Network fee, \(semanticAmount(expected.fee))")
     reveal("Total leaving Account 0\n\(semanticAmount(expected.recipients.reduce(expected.fee) { $0 + $1.amount }))")
@@ -1162,7 +1174,7 @@ final class AppFlowUITests: XCTestCase {
     reveal("Back to you, \(semanticAmount(expected.change))")
     reveal("Back to Account 0 · verified by this phone")
     reveal("Change pool, Ironwood")
-    reveal("Full address, \(expected.changeAddress)")
+    reveal(spokenAddress(expected.changeAddress))
     reveal("Expires at block\n\(expected.expiryHeight)")
     tap(identifier: "vault.action.close")
   }
@@ -1259,7 +1271,7 @@ final class AppFlowUITests: XCTestCase {
     reveal("Voting power \(semanticAmount(delegated))")
     reveal("No funds are sent")
     reveal("Voting round\n" + (try XCTUnwrap(expected["roundName"] as? String)))
-    reveal("Full address, " + (try XCTUnwrap(expected["hotkeyAddress"] as? String)))
+    reveal(spokenAddress(try XCTUnwrap(expected["hotkeyAddress"] as? String)))
     recordDesignScreen("\(profile)-review.png")
     tap(identifier: "vault.review.delegation_details")
     var detailFields = [
@@ -1820,7 +1832,7 @@ final class AppFlowUITests: XCTestCase {
       reveal("Stays with you, \(amount)")
     } else {
       reveal("To recipient, \(amount)")
-      reveal("Full address, \(recipient)")
+      reveal(spokenAddress(recipient))
       reveal("Change retained, \(retained)")
     }
     reveal("Total leaving Account 0\n\(debit)")
@@ -2807,7 +2819,7 @@ final class AppFlowUITests: XCTestCase {
       let role = payments.count == 1 ? "To recipient" : "Recipient \(index + 1) of \(payments.count)"
       reveal("\(role), \(corpusZec(output.amountZat))")
       reveal("Recipient pool, \(output.pool.capitalized)")
-      reveal("Full address, \(output.address)")
+      reveal(spokenAddress(output.address))
       if output.role == "owned_external_payment" { reveal("This address belongs to \(nativeCorpusAccountLabel)") }
       XCTAssertEqual(output.memoKind, "empty")
       reveal("Message, Empty memo")
@@ -2822,7 +2834,7 @@ final class AppFlowUITests: XCTestCase {
     for output in retained {
       reveal("Back to you, \(corpusZec(output.amountZat))")
       reveal("Change pool, \(output.pool.capitalized)")
-      reveal("Full address, \(output.address)")
+      reveal(spokenAddress(output.address))
     }
     for output in review.outputs {
       XCTAssertEqual(output.memoKind, "empty")
@@ -3943,7 +3955,7 @@ final class AppFlowUITests: XCTestCase {
     first.tap(); first.typeText(" public café passphrase ")
     confirmation.tap(); confirmation.typeText(" public cafe passphrase ")
     tap(identifier: "vault.native.passphrase.open")
-    wait("The passphrases do not match.")
+    wait("The passphrases do not match. Enter them again.")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     capturePassphraseEvidence("mismatch")
 

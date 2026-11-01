@@ -175,6 +175,7 @@ pub fn validate_multiple_recipient_signing_request(
         return Err(Error::UnsupportedSapling);
     }
     validate_global(ordinary, &pczt)?;
+    validate_external_review_addresses(&pczt, &account.orchard_fvk)?;
     let memos = capture_ironwood_memos(&pczt)?;
     pczt.resolve_fields()
         .map_err(|error| Error::InvalidPczt(format!("field resolution: {error}")))?;

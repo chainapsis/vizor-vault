@@ -304,7 +304,10 @@ impl SessionOwner {
 }
 
 pub(super) fn candidate(input: &[u8]) -> Result<&str, VaultNativeStatus> {
-    if input.is_empty() || input.len() > MAX_SCANNED_ADDRESS_BYTES {
+    if input.len() > MAX_SCANNED_ADDRESS_BYTES {
+        return Err(VaultNativeStatus::ResourceLimit);
+    }
+    if input.is_empty() {
         return Err(VaultNativeStatus::InvalidInput);
     }
     let address = std::str::from_utf8(input).map_err(|_| VaultNativeStatus::InvalidInput)?;
@@ -413,7 +416,10 @@ pub unsafe extern "C" fn vault_custody_verify_address(
     let _network_entry = crate::network_api::entry();
     let mut admitted = false;
     let result = catch_unwind(AssertUnwindSafe(|| {
-        if address.is_null() || address_len == 0 || address_len > MAX_SCANNED_ADDRESS_BYTES {
+        if address_len > MAX_SCANNED_ADDRESS_BYTES {
+            return Err(VaultNativeStatus::ResourceLimit);
+        }
+        if address.is_null() || address_len == 0 {
             return Err(VaultNativeStatus::InvalidInput);
         }
         // SAFETY: The native caller owns both immutable borrowed input regions.
@@ -638,7 +644,6 @@ mod tests {
         let inputs = vec![
             Vec::new(),
             vec![b'a'; MAX_SCANNED_ADDRESS_BYTES],
-            vec![b'a'; MAX_SCANNED_ADDRESS_BYTES + 1],
             vec![255],
             format!("zcash:{address}").into_bytes(),
             format!(" {address}").into_bytes(),
@@ -648,6 +653,26 @@ mod tests {
         for input in inputs {
             assert_eq!(candidate(&input), Err(VaultNativeStatus::InvalidInput));
         }
+        assert_eq!(
+            candidate(&vec![b'a'; MAX_SCANNED_ADDRESS_BYTES + 1]),
+            Err(VaultNativeStatus::ResourceLimit)
+        );
+    }
+
+    #[test]
+    fn address_verification_reports_over_limit_before_claiming_owner() {
+        let _guard = crate::global_c_abi_test_guard();
+        let begun = vault_address_scan_begin();
+        assert_eq!(begun.status, VaultNativeStatus::Ok);
+        let address = vec![b'a'; MAX_SCANNED_ADDRESS_BYTES + 1];
+        // SAFETY: The test-owned bytes remain readable for this call.
+        let result =
+            unsafe { vault_custody_verify_address(begun.lease, address.as_ptr(), address.len()) };
+        assert_eq!(result.status, VaultNativeStatus::ResourceLimit);
+        assert_eq!(
+            crate::vault_native_cancel_handle(begun.lease),
+            VaultNativeStatus::Ok
+        );
     }
 
     #[test]

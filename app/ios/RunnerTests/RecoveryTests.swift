@@ -1409,7 +1409,7 @@ final class RecoveryTests: XCTestCase {
 
   func testPolishRoundOneCredentialAvailability() throws {
     var observations: [[String: Any]] = []
-    for reason in ["Unlock Vizor Vault.", "Authenticate to sign the reviewed transaction.",
+    for reason in ["Unlock Vizor Vault.", "Sign the reviewed transaction.",
                    "Unlock your wallet.", "Confirm your device passcode to keep QR screens open",
                    "Authenticate to view your recovery words.", "Confirm your device passcode to remove this wallet"] {
       let done = expectation(description: "actual passcode-only API completion")

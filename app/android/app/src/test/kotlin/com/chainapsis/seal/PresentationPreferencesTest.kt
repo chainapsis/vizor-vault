@@ -224,7 +224,7 @@ class PresentationPreferencesTest {
     @Test fun idleOwnersRestoreExactPriorStateInEitherEndOrder() {
         listOf(true, false).forEach { requestFirst ->
             var enabled = false
-            val idle = AndroidIdlePreferenceController({ enabled }, { enabled = it })
+            val idle = AndroidIdlePreferenceController({ enabled }, { enabled = it }, IdleScheduler())
             val request = AndroidRequestKeepAwakeController(idle)
             assertTrue(request.begin("request"))
             assertTrue(idle.begin("qr:response"))
@@ -240,20 +240,214 @@ class PresentationPreferencesTest {
         }
 
         var enabled = true
-        val idle = AndroidIdlePreferenceController({ enabled }, { enabled = it })
+        val idle = AndroidIdlePreferenceController({ enabled }, { enabled = it }, IdleScheduler())
         val request = AndroidRequestKeepAwakeController(idle)
         assertTrue(request.begin("request")); assertTrue(request.end("request"))
         assertTrue(enabled)
     }
 
-    private class FakeEffects : QrPresentationEffects {
+    @Test fun idleGrantExpiresWithoutClosingQrAndUserInputReacquiresIt() {
+        var awake = false
+        val clock = IdleScheduler()
+        val idle = AndroidIdlePreferenceController({ awake }, { awake = it }, clock)
+        val effects = FakeEffects(idle)
+        val qr = QrPresentationController(effects)
+        assertTrue(qr.begin("response", true) { true })
+        clock.advance(119_999)
+        assertTrue(awake)
+        clock.advance(1)
+        assertFalse(awake)
+        assertEquals(0, effects.ends)
+        assertTrue(qr.begin("response", true) { true })
+        assertFalse(awake)
+        idle.noteUserActivity()
+        assertTrue(awake)
+        clock.advance(120_000)
+        assertFalse(awake)
+        assertEquals(0, effects.ends)
+        assertTrue(qr.end("response"))
+        assertEquals(1, effects.ends)
+    }
+
+    @Test fun activityChannelHasExactShapeAndInactiveDeliveryCannotRenewOrCreateAnOwner() {
+        var awake = false
+        val clock = IdleScheduler()
+        val idle = AndroidIdlePreferenceController({ awake }, { awake = it }, clock)
+        var value: Any? = null
+        var error: String? = null
+        val reply = object : io.flutter.plugin.common.MethodChannel.Result {
+            override fun success(result: Any?) { value = result; error = null }
+            override fun error(code: String, message: String?, details: Any?) { error = code }
+            override fun notImplemented() { fail("Activity method must be implemented") }
+        }
+        notePresentationActivity(mapOf("version" to 1), true, idle, reply)
+        assertEquals(mapOf("version" to 1, "status" to "noted"), value)
+        assertFalse(awake)
+        idle.begin("request")
+        clock.advance(119_999)
+        notePresentationActivity(mapOf("version" to 1), false, idle, reply)
+        assertNull(error)
+        assertEquals(mapOf("version" to 1, "status" to "noted"), value)
+        for (invalid in listOf(null, emptyMap<String, Any>(), mapOf("version" to true),
+            mapOf("version" to 1L), mapOf("version" to 2), mapOf("version" to 1, "id" to "untrusted"))) {
+            notePresentationActivity(invalid, true, idle, reply)
+            assertEquals("invalid_argument", error)
+        }
+        clock.advance(1)
+        assertFalse(awake)
+        notePresentationActivity(mapOf("version" to 1), true, idle, reply)
+        assertNull(error)
+        assertTrue(awake)
+        idle.end("request")
+        assertFalse(awake)
+    }
+
+    @Test fun duplicateBeginAndOwnerTransferNeverRenewTheUserDeadline() {
+        var awake = false
+        val clock = IdleScheduler()
+        val idle = AndroidIdlePreferenceController({ awake }, { awake = it }, clock)
+        assertTrue(idle.begin("request"))
+        clock.advance(100_000)
+        assertTrue(idle.begin("request"))
+        assertTrue(idle.begin("response"))
+        assertTrue(idle.end("request"))
+        clock.advance(20_000)
+        assertFalse(awake)
+        assertTrue(idle.end("response"))
+        assertTrue(idle.begin("successor"))
+        assertFalse(awake)
+        idle.noteUserActivity()
+        assertTrue(awake)
+        assertTrue(idle.end("successor"))
+        assertFalse(awake)
+    }
+
+    @Test fun oldExpiryCannotReleaseARenewedOrReplacementGrant() {
+        var awake = false
+        val clock = IdleScheduler()
+        val idle = AndroidIdlePreferenceController({ awake }, { awake = it }, clock)
+        idle.begin("old")
+        val first = clock.tasks.last().body
+        clock.advance(119_999)
+        idle.noteUserActivity()
+        first()
+        assertTrue(awake)
+        clock.advance(1)
+        assertTrue(awake)
+        val renewed = clock.tasks.last().body
+        idle.end("old")
+        idle.begin("replacement")
+        renewed()
+        assertTrue(awake)
+        assertFalse(idle.end("old"))
+        clock.advance(119_999)
+        assertFalse(awake)
+        idle.end("replacement")
+        idle.noteUserActivity()
+        assertFalse(awake)
+        assertTrue(clock.tasks.none { !it.cancelled })
+    }
+
+    @Test fun idleExpiryAndFinalEndPreserveAnAlreadyEnabledPriorFlag() {
+        var awake = true
+        val writes = mutableListOf<Boolean>()
+        val clock = IdleScheduler()
+        val idle = AndroidIdlePreferenceController({ awake }, { awake = it; writes += it }, clock)
+        idle.begin("request")
+        idle.begin("qr")
+        clock.advance(120_000)
+        assertTrue(awake)
+        idle.end("request")
+        idle.noteUserActivity()
+        idle.end("qr")
+        assertTrue(awake)
+        assertTrue(writes.isEmpty())
+        assertTrue(clock.tasks.none { !it.cancelled })
+    }
+
+    @Test fun expiredGrantDoesNotRestoreItsOldBaselineAfterAnExternalChange() {
+        var awake = false
+        val clock = IdleScheduler()
+        val idle = AndroidIdlePreferenceController({ awake }, { awake = it }, clock)
+        idle.begin("request")
+        clock.advance(120_000)
+        assertFalse(awake)
+        awake = true
+        idle.end("request")
+        assertTrue(awake)
+        idle.begin("replacement")
+        assertTrue(awake)
+        idle.noteUserActivity()
+        idle.end("replacement")
+        assertTrue(awake)
+    }
+
+    @Test fun reacquiredGrantCapturesTheNewPriorValueAfterExpiry() {
+        var awake = true
+        val clock = IdleScheduler()
+        val idle = AndroidIdlePreferenceController({ awake }, { awake = it }, clock)
+        idle.begin("request")
+        clock.advance(120_000)
+        assertTrue(awake)
+        awake = false
+        idle.noteUserActivity()
+        assertTrue(awake)
+        idle.end("request")
+        assertFalse(awake)
+    }
+
+    @Test fun nativeAccountRoleCannotElevateBrightnessButResponseStillCan() {
+        val effects = FakeEffects()
+        val qr = QrPresentationController(effects)
+        assertTrue(qr.begin("account", true, "account") { it == "account" })
+        assertEquals(listOf(false), effects.brightness)
+        assertTrue(qr.begin("account", true, "account") { true })
+        assertEquals(1, effects.begins)
+        qr.end("account")
+        assertTrue(qr.begin("response", true, "account") { it == "response" })
+        assertEquals(listOf(false, true), effects.brightness)
+        assertFalse(qr.end("account"))
+        qr.revokeAll()
+        assertEquals(2, effects.ends)
+    }
+
+    private class IdleScheduler : VaultScheduler {
+        data class Task(val at: Long, val body: () -> Unit, var cancelled: Boolean = false)
+        var time = 0L
+        val tasks = mutableListOf<Task>()
+        override fun now() = time
+        override fun requireMain() = Unit
+        override fun worker(body: () -> Unit) = body()
+        override fun main(body: () -> Unit) = body()
+        override fun timeout(milliseconds: Long, body: () -> Unit): AutoCloseable {
+            val task = Task(time + milliseconds, body)
+            tasks += task
+            return AutoCloseable { task.cancelled = true }
+        }
+        fun advance(milliseconds: Long) {
+            time += milliseconds
+            while (true) {
+                val task = tasks.firstOrNull { !it.cancelled && it.at <= time } ?: break
+                task.cancelled = true
+                task.body()
+            }
+        }
+    }
+
+    private class FakeEffects(private val idle: AndroidIdlePreferenceController? = null) : QrPresentationEffects {
         var begins = 0
         var ends = 0
+        val brightness = mutableListOf<Boolean>()
         override fun begin(id: String, boostBrightness: Boolean): QrPresentationEffects.Snapshot {
             begins++
-            return QrPresentationEffects.Snapshot(false, -1f, if (boostBrightness) 1f else null)
+            brightness += boostBrightness
+            idle?.begin("qr:$id")
+            return QrPresentationEffects.Snapshot(false, -1f, if (boostBrightness) 1f else null, "qr:$id")
         }
-        override fun end(snapshot: QrPresentationEffects.Snapshot) { ends++ }
+        override fun end(snapshot: QrPresentationEffects.Snapshot) {
+            ends++
+            snapshot.idleOwner?.let { idle?.end(it) }
+        }
     }
 
     private fun seededRandom() = SecureRandom.getInstance("SHA1PRNG").apply { setSeed(byteArrayOf(1, 2, 3)) }

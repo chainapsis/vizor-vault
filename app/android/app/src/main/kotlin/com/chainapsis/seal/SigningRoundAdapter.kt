@@ -855,6 +855,7 @@ internal class AndroidSigningRoundAdapter(
         1 -> VaultFailureCode.INVALID_INPUT
         3 -> VaultFailureCode.BINDING_MISMATCH
         8 -> VaultFailureCode.SIGNING_FAILED
+        9 -> { fault = true; VaultFailureCode.STORAGE }
         4 -> VaultFailureCode.BUSY
         5 -> VaultFailureCode.EXPIRED
         11 -> VaultFailureCode.NETWORK_MISMATCH

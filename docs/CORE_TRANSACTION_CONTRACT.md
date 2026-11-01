@@ -326,9 +326,13 @@ or whole-migration completion.
 
 Transient app inactivity retains the exact signing request behind its privacy
 cover, including a non-final response. Actual background, lock, explicit exit
-or replacement still terminates it. Scan, review and response keep the device
-awake through composed native idle leases; the last lease restores the prior
-setting. Brightness elevation remains response-only.
+or replacement still terminates it. Account QR, scan, review and response compose
+native idle leases. After 120 seconds without deliberate user interaction, release
+only their keep-awake grant and let the OS apply its automatic-lock policy; do not
+close the QR or end its logical owner. New deliberate input may reacquire the grant
+while an owner remains live. Frames, progress, duplicate acquisition and owner
+handoff never renew the monotonic activity deadline. Expiry and last-owner cleanup
+restore the prior idle setting. Brightness elevation remains response-only.
 
 An explicit OS signing-authentication cancellation may restore the same frozen
 review only after native confirmation that signing never began, the old

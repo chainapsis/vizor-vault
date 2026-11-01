@@ -520,22 +520,45 @@ protocol IOSQrPresentationEffects {
 }
 
 final class IOSIdlePreferenceController {
+  typealias Schedule = (TimeInterval, @escaping () -> Void) -> () -> Void
   private let read: () -> Bool
   private let write: (Bool) -> Void
+  private let clock: () -> TimeInterval
+  private let schedule: Schedule
+  private let foreground: () -> Bool
   private var prior: Bool?
   private var owners = Set<String>()
+  private var lastActivity: TimeInterval
+  private var cancelTimer: (() -> Void)?
+  private var timerGeneration: UInt64 = 0
+  static let activityWindow: TimeInterval = 120
 
   init(read: @escaping () -> Bool = { UIApplication.shared.isIdleTimerDisabled },
-       write: @escaping (Bool) -> Void = { UIApplication.shared.isIdleTimerDisabled = $0 }) {
-    self.read = read; self.write = write
+       write: @escaping (Bool) -> Void = { UIApplication.shared.isIdleTimerDisabled = $0 },
+       clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+       schedule: @escaping Schedule = { delay, callback in
+         let task = DispatchWorkItem(block: callback)
+         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: task)
+         return { task.cancel() }
+       },
+       foreground: @escaping () -> Bool = { UIApplication.shared.applicationState == .active }) {
+    self.read = read; self.write = write; self.clock = clock
+    self.schedule = schedule; self.foreground = foreground
+    lastActivity = clock()
+  }
+
+  func noteUserActivity() {
+    precondition(Thread.isMainThread)
+    guard foreground() else { return }
+    lastActivity = clock()
+    refreshGrant()
   }
 
   func begin(owner: String) -> Bool {
     precondition(Thread.isMainThread)
     if owners.contains(owner) { return true }
-    if owners.isEmpty { prior = read() }
     owners.insert(owner)
-    if !read() { write(true) }
+    refreshGrant()
     return true
   }
 
@@ -543,11 +566,32 @@ final class IOSIdlePreferenceController {
   func end(owner: String) -> Bool {
     precondition(Thread.isMainThread)
     guard owners.remove(owner) != nil else { return false }
-    if owners.isEmpty, let prior {
+    if owners.isEmpty { releaseGrant() }
+    return true
+  }
+
+  private func refreshGrant() {
+    timerGeneration &+= 1
+    cancelTimer?(); cancelTimer = nil
+    guard !owners.isEmpty else { return }
+    let remaining = lastActivity + Self.activityWindow - clock()
+    guard remaining > 0 else { releaseGrant(); return }
+    if prior == nil { prior = read() }
+    if !read() { write(true) }
+    let generation = timerGeneration
+    cancelTimer = schedule(remaining) { [weak self] in
+      guard let self, self.timerGeneration == generation else { return }
+      self.refreshGrant()
+    }
+  }
+
+  private func releaseGrant() {
+    timerGeneration &+= 1
+    cancelTimer?(); cancelTimer = nil
+    if let prior {
       self.prior = nil
       if read() != prior { write(prior) }
     }
-    return true
   }
 }
 

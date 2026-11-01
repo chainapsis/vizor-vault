@@ -1018,6 +1018,7 @@ class AppController extends ChangeNotifier {
         requests.hasCleanupFault ||
         addresses.hasCleanupFault) {
       return VaultProblem.cleanup(
+        custodyFault: custodyFault,
         retirementDiagnostic: _retirementDiagnostic,
         inspectionCode: currentInspectionCode,
         entryInspectionCode: entryInspection?.supportCode,
@@ -1030,6 +1031,7 @@ class AppController extends ChangeNotifier {
     if (custodyFault case final fault?) {
       return VaultProblem.custody(
         fault.kind,
+        custodyFault: fault,
         inspectionCode: currentInspectionCode,
         entryInspectionCode: entryInspection?.supportCode,
         entryInspectionDiagnostic: entryInspection?.diagnostic,

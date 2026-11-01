@@ -80,7 +80,14 @@ void main() {
       expect(find.text('Private payment'), findsOneWidget);
       expect(find.text('Network fee'), findsOneWidget);
       expect(find.text('Back to you'), findsOneWidget);
-      expect(find.text('Total leaving Main'), findsOneWidget);
+      expect(find.text('Total'), findsOneWidget);
+      expect(find.text('Main'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is HazeAmountText && widget.amount == 210000,
+        ),
+        findsOneWidget,
+      );
       expect(
         find.descendant(
           of: find.byType(ReviewRoute),
@@ -256,7 +263,7 @@ void main() {
   }
 
   testWidgets(
-    '320x568 at 200% wraps fact words but keeps account and amount units together',
+    '320x568 at 200% keeps approved total, account and amount units together',
     (tester) async {
       tester.view.physicalSize = const Size(320, 568);
       tester.view.devicePixelRatio = 1;
@@ -268,7 +275,7 @@ void main() {
       await pump(tester, facts(accountLabel: 'Account 0'));
       await tester.pumpAndSettle();
 
-      final total = find.text('Total leaving Account\u00a00');
+      final total = find.text('Total');
       expect(total, findsOneWidget);
       final paragraph = tester.renderObject<RenderParagraph>(total);
       expect(paragraph.didExceedMaxLines, isFalse);
@@ -276,17 +283,21 @@ void main() {
       final totalBoxes = paragraph.getBoxesForSelection(
         TextSelection(baseOffset: 0, extentOffset: totalText.length),
       );
-      expect(totalBoxes.length, greaterThan(1));
+      expect(totalBoxes, isNotEmpty);
       for (final box in totalBoxes) {
         expect(box.left, greaterThanOrEqualTo(-0.01));
         expect(box.right, lessThanOrEqualTo(paragraph.size.width + 0.5));
       }
-      final accountStart = totalText.indexOf('Account\u00a00');
+      final account = find.text('Account 0');
+      expect(account, findsOneWidget);
+      final accountParagraph = tester.renderObject<RenderParagraph>(account);
+      expect(accountParagraph.didExceedMaxLines, isFalse);
+      final accountText = accountParagraph.text.toPlainText();
       expect(
-        paragraph.getBoxesForSelection(
+        accountParagraph.getBoxesForSelection(
           TextSelection(
-            baseOffset: accountStart,
-            extentOffset: accountStart + 'Account\u00a00'.length,
+            baseOffset: 0,
+            extentOffset: accountText.length,
           ),
         ),
         hasLength(1),

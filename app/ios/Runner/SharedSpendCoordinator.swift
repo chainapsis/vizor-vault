@@ -1010,6 +1010,11 @@ final class IOSSharedSpendCoordinator {
              storageOwner: IOSVaultStorageGate.Owner) -> Result<Adoption, IOSVaultFailure> {
     precondition(Thread.isMainThread)
     let nonzero = withUnsafeBytes(of: begin.handle) { $0.contains { $0 != 0 } }
+    if begin.status == 9 {
+      hasCleanupFault = true; storageOwner.block()
+      if nonzero { _ = cancelIntake(begin.handle) }
+      storageOwner.close(); return .failure(.storage)
+    }
     guard begin.status == 0, nonzero else {
       storageOwner.close()
       return .failure(begin.status == 4 ? .busy : begin.status == 7 ? .unavailable : .native)
@@ -1154,6 +1159,10 @@ final class IOSSharedSpendCoordinator {
     guard let current = operation, current.handleHex == handle, current.phase == .scanning else { return nil }
     guard foreground(), current.storageOwner.isCurrent else {
       retire(current, current.storageOwner.isCurrent ? .cancelled : .storage); return nil
+    }
+    if result.status == 9 {
+      hasCleanupFault = true; current.storageOwner.block()
+      retire(current, .storage); return nil
     }
     if let failure = IOSVaultFailure.requestRefusal(result.status) {
       let zeroHandle = IOSSharedSpendBinding.hex(result.handle) == String(repeating: "0", count: 64)
@@ -1564,7 +1573,7 @@ final class IOSSharedSpendCoordinator {
   private func phase(_ token: VaultNativeToken, expected: UInt32) -> Result<IOSQrLifetime, IOSVaultFailure> {
     let snapshot = inspectPhase(token)
     guard snapshot.status == 0 else {
-      return .failure(snapshot.status == 5 ? .expired : .native)
+      return .failure(snapshot.status == 9 ? .storage : snapshot.status == 5 ? .expired : .native)
     }
     guard snapshot.phase == expected,
           let lifetime = IOSQrLifetime.capture(
@@ -1598,6 +1607,7 @@ final class IOSSharedSpendCoordinator {
 
   private func retire(_ current: Operation, _ failure: IOSVaultFailure) {
     guard operation === current, current.phase != .retiring else { return }
+    if failure == .storage { hasCleanupFault = true; current.storageOwner.block() }
     current.phase = .retiring
     current.timer?.cancel()
     let reviewCompletion = current.reviewCompletion
@@ -2020,6 +2030,7 @@ final class IOSSigningRoundFrameBuffer {
       else { return .failure(.native) }
       switch result.status {
       case 5: return .failure(.expired)
+      case 9: return .failure(.storage)
       case 11: return .failure(.networkMismatch)
       case 13: return .failure(.resourceLimit)
       case 20: return .failure(.consensusBranchExpiry)
@@ -2208,6 +2219,12 @@ final class IOSSigningRoundCoordinator {
              storageOwner: IOSVaultStorageGate.Owner) -> Result<Adoption, IOSVaultFailure> {
     precondition(Thread.isMainThread)
     let nonzero = Self.nonzero(begin.scan)
+    if begin.status == 9 {
+      hasCleanupFault = true; storageOwner.block()
+      if nonzero { _ = cancelIntake(begin.scan) }
+      if operation == nil { storageOwner.close() } else { terminateCurrent(.storage) }
+      return .failure(.storage)
+    }
     guard begin.status == 0, nonzero, begin.unique_fragments == 0,
           begin.expected_fragments == 0, [UInt32(0), 4].contains(begin.frame_state),
           let lifetime = IOSQrLifetime.capture(
@@ -2375,6 +2392,12 @@ final class IOSSigningRoundCoordinator {
     precondition(Thread.isMainThread)
     guard let current = operation, let stage = current.stage,
           stage.alias == alias, stage.phase == .scanning else { return nil }
+    if result.status == 9 {
+      hasCleanupFault = true
+      current.storageOwner.block()
+      terminateCurrent(.storage)
+      return nil
+    }
     if let failure = IOSVaultFailure.requestRefusal(result.status) {
       let canonical = Self.zero(result.scan) && result.unique_fragments == 0 &&
         result.expected_fragments == 0 && result.remaining_ms == 0 && result.frame_state == 0
@@ -2445,7 +2468,9 @@ final class IOSSigningRoundCoordinator {
           let observedLifetime = IOSQrLifetime.capture(
             kind: result.lifetime_kind, remainingMs: result.remaining_ms, now: now()),
           let lifetime = stage.lifetime.tightened(with: observedLifetime) else {
-      if result.status == 5 {
+      if result.status == 9 {
+        hasCleanupFault = true; current.storageOwner.block(); terminateCurrent(.storage)
+      } else if result.status == 5 {
         terminateCurrent(.expired)
       }
       else { rollbackStage(current, stage: stage, failure: .native) }
@@ -2498,6 +2523,7 @@ final class IOSSigningRoundCoordinator {
         let failure: IOSVaultFailure
         switch native.status {
         case 5: failure = .expired
+        case 9: failure = .storage
         case 11: failure = .networkMismatch
         case 1, 3, 8, 13, 19, 20, 22, 23:
           let canonical = native.outcome == 0 && Self.zero(native.review) &&
@@ -2513,7 +2539,10 @@ final class IOSSigningRoundCoordinator {
           failure = canonical ? .oneTimeAddressVerificationDisabled : .native
         default: failure = .native
         }
-        if failure == .expired { completion(.failure(failure)); self.terminateCurrent(failure) }
+        if failure == .storage {
+          self.hasCleanupFault = true; current.storageOwner.block()
+          completion(.failure(failure)); self.terminateCurrent(failure)
+        } else if failure == .expired { completion(.failure(failure)); self.terminateCurrent(failure) }
         else { self.rollbackStage(current, stage: stage, failure: failure) }
         return
       }
@@ -2821,6 +2850,11 @@ final class IOSSigningRoundCoordinator {
           pending?.completion(closed)
         }
       }
+      if case .failure(.storage) = result, self.operation === current, current.response === response {
+        self.hasCleanupFault = true; current.storageOwner.block()
+        response.diagnostics.fail(IOSVaultFailure.storage.diagnosticReason)
+        reply(.failure(.storage)); self.terminateCurrent(.storage); return
+      }
       guard self.operation === current, current.id == id, current.response === response,
         response.frameFence === fence, fence.isCurrent, !current.lifecycleTerminating,
         response.displayId == displayId, response.metadata === metadata, !metadata.isClosed,
@@ -3038,6 +3072,10 @@ final class IOSSigningRoundCoordinator {
     drainAsynchronously: Bool = false
   ) -> Bool {
     guard operation === current, current.stage === stage else { return true }
+    if failure == .storage {
+      hasCleanupFault = true; current.storageOwner.block()
+      terminateCurrent(.storage); return operation !== current
+    }
     guard stage.phase != .cancelling else { return true }
     if failure != .cancelled {
       event(envelope(current, phase: "error", result: ["code": errorCode(failure)]))

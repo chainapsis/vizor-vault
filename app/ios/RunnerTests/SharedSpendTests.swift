@@ -671,7 +671,7 @@ final class SharedSpendTests: XCTestCase {
     check(0,mutate:{$0.lifetime_kind=2;$0.remaining_ms=0},expect:.native)
     check(0,lifetime:.timed(deadline:100),expect:.native)
     check(0,mutate:{$0.status=5},expect:.native)
-    for (status,error):(UInt32,IOSVaultFailure) in [(5,.expired),(11,.networkMismatch),(13,.resourceLimit),(20,.consensusBranchExpiry),(21,.oneTimeAddressVerificationDisabled)] {
+    for (status,error):(UInt32,IOSVaultFailure) in [(5,.expired),(9,.storage),(11,.networkMismatch),(13,.resourceLimit),(20,.consensusBranchExpiry),(21,.oneTimeAddressVerificationDisabled)] {
       var failure=VaultRoundFrameResult();failure.status=status
       let buffer=IOSSigningRoundFrameBuffer(failure,free:{XCTAssertNil($0.data);XCTAssertEqual($0.len,0)})
       XCTAssertEqual(buffer.copy(index:0,metadata:metadata,lifetime:.untimed,now:100).failure,error)
@@ -3080,6 +3080,30 @@ final class SharedSpendTests: XCTestCase {
         events.compactMap { ($0["result"] as? [String: Any])?["code"] as? String },
         ["resource_limit", "consensus_branch_expiry", "one_time_address_verification_disabled", "native"]
       )
+    }
+  }
+
+  func testSigningRoundInternalStatusBlocksCustodyAtBeginAndDuringScan() {
+    onMain {
+      for failAtBegin in [true, false] {
+        let gate = IOSVaultStorageGate()
+        let coordinator = IOSSigningRoundCoordinator(
+          foreground: { true }, acknowledge: { _, _ in XCTFail("no review") },
+          review: { _, _, _, _ in XCTFail("no protected read") },
+          finish: { _, _, _, _, _, _ in XCTFail("no signature") },
+          redisplay: { _, _, _, _, _ in XCTFail("no redisplay") },
+          frame: { _, _, _, _, _, _, _, _ in XCTFail("no frame") },
+          cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+          clearCamera: { _ in }, event: { _ in })
+        let owner = try! gate.reserveOwner()
+        let begin = coordinator.adopt(id: String(repeating: "a", count: 64),
+          begin: failAtBegin ? roundScanFailure(9) : roundScan(10), storageOwner: owner)
+        if failAtBegin { XCTAssertEqual(begin.failure, .storage) }
+        else { XCTAssertNil(coordinator.acceptFrame(roundScanFailure(9), handle: try! begin.get().handle)) }
+        XCTAssertTrue(coordinator.hasCleanupFault)
+        XCTAssertFalse(coordinator.hasOwner)
+        XCTAssertThrowsError(try gate.reserveOwner())
+      }
     }
   }
 

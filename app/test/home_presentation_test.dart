@@ -26,6 +26,7 @@ class _NonlinearScanLabelScaler extends TextScaler {
 
 Widget _home({
   HomeArt art = HomeArt.letter,
+  String networkLabel = 'Zcash mainnet',
   Brightness brightness = Brightness.light,
   double scale = 1,
   TextScaler? textScaler,
@@ -49,7 +50,7 @@ Widget _home({
         art: art,
         busy: false,
         header: const SafeArea(child: Text('Account 0')),
-        network: const HomeNetworkChip(label: 'Zcash mainnet'),
+        network: HomeNetworkChip(label: networkLabel),
         guidance: guidance,
         connect: HomeActionTile(
           label: 'Connect a wallet app',
@@ -76,6 +77,30 @@ Widget _home({
 
 void main() {
   setUpAll(loadCaptureFonts);
+  testWidgets('Testnet stays explicit in text and semantics in compact Home', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        _home(
+          networkLabel: 'Zcash testnet',
+          logicalSize: const Size(320, 640),
+          scale: 2,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Zcash testnet'), findsOneWidget);
+      expect(find.bySemanticsLabel('Zcash testnet'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    } finally {
+      semantics.dispose();
+    }
+  });
   void viewport(WidgetTester tester, [Size size = const Size(390, 844)]) {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;

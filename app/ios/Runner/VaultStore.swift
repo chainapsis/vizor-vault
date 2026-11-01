@@ -52,6 +52,11 @@ enum IOSVaultFailure: Error, Equatable {
     }
   }
 
+  /// Internal session faults are process-custody failures, never a retryable request refusal.
+  static func ownerFailure(_ status: UInt32) -> Self? {
+    status == 9 ? .storage : requestRefusal(status)
+  }
+
   // Apply only to errors from fixed protected storage or its decoded payload.
   var custodyReadFailure: Self {
     switch self {
@@ -1226,6 +1231,7 @@ private final class IOSVaultStore {
         case 4: return failed(.busy)
         case 5: return failed(.expired)
         case 11: return failed(.networkMismatch)
+        case 9: return failed(.storage)
         case 1: return failed(.custodyCorrupt)
         default: return failed(.native)
         }
@@ -1245,6 +1251,7 @@ private final class IOSVaultStore {
         case 2?: return failed(.cancelled)
         case 5?: return failed(.expired)
         case 11?: return failed(.networkMismatch)
+        case 9?: return failed(.storage)
         case 14?, 15?: return failed(.unavailable)
         default: return failed(.native)
         }
@@ -1292,7 +1299,7 @@ private final class IOSVaultStore {
             case 22: return .failure(.unsupportedRequest)
             case 23: return .failure(.unsupportedVersion)
 
-            default: return .failure(IOSVaultFailure.requestRefusal(native.status) ?? .native)
+            default: return .failure(IOSVaultFailure.ownerFailure(native.status) ?? .native)
             }
           }
           let binding = IOSSharedSpendBinding(taking: &nativeBinding)
@@ -1333,7 +1340,7 @@ private final class IOSVaultStore {
             case 22: return .failure(.unsupportedRequest)
             case 23: return .failure(.unsupportedVersion)
 
-            default: return .failure(IOSVaultFailure.requestRefusal(response.status) ?? .native)
+            default: return .failure(IOSVaultFailure.ownerFailure(response.status) ?? .native)
             }
           }
           return .success(.sharedSpendResponse(transferred, response))
@@ -1363,7 +1370,7 @@ private final class IOSVaultStore {
             case 21: failure = .oneTimeAddressVerificationDisabled
             case 22: failure = .unsupportedRequest
             case 23: failure = .unsupportedVersion
-            default: failure = IOSVaultFailure.requestRefusal(native.status) ?? .native
+            default: failure = IOSVaultFailure.ownerFailure(native.status) ?? .native
             }
             diagnostics?.fail(failure.diagnosticReason, nativeStatus: native.status)
             return .failure(failure)
@@ -1484,7 +1491,7 @@ private final class IOSVaultStore {
           case 21: return .failure(.oneTimeAddressVerificationDisabled)
           case 22: return .failure(.unsupportedRequest)
           case 23: return .failure(.unsupportedVersion)
-          default: return .failure(IOSVaultFailure.requestRefusal(native.status) ?? .native)
+          default: return .failure(IOSVaultFailure.ownerFailure(native.status) ?? .native)
           }
         }
         let binding = IOSSharedSpendBinding(taking: &nativeBinding)
@@ -1511,7 +1518,7 @@ private final class IOSVaultStore {
         case 21: return .failure(.oneTimeAddressVerificationDisabled)
         case 22: return .failure(.unsupportedRequest)
         case 23: return .failure(.unsupportedVersion)
-        default: return .failure(IOSVaultFailure.requestRefusal(native.status) ?? .native)
+        default: return .failure(IOSVaultFailure.ownerFailure(native.status) ?? .native)
         }
       }
       let binding = IOSSharedSpendBinding(taking: &nativeBinding)
@@ -1552,7 +1559,7 @@ private final class IOSVaultStore {
       case 21: return .failure(.oneTimeAddressVerificationDisabled)
       case 22: return .failure(.unsupportedRequest)
       case 23: return .failure(.unsupportedVersion)
-      default: return .failure(IOSVaultFailure.requestRefusal(native.status) ?? .native)
+      default: return .failure(IOSVaultFailure.ownerFailure(native.status) ?? .native)
       }
     }
     guard IOSSharedSpendBinding.hex(native.review) == IOSSharedSpendBinding.hex(token),
@@ -2914,7 +2921,7 @@ final class IOSVaultCoordinator {
         case 5: return .expired
         case 7: return .unavailable
         case 21: return .oneTimeAddressVerificationDisabled
-        default: return IOSVaultFailure.requestRefusal(begun.status) ?? .native
+        default: return IOSVaultFailure.ownerFailure(begun.status) ?? .native
         }
       }
       let phase = sessions.phaseSpend(begun.lease)
@@ -3084,9 +3091,10 @@ final class IOSVaultCoordinator {
         case 4: mapped = .busy
         case 5: mapped = .expired
         case 7, 14, 15: mapped = .unavailable
+        case 9: latchCleanupFault(custody); mapped = .storage
         case 13: mapped = .resourceLimit
         case 21: mapped = .oneTimeAddressVerificationDisabled
-        default: mapped = IOSVaultFailure.requestRefusal(begun.status) ?? .native
+        default: mapped = IOSVaultFailure.ownerFailure(begun.status) ?? .native
         }
         diagnostics.fail(mapped.diagnosticReason, nativeStatus: begun.status)
         return mapped
@@ -3212,12 +3220,13 @@ final class IOSVaultCoordinator {
         switch native.status {
         case 5: failure = .expired
         case 11: failure = .networkMismatch
+        case 9: self.latchCleanupFault(); failure = .storage
         case 13: failure = .resourceLimit
         case 20: failure = .consensusBranchExpiry
         case 21: failure = .oneTimeAddressVerificationDisabled
         case 22: failure = .unsupportedRequest
         case 23: failure = .unsupportedVersion
-        default: failure = IOSVaultFailure.requestRefusal(native.status) ?? .native
+        default: failure = IOSVaultFailure.ownerFailure(native.status) ?? .native
         }
         diagnostics.fail(failure.diagnosticReason, nativeStatus: native.status)
         parsed = .failure(failure)
@@ -3225,6 +3234,7 @@ final class IOSVaultCoordinator {
       buffer.close()
       DispatchQueue.main.async {
         defer { custody.close(released: !self.hasCleanupFault) }
+        if case .failure(.storage) = parsed { completion(parsed); return }
         guard custody.isCurrent, self.admission.isCurrent(ticket), self.now() < deadline else {
           if case .success(let value) = parsed { value.0.close() }
           completion(.failure(.cancelled)); return
@@ -4000,7 +4010,7 @@ final class IOSVaultCoordinator {
         viewingBootstrap = [.cancelled, .denied, .expired].contains(failure)
           ? .retryRequired(failure) : .invalidated
       }
-      if case .read(.phrase) = operation.intent, failure == .storage { latchCleanupFault() }
+      if failure == .storage { latchCleanupFault() }
       retire(operation, failure: failure, invalidateViewing: invalidateViewing)
     case .success(.viewingPrepared(let owner, let observation)):
       // Rust has consumed and erased its seed copy. End the protected read and

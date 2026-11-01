@@ -139,7 +139,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Authenticate to sign the reviewed transaction."
+            "value": "Sign the reviewed transaction."
           }
         }
       }
@@ -315,7 +315,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enter a valid passphrase."
+            "value": "This passphrase cannot be used. Enter it again."
           }
         }
       }
@@ -326,7 +326,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The passphrases do not match."
+            "value": "The passphrases do not match. Enter them again."
           }
         }
       }
@@ -381,7 +381,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The passphrase is too long."
+            "value": "This passphrase is too long. Enter a shorter passphrase."
           }
         }
       }
@@ -898,7 +898,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Protecting vault"
+            "value": "Protecting your wallet"
           }
         }
       }

@@ -695,27 +695,88 @@ internal interface QrPresentationEffects {
     fun end(snapshot: Snapshot)
 }
 
+internal fun notePresentationActivity(arguments: Any?, foreground: Boolean,
+    idle: AndroidIdlePreferenceController, result: io.flutter.plugin.common.MethodChannel.Result) {
+    when {
+        !PresentationRequest.read(arguments) -> result.error("invalid_argument", "Invalid presentation activity.", null)
+        else -> {
+            if (foreground) idle.noteUserActivity()
+            result.success(mapOf("version" to 1, "status" to "noted"))
+        }
+    }
+}
+
 internal class AndroidIdlePreferenceController(
     private val read: () -> Boolean,
     private val write: (Boolean) -> Unit,
+    private val scheduler: VaultScheduler,
 ) {
     private var prior: Boolean? = null
     private val owners = mutableSetOf<String>()
+    private var lastActivity = scheduler.now()
+    private var timer: AutoCloseable? = null
+    private var timerGeneration = 0L
+    private var granted = false
+
+    @Synchronized fun noteUserActivity() {
+        scheduler.requireMain()
+        lastActivity = scheduler.now()
+        cancelTimer()
+        if (owners.isNotEmpty()) grantIfCurrent()
+    }
+
     @Synchronized fun begin(owner: String): Boolean {
+        scheduler.requireMain()
         if (owner in owners) return true
-        if (owners.isEmpty()) prior = read()
         owners += owner
-        if (!read()) write(true)
+        if (!granted) grantIfCurrent()
         return true
     }
     @Synchronized fun end(owner: String): Boolean {
+        scheduler.requireMain()
         if (!owners.remove(owner)) return false
-        if (owners.isEmpty()) prior?.let { value ->
-            prior = null
-            if (read() != value) write(value)
+        if (owners.isEmpty()) {
+            cancelTimer()
+            restorePrior()
         }
         return true
     }
+
+    private fun grantIfCurrent() {
+        val remaining = IDLE_GRANT_MS - (scheduler.now() - lastActivity).coerceAtLeast(0)
+        if (remaining <= 0) { restorePrior(); return }
+        if (!granted) prior = read()
+        if (!read()) write(true)
+        granted = true
+        val generation = ++timerGeneration
+        timer = scheduler.timeout(remaining) {
+            synchronized(this) {
+                scheduler.requireMain()
+                if (generation != timerGeneration || owners.isEmpty()) return@synchronized
+                timer = null
+                if (scheduler.now() - lastActivity < IDLE_GRANT_MS) grantIfCurrent()
+                else {
+                    ++timerGeneration
+                    restorePrior()
+                }
+            }
+        }
+    }
+
+    private fun restorePrior() {
+        val captured = prior
+        prior = null
+        granted = false
+        captured?.let { if (read() != it) write(it) }
+    }
+
+    private fun cancelTimer() {
+        ++timerGeneration
+        timer?.close()
+        timer = null
+    }
+
+    private companion object { const val IDLE_GRANT_MS = 120_000L }
 }
 
 internal class AndroidRequestKeepAwakeController(private val idle: AndroidIdlePreferenceController) {
@@ -743,6 +804,7 @@ internal class AndroidWindowQrPresentationEffects(
     private val idle: AndroidIdlePreferenceController = AndroidIdlePreferenceController(
         { window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 },
         { enabled -> if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) },
+        SystemVaultScheduler(),
     ),
 ) : QrPresentationEffects {
     override fun begin(id: String, boostBrightness: Boolean): QrPresentationEffects.Snapshot {
@@ -769,11 +831,12 @@ internal class QrPresentationController(private val effects: QrPresentationEffec
     private var lease: Lease? = null
 
     @Synchronized
-    fun begin(id: String, boostBrightness: Boolean, authorized: (String) -> Boolean): Boolean {
+    fun begin(id: String, boostBrightness: Boolean, accountDisplayId: String? = null,
+              authorized: (String) -> Boolean): Boolean {
         val existing = lease
         if (existing != null) return existing.id == id && authorized(id)
         if (!authorized(id)) return false
-        lease = Lease(id, effects.begin(id, boostBrightness))
+        lease = Lease(id, effects.begin(id, boostBrightness && id != accountDisplayId))
         return true
     }
 
