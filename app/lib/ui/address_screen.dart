@@ -244,7 +244,7 @@ class _AddressCheckingCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     height: height,
     decoration: BoxDecoration(
-      color: const Color(0xFF232828),
+      color: AppColors.darkBase,
       borderRadius: BorderRadius.circular(HazeRadii.cameraQr),
     ),
     padding: const EdgeInsets.all(HazeSpacing.lg),
@@ -256,12 +256,12 @@ class _AddressCheckingCard extends StatelessWidget {
           child: const HazeDelayedIndicator(
             reducedChild: VaultIcon(
               VaultGlyph.hourglass,
-              color: Color(0xFFF7F7F7),
+              color: AppColors.lightGround,
             ),
             child: CircularProgressIndicator(
               strokeWidth: 3,
-              color: Color(0xFFF7F7F7),
-              backgroundColor: Color(0xFF3A4040),
+              color: AppColors.lightGround,
+              backgroundColor: AppColors.cameraTrack,
             ),
           ),
         ),
@@ -270,7 +270,7 @@ class _AddressCheckingCard extends StatelessWidget {
           ScreenCopy.checkingAddress,
           textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: const Color(0xFFC2C3C3)),
+              ?.copyWith(color: AppColors.darkBody),
         ),
       ],
     ),

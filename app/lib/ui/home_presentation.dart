@@ -41,7 +41,7 @@ class HomePresentation extends StatelessWidget {
         gaplessPlayback: true,
         excludeFromSemantics: true,
       ),
-      if (busy) const ColoredBox(color: Color(0x8C000000)),
+      if (busy) const ColoredBox(color: AppColors.homeBusyShade),
       const Positioned(
         top: 0,
         left: 0,
@@ -52,7 +52,7 @@ class HomePresentation extends StatelessWidget {
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [Color(0xB3141818), Color(0x00141818)],
+              colors: [AppColors.homeHeaderShade, AppColors.homeClearShade],
             ),
           ),
         ),
@@ -208,7 +208,7 @@ class HomeActionTile extends StatelessWidget {
         fontSize: 15,
         height: 20 / 15,
         fontWeight: FontWeight.w500,
-        color: dark ? Colors.white : const Color(0xFF141818),
+        color: dark ? Colors.white : AppColors.lightHeading,
       ),
     );
     final content = compact
@@ -257,7 +257,7 @@ class HomeActionTile extends StatelessWidget {
               (states) => states.contains(WidgetState.pressed)
                   ? (dark
                         ? Colors.white.withValues(alpha: .08)
-                        : const Color(0xFF141818).withValues(alpha: .06))
+                        : AppColors.lightHeading.withValues(alpha: .06))
                   : null,
             ),
             child: ConstrainedBox(
@@ -375,9 +375,9 @@ class _HomeScanPictureButtonState extends State<HomeScanPictureButton> {
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
                         colors: [
-                          Color(0xD6141818),
-                          Color(0x8C141818),
-                          Color(0x1F141818),
+                          AppColors.homeScanShadeStart,
+                          AppColors.homeScanShadeMiddle,
+                          AppColors.homeScanShadeEnd,
                         ],
                         stops: [0, .45, 1],
                       ),
@@ -393,9 +393,9 @@ class _HomeScanPictureButtonState extends State<HomeScanPictureButton> {
                           begin: Alignment.bottomCenter,
                           end: Alignment.topCenter,
                           colors: [
-                            Color(0xB8141818),
-                            Color(0xB8141818),
-                            Color(0x00141818),
+                            AppColors.homeLargeTextShade,
+                            AppColors.homeLargeTextShade,
+                            AppColors.homeClearShade,
                           ],
                           stops: [0, .35, .75],
                         ),
@@ -406,7 +406,7 @@ class _HomeScanPictureButtonState extends State<HomeScanPictureButton> {
                   const Positioned.fill(
                     child: ColoredBox(
                       key: ValueKey('home-scan-pressed-overlay'),
-                      color: Color(0x2E000000),
+                      color: AppColors.homePressedShade,
                     ),
                   ),
                 ConstrainedBox(
@@ -528,7 +528,7 @@ class HomeGuidanceCard extends StatelessWidget {
               ? BackdropFilter(
                   filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
                   child: ColoredBox(
-                    color: const Color(0xBD141818),
+                    color: AppColors.homeGuidanceShade,
                     child: body,
                   ),
                 )
@@ -550,7 +550,7 @@ class HomeNetworkChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
-      color: const Color(0xB3141818),
+      color: AppColors.homeHeaderShade,
       borderRadius: BorderRadius.circular(99),
     ),
     child: Padding(

@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'app_theme.dart';
+
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'scroll_affordance.dart';
@@ -68,8 +70,8 @@ class _HazeRowPressState extends State<HazeRowPress> {
       controller: Material.of(context),
       referenceBox: reference,
       color: Theme.of(context).brightness == Brightness.dark
-          ? const Color(0xFFFFFFFF).withValues(alpha: .08)
-          : const Color(0xFF141818).withValues(alpha: .06),
+          ? AppColors.darkHeading.withValues(alpha: .08)
+          : AppColors.lightHeading.withValues(alpha: .06),
       textDirection: Directionality.of(context),
       shape: BoxShape.rectangle,
       borderRadius: BorderRadius.circular(12),
@@ -185,7 +187,7 @@ class HazeFloatingSheet extends StatelessWidget {
                 position: DecorationPosition.foreground,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(HazeSheetTokens.radius),
-                  border: Border.all(color: const Color(0x26FFFFFF)),
+                  border: Border.all(color: AppColors.sheetOutline),
                 ),
                 child: HazeSheetScope(
                   child: _SheetExitRetirement(child: child),

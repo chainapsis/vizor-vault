@@ -631,9 +631,9 @@ class _IntentMark extends StatelessWidget {
     final color = switch (tone) {
       _IntentMarkTone.source => Theme.of(context).colorScheme.onSurface,
       _IntentMarkTone.shielded =>
-        dark ? const Color(0xFFCF92A8) : const Color(0xFFA83861),
+        dark ? AppColors.recipientShieldedDark : AppColors.accent,
       _IntentMarkTone.transparent =>
-        dark ? const Color(0xFFE6C48F) : const Color(0xFF825B29),
+        dark ? AppColors.cautionInkDark : AppColors.lightWarning,
     };
     return ExcludeSemantics(
       child: Container(
@@ -643,7 +643,7 @@ class _IntentMark extends StatelessWidget {
           color: Theme.of(context).colorScheme.surface,
           shape: BoxShape.circle,
           border: Border.all(
-            color: dark ? const Color(0xFF2D3232) : const Color(0xFFEBEBEB),
+            color: dark ? AppColors.darkRaised : AppColors.lightRaised,
           ),
         ),
         child: VaultIcon(icon, size: 20, color: color),

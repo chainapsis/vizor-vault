@@ -453,13 +453,17 @@ class HazeCautionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final foreground = dark ? const Color(0xFFE6C48F) : const Color(0xFF6B4A1F);
+    final foreground = dark
+        ? AppColors.cautionInkDark
+        : AppColors.cautionInkLight;
     return Semantics(
       container: true,
       child: DecoratedBox(
         key: const ValueKey('haze-caution-card'),
         decoration: BoxDecoration(
-          color: dark ? const Color(0xFF362B1C) : const Color(0xFFFBF1E2),
+          color: dark
+              ? AppColors.cautionSurfaceDark
+              : AppColors.cautionSurfaceLight,
           borderRadius: BorderRadius.circular(16),
         ),
         child: Padding(
@@ -957,10 +961,10 @@ class HazeHorizonBand extends StatelessWidget {
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
-                Color(0x00000000),
-                Color(0xFF000000),
-                Color(0xFF000000),
-                Color(0x00000000),
+                Colors.transparent,
+                Colors.black,
+                Colors.black,
+                Colors.transparent,
               ],
               stops: [0, 0.46, 0.8, 1],
             ).createShader(bounds),

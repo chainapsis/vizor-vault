@@ -76,7 +76,7 @@ class _HazeDisclosureRowState extends State<HazeDisclosureRow> {
           child: const VaultIcon(
             VaultGlyph.chevronDown,
             size: 16,
-            color: Color(0xFF858686),
+            color: AppColors.lightControlOutline,
           ),
         ),
       ),

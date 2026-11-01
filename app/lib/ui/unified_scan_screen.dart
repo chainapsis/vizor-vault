@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'app_theme.dart';
+
 import 'copy/controller_copy.dart';
 import 'copy/screen_copy.dart';
 import 'haze_motion.dart';
@@ -116,7 +118,7 @@ final class UnifiedScanScreen extends StatelessWidget {
 
 const _entryCameraPlaceholder = ColoredBox(
   key: ValueKey('scan-entry-camera-placeholder'),
-  color: Color(0xFF1B1F1F),
+  color: AppColors.darkGround,
 );
 
 class _IdleCamera extends StatelessWidget {
@@ -125,7 +127,7 @@ class _IdleCamera extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       HazePageTransition.entryCompleteOf(context)
-      ? const ColoredBox(color: Color(0xFF232828))
+      ? const ColoredBox(color: AppColors.darkBase)
       : _entryCameraPlaceholder;
 }
 

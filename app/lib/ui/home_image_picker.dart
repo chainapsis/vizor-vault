@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import 'app_theme.dart';
+
 import 'package:flutter/physics.dart';
 
 import '../data/home_art.dart';
@@ -330,9 +333,8 @@ class _HomeImagePickerState extends State<HomeImagePicker> {
                                                       child: const VaultIcon(
                                                         VaultGlyph.check,
                                                         size: 16,
-                                                        color: Color(
-                                                          0xFF141818,
-                                                        ),
+                                                        color: AppColors
+                                                            .lightHeading,
                                                       ),
                                                     ),
                                                   ),
@@ -384,7 +386,7 @@ class _HomeImagePickerState extends State<HomeImagePicker> {
                               color: art == _draft
                                   ? theme.colorScheme.onSurface
                                   : theme.brightness == Brightness.light
-                                  ? const Color(0xFFD5D6D6)
+                                  ? AppColors.qrTrack
                                   : theme.colorScheme.outline,
                               borderRadius: BorderRadius.circular(999),
                             ),

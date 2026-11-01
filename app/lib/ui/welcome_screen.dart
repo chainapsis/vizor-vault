@@ -1,6 +1,9 @@
 import '../data/signer_network.dart';
 
 import 'package:flutter/material.dart';
+
+import 'app_theme.dart';
+
 import 'package:flutter/services.dart';
 
 import 'copy/screen_copy.dart';
@@ -28,7 +31,7 @@ class WelcomeScreen extends StatelessWidget {
       identifier: VaultSemanticIds.screenWelcome,
       container: true,
       child: Scaffold(
-        backgroundColor: const Color(0xFF030303),
+        backgroundColor: AppColors.welcomeGround,
         body: Stack(
           children: [
             Positioned(
@@ -56,7 +59,10 @@ class WelcomeScreen extends StatelessWidget {
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [Color(0x00030303), Color(0xFF030303)],
+                      colors: [
+                        AppColors.welcomeClearGround,
+                        AppColors.welcomeGround,
+                      ],
                     ),
                   ),
                 ),
@@ -106,7 +112,7 @@ class WelcomeScreen extends StatelessWidget {
                                           fontFamily: 'Geist',
                                           fontSize: 18,
                                           height: 26 / 18,
-                                          color: Color(0xFFE0E0E0),
+                                          color: AppColors.welcomeCaption,
                                         ),
                                       ),
                                       if (kSignerNetwork == 'testnet') ...[
@@ -146,12 +152,10 @@ class WelcomeScreen extends StatelessWidget {
                                         child: FilledButton(
                                           key: const ValueKey('welcome-create'),
                                           style: FilledButton.styleFrom(
-                                            backgroundColor: const Color(
-                                              0xFFEDE3CC,
-                                            ),
-                                            foregroundColor: const Color(
-                                              0xFF1E1A16,
-                                            ),
+                                            backgroundColor:
+                                                AppColors.welcomePrimary,
+                                            foregroundColor:
+                                                AppColors.welcomePrimaryInk,
                                             minimumSize: const Size(272, 56),
                                             padding: const EdgeInsets.symmetric(
                                               horizontal: 24,
@@ -182,11 +186,11 @@ class WelcomeScreen extends StatelessWidget {
                                             'welcome-restore',
                                           ),
                                           style: OutlinedButton.styleFrom(
-                                            foregroundColor: const Color(
-                                              0xFFEDE3CC,
-                                            ),
+                                            foregroundColor:
+                                                AppColors.welcomePrimary,
                                             side: const BorderSide(
-                                              color: Color(0x73EDE3CC),
+                                              color: AppColors
+                                                  .welcomeRestoreOutline,
                                               width: 1.5,
                                             ),
                                             minimumSize: const Size(272, 56),
@@ -245,14 +249,17 @@ class _WelcomeTitleBackdrop extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Expanded(child: ColoredBox(color: Color(0xD9030303))),
+              const Expanded(child: ColoredBox(color: AppColors.welcomeScrim)),
               Container(
                 height: 48,
                 decoration: const BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [Color(0xD9030303), Color(0x00030303)],
+                    colors: [
+                      AppColors.welcomeScrim,
+                      AppColors.welcomeClearGround,
+                    ],
                   ),
                 ),
               ),

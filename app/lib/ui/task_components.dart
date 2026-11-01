@@ -399,7 +399,7 @@ class HazeScanViewport extends StatelessWidget {
                   IgnorePointer(child: CustomPaint(painter: _ScanCorners())),
                   if (verifying)
                     const ColoredBox(
-                      color: Color(0xB3000000),
+                      color: AppColors.cameraBusyShade,
                       child: Center(
                         child: CircularProgressIndicator(color: Colors.white),
                       ),
@@ -704,7 +704,7 @@ class _HazeChevron extends StatelessWidget {
       VaultGlyph.chevronRight,
       key: ValueKey('haze-chevron'),
       size: 16,
-      color: Color(0xFF858686),
+      color: AppColors.lightControlOutline,
     ),
   );
 }

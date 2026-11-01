@@ -616,7 +616,7 @@ class _PreparationStepMark extends StatelessWidget {
                   height: 18 * scale,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: const Color(0xFF2E3232),
+                    color: AppColors.lightPrimary,
                     shape: BoxShape.circle,
                     boxShadow: [
                       BoxShadow(
@@ -701,11 +701,11 @@ class _PreparationStepRow extends StatelessWidget {
 Color _preparationRiskInk(BuildContext context) =>
     Theme.of(context).brightness == Brightness.dark
     ? AppColors.destructive
-    : const Color(0xFFB3261E);
+    : AppColors.inputErrorLight;
 Color _preparationCheckedInk(BuildContext context) =>
     Theme.of(context).brightness == Brightness.dark
     ? AppColors.positive
-    : const Color(0xFF007F49);
+    : AppColors.checkedLight;
 
 class _PreparationOfflineCard extends StatelessWidget {
   const _PreparationOfflineCard({required this.state});
@@ -913,7 +913,7 @@ class _PreparationRadioTile extends StatelessWidget {
     final on = value == ConnectionSetting.on;
     final foreground = Theme.of(context).colorScheme.onSurface;
     final background = on
-        ? const Color(0xFF2E3232)
+        ? AppColors.lightPrimary
         : Theme.of(context).colorScheme.surface;
     final text = switch (value) {
       ConnectionSetting.on => ShellCopy.on,
@@ -941,7 +941,7 @@ class _PreparationRadioTile extends StatelessWidget {
                       ? _preparationRiskInk(context)
                       : Theme.of(context).brightness == Brightness.dark
                       ? AppColors.darkControlOutline
-                      : const Color(0xFFE1E1E1),
+                      : AppColors.scanTrackLight,
                 ),
               ),
               child: Stack(
@@ -1108,8 +1108,8 @@ class ProtectionScreen extends StatelessWidget {
                     child: HazeStatusBlock(
                       iconColor: available
                           ? Theme.of(context).brightness == Brightness.dark
-                                ? const Color(0xFF83D9AC)
-                                : const Color(0xFF007F49)
+                                ? AppColors.availableDark
+                                : AppColors.checkedLight
                           : null,
                       icon: available
                           ? VaultGlyph.shield
@@ -1506,7 +1506,7 @@ class HomeScreen extends StatelessWidget {
       return HomeGuidanceCard(
         kind: 'connection',
         icon: VaultGlyph.warning,
-        iconColor: const Color(0xFFD7B481),
+        iconColor: AppColors.warning,
         identifier: VaultSemanticIds.connectionSettingsOpen,
         onTap: connectionState!.openSettings,
         message: warning,
@@ -1519,7 +1519,7 @@ class HomeScreen extends StatelessWidget {
                 VaultIcon(
                   VaultGlyph.chevronRight,
                   size: 16,
-                  color: Color(0xFF858686),
+                  color: AppColors.lightControlOutline,
                 ),
               ],
             ),
@@ -1564,7 +1564,7 @@ class _HomeGuidanceAction extends StatelessWidget {
             const VaultIcon(
               VaultGlyph.chevronRight,
               size: 16,
-              color: Color(0xFF858686),
+              color: AppColors.lightControlOutline,
             ),
           ],
         ),

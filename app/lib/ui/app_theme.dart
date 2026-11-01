@@ -6,6 +6,41 @@ import 'design_tokens.dart';
 
 abstract final class AppColors {
   static const toggleThumb = Color(0xFFFFFFFF);
+  // Approved component and artwork colors; widget call sites use these exact tokens.
+  static const lightPrimary = Color(0xFF2E3232);
+  static const qrTrack = Color(0xFFD5D6D6);
+  static const recipientShieldedDark = Color(0xFFCF92A8);
+  static const cautionInkDark = Color(0xFFE6C48F);
+  static const cautionInkLight = Color(0xFF6B4A1F);
+  static const cautionSurfaceDark = Color(0xFF362B1C);
+  static const cautionSurfaceLight = Color(0xFFFBF1E2);
+  static const darkOffTrack = Color(0xFF3D4242);
+  static const scanTrackLight = Color(0xFFE1E1E1);
+  static const cameraTrack = Color(0xFF3A4040);
+  static const inputErrorLight = Color(0xFFB3261E);
+  static const checkedLight = Color(0xFF007F49);
+  static const availableDark = Color(0xFF83D9AC);
+  static const destructiveTrack = Color(0xFFF6ECF9);
+  static const cameraBusyShade = Color(0xB3000000);
+  static const cameraSpinnerTrack = Color(0x66FFFFFF);
+  static const sheetOutline = Color(0x26FFFFFF);
+  static const homeBusyShade = Color(0x8C000000);
+  static const homeHeaderShade = Color(0xB3141818);
+  static const homeClearShade = Color(0x00141818);
+  static const homeScanShadeStart = Color(0xD6141818);
+  static const homeScanShadeMiddle = Color(0x8C141818);
+  static const homeScanShadeEnd = Color(0x1F141818);
+  static const homeLargeTextShade = Color(0xB8141818);
+  static const homePressedShade = Color(0x2E000000);
+  static const homeGuidanceShade = Color(0xBD141818);
+  static const welcomeGround = Color(0xFF030303);
+  static const welcomeClearGround = Color(0x00030303);
+  static const welcomeScrim = Color(0xD9030303);
+  static const welcomeCaption = Color(0xFFE0E0E0);
+  static const welcomeRestoreOutline = Color(0x73EDE3CC);
+  static const welcomePrimary = Color(0xFFEDE3CC);
+  static const welcomePrimaryInk = Color(0xFF1E1A16);
+
   static const accent = Color(0xFFA83861);
   static const darkSeal = Color(0xFFD9718F);
   static const darkGround = Color(0xFF1B1F1F);
@@ -59,9 +94,7 @@ ThemeData buildAppTheme(Brightness brightness) {
   final controlOutline = dark
       ? AppColors.darkControlOutline
       : AppColors.lightControlOutline;
-  final primaryButton = dark
-      ? const Color(0xFFF7F7F7)
-      : const Color(0xFF2E3232);
+  final primaryButton = dark ? AppColors.lightGround : AppColors.lightPrimary;
   final onPrimary = dark ? AppColors.darkGround : AppColors.lightGround;
 
   final scheme = ColorScheme(
@@ -285,7 +318,7 @@ extension AppThemeContext on BuildContext {
   Color get secondaryText => Theme.of(this).brightness == Brightness.dark
       ? AppColors.darkSecondary
       : AppColors.lightSecondary;
-  Color get insignificantZero => const Color(0xFF858686);
+  Color get insignificantZero => AppColors.lightControlOutline;
   Color get positiveMark => Theme.of(this).colorScheme.tertiary;
   Color get plumForeground => Theme.of(this).brightness == Brightness.dark
       ? AppColors.darkPlumForeground

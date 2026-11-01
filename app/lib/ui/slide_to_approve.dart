@@ -336,10 +336,10 @@ class _SlideToApproveState extends State<SlideToApprove>
     final fill = switch (widget.tone) {
       ApprovalTone.signing => scheme.primary,
       ApprovalTone.neutral => scheme.primary,
-      ApprovalTone.destructive => const Color(0xFF772E89),
+      ApprovalTone.destructive => AppColors.lightPlumForeground,
     };
     final knobColor = widget.tone == ApprovalTone.destructive
-        ? const Color(0xFFF6ECF9)
+        ? AppColors.destructiveTrack
         : scheme.onPrimary;
     final trailOpacity = Theme.of(context).brightness == Brightness.dark
         ? .12

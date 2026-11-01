@@ -43,7 +43,7 @@ class _HazeSettingsToggleState extends State<HazeSettingsToggle> {
     final enabled = widget.onChanged != null;
     final scheme = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final offTrack = dark ? const Color(0xFF3D4242) : AppColors.lightRaised;
+    final offTrack = dark ? AppColors.darkOffTrack : AppColors.lightRaised;
     return Semantics(
       toggled: widget.value,
       enabled: enabled,

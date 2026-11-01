@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'app_theme.dart';
+
 import 'design_tokens.dart';
 
 const _ringInset = 2.5;
@@ -129,11 +131,11 @@ class _ScanProgressRingState extends State<ScanProgressRing>
                 progress: _value,
                 strokeWidth: widget.strokeWidth,
                 trackColor: dark
-                    ? const Color(0xFF2D3232)
-                    : const Color(0xFFE1E1E1),
+                    ? AppColors.darkRaised
+                    : AppColors.scanTrackLight,
                 progressColor: dark
-                    ? const Color(0xFFF7F7F7)
-                    : const Color(0xFF2E3232),
+                    ? AppColors.lightGround
+                    : AppColors.lightPrimary,
               ),
             ),
           ),

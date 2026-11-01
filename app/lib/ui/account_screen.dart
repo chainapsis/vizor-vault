@@ -422,7 +422,7 @@ class _ConnectionGuide extends StatelessWidget {
                   width: 24,
                   height: 24,
                   decoration: const BoxDecoration(
-                    color: Color(0xFF2E3232),
+                    color: AppColors.lightPrimary,
                     shape: BoxShape.circle,
                   ),
                   alignment: Alignment.center,

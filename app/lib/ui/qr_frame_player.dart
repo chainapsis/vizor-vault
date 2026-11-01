@@ -320,7 +320,7 @@ class ResponseQrPresentation extends StatelessWidget {
           borderRadius: BorderRadius.circular(24),
         ),
         foregroundDecoration: BoxDecoration(
-          border: Border.all(color: const Color(0xFFEBEBEB)),
+          border: Border.all(color: AppColors.lightRaised),
           borderRadius: BorderRadius.circular(24),
         ),
         child: Column(
@@ -367,7 +367,7 @@ class ResponseQrControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const foreground = Color(0xFF141818);
+    const foreground = AppColors.lightHeading;
     final textStyle = Theme.of(context).textTheme.bodyMedium!.copyWith(
       fontSize: 15,
       height: 20 / 15,
@@ -466,7 +466,7 @@ class ResponseQrControls extends StatelessWidget {
                             decoration: BoxDecoration(
                               color: i == index
                                   ? foreground
-                                  : const Color(0xFFD5D6D6),
+                                  : AppColors.qrTrack,
                               borderRadius: BorderRadius.circular(1.5),
                             ),
                           ),
@@ -487,7 +487,7 @@ class ResponseQrControls extends StatelessWidget {
                               key: const ValueKey('response-position-bar'),
                               height: 3,
                               decoration: BoxDecoration(
-                                color: const Color(0xFFD5D6D6),
+                                color: AppColors.qrTrack,
                                 borderRadius: BorderRadius.circular(1.5),
                               ),
                             ),

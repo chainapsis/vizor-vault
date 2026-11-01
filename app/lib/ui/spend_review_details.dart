@@ -890,7 +890,7 @@ class SpendRecipientSummary extends StatelessWidget {
     final iconColor = publicRecipient
         ? context.warningMark
         : Theme.of(context).brightness == Brightness.dark
-        ? const Color(0xFFCF92A8)
+        ? AppColors.recipientShieldedDark
         : AppColors.accent;
     final heading = count == 1
         ? ScreenCopy.toRecipient

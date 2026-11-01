@@ -310,20 +310,21 @@ class SharedScanViewport extends StatelessWidget {
             children: [
               const ColoredBox(
                 key: ValueKey('shared-scan-black-backing'),
-                color: Color(0xFF232828),
+                color: AppColors.darkBase,
               ),
               camera,
               if (completionVisual case final visual?)
                 ColoredBox(
                   key: const ValueKey('scan-completion-dim'),
-                  color: const Color(0xFF141818)
-                      .withValues(alpha: .6 * visual.backdropProgress),
+                  color: AppColors.lightHeading.withValues(
+                    alpha: .6 * visual.backdropProgress,
+                  ),
                 ),
               if (completionVisual?.verifyingOverlay == true ||
                   (completionVisual == null && verifying))
                 ColoredBox(
                   color: completionVisual == null
-                      ? const Color(0xB3000000)
+                      ? AppColors.cameraBusyShade
                       : Colors.transparent,
                   child: Center(
                     child: SizedBox.square(
@@ -337,7 +338,7 @@ class SharedScanViewport extends StatelessWidget {
                             )
                           : const CircularProgressIndicator(
                               color: Colors.white,
-                              backgroundColor: Color(0x66FFFFFF),
+                              backgroundColor: AppColors.cameraSpinnerTrack,
                             ),
                     ),
                   ),
@@ -475,7 +476,7 @@ class ScanSuccessCheckPainter extends CustomPainter {
     canvas.drawPath(
       metric.extractPath(0, metric.length * clampedProgress),
       Paint()
-        ..color = const Color(0xFF141818)
+        ..color = AppColors.lightHeading
         ..style = PaintingStyle.stroke
         ..strokeWidth = 3.2
         ..strokeCap = StrokeCap.round
