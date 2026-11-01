@@ -52,6 +52,7 @@ import 'support/uiux_round1_capture.dart';
 import 'support/linked_tex_fixtures.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/phrase_fakes.dart';
+import 'support/spend_review_fixtures.dart' as spend_fixtures;
 import 'support/request_fakes.dart';
 import 'support/retirement_fakes.dart';
 import 'support/vault_semantic_finders.dart';
@@ -386,6 +387,21 @@ Widget _reviewFrame(
   ),
 );
 
+Widget _longAmountDetailsFrame(CaptureViewport viewport, GlobalKey boundary) =>
+    _reviewFrame(
+      viewport,
+      boundary,
+      title: 'Review migration',
+      body: HazeDetailsRow(
+        label: 'Transaction details',
+        semanticsIdentifier: VaultSemanticIds.reviewTransactionDetails,
+        child: SpendReviewBody(
+          review: spend_fixtures.spendReviewFixture('migration-full-precision'),
+          accountName: AccountDisplayName.defaultAccount0,
+        ),
+      ),
+    );
+
 Map<String, Object?> _entry({
   required String flow,
   required int step,
@@ -428,7 +444,7 @@ final _requestFailureStates = <String, _ExpectedCatalogState>{
     controls: ['Scan new request', 'Close request'],
   ),
   'request-error-cancelled': (
-    title: 'Request closed',
+    title: 'Request cancelled',
     reason: 'This request was stopped. Start a new scan when you are ready.',
     controls: ['Try again', 'Close request'],
   ),
@@ -462,6 +478,20 @@ final _requestFailureStates = <String, _ExpectedCatalogState>{
 };
 
 void _assertExpectedCatalogState(WidgetTester tester, String id) {
+  if (id == 'recovery-expired' || id == 'vault-problem-network-mismatch') {
+    expect(
+      find.text(
+        id == 'recovery-expired'
+            ? 'Viewing stopped'
+            : 'Signing network mismatch',
+      ),
+      findsOneWidget,
+      reason: id,
+    );
+    expect(find.byType(HazeStatusPanel), findsOneWidget, reason: id);
+    expect(find.text('Details for support'), findsOneWidget, reason: id);
+    return;
+  }
   final expected = _requestFailureStates[id];
   if (expected != null) {
     expect(find.text(expected.title), findsOneWidget, reason: id);
@@ -472,6 +502,7 @@ void _assertExpectedCatalogState(WidgetTester tester, String id) {
             'request-error-camera-permission',
             'request-error-wrong-network',
             'request-error-verification',
+            'request-error-cancelled',
           }.contains(id)
           ? findsNothing
           : findsOneWidget,
@@ -537,16 +568,106 @@ void _assertExpectedCatalogState(WidgetTester tester, String id) {
   }
 }
 
+Future<Widget> _remainingRequestsFrame(
+  WidgetTester tester,
+  CaptureViewport viewport,
+  GlobalKey boundary, {
+  void Function(Future<void> Function())? bindCleanup,
+}) async {
+  late final RecordingSharedSpendService service;
+  service = RecordingSharedSpendService(
+    review: _mainnetMemberReview(),
+    canonicalRound: true,
+    autoClose: false,
+    roundReviewBuilder: (id) => {
+      ...service.defaultRoundReview(id),
+      'roundCount': 2,
+      'final_round': false,
+    },
+  )..installChannel();
+  final signer = VaultController(CustodyObservationNative());
+  final app = AppController(
+    signer,
+    vaultService: MemoryVaultService(
+      state: VaultState.locked,
+      profile: RecoveryProfile.androidStrongBox.wireId,
+    ),
+    passphraseService: PassphraseFake(),
+    sharedSpendService: service,
+    requestCameraService: RequestCamera(),
+    waitForHiddenFrame: Future<void>.value,
+  );
+  var disposed = false;
+  Future<void> cleanup() async {
+    if (disposed) return;
+    disposed = true;
+    await app.requests.close(terminal: true);
+    app.dispose();
+    signer.dispose();
+    await service.dispose();
+  }
+
+  addTearDown(cleanup);
+  bindCleanup?.call(cleanup);
+  await app.refreshInventory();
+  await app.openRequestReview();
+  service.emitScanReady(app.requests.operationId!);
+  await tester.runAsync(() async {
+    for (var i = 0; i < 8; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+  });
+  await app.requests.approve();
+  expect(app.requests.phase, RequestPhase.responded);
+  final frame =
+      (jsonDecode(
+            File('../fixtures/native-vault/response-display.json')
+                .readAsStringSync(),
+          ) as Map)['frames'][0]
+          as Map;
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(AppVersionService.channel, (call) async {
+        final args = Map<String, dynamic>.from(call.arguments as Map);
+        return switch (call.method) {
+          'beginQrPresentation' => {
+            'version': 1,
+            'id': args['id'],
+            'status': 'active',
+          },
+          'endQrPresentation' => {
+            'version': 1,
+            'id': args['id'],
+            'status': 'ended',
+          },
+          'sharedSpendResponseFrame' => {
+            'version': 1,
+            'id': args['id'],
+            'displayId': args['displayId'],
+            'index': args['index'],
+            'count': 2,
+            'size': frame['size'],
+            'modules': Uint8List.fromList(
+              (frame['modules'] as String).codeUnits,
+            ),
+          },
+          'concealSharedSpendResponse' => {
+            'version': 1,
+            'id': args['id'],
+            'status': 'hidden',
+          },
+          'terminateSigningOperation' || 'acknowledgeSharedSpendHidden' => {
+            'version': 1,
+            'id': args['id'],
+            'status': 'closed',
+          },
+          _ => throw StateError('Unexpected capture method ${call.method}'),
+        };
+      });
+  return _frame(viewport, boundary, ProductShell(controller: app));
+}
+
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
-  if (!_captureEnabled) {
-    testWidgets(
-      'captures the reviewable Vault screen catalog (enable UIUX_ROUND2_CAPTURE)',
-      (_) async {},
-      skip: true,
-    );
-    return;
-  }
   setUpAll(loadCaptureFonts);
   setUp(
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -560,6 +681,156 @@ void main() {
         .setMockMethodCallHandler(AppVersionService.channel, null),
   );
 
+  testWidgets(
+    'remaining-requests capture fixture retains its response until exit confirmation',
+    (tester) async {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _selectCatalogNetwork(1);
+      configureCaptureViewport(tester, _phoneViewports.first, safeArea: true);
+      late Future<void> Function() cleanup;
+      await tester.pumpWidget(
+        await _remainingRequestsFrame(
+          tester,
+          _phoneViewports.first,
+          GlobalKey(),
+          bindCleanup: (value) => cleanup = value,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final requests = tester
+          .widget<ProductShell>(find.byType(ProductShell))
+          .controller
+          .requests;
+      expect(
+        requests.phase,
+        RequestPhase.responded,
+        reason:
+            '${requests.responseFailureBoundary?.name}/${requests.responseFailureCode}/${requests.message?.code.name}',
+      );
+      expect(find.text('Scan response'), findsOneWidget);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+      await tester.pumpAndSettle();
+      expect(find.text('Cancel remaining requests?'), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.requestKeepSigning), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(cleanup);
+      expect(requests.hasOwner, isFalse);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            AppVersionService.channel,
+            _catalogMetadataCall,
+          );
+    },
+  );
+
+  testWidgets(
+    'cancelled-request catalog expectation follows the current error screen',
+    (tester) async {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final service = RecordingSharedSpendService(autoClose: false)
+        ..onStart = (_) async => throw const NativeFailure('cancelled');
+      service.installChannel();
+      final controller = SharedRequestController(
+        service,
+        camera: RequestCamera(),
+        waitForHiddenFrame: Future<void>.value,
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await service.dispose();
+      });
+      await controller.start();
+      await tester.pumpWidget(
+        _frame(
+          _phoneViewports.first,
+          GlobalKey(),
+          SharedRequestScreen(
+            controller: controller,
+            accountName: AccountDisplayName.defaultAccount0,
+            presentationService: _PresentationEffects(),
+            onExit: () async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      _assertExpectedCatalogState(tester, 'request-error-cancelled');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final id in ['recovery-expired', 'vault-problem-network-mismatch']) {
+    testWidgets('support-status catalog fixture renders actual $id widgets', (
+      tester,
+    ) async {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      late final _Rig rig;
+      if (id == 'vault-problem-network-mismatch') {
+        rig = await _codedProblemRig('APP-I09');
+      } else {
+        final signer = VaultController(CustodyObservationNative());
+        final phrase = RecordingPhraseService()
+          ..onLaunch = () async => throw const NativeFailure('vault_expired');
+        final app = AppController(
+          signer,
+          phraseService: phrase,
+          passphraseService: PassphraseFake(),
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: RecoveryProfile.androidStrongBox.wireId,
+          ),
+        );
+        await app.refreshInventory();
+        app.openPhraseView();
+        app.acknowledgePhrase(true);
+        await app.launchPhraseView();
+        rig = (app: app, signer: signer);
+      }
+      addTearDown(() {
+        rig.app.dispose();
+        rig.signer.dispose();
+      });
+      await tester.pumpWidget(
+        _frame(
+          _phoneViewports.first,
+          GlobalKey(),
+          ProductShell(controller: rig.app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      _assertExpectedCatalogState(tester, id);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets(
+    'long-amount catalog fixture opens the existing production details sheet',
+    (tester) async {
+      configureCaptureViewport(tester, _phoneViewports.first, safeArea: true);
+      await tester.pumpWidget(
+        _longAmountDetailsFrame(_phoneViewports.first, GlobalKey()),
+      );
+      await tester.pumpAndSettle();
+      final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
+      await tester.ensureVisible(details);
+      await tester.tap(details);
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(
+        find.textContaining('142.22500001', findRichText: true),
+        findsWidgets,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  if (!_captureEnabled) {
+    testWidgets(
+      'captures the reviewable Vault screen catalog (enable UIUX_ROUND2_CAPTURE)',
+      (_) async {},
+      skip: true,
+    );
+    return;
+  }
   testWidgets('captures the reviewable Vault screen catalog', (tester) async {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await _selectCatalogNetwork(1);
@@ -571,6 +842,7 @@ void main() {
       Future<Widget> Function(GlobalKey boundary) build, {
       bool settle = true,
       Future<void> Function()? afterPump,
+      Future<void> Function()? afterUnmount,
     }) async {
       if (_captureFilter.isNotEmpty && !_captureFilter.contains(id)) return;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -669,6 +941,7 @@ void main() {
         renderedEntry['details_sheets'] = detailsByViewport;
       }
       await tester.pumpWidget(const SizedBox.shrink());
+      await afterUnmount?.call();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
             AppVersionService.channel,
@@ -894,6 +1167,20 @@ void main() {
           settle: false,
         );
       }
+      await capture(
+        'review-long-amount-details',
+        viewport,
+        (boundary) async => _longAmountDetailsFrame(viewport, boundary),
+        afterPump: () async {
+          final details = vaultControl(
+            VaultSemanticIds.reviewTransactionDetails,
+          );
+          await tester.ensureVisible(details);
+          await tester.tap(details);
+          await tester.pumpAndSettle();
+          expect(find.byType(BottomSheet), findsOneWidget);
+        },
+      );
       await capture(
         'details-sheet',
         viewport,
@@ -1499,99 +1786,17 @@ void main() {
           ),
         );
       });
+      late Future<void> Function() cleanupRemainingRequests;
       await capture(
         'remaining-requests-confirmation',
         viewport,
         (boundary) async {
-          late final RecordingSharedSpendService service;
-          service = RecordingSharedSpendService(
-            review: _mainnetMemberReview(),
-            canonicalRound: true,
-            autoClose: false,
-            roundReviewBuilder: (id) => {
-              ...service.defaultRoundReview(id),
-              'roundCount': 2,
-              'final_round': false,
-            },
-          )..installChannel();
-          final signer = VaultController(CustodyObservationNative());
-          final app = AppController(
-            signer,
-            vaultService: MemoryVaultService(
-              state: VaultState.locked,
-              profile: RecoveryProfile.androidStrongBox.wireId,
-            ),
-            passphraseService: PassphraseFake(),
-            sharedSpendService: service,
-            requestCameraService: RequestCamera(),
-            waitForHiddenFrame: Future<void>.value,
+          return _remainingRequestsFrame(
+            tester,
+            viewport,
+            boundary,
+            bindCleanup: (cleanup) => cleanupRemainingRequests = cleanup,
           );
-          addTearDown(() async {
-            await app.requests.close(terminal: true);
-            app.dispose();
-            signer.dispose();
-            await service.dispose();
-          });
-          await app.refreshInventory();
-          await app.openRequestReview();
-          service.emitScanReady(app.requests.operationId!);
-          await tester.runAsync(() async {
-            for (var i = 0; i < 8; i++) {
-              await Future<void>.delayed(Duration.zero);
-            }
-          });
-          await app.requests.approve();
-          expect(app.requests.phase, RequestPhase.responded);
-          final frame =
-              (jsonDecode(
-                    File('../fixtures/native-vault/response-display.json')
-                        .readAsStringSync(),
-                  ) as Map)['frames'][0]
-                  as Map;
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-              .setMockMethodCallHandler(AppVersionService.channel, (
-                call,
-              ) async {
-                final args = Map<String, dynamic>.from(call.arguments as Map);
-                return switch (call.method) {
-                  'beginQrPresentation' => {
-                    'version': 1,
-                    'id': args['id'],
-                    'status': 'active',
-                  },
-                  'endQrPresentation' => {
-                    'version': 1,
-                    'id': args['id'],
-                    'status': 'ended',
-                  },
-                  'sharedSpendResponseFrame' => {
-                    'version': 1,
-                    'id': args['id'],
-                    'displayId': args['displayId'],
-                    'index': args['index'],
-                    'count': 2,
-                    'size': frame['size'],
-                    'modules': Uint8List.fromList(
-                      (frame['modules'] as String).codeUnits,
-                    ),
-                  },
-                  'concealSharedSpendResponse' => {
-                    'version': 1,
-                    'id': args['id'],
-                    'status': 'hidden',
-                  },
-                  'terminateSigningOperation' ||
-                  'acknowledgeSharedSpendHidden' => {
-                    'version': 1,
-                    'id': args['id'],
-                    'status': 'closed',
-                  },
-                  _ => throw StateError(
-                    'Unexpected capture method ${call.method}',
-                  ),
-                };
-              });
-          return _frame(viewport, boundary, ProductShell(controller: app));
         },
         afterPump: () async {
           await tester.tap(vaultControl(VaultSemanticIds.actionClose));
@@ -1601,6 +1806,9 @@ void main() {
             vaultControl(VaultSemanticIds.requestKeepSigning),
             findsOneWidget,
           );
+        },
+        afterUnmount: () async {
+          await tester.runAsync(cleanupRemainingRequests);
         },
       );
       for (final failure in const {
@@ -2399,6 +2607,15 @@ void main() {
         'Completion timing',
         'No next action exists in Vault for scheduler timing.',
         'Migration timing is intentionally absent: Vault signs ordered operations and does not schedule, prove or broadcast.',
+      ),
+
+      shown(
+        'Review details',
+        1,
+        'review-long-amount-details',
+        'full-precision amount',
+        'Transaction details',
+        'Actual production details sheet with the existing public migration-full-precision presentation fixture; no native admission or signing is claimed.',
       ),
 
       shown(
