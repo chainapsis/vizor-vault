@@ -707,17 +707,17 @@ final class AppFlowUITests: XCTestCase {
     // The one wallet is ready on Mainnet. Its first Testnet derivation uses
     // the real Settings action and one synthetic device-credential read.
     openSettings()
-    let toggle = element(identifier: "vault.settings.network.testnet")
-    XCTAssertTrue(toggle.waitForExistence(timeout: 10))
-    XCTAssertTrue(toggle.isEnabled)
-    guard let nativeToggle = identifiedSettingsSwitch(identifier: "vault.settings.network.testnet") else {
-      XCTFail("The identified network role must own one native switch")
-      return
-    }
-    nativeToggle.tap()
+    tap(identifier: "vault.settings.network")
+    wait(identifier: "vault.settings.network.mainnet")
+    wait(identifier: "vault.settings.network.testnet_option")
+    XCTAssertTrue(element(identifier: "vault.settings.network.mainnet").isSelected)
+    XCTAssertFalse(element(identifier: "vault.settings.network.testnet_option").isSelected)
+    tap(identifier: "vault.settings.network.testnet_option")
     authenticate("Allow")
     let switched = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      self.identifiedSettingsSwitch(identifier: "vault.settings.network.testnet")?.value as? String == "1"
+      guard let row = self.resolvedAction(identifier: "vault.settings.network",
+                                         ownerScreen: "vault.screen.settings", requireButton: true) else { return false }
+      return row.isEnabled && row.isHittable && row.label == "Network\nTestnet"
     }, object: nil)
     wait(for: [switched], timeout: 15)
     // Switching stays in Settings; the network badge belongs to Home.
@@ -1254,12 +1254,12 @@ final class AppFlowUITests: XCTestCase {
     allowCameraIfPrompted()
     waitForScreen(identifier: "vault.screen.review", expectedText: "Delegate voting power")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
-    reveal("Account 0")
-    reveal("Zcash testnet")
-    reveal("Delegate \(semanticAmount(delegated))")
+    reveal("From Account 0")
+    reveal(" · Zcash testnet")
+    reveal("Voting power \(semanticAmount(delegated))")
     reveal("No funds are sent")
-    reveal("Round\n" + (try XCTUnwrap(expected["roundName"] as? String)))
-    reveal("Delegation recipient, " + (try XCTUnwrap(expected["hotkeyAddress"] as? String)))
+    reveal("Voting round\n" + (try XCTUnwrap(expected["roundName"] as? String)))
+    reveal("Full address, " + (try XCTUnwrap(expected["hotkeyAddress"] as? String)))
     recordDesignScreen("\(profile)-review.png")
     tap(identifier: "vault.review.delegation_details")
     reveal("Amount before rounding\n\(semanticAmount(raw))")
@@ -1331,7 +1331,7 @@ final class AppFlowUITests: XCTestCase {
     slideToApprove(identifier: "vault.review.approve")
     authenticate("Allow")
     captureCanonicalSigningRoundResponse(
-      profile: "signing-round-two-round", suffix: "round-0-response", multiRound: true)
+      profile: "signing-round-two-round", suffix: "round-0-response")
 
     // Keep the request flow open while retaining the accepted prefix, then
     // admit the exact child with the response-specific continuation action.
@@ -1342,7 +1342,7 @@ final class AppFlowUITests: XCTestCase {
     slideToApprove(identifier: "vault.review.approve")
     authenticate("Allow")
     captureCanonicalSigningRoundResponse(
-      profile: "signing-round-two-round", suffix: "round-1-response", multiRound: true)
+      profile: "signing-round-two-round", suffix: "round-1-response")
     // Final-round Done retires the exact owner before returning Home.
     tap(identifier: "vault.response.done")
     waitForLockedHome()
@@ -1389,7 +1389,7 @@ final class AppFlowUITests: XCTestCase {
       slideToApprove(identifier: "vault.review.approve")
       authenticate("Allow")
       captureCanonicalSigningRoundResponse(
-        profile: "signing-round-hidden", suffix: "round-\(round)-response", multiRound: true)
+        profile: "signing-round-hidden", suffix: "round-\(round)-response")
       if round == 0 {
         tap(identifier: "vault.action.scan_next_request")
       } else {
@@ -1429,10 +1429,10 @@ final class AppFlowUITests: XCTestCase {
   }
 
   @discardableResult
-  private func captureCanonicalSigningRoundResponse(profile: String, suffix: String, multiRound: Bool = false) -> Int {
+  private func captureCanonicalSigningRoundResponse(profile: String, suffix: String) -> Int {
     waitForScreen(
       identifier: "vault.screen.response",
-      expectedText: multiRound ? "Show response" : "Step 2 of 2"
+      expectedText: "Scan response"
     )
     return captureNativeProducerQr(
       profile: profile,
