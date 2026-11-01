@@ -3695,10 +3695,10 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(controller.testCancelButton.superview === controller.view)
       XCTAssertFalse(controller.testSubmitButton.superview === controller.testCancelButton.superview)
       let safe = controller.view.safeAreaLayoutGuide.layoutFrame
-      XCTAssertEqual(cancelRect.minY, safe.minY + 6)
+      XCTAssertEqual(cancel.center.y - cancel.bounds.height / 2, safe.minY + 6)
       XCTAssertEqual(cancelRect.size, CGSize(width: 44, height: 44))
       XCTAssertEqual(cancelRect.maxX, safe.maxX - 16)
-      XCTAssertEqual(scroll.frame.minY, safe.minY + 56)
+      XCTAssertEqual(scroll.center.y - scroll.bounds.height / 2, safe.minY + 56)
       XCTAssertEqual(scroll.frame.minY - cancelRect.maxY, 6)
       XCTAssertGreaterThan(controller.testScrollView.contentSize.height, 0)
       controller.testSubmit()
