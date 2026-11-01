@@ -784,10 +784,16 @@ class RecoveryInstrumentation : Instrumentation() {
         fixtureNetworkSelectionRunning = true
         try {
             openFlutterSettings()
+            awaitFlutterScreen(FlutterScreenId.SETTINGS)
+            scrollFlutterToTop()
+            awaitFlutterActions(FlutterControlId.SETTINGS_NETWORK)
             clickFlutter(FlutterControlId.SETTINGS_NETWORK)
             clickFlutter(FlutterControlId.SETTINGS_NETWORK_TESTNET_OPTION)
             allow(activity)
             await { NativeBridge.signerNetwork() == fixtureNetworkTarget }
+            awaitFlutterScreen(FlutterScreenId.SETTINGS)
+            scrollFlutterToTop()
+            awaitFlutterActions(FlutterControlId.SETTINGS_NETWORK)
             clickFlutter(FlutterControlId.SETTINGS_NETWORK)
             await {
                 val selected = flutterNode(FlutterControlId.SETTINGS_NETWORK_TESTNET_OPTION)
