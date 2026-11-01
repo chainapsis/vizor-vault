@@ -473,6 +473,7 @@ class SigningRoundAdapterTest {
         for ((status, expected) in mapOf(
             1 to VaultFailureCode.INVALID_INPUT, 3 to VaultFailureCode.BINDING_MISMATCH,
             8 to VaultFailureCode.SIGNING_FAILED, 11 to VaultFailureCode.NETWORK_MISMATCH,
+            23 to VaultFailureCode.UNSUPPORTED_VERSION,
         )) {
             val f = Fixture()
             val alias = f.coordinator.start(f.id).getOrThrow().handle
@@ -521,6 +522,7 @@ class SigningRoundAdapterTest {
             13 to "resource_limit",
             19 to "unsupported_address",
             20 to "consensus_branch_expiry",
+            23 to "unsupported_version",
         )) {
             val f = Fixture(); f.response(); f.events.clear()
             val alias = f.coordinator.start(f.id).getOrThrow().handle

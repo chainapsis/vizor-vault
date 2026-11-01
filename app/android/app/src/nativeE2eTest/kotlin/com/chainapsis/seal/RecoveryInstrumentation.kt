@@ -784,14 +784,18 @@ class RecoveryInstrumentation : Instrumentation() {
         fixtureNetworkSelectionRunning = true
         try {
             openFlutterSettings()
-            revealFlutter("Testnet")
-            clickFlutter(FlutterControlId.SETTINGS_TESTNET)
+            clickFlutter(FlutterControlId.SETTINGS_NETWORK)
+            clickFlutter(FlutterControlId.SETTINGS_NETWORK_TESTNET_OPTION)
             allow(activity)
+            await { NativeBridge.signerNetwork() == fixtureNetworkTarget }
+            clickFlutter(FlutterControlId.SETTINGS_NETWORK)
             await {
-                val toggle = flutterNode(FlutterControlId.SETTINGS_TESTNET, action = true)
-                toggle?.isCheckable == true && toggle.isChecked &&
+                val selected = flutterNode(FlutterControlId.SETTINGS_NETWORK_TESTNET_OPTION)
+                val mainnet = flutterNode(FlutterControlId.SETTINGS_NETWORK_MAINNET)
+                selected?.isSelected == true && mainnet?.isSelected == false &&
                     NativeBridge.signerNetwork() == fixtureNetworkTarget
             }
+            clickFlutter(FlutterControlId.ACTION_CLOSE)
             clickFlutter(FlutterControlId.ACTION_BACK)
             awaitFlutter("Zcash testnet")
             revealFlutter("Scan request")
@@ -2269,7 +2273,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "signing-round authenticated pairing identity"
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutter("Share viewing access")
+        awaitFlutter("Connect a wallet app")
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
         check(activity.testAuth.dialog?.isShowing != true)
         stage = "signing-round account QR image and hide action"
@@ -2514,20 +2518,24 @@ class RecoveryInstrumentation : Instrumentation() {
         check(expected.getString("sourceIndexSha256") ==
             "c899dbddac2427987a1c685bdb646b7f5c344a575ed2c3fca95961687c9711b0")
         check(expected.getLong("feeZat") == 0L && expected.getLong("totalLeavingZat") == 0L)
+        revealFlutter("Voting power ${formatZat(expected.getLong("delegatedAmountZat"))} ZEC")
+        revealFlutter("Full address, ${expected.getString("hotkeyAddress")}")
+        revealFlutter("No funds are sent")
+        revealFlutter("Voting round\n${expected.getString("roundName")}")
+        clickFlutter(FlutterControlId.REVIEW_DELEGATION_DETAILS)
         revealFlutter("Account 0")
         revealFlutter("Zcash testnet")
-        revealFlutter("Delegate ${formatZat(expected.getLong("delegatedAmountZat"))} ZEC")
-        revealFlutter("No funds are sent")
-        revealFlutter("Round\n${expected.getString("roundName")}")
-        revealFlutter("Delegation recipient, ${expected.getString("hotkeyAddress")}")
-        clickFlutter(FlutterControlId.REVIEW_DELEGATION_DETAILS)
-        revealFlutter("Amount before rounding\n${formatZat(expected.getLong("rawAmountZat"))} ZEC")
-        revealFlutter("Snapshot height\n${expected.getInt("snapshotHeight")}")
+        revealFlutter("Amount before rounding")
+        revealFlutter("${formatZat(expected.getLong("rawAmountZat"))} ZEC")
         val members = expected.getJSONArray("memberDelegatedAmountsZat")
         check(members.length() == expected.getInt("memberCount"))
         if (members.length() > 1) repeat(members.length()) { index ->
-            revealFlutter("Part ${index + 1} of ${members.length()}\n${formatZat(members.getLong(index))} ZEC")
+            revealFlutter("Part ${index + 1} of ${members.length()}")
+            revealFlutter("${formatZat(members.getLong(index))} ZEC")
         }
+        revealFlutter("Snapshot height")
+        revealFlutter(expected.getInt("snapshotHeight").toString())
+        revealFlutter("Delegation recipient, ${expected.getString("hotkeyAddress")}")
         clickFlutter(FlutterControlId.ACTION_CLOSE)
     }
 
@@ -3000,9 +3008,11 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow { activity.unifiedCaptures.completeRejected(activity) }
         clickFlutter(FlutterControlId.SETTINGS_ENTRY)
         awaitFlutterScreenText(FlutterScreenId.SETTINGS, "Settings")
-        revealFlutter("Testnet")
-        val toggle = flutterNode(FlutterControlId.SETTINGS_TESTNET, action = true) ?: error("Network switch is not enabled after cancelled scan")
-        check(toggle.isEnabled && toggle.isVisibleToUser)
+        clickFlutter(FlutterControlId.SETTINGS_NETWORK)
+        val option = flutterNode(FlutterControlId.SETTINGS_NETWORK_TESTNET_OPTION, action = true)
+            ?: error("Network selection is not enabled after cancelled scan")
+        check(option.isEnabled && option.isVisibleToUser)
+        clickFlutter(FlutterControlId.ACTION_CLOSE)
         check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
         awaitSigningRoundHome(expectedOwners = 0)
         check(E2EVaultKeys.protectedReads.get() == reads)
