@@ -190,6 +190,9 @@ ThemeData buildAppTheme(Brightness brightness) {
     useMaterial3: true,
     fontFamily: HazeType.uiFamily,
     textTheme: textTheme,
+    progressIndicatorTheme: ProgressIndicatorThemeData(
+      linearTrackColor: raised,
+    ),
     appBarTheme: AppBarTheme(
       backgroundColor: ground,
       foregroundColor: heading,

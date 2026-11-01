@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../data/app_appearance.dart';
 import 'app_appearance_controller.dart';
+import 'app_theme.dart';
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
 import 'vault_icon.dart';
@@ -59,7 +60,10 @@ Future<void> showAppAppearanceSheet(
           if (value != AppAppearance.values.last) const Divider(height: 1),
         ],
         if (controller.busy)
-          const LinearProgressIndicator(semanticsLabel: ScreenCopy.savingTheme),
+          LinearProgressIndicator(
+            color: context.plumForeground,
+            semanticsLabel: ScreenCopy.savingTheme,
+          ),
         if (controller.message case final message?)
           Semantics(liveRegion: true, child: Text(AppCopy.message(message))),
       ],

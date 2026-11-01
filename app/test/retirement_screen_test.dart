@@ -210,6 +210,13 @@ void main() {
                   .color,
               tester.element(find.byType(RetirementScreen)).plumForeground,
             );
+            final progressContext = tester.element(
+              find.byType(LinearProgressIndicator),
+            );
+            final track = ProgressIndicatorTheme.of(progressContext)
+                .linearTrackColor;
+            expect(track, progressContext.raisedSurface);
+            expect(track, isNot(progressContext.seal));
             receipt.complete(RetirementStatus.cancelled);
             await tester.pumpAndSettle();
             expect(find.text('Removal cancelled'), findsOneWidget);

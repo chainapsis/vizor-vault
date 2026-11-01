@@ -156,6 +156,7 @@ void main() {
       await controller.load();
       await tester.pumpWidget(
         MaterialApp(
+          theme: buildAppTheme(Brightness.light),
           home: Builder(
             builder: (context) => Scaffold(
               body: TextButton(
@@ -174,6 +175,15 @@ void main() {
       );
       await tester.pump();
       expect(controller.value, AppAppearance.system);
+      final progress = find.byType(LinearProgressIndicator);
+      final progressContext = tester.element(progress);
+      expect(
+        tester.widget<LinearProgressIndicator>(progress).color,
+        progressContext.plumForeground,
+      );
+      final track = ProgressIndicatorTheme.of(progressContext).linearTrackColor;
+      expect(track, progressContext.raisedSurface);
+      expect(track, isNot(progressContext.seal));
       expect(find.text('Light'), findsOneWidget);
       final light = vaultControlDescendant<ListTile>(
         VaultSemanticIds.settingsThemeLight,
