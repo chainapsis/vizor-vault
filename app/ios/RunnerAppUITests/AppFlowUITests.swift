@@ -1262,13 +1262,57 @@ final class AppFlowUITests: XCTestCase {
     reveal("Full address, " + (try XCTUnwrap(expected["hotkeyAddress"] as? String)))
     recordDesignScreen("\(profile)-review.png")
     tap(identifier: "vault.review.delegation_details")
-    reveal("Amount before rounding\n\(semanticAmount(raw))")
-    reveal("Snapshot height\n" + String(try XCTUnwrap(expected["snapshotHeight"] as? Int)))
+    var detailFields = [
+      (label: "Amount before rounding", value: semanticAmount(raw)),
+      (label: "Snapshot height", value: String(try XCTUnwrap(expected["snapshotHeight"] as? Int))),
+    ]
     if members > 1 {
       let amounts = try XCTUnwrap(expected["memberDelegatedAmountsZat"] as? [Int64])
       XCTAssertEqual(amounts.count, members)
       for (index, value) in amounts.enumerated() {
-        reveal("Part \(index + 1) of \(members)\n\(semanticAmount(value))")
+        detailFields.append((label: "Part \(index + 1) of \(members)", value: semanticAmount(value)))
+      }
+    }
+    func visibleDetailText(_ element: XCUIElement) -> Bool {
+      guard element.exists && element.isEnabled && element.isHittable else { return false }
+      let frame = element.frame
+      return !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.contains(frame)
+    }
+    for field in detailFields {
+      reveal(field.label)
+      let labelQuery = NSPredicate(format: "label == %@", field.label)
+      let labels = app.staticTexts.matching(labelQuery).allElementsBoundByIndex.filter(visibleDetailText)
+      guard labels.count == 1, let label = labels.first else {
+        XCTFail("Delegation details must expose one visible exact label: \(field.label)")
+        return
+      }
+      let labelFrame = label.frame
+      let windows = app.windows.allElementsBoundByIndex.filter { window in
+        window.exists && window.descendants(matching: .staticText).matching(labelQuery)
+          .allElementsBoundByIndex.contains { $0.frame == labelFrame && visibleDetailText($0) }
+      }
+      guard windows.count == 1, let window = windows.first else {
+        XCTFail("Delegation details label must have one app-owned window: \(field.label)")
+        return
+      }
+      let candidates = window.descendants(matching: .staticText)
+        .matching(NSPredicate(format: "label == %@", field.value)).allElementsBoundByIndex
+      let values = candidates.filter { candidate in
+        guard visibleDetailText(candidate) else { return false }
+        let frame = candidate.frame
+        return frame.minX >= labelFrame.maxX &&
+          max(frame.minY, labelFrame.minY) < min(frame.maxY, labelFrame.maxY)
+      }
+      guard values.count == 1 else {
+        let geometry = XCTAttachment(string:
+          "field=\(field.label) expected=\(field.value) label=\(labelFrame) window=\(window.frame)\n" +
+          candidates.map { "value=\($0.label) frame=\($0.frame) visible=\(visibleDetailText($0))" }
+            .joined(separator: "\n"))
+        geometry.name = "voting-details-row-\(field.label)-geometry.txt"
+        geometry.lifetime = .keepAlways
+        add(geometry)
+        XCTFail("Delegation details must show the exact value on the same row to the right of \(field.label)")
+        return
       }
     }
     recordDesignScreen("\(profile)-details.png")
