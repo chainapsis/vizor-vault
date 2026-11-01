@@ -134,6 +134,7 @@ internal data class QrAutoCloseTransactionResult(
 internal enum class QrAutoCloseCancelResult { CLOSED, ABSENT }
 
 internal interface QrAutoCloseCredentialHandoffSession {
+    fun launched(): Boolean
     fun complete(delivery: () -> Unit)
     fun revoke()
 }
@@ -333,7 +334,12 @@ internal class QrAutoClosePreferenceTransactionCoordinator(
                 val prompt = authenticator.authenticate(request.intent) { intent, result ->
                     requestRef.get()?.let { receiveCredential(it, intent, result) }
                 }
-                if (pending === request) request.prompt = prompt else prompt.close()
+                if (pending === request) {
+                    request.prompt = prompt
+                    if (request.handoffSession?.launched() != true) {
+                        settle(request, QrAutoCloseTransactionOutcome.CANCELLED)
+                    }
+                } else prompt.close()
             } catch (_: Exception) {
                 if (pending === request) {
                     settle(request, QrAutoCloseTransactionOutcome.UNAVAILABLE)

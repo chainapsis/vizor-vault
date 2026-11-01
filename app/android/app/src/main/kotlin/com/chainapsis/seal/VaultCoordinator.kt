@@ -123,7 +123,15 @@ internal interface VaultNativeSessions {
 
 internal class VaultBeginRejection(status: Int) : Exception("native_begin_rejected") {
     val code = when (status) {
-        1, 2, 3 -> VaultFailureCode.NATIVE
+        11 -> VaultFailureCode.NETWORK_MISMATCH
+        13 -> VaultFailureCode.RESOURCE_LIMIT
+        19 -> VaultFailureCode.UNSUPPORTED_ADDRESS
+        20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
+        21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
+        1 -> VaultFailureCode.INVALID_INPUT
+        2 -> VaultFailureCode.NATIVE
+        3 -> VaultFailureCode.BINDING_MISMATCH
+        8 -> VaultFailureCode.SIGNING_FAILED
         4 -> VaultFailureCode.BUSY
         5 -> VaultFailureCode.EXPIRED
         7, 14, 15 -> VaultFailureCode.UNAVAILABLE
@@ -248,6 +256,14 @@ internal fun consumeNativeDisplayPacket(packet: ByteArray): ByteArray {
         if (status != 0) {
             if (packet.size != 4) throw VaultFailure(VaultFailureCode.NATIVE)
             throw VaultFailure(when (status) {
+                11 -> VaultFailureCode.NETWORK_MISMATCH
+                13 -> VaultFailureCode.RESOURCE_LIMIT
+                19 -> VaultFailureCode.UNSUPPORTED_ADDRESS
+                20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
+                21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
+                1 -> VaultFailureCode.INVALID_INPUT
+                3 -> VaultFailureCode.BINDING_MISMATCH
+                8 -> VaultFailureCode.SIGNING_FAILED
                 5 -> VaultFailureCode.EXPIRED
                 22 -> VaultFailureCode.UNSUPPORTED_REQUEST
                 23 -> VaultFailureCode.UNSUPPORTED_VERSION
@@ -271,6 +287,14 @@ internal fun consumeNativeAccountDisplayPacket(packet: ByteArray): ByteArray {
         if (status != 0) {
             if (packet.size != 12) throw VaultFailure(VaultFailureCode.NATIVE)
             throw VaultFailure(when (status) {
+                11 -> VaultFailureCode.NETWORK_MISMATCH
+                13 -> VaultFailureCode.RESOURCE_LIMIT
+                19 -> VaultFailureCode.UNSUPPORTED_ADDRESS
+                20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
+                21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
+                1 -> VaultFailureCode.INVALID_INPUT
+                3 -> VaultFailureCode.BINDING_MISMATCH
+                8 -> VaultFailureCode.SIGNING_FAILED
                 5 -> VaultFailureCode.EXPIRED
                 22 -> VaultFailureCode.UNSUPPORTED_REQUEST
                 23 -> VaultFailureCode.UNSUPPORTED_VERSION
@@ -316,6 +340,13 @@ internal fun consumeNativeProductPacket(packet: ByteArray, maximumSize: Int): By
         if (status != 0) {
             if (packet.size != 4) throw VaultFailure(VaultFailureCode.NATIVE)
             throw VaultFailure(when (status) {
+                11 -> VaultFailureCode.NETWORK_MISMATCH
+                13 -> VaultFailureCode.RESOURCE_LIMIT
+                19 -> VaultFailureCode.UNSUPPORTED_ADDRESS
+                20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
+                1 -> VaultFailureCode.INVALID_INPUT
+                3 -> VaultFailureCode.BINDING_MISMATCH
+                8 -> VaultFailureCode.SIGNING_FAILED
                 4 -> VaultFailureCode.BUSY
                 5 -> VaultFailureCode.EXPIRED
                 21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
@@ -544,7 +575,8 @@ internal class AndroidVaultCoordinator(
         retireForInactivity()
     }
 
-    private fun retireForInactivity() {
+    internal fun retireForInactivity() {
+        scheduler.requireMain()
         if (inactivityRetirement == null) {
             val retirement = InactivityRetirement(scheduler.now() + 120_000)
             inactivityRetirement = retirement
@@ -1099,6 +1131,16 @@ internal class AndroidVaultCoordinator(
             4 -> completion(Result.failure(VaultFailure(VaultFailureCode.BUSY)))
             else -> {
                 val failure = VaultFailure(when (status) {
+                    11 -> VaultFailureCode.NETWORK_MISMATCH
+                    13 -> VaultFailureCode.RESOURCE_LIMIT
+                    19 -> VaultFailureCode.UNSUPPORTED_ADDRESS
+                    20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
+                    21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
+                    22 -> VaultFailureCode.UNSUPPORTED_REQUEST
+                    23 -> VaultFailureCode.UNSUPPORTED_VERSION
+                    1 -> VaultFailureCode.INVALID_INPUT
+                    3 -> VaultFailureCode.BINDING_MISMATCH
+                    8 -> VaultFailureCode.SIGNING_FAILED
                     5 -> VaultFailureCode.EXPIRED
                     7, 14, 15 -> VaultFailureCode.UNAVAILABLE
                     else -> VaultFailureCode.NATIVE
@@ -1124,7 +1166,7 @@ internal class AndroidVaultCoordinator(
         try {
             current.timer = scheduler.timeout(maxOf(0, ticket.deadline - scheduler.now())) {
                 if (operation === current && passphraseOwner === parent) {
-                    retire(current, VaultFailure(VaultFailureCode.EXPIRED))
+                    expire(current)
                 }
             }
         } catch (failure: Exception) {
@@ -1561,10 +1603,17 @@ internal class AndroidVaultCoordinator(
         val current = Operation(reservation, intent, completion)
         operation = current
         current.timer = scheduler.timeout(maxOf(0, ticket.deadline - scheduler.now())) {
-            if (operation === current) retire(current, VaultFailure(VaultFailureCode.EXPIRED))
+            expire(current)
         }
         if (intent is Intent.AccountExport) runAccountDisclosure(current) else prepare(current)
         return true
+    }
+
+    private fun expire(current: Operation) {
+        if (operation !== current) return
+        val protectedAction = current.intent !is Intent.AccountExport
+        retire(current, VaultFailure(VaultFailureCode.EXPIRED))
+        if (protectedAction) retireForInactivity()
     }
 
     private fun runAccountDisclosure(current: Operation) {
@@ -1748,8 +1797,13 @@ internal class AndroidVaultCoordinator(
                     current.handoff?.let { credentialHandoff.complete(it, deliver) } ?: deliver()
                 }
             })
-            if (operation === current && current.phase == Phase.AUTHENTICATING) current.prompt = prompt
-            else prompt.close()
+            if (operation === current && current.phase == Phase.AUTHENTICATING) {
+                current.prompt = prompt
+                val ticket = current.handoff
+                if (ticket == null || !credentialHandoff.launched(ticket)) {
+                    retire(current, VaultFailure(VaultFailureCode.CANCELLED))
+                }
+            } else prompt.close()
         } catch (failure: Exception) { retire(current, stableFailure(failure)) }
     }
 
@@ -1857,6 +1911,16 @@ internal class AndroidVaultCoordinator(
                     catch (_: Exception) { -1 }
                     if (status != 0) {
                         val failure = when (status) {
+                            1 -> VaultFailureCode.INVALID_INPUT
+                            3 -> VaultFailureCode.BINDING_MISMATCH
+                            8 -> VaultFailureCode.SIGNING_FAILED
+                            11 -> VaultFailureCode.NETWORK_MISMATCH
+                            13 -> VaultFailureCode.RESOURCE_LIMIT
+                            19 -> VaultFailureCode.UNSUPPORTED_ADDRESS
+                            20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
+                            21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
+                            22 -> VaultFailureCode.UNSUPPORTED_REQUEST
+                            23 -> VaultFailureCode.UNSUPPORTED_VERSION
                             4 -> VaultFailureCode.BUSY
                             5 -> VaultFailureCode.EXPIRED
                             7, 14, 15 -> VaultFailureCode.UNAVAILABLE

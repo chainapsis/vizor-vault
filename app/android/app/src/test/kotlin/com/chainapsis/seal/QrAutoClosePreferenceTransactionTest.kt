@@ -429,6 +429,7 @@ class QrAutoClosePreferenceTransactionTest {
             private val intent: QrAutoCloseDisableIntent,
         ) : QrAutoCloseCredentialHandoffSession {
             private var ended = false
+            override fun launched() = !ended
             override fun complete(delivery: () -> Unit) {
                 if (ended) return
                 ends += End(intent, EndReason.COMPLETED, delivery)
