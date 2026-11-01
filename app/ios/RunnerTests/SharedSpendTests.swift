@@ -3105,7 +3105,13 @@ final class SharedSpendTests: XCTestCase {
         }
         XCTAssertTrue(coordinator.hasCleanupFault)
         XCTAssertFalse(coordinator.hasOwner)
-        XCTAssertThrowsError(try gate.reserveOwner())
+        do {
+          let unexpected = try gate.reserveOwner()
+          unexpected.close()
+          XCTFail("Storage fault must block another owner")
+        } catch {
+          XCTAssertEqual(error as? IOSVaultFailure, .storage)
+        }
       }
     }
   }
