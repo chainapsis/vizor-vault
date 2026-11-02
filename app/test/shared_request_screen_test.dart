@@ -851,6 +851,73 @@ void main() {
     return value;
   }
 
+  if (const bool.fromEnvironment('VAULT2087_NET_CAPTURE')) {
+    for (final viewport in captureViewports) {
+      for (final (direction, pool) in [
+        ('positive', SpendPool.orchard),
+        ('negative', SpendPool.ironwood),
+      ]) {
+        testWidgets('2087 pool net $direction ${viewport.name}', (
+          tester,
+        ) async {
+          configureCaptureViewport(
+            tester,
+            viewport,
+            safeArea: true,
+            devicePixelRatio: 3,
+          );
+          final value = rig(
+            nativeReview: _nativeMigrationReview('mixed-pools'),
+            captureOverlay: true,
+          );
+          await _reachReview(tester, value);
+          final review = (value.controller.review! as SharedSpendReviewReady)
+              .review
+              .review;
+          await tester.ensureVisible(
+            vaultControl(VaultSemanticIds.reviewTransactionDetails),
+          );
+          await tester.tap(
+            vaultControl(VaultSemanticIds.reviewTransactionDetails),
+          );
+          await tester.pumpAndSettle();
+          final row = find.byKey(
+            ValueKey('single-send-funding-${pool.name}-net'),
+          );
+          await Scrollable.ensureVisible(tester.element(row), alignment: .45);
+          await tester.pumpAndSettle();
+          expect(
+            find.descendant(of: row, matching: find.text('Net')),
+            findsOneWidget,
+          );
+          expect(find.text('Net in'), findsNothing);
+          expect(find.text('Net out'), findsNothing);
+          await captureDesignSurface(
+            tester,
+            boundaryKey: value.boundaryKey,
+            scenario: 'pool-net-$direction',
+            viewport: viewport,
+            devicePixelRatio: 3,
+            primaryControls: const [ScreenCopy.close],
+            evidence: {
+              'actualTransactionDetailsSheet': true,
+              'presentationOnly': true,
+              'fixture': 'mixed-pools via SharedRequestScreen',
+              'pool': pool.name,
+              'netZat': review.poolBalances
+                  .singleWhere((b) => b.pool == pool)
+                  .netZat,
+              'feeZat': review.feeZat,
+            },
+          );
+          await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
+          await tester.pumpAndSettle();
+          await _closeController(tester, value.controller);
+        });
+      }
+    }
+  }
+
   for (final viewport in const <CaptureViewport>[
     (
       name: '390-light',
@@ -2569,16 +2636,7 @@ void main() {
       ValueKey('single-send-funding-${netBalance.pool.name}-net'),
     );
     final netLabel = tester.widget<Text>(
-      find.descendant(
-        of: netRow,
-        matching: find.text(
-          netBalance.netZat > 0
-              ? ScreenCopy.netOut
-              : netBalance.netZat < 0
-              ? ScreenCopy.netIn
-              : ScreenCopy.net,
-        ),
-      ),
+      find.descendant(of: netRow, matching: find.text(ScreenCopy.net)),
     );
     expect(netLabel.style!.fontSize, 15);
     expect(netLabel.style!.fontWeight, FontWeight.w500);

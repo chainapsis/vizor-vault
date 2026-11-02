@@ -66,6 +66,77 @@ Widget frame(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
+  for (final (name, pool, absoluteAmount, sign) in [
+    ('positive', SpendPool.orchard, 110000, '+'),
+    ('negative', SpendPool.ironwood, 100000, '\u2212'),
+    ('zero', SpendPool.orchard, 0, ''),
+  ]) {
+    testWidgets('pool net label keeps the $name amount and sign', (
+      tester,
+    ) async {
+      final fields = spendReviewFields('mixed-pools');
+      if (name == 'zero') {
+        // Keep the total outputs and fee unchanged while one active pool nets
+        // to zero; an entirely empty pool would correctly have no visible row.
+        final outputs = fields['outputs'] as List;
+        (outputs[1] as Map)['amount_zat'] = 500000;
+        (outputs[2] as Map)['amount_zat'] = 290000;
+        final balances = fields['pool_balances'] as List;
+        (balances[0] as Map<String, dynamic>).addAll({
+          'output_zat': 500000,
+          'net_zat': 0,
+        });
+        (balances[1] as Map<String, dynamic>).addAll({
+          'output_zat': 490000,
+          'net_zat': 10000,
+        });
+      }
+      final review = SpendReview.fromVerifiedFacts(fields);
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: SpendReviewDetails(
+                review: review,
+                outputs: verifiedSpendOutputs(
+                  review,
+                  AccountDisplayName.defaultAccount0,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final row = find.byKey(ValueKey('single-send-funding-${pool.name}-net'));
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      final label = find.descendant(of: row, matching: find.text('Net'));
+      expect(label, findsOneWidget);
+      final amountFinder = find.descendant(
+        of: row,
+        matching: find.byType(HazeAmountText),
+      );
+      final amount = tester.widget<HazeAmountText>(amountFinder);
+      expect(amount.amount, absoluteAmount);
+      expect(amount.sign, sign);
+      expect(
+        tester.getSemantics(row).label,
+        contains('Net\n$sign${formatZat(absoluteAmount)}'),
+      );
+      expect(find.text('Net in'), findsNothing);
+      expect(find.text('Net out'), findsNothing);
+      expect(review.feeZat, 10000);
+      expect(
+        review.poolBalances.fold<int>(0, (sum, b) => sum + b.netZat),
+        review.feeZat,
+      );
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    });
+  }
   for (final view in [
     (size: const Size(390, 844), scale: 1.0),
     (size: const Size(320, 740), scale: 2.0),

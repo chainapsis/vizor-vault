@@ -548,8 +548,6 @@ abstract final class ScreenCopy {
   static const outputs = 'Outputs';
   static const technicalDetails = 'Technical details';
   static const hashesAndMemoBytes = 'Hashes and memo bytes';
-  static const netOut = 'Net out';
-  static const netIn = 'Net in';
   static const net = 'Net';
   static String inputOrdinal(int index) => 'Input $index';
   static const mixedAddresses = 'Mixed addresses';
@@ -560,9 +558,6 @@ abstract final class ScreenCopy {
   static String staysInAccountVerified(String account) =>
       'Stays in $account · verified by this phone';
   static const keep = 'Keep';
-  static String poolNetOut(String pool) => '$pool net out';
-  static String poolNetIn(String pool) => '$pool net in';
-  static String poolNet(String pool) => '$pool net';
   static String inputCount(int count) =>
       '$count ${count == 1 ? 'input' : 'inputs'}';
 

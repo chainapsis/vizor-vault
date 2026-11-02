@@ -145,11 +145,7 @@ class _SingleSendLowerDetails extends StatelessWidget {
                 ),
                 _SingleSendFactRow(
                   key: ValueKey('single-send-funding-${balance.pool.name}-net'),
-                  label: balance.netZat > 0
-                      ? ScreenCopy.netOut
-                      : balance.netZat < 0
-                      ? ScreenCopy.netIn
-                      : ScreenCopy.net,
+                  label: ScreenCopy.net,
                   amount: balance.netZat.abs(),
                   sign: balance.netZat > 0
                       ? '+'
