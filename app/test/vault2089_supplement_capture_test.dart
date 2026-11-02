@@ -164,12 +164,6 @@ final class _Presentation implements QrPresentationService {
   Future<void> end(String id) async {}
 }
 
-Future<void> _flush([int turns = 12]) async {
-  for (var index = 0; index < turns; index++) {
-    await Future<void>.delayed(Duration.zero);
-  }
-}
-
 Future<void> _pump(WidgetTester tester, [int count = 8]) async {
   for (var index = 0; index < count; index++) {
     await tester.pump();
@@ -358,6 +352,7 @@ Future<void> _phraseFailure(
 }
 
 Future<SharedRequestController> _review(
+  WidgetTester tester,
   RecordingSharedSpendService service, {
   Duration Function()? now,
 }) async {
@@ -370,7 +365,7 @@ Future<SharedRequestController> _review(
   );
   await controller.start();
   service.emitScanReady(controller.operationId!);
-  await _flush();
+  await _pump(tester);
   expect(controller.phase, RequestPhase.reviewing);
   expect(controller.review, isNotNull);
   return controller;
@@ -531,14 +526,14 @@ Future<void> _prepare(
       });
       await app.openRequestReview();
       service.emitScanReady(app.requests.operationId!);
-      await _flush();
+      await _pump(tester);
       await app.requests.approve();
       expect(app.requests.phase, RequestPhase.responded);
       expect(app.requests.remainingRoundExitFence, isNotNull);
       app.onLifecycle(AppLifecycleState.paused);
       await app.closeRequestReview();
       app.onLifecycle(AppLifecycleState.resumed);
-      await _flush();
+      await _pump(tester);
       expect(app.stage, AppStage.shell);
       expect(app.recoveryMessage, AppMessage.remainingRequestsCancelled);
       await tester.pumpWidget(
@@ -572,7 +567,7 @@ Future<void> _prepare(
       };
       final service = RecordingSharedSpendService(canonicalRound: true)
         ..onFinish = (id, binding) async => throw NativeFailure(failure);
-      final controller = await _review(service);
+      final controller = await _review(tester, service);
       addTearDown(() async {
         if (controller.hasOwner) await controller.close(terminal: true);
         controller.dispose();
@@ -675,7 +670,7 @@ Future<void> _prepare(
         'handle': handle,
         'status': 'addressAccepted',
       });
-      await _flush();
+      await _pump(tester);
       expect(controller.phase, AddressPhase.idle);
       expect(
         controller.message?.code,
@@ -710,7 +705,7 @@ Future<void> _prepare(
       var now = Duration.zero;
       final service = RecordingSharedSpendService(canonicalRound: true)
         ..lifetimeOverride = {'kind': 'timed', 'remainingMs': 1000};
-      final controller = await _review(service, now: () => now);
+      final controller = await _review(tester, service, now: () => now);
       addTearDown(() async {
         if (controller.hasOwner) await controller.close(terminal: true);
         controller.dispose();
@@ -732,7 +727,7 @@ Future<void> _prepare(
       await _pump(tester);
       now = const Duration(seconds: 1);
       await tester.pump(const Duration(seconds: 1));
-      await _flush();
+      await _pump(tester);
       await _pump(tester);
       expect(controller.signedResponseExpired, isTrue);
       expect(find.text(ScreenCopy.signedResponseExpired), findsOneWidget);
