@@ -1928,6 +1928,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : VaultSemanticIds.settingsNetworkMainnet,
                 selected: (kSignerNetwork == 'testnet') == testnet,
                 enabled: controller.canSwitchNetwork,
+                button: true,
+                label: testnet ? ShellCopy.testnet : ShellCopy.mainnet,
+                excludeSemantics: true,
+                onTap: controller.canSwitchNetwork
+                    ? () => Navigator.of(context).pop(testnet)
+                    : null,
                 child: HazeRowPress(
                   onTap: controller.canSwitchNetwork
                       ? () => Navigator.of(context).pop(testnet)

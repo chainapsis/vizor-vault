@@ -404,9 +404,33 @@ void main() {
       tester.getSemantics(
         vaultControl(VaultSemanticIds.settingsNetworkMainnet),
       ),
-      isSemantics(isSelected: true),
+      isSemantics(
+        label: 'Mainnet',
+        isSelected: true,
+        isButton: true,
+        hasEnabledState: true,
+        isEnabled: true,
+        hasTapAction: true,
+      ),
     );
-    await tester.tap(testnet);
+    final testnetAction = tester.getSemantics(
+      vaultControl(VaultSemanticIds.settingsNetworkTestnetOption),
+    );
+    expect(
+      testnetAction,
+      isSemantics(
+        label: 'Testnet',
+        isSelected: false,
+        isButton: true,
+        hasEnabledState: true,
+        isEnabled: true,
+        hasTapAction: true,
+      ),
+    );
+    tester.binding.renderViews.single.owner!.semanticsOwner!.performAction(
+      testnetAction.id,
+      SemanticsAction.tap,
+    );
     await tester.pumpAndSettle();
     await precacheVisibleImages(tester);
     await tester.pumpAndSettle();
