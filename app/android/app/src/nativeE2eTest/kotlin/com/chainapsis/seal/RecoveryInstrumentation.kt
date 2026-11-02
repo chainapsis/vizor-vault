@@ -5634,19 +5634,17 @@ class RecoveryInstrumentation : Instrumentation() {
         return activity
     }
 
-    private fun verifyAppNavigation(activity: E2EMainActivity) {
+    private fun launchFlutterCreation(activity: E2EMainActivity) {
         stage = "Flutter bootstrap and preparation"
         clickFlutter(FlutterControlId.SETUP_CREATE)
         clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
         clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
-        stage = "Flutter creation launch and native cancellation"
+        stage = "Flutter creation launch"
         clickFlutter(FlutterControlId.SETUP_CREATE)
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
-        click(activity, R.id.vault_native_recovery_close)
-        revealFlutter("Vault setup cancelled.")
-        // Cancellation copy can precede the post-modal storage barrier. Wait
-        // for the public setup action to be admitted before navigating back.
-        await { flutterNode(FlutterControlId.SETUP_CREATE, action = true) != null }
+    }
+
+    private fun launchFlutterRestorationFromPreparation(activity: E2EMainActivity) {
         stage = "Flutter restoration launch"
         clickFlutter(FlutterControlId.ACTION_BACK)
         awaitFlutter("Prepare this phone")
@@ -5654,6 +5652,16 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("Restore wallet")
         clickFlutter(FlutterControlId.SETUP_RESTORE)
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+    }
+
+    private fun verifyAppNavigation(activity: E2EMainActivity) {
+        launchFlutterCreation(activity)
+        click(activity, R.id.vault_native_recovery_close)
+        revealFlutter("Vault setup cancelled.")
+        // Cancellation copy can precede the post-modal storage barrier. Wait
+        // for the public setup action to be admitted before navigating back.
+        await { flutterNode(FlutterControlId.SETUP_CREATE, action = true) != null }
+        launchFlutterRestorationFromPreparation(activity)
     }
 
     private fun verifyPassphraseWallet(activity: E2EMainActivity, report: Bundle) {
@@ -7497,6 +7505,8 @@ class RecoveryInstrumentation : Instrumentation() {
         waitForIdleSync()
         val directory = java.io.File(activity.filesDir, "polish-catalog").apply { mkdirs() }
         val metrics = JSONArray()
+        var creationFromFlutter = false
+        var catalogSettingsOpen = false
         val serif = activity.assets.open("flutter_assets/assets/fonts/YoungSerif-Regular.ttf").use { it.readBytes() }
         val serifHash = java.security.MessageDigest.getInstance("SHA-256").digest(serif).joinToString("") { "%02x".format(it) }
         check(serif.size == 106608 && serifHash == "42bb2602364b28569fdce5eeb6ab3d81cf8090ba81b211f1229ed69f33155523")
@@ -7802,8 +7812,11 @@ class RecoveryInstrumentation : Instrumentation() {
                     // packet before any generated word can reach a screenshot.
                     override fun words(token: ByteArray) = ByteArray(52).also { it[51] = 102 }
                 }
-                activity.beginCreate()
+                activity.recoveryResult = null
             }
+            // Protected handoff requires the real Dart private-operation owner.
+            launchFlutterCreation(activity)
+            creationFromFlutter = true
             await { recovery() != null }
             record("create-words")
             click(activity, R.id.vault_native_recovery_primary)
@@ -7850,6 +7863,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
                 if (polishCaptureIds == setOf("create-confirm-done")) {
                     closeRecovery()
+                    awaitFlutter("Vault setup cancelled.")
+                    awaitFlutterActions(FlutterControlId.SETUP_CREATE)
                     java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
                     report.putString("polishCatalogDirectory", directory.absolutePath)
                     report.putBoolean("publicFixtureOnly", true)
@@ -7887,10 +7902,11 @@ class RecoveryInstrumentation : Instrumentation() {
                         .put("protected_commit_completed", false)
                         .put("public_display_adapter", "existing_words_only_override_no_generated_words_captured")
                     closeRecovery()
+                    awaitFlutter("Vault setup cancelled.")
+                    awaitFlutterActions(FlutterControlId.SETUP_CREATE)
                     mainNow {
                         check(session.phase == AndroidRecoverySession.Phase.CLOSED)
                         check(activity.testAuth.dialog == null)
-                        check((activity.recoveryResult?.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
                     }
                     metrics.getJSONObject(metrics.length() - 1).put("cancelled_cleanup_passed", true)
                     java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
@@ -7902,6 +7918,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
             }
             closeRecovery()
+            awaitFlutter("Vault setup cancelled.")
+            awaitFlutterActions(FlutterControlId.SETUP_CREATE)
             if (polishChangedWords || polishNativeFollowup) {
                 mainNow { activity.recoveryNativeOverride = PublicDiceRecoveryNative(); activity.beginCreateDice() }
                 await { recovery() != null }
@@ -7933,7 +7951,9 @@ class RecoveryInstrumentation : Instrumentation() {
                 closeRecovery()
             }
         }
-        mainNow { activity.recoveryNativeOverride = null; activity.beginRestore() }
+        mainNow { activity.recoveryNativeOverride = null; activity.recoveryResult = null }
+        if (creationFromFlutter) launchFlutterRestorationFromPreparation(activity)
+        else verifyAppNavigation(activity)
         await { recovery() != null }
         record("restore-entry")
         mainNow {
@@ -7981,21 +8001,31 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             throw failure
         }
-        await { activity.recoveryResult != null && recovery() == null && !activity.nativeVault.isBusy }
-        activity.recoveryResult!!.getOrThrow()
+        awaitLockedHome()
+        check(recovery() == null && !activity.nativeVault.isBusy)
         if (!polishNativeEntryOnly && polishCaptureIds != setOf("passphrase-space")) {
-            var phraseDone: Result<Unit>? = null
-            mainNow { activity.presentPhrase("98".repeat(32)) { phraseDone = it } }
+            openFlutterSettings()
+            catalogSettingsOpen = true
+            revealFlutter("View recovery words")
+            clickFlutter(FlutterControlId.PHRASE_ENTRY)
+            awaitFlutter("View in private")
+            activateFlutterAssistive(FlutterControlId.PHRASE_APPROVE)
+            await { descendants(activity.window.decorView).any { it is AndroidPhraseOverlay } }
             if (polishNativeFollowup) record("phrase-unlock")
             allow(activity)
             await { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 24 }
             record("recovery-words")
-            click(activity, R.id.vault_native_phrase_done); await { phraseDone != null }
-            phraseDone!!.getOrThrow()
+            click(activity, R.id.vault_native_phrase_done)
+            awaitFlutter("Recovery words hidden.")
+            await { !activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay } }
+            awaitFlutterScreen(FlutterScreenId.SETTINGS)
+            revealFlutter("View recovery words")
         }
         if (!polishChangedWords) {
-            var passDone: Result<Unit>? = null
-            mainNow { activity.presentPassphrase("97".repeat(32)) { passDone = it } }
+            if (!catalogSettingsOpen) openFlutterSettings()
+            catalogSettingsOpen = true
+            revealFlutter("Open a passphrase wallet")
+            clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
             await { descendants(activity.window.decorView).any { it is AndroidPassphraseOverlay } }
             if (polishCaptureIds == setOf("passphrase-space")) {
                 mainNow {
@@ -8013,7 +8043,8 @@ class RecoveryInstrumentation : Instrumentation() {
                     check(passphraseInputs(overlay).all { it.editableText.isEmpty() })
                     overlay.close()
                 }
-                await { passDone != null && !activity.nativeVault.isBusy }
+                await { !activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPassphraseOverlay } }
+                awaitFlutterScreen(FlutterScreenId.SETTINGS)
                 metrics.getJSONObject(0).put("matching_space_input_reached_authentication", true)
                     .put("cancelled_cleanup_passed", true)
                 java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
@@ -8059,13 +8090,16 @@ class RecoveryInstrumentation : Instrumentation() {
                 record("passphrase-space")
             }
             mainNow { descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single().close() }
-            await { passDone != null }
+            await { !activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPassphraseOverlay } }
+            awaitFlutterScreen(FlutterScreenId.SETTINGS)
         }
         if (polishAppearance != null || polishNativeFollowup) {
             await { !activity.nativeVault.isBusy && !AndroidVaultStorageGate.process.hasForeignOwner(null) &&
                 !AndroidVaultStorageGate.process.removalPending }
-            var retirementDone: Result<VaultRetirementOutcome>? = null
-            mainNow { activity.presentRetirement("96".repeat(32)) { retirementDone = it } }
+            if (!catalogSettingsOpen) openFlutterSettings()
+            clickFlutter(FlutterControlId.RETIREMENT_ENTRY)
+            awaitFlutter("Remove this wallet?")
+            activateFlutterAssistive(FlutterControlId.RETIREMENT_APPROVE)
             await { descendants(activity.window.decorView).any { it is AndroidRetirementOverlay } }
             record("remove-native-confirmation")
             if (polishNativeFollowup) {
@@ -8079,8 +8113,12 @@ class RecoveryInstrumentation : Instrumentation() {
                 } == true }
             }
             click(activity, R.id.vault_native_retirement_keep)
-            await { retirementDone != null && descendants(activity.window.decorView).none { it is AndroidRetirementOverlay } }
-            check(retirementDone!!.getOrThrow() == VaultRetirementOutcome.CANCELLED)
+            await { descendants(activity.window.decorView).none { it is AndroidRetirementOverlay } &&
+                !activity.nativeVault.isBusy && !AndroidVaultStorageGate.process.removalPending }
+            awaitFlutter("Removal cancelled")
+            awaitFlutterActions(FlutterControlId.RETIREMENT_KEEP)
+            clickFlutter(FlutterControlId.RETIREMENT_KEEP)
+            revealFlutter("View recovery words")
         }
         if (polishNativeEntryOnly || polishNativeFollowup) {
             mainNow {
