@@ -288,7 +288,7 @@ void main() {
     testWidgets(
       '320 text200 preserves full preview and reachable Save $brightness',
       (t) async {
-        final store = _Store()..value = HomeArt.camp;
+        final store = _Store()..value = HomeArt.stamp;
         final controller = HomeArtController(store);
         addTearDown(controller.dispose);
         await controller.load();
@@ -310,8 +310,8 @@ void main() {
           t.getRect(find.byKey(const ValueKey('home-image-save'))).bottom,
           lessThanOrEqualTo(size.height - 34),
         );
-        expect(preview.layouts[HomeArt.camp]!.constraints, size);
-        expect(preview.layouts[HomeArt.camp]!.media.textScaler.scale(15), 30);
+        expect(preview.layouts[HomeArt.stamp]!.constraints, size);
+        expect(preview.layouts[HomeArt.stamp]!.media.textScaler.scale(15), 30);
         await t.drag(
           find.byType(SingleChildScrollView).first,
           const Offset(0, -250),
@@ -425,30 +425,30 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
-  testWidgets('seventh image keeps its neighbour and saves for reopening', (
+  testWidgets('sixth image keeps its neighbour and saves for reopening', (
     t,
   ) async {
     final semantics = t.ensureSemantics();
     try {
-      final store = _Store()..value = HomeArt.camp;
+      final store = _Store()..value = HomeArt.seer;
       final controller = HomeArtController(store);
       addTearDown(controller.dispose);
       await controller.load();
       await _open(t, controller, _Preview());
       await _next(t);
       expect(
-        find.bySemanticsLabel('Knight sealing the letter, 7 of 7'),
+        find.bySemanticsLabel('Knight sealing the letter, 6 of 6'),
         findsOneWidget,
       );
       expect(
-        find.byKey(const ValueKey('home-image-card-camp')),
+        find.byKey(const ValueKey('home-image-card-seer')),
         findsOneWidget,
       );
       expect(
         t.getSize(find.byKey(const ValueKey('home-image-dot-stamp'))),
         const Size(18, 6),
       );
-      expect(controller.value, HomeArt.camp);
+      expect(controller.value, HomeArt.seer);
       expect(store.writes, isEmpty);
       await t.tap(find.byKey(const ValueKey('home-image-save')));
       await t.pumpAndSettle();
@@ -474,7 +474,7 @@ void main() {
         await controller.load();
         await _open(t, controller, _Preview(), reduced: true);
         expect(
-          find.bySemanticsLabel('Sealed letter at dawn, 1 of 7'),
+          find.bySemanticsLabel('Sealed letter at dawn, 1 of 6'),
           findsOneWidget,
         );
         expect(

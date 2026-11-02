@@ -76,9 +76,9 @@ void main() {
     final replacement = HomeArtController(replacementStore);
     addTearDown(replacement.dispose);
     await replacement.load();
-    expect(await replacement.select(HomeArt.camp), isTrue);
+    expect(await replacement.select(HomeArt.stamp), isTrue);
     expect(replacement.loaded, isTrue);
-    expect(replacementStore.value, HomeArt.camp);
+    expect(replacementStore.value, HomeArt.stamp);
   });
 
   test(
@@ -141,7 +141,7 @@ void main() {
     final reading = HomeArtController(readStore);
     final load = reading.load();
     reading.dispose();
-    readStore.readGate!.complete(HomeArt.camp);
+    readStore.readGate!.complete(HomeArt.stamp);
     await load;
     expect(reading.value, HomeArt.letter);
     expect(reading.loaded, isFalse);

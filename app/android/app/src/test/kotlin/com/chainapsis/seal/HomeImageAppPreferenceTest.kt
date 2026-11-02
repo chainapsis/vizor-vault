@@ -64,7 +64,7 @@ class HomeImageAppPreferenceTest {
         assertEquals(mapOf("version" to 1, "homeImage" to "letter"), read(activity).value)
         assertTrue(prefs.all.isEmpty())
         AppAppearance.write(activity, AppAppearance.Theme.DARK)
-        assertEquals(listOf("letter", "ronin", "dragon", "warden", "seer", "camp", "stamp"), AppAppearance.HomeImage.entries.map { it.wire })
+        assertEquals(listOf("letter", "ronin", "dragon", "warden", "seer", "stamp"), AppAppearance.HomeImage.entries.map { it.wire })
         for (choice in AppAppearance.HomeImage.entries) {
             val result = Reply().also { reply -> reply.beforeSuccess = {
                 assertEquals(choice.wire, prefs.getString("vault_ui_home_art", null))
@@ -96,7 +96,7 @@ class HomeImageAppPreferenceTest {
             val reply = read(activity, args)
             assertEquals("invalid_argument", reply.code); assertNull(reply.value); assertEquals(1, reply.count)
         }
-        val badValues = listOf(null, true, 1, "", "Letter", "next", "../letter", "letter\u0000", " ronin")
+        val badValues = listOf(null, true, 1, "", "Letter", "camp", "next", "../letter", "letter\u0000", " ronin")
         val writes = badValues.map { mapOf("version" to 1, "homeImage" to it) } + listOf(
             mapOf("version" to 1L, "homeImage" to "letter"), mapOf("version" to true, "homeImage" to "letter"),
             mapOf("version" to 1, "homeImage" to "letter", "network" to 0), mapOf("version" to 1, "avatar" to "letter"),
@@ -114,7 +114,7 @@ class HomeImageAppPreferenceTest {
 
     @Test fun corruptStoredValuesFailInsteadOfSilentlyDefaulting() = withActivity { activity ->
         val prefs = preferences(activity)
-        for (value in listOf<Any>("unknown", "Letter", 7, true)) {
+        for (value in listOf<Any>("camp", "unknown", "Letter", 7, true)) {
             val editor = prefs.edit()
             when (value) {
                 is String -> editor.putString("vault_ui_home_art", value)
@@ -126,8 +126,8 @@ class HomeImageAppPreferenceTest {
             assertEquals("home_image_unavailable", reply.code); assertNull(reply.value); assertEquals(1, reply.count)
             assertEquals(value, prefs.all["vault_ui_home_art"])
         }
-        assertNull(write(activity, "camp").code)
-        assertEquals(mapOf("version" to 1, "homeImage" to "camp"), read(activity).value)
+        assertNull(write(activity, "stamp").code)
+        assertEquals(mapOf("version" to 1, "homeImage" to "stamp"), read(activity).value)
     }
 
     @Test fun failedCommitDoesNotSendSuccessEvenWhenMemoryMatches() = withActivity { activity ->
@@ -158,13 +158,13 @@ class HomeImageAppPreferenceTest {
                         editor.putString(key, value); return this
                     }
                     override fun commit(): Boolean {
-                        editor.putString("vault_ui_home_art", "camp"); return editor.commit()
+                        editor.putString("vault_ui_home_art", "stamp"); return editor.commit()
                     }
                 }
             }
         })
         val reply = write(activity, "dragon")
-        assertEquals("camp", prefs.getString("vault_ui_home_art", null))
+        assertEquals("stamp", prefs.getString("vault_ui_home_art", null))
         assertEquals("home_image_unavailable", reply.code); assertNull(reply.value); assertEquals(1, reply.count)
     }
 

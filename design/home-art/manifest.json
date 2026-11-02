@@ -6,7 +6,6 @@
   "dragon",
   "warden",
   "seer",
-  "camp",
   "stamp"
  ],
  "home": {
@@ -80,27 +79,13 @@
    ],
    "zcash_symbol": "crystal ball"
   },
-  "camp": {
-   "file": "home_camp.webp",
-   "size": [
-    1296,
-    2304
-   ],
-   "sha256": "912cf099257a9644ad15ed0e39580b1c0f33fd9696a506d733d1c149bf4eb479",
-   "draft_name": "Knight and kitten at the campfire",
-   "alignment": [
-    0,
-    -0.2
-   ],
-   "zcash_symbol": "shield"
-  },
   "stamp": {
    "file": "home_stamp.webp",
    "size": [
     1296,
     2304
    ],
-   "sha256": "e9b70cc388cb59bee7bdb1c95be2cc5dc94a6a31ab3dafbee49b25171f4a6021",
+   "sha256": "7e9d4b865cf91bf20c3eadceefa19d030e1d52ede5c8686e8e745642cd0f2353",
    "draft_name": "Knight sealing the letter",
    "alignment": [
     0,
@@ -116,14 +101,14 @@
     1536,
     864
    ],
-   "sha256": "2796ca0769a5790b0cf9b287f694da63601c282005deb1961a89e217f36bd57a",
+   "sha256": "f897d267516e579311d94867be56fd290837725dd915bc88d1de887eca556633",
    "alignment": [
     0,
-    0.3
+    0.4
    ],
    "treatment": "spotlight",
    "spotlight": {
-    "center_x": 0.74,
+    "center_x": 0.76,
     "accent": "#5E2A2E",
     "source": "source/scan_letter_1536x864.png"
    }
@@ -134,14 +119,14 @@
     1536,
     864
    ],
-   "sha256": "36127d3960223621d2b0b611569c1887193cc749151ab0210bb3e92052ba7426",
+   "sha256": "65ef09aa59eb5b0c7fa6938112c0abd452164baeed1689d72c137d66edb19d6a",
    "alignment": [
     0,
-    -0.3
+    -0.18
    ],
    "treatment": "spotlight",
    "spotlight": {
-    "center_x": 0.69,
+    "center_x": 0.72,
     "accent": "#2A3866",
     "source": "source/scan_ronin_1536x864.png"
    }
@@ -170,14 +155,14 @@
     1536,
     864
    ],
-   "sha256": "617ec08e2c928929035c3af7066a8d422034b59ea68493d4f5aeb9b78e433db2",
+   "sha256": "2b5f968ba81ab9e5a27cc25fdadd2758b6f2c9556f1bf5e4a84e08da84551d76",
    "alignment": [
     0,
-    -0.38
+    0.3
    ],
    "treatment": "spotlight",
    "spotlight": {
-    "center_x": 0.68,
+    "center_x": 0.71,
     "accent": "#22351F",
     "source": "source/scan_warden_1536x864.png"
    }
@@ -188,20 +173,20 @@
     1536,
     864
    ],
-   "sha256": "657dae7102e867b5c7f5792021fa264fb88b8eb20df55371504d6c2722e43ecf",
+   "sha256": "0f3dfd01292fbf85152250105148f5c9379d93c9c236cbfcf6290db526ca960c",
    "alignment": [
     0,
-    -0.5
+    0.38
    ],
    "treatment": "spotlight",
    "spotlight": {
-    "center_x": 0.69,
+    "center_x": 0.67,
     "accent": "#1F2E5C",
     "source": "source/scan_seer_1536x864.png"
    }
   },
-  "camp": {
-   "file": "scan_camp.webp",
+  "stamp": {
+   "file": "scan_stamp.webp",
    "size": [
     1536,
     864
@@ -215,28 +200,10 @@
    "spotlight": {
     "center_x": 0.76,
     "accent": "#1B2A44",
-    "source": "source/scan_camp_1536x864.png"
-   }
-  },
-  "stamp": {
-   "file": "scan_stamp.webp",
-   "size": [
-    1536,
-    864
-   ],
-   "sha256": "9a9f105040c9ffba058a7a9755fd5584c75ac02b63fd7c3fd51879c341b8bb79",
-   "alignment": [
-    0,
-    0.3
-   ],
-   "treatment": "spotlight",
-   "spotlight": {
-    "center_x": 0.74,
-    "accent": "#5A2430",
     "source": "source/scan_stamp_1536x864.png"
    }
   }
  },
  "scan_shade": "linear-gradient 90deg #141818 84% at 0, 55% at 45%, 12% at 100%",
- "notes": "Home: BoxFit.cover, Alignment(0, focus*2-1). Scan: BoxFit.cover, Alignment(0, scanY*2-1). Names are draft copy. Scan pictures (2071): spotlight baked into the file; only the prop stays sharp inside a soft circle, the rest fades to the art's dark accent. Same alignment as before."
+ "notes": "Home: BoxFit.cover, Alignment(0, focus*2-1). Scan: BoxFit.cover, Alignment(0, scanY*2-1). Names are draft copy. Scan pictures (2071): spotlight baked into the file; only the prop stays sharp inside a soft circle, the rest fades to the art's dark accent. Same alignment as before. 2085 (2026-11-02): camp removed; stamp scan = former camp scan; new scan pictures for letter (sealed scroll), ronin (sword guard), seer (tarot cards) and warden (gate padlock). Previous files in previous-20261102/. Home stamp redrawn from the approved picture without the stray wax under the stamp."
 }

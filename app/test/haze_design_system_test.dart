@@ -149,6 +149,14 @@ void main() {
 
   test('Welcome artwork and display font are locally bundled', () async {
     final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+    expect(HomeArt.values.map((art) => art.name), [
+      'letter',
+      'ronin',
+      'dragon',
+      'warden',
+      'seer',
+      'stamp',
+    ]);
     expect(
       manifest.listAssets(),
       containsAll([

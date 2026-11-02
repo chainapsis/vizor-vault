@@ -14,7 +14,7 @@ import 'support/connection_state_fake.dart';
 import 'support/custody_fakes.dart';
 
 class _Store implements HomeArtStore {
-  HomeArt value = HomeArt.camp;
+  HomeArt value = HomeArt.stamp;
   int reads = 0, writes = 0;
   @override
   Future<HomeArt> read() async {
@@ -64,11 +64,11 @@ void main() {
         HomeArtScope.maybeOf(t.element(find.byType(ProductShell))),
         same(art),
       );
-      expect(art.value, HomeArt.camp);
+      expect(art.value, HomeArt.stamp);
       shell.controller.onLifecycle(AppLifecycleState.paused);
       shell.controller.onLifecycle(AppLifecycleState.resumed);
       await t.pump();
-      expect(art.value, HomeArt.camp);
+      expect(art.value, HomeArt.stamp);
       expect(store.reads, 1);
       expect(store.writes, 0);
       await t.pumpWidget(const SizedBox.shrink());

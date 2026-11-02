@@ -17,7 +17,6 @@ abstract final class ScreenCopy {
     'dragon': 'Dragon guarding the hoard',
     'warden': 'Warden with the book',
     'seer': 'Seer at the crystal ball',
-    'camp': 'Knight and kitten at the campfire',
     'stamp': 'Knight sealing the letter',
   };
   static const networkLabel = 'Network';

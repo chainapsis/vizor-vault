@@ -869,7 +869,7 @@ private final class DroppedHomeImageDefaults: UserDefaults {
 final class AppHomeImageTests: XCTestCase {
   func testAppHomeImageParsesOnlyExactVersionShapeAndKnownIds() {
     XCTAssertEqual(IOSAppHomeImage.allCases.map(\.rawValue),
-      ["letter", "ronin", "dragon", "warden", "seer", "camp", "stamp"])
+      ["letter", "ronin", "dragon", "warden", "seer", "stamp"])
     XCTAssertEqual(IOSAppHomeImageCommand.parse(method: "vaultHomeImageRead", arguments: ["version": 1]), .read)
     for image in IOSAppHomeImage.allCases {
       XCTAssertEqual(IOSAppHomeImageCommand.parse(method: "vaultHomeImageWrite",
@@ -882,7 +882,8 @@ final class AppHomeImageTests: XCTestCase {
     for arguments: [String: Any] in [["version": 1], ["version": true, "homeImage": "letter"],
       ["version": 1.0, "homeImage": "letter"], ["version": 1, "homeImage": "LETTER"],
       ["version": 1, "homeImage": "01"], ["version": 1, "homeImage": NSNull()],
-      ["version": 1, "homeImage": "other"], ["version": 1, "homeImage": "camp", "network": 1]] {
+      ["version": 1, "homeImage": "other"], ["version": 1, "homeImage": "camp"],
+      ["version": 1, "homeImage": "camp", "network": 1]] {
       XCTAssertNil(IOSAppHomeImageCommand.parse(method: "vaultHomeImageWrite", arguments: arguments))
     }
     XCTAssertNil(IOSAppHomeImageCommand.parse(method: "other", arguments: ["version": 1]))
@@ -918,7 +919,7 @@ final class AppHomeImageTests: XCTestCase {
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let store = IOSAppHomeImageStore(defaults: defaults)
-    for value: Any in ["other", "LETTER", "", 1, true, Data([7]), ["letter"], ["homeImage": "letter"]] {
+    for value: Any in ["camp", "other", "LETTER", "", 1, true, Data([7]), ["letter"], ["homeImage": "letter"]] {
       defaults.set(value, forKey: IOSAppHomeImageStore.key)
       XCTAssertThrowsError(try IOSAppHomeImageCommand.read.apply(to: store))
     }
@@ -947,13 +948,13 @@ final class AppHomeImageTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: root) }
     let image = IOSAppHomeImageStore(defaults: defaults), vault = IOSVaultPresentationStore(directory: root)
     _ = try vault.bindFresh()
-    _ = try image.write(.camp)
+    _ = try image.write(.stamp)
     _ = try vault.bindFresh(setup: IOSVaultSetupMetadata(origin: .restored, month: "2026-10"))
-    XCTAssertEqual(try image.read(), .camp)
+    XCTAssertEqual(try image.read(), .stamp)
     try vault.clear()
-    XCTAssertEqual(try image.read(), .camp)
+    XCTAssertEqual(try image.read(), .stamp)
     _ = try vault.bindFresh()
-    XCTAssertEqual(try image.read(), .camp)
+    XCTAssertEqual(try image.read(), .stamp)
     XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("home-image").path))
   }
 
@@ -968,7 +969,7 @@ final class AppHomeImageTests: XCTestCase {
     }
     defaults.readback = "other"
     XCTAssertThrowsError(try IOSAppHomeImageCommand.write(.ronin).apply(to: store))
-    defaults.readback = "camp"
+    defaults.readback = "stamp"
     XCTAssertThrowsError(try IOSAppHomeImageCommand.write(.letter).apply(to: store))
   }
 }
