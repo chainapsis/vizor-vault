@@ -89,7 +89,15 @@ class _RevealConsentState extends State<RevealConsent> {
           identifier: widget.cancelSemanticsIdentifier ?? 'vault.action.close',
         ),
       ),
-      body: SafeArea(child: HazePage(child: widget.body ?? _content(context))),
+      body: SafeArea(
+        child: HazePage(
+          verticalInset: 0,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: widget.body ?? _content(context),
+          ),
+        ),
+      ),
       bottomNavigationBar: ReviewApprovalDock(
         showCancel: false,
         binding: '${widget.binding}-$_attempt',

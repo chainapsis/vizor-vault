@@ -161,7 +161,7 @@ void main() {
 
   for (final count in [2, 8, 9]) {
     testWidgets(
-      'response card keeps controls and its $count-part position together',
+      'response card keeps its $count-part controls without position marks',
       (tester) async {
         final source = _FakeSource(count);
         await _showFirst(tester, source);
@@ -175,37 +175,15 @@ void main() {
                 .bottom,
           ),
         );
-        if (count <= 8) {
-          expect(
-            find.byKey(const ValueKey('response-position-bar')),
-            findsNothing,
-          );
-          expect(
-            tester.getSize(find.byKey(const ValueKey('response-position-0'))),
-            Size((240 - (count - 1) * 4) / count, 3),
-          );
-        } else {
-          expect(
-            tester
-                .getSize(find.byKey(const ValueKey('response-position-bar')))
-                .width,
-            240,
-          );
-          expect(
-            tester
-                .getSize(find.byKey(const ValueKey('response-position-bar')))
-                .height,
-            3,
-          );
-          expect(
-            tester
-                .getSize(
-                  find.byKey(const ValueKey('response-position-segment')),
-                )
-                .width,
-            closeTo(240 / count, .01),
-          );
-        }
+        expect(
+          find.byKey(const ValueKey('response-position-bar')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('response-position-segment')),
+          findsNothing,
+        );
+        expect(find.byKey(const ValueKey('response-position-0')), findsNothing);
         expect(find.byTooltip('Pause'), findsOneWidget);
         expect(find.byTooltip('Next'), findsNothing);
         expect(find.text('Pause'), findsOneWidget);
@@ -226,41 +204,13 @@ void main() {
           playButton.style!.foregroundColor!.resolve({}),
           const Color(0xFF141818),
         );
-        if (count <= 8) {
-          expect(
-            tester.getSize(find.byKey(const ValueKey('response-position-1'))),
-            Size((240 - (count - 1) * 4) / count, 3),
-          );
-        }
-        if (count == 9) {
-          await tester.pumpWidget(
-            const MaterialApp(
-              home: Scaffold(
-                body: ResponseQrControls(
-                  index: 31,
-                  count: 32,
-                  playing: false,
-                  onTogglePlaying: null,
-                  onNext: null,
-                ),
-              ),
-            ),
-          );
-          final bar = tester.getRect(
-            find.byKey(const ValueKey('response-position-bar')),
-          );
-          final segment = tester.getRect(
-            find.byKey(const ValueKey('response-position-segment')),
-          );
-          expect(segment.width, closeTo(bar.width * .06, .01));
-          expect(segment.right, closeTo(bar.right, .01));
-        }
+        expect(find.byKey(const ValueKey('response-position-1')), findsNothing);
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );
   }
 
-  testWidgets('response padding preserves the QR budget and B-line geometry', (
+  testWidgets('response padding preserves the QR budget without a B-line', (
     tester,
   ) async {
     for (final padding in [28.0, 20.0]) {
@@ -281,22 +231,13 @@ void main() {
       final code = tester.getRect(_plate);
       final painter =
           tester.widget<CustomPaint>(_plate).painter as QrMatrixPainter;
-      final first = tester.getRect(
-        find.byKey(const ValueKey('response-position-0')),
-      );
-      final second = tester.getRect(
-        find.byKey(const ValueKey('response-position-1')),
-      );
       expect(plate.size, const Size.square(358));
       expect(code.size, Size.square(358 - 2 * padding));
       expect(code.left - plate.left, padding);
       expect(code.top - plate.top, padding);
       expect(painter.quietZoneOutside, padding);
-      expect(first.left - plate.left, 20);
-      expect(first.top - plate.bottom, 14);
-      expect(first.size, const Size(76.5, 3));
-      expect(second.left - first.right, 4);
-      expect(tester.getRect(_playPause).top - first.bottom, 12);
+      expect(find.byKey(const ValueKey('response-position-0')), findsNothing);
+      expect(tester.getRect(_playPause).top - plate.bottom, 14);
       expect(tester.getSize(_playPause).height, 44);
       expect(
         tester.getRect(_controls).right - tester.getRect(_playPause).right,
@@ -306,7 +247,7 @@ void main() {
     }
   });
 
-  testWidgets('response position is discrete and honors reduced motion', (
+  testWidgets('response controls omit position marks in both motion modes', (
     tester,
   ) async {
     for (final reduced in [false, true]) {
@@ -331,23 +272,14 @@ void main() {
             ),
           ),
         );
-        final expected = reduced
-            ? Duration.zero
-            : const Duration(milliseconds: 140);
-        final position = count <= 8
-            ? find.byKey(const ValueKey('response-position-0'))
-            : find.byKey(const ValueKey('response-position-segment'));
-        if (count <= 8) {
-          expect(tester.widget<AnimatedContainer>(position).duration, expected);
-        } else {
-          expect(
-            tester.widget<AnimatedPositioned>(position).duration,
-            expected,
-          );
-        }
-        final before = tester.getRect(position);
+        expect(find.byKey(const ValueKey('response-position-0')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('response-position-segment')),
+          findsNothing,
+        );
+        final before = tester.getRect(_controls);
         await tester.pump(const Duration(seconds: 1));
-        expect(tester.getRect(position), before);
+        expect(tester.getRect(_controls), before);
         expect(find.byType(IconButton), findsNothing);
         expect(find.text('Pause'), findsOneWidget);
         expect(_next, findsNothing);

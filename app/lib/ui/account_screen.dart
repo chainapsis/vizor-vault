@@ -95,59 +95,78 @@ class AccountScreen extends StatelessWidget {
         body: SafeArea(
           child: HazePage(
             verticalInset: 0,
-            child: ScrollAffordance(
-              builder: (scroll) => SingleChildScrollView(
-                controller: scroll,
-                padding: const EdgeInsets.only(top: 20, bottom: 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (displayId != null)
-                      QrPresentationSurface(
-                        boostBrightness: false,
-                        key: ObjectKey(display),
-                        service: presentationService ?? _platformPresentation,
-                        id: displayId,
-                        preparing: QrFramePlayer(
-                          key: const ValueKey('account-qr-preparing'),
-                          frames: display.frames,
-                          isClosed: () => display.isClosed,
-                          label: ScreenCopy.accountQr,
-                          preparing: true,
-                          semanticsIdentifierForPosition:
-                              VaultSemanticIds.qrAccountFrame,
-                          maxSide: double.infinity,
-                          quietZoneInPlate: true,
-                          platePadding: 20,
-                          showControls: display.frameCount > 1,
-                        ),
-                        onUnavailable: (_) {
-                          if (controller.accountDisplayId == displayId &&
-                              identical(controller.accountDisplay, display)) {
-                            unawaited(controller.closeAccountReveal());
-                          }
-                        },
-                        child: QrFramePlayer(
-                          frames: display.frames,
-                          isClosed: () => display.isClosed,
-                          label: ScreenCopy.accountQr,
-                          maxSide: double.infinity,
-                          quietZoneInPlate: true,
-                          platePadding: 20,
-                          showControls: display.frameCount > 1,
-                          semanticsIdentifierForPosition:
-                              VaultSemanticIds.qrAccountFrame,
-                        ),
+            child: LayoutBuilder(
+              builder: (context, bounds) => ScrollAffordance(
+                builder: (scroll) => SingleChildScrollView(
+                  controller: scroll,
+                  padding: const EdgeInsets.only(top: 20, bottom: 16),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: bounds.maxHeight > 36
+                          ? bounds.maxHeight - 36
+                          : 0,
+                    ),
+                    child: Align(
+                      alignment: const Alignment(0, -0.2),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (displayId != null)
+                            QrPresentationSurface(
+                              boostBrightness: false,
+                              key: ObjectKey(display),
+                              service:
+                                  presentationService ?? _platformPresentation,
+                              id: displayId,
+                              preparing: QrFramePlayer(
+                                key: const ValueKey('account-qr-preparing'),
+                                frames: display.frames,
+                                isClosed: () => display.isClosed,
+                                label: ScreenCopy.accountQr,
+                                preparing: true,
+                                semanticsIdentifierForPosition:
+                                    VaultSemanticIds.qrAccountFrame,
+                                maxSide: double.infinity,
+                                quietZoneInPlate: true,
+                                platePadding: 20,
+                                showControls: display.frameCount > 1,
+                              ),
+                              onUnavailable: (_) {
+                                if (controller.accountDisplayId == displayId &&
+                                    identical(
+                                      controller.accountDisplay,
+                                      display,
+                                    )) {
+                                  unawaited(controller.closeAccountReveal());
+                                }
+                              },
+                              child: QrFramePlayer(
+                                frames: display.frames,
+                                isClosed: () => display.isClosed,
+                                label: ScreenCopy.accountQr,
+                                maxSide: double.infinity,
+                                quietZoneInPlate: true,
+                                platePadding: 20,
+                                showControls: display.frameCount > 1,
+                                semanticsIdentifierForPosition:
+                                    VaultSemanticIds.qrAccountFrame,
+                              ),
+                            ),
+                          const SizedBox(height: 18),
+                          scope,
+                          const SizedBox(height: 8),
+                          _WalletStartLine(metadata: controller.setupMetadata),
+                          if (controller.hasTimedAccountDisplay) ...[
+                            const SizedBox(height: 8),
+                            Center(
+                              child: _AccountQrTimeLeft(controller: controller),
+                            ),
+                          ],
+                        ],
                       ),
-                    const SizedBox(height: 18),
-                    scope,
-                    const SizedBox(height: 8),
-                    _WalletStartLine(metadata: controller.setupMetadata),
-                    if (controller.hasTimedAccountDisplay) ...[
-                      const SizedBox(height: 8),
-                      Center(child: _AccountQrTimeLeft(controller: controller)),
-                    ],
-                  ],
+                    ),
+                  ),
                 ),
               ),
             ),

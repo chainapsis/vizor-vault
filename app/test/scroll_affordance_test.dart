@@ -247,6 +247,50 @@ void main() {
     },
   );
 
+  for (final overflow in [0.0, 12.0, 23.0, 24.0]) {
+    testWidgets('overflow $overflow keeps the 24px fade threshold', (
+      tester,
+    ) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topCenter,
+              child: SizedBox(
+                height: 200,
+                child: ScrollAffordance(
+                  controller: controller,
+                  builder: (scroll) => SingleChildScrollView(
+                    controller: scroll,
+                    child: SizedBox(height: 200 + overflow),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(controller.position.maxScrollExtent, overflow);
+      expect(
+        find.byKey(const ValueKey('scroll-bottom-fade')),
+        overflow >= 24 ? findsOneWidget : findsNothing,
+      );
+      if (overflow > 0) {
+        controller.jumpTo(overflow / 2);
+        await tester.pumpAndSettle();
+        expect(controller.offset, overflow / 2);
+        expect(
+          find.byKey(const ValueKey('scroll-top-fade')),
+          overflow >= 24 ? findsOneWidget : findsNothing,
+        );
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('short content needs no fade', (tester) async {
     await tester.pumpWidget(
       MaterialApp(

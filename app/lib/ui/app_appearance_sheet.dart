@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../data/app_appearance.dart';
 import 'app_appearance_controller.dart';
 import 'app_theme.dart';
+import 'haze_sheet.dart' show HazeRowPress;
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
 import 'vault_icon.dart';
@@ -33,14 +34,7 @@ Future<void> showAppAppearanceSheet(
             identifier: _themeIdentifier(value),
             selected: controller.value == value,
             enabled: !controller.busy,
-            child: ListTile(
-              enabled: !controller.busy,
-              contentPadding: EdgeInsets.zero,
-              minTileHeight: 52,
-              title: Text(AppAppearanceController.labelFor(value)),
-              trailing: controller.value == value
-                  ? const VaultIcon(VaultGlyph.check)
-                  : null,
+            child: HazeRowPress(
               onTap: controller.busy
                   ? null
                   : () async {
@@ -55,6 +49,16 @@ Future<void> showAppAppearanceSheet(
                         navigator.pop();
                       }
                     },
+              child: ListTile(
+                enabled: !controller.busy,
+                contentPadding: EdgeInsets.zero,
+                minTileHeight: 52,
+                title: Text(AppAppearanceController.labelFor(value)),
+                trailing: controller.value == value
+                    ? const VaultIcon(VaultGlyph.check)
+                    : null,
+                onTap: null,
+              ),
             ),
           ),
           if (value != AppAppearance.values.last) const Divider(height: 1),

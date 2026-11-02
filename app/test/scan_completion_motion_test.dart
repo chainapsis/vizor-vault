@@ -74,7 +74,7 @@ void main() {
     );
   });
 
-  testWidgets('verification then circle then stroke gates one success haptic', (
+  testWidgets('verification exits directly with one success haptic', (
     tester,
   ) async {
     final rig = _ScanRig();
@@ -84,31 +84,10 @@ void main() {
     expect(haptics, isEmpty, reason: 'Ring completion is not verification.');
     await tester.pump(const Duration(milliseconds: 90));
     expect(rig.visual.strokeWidth, closeTo(7, .01));
-    expect(rig.visual.checkVisible, isFalse);
     await tester.pump(const Duration(milliseconds: 91));
-    expect(rig.visual.checkVisible, isTrue);
-    expect(rig.visual.checkScale, closeTo(.6, .001));
-    expect(rig.visual.checkStrokeProgress, 0);
-    expect(haptics, isEmpty);
-    await tester.pump(const Duration(milliseconds: 120));
-    expect(rig.visual.checkScale, greaterThan(1));
-    expect(rig.visual.backdropProgress, closeTo(.75, .001));
-    expect(haptics, isEmpty);
-    await tester.pump(const Duration(milliseconds: 121));
-    expect(rig.visual.checkScale, closeTo(1, .001));
-    expect(rig.visual.checkStrokeProgress, 0);
     expect(haptics, ['HapticFeedbackType.successNotification']);
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(rig.visual.checkStrokeProgress, closeTo(.5, .001));
-    await tester.pump(const Duration(milliseconds: 101));
-    expect(rig.visual.checkStrokeProgress, 1);
-    await rig.mount(tester);
-    rig.visual.onProgressComplete();
-    await tester.pump(const Duration(milliseconds: 299));
     expect(find.byKey(const ValueKey('scan')), findsOneWidget);
     expect(find.byKey(const ValueKey('review')), findsNothing);
-    await tester.pump(const Duration(milliseconds: 1));
-    await tester.pump();
     await tester.pump(const Duration(milliseconds: 80));
     expect(find.byKey(const ValueKey('scan')), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 81));
@@ -134,28 +113,22 @@ void main() {
     expect(rig.visual.backdropProgress, closeTo(.5, .001));
     await tester.pump(const Duration(milliseconds: 80));
     expect(rig.visual.backdropProgress, 1);
-    expect(rig.visual.checkVisible, isFalse);
     expect(haptics, isEmpty);
     await rig.verify(tester);
-    expect(rig.visual.verifyingOverlay, isFalse);
+    expect(rig.visual.verifyingOverlay, isTrue);
     expect(rig.visual.backdropProgress, 1);
-    expect(rig.visual.checkVisible, isTrue);
-    await tester.pump(const Duration(milliseconds: 241));
     expect(haptics, ['HapticFeedbackType.successNotification']);
     await tester.pumpWidget(const SizedBox());
   });
 
   for (final exit in ['failure', 'cancel', 'owner replacement', 'inactive']) {
-    testWidgets('$exit before check stroke leaves no delayed success', (
+    testWidgets('$exit before verification leaves no delayed success', (
       tester,
     ) async {
       final rig = _ScanRig();
       await rig.mount(tester);
       await rig.receive(tester);
-      await rig.verify(tester);
-      await tester.pump(const Duration(milliseconds: 180));
-      await tester.pump(const Duration(milliseconds: 120));
-      expect(rig.visual.checkVisible, isTrue);
+      await tester.pump(const Duration(milliseconds: 90));
       expect(haptics, isEmpty);
       switch (exit) {
         case 'failure':
@@ -190,7 +163,6 @@ void main() {
     await rig.mount(tester);
     await rig.receive(tester);
     await tester.pump(const Duration(seconds: 1));
-    expect(rig.visual.checkVisible, isFalse);
     rig.phase = RequestPhase.blocked;
     await rig.mount(tester);
     await tester.pump(const Duration(seconds: 1));
@@ -207,15 +179,11 @@ void main() {
         expect(haptics, isEmpty);
         await rig.verify(tester);
         if (changeDuringCircle) {
-          await tester.pump(const Duration(milliseconds: 180));
           await tester.pump(const Duration(milliseconds: 80));
           expect(haptics, isEmpty);
           rig.reduced = true;
           await rig.mount(tester);
         }
-        expect(rig.visual.checkScale, 1);
-        expect(rig.visual.checkStrokeProgress, 1);
-        expect(rig.visual.backdropProgress, 1);
         await tester.pump();
         expect(rig.key.currentState!.approvalReady, isTrue);
         expect(haptics, ['HapticFeedbackType.successNotification']);
@@ -237,104 +205,83 @@ void main() {
     expect(haptics, isEmpty);
   });
 
-  for (final (checking, success, reduced, scale) in [
-    (false, false, false, 1.0),
-    (true, false, false, 1.0),
-    (false, true, false, 1.0),
-    (false, true, true, 2.0),
+  for (final (checking, reduced, scale) in [
+    (false, false, 1.0),
+    (true, false, 1.0),
+    (true, true, 2.0),
   ]) {
-    testWidgets(
-      'viewport status and verified mark ($checking/$success/$reduced)',
-      (tester) async {
-        final semantics = tester.ensureSemantics();
+    testWidgets('viewport status has no verified mark ($checking/$reduced)', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
 
-        tester.view.physicalSize = const Size(320, 740);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        final visual = ScanCompletionVisual(
-          owner: ('operation', 'handle'),
-          received: true,
-          verifyingOverlay: checking,
-          checkVisible: success,
-          checkScale: 1,
-          checkStrokeProgress: .5,
-          backdropProgress: checking || success ? 1 : 0,
-          strokeWidth: 5,
-          onProgressComplete: () {},
-        );
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(Brightness.light),
-            home: MediaQuery(
-              data: MediaQueryData(
-                size: const Size(320, 740),
-                textScaler: TextScaler.linear(scale),
-                disableAnimations: reduced,
-              ),
-              child: SharedScanPresentation(
-                camera: const ColoredBox(color: Colors.black),
-                message: 'Receiving request',
-                progress: 1,
-                completionVisual: visual,
-                onCancel: () async {},
-              ),
+      tester.view.physicalSize = const Size(320, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final visual = ScanCompletionVisual(
+        owner: ('operation', 'handle'),
+        received: true,
+        verifyingOverlay: checking,
+        backdropProgress: checking ? 1 : 0,
+        strokeWidth: 5,
+        onProgressComplete: () {},
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: MediaQuery(
+            data: MediaQueryData(
+              size: const Size(320, 740),
+              textScaler: TextScaler.linear(scale),
+              disableAnimations: reduced,
+            ),
+            child: SharedScanPresentation(
+              camera: const ColoredBox(color: Colors.black),
+              message: 'Receiving request',
+              progress: 1,
+              completionVisual: visual,
+              onCancel: () async {},
             ),
           ),
-        );
-        await tester.pump();
-        final label = success
-            ? ScreenCopy.requestReceived
-            : checking
-            ? ScreenCopy.checkingRequest
-            : ScreenCopy.receivingRequestLabel;
-        expect(find.text(label), findsOneWidget);
-        expect(find.text('100%'), findsOneWidget);
-        expect(find.bySemanticsLabel('$label · 100%'), findsOneWidget);
+        ),
+      );
+      await tester.pump();
+      final label = checking
+          ? ScreenCopy.checkingRequest
+          : ScreenCopy.receivingRequestLabel;
+      expect(find.text(label), findsOneWidget);
+      expect(find.text('100%'), findsOneWidget);
+      expect(find.bySemanticsLabel('$label · 100%'), findsOneWidget);
+      expect(
+        tester
+            .widget<Opacity>(
+              find.byKey(const ValueKey('scan-completion-corners')),
+            )
+            .opacity,
+        checking ? 0 : 1,
+      );
+      if (checking) {
         expect(
-          tester
-              .widget<Opacity>(
-                find.byKey(const ValueKey('scan-completion-corners')),
-              )
-              .opacity,
-          checking || success ? 0 : 1,
+          tester.getSize(
+            find.byKey(const ValueKey('shared-scan-verifying-indicator')),
+          ),
+          const Size.square(32),
         );
-        if (checking) {
-          expect(
-            tester.getSize(
-              find.byKey(const ValueKey('shared-scan-verifying-indicator')),
-            ),
-            const Size.square(32),
-          );
-        }
-        if (success) {
-          expect(
-            tester.getSize(
-              find.byKey(const ValueKey('scan-verification-check')),
-            ),
-            const Size.square(72),
-          );
-          final painter =
-              tester
-                      .widget<CustomPaint>(
-                        find.byKey(
-                          const ValueKey('scan-verification-check-stroke'),
-                        ),
-                      )
-                      .painter!
-                  as ScanSuccessCheckPainter;
-          expect(painter.progress, .5);
-        }
-        expect(tester.takeException(), isNull);
-        semantics.dispose();
-        expect(
-          haptics,
-          isEmpty,
-          reason: 'Presentation alone cannot grant success.',
-        );
-        await tester.pumpWidget(const SizedBox());
-      },
-    );
+      }
+      expect(
+        find.byKey(const ValueKey('scan-verification-check')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+      expect(
+        haptics,
+        isEmpty,
+        reason: 'Presentation alone cannot grant success.',
+      );
+      await tester.pumpWidget(const SizedBox());
+    });
   }
   for (final reduced in [false, true]) {
     testWidgets(
@@ -345,40 +292,36 @@ void main() {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
-        Widget subject({required bool checking, required bool success}) =>
-            MaterialApp(
-              theme: buildAppTheme(Brightness.light),
-              home: MediaQuery(
-                data: MediaQueryData(
-                  size: const Size(320, 740),
-                  textScaler: TextScaler.linear(2),
-                  disableAnimations: reduced,
-                ),
-                child: SharedScanPresentation(
-                  camera: const ColoredBox(color: Colors.black),
-                  message: 'Receiving request',
-                  progress: 1,
-                  onCancel: () async {},
-                  completionVisual: ScanCompletionVisual(
-                    owner: ('operation', 'handle'),
-                    received: true,
-                    verifyingOverlay: checking,
-                    checkVisible: success,
-                    checkScale: 1,
-                    checkStrokeProgress: 1,
-                    backdropProgress: checking || success ? 1 : 0,
-                    strokeWidth: 5,
-                    onProgressComplete: () {},
-                  ),
-                ),
+        Widget subject({required bool checking}) => MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: MediaQuery(
+            data: MediaQueryData(
+              size: const Size(320, 740),
+              textScaler: TextScaler.linear(2),
+              disableAnimations: reduced,
+            ),
+            child: SharedScanPresentation(
+              camera: const ColoredBox(color: Colors.black),
+              message: 'Receiving request',
+              progress: 1,
+              onCancel: () async {},
+              completionVisual: ScanCompletionVisual(
+                owner: ('operation', 'handle'),
+                received: true,
+                verifyingOverlay: checking,
+                backdropProgress: checking ? 1 : 0,
+                strokeWidth: 5,
+                onProgressComplete: () {},
               ),
-            );
-        await tester.pumpWidget(subject(checking: false, success: false));
+            ),
+          ),
+        );
+        await tester.pumpWidget(subject(checking: false));
         await tester.pump();
         final camera = tester.getRect(
           find.byKey(const ValueKey('scan-viewport-square')),
         );
-        await tester.pumpWidget(subject(checking: true, success: false));
+        await tester.pumpWidget(subject(checking: true));
         final switcher = tester.widget<AnimatedSwitcher>(
           find.byKey(const ValueKey('shared-scan-message-slot')),
         );
@@ -396,9 +339,9 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 141));
         expect(find.text('Receiving request'), findsNothing);
-        await tester.pumpWidget(subject(checking: false, success: true));
+        await tester.pumpWidget(subject(checking: false));
         expect(
-          find.bySemanticsLabel('Request received · 100%'),
+          find.bySemanticsLabel('Receiving request · 100%'),
           findsOneWidget,
         );
         expect(
@@ -407,7 +350,7 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 141));
         expect(find.text('Checking request'), findsNothing);
-        expect(find.text('Request received'), findsOneWidget);
+        expect(find.text('Receiving request'), findsOneWidget);
         expect(tester.takeException(), isNull);
         semantics.dispose();
         await tester.pumpWidget(const SizedBox());

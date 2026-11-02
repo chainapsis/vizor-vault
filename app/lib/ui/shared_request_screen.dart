@@ -260,6 +260,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
         ),
         bottomNavigationBar: HazeActionDock(
           child: Column(
+            spacing: HazeSpacing.xs,
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [

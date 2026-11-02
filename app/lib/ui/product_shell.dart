@@ -1923,22 +1923,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : VaultSemanticIds.settingsNetworkMainnet,
                 selected: (kSignerNetwork == 'testnet') == testnet,
                 enabled: controller.canSwitchNetwork,
-                child: ListTile(
-                  key: ValueKey(
-                    testnet
-                        ? 'network-testnet-option'
-                        : 'network-mainnet-option',
-                  ),
-                  enabled: controller.canSwitchNetwork,
-                  contentPadding: EdgeInsets.zero,
-                  minTileHeight: 52,
-                  title: Text(testnet ? ShellCopy.testnet : ShellCopy.mainnet),
-                  trailing: (kSignerNetwork == 'testnet') == testnet
-                      ? const VaultIcon(VaultGlyph.check)
-                      : null,
+                child: HazeRowPress(
                   onTap: controller.canSwitchNetwork
                       ? () => Navigator.of(context).pop(testnet)
                       : null,
+                  child: ListTile(
+                    key: ValueKey(
+                      testnet
+                          ? 'network-testnet-option'
+                          : 'network-mainnet-option',
+                    ),
+                    enabled: controller.canSwitchNetwork,
+                    contentPadding: EdgeInsets.zero,
+                    minTileHeight: 52,
+                    title: Text(
+                      testnet ? ShellCopy.testnet : ShellCopy.mainnet,
+                    ),
+                    trailing: (kSignerNetwork == 'testnet') == testnet
+                        ? const VaultIcon(VaultGlyph.check)
+                        : null,
+                    onTap: null,
+                  ),
                 ),
               ),
               if (!testnet) const Divider(height: 1),

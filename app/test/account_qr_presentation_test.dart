@@ -16,6 +16,7 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/qr_frame_player.dart';
+import 'package:vault/ui/scroll_affordance.dart';
 import 'package:vault/ui/qr_presentation_surface.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/task_components.dart';
@@ -133,101 +134,139 @@ void main() {
     await rig.dispose();
   });
 
-  for (final entry in [
+  for (final viewport in <CaptureViewport>[
+    captureViewports.firstWhere((v) => v.name == '390-light'),
     (
-      const VaultSetupMetadata(
-        origin: VaultSetupOrigin.created,
-        month: '2026-10',
-      ),
-      'Set the wallet start to October 2026 or earlier.',
-      'Wallet start: October 2026 or earlier',
+      name: '375-light',
+      size: Size(375, 812),
+      textScale: 1,
+      brightness: Brightness.light,
     ),
-    (
-      const VaultSetupMetadata(
-        origin: VaultSetupOrigin.restored,
-        month: '2024-01',
-      ),
-      'Set the wallet start to the wallet’s original date. If you don’t know it, pick an earlier date, not January 2024.',
-      'Wallet start: its original date, not January 2024',
-    ),
-    (null, ScreenCopy.unknownWalletStart, ScreenCopy.unknownWalletStartSummary),
   ]) {
-    testWidgets(
-      'Connect guide and short QR date follow ${entry.$1?.origin.name ?? "unknown"} metadata',
-      (tester) async {
-        configureCaptureViewport(
-          tester,
-          captureViewports.firstWhere((v) => v.name == '390-light'),
-          safeArea: true,
-        );
-        rig.app.setupMetadata = entry.$1;
-        await tester.pumpWidget(_host(rig));
-        await tester.pumpAndSettle();
-        expect(find.text('Share viewing access'), findsNothing);
-        expect(find.text(ScreenCopy.viewingAccessCapabilities), findsOneWidget);
-        expect(find.text(ScreenCopy.viewingAccessPayments), findsOneWidget);
-        expect(
-          find.text(ScreenCopy.viewingAccessPublicAddresses),
-          findsOneWidget,
-        );
-        expect(find.text(ScreenCopy.viewingAccessCannotSpend), findsOneWidget);
-        expect(find.text(ScreenCopy.viewingAccessWarning), findsOneWidget);
-        expect(find.text('Details'), findsNothing);
-        expect(rig.account.reveals, isEmpty);
-        final scroll = tester
-            .state<ScrollableState>(find.byType(Scrollable).first)
-            .position;
-        expect(scroll.maxScrollExtent, 0);
-        final facts = tester.getRect(
-          find.byKey(const ValueKey('account-connection-facts')),
-        );
-        expect(facts.top - tester.getRect(find.byType(AppBar)).bottom, 20);
-        await tester.tap(find.text(ScreenCopy.howToConnect));
-        await tester.pumpAndSettle();
-        expect(find.text(ScreenCopy.connectChooseVault), findsOneWidget);
-        expect(find.text(ScreenCopy.connectScanQr), findsOneWidget);
-        expect(find.text(entry.$2), findsOneWidget);
-        expect(find.text(ScreenCopy.connectConfirmAccount), findsOneWidget);
-        expect(
-          find.text(ScreenCopy.walletStartEarlierFootnote),
-          findsOneWidget,
-        );
-        expect(rig.account.reveals, isEmpty);
-        expect(rig.presentation.begins, isEmpty);
-        await tester.tap(find.byTooltip('Close'));
-        await tester.pumpAndSettle();
-        await rig.reveal();
-        await _pump(tester);
-        expect(find.text(entry.$3), findsOneWidget);
-        expect(
-          find.text(
-            'In your wallet app, choose to connect Vizor Vault, then scan this code.',
-          ),
-          findsNothing,
-        );
-        expect(find.text('Details'), findsNothing);
-        final player = tester.widget<QrFramePlayer>(
-          find.byType(QrFramePlayer).last,
-        );
-        expect(player.maxSide, double.infinity);
-        expect(player.platePadding, 20);
-        expect(player.quietZoneInPlate, isTrue);
-        final plate = tester.getRect(
-          find.byKey(const ValueKey('qr-plate-square')),
-        );
-        final matrix = tester.getRect(
-          find.byWidgetPredicate(
-            (w) => w is CustomPaint && w.painter is QrMatrixPainter,
-          ),
-        );
-        expect(plate.size, const Size.square(358));
-        expect(matrix.size, const Size.square(318));
-        expect(matrix.left - plate.left, 20);
-        expect(plate.top - tester.getRect(find.byType(AppBar)).bottom, 20);
-        await tester.runAsync(rig.app.closeAccountReveal);
-        await tester.pumpWidget(const SizedBox.shrink());
-      },
-    );
+    for (final entry in [
+      (
+        const VaultSetupMetadata(
+          origin: VaultSetupOrigin.created,
+          month: '2026-10',
+        ),
+        'Set the wallet start to October 2026 or earlier.',
+        'Wallet start: October 2026 or earlier',
+      ),
+      (
+        const VaultSetupMetadata(
+          origin: VaultSetupOrigin.restored,
+          month: '2024-01',
+        ),
+        'Set the wallet start to the wallet’s original date. If you don’t know it, pick an earlier date, not January 2024.',
+        'Wallet start: its original date, not January 2024',
+      ),
+      (
+        null,
+        ScreenCopy.unknownWalletStart,
+        ScreenCopy.unknownWalletStartSummary,
+      ),
+    ]) {
+      testWidgets(
+        'Connect guide and short QR date follow ${entry.$1?.origin.name ?? "unknown"} metadata at ${viewport.name}',
+        (tester) async {
+          configureCaptureViewport(tester, viewport, safeArea: true);
+          if (viewport.size.width == 375) {
+            tester.view.padding = const FakeViewPadding(top: 50, bottom: 34);
+            tester.view.viewPadding = const FakeViewPadding(
+              top: 50,
+              bottom: 34,
+            );
+          }
+          rig.app.setupMetadata = entry.$1;
+          await tester.pumpWidget(_host(rig));
+          await tester.pumpAndSettle();
+          expect(find.text('Share viewing access'), findsNothing);
+          expect(
+            find.text(ScreenCopy.viewingAccessCapabilities),
+            findsOneWidget,
+          );
+          expect(find.text(ScreenCopy.viewingAccessPayments), findsOneWidget);
+          expect(
+            find.text(ScreenCopy.viewingAccessPublicAddresses),
+            findsOneWidget,
+          );
+          expect(
+            find.text(ScreenCopy.viewingAccessCannotSpend),
+            findsOneWidget,
+          );
+          expect(find.text(ScreenCopy.viewingAccessWarning), findsOneWidget);
+          expect(find.text('Details'), findsNothing);
+          expect(rig.account.reveals, isEmpty);
+          final scroll = tester
+              .state<ScrollableState>(find.byType(Scrollable).first)
+              .position;
+          expect(scroll.maxScrollExtent, 0);
+          final facts = tester.getRect(
+            find.byKey(const ValueKey('account-connection-facts')),
+          );
+          expect(facts.top - tester.getRect(find.byType(AppBar)).bottom, 20);
+          await tester.tap(find.text(ScreenCopy.howToConnect));
+          await tester.pumpAndSettle();
+          expect(find.text(ScreenCopy.connectChooseVault), findsOneWidget);
+          expect(find.text(ScreenCopy.connectScanQr), findsOneWidget);
+          expect(find.text(entry.$2), findsOneWidget);
+          expect(find.text(ScreenCopy.connectConfirmAccount), findsOneWidget);
+          expect(
+            find.text(ScreenCopy.walletStartEarlierFootnote),
+            findsOneWidget,
+          );
+          expect(rig.account.reveals, isEmpty);
+          expect(rig.presentation.begins, isEmpty);
+          await tester.tap(find.byTooltip('Close'));
+          await tester.pumpAndSettle();
+          await rig.reveal();
+          await _pump(tester);
+          expect(find.text(entry.$3), findsOneWidget);
+          expect(
+            find.text(
+              'In your wallet app, choose to connect Vizor Vault, then scan this code.',
+            ),
+            findsNothing,
+          );
+          expect(find.text('Details'), findsNothing);
+          final player = tester.widget<QrFramePlayer>(
+            find.byType(QrFramePlayer).last,
+          );
+          expect(player.maxSide, double.infinity);
+          expect(player.platePadding, 20);
+          expect(player.quietZoneInPlate, isTrue);
+          final plate = tester.getRect(
+            find.byKey(const ValueKey('qr-plate-square')),
+          );
+          final matrix = tester.getRect(
+            find.byWidgetPredicate(
+              (w) => w is CustomPaint && w.painter is QrMatrixPainter,
+            ),
+          );
+          expect(plate.size, Size.square(viewport.size.width - 32));
+          expect(matrix.size, Size.square(viewport.size.width - 72));
+          expect(matrix.left - plate.left, 20);
+          final viewportRect = tester.getRect(
+            find.byType(ScrollAffordance).first,
+          );
+          final groupBottom = tester
+              .getRect(find.byType(QrTimeLeftPill))
+              .bottom;
+          final spareHeight =
+              viewportRect.height - 36 - (groupBottom - plate.top);
+          expect(
+            plate.top,
+            closeTo(
+              viewportRect.top + 20 + (spareHeight > 0 ? spareHeight * .4 : 0),
+              .1,
+            ),
+          );
+          expect(tester.takeException(), isNull);
+          await tester.runAsync(rig.app.closeAccountReveal);
+          await tester.pumpWidget(const SizedBox.shrink());
+        },
+      );
+    }
   }
 
   testWidgets(

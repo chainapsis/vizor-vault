@@ -2015,6 +2015,7 @@ class AppController extends ChangeNotifier {
     final read = _PrivateRead(id, lease);
     _phraseRead = read;
     _phraseId = id;
+    var closedNormally = false;
 
     phraseAcknowledged = false;
     phraseMessage = null;
@@ -2035,6 +2036,7 @@ class AppController extends ChangeNotifier {
         return;
       }
       _phraseAttemptFailure = null;
+      closedNormally = outcome == PhraseOutcome.closed;
       phraseMessage = outcome == PhraseOutcome.closed
           ? AppMessage.phraseHidden
           : AppMessage.phraseCancelled;
@@ -2096,6 +2098,13 @@ class AppController extends ChangeNotifier {
           _blockAfterCleanup();
           if (read.readReturn == ProtectedReadReturn.returned) {
             await _requestInventory(_InventoryReason.protectedReadReturn);
+          }
+          if (closedNormally &&
+              !_disposed &&
+              _active &&
+              epoch == _phraseEpoch &&
+              stage == AppStage.phraseView) {
+            await closePhraseView();
           }
           notifyListeners();
         }
@@ -2769,6 +2778,11 @@ class AppController extends ChangeNotifier {
       unawaited(_retireSigningOwnerThen(openRetirement));
       return;
     }
+    if (stage == AppStage.recoveryGuide &&
+        _guideOrigin == AppStage.retirement) {
+      unawaited(closeRecoveryGuide());
+      return;
+    }
     _retirementOrigin = stage;
     ++_navigationEpoch;
     ++_inventoryEpoch;
@@ -3025,6 +3039,13 @@ class AppController extends ChangeNotifier {
     }
     if (requests.hasOwner) {
       unawaited(_retireSigningOwnerThen(() => openRecoveryGuide(topic: topic)));
+      return;
+    }
+    if (stage == AppStage.retirement &&
+        _retirementOrigin == AppStage.recoveryGuide) {
+      recoveryTopic = topic;
+      unlockHelpMessage = null;
+      unawaited(closeRetirement());
       return;
     }
     if (stage != AppStage.recoveryGuide) {

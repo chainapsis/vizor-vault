@@ -131,10 +131,9 @@ class SharedScanViewport extends StatelessWidget {
   final bool compactHeight;
   double? get effectiveProgress =>
       verifying || completionVisual?.received == true ? 1 : progress;
-  String get statusLabel => completionVisual?.checkVisible == true
-      ? ScreenCopy.requestReceived
-      : completionVisual?.verifyingOverlay == true ||
-            (completionVisual == null && verifying)
+  String get statusLabel =>
+      completionVisual?.verifyingOverlay == true ||
+          (completionVisual == null && verifying)
       ? ScreenCopy.checkingRequest
       : ScreenCopy.receivingRequestLabel;
   int? get displayPercent => effectiveProgress == null
@@ -204,7 +203,6 @@ class SharedScanViewport extends StatelessWidget {
               ScreenCopy.receivingRequestLabel,
               if (completionVisual != null || verifying) ...[
                 ScreenCopy.checkingRequest,
-                ScreenCopy.requestReceived,
               ],
             ]
             .map(
@@ -346,33 +344,6 @@ class SharedScanViewport extends StatelessWidget {
                     ),
                   ),
                 ),
-              if (completionVisual?.checkVisible == true)
-                Center(
-                  child: Transform.scale(
-                    scale: completionVisual!.checkScale,
-                    child: DecoratedBox(
-                      key: const ValueKey('scan-verification-check'),
-                      decoration: const BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                      ),
-                      child: SizedBox.square(
-                        dimension: 72,
-                        child: Center(
-                          child: CustomPaint(
-                            key: const ValueKey(
-                              'scan-verification-check-stroke',
-                            ),
-                            size: const Size.square(32),
-                            painter: ScanSuccessCheckPainter(
-                              progress: completionVisual!.checkStrokeProgress,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
               IgnorePointer(
                 child: Opacity(
                   key: const ValueKey('scan-completion-corners'),
@@ -460,34 +431,4 @@ class _ScanCorners extends CustomPainter {
   @override
   bool shouldRepaint(covariant _ScanCorners oldDelegate) =>
       color != oldDelegate.color;
-}
-
-/// Draws the verified-success check by path length, independent of its circle.
-class ScanSuccessCheckPainter extends CustomPainter {
-  const ScanSuccessCheckPainter({required this.progress});
-  final double progress;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final clampedProgress = progress.clamp(0, 1);
-    if (clampedProgress <= 0) return;
-    final path = Path()
-      ..moveTo(size.width * .16, size.height * .5)
-      ..lineTo(size.width * .41, size.height * .75)
-      ..lineTo(size.width * .88, size.height * .25);
-    final metric = path.computeMetrics().single;
-    canvas.drawPath(
-      metric.extractPath(0, metric.length * clampedProgress),
-      Paint()
-        ..color = AppColors.lightHeading
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3.2
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant ScanSuccessCheckPainter oldDelegate) =>
-      progress != oldDelegate.progress;
 }

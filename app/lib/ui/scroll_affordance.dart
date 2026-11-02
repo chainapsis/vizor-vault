@@ -86,7 +86,7 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
       final canScroll =
           widget.fadeEnabled &&
           _controller.positions.length == 1 &&
-          _controller.position.maxScrollExtent > 2;
+          _controller.position.maxScrollExtent >= _topFadeRampExtent;
       final topFadeStrength = canScroll
           ? _smoothstep(
               (_controller.position.extentBefore / _topFadeRampExtent).clamp(

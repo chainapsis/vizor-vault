@@ -630,7 +630,10 @@ class HazeSettingsRow extends StatelessWidget {
                   ),
                   if (!stacked && value != null) ...[
                     const SizedBox(width: HazeSpacing.sm),
-                    Expanded(
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: bounds.maxWidth / 2,
+                      ),
                       child: _value(context, style: _valueStyle(context)),
                     ),
                   ],

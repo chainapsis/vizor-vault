@@ -515,7 +515,7 @@ Future<void> _reachReview(
 }
 
 Future<void> _finishScanCompletion(WidgetTester tester) async {
-  // Advance real painted frames through the ring, pulse, check hold and entry.
+  // Advance real painted frames through the ring pulse, exit and review entry.
   for (var frame = 0; frame < 40; frame++) {
     await tester.pump(const Duration(milliseconds: 50));
   }
@@ -1162,7 +1162,7 @@ void main() {
     (false, true),
   ]) {
     testWidgets(
-      'verified scan waits for painted completion before review: reduced=$reduced initialVerifying=$initialVerifying',
+      'verified scan exits without a success hold before review: reduced=$reduced initialVerifying=$initialVerifying',
       (tester) async {
         tester.platformDispatcher.platformBrightnessTestValue = initialVerifying
             ? Brightness.dark
@@ -1241,35 +1241,11 @@ void main() {
         await value.flush();
         await tester.pump();
         expect(value.controller.scanHandle, isNull);
-        expect(confirmations, 0);
-        // Each small pump is a real paint, not a synthetic completion callback.
-        for (
-          var frame = 0;
-          frame < 40 &&
-              find
-                  .byKey(const ValueKey('scan-verification-check'))
-                  .evaluate()
-                  .isEmpty;
-          frame++
-        ) {
-          await tester.pump(const Duration(milliseconds: 20));
-          expect(confirmations, 0);
-          expect(find.byType(SlideToApprove), findsNothing);
-        }
+        expect(confirmations, reduced ? 1 : 0);
         expect(
           find.byKey(const ValueKey('scan-verification-check')),
-          findsOneWidget,
+          findsNothing,
         );
-        expect(
-          impacts.map((call) => call.arguments),
-          reduced ? ['HapticFeedbackType.successNotification'] : isEmpty,
-        );
-        final check = find.byKey(const ValueKey('scan-verification-check'));
-        expect(tester.getSize(check), const Size(72, 72));
-        final stroke = find.byKey(
-          const ValueKey('scan-verification-check-stroke'),
-        );
-        expect(tester.getSize(stroke), const Size(32, 32));
         final ground = find.byKey(const ValueKey('scan-completion-ground'));
         expect(
           tester.widget<ColoredBox>(ground).color,
@@ -1282,7 +1258,8 @@ void main() {
         if (!reduced) {
           final ring = find.byType(ScanProgressRing);
           final completedState = tester.state(ring);
-          void expectClosedScan() {
+          var previousProgress = 0.0;
+          void expectStableScan({required bool completed}) {
             expect(tester.state(ring), same(completedState));
             final painter =
                 tester
@@ -1293,49 +1270,44 @@ void main() {
                         )
                         .painter!
                     as ScanProgressPainter;
-            expect(painter.progress, 1);
+            if (completed) {
+              expect(painter.progress, 1);
+            } else {
+              expect(painter.progress, inInclusiveRange(previousProgress, 1));
+              previousProgress = painter.progress;
+            }
             expect(find.byType(ScanPresentationCommit), findsNothing);
             expect(find.byType(SlideToApprove), findsNothing);
             expect(confirmations, 0);
           }
 
-          // Circle growth precedes the stroke and its single success feedback.
-          await tester.pump(const Duration(milliseconds: 241));
+          // The completed ring pulse is still painted. Verified success emits
+          // once at its boundary and immediately starts the existing exit.
+          for (var frame = 0; frame < 40 && impacts.isEmpty; frame++) {
+            await tester.pump(const Duration(milliseconds: 20));
+            expectStableScan(completed: false);
+          }
           expect(impacts.map((call) => call.arguments), [
             'HapticFeedbackType.successNotification',
           ]);
-          expectClosedScan();
-          // A delayed final stroke paint must still receive the full hold.
-          await tester.pump(
-            Duration(milliseconds: initialVerifying ? 460 : 201),
-          );
+          expectStableScan(completed: true);
           expect(
-            (tester.widget<CustomPaint>(stroke).painter!
-                    as ScanSuccessCheckPainter)
-                .progress,
-            1,
+            find.byKey(const ValueKey('scan-verification-check')),
+            findsNothing,
           );
-          expectClosedScan();
-          await tester.pump(const Duration(milliseconds: 299));
-          expectClosedScan();
-          await tester.pump(const Duration(milliseconds: 1));
-          await tester.pump();
-          expectClosedScan();
-          // The same completed ring remains painted throughout the exit;
-          // the incoming review/title has not been built under it.
           await tester.pump(const Duration(milliseconds: 80));
-          expectClosedScan();
-          await tester.pump(const Duration(milliseconds: 79));
-          expectClosedScan();
-          // Wait for the completed paint at the duration boundary, rather than
-          // treating a millisecond endpoint as a rendered-frame receipt.
+          expectStableScan(completed: true);
+          // Wait for the completed paint at the exit boundary, rather than
+          // treating its millisecond endpoint as a rendered-frame receipt.
           for (
             var frame = 0;
-            frame < 3 && ring.evaluate().isNotEmpty;
+            frame < 6 && ring.evaluate().isNotEmpty;
             frame++
           ) {
-            await tester.pump(const Duration(milliseconds: 1));
-            if (ring.evaluate().isNotEmpty) expectClosedScan();
+            await tester.pump(const Duration(milliseconds: 20));
+            if (ring.evaluate().isNotEmpty) {
+              expectStableScan(completed: true);
+            }
           }
           expect(ring, findsNothing);
           expect(find.byType(ScanPresentationCommit), findsOneWidget);
@@ -1362,6 +1334,13 @@ void main() {
             isNull,
           );
           expect(confirmations, 0);
+        } else {
+          for (var frame = 0; frame < 4 && impacts.isEmpty; frame++) {
+            await tester.pump();
+          }
+          expect(impacts.map((call) => call.arguments), [
+            'HapticFeedbackType.successNotification',
+          ]);
         }
         await _finishScanCompletion(tester);
         expect(confirmations, 1);
@@ -1417,25 +1396,13 @@ void main() {
         if (duringExit) {
           await value.reviewReady();
           await value.flush();
-          for (
-            var frame = 0;
-            frame < 40 &&
-                find
-                    .byKey(const ValueKey('scan-verification-check'))
-                    .evaluate()
-                    .isEmpty;
-            frame++
-          ) {
+          for (var frame = 0; frame < 40 && impacts == 0; frame++) {
             await tester.pump(const Duration(milliseconds: 20));
           }
           expect(
             find.byKey(const ValueKey('scan-verification-check')),
-            findsOneWidget,
+            findsNothing,
           );
-          await tester.pump(const Duration(milliseconds: 241));
-          await tester.pump(const Duration(milliseconds: 201));
-          await tester.pump(const Duration(milliseconds: 300));
-          await tester.pump();
           await tester.pump(const Duration(milliseconds: 80));
           expect(find.byType(ScanProgressRing), findsOneWidget);
           expect(find.byType(ScanPresentationCommit), findsNothing);
@@ -2850,6 +2817,32 @@ void main() {
     });
   }
 
+  testWidgets('wrong-network dock keeps eight pixels between actions', (
+    tester,
+  ) async {
+    final value = rig();
+    await _mountScreen(tester, value, onOpenVaultSettings: () async {});
+    await value.controller.close(
+      message: SharedRequestController.wrongNetworkMessage,
+    );
+    await _pumpFrames(tester);
+    final settingsButton = find.byWidgetPredicate(
+      (w) =>
+          w is HazeButton &&
+          w.semanticsIdentifier == VaultSemanticIds.settingsEntry,
+    );
+    final closeButton = find.byWidgetPredicate(
+      (w) =>
+          w is HazeButton &&
+          w.semanticsIdentifier == VaultSemanticIds.actionCloseRequest,
+    );
+    expect(
+      tester.getRect(closeButton).top - tester.getRect(settingsButton).bottom,
+      8,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'experimental refusal stays before review and opens Vault Settings',
     (tester) async {
@@ -2882,6 +2875,20 @@ void main() {
       expect(find.byType(SlideToApprove), findsNothing);
       expect(find.text('Try again'), findsNothing);
       expect(find.text('Open Vault settings').hitTestable(), findsOneWidget);
+      final settingsButton = find.byWidgetPredicate(
+        (w) =>
+            w is HazeButton &&
+            w.semanticsIdentifier == VaultSemanticIds.settingsEntry,
+      );
+      final closeButton = find.byWidgetPredicate(
+        (w) =>
+            w is HazeButton &&
+            w.semanticsIdentifier == VaultSemanticIds.actionCloseRequest,
+      );
+      expect(
+        tester.getRect(closeButton).top - tester.getRect(settingsButton).bottom,
+        8,
+      );
 
       await tester.tap(find.text('Open Vault settings').hitTestable());
       await _pumpFrames(tester, count: 6);

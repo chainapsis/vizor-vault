@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/disclosure_row.dart';
+import 'package:vault/ui/haze_sheet.dart' show HazeRowPress;
 
 import 'support/design_capture.dart';
 import 'support/vault_icon_finders.dart';
@@ -45,9 +46,12 @@ void main() {
               scale: scale,
             ),
           );
-          final tile = tester.widget<ExpansionTile>(find.byType(ExpansionTile));
-          expect(tile.shape, const Border());
-          expect(tile.collapsedShape, const Border());
+          final tile = tester.widget<HazeDisclosureRow>(
+            find.byType(HazeDisclosureRow),
+          );
+          expect(find.byType(ExpansionTile), findsNothing);
+          expect(find.byType(HazeRowPress), findsOneWidget);
+          expect(tester.widget<ListTile>(find.byType(ListTile)).onTap, isNull);
           expect(
             tile.childrenPadding,
             const EdgeInsetsDirectional.only(end: 28, bottom: 14),
@@ -120,13 +124,13 @@ void main() {
             reduced: reduced,
           ),
         );
-        final tile = tester.widget<ExpansionTile>(find.byType(ExpansionTile));
+        final tile = tester.widget<Expansible>(find.byType(Expansible));
         expect(
-          tile.expansionAnimationStyle!.duration,
+          tile.animationStyle!.duration,
           Duration(milliseconds: reduced ? 0 : 200),
         );
         expect(
-          tile.expansionAnimationStyle!.reverseDuration,
+          tile.animationStyle!.reverseDuration,
           Duration(milliseconds: reduced ? 0 : 140),
         );
         final arrow = find.byKey(const ValueKey('haze-disclosure-chevron'));
@@ -205,7 +209,9 @@ void main() {
         ),
       );
       expect(tester.getRect(find.byType(ListTile)), original);
-      final tile = tester.widget<ExpansionTile>(find.byType(ExpansionTile));
+      final tile = tester.widget<HazeDisclosureRow>(
+        find.byType(HazeDisclosureRow),
+      );
       expect(identical(tile.title, title), isTrue);
       expect(identical(tile.children.single, body), isTrue);
       expect(tile.tilePadding, EdgeInsets.zero);

@@ -79,7 +79,7 @@ void main() {
       expect(phrase.launches.single, matches(RegExp(r'^[a-f0-9]{64}$')));
       expect(AppCopy.optional(app.phraseMessage), 'Recovery words hidden.');
       expect(app.phraseAcknowledged, isFalse);
-      expect(app.stage, AppStage.phraseView);
+      expect(app.stage, AppStage.shell);
       await app.launchPhraseView();
       expect(phrase.launches, hasLength(1));
     },
