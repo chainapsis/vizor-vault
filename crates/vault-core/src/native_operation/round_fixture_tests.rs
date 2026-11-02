@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
 use vault_protocol::{
-    Message, NetworkId, PoolId, ReviewHash, SigningRequest, UrMessageType,
+    Message, NetworkId, PoolId, RequestId, ReviewHash, SigningRequest, UrMessageType,
     logical_manifest::{
         LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalOperationId,
         LogicalSigningManifest,
@@ -13,9 +13,51 @@ use vault_protocol::{
 };
 
 use crate::{
-    native_vault::{VaultDraft, VaultMaterial},
+    native_vault::{VaultDraft, VaultMaterial, process_viewing_identity_from_raw_seed_for_test},
     spend_v2::{ReviewPoolV2, SpendPolicyV2, bundle_sign_observer, reset_bundle_sign_observer},
 };
+
+#[test]
+fn shielded_complete_zero_display_fact_preserves_legacy_round_binding() {
+    let identity =
+        process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
+    let account = identity.signing_account().account_export();
+    let pczt =
+        std::fs::read(fixture_root().join("producer-contract/ordinary-zero-change/signer.pczt"))
+            .unwrap();
+    let request = SigningRequest::new(
+        RequestId::new([0x7a; 32]),
+        NetworkId::Testnet,
+        account.account_commitment,
+        pczt,
+    )
+    .unwrap();
+    let prepared = identity
+        .prepare_signing_round_zero(
+            SpendPolicyV2::provisional(NetworkId::Testnet),
+            one_member_round(request),
+            limits(),
+        )
+        .unwrap();
+
+    let (_, member, _) = prepared.member_reviews_with_hashes().next().unwrap();
+    assert!(
+        member
+            .payment()
+            .unwrap()
+            .outputs
+            .iter()
+            .any(|output| { output.pool != ReviewPoolV2::Transparent && output.amount_zat == 0 })
+    );
+    assert_eq!(
+        prepared.review().binding().as_bytes(),
+        &[
+            236, 65, 234, 55, 44, 63, 40, 110, 242, 190, 86, 232, 193, 72, 228, 111, 62, 185, 84,
+            113, 59, 222, 0, 128, 40, 76, 185, 74, 59, 49, 132, 69,
+        ],
+        "display-only shielded zero facts must not change the frozen v1 aggregate binding",
+    );
+}
 
 #[derive(Clone, Copy)]
 struct ExpectedPool {

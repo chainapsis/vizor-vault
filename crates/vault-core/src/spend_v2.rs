@@ -2237,7 +2237,7 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
 
     let mut e = minicbor::Encoder::new(Vec::new());
     let result: Result<(), CborError> = (|| {
-        e.array(if review.schema_version == 3 { 25 } else { 23 })?
+        e.array(if review.schema_version == 3 { 23 } else { 22 })?
             .u8(review.schema_version)?
             .bytes(&review.request_id)?
             .bytes(&review.request_digest)?
@@ -2268,8 +2268,17 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
             }
         }
 
-        e.array(review.outputs.len() as u64)?;
-        for output in &review.outputs {
+        let canonical_output_count = review
+            .outputs
+            .iter()
+            .filter(|output| output.pool == ReviewPoolV2::Transparent || output.amount_zat != 0)
+            .count();
+        e.array(canonical_output_count as u64)?;
+        for output in review
+            .outputs
+            .iter()
+            .filter(|output| output.pool == ReviewPoolV2::Transparent || output.amount_zat != 0)
+        {
             e.array(10)?
                 .u8(pool(output.pool))?
                 .u32(output.action_index)?
@@ -2290,11 +2299,6 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
             e.u8(memo_kind(output.memo_kind))?;
         }
 
-        e.array(review.opaque_zero_outputs.len() as u64)?;
-        for count in &review.opaque_zero_outputs {
-            e.array(2)?.u8(pool(count.pool))?.u32(count.count)?;
-        }
-
         e.array(review.pool_balances.len() as u64)?;
         for balance in &review.pool_balances {
             e.array(4)?
@@ -2305,11 +2309,8 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
         }
         e.u64(review.fee_zat)?
             .u64(review.conventional_fee_zat)?
-            .u64(review.fee_overpay_zat)?;
-        if review.schema_version == 3 {
-            e.bool(review.change_index_unusual)?;
-        }
-        e.u64(review.external_payment_zat)?
+            .u64(review.fee_overpay_zat)?
+            .u64(review.external_payment_zat)?
             .u64(review.external_debit_zat)?;
 
         e.array(review.required_signatures.len() as u64)?;
@@ -2805,6 +2806,37 @@ mod tests {
         assert_ne!(refund, one_time);
         enriched.inputs[input].address_source = AddressSourceV2::Standard;
         assert_eq!(encode_review_cbor(&enriched).unwrap(), encoded);
+
+        let mut display_only = review.review().clone();
+        let mut zero_output = display_only.outputs[0].clone();
+        zero_output.amount_zat = 0;
+        display_only.outputs.push(zero_output);
+        display_only
+            .opaque_zero_outputs
+            .push(OpaqueZeroOutputCountV2 {
+                pool: ReviewPoolV2::Orchard,
+                count: 1,
+            });
+        display_only.change_index_unusual = true;
+        assert_eq!(encode_review_cbor(&display_only).unwrap(), encoded);
+        assert_eq!(
+            hash_review(&display_only).unwrap(),
+            *review.review_hash().as_bytes()
+        );
+
+        let mut transparent_zero = display_only.outputs[0].clone();
+        transparent_zero.pool = ReviewPoolV2::Transparent;
+        transparent_zero.amount_zat = 0;
+        display_only.outputs.push(transparent_zero);
+        assert_ne!(encode_review_cbor(&display_only).unwrap(), encoded);
+        assert_ne!(
+            hash_review(&display_only).unwrap(),
+            *review.review_hash().as_bytes(),
+            "transparent zero-value outputs were already part of the frozen v1 preimage",
+        );
+
+        display_only.schema_version = 3;
+        assert_eq!(encode_review_cbor(&display_only).unwrap()[0], 0x97); // fixed array(23)
     }
 
     #[test]

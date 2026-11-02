@@ -20,7 +20,9 @@ use crate::{
     governance::prefix::{ComputedVotingPrefix, compute_voting_prefix},
     signing_account::SigningAccountContext,
     signing_member::{MemberError, SigningMemberRef, ValidatedSigningMember},
-    spend_v2::{OutputRoleV2, SpendError, SpendPolicyV2, transparent_change_index_unusual},
+    spend_v2::{
+        OutputRoleV2, ReviewPoolV2, SpendError, SpendPolicyV2, transparent_change_index_unusual,
+    },
     transparent_inputs::TransparentOutputClassification,
     verified_graph::prefix::{ComputedNativePrefix, PrefixError, compute_prefix_round},
     verified_graph::{GraphCheckError, OrderedValidatedMember, RetainedGraphFacts},
@@ -1087,7 +1089,6 @@ pub(crate) fn aggregate_review(
         })
         .and_then(|value| value.checked_add(pools.len().checked_mul(49)?))
         .and_then(|value| value.checked_add(verified_intermediates.len().checked_mul(17)?))
-        .and_then(|value| value.checked_add(member_change_index_reviews.len().checked_mul(5)?))
         .ok_or(SigningRoundPrepareError::Arithmetic)?;
     if review_bytes > limits.max_review_bytes {
         return Err(SigningRoundPrepareError::ResourceLimit);
@@ -1102,7 +1103,6 @@ pub(crate) fn aggregate_review(
     hash.update(request.round_digest().as_bytes());
     hash.update(candidate.digest());
     hash.update(fee.to_be_bytes());
-    hash.update([u8::from(change_index_unusual)]);
     hash.update(total_leaving.to_be_bytes());
     for pool in &pools {
         hash.update([pool.pool as u8]);
@@ -1117,10 +1117,6 @@ pub(crate) fn aggregate_review(
         hash.update(intermediate.action_index.to_be_bytes());
         hash.update(intermediate.value_zat.to_be_bytes());
     }
-    for member in &member_change_index_reviews {
-        hash.update(member.global_ordinal.to_be_bytes());
-        hash.update([u8::from(member.unusual)]);
-    }
     for member in members {
         hash.update(member.global_ordinal.to_be_bytes());
         hash.update(member.validated.request_id().as_bytes());
@@ -1132,7 +1128,13 @@ pub(crate) fn aggregate_review(
             hash.update([pool_from_review(location.pool)? as u8]);
             hash.update(location.action_index.to_be_bytes());
         }
-        for output in &member.validated.review().outputs {
+        for output in member
+            .validated
+            .review()
+            .outputs
+            .iter()
+            .filter(|output| output.pool == ReviewPoolV2::Transparent || output.amount_zat != 0)
+        {
             hash.update(output.address.as_bytes());
             if let Some(memo) = &output.memo {
                 hash.update(memo);
