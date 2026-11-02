@@ -43,8 +43,17 @@ import 'support/spend_review_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
 
 const _captureEnabled = bool.fromEnvironment('UIUX_ROUND2_CAPTURE');
+const _canvasFinalCapture = bool.fromEnvironment('VAULT_CANVAS_FINAL_CAPTURE');
 const _source = String.fromEnvironment(
   'VAULT_CAPTURE_SOURCE_REVISION',
+  defaultValue: 'working-tree',
+);
+const _productSourceRevision = String.fromEnvironment(
+  'VAULT_PRODUCT_SOURCE_REVISION',
+  defaultValue: 'working-tree',
+);
+const _harnessSourceRevision = String.fromEnvironment(
+  'VAULT_HARNESS_SOURCE_REVISION',
   defaultValue: 'working-tree',
 );
 final _out = Directory(
@@ -90,6 +99,9 @@ const _views = <_View>[
     scale: 2,
     brightness: Brightness.dark,
   ),
+];
+final _captureViews = <_View>[
+  ..._views.take(_canvasFinalCapture ? 2 : _views.length),
 ];
 typedef _Case = ({
   String id,
@@ -244,7 +256,9 @@ class _Presentation implements QrPresentationService {
 
 Map<String, dynamic> _nativeReview(String scenario) {
   Object? convert(Object? value) {
-    if (value is List && value.every((byte) => byte is int)) {
+    if (value is List &&
+        value.isNotEmpty &&
+        value.every((byte) => byte is int)) {
       return value
           .cast<int>()
           .map((b) => b.toRadixString(16).padLeft(2, '0'))
@@ -524,7 +538,15 @@ class _Rig {
       service.emitReview(app.requests.operationId!, remainingMs: 120000);
     }
     await _pump(tester);
-    expect(app.requests.phase, RequestPhase.reviewing);
+    expect(
+      app.requests.phase,
+      RequestPhase.reviewing,
+      reason:
+          '${app.requests.message?.code.name}/'
+          '${app.requests.responseFailureCode}/'
+          '${app.requests.responseFailureBoundary?.name}/'
+          '${app.requests.supportDiagnostic}',
+    );
   }
 
   Future<void> dispose(WidgetTester tester) async {
@@ -663,6 +685,8 @@ Future<void> _capture(
         jsonEncode({
           'synthetic_only': true,
           'source_revision': _source,
+          'product_source_revision': _productSourceRevision,
+          'harness_source_revision': _harnessSourceRevision,
           'device_pixel_ratio': 3,
           'logical_width': view.size.width,
           'logical_height': view.size.height,
@@ -739,6 +763,8 @@ Future<void> _capture(
           ? 'ProductShell / AppController'
           : 'SharedRequestScreen / AppController',
       'source_revision': _source,
+      'product_source_revision': _productSourceRevision,
+      'harness_source_revision': _harnessSourceRevision,
       'rendering_dart_files': id.startsWith('account-')
           ? ['app/lib/ui/account_screen.dart', 'app/lib/ui/reveal_consent.dart']
           : (state == 'Home after Done' || id == 'home-single')
@@ -808,6 +834,8 @@ Future<void> _capture(
           jsonEncode({
             'synthetic_only': true,
             'source_revision': _source,
+            'product_source_revision': _productSourceRevision,
+            'harness_source_revision': _harnessSourceRevision,
             'device_pixel_ratio': 3,
             'logical_width': view.size.width,
             'logical_height': view.size.height,
@@ -851,10 +879,12 @@ void _writeManifest() {
       'schema': 'vizor-vault.screen-catalog.v1',
       'generated': DateTime.now().toUtc().toIso8601String(),
       'source_revision': _source,
+      'product_source_revision': _productSourceRevision,
+      'harness_source_revision': _harnessSourceRevision,
       'synthetic_only': true,
       'part': 'Signing pilot; capture only, no findings',
       'viewports': [
-        for (final v in _views)
+        for (final v in _captureViews)
           {
             'field': v.field,
             'width': v.size.width,
@@ -955,7 +985,7 @@ void main() {
     await verifyNativeSignerNetwork();
     binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
   });
-  for (final view in _views) {
+  for (final view in _captureViews) {
     for (final scene in _reviewPolishCases) {
       testWidgets('2078 review and details ${scene.id} ${view.field}', (
         tester,
@@ -1083,6 +1113,37 @@ void main() {
         await rig.dispose(tester);
       });
     }
+    if (_canvasFinalCapture) {
+      testWidgets('catalog home-unconfirmed ${view.field}', (tester) async {
+        _viewport(tester, view);
+        final rig = _Rig(_cases.first);
+        await rig.mount(tester, view);
+        rig.service.emitScanReady(
+          rig.app.requests.operationId!,
+          remainingMs: 120000,
+        );
+        await _pump(tester);
+        await rig.review(tester);
+        final approval = rig.app.requests.approve();
+        await _pump(tester);
+        rig.approval.complete();
+        await approval;
+        expect(rig.app.requests.phase, RequestPhase.responded);
+        await rig.app.hideRequestResponse(completedNormally: false);
+        await _pump(tester);
+        expect(rig.app.stage, AppStage.shell);
+        expect(rig.app.requests.hasUnconfirmedResponse, isTrue);
+        await _capture(
+          tester,
+          rig,
+          view,
+          'home-guidance-unconfirmed',
+          'Home guidance / hidden unconfirmed response',
+          note: 'Production Home guidance after hiding a public synthetic response without acknowledging it; no signing claim.',
+        );
+        await rig.dispose(tester);
+      });
+    }
     for (final scene in _cases) {
       testWidgets('catalog requests ${scene.id} ${view.field}', (tester) async {
         _viewport(tester, view);
@@ -1128,6 +1189,18 @@ void main() {
         await _pump(tester);
         expect(rig.app.requests.phase, RequestPhase.verifying);
         await _capture(tester, rig, view, '${scene.id}-verifying', 'verifying');
+        if (_canvasFinalCapture && scene.id == 'ordinary') {
+          await tester.pump(const Duration(milliseconds: 301));
+          expect(find.text('Checking request'), findsOneWidget);
+          await _capture(
+            tester,
+            rig,
+            view,
+            'ordinary-checking-request',
+            'verifying / delayed checking overlay',
+            note: 'Production 300ms verification overlay; the native-shaped public fixture remains pending and no success hold/check is added.',
+          );
+        }
         await rig.review(tester);
         await _capture(
           tester,
