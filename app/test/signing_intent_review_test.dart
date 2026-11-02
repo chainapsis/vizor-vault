@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/native_signing_round_review.dart';
 import 'package:vault/data/review.dart';
+import 'package:vault/data/spend_review.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/copy/app_copy.dart';
@@ -22,9 +23,67 @@ import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart';
 import 'support/independent_batch_fakes.dart';
+import 'support/signing_round_display_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/vault_icon_finders.dart';
+
+Map<String, dynamic> _selfPaymentRound({
+  required bool external,
+  required bool zeroValue,
+}) {
+  final source = jsonDecode(
+    File('test/fixtures/output-roles/self-mainnet.native-review.json')
+        .readAsStringSync(),
+  ) as Map<String, dynamic>;
+  final content = source['content'] as Map<String, dynamic>;
+  final member = (content['members'] as List).single as Map<String, dynamic>;
+  final review = member['review'] as Map<String, dynamic>;
+  final outputs = (review['outputs'] as List).cast<Map<String, dynamic>>();
+  final payment = outputs.singleWhere(
+    (output) => output['role'] == 'owned_external_payment',
+  );
+  payment['role'] = external ? 'external_payment' : 'owned_external_payment';
+  if (!zeroValue) return source;
+
+  final retained = outputs.singleWhere(
+    (output) => output['role'] == 'owned_internal',
+  );
+  final amount = payment['amount_zat'] as int;
+  payment['amount_zat'] = 0;
+  retained['amount_zat'] = (retained['amount_zat'] as int) + amount;
+  review['external_payment_zat'] = 0;
+
+  final memberPools = (review['pool_balances'] as List)
+      .cast<Map<String, dynamic>>();
+  final paymentPool = memberPools.singleWhere(
+    (pool) => pool['pool'] == payment['pool'],
+  );
+  paymentPool['output_zat'] = (paymentPool['output_zat'] as int) - amount;
+  paymentPool['net_zat'] = (paymentPool['net_zat'] as int) + amount;
+  final retainedPool = memberPools.singleWhere(
+    (pool) => pool['pool'] == retained['pool'],
+  );
+  retainedPool['output_zat'] = (retainedPool['output_zat'] as int) + amount;
+  retainedPool['net_zat'] = (retainedPool['net_zat'] as int) - amount;
+
+  final roundPools = (content['pools'] as List).cast<Map<String, dynamic>>();
+  final roundPaymentPool = roundPools.singleWhere(
+    (pool) => pool['pool'] == payment['pool'],
+  );
+  roundPaymentPool['owned_output_zat'] =
+      (roundPaymentPool['owned_output_zat'] as int) - amount;
+  roundPaymentPool['net_zat'] =
+      (int.parse(roundPaymentPool['net_zat'] as String) + amount).toString();
+  final roundRetainedPool = roundPools.singleWhere(
+    (pool) => pool['pool'] == retained['pool'],
+  );
+  roundRetainedPool['owned_output_zat'] =
+      (roundRetainedPool['owned_output_zat'] as int) + amount;
+  roundRetainedPool['net_zat'] =
+      (int.parse(roundRetainedPool['net_zat'] as String) - amount).toString();
+  return source;
+}
 
 void main() {
   testWidgets(
@@ -455,6 +514,99 @@ void main() {
     );
   }
   testWidgets(
+    'single zero-value external recipient stays visible and external',
+    (tester) async {
+      final source = _selfPaymentRound(external: true, zeroValue: true);
+      final review = NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: source['review_binding'] as String,
+      ).members.single.review.review;
+      final payment = review.payments.single;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: SigningIntentReview(
+                amountZat: review.externalPaymentZat,
+                action: ScreenCopy.youSend,
+                review: review,
+                accountName: AccountDisplayName.defaultAccount0,
+                detailsContent: const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(payment.role, SpendOutputRole.externalPayment);
+      expect(payment.amountZat, 0);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is HazeChunkedValue && widget.value == payment.address,
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is ReviewActionAmount && widget.amountZat == 0,
+        ),
+        findsOneWidget,
+      );
+      expect(find.text(ScreenCopy.privateIntent), findsOneWidget);
+      expect(find.text(ScreenCopy.staysInWallet), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'single owned-external recipient stays in wallet at positive and zero values',
+    (tester) async {
+      for (final zeroValue in [false, true]) {
+        final source = _selfPaymentRound(external: false, zeroValue: zeroValue);
+        final review = NativeSigningRoundReview.fromNative(
+          source,
+          expectedBinding: source['review_binding'] as String,
+        ).members.single.review.review;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: SigningIntentReview(
+                  amountZat: review.externalPaymentZat,
+                  action: ScreenCopy.youSend,
+                  review: review,
+                  accountName: AccountDisplayName.defaultAccount0,
+                  detailsContent: const SizedBox.shrink(),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        expect(
+          review.payments.single.role,
+          SpendOutputRole.ownedExternalPayment,
+        );
+        expect(review.payments.single.amountZat, zeroValue ? 0 : 10000);
+        expect(
+          find.text(
+            zeroValue
+                ? ScreenCopy.staysInWallet
+                : ScreenCopy.retainedCrossPoolPrivacy,
+          ),
+          findsWidgets,
+        );
+        expect(find.text(ScreenCopy.crossPoolPrivacy), findsNothing);
+        expect(find.text(ScreenCopy.privateIntent), findsNothing);
+      }
+    },
+  );
+
+  testWidgets(
     'zero-value external round recipient is visible and is not called internal',
     (tester) async {
       final service = RecordingSharedSpendService(canonicalRound: true);
@@ -524,6 +676,66 @@ void main() {
       expect(find.text(ScreenCopy.privateIntent), findsOneWidget);
       expect(find.text(ScreenCopy.staysInWallet), findsNothing);
       expect(find.text(ScreenCopy.movedWithinWallet), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'round members with owned-external recipients stay in wallet at positive and zero values',
+    (tester) async {
+      for (final zeroValue in [false, true]) {
+        final repeated = repeatIndependentRoundMembers(
+          _selfPaymentRound(external: false, zeroValue: zeroValue),
+          count: 2,
+        );
+        final round = NativeSigningRoundReview.fromNative(
+          repeated,
+          expectedBinding: repeated['review_binding'] as String,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: SigningIntentReview(
+                  amountZat: round.externalOutgoingZat,
+                  action: ScreenCopy.youSend,
+                  roundReview: round,
+                  accountName: AccountDisplayName.defaultAccount0,
+                  detailsContent: const SizedBox.shrink(),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        expect(
+          round.members.every(
+            (member) =>
+                member.review.review.payments.single.role ==
+                SpendOutputRole.ownedExternalPayment,
+          ),
+          isTrue,
+        );
+        expect(
+          round.members.every(
+            (member) =>
+                member.review.review.payments.single.amountZat ==
+                (zeroValue ? 0 : 10000),
+          ),
+          isTrue,
+        );
+        expect(
+          find.text(
+            zeroValue
+                ? ScreenCopy.staysInWallet
+                : ScreenCopy.retainedCrossPoolPrivacy,
+          ),
+          findsWidgets,
+        );
+        expect(find.text(ScreenCopy.crossPoolPrivacy), findsNothing);
+        expect(find.text(ScreenCopy.privateIntent), findsNothing);
+      }
     },
   );
 

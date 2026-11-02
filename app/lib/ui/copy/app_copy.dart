@@ -54,6 +54,7 @@ abstract final class AppCopy {
       'Wallet setup did not finish. Start again when you’re ready.',
     AppMessage.recoveryInterrupted => 'Wallet setup was interrupted. The unfinished app draft was discarded. Start setup again.',
     AppMessage.recoveryScreenCaptureActive => 'Recovery words were hidden because screen recording or mirroring is active. Turn it off, then try again.',
+    AppMessage.recoveryScreenshotDiscarded => 'Setup stopped because a screenshot was taken. Nothing was saved, so those words won\'t be used. Delete the screenshot, then start setup again.',
     AppMessage.recoveryScreenshotExposure => 'A screenshot may contain your recovery words. Delete it from Photos and Recently Deleted, then review recovery-word exposure.',
     AppMessage.phraseHidden => 'Recovery words hidden.',
     AppMessage.phraseCancelled => 'Recovery word viewing cancelled.',

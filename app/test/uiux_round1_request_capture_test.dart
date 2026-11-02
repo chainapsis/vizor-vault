@@ -44,6 +44,12 @@ import 'support/signing_round_display_fixtures.dart';
 
 const _captureEnabled = bool.fromEnvironment('UIUX_ROUND2_CAPTURE');
 const _canvasFinalCapture = bool.fromEnvironment('VAULT_CANVAS_FINAL_CAPTURE');
+final _captureFilter =
+    const String.fromEnvironment('UIUX_ROUND2_CAPTURE_FILTER')
+        .split(',')
+        .map((value) => value.trim())
+        .where((value) => value.isNotEmpty)
+        .toSet();
 const _source = String.fromEnvironment(
   'VAULT_CAPTURE_SOURCE_REVISION',
   defaultValue: 'working-tree',
@@ -629,6 +635,7 @@ Future<void> _capture(
   String? note,
   bool whole = true,
 }) async {
+  if (_captureFilter.isNotEmpty && !_captureFilter.contains(id)) return;
   final files = <String>[];
   final offsets = <double>[];
   final scrollFinder = find.byType(BottomSheet).evaluate().isEmpty
@@ -807,6 +814,10 @@ Future<void> _capture(
   entry['${view.field}_segments'] = files;
   entry['${view.field}_scroll_offsets'] = offsets;
   entry['${view.field}_whole_extent'] = whole;
+  if (_captureFilter.isNotEmpty) {
+    _writeManifest();
+    return;
+  }
   final details = await captureCatalogDetailsSheets(
     tester,
     screenId: id,

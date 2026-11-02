@@ -87,25 +87,29 @@ void main() {
     );
   }
 
-  for (final mode in RecoveryMode.values) {
-    test(
-      '${mode.name} exposure advice returns to the exact setup source',
-      () async {
-        recovery.onLaunch = () async =>
-            throw const NativeFailure('vault_recovery_screenshot_exposure');
-        if (mode == RecoveryMode.restore) {
-          await app.refreshInventory();
-          await app.beginRestore();
-        } else {
-          await prepareSetup();
-          await app.launchRecovery(mode);
-        }
-        final origin = mode == RecoveryMode.restore
-            ? AppStage.welcome
-            : AppStage.protection;
-        expect(app.stage, origin);
-        expect(app.recoveryMessage, AppMessage.recoveryScreenshotExposure);
-        expect(app.setupCompletionSerial, 0);
+  for (final (mode, expectedMessage) in [
+    (RecoveryMode.create, AppMessage.recoveryScreenshotDiscarded),
+    (RecoveryMode.createDice, AppMessage.recoveryScreenshotDiscarded),
+    (RecoveryMode.restore, AppMessage.recoveryScreenshotExposure),
+  ]) {
+    test('${mode.name} screenshot uses its exact setup outcome', () async {
+      recovery.onLaunch = () async =>
+          throw const NativeFailure('vault_recovery_screenshot_exposure');
+      if (mode == RecoveryMode.restore) {
+        await app.refreshInventory();
+        await app.beginRestore();
+      } else {
+        await prepareSetup();
+        await app.launchRecovery(mode);
+      }
+      final origin = mode == RecoveryMode.restore
+          ? AppStage.welcome
+          : AppStage.protection;
+      expect(app.stage, origin);
+      expect(recovery.calls.single.$1, mode);
+      expect(app.recoveryMessage, expectedMessage);
+      expect(app.setupCompletionSerial, 0);
+      if (mode == RecoveryMode.restore) {
         expect(
           AppCopy.message(app.recoveryMessage!),
           isNot(contains('new words')),
@@ -115,7 +119,39 @@ void main() {
         expect(app.recoveryTopic, RecoveryTopic.phraseExposure);
         await app.closeRecoveryGuide();
         expect(app.stage, origin);
-        expect(app.setupCompletionSerial, 0);
+      } else {
+        expect(
+          AppCopy.message(app.recoveryMessage!),
+          'Setup stopped because a screenshot was taken. Nothing was saved, so those words won\'t be used. Delete the screenshot, then start setup again.',
+        );
+        final topicBefore = app.recoveryTopic;
+        await app.reviewRecoveryWordExposure();
+        expect(app.stage, origin);
+        expect(app.recoveryTopic, topicBefore);
+        expect(app.recoveryTopic, isNot(RecoveryTopic.phraseExposure));
+      }
+      expect(app.setupCompletionSerial, 0);
+    });
+  }
+
+  for (final mode in RecoveryMode.values) {
+    test(
+      '${mode.name} storage uncertainty overrides screenshot-mode copy',
+      () async {
+        recovery.onLaunch = () async =>
+            throw const NativeFailure('vault_storage');
+        if (mode == RecoveryMode.restore) {
+          await app.refreshInventory();
+          await app.beginRestore();
+        } else {
+          await prepareSetup();
+          await app.launchRecovery(mode);
+        }
+
+        expect(recovery.calls.single.$1, mode);
+        expect(app.stage, AppStage.storageBlocked);
+        expect(app.recoveryMessage, AppMessage.setupCleanupUncertain);
+        expect(app.canAttemptRecovery, isFalse);
       },
     );
   }

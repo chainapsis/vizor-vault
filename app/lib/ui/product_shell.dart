@@ -478,7 +478,8 @@ class StorageScreen extends StatelessWidget {
                           ),
                         ],
                         if (problem.canInspect) ...[
-                          const Divider(height: 1),
+                          if (controller.inventory?.recoveryEligible == true)
+                            const Divider(height: 1),
                           HazeSettingsRow(
                             label: locked
                                 ? ShellCopy.troubleUnlocking

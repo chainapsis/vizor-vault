@@ -28,6 +28,7 @@ enum AppMessage {
   setupInterrupted,
   recoveryInterrupted,
   recoveryScreenCaptureActive,
+  recoveryScreenshotDiscarded,
   recoveryScreenshotExposure,
   phraseHidden,
   phraseCancelled,

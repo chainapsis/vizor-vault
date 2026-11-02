@@ -1955,7 +1955,9 @@ class AppController extends ChangeNotifier {
           'vault_screen_capture_active' =>
             AppMessage.recoveryScreenCaptureActive,
           'vault_recovery_screenshot_exposure' =>
-            AppMessage.recoveryScreenshotExposure,
+            mode == RecoveryMode.restore
+                ? AppMessage.recoveryScreenshotExposure
+                : AppMessage.recoveryScreenshotDiscarded,
           'vault_storage' => AppMessage.setupCleanupUncertain,
           _ => AppMessage.setupIncomplete,
         };
