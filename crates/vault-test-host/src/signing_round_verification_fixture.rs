@@ -6,7 +6,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
+    env, fs,
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
@@ -1250,8 +1250,25 @@ pub fn verify_captured_signing_round_response(
     round_index: u32,
     response_bytes: &[u8],
 ) -> Result<CapturedSigningRoundVerification> {
-    let root = workspace_root().join(FIXTURE_RELATIVE_DESTINATION);
-    verify_generated_tree_integrity(&root)?;
+    let root = captured_signing_round_fixture_root(env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT"));
+    verify_captured_signing_round_response_at(&root, case_name, round_index, response_bytes)
+}
+
+fn captured_signing_round_fixture_root(staged_root: Option<std::ffi::OsString>) -> PathBuf {
+    staged_root.map_or_else(
+        || workspace_root().join(FIXTURE_RELATIVE_DESTINATION),
+        |root| PathBuf::from(root).join(FIXTURE_RELATIVE_DESTINATION),
+    )
+}
+
+/// Verifies a captured response against one explicit, integrity-checked fixture authority.
+pub fn verify_captured_signing_round_response_at(
+    root: &Path,
+    case_name: &str,
+    round_index: u32,
+    response_bytes: &[u8],
+) -> Result<CapturedSigningRoundVerification> {
+    verify_generated_tree_integrity(root)?;
     let case = CASES
         .iter()
         .copied()
@@ -2116,12 +2133,43 @@ mod tests {
     }
 
     #[test]
+    fn captured_response_fixture_authority_is_explicit_and_strict() {
+        let frozen = workspace_root().join(FIXTURE_RELATIVE_DESTINATION);
+        assert_eq!(captured_signing_round_fixture_root(None), frozen);
+
+        let staged = tempfile::tempdir().unwrap();
+        let selected = captured_signing_round_fixture_root(Some(staged.path().as_os_str().into()));
+        assert_eq!(selected, staged.path().join(FIXTURE_RELATIVE_DESTINATION));
+
+        let ordinary = fs::read(
+            workspace_root()
+                .join(FIXTURE_RELATIVE_DESTINATION)
+                .join("testnet/base-ordinary-ironwood/rounds/000-response.cbor"),
+        )
+        .unwrap();
+        assert!(
+            verify_captured_signing_round_response_at(
+                &selected,
+                "base-ordinary-ironwood",
+                0,
+                &ordinary,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn captured_app_response_uses_original_bound_crypto_verification() {
         let root = workspace_root().join(FIXTURE_RELATIVE_DESTINATION);
         let ordinary =
             fs::read(root.join("testnet/base-ordinary-ironwood/rounds/000-response.cbor")).unwrap();
-        let receipt =
-            verify_captured_signing_round_response("base-ordinary-ironwood", 0, &ordinary).unwrap();
+        let receipt = verify_captured_signing_round_response_at(
+            &root,
+            "base-ordinary-ironwood",
+            0,
+            &ordinary,
+        )
+        .unwrap();
         assert_eq!(receipt.child_count, 1);
         assert_eq!(receipt.signature_count, 1);
 
@@ -2140,14 +2188,20 @@ mod tests {
         let mut wrong_signature = ordinary.clone();
         wrong_signature[ordinary_signature_start..ordinary_signature_start + 64].fill(0);
         assert!(
-            verify_captured_signing_round_response("base-ordinary-ironwood", 0, &wrong_signature,)
-                .is_err()
+            verify_captured_signing_round_response_at(
+                &root,
+                "base-ordinary-ironwood",
+                0,
+                &wrong_signature,
+            )
+            .is_err()
         );
 
         let mut bit_flipped_signature = ordinary.clone();
         bit_flipped_signature[ordinary_signature_start + 63] ^= 1;
         assert!(
-            verify_captured_signing_round_response(
+            verify_captured_signing_round_response_at(
+                &root,
                 "base-ordinary-ironwood",
                 0,
                 &bit_flipped_signature,
@@ -2160,7 +2214,8 @@ mod tests {
         )
         .unwrap();
         assert!(
-            verify_captured_signing_round_response(
+            verify_captured_signing_round_response_at(
+                &root,
                 "base-ordinary-ironwood",
                 0,
                 &linked_round_zero,
@@ -2168,7 +2223,8 @@ mod tests {
             .is_err()
         );
         assert!(
-            verify_captured_signing_round_response(
+            verify_captured_signing_round_response_at(
+                &root,
                 "base-owned-transparent-two-round",
                 1,
                 &linked_round_zero,
@@ -2178,16 +2234,23 @@ mod tests {
         let request =
             fs::read(root.join("testnet/base-ordinary-ironwood/rounds/000-request.cbor")).unwrap();
         assert!(
-            verify_captured_signing_round_response("base-ordinary-ironwood", 0, &request).is_err()
+            verify_captured_signing_round_response_at(
+                &root,
+                "base-ordinary-ironwood",
+                0,
+                &request,
+            )
+            .is_err()
         );
-        assert!(verify_captured_signing_round_response("unknown", 0, &ordinary).is_err());
+        assert!(verify_captured_signing_round_response_at(&root, "unknown", 0, &ordinary).is_err());
 
         for round_index in 0..2 {
             let hidden = fs::read(root.join(format!(
                 "testnet/nfkd-hidden-owned-transparent-two-round/rounds/{round_index:03}-response.cbor"
             )))
             .unwrap();
-            let receipt = verify_captured_signing_round_response(
+            let receipt = verify_captured_signing_round_response_at(
+                &root,
                 "nfkd-hidden-owned-transparent-two-round",
                 round_index,
                 &hidden,
@@ -2201,7 +2264,8 @@ mod tests {
             let mut corrupt = hidden.clone();
             corrupt[hidden_signature_start + 63] ^= 1;
             assert!(
-                verify_captured_signing_round_response(
+                verify_captured_signing_round_response_at(
+                    &root,
                     "nfkd-hidden-owned-transparent-two-round",
                     round_index,
                     &corrupt,
@@ -2209,7 +2273,8 @@ mod tests {
                 .is_err()
             );
             assert!(
-                verify_captured_signing_round_response(
+                verify_captured_signing_round_response_at(
+                    &root,
                     "base-owned-transparent-two-round",
                     round_index,
                     &hidden,
@@ -2221,7 +2286,8 @@ mod tests {
             )))
             .unwrap();
             assert!(
-                verify_captured_signing_round_response(
+                verify_captured_signing_round_response_at(
+                    &root,
                     "nfkd-hidden-owned-transparent-two-round",
                     round_index,
                     &base_response,
