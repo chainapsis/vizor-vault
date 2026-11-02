@@ -80,7 +80,7 @@ void main() {
     expect(ScreenCopy.delegateAmountVerb('0.002'), 'delegate 0.002 TAZ');
   });
 
-  test('actual native review keeps opaque zero facts typed and bounded', () {
+  test('Core-derived public opaque review stays typed and bounded', () {
     final source = File('test/fixtures/vault2084_opaque_native_review.json')
         .readAsStringSync();
     final native = jsonDecode(source) as Map<String, dynamic>;

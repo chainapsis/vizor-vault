@@ -741,10 +741,14 @@ class ReviewMemoBytes extends StatelessWidget {
             childrenPadding: EdgeInsets.zero,
             title: Text(ScreenCopy.showAllMemoBytes(byteCount)),
             children: [
-              HazeChunkedValue(
-                rawHex,
-                key: const ValueKey('review-memo-bytes-full'),
-                semanticsLabel: ScreenCopy.rawMemoBytesSemantics(rawHex),
+              Semantics(
+                container: true,
+                label: ScreenCopy.rawMemoBytesSemantics(rawHex),
+                excludeSemantics: true,
+                child: HazeChunkedValue(
+                  rawHex,
+                  key: const ValueKey('review-memo-bytes-full'),
+                ),
               ),
             ],
           ),

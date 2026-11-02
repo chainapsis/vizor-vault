@@ -101,7 +101,6 @@
     161,
     161
   ],
-  "change_index_unusual": false,
   "fee_above_standard": false,
   "items": [
     {
@@ -809,7 +808,6 @@
             174
           ]
         },
-        "change_index_unusual": false,
         "consensus_branch_id": 933566043,
         "expiry_height": 4134060,
         "external": {
@@ -1454,7 +1452,6 @@
           }
         ],
         "network": "testnet",
-        "opaque_zero_outputs": [],
         "pool": "ironwood",
         "transaction_version": 6
       },
@@ -2198,7 +2195,6 @@
             23
           ]
         },
-        "change_index_unusual": false,
         "consensus_branch_id": 933566043,
         "expiry_height": 4134060,
         "external": {
@@ -2843,7 +2839,6 @@
           }
         ],
         "network": "testnet",
-        "opaque_zero_outputs": [],
         "pool": "ironwood",
         "transaction_version": 6
       },
@@ -3587,7 +3582,6 @@
             178
           ]
         },
-        "change_index_unusual": false,
         "consensus_branch_id": 933566043,
         "expiry_height": 4134060,
         "external": {
@@ -4232,7 +4226,6 @@
           }
         ],
         "network": "testnet",
-        "opaque_zero_outputs": [],
         "pool": "ironwood",
         "transaction_version": 6
       },
@@ -4273,7 +4266,6 @@
     }
   ],
   "network": "testnet",
-  "opaque_zero_outputs": [],
   "total_debit_zat": 680000,
   "total_fee_zat": 30000,
   "total_recipient_zat": 650000

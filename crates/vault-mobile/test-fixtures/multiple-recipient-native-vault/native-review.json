@@ -599,7 +599,6 @@
       174
     ]
   },
-  "change_index_unusual": false,
   "consensus_branch_id": 933566043,
   "expiry_height": 4134060,
   "fee_above_standard": false,
@@ -679,7 +678,6 @@
     }
   ],
   "network": "testnet",
-  "opaque_zero_outputs": [],
   "pool": "ironwood",
   "recipient_total_zat": 460000,
   "recipients": [

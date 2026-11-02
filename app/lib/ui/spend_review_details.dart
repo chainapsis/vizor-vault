@@ -676,7 +676,8 @@ class _SingleSendOutputRow extends StatelessWidget {
             ),
           ),
         if (output.address case final address?
-            when output.ownership == VerifiedOutputOwnership.retained) ...[
+            when output.ownership == VerifiedOutputOwnership.retained ||
+                output.amountZat == 0) ...[
           const SizedBox(height: 6),
           VaultIdentifiedSemantics(
             identifier: VaultSemanticIds.reviewOutputAddress(semanticIndex),
@@ -685,6 +686,25 @@ class _SingleSendOutputRow extends StatelessWidget {
               key: ValueKey('verified-value-output-address-$index'),
               semanticsLabel: ScreenCopy.fullAddress(address),
               style: HazeType.value.copyWith(fontSize: 14, height: 22 / 14),
+            ),
+          ),
+        ],
+        if (output.memo case final memo? when output.amountZat == 0) ...[
+          const SizedBox(height: HazeSpacing.xs),
+          ReviewSheetSummaryRow(
+            key: ValueKey('zero-value-output-memo-$index'),
+            label: ScreenCopy.memo,
+            divider: false,
+            stackedValue: true,
+            value: Text(
+              memoDirectionalText(memo.displayText),
+              semanticsLabel: memo.displayText,
+              textAlign: TextAlign.start,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: context.secondaryText,
+                fontSize: 15,
+                height: 22 / 15,
+              ),
             ),
           ),
         ],

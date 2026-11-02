@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/settings_toggle.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
+import 'package:vault/ui/copy/model_copy.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/account_service.dart';

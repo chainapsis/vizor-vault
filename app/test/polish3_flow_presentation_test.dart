@@ -68,7 +68,7 @@ final class _Presentation implements QrPresentationService {
 // Only converts public display fixtures. This is not a transaction producer or
 // native admission/signing evidence.
 Object? _native(Object? value) {
-  if (value is List && value.every((v) => v is int)) {
+  if (value is List && value.isNotEmpty && value.every((v) => v is int)) {
     return value
         .cast<int>()
         .map((v) => v.toRadixString(16).padLeft(2, '0'))

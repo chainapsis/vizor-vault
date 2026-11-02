@@ -712,6 +712,9 @@ val buildVaultMobileNative by tasks.registering(Exec::class) {
 tasks.matching { it.name == "packageDebugUnitTestForUnitTest" }.configureEach {
     dependsOn("copyFlutterAssetsDebug")
 }
+tasks.matching { it.name == "packageE2eUnitTestForUnitTest" }.configureEach {
+    dependsOn("copyFlutterAssetsE2e")
+}
 
 tasks.named("preBuild").configure {
     dependsOn(buildVaultMobileNative)

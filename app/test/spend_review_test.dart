@@ -13,7 +13,6 @@ import 'package:vault/ui/review_route.dart';
 import 'package:vault/ui/signing_intent_review.dart';
 import 'package:vault/ui/spend_review_body.dart';
 import 'package:vault/ui/spend_review_details.dart';
-import 'package:vault/ui/verified_value_flow.dart';
 
 List<int> _bytes(int value, [int length = 32]) =>
     List<int>.filled(length, value);
@@ -510,10 +509,17 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.byType(VerifiedRecipient), findsOneWidget);
     expect(
       find.byWidgetPredicate(
-        (widget) => widget is HazeAmountText && widget.amount == 700,
+        (widget) =>
+            widget is HazeChunkedValue &&
+            widget.value == review.payments.single.address,
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is ReviewActionAmount && widget.amountZat == 700,
       ),
       findsOneWidget,
     );
@@ -535,6 +541,10 @@ void main() {
     );
     await tester.pump();
     expect(find.byType(SpendRecipientSummary), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('zero-value-output-memo-0')),
+      findsOneWidget,
+    );
     expect(
       find.byWidgetPredicate(
         (widget) =>

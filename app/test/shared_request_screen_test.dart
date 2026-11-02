@@ -114,7 +114,9 @@ Map<String, dynamic> _nativeMigrationReview([
   String scenario = 'migration-full-precision',
 ]) {
   Object? nativeValue(Object? value) {
-    if (value is List && value.every((byte) => byte is int)) {
+    if (value is List &&
+        value.isNotEmpty &&
+        value.every((byte) => byte is int)) {
       return value
           .cast<int>()
           .map((byte) => byte.toRadixString(16).padLeft(2, '0'))

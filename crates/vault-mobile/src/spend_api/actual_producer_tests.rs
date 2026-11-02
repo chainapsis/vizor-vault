@@ -522,10 +522,21 @@ fn k4_fee_policy_real_pczt_native_reviews_and_nu7_exports() {
             let payload = material.protected_payload().unwrap();
             crate::install_viewing_for_test(payload.as_slice());
             let selected = crate::viewing_api::snapshot().unwrap();
-            let fixture = vault_test_host::fixture::build_vault_fee_fixture_for_network(
+            let mut fixture = vault_test_host::fixture::build_vault_fee_fixture_for_network(
                 network, branch, fee, 0,
             )
             .unwrap();
+            // Export refreshes must project the exact checked-in public PCZT,
+            // not a fresh randomized Builder result. The ordinary no-export
+            // regression above still exercises a newly built PCZT.
+            if output.is_some() {
+                fixture.signer_pczt = std::fs::read(
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../app/test/fixtures/native_fee_reviews")
+                        .join(format!("{era}-{label}/signer.pczt")),
+                )
+                .unwrap();
+            }
             let child = vault_protocol::SigningRequest::new(
                 vault_protocol::RequestId::new([0x4f; 32]),
                 network,

@@ -31,6 +31,7 @@ pub(crate) fn encode(review: &SpendReviewV2, review_hash: &[u8; 32]) -> Result<V
                 "nullifier": hex::encode(value.nullifier),
                 "randomized_key": hex::encode(value.randomized_key),
                 "authorization": authorization(value.authorization),
+                "address_source": value.address_source.as_str(),
             })
         })
         .collect::<Vec<_>>();
@@ -358,12 +359,17 @@ fn project_saved_fee_warning(value: &mut Value) -> Result<bool> {
         );
     }
     object.insert("fee_above_standard".into(), warning.into());
-    object
-        .entry("opaque_zero_outputs")
-        .or_insert_with(|| Value::Array(Vec::new()));
-    object
-        .entry("change_index_unusual")
-        .or_insert(Value::Bool(false));
+    // Z-3/Z-4 belong to the strict SpendReviewV2 contract. Older
+    // transaction-review DTOs have no schema version and must not acquire
+    // fields that their consumers do not define.
+    if object.contains_key("schema_version") {
+        object
+            .entry("opaque_zero_outputs")
+            .or_insert_with(|| Value::Array(Vec::new()));
+        object
+            .entry("change_index_unusual")
+            .or_insert(Value::Bool(false));
+    }
     Ok(warning)
 }
 
@@ -396,8 +402,27 @@ mod fee_projection_tests {
             projection["items"][1]["review"]["fee_above_standard"],
             false
         );
+        assert!(
+            projection["items"][0]["review"]
+                .get("opaque_zero_outputs")
+                .is_none()
+        );
+        assert!(
+            projection["items"][0]["review"]
+                .get("change_index_unusual")
+                .is_none()
+        );
         strip_fee_warning(&mut projection);
         assert_eq!(projection, original);
+
+        let mut strict = json!({
+            "schema_version": 2,
+            "fee_zat": 15_000,
+            "action_count": 2,
+        });
+        assert!(project_saved_fee_warning(&mut strict).unwrap());
+        assert_eq!(strict["opaque_zero_outputs"], json!([]));
+        assert_eq!(strict["change_index_unusual"], false);
     }
 
     #[test]

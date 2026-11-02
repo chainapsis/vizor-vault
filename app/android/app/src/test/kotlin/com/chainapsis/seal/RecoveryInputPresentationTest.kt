@@ -717,15 +717,20 @@ class RecoveryInputPresentationTest {
         val activity = controller.get()
         val parent = FrameLayout(activity)
         activity.setContentView(parent)
-        val manager = activity.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+        val manager = parent.context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
         shadowOf(manager).setEnabled(true)
+        assertTrue("The announcing view must use an enabled accessibility manager", manager.isEnabled)
+        assertTrue("The announcing parent must be attached to the real activity window", parent.isAttachedToWindow)
+        assertNotNull(parent.parent)
         val announcements = mutableListOf<String>()
-        parent.accessibilityDelegate = object : View.AccessibilityDelegate() {
-            override fun sendAccessibilityEventUnchecked(host: View, event: android.view.accessibility.AccessibilityEvent) {
-                if (event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_ANNOUNCEMENT) {
+        (parent.parent as ViewGroup).accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onRequestSendAccessibilityEvent(host: ViewGroup, child: View,
+                event: android.view.accessibility.AccessibilityEvent): Boolean {
+                if (child === parent && event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_ANNOUNCEMENT) {
                     assertEquals(0, parent.childCount)
                     announcements.add(event.text.joinToString(""))
                 }
+                return false
             }
         }
         try {
@@ -790,15 +795,20 @@ class RecoveryInputPresentationTest {
         if (keepAwake) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val parent = activity.findViewById<ViewGroup>(android.R.id.content)
-        val manager = activity.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+        val manager = parent.context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
         shadowOf(manager).setEnabled(true)
+        assertTrue("The announcing view must use an enabled accessibility manager", manager.isEnabled)
+        assertTrue("The announcing parent must be attached to the real activity window", parent.isAttachedToWindow)
+        assertNotNull(parent.parent)
         val privacyAnnouncements = mutableListOf<String>()
-        parent.accessibilityDelegate = object : View.AccessibilityDelegate() {
-            override fun sendAccessibilityEventUnchecked(host: View, event: android.view.accessibility.AccessibilityEvent) {
-                if (event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_ANNOUNCEMENT) {
+        (parent.parent as ViewGroup).accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onRequestSendAccessibilityEvent(host: ViewGroup, child: View,
+                event: android.view.accessibility.AccessibilityEvent): Boolean {
+                if (child === parent && event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_ANNOUNCEMENT) {
                     assertNull(overlay.parent)
                     privacyAnnouncements.add(event.text.joinToString(""))
                 }
+                return false
             }
         }
         try {

@@ -1,7 +1,7 @@
 {
-  "source": "generate_protocol_v1_fixtures/runtime-inputs/native-corpus-qr/testnet-ordinary/expected-review.json",
-  "source_sha256": "8325767a866d4512df9fb3a322f243b45880efbcc1412bc806d489ed259d7c02",
-  "evidence": "actual vault-mobile native JSON from the public request admitted by current Core; byte-for-byte copy, no hash or field editing",
-  "pczt_family": "public native-producer ordinary testnet",
+  "source": "generate_protocol_v1_fixtures r6 / runtime-inputs/native-corpus-qr/testnet-ordinary/expected-review.json",
+  "source_sha256": "7e884dfa4b7423a029bd109325f165a1717b045fc5f3acd345c8dd62fd6587c7",
+  "evidence": "Core-derived native-shaped host DTO from public request admission, byte-for-byte copy; not a direct vault-mobile encoder receipt",
+  "generator_manifest_sha256": "ab81ab7407a8a3a75f306f5fdb1ffbfa2bae3481fd1c39fdcd8dcb235a41c281",
   "real_wallet_data": false
 }
