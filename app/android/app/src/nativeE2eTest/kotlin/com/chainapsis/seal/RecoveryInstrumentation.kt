@@ -3335,6 +3335,9 @@ class RecoveryInstrumentation : Instrumentation() {
                 currentActivity?.let { activity -> mainValue {
                     failureDiagnostic!!.put("generatedCreateCount", activity.walkthroughGeneratedCreates())
                         .put("backupCheckCount", activity.walkthroughBackupChecks().size)
+                    runCatching { activity.walkthroughRecoveryDiagnostic() }
+                        .onSuccess { failureDiagnostic!!.put("nativeRecoveryStateAtFailure", it) }
+                        .onFailure { failureDiagnostic!!.put("nativeRecoveryStateUnavailable", true) }
                 } }
             }
         } finally {
@@ -3349,6 +3352,12 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         val evidence = walkthroughResult(if (failureType == null) "passed" else "failed")
         if (failureType != null) {
+            if (walkthroughCase in setOf("words-home", "words-screen-off", "rounds-background")) {
+                runCatching { walkthroughPostCleanupSurface() }
+                    .onSuccess { evidence.put("postCleanupSurface", it) }
+                    .onFailure { evidence.put("postCleanupSurface", JSONObject()
+                        .put("collected", false).put("reason", "diagnostic_unavailable")) }
+            }
             evidence.put("failureType", failureType)
             failureDiagnostic?.let { evidence.put("failureDiagnostic", it) }
             if (!walkthroughSensitive && walkthroughPublicFixture) runCatching {
@@ -3397,6 +3406,64 @@ class RecoveryInstrumentation : Instrumentation() {
         .put("recoveryCleanupUncertain", walkthroughCleanupUncertain)
         .put("hostStopOnly", walkthroughCleanupUncertain)
 
+    private fun walkthroughPostCleanupSurface(): JSONObject {
+        val activity = checkNotNull(currentActivity)
+        val safe = !walkthroughCleanupUncertain && mainValue { activity.walkthroughPostCleanupReady() }
+        if (!safe) return JSONObject().put("collected", false).put("reason", "cleanup_not_proven")
+        if (!activity.hasWindowFocus()) return JSONObject().put("collected", false).put("reason", "app_not_focused")
+        val root = uiAutomation.rootInActiveWindow
+            ?: return JSONObject().put("collected", false).put("reason", "no_accessibility_root")
+        if (root.packageName?.toString() != targetContext.packageName) {
+            return JSONObject().put("collected", false).put("reason", "other_window_active")
+        }
+        // Presence checks only: no child text/description, value or hierarchy export.
+        val ids = mapOf(
+            "welcome" to "vault.screen.welcome", "standby" to "vault.screen.home",
+            "protectionDetails" to "vault.setup.protection_details",
+            "protectionCheck" to "vault.setup.check_protection",
+            "unlockOrRecheck" to "vault.settings.recheck",
+            "troubleOrRecoverySteps" to "vault.recovery.steps",
+            "recovery" to "vault.screen.recovery", "requestScan" to "vault.screen.request_scan",
+            "review" to "vault.screen.review", "response" to "vault.screen.response",
+        )
+        val present = ids.mapValues { false }.toMutableMap()
+        var visited = 0
+        var truncated = false
+        fun visit(node: AccessibilityNodeInfo, depth: Int) {
+            if (visited >= 2048) { truncated = true; return }
+            visited++
+            if (depth > 48) { truncated = true; return }
+            if (node.isVisibleToUser) ids.forEach { (name, id) ->
+                if (node.viewIdResourceName == id) present[name] = true
+            }
+            val count = minOf(node.childCount, 128)
+            var index = 0
+            while (index < count && visited < 2048) {
+                node.getChild(index++)?.let { visit(it, depth + 1) }
+            }
+            if (node.childCount > 128 || index < count) truncated = true
+        }
+        visit(root, 0)
+        val labels = mapOf(
+            "protection" to "Device protection", "locked" to "Wallet locked",
+            "trouble" to "Trouble unlocking?", "cleanupUncertain" to "This step could not be closed safely",
+            "standby" to "Scan request", "opening" to "Opening your wallet…",
+            "storageUnavailable" to "Storage could not be checked",
+        )
+        val catalog = JSONObject()
+        labels.forEach { (name, label) ->
+            val matches = root.findAccessibilityNodeInfosByText(label)
+            catalog.put(name, matches.take(8).any { it.isVisibleToUser })
+            if (matches.size > 8) truncated = true
+        }
+        if (!mainValue { activity.walkthroughPostCleanupReady() }) {
+            return JSONObject().put("collected", false).put("reason", "cleanup_changed")
+        }
+        return JSONObject().put("collected", true).put("cleanupProven", true)
+            .put("staticIdPresence", JSONObject(present)).put("staticCatalogPresence", catalog)
+            .put("observationTruncated", truncated)
+    }
+
     private fun walkthroughPublicState(): JSONObject {
         check(!walkthroughSensitive && walkthroughPublicFixture)
         val activity = checkNotNull(currentActivity)
@@ -3428,6 +3495,11 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("keepScreenOn", mainValue { activity.window.attributes.flags and
                 android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 })
             .put("generatedCreates", activity.walkthroughGeneratedCreates())
+        if (phase == "synthetic_save_auth_retry") {
+            runCatching { mainValue { activity.walkthroughRecoveryDiagnostic() } }
+                .onSuccess { entry.put("nativeRecoveryStateBeforeRetry", it) }
+                .onFailure { entry.put("nativeRecoveryStateUnavailable", true) }
+        }
         walkthroughCheckpoints.put(entry)
         java.io.File(walkthroughDirectory, "checkpoint.json").writeText(entry.toString(2))
         sendStatus(2, Bundle().apply { putString("walkthroughCheckpoint", entry.toString()) })

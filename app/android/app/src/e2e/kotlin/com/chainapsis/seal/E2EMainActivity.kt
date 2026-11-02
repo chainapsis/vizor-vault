@@ -680,6 +680,104 @@ class E2EMainActivity : MainActivity() {
     internal fun walkthroughBackupChecks(): List<Pair<Int, Int>> = directDiceRelay.backupChecks.toList()
     internal fun walkthroughGeneratedCreates(): Int = directDiceRelay.generatedCreates
 
+    // Metadata only: never inspect a word, token, cipher, payload or callback value.
+    internal fun walkthroughRecoveryDiagnostic(): org.json.JSONObject {
+        check(walkthroughR3 && Looper.myLooper() == Looper.getMainLooper())
+        val overlays = e2eViews(window.decorView).filterIsInstance<AndroidRecoveryOverlay>().toList()
+        val authDelegate = walkthroughField(this, E2EMainActivity::class.java, "testAuth\$delegate") as Lazy<*>
+        val auth = if (authDelegate.isInitialized()) authDelegate.value as E2EVaultAuthenticator else null
+        val state = org.json.JSONObject().put("overlayCount", overlays.size)
+            .put("syntheticAuthInitialized", auth != null)
+            .put("dialogShowing", auth?.dialog?.isShowing == true)
+            .put("processCleanupFault", AndroidVaultStorageGate.process.hasCleanupFault)
+            .put("activityRecoveryFault", walkthroughField(this, MainActivity::class.java, "recoveryFault") as Boolean)
+            .put("activityWindowFocus", hasWindowFocus())
+            .put("nativeForeground", walkthroughField(this, MainActivity::class.java, "isForeground") as Boolean)
+        val events = auth?.snapshot() ?: org.json.JSONArray()
+        val safeEvents = org.json.JSONArray()
+        repeat(minOf(events.length(), 8)) { index ->
+            val event = events.getJSONObject(index)
+            val name = event.optString("event")
+            val source = event.optString("source")
+            val sequence = event.optInt("sequence", -1)
+            safeEvents.put(org.json.JSONObject()
+                .put("sequence", if (sequence in 1..128) sequence else org.json.JSONObject.NULL)
+                .put("event", if (name in setOf("presented", "resolved", "lateIgnored")) name else "unrecognized")
+                .put("source", if (!event.has("source")) org.json.JSONObject.NULL
+                    else if (source in setOf("allow", "delayedAllow", "deny", "cancel", "background")) source else "unrecognized"))
+        }
+        state.put("syntheticAuthEvents", safeEvents).put("syntheticAuthEventCount", events.length())
+            .put("syntheticAuthEventsTruncated", events.length() > 8)
+        val recovery = recoveryResult
+        state.put("recoveryResultKind", if (recovery == null) "not_observed" else if (recovery.isSuccess) "success" else "failure")
+            .put("recoveryFailureCode", (recovery?.exceptionOrNull() as? VaultFailure)?.code?.name ?: org.json.JSONObject.NULL)
+        val overlay = overlays.singleOrNull()
+        state.put("overlayMetadataCollected", overlay != null)
+        if (overlay != null) {
+            val session = walkthroughField(overlay, AndroidRecoveryOverlay::class.java, "session") as AndroidRecoverySession
+            val submission = checkNotNull(walkthroughField(overlay, AndroidRecoveryOverlay::class.java, "submission"))
+            state.put("overlayClosed", walkthroughField(overlay, AndroidRecoveryOverlay::class.java, "closed") as Boolean)
+                .put("sessionPhase", session.phase.name)
+                .put("retryActionPresent", walkthroughField(overlay, AndroidRecoveryOverlay::class.java, "authenticationRetryAction") != null)
+                .put("retryReason", (walkthroughField(overlay, AndroidRecoveryOverlay::class.java, "authenticationRetryReason") as? VaultFailureCode)?.name ?: org.json.JSONObject.NULL)
+                .put("submissionOwnsCustody", walkthroughField(submission, AndroidRecoverySubmission::class.java, "ownsCustody") as Boolean)
+                .put("submissionClosing", walkthroughField(submission, AndroidRecoverySubmission::class.java, "closing") as Boolean)
+                .put("submissionDelivered", walkthroughField(submission, AndroidRecoverySubmission::class.java, "delivered") as Boolean)
+        }
+        val coordinatorDelegate = walkthroughField(this, MainActivity::class.java, "nativeVault\$delegate") as Lazy<*>
+        state.put("nativeCoordinatorInitialized", coordinatorDelegate.isInitialized())
+        if (!coordinatorDelegate.isInitialized()) return state
+        val coordinator = coordinatorDelegate.value as AndroidVaultCoordinator
+        state.put("nativeBusy", coordinator.isBusy).put("nativeCleanupFault", coordinator.hasCleanupFault)
+        val operation = walkthroughField(coordinator, AndroidVaultCoordinator::class.java, "operation")
+        state.put("operationPresent", operation != null)
+        if (operation != null) {
+            state.put("operationPhase", (walkthroughField(operation, operation.javaClass, "phase") as Enum<*>).name)
+                .put("authenticationAttempt", walkthroughField(operation, operation.javaClass, "authenticationAttempt") as Long)
+                .put("promptPresent", walkthroughField(operation, operation.javaClass, "prompt") != null)
+                .put("operationHandoffPresent", walkthroughField(operation, operation.javaClass, "handoff") != null)
+        }
+        val handoff = walkthroughField(coordinator, AndroidVaultCoordinator::class.java, "credentialHandoff")
+        state.put("realCredentialHandoff", handoff is AndroidCredentialHandoff)
+        if (handoff is AndroidCredentialHandoff) {
+            val active = walkthroughField(handoff, AndroidCredentialHandoff::class.java, "active")
+            state.put("credentialHandoffActive", active != null)
+            if (active != null) {
+                for (field in listOf("acknowledged", "launched", "launchAcknowledged", "revoked", "sawPause", "sawStop")) {
+                    state.put("handoff_" + field, walkthroughField(active, active.javaClass, field) as Boolean)
+                }
+                state.put("handoffCompletionPending", walkthroughField(active, active.javaClass, "completion") != null)
+            }
+        }
+        val sharedDelegate = walkthroughField(this, MainActivity::class.java, "sharedSpends\$delegate") as Lazy<*>
+        state.put("sharedSpendInitialized", sharedDelegate.isInitialized())
+        if (sharedDelegate.isInitialized()) {
+            val shared = sharedDelegate.value as AndroidSharedSpendCoordinator
+            val round = signingRoundRuntimeDiagnostic()
+            state.put("sharedSpendOwnerPresent", shared.hasOwner)
+                .put("sharedSpendCleanupFault", shared.hasCleanupFault)
+            for (name in listOf("ownerPresent", "stagePresent", "reviewPresent", "responsePresent")) {
+                state.put("round_" + name, round.getBoolean(name))
+            }
+        }
+        return state
+    }
+
+    internal fun walkthroughPostCleanupReady(): Boolean {
+        check(walkthroughR3 && Looper.myLooper() == Looper.getMainLooper())
+        val coordinatorDelegate = walkthroughField(this, MainActivity::class.java, "nativeVault\$delegate") as Lazy<*>
+        if (!coordinatorDelegate.isInitialized()) return false
+        val coordinator = coordinatorDelegate.value as AndroidVaultCoordinator
+        return e2eViews(window.decorView).none { it is AndroidRecoveryOverlay || it is NativeSecretWordCell } &&
+            !hasDirectDiceWords() && !coordinator.isBusy && !coordinator.hasCleanupFault &&
+            !AndroidVaultStorageGate.process.hasCleanupFault &&
+            AndroidVaultStorageGate.process.observationTicket() != null &&
+            !(walkthroughField(this, MainActivity::class.java, "recoveryFault") as Boolean)
+    }
+
+    private fun walkthroughField(owner: Any, type: Class<*>, name: String): Any? =
+        type.getDeclaredField(name).apply { isAccessible = true }.get(owner)
+
     private fun enterDirectDiceWord(word: String) {
         check(word.isNotEmpty() && word.all { it in 'a'..'z' })
         word.forEach { letter -> check(e2eTestOnlyKeyboardKey(letter).performClick()) }
