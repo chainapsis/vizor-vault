@@ -527,11 +527,11 @@ Future<void> _prepare(
       await app.openRequestReview();
       service.emitScanReady(app.requests.operationId!);
       await _pump(tester);
-      await app.requests.approve();
+      await tester.runAsync(app.requests.approve);
       expect(app.requests.phase, RequestPhase.responded);
       expect(app.requests.remainingRoundExitFence, isNotNull);
       app.onLifecycle(AppLifecycleState.paused);
-      await app.closeRequestReview();
+      await tester.runAsync(app.closeRequestReview);
       app.onLifecycle(AppLifecycleState.resumed);
       await _pump(tester);
       expect(app.stage, AppStage.shell);
@@ -569,12 +569,14 @@ Future<void> _prepare(
         ..onFinish = (id, binding) async => throw NativeFailure(failure);
       final controller = await _review(tester, service);
       addTearDown(() async {
-        if (controller.hasOwner) await controller.close(terminal: true);
+        if (controller.hasOwner) {
+          await tester.runAsync(() => controller.close(terminal: true));
+        }
         controller.dispose();
         await service.dispose();
       });
       final retained = controller.review;
-      await controller.approve();
+      await tester.runAsync(controller.approve);
       expect(controller.phase, RequestPhase.reviewing);
       expect(controller.message, expected);
       expect(controller.review, same(retained));
@@ -707,11 +709,13 @@ Future<void> _prepare(
         ..lifetimeOverride = {'kind': 'timed', 'remainingMs': 1000};
       final controller = await _review(tester, service, now: () => now);
       addTearDown(() async {
-        if (controller.hasOwner) await controller.close(terminal: true);
+        if (controller.hasOwner) {
+          await tester.runAsync(() => controller.close(terminal: true));
+        }
         controller.dispose();
         await service.dispose();
       });
-      await controller.approve();
+      await tester.runAsync(controller.approve);
       expect(controller.phase, RequestPhase.responded);
       await tester.pumpWidget(
         _frame(
