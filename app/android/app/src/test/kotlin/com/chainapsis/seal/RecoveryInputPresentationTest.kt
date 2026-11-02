@@ -772,8 +772,11 @@ class RecoveryInputPresentationTest {
     @Test fun mismatchedBackupReturnsToTheSameEditorWithoutSuccess() =
         checkWordScreen(AndroidRecoverySession.Mode.CREATE, confirmed = true, backupFailure = 24)
 
-    @Test fun exhaustedBackupOffersFreshCreationAndKeepsItsTypedFailure() =
+    @Test fun exhaustedBackupActionStartsFreshWordsWithoutClosingTheOverlay() =
         checkWordScreen(AndroidRecoverySession.Mode.CREATE, confirmed = true, backupFailure = 25)
+
+    @Test fun exhaustedDiceBackupActionStartsANewBaseWithoutClosingTheOverlay() =
+        checkWordScreen(AndroidRecoverySession.Mode.CREATE_DICE, confirmed = true, backupFailure = 25)
 
     private fun checkWordScreen(mode: AndroidRecoverySession.Mode, confirmed: Boolean = false,
                                 keepAwake: Boolean = false, backupFailure: Int? = null) {
@@ -788,6 +791,11 @@ class RecoveryInputPresentationTest {
         }
         val session = AndroidRecoverySession(native, SystemClock::elapsedRealtime, mode)
         if (confirmed) {
+            if (mode == AndroidRecoverySession.Mode.CREATE_DICE) {
+                session.finishDiceBasePreview()
+                repeat(50) { session.appendDice(it % 6 + 1) }
+                session.finishDice()
+            }
             session.beginConfirmation()
             repeat(3) {
                 session.replacePrefix(session.dictionary[0])
@@ -865,10 +873,26 @@ class RecoveryInputPresentationTest {
                     assertTrue(activity.getString(R.string.native_recovery_confirmation_exhausted) in labels)
                     assertEquals("Create a new wallet", primary.text.toString())
                     assertTrue(primary.isEnabled)
+                    native.wordValue = 7
                     primary.performClick()
-                    assertEquals(1, completions.size)
-                    assertEquals(VaultFailureCode.BACKUP_EXHAUSTED,
-                        (completions.single().exceptionOrNull() as VaultFailure).code)
+                    assertTrue(completions.isEmpty())
+                    assertEquals(if (mode == AndroidRecoverySession.Mode.CREATE) 2 else 0, native.creates)
+                    assertEquals(if (mode == AndroidRecoverySession.Mode.CREATE_DICE) 2 else 0, native.diceCreates)
+                    assertEquals(if (mode == AndroidRecoverySession.Mode.CREATE) AndroidRecoverySession.Phase.REVEALING
+                        else AndroidRecoverySession.Phase.DICE_BASE, session.phase)
+                    assertEquals(24, session.selectedCount)
+                    assertEquals(7, session.wordIndex(0))
+                    assertFalse(session.confirmationMatched)
+                    assertEquals(0, session.answerCount)
+                    assertFalse(descendants(overlay).filterIsInstance<TextView>().any {
+                        it.text.toString() == activity.getString(R.string.native_recovery_confirmation_exhausted) ||
+                            it.text.toString() == "Backup confirmed"
+                    })
+                    // A queued tap on the retired control cannot restart/close the fresh draft.
+                    primary.performClick()
+                    assertTrue(completions.isEmpty())
+                    assertEquals(if (mode == AndroidRecoverySession.Mode.CREATE) 2 else 0, native.creates)
+                    assertEquals(if (mode == AndroidRecoverySession.Mode.CREATE_DICE) 2 else 0, native.diceCreates)
                     assertEquals(0, native.aborts)
                     assertEquals(0, native.resets)
                 }

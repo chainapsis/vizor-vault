@@ -38,13 +38,16 @@ internal class SyntheticRecoveryNative : RecoveryNative {
     override fun dictionary() = packet(dictionaryWords.joinToString("\n").encodeToByteArray())
     override fun create(): ByteArray {
         creates++
+        if (owned) return packet(byteArrayOf(), 4)
         owned = true
-        return packet(ByteArray(tokenBytes) { 7 })
+        return packet(ByteArray(tokenBytes) { (6 + creates).toByte() })
     }
     override fun createDice(): ByteArray {
         diceCreates++
+        if (owned) return packet(byteArrayOf(), 4)
         owned = true
-        return packet(ByteArray(tokenBytes) { 11 })
+        diceRolls = 0
+        return packet(ByteArray(tokenBytes) { (10 + diceCreates).toByte() })
     }
     override fun diceBaseWords(token: ByteArray): ByteArray {
         tokenReferences.add(token)
@@ -158,6 +161,121 @@ class RecoverySessionTest {
         assertEquals(0, f.native.aborts)
         assertEquals(0, f.native.resets)
         assertTrue(f.native.owned)
+    }
+
+    @Test fun exhaustedCreationStartsOnlyAFreshDraftAndNewChallenge() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        f.session.beginConfirmation(); f.enterAnswers()
+        val oldToken = f.native.tokenReferences.last()
+        f.native.backupCheckResult = 25L shl 32
+        f.session.checkConfirmation()
+        assertTrue(oldToken.all { it == 0.toByte() })
+        f.native.wordValue = 7
+        f.native.challengeBytes = byteArrayOf(2, 13, 22)
+        f.session.createNewWalletAfterExhaustion()
+        assertEquals(2, f.native.creates)
+        assertEquals(AndroidRecoverySession.Phase.REVEALING, f.session.phase)
+        assertEquals(24, f.session.selectedCount)
+        assertEquals(7, f.session.wordIndex(0))
+        assertEquals(0, f.session.answerCount)
+        assertFalse(f.session.confirmationMatched)
+        assertFalse(f.session.confirmationMismatch)
+        assertNull(f.session.workDeadline)
+        assertEquals(0, f.native.aborts)
+        assertEquals(0, f.native.resets)
+        assertCode(VaultFailureCode.CORRUPT) { f.session.createNewWalletAfterExhaustion() }
+        assertEquals(2, f.native.creates)
+        f.session.beginConfirmation()
+        assertEquals(2, f.native.challenges)
+        assertEquals(listOf(2, 13, 22), (0..2).map(f.session::confirmationSlotPosition))
+        assertTrue((0..2).all { f.session.confirmationAnswerIndex(it) == null })
+        f.enterAnswers()
+        f.native.backupCheckResult = (24L shl 32) or 2L
+        assertEquals(AndroidRecoverySession.BackupCheck.RETRY, f.session.checkConfirmation())
+        f.session.close()
+        assertEquals(1, f.native.aborts)
+    }
+
+    @Test fun exhaustedDiceCreationStartsANewBaseWithoutOldRollsOrAnswers() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE_DICE)
+        f.session.finishDiceBasePreview()
+        repeat(50) { f.session.appendDice(it % 6 + 1) }
+        assertEquals(AndroidRecoverySession.DiceFinish.READY, f.session.finishDice())
+        f.session.beginConfirmation(); f.enterAnswers()
+        f.native.backupCheckResult = 25L shl 32
+        f.session.checkConfirmation()
+        f.session.createNewWalletAfterExhaustion()
+        assertEquals(AndroidRecoverySession.Phase.DICE_BASE, f.session.phase)
+        assertEquals(2, f.native.diceCreates)
+        assertEquals(0, f.native.creates)
+        assertEquals(0, f.native.diceRolls)
+        assertEquals(0, f.session.diceCount)
+        assertFalse(f.session.diceRestartRequired)
+        assertEquals(0, f.session.answerCount)
+        assertFalse(f.session.confirmationMatched)
+        assertNull(f.session.workDeadline)
+        assertEquals(0, f.native.resets)
+        f.session.close()
+    }
+
+    @Test fun freshCreationIsUnavailableBeforeExhaustionAndAfterClose() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        assertCode(VaultFailureCode.CORRUPT) { f.session.createNewWalletAfterExhaustion() }
+        f.session.beginConfirmation(); f.enterAnswers()
+        f.native.backupCheckResult = (24L shl 32) or 2L
+        f.session.checkConfirmation()
+        assertCode(VaultFailureCode.CORRUPT) { f.session.createNewWalletAfterExhaustion() }
+        assertEquals(1, f.native.creates)
+        f.session.close()
+        assertCode(VaultFailureCode.CANCELLED) { f.session.createNewWalletAfterExhaustion() }
+        val restored = Fixture(AndroidRecoverySession.Mode.RESTORE)
+        assertCode(VaultFailureCode.CORRUPT) { restored.session.createNewWalletAfterExhaustion() }
+        assertEquals(0, restored.native.creates)
+        restored.session.close()
+    }
+
+    @Test fun failedFreshCreationCannotResetAnotherOwnerOrLeaveRestartEnabled() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        f.session.beginConfirmation(); f.enterAnswers()
+        f.native.backupCheckResult = 25L shl 32
+        f.session.checkConfirmation()
+        f.native.owned = true // Another draft wins native admission.
+        assertCode(VaultFailureCode.BUSY) { f.session.createNewWalletAfterExhaustion() }
+        assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
+        assertTrue(f.native.owned)
+        assertEquals(0, f.native.resets)
+        assertEquals(0, f.native.aborts)
+        assertCode(VaultFailureCode.CANCELLED) { f.session.createNewWalletAfterExhaustion() }
+    }
+
+    @Test fun failedFreshWordReadRetiresOnlyItsNewDraft() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        f.session.beginConfirmation(); f.enterAnswers()
+        f.native.backupCheckResult = 25L shl 32
+        f.session.checkConfirmation()
+        f.native.wordValue = 2048
+        assertCode(VaultFailureCode.NATIVE) { f.session.createNewWalletAfterExhaustion() }
+        assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
+        assertEquals(1, f.native.aborts)
+        assertEquals(0, f.native.resets)
+        assertFalse(f.native.owned)
+        assertTrue(f.native.tokenReferences.all { token -> token.all { it == 0.toByte() } })
+        assertNull(f.session.workDeadline)
+    }
+
+    @Test fun uncertainFreshDraftCleanupBlocksFurtherCreation() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        f.session.beginConfirmation(); f.enterAnswers()
+        f.native.backupCheckResult = 25L shl 32
+        f.session.checkConfirmation()
+        f.native.tokenBytes = 31 // Malformed success cannot establish exact ownership.
+        f.native.resetSucceeds = false
+        assertCode(VaultFailureCode.STORAGE) { f.session.createNewWalletAfterExhaustion() }
+        assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
+        assertCode(VaultFailureCode.STORAGE) { f.session.close() }
+        assertEquals(1, f.native.resets)
+        assertCode(VaultFailureCode.CANCELLED) { f.session.createNewWalletAfterExhaustion() }
+        assertEquals(2, f.native.creates)
     }
 
     @Test fun confirmationCanvasReadsOnlyTheRequestedSlotAndActualEnteredAnswer() {

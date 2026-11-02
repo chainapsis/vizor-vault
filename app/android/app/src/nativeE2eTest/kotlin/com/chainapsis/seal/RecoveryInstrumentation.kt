@@ -7511,7 +7511,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val directory = java.io.File(activity.filesDir, "polish-catalog").apply { mkdirs() }
         val metrics = JSONArray()
         val backupFailureCapture = polishCaptureIds?.singleOrNull()?.takeIf {
-            it == "create-confirm-mismatch" || it == "create-confirm-exhausted"
+            it in setOf("create-confirm-mismatch", "create-confirm-exhausted", "create-confirm-fresh-start")
         }
         var creationFromFlutter = false
         var catalogSettingsOpen = false
@@ -7790,7 +7790,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     .put("header_geometry", headers))
             }
             focusObservation?.let { metrics.getJSONObject(metrics.length() - 1).put("focused_input_immediate", it) }
-            if (polishReleased2075 && id in setOf("create-confirm", "create-confirm-partial", "create-confirm-done",
+            if (polishReleased2075 && id in setOf("create-confirm", "create-confirm-partial", "create-confirm-done", "create-confirm-mismatch",
                     "restore-entry", "restore-prefix-unique", "restore-prefix-multiple", "restore-keep-current",
                     "restore-keep-current-suggestions", "passphrase-entry", "passphrase-masked", "passphrase-empty-error", "passphrase-space")) {
                 recordCatalogIme(id)
@@ -7826,7 +7826,7 @@ class RecoveryInstrumentation : Instrumentation() {
                         // Real mismatch/budget/zeroization are covered by Rust/ABI tests.
                         check(answers.size == 6)
                         checks++
-                        if (backupFailureCapture == "create-confirm-exhausted" && checks == 3) {
+                        if (backupFailureCapture != "create-confirm-mismatch" && checks == 3) {
                             check(direct.abort(token) == 0)
                             return 25L shl 32
                         }
@@ -7895,7 +7895,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     return
                 }
                 if (backupFailureCapture != null) {
-                    val attempts = if (backupFailureCapture == "create-confirm-exhausted") 3 else 1
+                    val attempts = if (backupFailureCapture == "create-confirm-mismatch") 1 else 3
                     repeat(attempts) { attempt ->
                         if (attempt > 0) repeat(3) { enterWord(activity, "abandon") }
                         click(activity, R.id.vault_native_recovery_primary)
@@ -7907,11 +7907,23 @@ class RecoveryInstrumentation : Instrumentation() {
                             else session.phase == AndroidRecoverySession.Phase.CONFIRMING && session.answerCount == 0
                         }
                     }
+                    if (backupFailureCapture == "create-confirm-fresh-start") {
+                        click(activity, R.id.vault_native_recovery_primary)
+                        await {
+                            val current = recovery() ?: return@await false
+                            val session = AndroidRecoveryOverlay::class.java.getDeclaredField("session")
+                                .apply { isAccessible = true }.get(current) as AndroidRecoverySession
+                            session.phase == AndroidRecoverySession.Phase.REVEALING &&
+                                session.selectedCount == 24 && session.answerCount == 0 &&
+                                !session.confirmationMatched && session.wordIndex(0) == 0 && session.wordIndex(23) == 102
+                        }
+                    }
                     record(backupFailureCapture)
                     metrics.getJSONObject(metrics.length() - 1)
                         .put("confirmation_result_source", "capture_only_public_fixture_mock")
                         .put("real_rust_confirmation_established", false)
                         .put("attempts_presented", attempts)
+                        .put("fresh_draft_started", backupFailureCapture == "create-confirm-fresh-start")
                     closeRecovery()
                     awaitFlutterActions(FlutterControlId.SETUP_CREATE)
                     java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))

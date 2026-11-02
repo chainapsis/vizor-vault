@@ -720,9 +720,13 @@ internal class AndroidRecoveryOverlay(
         renderStatus(resources.getString(R.string.native_recovery_confirm_backup),
             resources.getString(R.string.native_recovery_confirmation_exhausted), NativeVizorGlyph.WARNING, errorInk)
         pinPrimary(button(resources.getString(R.string.native_recovery_create_new_wallet), true) {
-            // Return through the existing exact close/worker-drain boundary.
-            // A new creation requires the ordinary Flutter empty/admission path.
-            finish(failure(VaultFailureCode.BACKUP_EXHAUSTED))
+            if (session.phase == AndroidRecoverySession.Phase.EXHAUSTED) mutate {
+                session.createNewWalletAfterExhaustion()
+                restoreError = false
+                diceMessage = null
+                render()
+                scroll.scrollTo(0, 0)
+            }
         }.apply { id = R.id.vault_native_recovery_primary })
     }
 

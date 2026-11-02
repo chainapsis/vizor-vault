@@ -374,6 +374,31 @@ internal class AndroidRecoverySession(
         }
     }
 
+    fun createNewWalletAfterExhaustion() {
+        requireLive()
+        if (phase != Phase.EXHAUSTED || token != null || cleanupFailed || mode == Mode.RESTORE) {
+            throw VaultFailure(VaultFailureCode.CORRUPT)
+        }
+        // Only authoritative exhaustion reaches this state. Keep the original
+        // empty-wallet admission and presentation owner; no Save was admitted.
+        eraseBuffers()
+        workDeadline = null
+        try {
+            if (mode == Mode.CREATE) {
+                takeDraft { native.create() }
+                readWords()
+                phase = Phase.REVEALING
+            } else {
+                takeDraft { native.createDice() }
+                readDiceBase()
+                phase = Phase.DICE_BASE
+            }
+        } catch (failure: Exception) {
+            val released = runCatching { close() }.isSuccess
+            throw if (released) failure else VaultFailure(VaultFailureCode.STORAGE)
+        }
+    }
+
     fun showWordsAgain() {
         requireLive()
         if (phase != Phase.CONFIRMING) throw VaultFailure(VaultFailureCode.CANCELLED)
