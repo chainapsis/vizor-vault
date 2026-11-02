@@ -237,7 +237,7 @@ void main() {
       expect(code.top - plate.top, padding);
       expect(painter.quietZoneOutside, padding);
       expect(find.byKey(const ValueKey('response-position-0')), findsNothing);
-      expect(tester.getRect(_playPause).top - plate.bottom, 14);
+      expect(tester.getRect(_playPause).top - plate.bottom, -12);
       expect(tester.getSize(_playPause).height, 44);
       expect(
         tester.getRect(_controls).right - tester.getRect(_playPause).right,

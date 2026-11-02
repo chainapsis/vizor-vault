@@ -323,20 +323,39 @@ class ResponseQrPresentation extends StatelessWidget {
           border: Border.all(color: AppColors.lightRaised),
           borderRadius: BorderRadius.circular(24),
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (bounds.hasBoundedHeight) Flexible(child: plate) else plate,
-            if (count > 1)
-              ResponseQrControls(
-                index: index,
-                count: count,
-                playing: playing,
-                onTogglePlaying: onTogglePlaying,
-                onNext: onNext,
+        child: count > 1
+            ? Stack(
+                children: [
+                  PositionedDirectional(
+                    top: 0,
+                    start: 0,
+                    end: 0,
+                    height: side,
+                    child: plate,
+                  ),
+                  Padding(
+                    padding: EdgeInsets.only(
+                      top: side - ResponseQrControls.overlap,
+                    ),
+                    child: ResponseQrControls(
+                      index: index,
+                      count: count,
+                      playing: playing,
+                      onTogglePlaying: onTogglePlaying,
+                      onNext: onNext,
+                    ),
+                  ),
+                ],
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (bounds.hasBoundedHeight)
+                    Flexible(child: plate)
+                  else
+                    plate,
+                ],
               ),
-          ],
-        ),
       );
       return Column(
         mainAxisSize: MainAxisSize.min,
@@ -364,6 +383,7 @@ class ResponseQrControls extends StatelessWidget {
   final int index, count;
   final bool playing;
   final VoidCallback? onTogglePlaying, onNext;
+  static const overlap = 22.0;
 
   @override
   Widget build(BuildContext context) {
@@ -432,84 +452,117 @@ class ResponseQrControls extends StatelessWidget {
     );
     final part = ScreenCopy.qrPart(index + 1, count);
     final label = playing ? ScreenCopy.pause : ScreenCopy.play;
-    double textWidth(String value) {
+    Size textSize(String value) {
       final painter = TextPainter(
         text: TextSpan(text: value, style: textStyle),
         textDirection: Directionality.of(context),
         textScaler: MediaQuery.textScalerOf(context),
       )..layout();
-      final width = painter.width;
+      final size = painter.size;
       painter.dispose();
-      return width;
+      return size;
     }
 
-    return Padding(
-      key: const ValueKey('qr-frame-controls'),
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          LayoutBuilder(
-            builder: (context, bounds) {
-              final actions = Row(
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final labelSize = textSize(label);
+        final nextSize = textSize(ScreenCopy.next);
+        final partSize = textSize(part);
+        final visibleActionHeight = math
+            .max(
+              16.0,
+              math.max(labelSize.height, playing ? 0 : nextSize.height),
+            )
+            .toDouble();
+        final actionTargetHeight = math
+            .max(44.0, visibleActionHeight)
+            .toDouble();
+        final actionInset = (actionTargetHeight - visibleActionHeight) / 2;
+        final bottomPadding = math.max(0.0, 16 - actionInset);
+        final actions = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            button(
+              id: playing ? VaultSemanticIds.qrPause : VaultSemanticIds.qrPlay,
+              key: const ValueKey('qr-frame-play-pause'),
+              label: label,
+              semanticsLabel: playing ? ScreenCopy.pauseQr : ScreenCopy.playQr,
+              glyph: playing ? VaultGlyph.pause : VaultGlyph.play,
+              onPressed: onTogglePlaying,
+            ),
+            if (!playing) ...[
+              const SizedBox(width: 18),
+              button(
+                id: VaultSemanticIds.qrNextFrame,
+                key: const ValueKey('qr-frame-next'),
+                label: ScreenCopy.next,
+                semanticsLabel: ScreenCopy.nextFrame,
+                glyph: VaultGlyph.skipNext,
+                onPressed: onNext,
+              ),
+            ],
+          ],
+        );
+        final counter = Text(
+          part,
+          maxLines: 1,
+          softWrap: false,
+          style: textStyle.copyWith(color: foreground),
+        );
+        final actionWidth =
+            math.max(44.0, 22 + labelSize.width) +
+            (playing ? 0 : 18 + math.max(44.0, 22 + nextSize.width));
+        final wraps = partSize.width + 12 + actionWidth > bounds.maxWidth - 40;
+        if (wraps) {
+          return Padding(
+            padding: const EdgeInsets.only(top: overlap),
+            child: Padding(
+              key: const ValueKey('qr-frame-controls'),
+              padding: EdgeInsets.fromLTRB(20, 0, 20, bottomPadding),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  button(
-                    id: playing
-                        ? VaultSemanticIds.qrPause
-                        : VaultSemanticIds.qrPlay,
-                    key: const ValueKey('qr-frame-play-pause'),
-                    label: label,
-                    semanticsLabel: playing
-                        ? ScreenCopy.pauseQr
-                        : ScreenCopy.playQr,
-                    glyph: playing ? VaultGlyph.pause : VaultGlyph.play,
-                    onPressed: onTogglePlaying,
+                  counter,
+                  const SizedBox(height: 4),
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: actions,
                   ),
-                  if (!playing) ...[
-                    const SizedBox(width: 18),
-                    button(
-                      id: VaultSemanticIds.qrNextFrame,
-                      key: const ValueKey('qr-frame-next'),
-                      label: ScreenCopy.next,
-                      semanticsLabel: ScreenCopy.nextFrame,
-                      glyph: VaultGlyph.skipNext,
-                      onPressed: onNext,
-                    ),
-                  ],
                 ],
-              );
-              final counter = Text(
-                part,
-                maxLines: 1,
-                softWrap: false,
-                style: textStyle.copyWith(color: foreground),
-              );
-              final actionWidth =
-                  math.max(44.0, 22 + textWidth(label)) +
-                  (playing
-                      ? 0
-                      : 18 + math.max(44.0, 22 + textWidth(ScreenCopy.next)));
-              if (textWidth(part) + 12 + actionWidth > bounds.maxWidth) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    counter,
-                    const SizedBox(height: 4),
-                    Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: actions,
-                    ),
-                  ],
-                );
-              }
-              return Row(children: [counter, const Spacer(), actions]);
-            },
+              ),
+            ),
+          );
+        }
+        final visibleHeight = math.max(partSize.height, visibleActionHeight);
+        return SizedBox(
+          height: overlap + visibleHeight + 16,
+          child: Stack(
+            children: [
+              PositionedDirectional(
+                top: overlap,
+                start: 0,
+                end: 0,
+                bottom: 0,
+                child: Padding(
+                  key: const ValueKey('qr-frame-controls'),
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Align(
+                    alignment: AlignmentDirectional.topStart,
+                    child: counter,
+                  ),
+                ),
+              ),
+              PositionedDirectional(
+                top: overlap - actionInset,
+                end: 20,
+                height: actionTargetHeight,
+                child: actions,
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

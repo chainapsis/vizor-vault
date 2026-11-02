@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/qr_frame.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/qr_frame_player.dart';
+import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart';
@@ -52,6 +53,45 @@ Widget _pillHost(Brightness brightness, {double scale = 1}) => MaterialApp(
     maxScaleFactor: scale,
     child: const Scaffold(
       body: Center(child: QrTimeLeftPill(remaining: Duration(seconds: 125))),
+    ),
+  ),
+);
+
+Widget _responseHost({
+  int count = 2,
+  bool playing = false,
+  double side = 358,
+  double scale = 1,
+  VoidCallback? onTogglePlaying,
+  VoidCallback? onNext,
+}) => MaterialApp(
+  theme: buildAppTheme(Brightness.light),
+  home: MediaQuery.withClampedTextScaling(
+    minScaleFactor: scale,
+    maxScaleFactor: scale,
+    child: Scaffold(
+      body: ListView(
+        children: [
+          Center(
+            child: ResponseQrPresentation(
+              side: side,
+              index: 0,
+              count: count,
+              playing: playing,
+              onTogglePlaying: onTogglePlaying ?? () {},
+              onNext: onNext ?? () {},
+              plate: HazeQrPlate(
+                size: side,
+                padding: 20,
+                child: const ColoredBox(
+                  key: ValueKey('test-response-qr-canvas'),
+                  color: Colors.black,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     ),
   ),
 );
@@ -335,6 +375,101 @@ void main() {
     expect(_bar, findsNothing);
     expect(find.textContaining('Part '), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'response controls use only the quiet zone above their idle content',
+    (tester) async {
+      var toggles = 0;
+      var nexts = 0;
+      await tester.pumpWidget(
+        _responseHost(onTogglePlaying: () => toggles++, onNext: () => nexts++),
+      );
+
+      final canvas = tester.getRect(
+        find.byKey(const ValueKey('test-response-qr-canvas')),
+      );
+      final card = tester.getRect(
+        find.byKey(const ValueKey('response-qr-card')),
+      );
+      final part = tester.getRect(find.text('Part 1 of 2'));
+      final play = tester.getRect(_playPause);
+      final next = tester.getRect(_next);
+      final visible = [
+        find.text('Part 1 of 2'),
+        find.text('Play'),
+        find.text('Next'),
+        findVaultIcon(VaultGlyph.play),
+        findVaultIcon(VaultGlyph.skipNext),
+      ];
+      final visibleBottom = visible
+          .map((finder) => tester.getRect(finder).bottom)
+          .reduce((left, right) => left > right ? left : right);
+
+      expect(part.top - canvas.bottom, closeTo(20, .01));
+      expect(play.height, 44);
+      expect(next.height, 44);
+      expect(play.top, lessThan(part.top));
+      expect(next.top, lessThan(part.top));
+      expect(card.bottom - visibleBottom, closeTo(16, .01));
+      for (final finder in visible) {
+        expect(
+          tester.getRect(finder).top,
+          greaterThanOrEqualTo(canvas.bottom + 20),
+        );
+      }
+      await tester.tapAt(play.topLeft + const Offset(1, 1));
+      await tester.tapAt(next.bottomRight - const Offset(1, 1));
+      expect(toggles, 1);
+      expect(nexts, 1);
+    },
+  );
+
+  testWidgets('large response controls wrap below the quiet zone', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_responseHost(side: 288, scale: 2));
+
+    final canvas = tester.getRect(
+      find.byKey(const ValueKey('test-response-qr-canvas')),
+    );
+    final card = tester.getRect(find.byKey(const ValueKey('response-qr-card')));
+    final part = tester.getRect(find.text('Part 1 of 2'));
+    final play = tester.getRect(_playPause);
+    final next = tester.getRect(_next);
+    final visibleBottom =
+        [
+              find.text('Part 1 of 2'),
+              find.text('Play'),
+              find.text('Next'),
+              findVaultIcon(VaultGlyph.play),
+              findVaultIcon(VaultGlyph.skipNext),
+            ]
+            .map((finder) => tester.getRect(finder).bottom)
+            .reduce((left, right) => left > right ? left : right);
+
+    expect(part.top - canvas.bottom, closeTo(20, .01));
+    expect(play.top, greaterThan(part.bottom));
+    expect(next.top, greaterThan(part.bottom));
+    expect(play.height, greaterThanOrEqualTo(44));
+    expect(next.height, greaterThanOrEqualTo(44));
+    expect(card.bottom - visibleBottom, closeTo(16, .01));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('single-frame response card keeps the QR-only geometry', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_responseHost(count: 1));
+
+    final card = tester.getRect(find.byKey(const ValueKey('response-qr-card')));
+    final plate = tester.getRect(find.byKey(const ValueKey('qr-plate-square')));
+    expect(card.size, plate.size);
+    expect(_bar, findsNothing);
+    expect(find.textContaining('Part '), findsNothing);
   });
 
   testWidgets('keyboard focus draws a visible ring outside the button', (

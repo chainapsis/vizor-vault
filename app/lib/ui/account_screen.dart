@@ -107,7 +107,7 @@ class AccountScreen extends StatelessWidget {
                           : 0,
                     ),
                     child: Align(
-                      alignment: const Alignment(0, -0.2),
+                      alignment: HazeQrPlate.groupAlignment,
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,

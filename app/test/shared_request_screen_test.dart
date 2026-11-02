@@ -851,15 +851,184 @@ void main() {
     return value;
   }
 
-  void expectRequestBodyTop(WidgetTester tester, {required double bottom}) {
+  for (final viewport in const <CaptureViewport>[
+    (
+      name: '390-light',
+      size: Size(390, 844),
+      textScale: 1,
+      brightness: Brightness.light,
+    ),
+    (
+      name: '375-light',
+      size: Size(375, 812),
+      textScale: 1,
+      brightness: Brightness.light,
+    ),
+    (
+      name: '320-200-light',
+      size: Size(320, 740),
+      textScale: 2,
+      brightness: Brightness.light,
+    ),
+  ]) {
+    for (final scene in [
+      'single',
+      'multipart-paused',
+      'timed',
+      'round-position',
+    ]) {
+      testWidgets('vault2086 response $scene ${viewport.name}', (tester) async {
+        configureCaptureViewport(
+          tester,
+          viewport,
+          safeArea: true,
+          devicePixelRatio: 3,
+        );
+        final publicQr = jsonDecode(
+          File('../fixtures/native-vault/response-display.json')
+              .readAsStringSync(),
+        ) as Map<String, dynamic>;
+        final frame = Map<String, dynamic>.from(
+          (publicQr['frames'] as List).single as Map,
+        );
+        late SharedRequestController controller;
+        late GlobalKey boundary;
+        if (scene == 'round-position') {
+          final native = jsonDecode(
+            File('test/fixtures/signing_round_owned_transparent_review.json')
+                .readAsStringSync(),
+          ) as Map<String, dynamic>;
+          final service = RecordingSharedSpendService(
+            canonicalRound: true,
+            autoClose: false,
+            roundReviewBuilder: (id) => {
+              ...native,
+              'operation_id': id,
+              'review_binding': sharedSpendFixtureHandle,
+            },
+          )..presentationFrame = frame;
+          service.installChannel();
+          controller = SharedRequestController(
+            service,
+            waitForHiddenFrame: () async {},
+            camera: _AllowedCamera(),
+            expectedNetwork: SpendNetwork.mainnet,
+          );
+          addTearDown(() async {
+            if (controller.hasOwner) await controller.close(terminal: true);
+            controller.dispose();
+            await service.dispose();
+          });
+          boundary = GlobalKey();
+          await controller.start();
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: boundary,
+              child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: buildAppTheme(Brightness.light),
+                home: SharedRequestScreen(
+                  controller: controller,
+                  onExit: controller.close,
+                  cameraBuilder: _CameraPreview().build,
+                  presentationService: _PresentationService(),
+                ),
+              ),
+            ),
+          );
+          service.emitScanReady(controller.operationId!);
+          await _pumpFrames(tester);
+          await _finishScanCompletion(tester);
+        } else {
+          final value = rig(captureOverlay: true)
+            ..captureFrames = scene == 'single' ? [frame] : [frame, frame]
+            ..untimedLifetime = scene != 'timed'
+            ..responseLifetimeMs = 125000;
+          await _reachReview(tester, value);
+          controller = value.controller;
+          boundary = value.boundaryKey;
+        }
+        expect(controller.phase, RequestPhase.reviewing);
+        await controller.approve();
+        await _pumpFrames(tester, count: 12);
+        expect(controller.phase, RequestPhase.responded);
+        final matrix = find.byWidgetPredicate(
+          (widget) =>
+              widget is CustomPaint && widget.painter is QrMatrixPainter,
+        );
+        for (var tick = 0; tick < 10 && matrix.evaluate().isEmpty; tick++) {
+          await tester.pump(const Duration(milliseconds: 1));
+        }
+        expect(matrix, findsOneWidget);
+        if (scene != 'single') {
+          await tester.tap(vaultControl(VaultSemanticIds.qrPause));
+          await tester.pump(const Duration(milliseconds: 160));
+          expect(find.text('Play'), findsOneWidget);
+          expect(find.text('Next'), findsOneWidget);
+        }
+        if (scene == 'round-position')
+          expect(find.text(ScreenCopy.requestOf(2, 2)), findsOneWidget);
+        if (scene == 'timed')
+          expect(find.byKey(const ValueKey('qr-time-left')), findsOneWidget);
+        Future<void> snapshot(String suffix) => captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'vault2086-response-$scene$suffix',
+          viewport: viewport,
+          primaryControls: const [],
+          devicePixelRatio: 3,
+          evidence: const {
+            'productSource': String.fromEnvironment(
+              'VAULT_CAPTURE_SOURCE_REVISION',
+              defaultValue: 'working-tree',
+            ),
+            'renderingDartFile': 'app/lib/ui/shared_request_screen.dart;app/lib/ui/qr_frame_player.dart',
+            'fixture': 'fixtures/native-vault/response-display.json; repeated raster for multipart geometry only',
+            'nativeAuthenticationExecuted': false,
+            'physicalDeviceTested': false,
+          },
+        );
+        await snapshot('');
+        final scroll = tester
+            .widget<SingleChildScrollView>(
+              find.byKey(const ValueKey('shared-request-scroll')),
+            )
+            .controller!;
+        if (scroll.position.maxScrollExtent > 1) {
+          scroll.jumpTo(scroll.position.maxScrollExtent);
+          await tester.pump();
+          await snapshot('-bottom');
+        }
+        await _closeController(tester, controller);
+      }, skip: !const bool.fromEnvironment('VAULT2086_RESPONSE_CAPTURE'));
+    }
+  }
+
+  void expectRequestBodyTop(
+    WidgetTester tester, {
+    required double bottom,
+    bool qrAligned = false,
+  }) {
     final finder = find.byKey(const ValueKey('shared-request-scroll'));
     final scroll = tester.widget<SingleChildScrollView>(finder);
-    final content = scroll.child! as ConstrainedBox;
-    final column = find.byWidget(content.child!);
+    final content = scroll.child! as Container;
+    final column = find
+        .descendant(of: finder, matching: find.byType(Column))
+        .first;
     final headerBottom = tester.getBottomLeft(find.byType(AppBar)).dy;
-    expect(tester.getTopLeft(column).dy - headerBottom, closeTo(20, .01));
     final viewport = tester.getSize(finder).height;
-    expect(content.constraints.minHeight, closeTo(viewport - 20 - bottom, .01));
+    final free = (viewport - 20 - bottom - tester.getSize(column).height).clamp(
+      0.0,
+      double.infinity,
+    );
+    expect(
+      tester.getTopLeft(column).dy - headerBottom,
+      closeTo(20 + (qrAligned ? free * .4 : 0), .01),
+    );
+    expect(
+      content.constraints!.minHeight,
+      closeTo(viewport - 20 - bottom, .01),
+    );
   }
 
   for (final viewport in captureViewports) {
@@ -949,7 +1118,7 @@ void main() {
       await signing;
       await _pumpFrames(tester, count: 8);
       expect(value.controller.phase, RequestPhase.responded);
-      expectRequestBodyTop(tester, bottom: 20);
+      expectRequestBodyTop(tester, bottom: 16, qrAligned: true);
       if (viewport.textScale == 1) {
         final scroll = tester.widget<SingleChildScrollView>(
           find.byKey(const ValueKey('shared-request-scroll')),

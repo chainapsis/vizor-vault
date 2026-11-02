@@ -596,7 +596,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                             inset,
                             20,
                             inset,
-                            showingReview && votingRound == null ? 0 : 20,
+                            showingResponse
+                                ? 16
+                                : showingReview && votingRound == null
+                                ? 0
+                                : 20,
                           );
                           return Center(
                             child: ConstrainedBox(
@@ -610,7 +614,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                   key: const ValueKey('shared-request-scroll'),
                                   controller: scroll,
                                   padding: contentPadding,
-                                  child: ConstrainedBox(
+                                  child: Container(
+                                    alignment: showingResponse
+                                        ? HazeQrPlate.groupAlignment
+                                        : null,
                                     constraints: BoxConstraints(
                                       minHeight:
                                           (bounds.maxHeight -

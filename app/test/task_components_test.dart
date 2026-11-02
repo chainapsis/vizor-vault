@@ -238,6 +238,74 @@ void main() {
     },
   );
 
+  testWidgets(
+    'settings rows reserve the trailing slot only for trailing content',
+    (tester) async {
+      var activations = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 320,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const HazeSettingsRow(
+                      key: ValueKey('version-row'),
+                      label: 'Version',
+                      value: '0.1.0 (2026102086)',
+                    ),
+                    const HazeSettingsRow(
+                      key: ValueKey('upgrade-row'),
+                      label: 'Supported network upgrade',
+                      value: 'NU7',
+                      showChevron: true,
+                    ),
+                    HazeSettingsRow(
+                      key: const ValueKey('focus-row'),
+                      label: 'Network',
+                      value: 'Mainnet',
+                      onTap: () => activations++,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final versionRow = tester.getRect(
+        find.byKey(const ValueKey('version-row')),
+      );
+      final versionValue = tester.getRect(find.text('0.1.0 (2026102086)'));
+      expect(versionValue.right, versionRow.right);
+
+      final upgradeRow = tester.getRect(
+        find.byKey(const ValueKey('upgrade-row')),
+      );
+      final upgradeChevron = tester.getRect(
+        find.descendant(
+          of: find.byKey(const ValueKey('upgrade-row')),
+          matching: find.byKey(const ValueKey('haze-chevron')),
+        ),
+      );
+      expect(upgradeChevron.right, upgradeRow.right);
+      expect(
+        upgradeChevron.left,
+        greaterThan(tester.getRect(find.text('NU7')).right),
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(activations, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final brightness in Brightness.values) {
     testWidgets(
       'first middle last share board press gaps and fade $brightness',
@@ -642,7 +710,20 @@ void main() {
             return viewport.textScale > 1 ? rect.left : rect.right;
           }).toList();
           expect(edges[0], closeTo(edges[1], .1));
-          expect(edges[1], closeTo(edges[2], .1));
+          if (viewport.textScale > 1) {
+            expect(edges[1], closeTo(edges[2], .1));
+          } else {
+            expect(edges[2], closeTo(edges[1] + 24, .1));
+            expect(
+              edges[2],
+              closeTo(
+                tester
+                    .getRect(find.widgetWithText(HazeSettingsRow, 'Network'))
+                    .right,
+                .1,
+              ),
+            );
+          }
           final chevrons = find.byKey(const ValueKey('haze-chevron'));
           expect(
             tester.getRect(chevrons.first).right,

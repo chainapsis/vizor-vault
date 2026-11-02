@@ -473,6 +473,7 @@ class HazeQrPlate extends StatelessWidget {
   final double size;
   final double padding;
   static const quietZonePadding = 28.0;
+  static const groupAlignment = Alignment(0, -0.2);
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -581,6 +582,8 @@ class HazeSettingsRow extends StatelessWidget {
           child: LayoutBuilder(
             builder: (context, bounds) {
               final stacked = HazeFactRow.stacks(context, bounds.maxWidth);
+              final hasChevron = showChevron ?? (onTap != null);
+              final reservesTrailingSlot = trailing != null || hasChevron;
               final labelText = Text(
                 label,
                 style: Theme.of(context).textTheme.bodyLarge?.copyWith(
@@ -641,13 +644,13 @@ class HazeSettingsRow extends StatelessWidget {
                     const SizedBox(width: HazeSpacing.sm),
                     trailing!,
                   ],
-                  const SizedBox(width: HazeSpacing.xs),
-                  SizedBox(
-                    width: 16,
-                    child: !(showChevron ?? (onTap != null))
-                        ? null
-                        : const _HazeChevron(),
-                  ),
+                  if (reservesTrailingSlot) ...[
+                    const SizedBox(width: HazeSpacing.xs),
+                    SizedBox(
+                      width: 16,
+                      child: hasChevron ? const _HazeChevron() : null,
+                    ),
+                  ],
                 ],
               );
             },
