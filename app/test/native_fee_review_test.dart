@@ -8,17 +8,25 @@ import 'package:vault/data/native_signing_round_review.dart';
 import 'package:vault/data/native_spend_review.dart';
 import 'package:vault/data/review.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/copy/model_copy.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/independent_batch_review_body.dart';
 import 'package:vault/ui/review_route.dart';
 import 'package:vault/ui/signing_intent_review.dart';
 import 'package:vault/ui/spend_review_body.dart';
+import 'package:vault/ui/spend_review_details.dart';
 
 import 'support/design_capture.dart';
 import 'support/independent_batch_fakes.dart';
 import 'support/signing_round_display_fixtures.dart';
 
 const _root = 'test/fixtures/native_fee_reviews';
+const _canvasFinalCapture = bool.fromEnvironment('VAULT_CANVAS_FINAL_CAPTURE');
+final _feeCaptureViewports = _canvasFinalCapture
+    ? captureViewports
+          .where((candidate) => candidate.size == const Size(390, 844))
+          .toList(growable: false)
+    : captureViewports;
 
 Map<String, dynamic> _source(String name, String file) =>
     jsonDecode(File('$_root/$name/$file').readAsStringSync())
@@ -249,7 +257,64 @@ void main() {
     expect(find.byType(ChangeIndexUnusualWarning), findsOneWidget);
   });
 
-  for (final viewport in captureViewports) {
+  if (_canvasFinalCapture) {
+    for (final viewport in _feeCaptureViewports) {
+      testWidgets('captures native unusual-change warning ${viewport.name}', (
+        tester,
+      ) async {
+        configureCaptureViewport(tester, viewport, safeArea: true);
+        final source = _source('nu7-standard', 'spend-review.json');
+        source['change_index_unusual'] = true;
+        final review = _spend(source).review;
+        expect(review.changeIndexUnusual, isTrue);
+        final boundary = GlobalKey();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(viewport.brightness),
+            home: RepaintBoundary(
+              key: boundary,
+              child: Scaffold(
+                body: SafeArea(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(20),
+                    child: SpendReviewDetails(
+                      review: review,
+                      outputs: verifiedSpendOutputs(
+                        review,
+                        AccountDisplayName.defaultAccount0,
+                      ),
+                      singleSendAccountLabel:
+                          AccountDisplayName.defaultAccount0.signingLabel,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(ChangeIndexUnusualWarning), findsOneWidget);
+        await tester.ensureVisible(find.byType(ChangeIndexUnusualWarning));
+        await tester.pumpAndSettle();
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'unusual-change-address-warning',
+          viewport: viewport,
+          primaryControls: const [],
+          evidence: const {
+            'producer_case': 'nu7-standard',
+            'native_review_flag': 'change_index_unusual=true',
+            'rendering_dart_file': 'app/lib/ui/spend_review_details.dart',
+            'native_request_admission': 'not_run',
+            'native_signing': 'not_run',
+          },
+        );
+      });
+    }
+  }
+
+  for (final viewport in _feeCaptureViewports) {
     for (final isRound in [false, true]) {
       testWidgets(
         'native high-fee warning once below fee ${viewport.name} round=$isRound',

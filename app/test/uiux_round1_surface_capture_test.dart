@@ -12,16 +12,22 @@ import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/account_service.dart';
 import 'package:vault/data/address_service.dart';
+import 'package:vault/data/app_appearance.dart';
 import 'package:vault/data/app_version_service.dart';
+import 'package:vault/data/connection_state_service.dart';
+import 'package:vault/data/home_art.dart';
+import 'package:vault/data/home_art_store.dart';
 import 'package:vault/data/linked_tex_review.dart';
 import 'package:vault/data/native_spend_review.dart';
 import 'package:vault/data/native_service.dart';
+import 'package:vault/data/passphrase_service.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/data/qr_lifetime.dart';
 import 'package:vault/data/qr_auto_close_service.dart';
 import 'package:vault/data/retirement_service.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/signer_network.dart';
+import 'package:vault/data/setup_metadata_service.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/data/unified_scan_service.dart';
 import 'package:vault/data/vault_service.dart';
@@ -29,7 +35,9 @@ import 'package:vault/ui/address_controller.dart';
 import 'package:vault/ui/address_screen.dart';
 import 'package:vault/ui/account_screen.dart';
 import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_appearance_controller.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/home_art_controller.dart';
 import 'package:vault/ui/linked_tex_review_body.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/qr_frame_player.dart';
@@ -63,9 +71,11 @@ import 'support/vault_semantic_finders.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
+import 'support/unified_scan_fakes.dart';
 import 'account_service_test.dart' show fixture;
 
 const _captureEnabled = bool.fromEnvironment('UIUX_ROUND2_CAPTURE');
+const _canvasFinalCapture = bool.fromEnvironment('VAULT_CANVAS_FINAL_CAPTURE');
 const _captureFilterValue = String.fromEnvironment(
   'UIUX_ROUND2_CAPTURE_FILTER',
 );
@@ -92,6 +102,22 @@ final _captureFilter = _captureFilterValue
     .map((value) => value.trim())
     .where((value) => value.isNotEmpty)
     .toSet();
+
+String _catalogDartFile(String id) {
+  if (id.startsWith('home-art-picker-')) {
+    return 'app/lib/ui/home_image_picker.dart';
+  }
+  if (id.startsWith('home-art-') || id.startsWith('targeted-2085-home-art-')) {
+    return 'app/lib/ui/product_shell.dart';
+  }
+  if (id == 'address-purpose-request-refusal') {
+    return 'app/lib/ui/unified_scan_screen.dart';
+  }
+  if (id.contains('request') || id.contains('scan')) {
+    return 'app/lib/ui/shared_request_screen.dart';
+  }
+  return 'app/lib/ui/product_shell.dart';
+}
 
 const _phoneViewports = <CaptureViewport>[
   (
@@ -123,6 +149,11 @@ const _denseViewports = <CaptureViewport>[
   ),
 ];
 
+final _catalogViewports = <CaptureViewport>[
+  ..._phoneViewports,
+  if (!_canvasFinalCapture) ..._denseViewports,
+];
+
 typedef _Rig = ({AppController app, VaultController signer});
 
 var _catalogNetwork = 1;
@@ -151,12 +182,73 @@ final class _Names implements AccountDisplayNameStore {
   }
 }
 
+final class _CatalogHomeArtStore implements HomeArtStore {
+  _CatalogHomeArtStore(this.value);
+
+  HomeArt value;
+
+  @override
+  Future<HomeArt> read() async => value;
+
+  @override
+  Future<void> write(HomeArt next) async => value = next;
+}
+
+final class _CatalogAppearanceStore implements AppAppearanceStore {
+  _CatalogAppearanceStore(this.value);
+
+  AppAppearance value;
+
+  @override
+  Future<AppAppearance> read() async => value;
+
+  @override
+  Future<void> write(AppAppearance next) async => value = next;
+}
+
+final class _CatalogAppearanceHost extends StatefulWidget {
+  const _CatalogAppearanceHost({required this.brightness, required this.child});
+
+  final Brightness brightness;
+  final Widget child;
+
+  @override
+  State<_CatalogAppearanceHost> createState() => _CatalogAppearanceHostState();
+}
+
+final class _CatalogAppearanceHostState extends State<_CatalogAppearanceHost> {
+  late final AppAppearanceController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AppAppearanceController(
+      _CatalogAppearanceStore(
+        widget.brightness == Brightness.dark
+            ? AppAppearance.dark
+            : AppAppearance.light,
+      ),
+    );
+    unawaited(_controller.load());
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      AppAppearanceScope(controller: _controller, child: widget.child);
+}
+
 Future<Object?> _catalogMetadataCall(MethodCall call) async {
   if (call.method == 'appVersion') {
     return {
       'version': 1,
       'name': '0.1.0',
-      'build': '2026102031',
+      'build': '2026102085',
       'supportedNetworkUpgrade': 'public upgrade',
     };
   }
@@ -373,7 +465,7 @@ Widget _frame(
   child: MaterialApp(
     debugShowCheckedModeBanner: false,
     theme: buildAppTheme(viewport.brightness).copyWith(platform: platform),
-    home: child,
+    home: _CatalogAppearanceHost(brightness: viewport.brightness, child: child),
   ),
 );
 
@@ -941,9 +1033,10 @@ void main() {
           scenario: scenario,
           viewport: viewport,
           primaryControls: const [],
-          evidence: const {
+          evidence: {
             'catalog': 'Vizor Vault screen catalog',
             'renderPath': 'production widget with public synthetic fixture',
+            'renderingDartFile': _catalogDartFile(id),
             'productSource': _productSourceRevision,
             'harnessSource': _harnessSourceRevision,
             'nativeAuthenticationExecuted': false,
@@ -1016,7 +1109,33 @@ void main() {
           );
     }
 
-    for (final viewport in [..._phoneViewports, ..._denseViewports]) {
+    Future<Widget> homeArtFrame(
+      CaptureViewport viewport,
+      GlobalKey boundary,
+      HomeArt art, {
+      bool settings = false,
+    }) async {
+      final rig = await _rig();
+      if (settings) rig.app.selectSection(AppSection.settings);
+      final artController = HomeArtController(_CatalogHomeArtStore(art));
+      await artController.load();
+      expect(artController.value, art);
+      addTearDown(() {
+        artController.dispose();
+        rig.app.dispose();
+        rig.signer.dispose();
+      });
+      return _frame(
+        viewport,
+        boundary,
+        HomeArtScope(
+          controller: artController,
+          child: ProductShell(controller: rig.app),
+        ),
+      );
+    }
+
+    for (final viewport in _catalogViewports) {
       await _selectCatalogNetwork(1);
       await capture('2084-opaque-zero-details', viewport, (boundary) async {
         await _selectCatalogNetwork(2);
@@ -1122,6 +1241,153 @@ void main() {
             rig.app.selectSection(AppSection.settings);
           }
           return _frame(viewport, boundary, ProductShell(controller: rig.app));
+        }, settle: false);
+      }
+      if (_canvasFinalCapture) {
+        for (final art in HomeArt.values) {
+          await capture(
+            'home-art-${art.name}',
+            viewport,
+            (boundary) => homeArtFrame(viewport, boundary, art),
+            settle: false,
+          );
+          await capture(
+            'home-art-picker-${art.name}',
+            viewport,
+            (boundary) => homeArtFrame(viewport, boundary, art, settings: true),
+            afterPump: () async {
+              final row = vaultControl('vault.settings.home_image');
+              await tester.scrollUntilVisible(row, 160);
+              await tester.tap(row);
+              await tester.pumpAndSettle();
+              expect(
+                find.bySemanticsLabel(
+                  ScreenCopy.homeArtPageLabel(
+                    ScreenCopy.homeArtNames[art.name]!,
+                    art.index + 1,
+                    HomeArt.values.length,
+                  ),
+                ),
+                findsOneWidget,
+              );
+            },
+          );
+        }
+        for (final origin in VaultSetupOrigin.values) {
+          await capture('home-guidance-introduction-${origin.name}', viewport, (
+            boundary,
+          ) async {
+            final rig = await _rig();
+            rig.app
+              ..connectionIntroductionPending = true
+              ..setupMetadata = VaultSetupMetadata(
+                origin: origin,
+                month: '2026-11',
+              )
+              ..notifyListeners();
+            addTearDown(() {
+              rig.app.dispose();
+              rig.signer.dispose();
+            });
+            return _frame(
+              viewport,
+              boundary,
+              ProductShell(controller: rig.app),
+            );
+          }, settle: false);
+        }
+        await capture('home-guidance-connection-warning', viewport, (
+          boundary,
+        ) async {
+          final rig = await _rig();
+          final service = ConnectionFake()
+            ..result = const ConnectionObservation(
+              support: ConnectionSupport.observed,
+              airplaneMode: ConnectionSetting.off,
+              wifi: ConnectionSetting.on,
+              bluetooth: ConnectionSetting.off,
+              usbDebugging: UsbDebuggingSetting.unknown,
+            );
+          final connections = ConnectionStateController(service)
+            ..onLifecycle(AppLifecycleState.resumed);
+          for (var tick = 0; tick < 4; tick++) {
+            await Future<void>.delayed(Duration.zero);
+          }
+          expect(connections.observation.warning, isNotNull);
+          addTearDown(() {
+            connections.dispose();
+            rig.app.dispose();
+            rig.signer.dispose();
+          });
+          return _frame(
+            viewport,
+            boundary,
+            ProductShell(controller: rig.app, connectionState: connections),
+          );
+        }, settle: false);
+        await capture('home-guidance-unavailable', viewport, (boundary) async {
+          final signer = VaultController(CustodyObservationNative());
+          final passphrase = PassphraseFake()
+            ..selected = WalletContextKind.unavailable;
+          final app = AppController(
+            signer,
+            passphraseService: passphrase,
+            vaultService: MemoryVaultService(
+              state: VaultState.locked,
+              profile: RecoveryProfile.androidStrongBox.wireId,
+            ),
+            initialStage: AppStage.shell,
+          );
+          await app.refreshInventory();
+          expect(app.homeAccessUnavailable, isTrue);
+          addTearDown(() {
+            app.dispose();
+            signer.dispose();
+          });
+          return _frame(viewport, boundary, ProductShell(controller: app));
+        }, settle: false);
+        await capture('home-guidance-failure', viewport, (boundary) async {
+          final signer = VaultController(CustodyObservationNative());
+          final request = RecordingSharedSpendService();
+          final unified = RecordingUnifiedScanService();
+          final app = AppController(
+            signer,
+            passphraseService: PassphraseFake(),
+            vaultService: MemoryVaultService(
+              state: VaultState.locked,
+              profile: RecoveryProfile.androidStrongBox.wireId,
+            ),
+            sharedSpendService: request,
+            requestCameraService: RequestCamera(),
+            unifiedScanService: unified,
+            unifiedCameraService: RequestCamera(),
+            waitForHiddenFrame: () async {},
+          );
+          await app.refreshInventory();
+          await app.openUnifiedScan();
+          final session = unified.session;
+          unified.eventsController.add(
+            UnifiedScanEvent.fromNative({
+              'version': 1,
+              'id': session.id,
+              'handle': session.handle,
+              'generation': session.generation,
+              'phase': 'error',
+              'result': {'code': 'native'},
+            }),
+          );
+          for (var tick = 0; tick < 12; tick++) {
+            await Future<void>.delayed(Duration.zero);
+          }
+          expect(app.stage, AppStage.shell);
+          expect(app.unifiedScanFailureNotice, isNotNull);
+          addTearDown(() async {
+            app.dispose();
+            signer.dispose();
+            await request.dispose();
+            await unified.dispose();
+          });
+          return _frame(viewport, boundary, ProductShell(controller: app));
         }, settle: false);
       }
       for (final close in [false, true]) {
@@ -1970,6 +2236,76 @@ void main() {
           ),
         ),
       );
+      if (_canvasFinalCapture) {
+        await capture(
+          'address-purpose-request-refusal',
+          viewport,
+          (boundary) async {
+            final signer = VaultController(CustodyObservationNative());
+            final request = RecordingSharedSpendService();
+            final unified = RecordingUnifiedScanService(
+              selectionKind: 'request',
+            );
+            final app = AppController(
+              signer,
+              passphraseService: PassphraseFake(),
+              vaultService: MemoryVaultService(
+                state: VaultState.locked,
+                profile: RecoveryProfile.androidStrongBox.wireId,
+              ),
+              sharedSpendService: request,
+              requestCameraService: RequestCamera(),
+              unifiedScanService: unified,
+              unifiedCameraService: RequestCamera(),
+              waitForHiddenFrame: () async {},
+            );
+            await app.refreshInventory();
+            await app.openUnifiedScan(purpose: UnifiedScanPurpose.address);
+            unified.emitCandidate();
+            for (var tick = 0; tick < 20; tick++) {
+              await Future<void>.delayed(Duration.zero);
+            }
+            expect(app.stage, AppStage.unifiedScan);
+            expect(app.requests.hasOwner, isFalse);
+            expect(request.starts, isEmpty);
+            expect(request.approvals, isEmpty);
+            expect(
+              app.unified.terminalFailure?.supportCode,
+              'scan_purpose_request_not_allowed',
+            );
+            addTearDown(() async {
+              app.dispose();
+              signer.dispose();
+              await request.dispose();
+              await unified.dispose();
+            });
+            return _frame(
+              viewport,
+              boundary,
+              ProductShell(
+                controller: app,
+                cameraBuilder: (_, _) => const ColoredBox(color: Colors.black),
+              ),
+            );
+          },
+          afterPump: () async {
+            expect(
+              find.text('This is a signing request. Use Scan request on Home.'),
+              findsOneWidget,
+            );
+          },
+        );
+      }
+    }
+
+    if (_canvasFinalCapture) {
+      await capture(
+        'targeted-2085-home-art-stamp-compact',
+        _denseViewports.first,
+        (boundary) =>
+            homeArtFrame(_denseViewports.first, boundary, HomeArt.stamp),
+        settle: false,
+      );
     }
 
     if (_captureFilter.isNotEmpty) {
@@ -1977,10 +2313,7 @@ void main() {
       for (final id in _captureFilter) {
         expect(
           rendered[id]!.keys.where((key) => key != 'details_sheets').toSet(),
-          {
-            for (final viewport in [..._phoneViewports, ..._denseViewports])
-              viewport.name,
-          },
+          {for (final viewport in _catalogViewports) viewport.name},
           reason: id,
         );
       }
@@ -2935,6 +3268,61 @@ void main() {
       ),
     ]);
 
+    if (_canvasFinalCapture) {
+      for (final art in HomeArt.values) {
+        entries.add(
+          shown(
+            'Home artwork',
+            entries.length + 1,
+            'home-art-${art.name}',
+            'Home with ${art.name} artwork and matching Scan request art',
+            'Home',
+            'Production HomeScreen with the acknowledged ${art.name} presentation preference.',
+          ),
+        );
+        entries.add(
+          shown(
+            'Home artwork',
+            entries.length + 1,
+            'home-art-picker-${art.name}',
+            'Home image picker centred on ${art.name}',
+            ScreenCopy.homeImage,
+            'Production Home image picker reached through Settings; ${art.index + 1} of ${HomeArt.values.length}.',
+          ),
+        );
+      }
+      for (final id in const [
+        'home-guidance-introduction-created',
+        'home-guidance-introduction-restored',
+        'home-guidance-connection-warning',
+        'home-guidance-unavailable',
+        'home-guidance-failure',
+      ]) {
+        entries.add(
+          shown(
+            'Home',
+            entries.length + 1,
+            id,
+            id.substring('home-guidance-'.length),
+            'Home',
+            id == 'home-guidance-failure'
+                ? 'Production unified-scan failure guidance. This failure card alone has the dedicated close X; other Home guidance cards do not.'
+                : 'Production Home guidance priority state rendered from its public controller fixture; no failure-only close control.',
+          ),
+        );
+      }
+      entries.add(
+        shown(
+          'Address check',
+          entries.length + 1,
+          'address-purpose-request-refusal',
+          'signing request refused by address-purpose scan',
+          'Check receive address',
+          'Unified address-purpose scanner cancels the request candidate before publishing a signing route. This is the scanner terminal surface before its existing return to Home, not a Home failure-guidance card.',
+        ),
+      );
+    }
+
     final counts = <String, Map<String, int>>{};
     for (final entry in entries) {
       final flow = entry['flow']! as String;
@@ -2959,7 +3347,7 @@ void main() {
       'harness_source_revision': _harnessSourceRevision,
       'synthetic_only': true,
       'viewports': [
-        for (final viewport in [..._phoneViewports, ..._denseViewports])
+        for (final viewport in _catalogViewports)
           {
             'name': viewport.name,
             'width': viewport.size.width,
@@ -2971,11 +3359,22 @@ void main() {
           },
       ],
       'counts': counts,
+      if (_canvasFinalCapture)
+        'targeted_2085': {
+          'source_manifest': 'reports/claude-vault-vizor-design-2026-10-29/home-art-final/manifest.json',
+          'changed_scan_ids': ['letter', 'ronin', 'warden', 'seer', 'stamp'],
+          'stamp_home': rendered['home-art-stamp'],
+          'stamp_picker': rendered['home-art-picker-stamp'],
+          'compact_home': rendered['targeted-2085-home-art-stamp-compact'],
+        },
       'entries': entries,
     });
     output.createSync(recursive: true);
     File('${output.path}/manifest.json').writeAsStringSync('$manifest\n');
-    expect(entries.map((entry) => entry['flow']).toSet(), hasLength(13));
+    expect(
+      entries.map((entry) => entry['flow']).toSet(),
+      hasLength(_canvasFinalCapture ? 14 : 13),
+    );
     expect(
       entries.every(
         (entry) =>
