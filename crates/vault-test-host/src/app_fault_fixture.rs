@@ -35,9 +35,7 @@ use vault_protocol::{
 };
 use vault_test_host::{
     fixture::sha256,
-    native_producer_spend_fixture::{
-        NativeProducerProfile, NativeProducerRequest, validate_fixture, verify_response,
-    },
+    native_producer_spend_fixture::{NativeProducerProfile, public_vault_material},
 };
 
 const FRAGMENT_DATA_BYTES: usize = 800;
@@ -97,8 +95,10 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     let a = current_fixture(NativeProducerProfile::Ordinary)?;
     let b = current_fixture(NativeProducerProfile::SelfPayment)?;
 
-    verify_response(a.profile, &encode_response(&a.response)?)?;
-    verify_response(b.profile, &encode_response(&b.response)?)?;
+    verify_current_profile_response(a.profile, &encode_response(&a.response)?)
+        .context("verify regenerated ordinary app-fault response")?;
+    verify_current_profile_response(b.profile, &encode_response(&b.response)?)
+        .context("verify regenerated self-payment app-fault response")?;
 
     let mut signer_cases = Vec::new();
     let a_request = encode_request(&a.request)?;
@@ -289,7 +289,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         }),
     )?);
 
-    let wrong_request_error = verify_response(a.profile, &b_response)
+    let wrong_request_error = verify_current_profile_response(a.profile, &b_response)
         .expect_err("response for request B unexpectedly verified against request A");
     companion_cases.push(write_case(
         destination,
@@ -316,8 +316,9 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     );
     foreign_signature.signatures[0].signature = b.response.signatures[0].signature;
     let foreign_signature_bytes = encode_response(&foreign_signature)?;
-    let foreign_signature_error = verify_response(a.profile, &foreign_signature_bytes)
-        .expect_err("foreign signature unexpectedly verified");
+    let foreign_signature_error =
+        verify_current_profile_response(a.profile, &foreign_signature_bytes)
+            .expect_err("foreign signature unexpectedly verified");
     companion_cases.push(write_case(
         destination,
         "companion",
@@ -339,8 +340,9 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     let mut substituted_digest = a.response.clone();
     substituted_digest.request_digest = b.request.request_digest;
     let substituted_digest_bytes = encode_response(&substituted_digest)?;
-    let substituted_digest_error = verify_response(a.profile, &substituted_digest_bytes)
-        .expect_err("substituted request digest unexpectedly verified");
+    let substituted_digest_error =
+        verify_current_profile_response(a.profile, &substituted_digest_bytes)
+            .expect_err("substituted request digest unexpectedly verified");
     companion_cases.push(write_case(
         destination,
         "companion",
@@ -362,8 +364,9 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     let mut substituted_review = a.response.clone();
     substituted_review.review_hash = b.response.review_hash;
     let substituted_review_bytes = encode_response(&substituted_review)?;
-    let substituted_review_error = verify_response(a.profile, &substituted_review_bytes)
-        .expect_err("substituted review hash unexpectedly verified");
+    let substituted_review_error =
+        verify_current_profile_response(a.profile, &substituted_review_bytes)
+            .expect_err("substituted review hash unexpectedly verified");
     companion_cases.push(write_case(
         destination,
         "companion",
@@ -544,7 +547,7 @@ pub fn write_companion_return_faults(
 
     let donor = current_fixture(NativeProducerProfile::SelfPayment)?;
     let donor_bytes = encode_response(&donor.response)?;
-    verify_response(donor.profile, &donor_bytes)?;
+    verify_current_profile_response(donor.profile, &donor_bytes)?;
 
     let wrong_request = donor.response.clone();
     ensure!(
@@ -1162,12 +1165,14 @@ fn donor_response_signature(bytes: &[u8], index: usize) -> Result<ActionSignatur
 }
 
 fn current_fixture(profile: NativeProducerProfile) -> Result<CurrentFixture> {
-    let fixture = validate_fixture(profile)?;
-    let NativeProducerRequest::Legacy(request) = fixture.request;
+    let Message::SigningRequest(request) =
+        Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), profile.request_bytes())?
+    else {
+        bail!("{} request has the wrong kind", profile.label());
+    };
 
     let response_bytes = frozen_response(profile)?;
-    verify_response(profile, response_bytes)?;
-    let Message::SigningResponse(response) = Message::decode_for_ur_type(
+    let Message::SigningResponse(source_response) = Message::decode_for_ur_type(
         vault_protocol::UrMessageType::SignResponse.as_str(),
         response_bytes,
     )?
@@ -1181,13 +1186,56 @@ fn current_fixture(profile: NativeProducerProfile) -> Result<CurrentFixture> {
         Message::AccountExport(pairing) => pairing,
         _ => bail!("{} pairing has the wrong kind", profile.label()),
     };
+    let current_account = public_vault_material()?
+        .account_export()
+        .map_err(|error| anyhow::anyhow!("derive current public account: {error:?}"))?;
+    ensure!(
+        pairing == current_account,
+        "{} retained account differs from the current public account",
+        profile.label()
+    );
     let account = AccountContext::from_account_export(&pairing)?;
+    let validated =
+        preflight_spend_v2(SpendPolicyV2::provisional(request.network), request.clone())?
+            .validate(&account)?;
+    let response = SigningResponse::new(
+        request.request_id,
+        request.account_commitment,
+        request.request_digest,
+        *validated.review_hash(),
+        source_response.signatures,
+    )?;
+    verify_compact_response(&request, &response, &validated)
+        .context("regenerated current fixture response")?;
     Ok(CurrentFixture {
         profile,
         request,
         response,
         account,
     })
+}
+
+fn verify_current_profile_response(
+    profile: NativeProducerProfile,
+    response_bytes: &[u8],
+) -> Result<()> {
+    let fixture = current_fixture(profile)?;
+    let Message::SigningResponse(response) =
+        Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), response_bytes)?
+    else {
+        bail!("{} response has the wrong kind", profile.label());
+    };
+    ensure!(
+        Message::SigningResponse(response.clone()).encode()? == response_bytes,
+        "{} response is not canonical",
+        profile.label()
+    );
+    let validated = preflight_spend_v2(
+        SpendPolicyV2::provisional(fixture.request.network),
+        fixture.request.clone(),
+    )?
+    .validate(&fixture.account)?;
+    verify_compact_response(&fixture.request, &response, &validated)
 }
 
 fn frozen_response(profile: NativeProducerProfile) -> Result<&'static [u8]> {
@@ -1203,7 +1251,7 @@ fn write_response_case(
     product_admission: &str,
     details: Value,
 ) -> Result<Value> {
-    verify_response(profile, payload)?;
+    verify_current_profile_response(profile, payload)?;
     let message = Message::decode_for_ur_type(
         vault_protocol::UrMessageType::SignResponse.as_str(),
         payload,
