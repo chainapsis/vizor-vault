@@ -2461,6 +2461,21 @@ void main() {
     ),
   ]) {
     test(
+      '$code retains its bounded support code on terminal failure',
+      () async {
+        final (service, controller) = fixtureController();
+        await controller.start();
+        final id = controller.operationId!;
+        service.emitError(id, code);
+        await flush();
+        expect(controller.responseFailureCode, code);
+        expect(controller.hasOwner, isFalse);
+        expect(controller.review, isNull);
+        expect(controller.response, isNull);
+      },
+    );
+
+    test(
       '$code restores the exact review with visible retry guidance',
       () async {
         final clock = _Clock();
