@@ -3689,6 +3689,90 @@ fn unknown_round_request_family_is_distinct_from_malformed_known_family() {
 }
 
 #[test]
+fn closed_round_stream_refusal_checks_identity_before_continuation() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let next = app_fixture_request("base-owned-transparent-two-round", 1);
+    let foreign_network = match next.network() {
+        NetworkId::Mainnet => NetworkId::Testnet,
+        NetworkId::Testnet => NetworkId::Mainnet,
+    };
+    let foreign_account = vault_protocol::AccountCommitment([0x42; 32]);
+    assert_ne!(foreign_account, next.account_commitment());
+    for (network, account, expected) in [
+        (
+            foreign_network,
+            next.account_commitment(),
+            VaultNativeStatus::NetworkMismatch,
+        ),
+        (
+            next.network(),
+            foreign_account,
+            VaultNativeStatus::BindingMismatch,
+        ),
+        (
+            next.network(),
+            next.account_commitment(),
+            VaultNativeStatus::RoundContinuationUnavailable,
+        ),
+    ] {
+        let children = next
+            .children()
+            .iter()
+            .map(|child| {
+                SigningRoundRequestChild::new(
+                    child.global_ordinal(),
+                    SigningRequest::new(
+                        child.request().request_id,
+                        network,
+                        account,
+                        child.request().pczt().to_vec(),
+                    )
+                    .unwrap(),
+                )
+            })
+            .collect();
+        let request = SigningRoundRequest::later(
+            next.operation_id(),
+            network,
+            account,
+            next.manifest_digest(),
+            next.round_index(),
+            next.expected_prefix_digest().unwrap(),
+            children,
+        )
+        .unwrap();
+        let scan = scan_begin(
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
+        let frames = fragments_with_size(&request, 200);
+        for frame in &frames[..frames.len() - 1] {
+            assert!(matches!(
+                scan_frame(scan.scan, frame).unwrap().status,
+                RoundScanFrameStatus::Incomplete { .. }
+            ));
+        }
+        assert!(
+            matches!(scan_frame(scan.scan, frames.last().unwrap()), Err(status) if status == expected)
+        );
+        assert!(matches!(
+            scan_status(scan.scan),
+            Err(VaultNativeStatus::InvalidHandle)
+        ));
+        assert!(matches!(
+            OWNER.get().unwrap().lock().unwrap().state,
+            SessionState::Idle
+        ));
+        let viewing = viewing_api::owner().lock().unwrap();
+        assert!(viewing.accepted_round.is_none());
+        assert!(viewing.closing_round.is_none());
+        assert_eq!(viewing.round_worker_claims, 0);
+    }
+}
+
+#[test]
 fn future_round_version_with_new_defined_key_keeps_status_23_before_review() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();

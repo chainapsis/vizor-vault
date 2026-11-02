@@ -3224,7 +3224,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.twoAppRequestFrames = linked1.frames
             scrollFlutterToTop()
             clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-            awaitFlutterScreenText(FlutterScreenId.REQUEST_SCAN, "Request doesn't match this wallet")
+            awaitFlutterScreenText(FlutterScreenId.REQUEST_SCAN, "Request unavailable")
             check(E2EVaultKeys.protectedReads.get() == readsBeforeBadStage)
             clickFlutter(FlutterControlId.ACTION_CLOSE_REQUEST)
             awaitSigningRoundHome(expectedOwners = 0)
@@ -3692,11 +3692,27 @@ class RecoveryInstrumentation : Instrumentation() {
         walkthroughAwaitHome(activity, normalUnlock = true)
         awaitFlutter("The remaining requests were cancelled when Vizor Vault left the screen. Check your wallet app before continuing.")
         val readsBeforeRejectedContinuation = E2EVaultKeys.protectedReads.get()
-        activity.twoAppRequestFrames = signingRoundAsset("base-owned-transparent-two-round", 1).frames
-        clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-        awaitFlutter("Request unavailable")
-        check(E2EVaultKeys.protectedReads.get() == readsBeforeRejectedContinuation)
-        walkthroughCheckpoint("closed_round_continuation_rejected")
+        val finishBeforeRejectedContinuation = activity.appFaultCounters.finishCalls.get()
+        val childFrames = signingRoundAsset("base-owned-transparent-two-round", 1).frames
+        activity.twoAppRequestFrames = childFrames
+        walkthroughCheckpoint("round_child_before_scan")
+        try {
+            clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
+            awaitFlutter("Request unavailable")
+            check(E2EVaultKeys.protectedReads.get() == readsBeforeRejectedContinuation)
+            check(activity.appFaultCounters.finishCalls.get() == finishBeforeRejectedContinuation)
+            walkthroughCheckpoint("closed_round_continuation_rejected")
+        } finally {
+            java.io.File(walkthroughDirectory, "child-observation.json").writeText(JSONObject()
+                .put("configuredFrames", childFrames.size)
+                .put("protectedReadsBefore", readsBeforeRejectedContinuation)
+                .put("protectedReadsAfter", E2EVaultKeys.protectedReads.get())
+                .put("finishCallsBefore", finishBeforeRejectedContinuation)
+                .put("finishCallsAfter", activity.appFaultCounters.finishCalls.get())
+                .put("protectedReadDelta", E2EVaultKeys.protectedReads.get() - readsBeforeRejectedContinuation)
+                .put("finishCallDelta", activity.appFaultCounters.finishCalls.get() - finishBeforeRejectedContinuation)
+                .toString(2))
+        }
     }
 
     private fun walkthroughResponse(activity: E2EMainActivity) {

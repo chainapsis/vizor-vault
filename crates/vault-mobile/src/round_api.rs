@@ -2084,7 +2084,17 @@ impl RoundIntakeContext {
     fn validate_request(&self, request: RoundRequestIdentity) -> Result<(), VaultNativeStatus> {
         match &self.lineage {
             ActiveLineage::RoundZero => {
-                if request.round_index != 0 || request.expected_prefix.is_some() {
+                let account = self.identity.signing_account().account_context();
+                if request.network != account.network() {
+                    return Err(VaultNativeStatus::NetworkMismatch);
+                }
+                if request.account_commitment != account.account_commitment() {
+                    return Err(VaultNativeStatus::BindingMismatch);
+                }
+                if request.round_index != 0 {
+                    return Err(VaultNativeStatus::RoundContinuationUnavailable);
+                }
+                if request.expected_prefix.is_some() {
                     return Err(VaultNativeStatus::BindingMismatch);
                 }
             }
