@@ -622,7 +622,7 @@ final _requestFailureStates = <String, _ExpectedCatalogState>{
   ),
   'request-error-resource-limit': (
     title: 'Request exceeds supported limits',
-    reason: controllerMessageText(SharedRequestController.resourceLimitMessage),
+    reason: ScreenCopy.prepareNewRequest,
     controls: ['Close request'],
   ),
   'request-error-sapling': (
