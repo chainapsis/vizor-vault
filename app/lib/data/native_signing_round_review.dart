@@ -281,10 +281,24 @@ final class NativeSigningRoundReview {
   int get externalOutgoingZat =>
       pools.fold(0, (sum, pool) => sum + pool.externalOutputZat);
 
+  bool _isIntermediateOutput(int parentOrdinal, SpendOutput output) =>
+      intermediates.any(
+        (link) =>
+            link.parentOrdinal == parentOrdinal &&
+            link.pool == output.pool &&
+            link.actionIndex == output.actionIndex,
+      );
+
   /// Verified payment output value, including owned external self-payments.
   int get paymentOutputZat => members.fold(
     0,
-    (sum, member) => sum + member.review.review.externalPaymentZat,
+    (sum, member) =>
+        sum +
+        member.review.review.payments
+            .where(
+              (output) => !_isIntermediateOutput(member.globalOrdinal, output),
+            )
+            .fold<int>(0, (memberSum, output) => memberSum + output.amountZat),
   );
 
   /// Whether any member contains a verified externally owned payment output.
@@ -295,7 +309,9 @@ final class NativeSigningRoundReview {
       isPayment &&
       members.any(
         (member) => member.review.review.payments.any(
-          (output) => output.role == SpendOutputRole.externalPayment,
+          (output) =>
+              output.role == SpendOutputRole.externalPayment &&
+              !_isIntermediateOutput(member.globalOrdinal, output),
         ),
       );
 
@@ -336,7 +352,10 @@ final class NativeSigningRoundReview {
         sum +
         member.review.review.internalOutputs.fold<int>(
           0,
-          (memberSum, output) => memberSum + output.amountZat,
+          (memberSum, output) =>
+              _isIntermediateOutput(member.globalOrdinal, output)
+              ? memberSum
+              : memberSum + output.amountZat,
         ),
   );
 }

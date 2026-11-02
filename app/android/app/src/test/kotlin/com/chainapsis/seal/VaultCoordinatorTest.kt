@@ -724,15 +724,15 @@ class VaultCoordinatorTest {
         }
     }
 
-    @Test fun refusedPromptLaunchIsInactiveAndCannotInvalidateTheViewingInstallation() {
+    @Test fun failedLaunchAcknowledgementAfterAuthenticatorInvocationIsTerminal() {
         AndroidViewingBootstrapState.removed()
         val f = fixture()
         try {
             f.existingVault(); f.handoff.acceptsLaunch = false
             f.coordinator.bootstrapViewing { f.results.add(it.map { null }) }
             f.scheduler.drain()
-            assertEquals(VaultFailureCode.INACTIVE, f.failure())
-            assertEquals(VaultFailureCode.INACTIVE, f.coordinator.viewingInventoryFailure())
+            assertEquals(VaultFailureCode.AUTHENTICATION_CANCELLED, f.failure())
+            assertEquals(VaultFailureCode.AUTHENTICATION_CANCELLED, f.coordinator.viewingInventoryFailure())
             assertEquals(1, f.auth.prompts.single().cancelled)
             assertEquals(0, f.native.viewingPrepares + f.native.viewingInvalidates)
             f.results.clear(); f.handoff.acceptsLaunch = true
@@ -740,6 +740,39 @@ class VaultCoordinatorTest {
             f.scheduler.drain(); f.success()
             assertTrue(f.results.single().isSuccess)
         } finally { AndroidViewingBootstrapState.removed() }
+    }
+
+    @Test fun backgroundAfterAuthenticatorInvocationIsTerminalAndRequiresExplicitRetry() {
+        AndroidViewingBootstrapState.removed()
+        val f = fixture { _, _ -> error("Backgrounded authentication cannot decrypt") }
+        try {
+            f.existingVault()
+            f.coordinator.bootstrapViewing { f.results.add(it.map { null }) }
+            f.scheduler.drain()
+            assertEquals(1, f.auth.prompts.size)
+            assertTrue(f.results.isEmpty())
+
+            f.coordinator.pause()
+            f.scheduler.drain()
+            assertEquals(VaultFailureCode.AUTHENTICATION_CANCELLED, f.failure())
+            assertEquals(VaultFailureCode.AUTHENTICATION_CANCELLED,
+                f.coordinator.viewingInventoryFailure())
+            assertEquals(1, f.auth.prompts.single().cancelled)
+            assertEquals(0, f.native.viewingPrepares + f.native.viewingInvalidates)
+            assertFalse(f.coordinator.isBusy)
+
+            f.coordinator.resume()
+            f.scheduler.drain()
+            assertEquals(1, f.auth.prompts.size)
+            f.results.clear()
+            f.coordinator.bootstrapViewing { f.results.add(it.map { null }) }
+            f.scheduler.drain()
+            assertEquals(2, f.auth.prompts.size)
+            assertTrue(f.results.isEmpty())
+        } finally {
+            f.coordinator.retireForInactivity(); f.scheduler.drain()
+            AndroidViewingBootstrapState.removed()
+        }
     }
 
     @Test fun genuineBootstrapKeyInvalidationDoesNotBecomeAnAuthenticationRetry() {
@@ -3112,7 +3145,7 @@ class VaultCoordinatorTest {
         f.scheduler.drain()
         f.coordinator.resume()
         f.scheduler.drain()
-        assertEquals(VaultFailureCode.CANCELLED, f.failure())
+        assertEquals(VaultFailureCode.AUTHENTICATION_CANCELLED, f.failure())
         assertEquals(0, f.native.confirmations)
         assertFalse(f.blobs.contains())
         assertFalse(f.coordinator.isBusy)
@@ -3131,7 +3164,7 @@ class VaultCoordinatorTest {
         assertFalse(f.coordinator.isBusy)
         prompt.success(prompt.cipher)
         f.scheduler.drain()
-        assertEquals(VaultFailureCode.CANCELLED, f.failure())
+        assertEquals(VaultFailureCode.AUTHENTICATION_CANCELLED, f.failure())
         assertEquals(0, f.native.confirmations)
     }
 
@@ -3645,7 +3678,7 @@ class VaultCoordinatorTest {
         f.coordinator.cancel()
         f.scheduler.drain()
         assertEquals(1, f.sessions.resets)
-        assertEquals(VaultFailureCode.CANCELLED, f.failure())
+        assertEquals(VaultFailureCode.AUTHENTICATION_CANCELLED, f.failure())
         f.create()
         f.scheduler.drain()
         assertTrue(f.coordinator.isBusy)

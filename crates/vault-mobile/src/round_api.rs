@@ -3802,6 +3802,13 @@ fn prepare_round(
                 if viewing.accepted_round.is_some() {
                     return Err(VaultNativeStatus::Pending);
                 }
+                let account = identity.signing_account().account_context();
+                if request_identity.network != account.network() {
+                    return Err(VaultNativeStatus::NetworkMismatch);
+                }
+                if request_identity.account_commitment != account.account_commitment() {
+                    return Err(VaultNativeStatus::BindingMismatch);
+                }
                 if request_identity.round_index != 0 {
                     return Err(VaultNativeStatus::RoundContinuationUnavailable);
                 }
@@ -7568,7 +7575,7 @@ mod tests {
     }
 
     #[test]
-    fn closed_round_continuation_is_a_typed_refusal_before_approval() {
+    fn round_zero_refusal_checks_identity_before_closed_continuation() {
         assert_eq!(VaultNativeStatus::RoundContinuationUnavailable as u32, 26);
         assert_eq!(
             map_prepare(vault_core::native_operation::SigningRoundPrepareError::NotRoundZero),
@@ -7580,6 +7587,66 @@ mod tests {
         );
         let _guard = crate::lock_process_owner_for_test();
         let _selection = install_base_selection();
+        let requests = independent_two_round_requests();
+        let foreign_network = match crate::selected_network() {
+            NetworkId::Mainnet => NetworkId::Testnet,
+            NetworkId::Testnet => NetworkId::Mainnet,
+        };
+        let foreign_child = SigningRequest::new(
+            requests.second.request_id,
+            foreign_network,
+            requests.account,
+            requests.second.pczt().to_vec(),
+        )
+        .unwrap();
+        let foreign_network_next = SigningRoundRequest::later(
+            requests.operation_id,
+            foreign_network,
+            requests.account,
+            requests.manifest_digest,
+            1,
+            AcceptedPrefixDigest::new([0x90; 32]),
+            vec![SigningRoundRequestChild::new(1, foreign_child)],
+        )
+        .unwrap();
+        assert!(matches!(
+            prepare_round_zero(
+                foreign_network_next,
+                SpendPolicyV2::provisional(crate::selected_network()),
+                limits(),
+            ),
+            Err(VaultNativeStatus::NetworkMismatch)
+        ));
+
+        let requests = independent_two_round_requests();
+        let foreign_account = AccountCommitment([0x42; 32]);
+        assert_ne!(foreign_account, requests.account);
+        let foreign_child = SigningRequest::new(
+            requests.second.request_id,
+            requests.network,
+            foreign_account,
+            requests.second.pczt().to_vec(),
+        )
+        .unwrap();
+        let foreign_account_next = SigningRoundRequest::later(
+            requests.operation_id,
+            requests.network,
+            foreign_account,
+            requests.manifest_digest,
+            1,
+            AcceptedPrefixDigest::new([0x90; 32]),
+            vec![SigningRoundRequestChild::new(1, foreign_child)],
+        )
+        .unwrap();
+        assert!(matches!(
+            prepare_round_zero(
+                foreign_account_next,
+                SpendPolicyV2::provisional(crate::selected_network()),
+                limits(),
+            ),
+            Err(VaultNativeStatus::BindingMismatch)
+        ));
+
         let requests = independent_two_round_requests();
         let next = requests.later(AcceptedPrefixDigest::new([0x91; 32]));
         assert!(matches!(

@@ -2478,6 +2478,10 @@ class AppController extends ChangeNotifier {
     }
     final lease = _beginOperation(PrivateOperationKind.unifiedScan);
     if (lease == null) return;
+    if (purpose == UnifiedScanPurpose.any &&
+        recoveryMessage == AppMessage.responseHiddenCheckWallet) {
+      recoveryMessage = null;
+    }
     _clearUnifiedScanFailure();
     _newPrivateRoute();
     _dispatch(AppEvent.openUnifiedScan);

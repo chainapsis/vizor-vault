@@ -4947,9 +4947,11 @@ final class VaultTests: XCTestCase {
       testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator)
     let visible = expectation(description: "phrase words visible")
-    let done = expectation(description: "visible phrase cancelled")
+    let done = expectation(description: "visible phrase exposure delivered after cleanup")
+    done.assertForOverFulfill = true
     var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
     var disabled = false
+    var completions = 0
     onMain {
       let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }!
@@ -4959,7 +4961,13 @@ final class VaultTests: XCTestCase {
       let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
       controller = IOSPhraseViewController(id: "phrase-screenshot", coordinator: coordinator,
         storageOwner: try! coordinator.storageGate.reserveOwner(), idle: idle) { result in
-        XCTAssertEqual(result.failure, .recoveryScreenshotExposure); done.fulfill()
+        completions += 1
+        XCTAssertEqual(result.failure, .recoveryScreenshotExposure)
+        XCTAssertTrue(controller.testShieldVisible)
+        XCTAssertFalse(disabled)
+        XCTAssertFalse(coordinator.phrasePresentationState(id: "phrase-screenshot").current)
+        XCTAssertFalse(coordinator.isBusy)
+        done.fulfill()
       }
       controller.setTestCapture { .safe }
       controller.testScreenFocus = { _ in visible.fulfill() }
@@ -4971,16 +4979,23 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(disabled)
       XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
         .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true }.count, 24)
-      controller.testScreenshotTaken()
+      NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
       XCTAssertTrue(controller.testShieldVisible)
       XCTAssertFalse(disabled)
+      XCTAssertFalse(coordinator.phrasePresentationState(id: "phrase-screenshot").current)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
         .allSatisfy { $0.accessibilityLabel?.hasPrefix("Recovery word ") != true && $0.accessibilityValue == nil })
+      NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
+      XCTAssertTrue(controller.testShieldVisible)
+      XCTAssertFalse(disabled)
     }
     wait(for: [done], timeout: 8)
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
-    onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+    onMain {
+      XCTAssertEqual(completions, 1)
+      window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
+    }
   }
 
   func testRoundContinuationRefusalHasAnExactLocalStatusAndChannelCode() {
@@ -5004,10 +5019,10 @@ final class VaultTests: XCTestCase {
       var sceneDelegate: SceneDelegate!
       let id = String(repeating: sceneObserverFirst ? "a" : "b", count: 64)
       let done = expectation(description: "screenshot exposure delivered after phrase dismissal")
-      let reading = sceneObserverFirst ? expectation(description: "phrase read waits behind its shield") : nil
+      let reading = expectation(description: "phrase read waits behind its shield")
       let resume = DispatchSemaphore(value: 0)
       defer { resume.signal() }
-      if let reading { keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) } }
+      keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
       var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
       var completions = 0
       onMain {
@@ -5037,24 +5052,24 @@ final class VaultTests: XCTestCase {
           done.fulfill()
         }
       }
-      if let reading {
-        wait(for: [reading], timeout: 8)
-        try onMain {
-          let phrase = try XCTUnwrap(presenter.presentedViewController as? IOSPhraseViewController)
-          XCTAssertTrue(phrase.testShieldVisible)
-          NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
-          XCTAssertTrue(phrase.testShieldVisible)
-          XCTAssertTrue(bridge.hasPhrasePresentation)
-          XCTAssertTrue(coordinator.isBusy)
-          XCTAssertEqual(completions, 0)
-          XCTAssertEqual(sessions.cancellations, 0)
-          XCTAssertNil(window.viewWithTag(0x5345414C), "A non-exposure screenshot must not strand a scene cover")
-          XCTAssertTrue(NativeRecoveryTestUI.descendants(phrase.view).allSatisfy {
-            $0.accessibilityLabel?.hasPrefix("Recovery word ") != true && $0.accessibilityValue == nil
-          })
-        }
-        resume.signal()
+      wait(for: [reading], timeout: 8)
+      try onMain {
+        let phrase = try XCTUnwrap(presenter.presentedViewController as? IOSPhraseViewController)
+        XCTAssertTrue(phrase.testShieldVisible)
+        if !sceneObserverFirst { XCTAssertTrue(sceneDelegate.testInstallCaptureObserver()) }
+        NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
+        XCTAssertTrue(phrase.testShieldVisible)
+        XCTAssertTrue(bridge.hasPhrasePresentation)
+        XCTAssertTrue(coordinator.isBusy)
+        XCTAssertTrue(coordinator.phrasePresentationState(id: id).protectedRead)
+        XCTAssertEqual(completions, 0)
+        XCTAssertEqual(sessions.cancellations, 0)
+        XCTAssertNil(window.viewWithTag(0x5345414C), "A non-exposure screenshot must not strand a scene cover")
+        XCTAssertTrue(NativeRecoveryTestUI.descendants(phrase.view).allSatisfy {
+          $0.accessibilityLabel?.hasPrefix("Recovery word ") != true && $0.accessibilityValue == nil
+        })
       }
+      resume.signal()
       let visible = expectation(for: NSPredicate { _, _ in
         var ready = false
         self.onMain {
@@ -5069,10 +5084,10 @@ final class VaultTests: XCTestCase {
         let phrase = try XCTUnwrap(presenter.presentedViewController as? IOSPhraseViewController)
         XCTAssertTrue(bridge.hasPhrasePresentation)
         XCTAssertFalse(phrase.testShieldVisible)
-        if !sceneObserverFirst { XCTAssertTrue(sceneDelegate.testInstallCaptureObserver()) }
         // Both production observers are registered; do not call either handler directly.
         NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
         XCTAssertTrue(phrase.testShieldVisible)
+        XCTAssertFalse(coordinator.phrasePresentationState(id: id).current)
         XCTAssertTrue(NativeRecoveryTestUI.descendants(phrase.view).allSatisfy {
           $0.accessibilityLabel?.hasPrefix("Recovery word ") != true && $0.accessibilityValue == nil
         })

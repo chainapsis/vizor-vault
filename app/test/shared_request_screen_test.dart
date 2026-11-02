@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/custody_fault.dart';
+import 'package:vault/data/native_signing_round_review.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/data/shared_spend_service.dart';
@@ -149,6 +150,169 @@ Map<String, dynamic> _nativeMigrationReview([
     'scope': {'kind': 'single'},
     'review_hash': _review['review_hash'],
   };
+}
+
+Map<String, dynamic> _sameRoundLinkedTexReview(
+  Map<String, dynamic> source, {
+  String intermediateRole = 'external_payment',
+  String finalRole = 'external_payment',
+}) {
+  const intermediateZat = 110000;
+  const paymentZat = 100000;
+  const feeZat = 10000;
+  final result = jsonDecode(jsonEncode(source)) as Map<String, dynamic>;
+  final content = result['content'] as Map<String, dynamic>;
+  final template = (content['members'] as List).single;
+  final parent = jsonDecode(jsonEncode(template)) as Map<String, dynamic>;
+  final child = jsonDecode(jsonEncode(template)) as Map<String, dynamic>;
+  final receiverHex = '76a914${List.filled(20, '11').join()}88ac';
+
+  final parentReview = parent['review'] as Map<String, dynamic>;
+  final parentInputs = (parentReview['inputs'] as List)
+      .cast<Map<String, dynamic>>();
+  parentInputs.first['value_zat'] = intermediateZat + feeZat;
+  parentInputs.last['value_zat'] = 0;
+  parent
+    ..['global_ordinal'] = 0
+    ..['review'] = parentReview;
+  parentReview
+    ..['transparent_inputs'] = <Object>[]
+    ..['outputs'] = [
+      {
+        'pool': 'transparent',
+        'action_index': 0,
+        'role': intermediateRole,
+        'address_kind': 'transparent',
+        'receiver_kind': 'transparent',
+        'address': 'tm${List.filled(33, '1').join()}',
+        'receiver_hex': receiverHex,
+        'amount_zat': intermediateZat,
+        'memo_hex': null,
+        'memo_kind': 'none',
+      },
+    ]
+    ..['pool_balances'] = [
+      for (final pool in const ['orchard', 'ironwood', 'transparent'])
+        {
+          'pool': pool,
+          'input_zat': pool == 'ironwood' ? intermediateZat + feeZat : 0,
+          'output_zat': pool == 'transparent' ? intermediateZat : 0,
+          'net_zat': switch (pool) {
+            'ironwood' => intermediateZat + feeZat,
+            'transparent' => -intermediateZat,
+            _ => 0,
+          },
+        },
+    ]
+    ..['external_payment_zat'] = intermediateRole == 'owned_internal'
+        ? 0
+        : intermediateZat
+    ..['external_debit_zat'] =
+        (intermediateRole == 'external_payment' ? intermediateZat : 0) + feeZat
+    ..['action_counts'] = [
+      {'pool': 'transparent', 'actions': 1},
+      {'pool': 'orchard', 'actions': 0},
+      {'pool': 'ironwood', 'actions': 2},
+    ];
+  (parentReview['resource_usage'] as Map<String, dynamic>)['total_actions'] = 3;
+
+  final childReview = child['review'] as Map<String, dynamic>;
+  child
+    ..['global_ordinal'] = 1
+    ..['review'] = childReview;
+  childReview
+    ..['inputs'] = <Object>[]
+    ..['transparent_inputs'] = [
+      {
+        'action_index': 0,
+        'prevout_txid': '12' * 32,
+        'prevout_index': 0,
+        'value_zat': intermediateZat,
+        'pubkey': '02${List.filled(32, '13').join()}',
+        'scope': 'internal',
+        'child_index': 0,
+        'sighash_type': 1,
+        'sighash': '14' * 32,
+      },
+    ]
+    ..['outputs'] = [
+      {
+        'pool': 'transparent',
+        'action_index': 0,
+        'role': finalRole,
+        'address_kind': 'tex',
+        'receiver_kind': 'transparent',
+        'address': 'textest1${List.filled(32, 'q').join()}',
+        'receiver_hex': receiverHex,
+        'amount_zat': paymentZat,
+        'memo_hex': null,
+        'memo_kind': 'none',
+      },
+    ]
+    ..['pool_balances'] = [
+      for (final pool in const ['orchard', 'ironwood', 'transparent'])
+        {
+          'pool': pool,
+          'input_zat': pool == 'transparent' ? intermediateZat : 0,
+          'output_zat': pool == 'transparent' ? paymentZat : 0,
+          'net_zat': pool == 'transparent' ? feeZat : 0,
+        },
+    ]
+    ..['external_payment_zat'] = finalRole == 'owned_internal' ? 0 : paymentZat
+    ..['external_debit_zat'] =
+        (finalRole == 'external_payment' ? paymentZat : 0) + feeZat
+    ..['required_signatures'] = [
+      {'pool': 'transparent', 'action_index': 0},
+    ]
+    ..['action_counts'] = [
+      {'pool': 'transparent', 'actions': 1},
+      {'pool': 'orchard', 'actions': 0},
+      {'pool': 'ironwood', 'actions': 0},
+    ];
+  final childResources = childReview['resource_usage'] as Map<String, dynamic>;
+  childResources
+    ..['total_actions'] = 1
+    ..['required_signatures'] = 1;
+
+  final finalIsExternal = finalRole == 'external_payment';
+  result['end_ordinal'] = 2;
+  content
+    ..['fee_zat'] = feeZat * 2
+    ..['total_leaving_zat'] = (finalIsExternal ? paymentZat : 0) + feeZat * 2
+    ..['pools'] = [
+      {
+        'pool': 'transparent',
+        'input_zat': intermediateZat,
+        'owned_output_zat':
+            intermediateZat + (finalIsExternal ? 0 : paymentZat),
+        'external_output_zat': finalIsExternal ? paymentZat : 0,
+        'net_zat': (finalIsExternal ? 0 : -paymentZat).toString(),
+      },
+      {
+        'pool': 'orchard',
+        'input_zat': 0,
+        'owned_output_zat': 0,
+        'external_output_zat': 0,
+        'net_zat': '0',
+      },
+      {
+        'pool': 'ironwood',
+        'input_zat': intermediateZat + feeZat,
+        'owned_output_zat': 0,
+        'external_output_zat': 0,
+        'net_zat': '${intermediateZat + feeZat}',
+      },
+    ]
+    ..['verified_intermediates'] = [
+      {
+        'parent_ordinal': 0,
+        'pool': 'transparent',
+        'action_index': 0,
+        'value_zat': intermediateZat,
+      },
+    ]
+    ..['members'] = [parent, child];
+  return result;
 }
 
 void _expectApprovalNumeralLines(WidgetTester tester, String exact) {
@@ -1575,6 +1739,99 @@ void main() {
       }
     }
   }
+
+  testWidgets(
+    'same-round linked TEX excludes its temporary transparent output from approval',
+    (tester) async {
+      late RecordingSharedSpendService service;
+      service = RecordingSharedSpendService(
+        canonicalRound: true,
+        roundReviewBuilder: (id) =>
+            _sameRoundLinkedTexReview(service.defaultRoundReview(id)),
+      )..installChannel();
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: _AllowedCamera(),
+      );
+      addTearDown(() async {
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+      await controller.start();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: SharedRequestScreen(
+            controller: controller,
+            onExit: controller.close,
+            cameraBuilder: _CameraPreview().build,
+            presentationService: _PresentationService(),
+          ),
+        ),
+      );
+      service.emitScanReady(controller.operationId!, remainingMs: 300000);
+      await _pumpFrames(tester);
+      await _finishScanCompletion(tester);
+
+      final round = (controller.review! as SharedRoundReviewReady).review;
+      final rawMemberPaymentZat = round.members.fold<int>(
+        0,
+        (sum, member) => sum + member.review.review.externalPaymentZat,
+      );
+      final approvalLabel = ScreenCopy.slideTo(
+        ScreenCopy.sendAmountVerb(
+          formatReviewZecAmount(round.paymentOutputZat),
+        ),
+      );
+
+      expect(rawMemberPaymentZat, 210000);
+      expect(round.intermediates, hasLength(1));
+      expect(round.intermediates.single.parentOrdinal, 0);
+      expect(round.intermediates.single.pool, SpendPool.transparent);
+      expect(round.intermediates.single.actionIndex, 0);
+      expect(round.intermediates.single.valueZat, 110000);
+      expect(round.paymentOutputZat, 100000);
+      expect(round.hasExternalPayment, isTrue);
+      expect(approvalLabel, 'Slide to send 0.001 TAZ');
+      expect(
+        tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+        approvalLabel,
+      );
+      expect(find.bySemanticsLabel(approvalLabel), findsOneWidget);
+      expect(find.text('Slide to send 0.0021 TAZ'), findsNothing);
+      await _closeController(tester, controller);
+    },
+  );
+
+  test('round aggregates exclude intermediate roles consistently', () {
+    final service = RecordingSharedSpendService(canonicalRound: true);
+    addTearDown(service.dispose);
+    final ownedPaymentSource = _sameRoundLinkedTexReview(
+      service.defaultRoundReview(_handle),
+      finalRole: 'owned_external_payment',
+    );
+    final ownedPayment = NativeSigningRoundReview.fromNative(
+      ownedPaymentSource,
+      expectedBinding: sharedSpendFixtureHandle,
+    );
+    final internalSource = _sameRoundLinkedTexReview(
+      service.defaultRoundReview(_handle),
+      intermediateRole: 'owned_internal',
+      finalRole: 'owned_internal',
+    );
+    final internal = NativeSigningRoundReview.fromNative(
+      internalSource,
+      expectedBinding: sharedSpendFixtureHandle,
+    );
+
+    expect(ownedPayment.paymentOutputZat, 100000);
+    expect(ownedPayment.hasExternalPayment, isFalse);
+    expect(internal.paymentOutputZat, 0);
+    expect(internal.hasExternalPayment, isFalse);
+    expect(internal.internalOutputZat, 100000);
+  });
 
   testWidgets('zero-value external round uses send intent and action', (
     tester,

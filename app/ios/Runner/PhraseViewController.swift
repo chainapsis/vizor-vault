@@ -265,7 +265,7 @@ final class IOSPhraseViewController: UIViewController {
   }
 
   private func screenshotTaken() {
-    guard !closed, hasShownWords, !shield.isHidden else { return }
+    guard !closed, hasShownWords, shield.isHidden else { return }
     finish(.failure(.recoveryScreenshotExposure))
   }
 

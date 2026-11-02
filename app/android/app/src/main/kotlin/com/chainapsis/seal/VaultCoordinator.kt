@@ -552,6 +552,7 @@ internal class AndroidVaultCoordinator(
         var prompt: AutoCloseable? = null
         var handoff: CredentialHandoffTicket? = null
         var authenticationAttempt = 0L
+        var authenticatorInvokedAttempt: Long? = null
         // The native display borrows this exact array. Discard/inactivity also
         // erases bytes already delivered to its completion callback.
         var response: ByteArray? = null
@@ -657,7 +658,8 @@ internal class AndroidVaultCoordinator(
         if (keylessWork || pendingReviewScan != null) cancelKeyless()
         val current = operation
         when {
-            current != null -> retire(current, VaultFailure(VaultFailureCode.CANCELLED))
+            current != null -> retire(current, terminalAuthenticationFailure(
+                current, VaultFailure(VaultFailureCode.CANCELLED)))
             passphraseOwner != null -> closePassphraseInput(checkNotNull(passphraseOwner),
                 VaultFailure(VaultFailureCode.CANCELLED))
             phraseDisplay != null -> retirePhraseDisplay(checkNotNull(phraseDisplay))
@@ -1771,6 +1773,7 @@ internal class AndroidVaultCoordinator(
         val cipher = cipher(current) ?: run { retire(current, VaultFailure(VaultFailureCode.NATIVE)); return }
         current.phase = Phase.AUTHENTICATING
         val attempt = ++current.authenticationAttempt
+        current.authenticatorInvokedAttempt = null
         val handoffPurpose = when (current.intent) {
             is Intent.ViewingInstall, is Intent.NetworkEntry -> "entry"
             is Intent.SharedSpendSign, is Intent.RoundSign -> "signing"
@@ -1824,6 +1827,7 @@ internal class AndroidVaultCoordinator(
             return
         }
         try {
+            current.authenticatorInvokedAttempt = attempt
             val prompt = authenticator.authenticate(cipher, reason(current.intent), success@{ authenticated ->
                 scheduler.requireMain()
                 if (operation !== current || current.phase != Phase.AUTHENTICATING || current.authenticationAttempt != attempt) return@success
@@ -1831,7 +1835,9 @@ internal class AndroidVaultCoordinator(
                     retire(current, VaultFailure(VaultFailureCode.DENIED))
                     return@success
                 }
-                activeFailure(current.ticket)?.let { retire(current, it); return@success }
+                activeFailure(current.ticket)?.let {
+                    retire(current, terminalAuthenticationFailure(current, it)); return@success
+                }
                 val deliver = {
                     if (operation === current && current.phase == Phase.AUTHENTICATING && current.authenticationAttempt == attempt) {
                         current.handoff = null
@@ -1864,7 +1870,8 @@ internal class AndroidVaultCoordinator(
                 current.prompt = prompt
                 val ticket = current.handoff
                 if (ticket == null || !credentialHandoff.launched(ticket)) {
-                    retire(current, activeFailure(current.ticket) ?: VaultFailure(VaultFailureCode.INACTIVE))
+                    retire(current, terminalAuthenticationFailure(current,
+                        activeFailure(current.ticket) ?: VaultFailure(VaultFailureCode.INACTIVE)))
                 }
             } else prompt.close()
         } catch (failure: Exception) { retire(current, stableFailure(failure)) }
@@ -2373,6 +2380,20 @@ internal class AndroidVaultCoordinator(
 
     private fun activeFailure(ticket: AndroidVaultLifetime.Ticket): VaultFailure? =
         runCatching { lifetime.requireActive(ticket) }.exceptionOrNull()?.let(::stableFailure)
+
+    private fun terminalAuthenticationFailure(
+        current: Operation,
+        failure: VaultFailure,
+    ): VaultFailure {
+        if (current.phase != Phase.AUTHENTICATING ||
+            current.authenticatorInvokedAttempt != current.authenticationAttempt) return failure
+        val code = when (failure.code) {
+            VaultFailureCode.INACTIVE, VaultFailureCode.BUSY ->
+                VaultFailureCode.AUTHENTICATION_CANCELLED
+            else -> failure.code.authenticationOutcome()
+        }
+        return if (code == failure.code) failure else VaultFailure(code, failure.diagnostic)
+    }
 
     companion object {
         fun forActivity(
