@@ -8008,7 +8008,7 @@ class RecoveryInstrumentation : Instrumentation() {
             catalogSettingsOpen = true
             revealFlutter("View recovery words")
             clickFlutter(FlutterControlId.PHRASE_ENTRY)
-            awaitFlutter("View in private")
+            awaitFlutterActions(FlutterControlId.PHRASE_APPROVE)
             activateFlutterAssistive(FlutterControlId.PHRASE_APPROVE)
             await { descendants(activity.window.decorView).any { it is AndroidPhraseOverlay } }
             if (polishNativeFollowup) record("phrase-unlock")
