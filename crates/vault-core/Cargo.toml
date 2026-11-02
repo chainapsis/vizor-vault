@@ -12,7 +12,7 @@ default = []
 # must construct authorization through their native, operation-bound boundary.
 test-authorization = []
 # Privileged direct-native surface. Only the mobile owner enables this feature.
-native-vault = ["dep:getrandom", "dep:bip39"]
+native-vault = ["dep:getrandom", "dep:bip39", "dep:subtle"]
 
 [dependencies]
 blake2b_simd = { version = "=1.0.5", default-features = false }
@@ -33,6 +33,7 @@ vault-protocol = { path = "../vault-protocol" }
 serde = { version = "1", default-features = false, features = ["derive"] }
 serde_with = { version = "3", default-features = false, features = ["alloc"] }
 sha2 = "=0.10.9"
+subtle = { version = "=2.6.1", default-features = false, optional = true }
 thiserror = "2"
 zcash_address = { package = "zakura-address", version = "=4.0.0", default-features = false }
 transparent = { package = "zakura-transparent", version = "=4.0.0", default-features = false, features = ["transparent-inputs"] }

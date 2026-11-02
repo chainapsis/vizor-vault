@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bip39::{Language, Mnemonic};
 use sha2::{Digest as _, Sha256};
+use subtle::ConstantTimeEq;
 use vault_protocol::{AccountExport, IndependentBatchResponse, SeedFingerprint, SigningResponse};
 use zcash_address::unified::{Encoding, Fvk, Ufvk};
 use zcash_protocol::consensus::Parameters as _;
@@ -578,18 +579,10 @@ impl VaultDraft {
     }
 
     fn answers_match(&self, words: &[u16; WORD_COUNT], answers: &[u16]) -> bool {
-        // All three public challenge positions are compared with fixed work.
-        // The compiler barriers prevent answer-dependent elimination of a
-        // later comparison after an earlier mismatch. The accumulator is secret.
-        let mut difference = Zeroizing::new(0u16);
-        for index in 0..CONFIRMATION_COUNT {
-            let values = Zeroizing::new([
-                core::hint::black_box(words[self.positions[index] as usize]),
-                core::hint::black_box(answers[index]),
-            ]);
-            *difference = core::hint::black_box(*difference | (values[0] ^ values[1]));
-        }
-        *difference == 0
+        // Callers validate the public length before comparing all three words.
+        // Keep the gathered expected answers inside a zeroizing native owner.
+        let expected = Zeroizing::new(self.positions.map(|position| words[position as usize]));
+        bool::from(expected.as_slice().ct_eq(answers))
     }
 
     /// The final transfer remains consuming and independently rechecks answers.
