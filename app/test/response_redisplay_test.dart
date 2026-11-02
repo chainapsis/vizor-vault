@@ -946,8 +946,19 @@ void main() {
           if (completed) {
             await app.hideRequestResponse();
           } else {
+            final shownResponse = app.requests.response;
+            expect(shownResponse, isNotNull);
+            final terminatedBeforeBack = List.of(service.terminated);
             await app.goBack();
+            expect(app.stage, AppStage.requestReview);
+            expect(app.requests.phase, RequestPhase.responded);
+            expect(app.requests.response, same(shownResponse));
+            expect(app.requests.hasOwner, isTrue);
+            expect(service.terminated, terminatedBeforeBack);
+            await app.hideRequestResponse(completedNormally: false);
           }
+          expect(app.stage, AppStage.shell);
+          expect(app.requests.hasOwner, isFalse);
           final boundary = GlobalKey();
           await tester.pumpWidget(
             RepaintBoundary(
