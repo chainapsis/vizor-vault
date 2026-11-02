@@ -1437,7 +1437,7 @@ pub(super) fn reset_for_test() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vault_core::native_vault::{VaultDraft, WORD_COUNT};
+    use vault_core::native_vault::{BackupConfirmation, VaultDraft, WORD_COUNT};
 
     fn payload() -> Zeroizing<Vec<u8>> {
         let mut words = Zeroizing::new([0u16; WORD_COUNT]);
@@ -1455,7 +1455,7 @@ mod tests {
     }
 
     fn random_payload() -> Zeroizing<Vec<u8>> {
-        let draft = VaultDraft::generate_for_network(NetworkId::Mainnet).unwrap();
+        let mut draft = VaultDraft::generate_for_network(NetworkId::Mainnet).unwrap();
         let words = draft.word_indices().unwrap();
         let answers = Zeroizing::new(
             draft
@@ -1463,6 +1463,12 @@ mod tests {
                 .iter()
                 .map(|position| words[*position as usize])
                 .collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            draft.check_confirmation(answers.as_slice()).unwrap(),
+            BackupConfirmation::Matched {
+                attempts_remaining: 2,
+            }
         );
         Zeroizing::new(
             draft

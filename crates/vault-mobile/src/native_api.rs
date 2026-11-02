@@ -1056,8 +1056,8 @@ mod tests {
         correct: bool,
         network: NetworkId,
     ) -> vault_core::native_vault::VaultMaterial {
-        use vault_core::native_vault::{VaultDraft, WORD_COUNT};
-        let draft = if correct {
+        use vault_core::native_vault::{BackupConfirmation, VaultDraft, WORD_COUNT};
+        let mut draft = if correct {
             let mut words = Zeroizing::new([0; WORD_COUNT]);
             words[23] = 102;
             VaultDraft::restore_for_network(words.as_slice(), network).unwrap()
@@ -1070,6 +1070,14 @@ mod tests {
                 .confirmation_positions()
                 .map(|position| words[position as usize]),
         );
+        if !correct {
+            assert_eq!(
+                draft.check_confirmation(answers.as_slice()).unwrap(),
+                BackupConfirmation::Matched {
+                    attempts_remaining: 2,
+                }
+            );
+        }
         draft.confirm(answers.as_slice()).unwrap()
     }
 
