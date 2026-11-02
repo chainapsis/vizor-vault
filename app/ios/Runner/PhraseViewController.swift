@@ -5,6 +5,8 @@ import UIKit
 final class IOSPhraseViewController: UIViewController {
   enum CaptureState { case safe, captured, unknown }
   let id: String
+  private let idle: IOSIdlePreferenceController
+  private let secretWakeOwner = "phrase:\(UUID().uuidString)"
   private let coordinator: IOSVaultCoordinator
   private let storageOwner: IOSVaultStorageGate.Owner
   private var completion: ((Result<Void, IOSVaultFailure>) -> Void)?
@@ -38,14 +40,16 @@ final class IOSPhraseViewController: UIViewController {
   var testScreenFocus: ((UIView) -> Void)?
   var testVoiceOverNotice: IOSRecoveryVoiceOverNotice { voiceOverNotice }
   func testCaptureChanged() { captureChanged() }
+  func testScreenshotTaken() { screenshotTaken() }
   var testShieldVisible: Bool { !shield.isHidden }
   func setTestCapture(_ capture: @escaping () -> CaptureState) { testCapture = capture }
   #endif
 
   init(id: String, coordinator: IOSVaultCoordinator, storageOwner: IOSVaultStorageGate.Owner,
-       completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+       idle: IOSIdlePreferenceController = .shared, completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     self.id = id; self.coordinator = coordinator; self.completion = completion
     self.storageOwner = storageOwner
+    self.idle = idle
     super.init(nibName: nil, bundle: nil)
     modalPresentationStyle = .fullScreen
     isModalInPresentation = true
@@ -96,12 +100,10 @@ final class IOSPhraseViewController: UIViewController {
       shield.topAnchor.constraint(equalTo: view.topAnchor), shield.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
     setPrivateAccessibilityHidden(true)
-    for name in [UIApplication.didEnterBackgroundNotification,
-                 UIApplication.userDidTakeScreenshotNotification] {
-      observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-        self?.finish(.failure(.cancelled))
-      })
-    }
+    observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
+      object: nil, queue: .main) { [weak self] _ in self?.finish(.failure(.phraseInterrupted)) })
+    observers.append(NotificationCenter.default.addObserver(forName: UIApplication.userDidTakeScreenshotNotification,
+      object: nil, queue: .main) { [weak self] _ in self?.screenshotTaken() })
     for name in [UIApplication.didBecomeActiveNotification, UIScene.didActivateNotification] {
       observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
         guard let self else { return }
@@ -133,7 +135,7 @@ final class IOSPhraseViewController: UIViewController {
     }
     guard captureState() == .safe else {
       diagnostics.fail("capture-unsafe")
-      finish(.failure(.unavailable)); return
+      finish(.failure(captureState() == .captured ? .screenCaptureActive : .unavailable)); return
     }
     guard UIApplication.shared.applicationState == .active,
           attachedScene?.activationState == .foregroundActive else { finish(.failure(.inactive)); return }
@@ -182,6 +184,7 @@ final class IOSPhraseViewController: UIViewController {
     if let afterCleanup { closeWaiters.append(afterCleanup) }
     finish(.failure(.cancelled))
   }
+  func interrupt() { precondition(Thread.isMainThread); finish(.failure(.phraseInterrupted)) }
   func willResignActive(protectedReadHandoff: Bool) {
     precondition(Thread.isMainThread)
     guard !closed else { return }
@@ -190,14 +193,14 @@ final class IOSPhraseViewController: UIViewController {
     shield.isHidden = false
     setPrivateAccessibilityHidden(true)
     if words != nil || hasShownWords {
-      finish(.failure(.cancelled))
+      finish(.failure(.phraseInterrupted))
     } else if !protectedReadHandoff {
       diagnostics.mark("phrase-auth-handoff")
       diagnostics.fail("handoff-missing")
-      finish(.failure(.cancelled))
+      finish(.failure(.phraseInterrupted))
     } else if coordinator.phrasePresentationState(id: id).current {
       protectedHandoffObserved = true
-    } else { finish(.failure(.cancelled)) }
+    } else { finish(.failure(.phraseInterrupted)) }
   }
 
   private func captureState() -> CaptureState {
@@ -238,7 +241,7 @@ final class IOSPhraseViewController: UIViewController {
   private func failPresentation(phase: String) {
     diagnostics.mark(phase)
     diagnostics.fail(presentationFailureReason())
-    finish(.failure(.unavailable))
+    finish(.failure(captureState() == .captured ? .screenCaptureActive : .unavailable))
   }
 
   private func resumeWhenSafe() {
@@ -261,8 +264,25 @@ final class IOSPhraseViewController: UIViewController {
     if words != nil, !hasShownWords { render() }
   }
 
+  private func screenshotTaken() {
+    guard !closed, hasShownWords, !shield.isHidden else { return }
+    finish(.failure(.recoveryScreenshotExposure))
+  }
+
   private func captureChanged() {
-    guard !closed, viewIfLoaded?.window != nil else { return }
+    // Before attachment/start, the initial shield is still authoritative.
+    // viewDidAppear performs the first complete scene/capture admission check.
+    guard started, !closed, viewIfLoaded?.window != nil else { return }
+    if captureState() == .captured {
+      diagnostics.mark("phrase-presentation"); diagnostics.fail("capture-detected")
+      finish(.failure(.screenCaptureActive)); return
+    }
+    if UIApplication.shared.applicationState != .active || attachedScene?.activationState != .foregroundActive {
+      shield.isHidden = false
+      setPrivateAccessibilityHidden(true)
+      if !canDeferPresentation { finish(.failure(.phraseInterrupted)) }
+      return
+    }
     resumeWhenSafe()
   }
   private func displayIsSafe() -> Bool {
@@ -300,6 +320,7 @@ final class IOSPhraseViewController: UIViewController {
     guard !closed, coordinator.phrasePresentationState(id: id).current else {
       finish(.failure(.cancelled)); return
     }
+    idle.beginSecret(owner: secretWakeOwner)
     voiceOverNotice.announceIfNeeded()
     setPrivateAccessibilityHidden(false)
     shield.isHidden = true
@@ -318,6 +339,7 @@ final class IOSPhraseViewController: UIViewController {
     shield.isHidden = false
     setPrivateAccessibilityHidden(true)
     clearColumn()
+    idle.endSecret(owner: secretWakeOwner)
     observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
     words?.close(); words = nil
     coordinator.closePhrase(id: id) { cleanup in

@@ -368,7 +368,8 @@ final class QrAutoClosePreferenceTransactionTests: XCTestCase {
 
   func testDeniedUnavailableAndCancellationLeaveAuthoritativePolicyOn() throws {
     let terminalResults: [(IOSQrAutoCloseCredentialResult, IOSQrAutoCloseTransactionOutcome)] = [
-      (.denied, .denied), (.unavailable, .unavailable), (.cancelled, .cancelled),
+      (.denied, .denied), (.locked, .denied), (.timedOut, .unavailable),
+      (.unavailable, .unavailable), (.cancelled, .cancelled),
     ]
     for (terminal, expected) in terminalResults {
       let fixture = Fixture(initial: .on)
@@ -556,5 +557,22 @@ private final class Fixture {
   )
   init(initial: IOSQrAutoClosePreferenceObservation) {
     store = QrAutoCloseFakeStore(initial)
+  }
+}
+
+
+extension QrAutoClosePreferenceTransactionTests {
+  func testDeviceCredentialClassifierOnlyCallsExplicitUserCancellationCancelled() {
+    let cases: [(LAError.Code, IOSQrAutoCloseCredentialResult)] = [
+      (.userCancel, .cancelled), (.authenticationFailed, .denied),
+      (.biometryLockout, .locked), (.appCancel, .unavailable),
+      (.systemCancel, .unavailable), (.passcodeNotSet, .unavailable),
+      (.invalidContext, .unavailable), (.notInteractive, .unavailable), (.userFallback, .unavailable),
+    ]
+    for (code, expected) in cases {
+      XCTAssertEqual(IOSQrAutoCloseCredentialAuthenticator.classify(
+        NSError(domain: LAError.errorDomain, code: code.rawValue)), expected)
+    }
+    XCTAssertEqual(IOSQrAutoCloseCredentialAuthenticator.classify(nil), .unavailable)
   }
 }

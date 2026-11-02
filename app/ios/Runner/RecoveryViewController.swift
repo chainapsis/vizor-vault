@@ -82,6 +82,8 @@ final class IOSRecoveryAdmission {
 final class IOSRecoveryViewController: UIViewController {
   enum CaptureState { case safe, captured, unknown }
   private let mode: IOSRecoverySession.Mode
+  private let idle: IOSIdlePreferenceController
+  private let secretWakeOwner = "recovery:\(UUID().uuidString)"
   private let native: IOSRecoveryNative
   private let committer: IOSRecoveryCommitter
   private let cleanupFailure: () -> Void
@@ -132,11 +134,13 @@ final class IOSRecoveryViewController: UIViewController {
   var testVoiceOverNotice: IOSRecoveryVoiceOverNotice { voiceOverNotice }
   convenience init(testMode: IOSRecoverySession.Mode, native: IOSRecoveryNative = IOSDirectRecoveryNative(),
                    committer: IOSRecoveryCommitter, capture: @escaping () -> CaptureState,
+                   idle: IOSIdlePreferenceController = .shared,
                    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
-    self.init(mode: testMode, native: native, committer: committer, cleanupFailure: {}, completion: completion)
+    self.init(mode: testMode, native: native, committer: committer, cleanupFailure: {}, idle: idle, completion: completion)
     testCapture = capture
   }
   func testCaptureChanged() { captureChanged() }
+  func testScreenshotTaken() { screenshotTaken() }
   var testShieldVisible: Bool { !shield.isHidden }
   func testApplyKeyboardFrame(_ frame: CGRect?) {
     view.layoutIfNeeded()
@@ -156,8 +160,10 @@ final class IOSRecoveryViewController: UIViewController {
   #endif
 
   init(mode: IOSRecoverySession.Mode, native: IOSRecoveryNative, committer: IOSRecoveryCommitter,
-       cleanupFailure: @escaping () -> Void, completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+       cleanupFailure: @escaping () -> Void, idle: IOSIdlePreferenceController = .shared,
+       completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     self.mode = mode
+    self.idle = idle
     self.native = native
     self.committer = committer
     self.cleanupFailure = cleanupFailure
@@ -204,12 +210,13 @@ final class IOSRecoveryViewController: UIViewController {
       shield.topAnchor.constraint(equalTo: view.topAnchor), shield.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
     column.accessibilityElementsHidden = true
-    for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
-                 UIApplication.userDidTakeScreenshotNotification] {
+    for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification] {
       observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-        self?.finish(.failure(.cancelled))
+        self?.interruptSetup()
       })
     }
+    observers.append(NotificationCenter.default.addObserver(forName: UIApplication.userDidTakeScreenshotNotification,
+      object: nil, queue: .main) { [weak self] _ in self?.screenshotTaken() })
     observers.append(NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification,
       object: nil, queue: .main) { [weak self] notification in
         self?.keyboardFrameChanged(notification)
@@ -240,10 +247,11 @@ final class IOSRecoveryViewController: UIViewController {
       observers.append(NotificationCenter.default.addObserver(forName: UIScreen.capturedDidChangeNotification,
         object: screen, queue: .main) { [weak self] _ in self?.captureChanged() })
     }
-    guard captureState() == .safe else { finish(.failure(.unavailable)); return }
+    guard captureState() == .safe else { finish(.failure(captureFailure)); return }
     guard UIApplication.shared.applicationState == .active else { finish(.failure(.inactive)); return }
     do {
       try IOSRecoveryStyle.registerFonts()
+      idle.beginSecret(owner: secretWakeOwner)
       let session = try IOSRecoverySession(mode: mode, native: native, cleanupFailure: cleanupFailure)
       self.session = session
       submission = IOSRecoverySubmission(session: session, committer: committer)
@@ -251,7 +259,7 @@ final class IOSRecoveryViewController: UIViewController {
       try render()
       let entryContent = [scroll, entryHeader, primary].compactMap { $0 }
       entryAppearance.prepare(entryContent, over: view)
-      guard displayIsSafe() else { finish(.failure(.unavailable)); return }
+      guard displayIsSafe() else { finish(.failure(captureFailure)); return }
       column.accessibilityElementsHidden = false
       entryHeader?.accessibilityElementsHidden = false
       closeControl?.accessibilityElementsHidden = false
@@ -278,6 +286,7 @@ final class IOSRecoveryViewController: UIViewController {
     completeIfReady()
   }
   func close() { precondition(Thread.isMainThread); finish(.failure(.cancelled)) }
+  func interrupt() { precondition(Thread.isMainThread); interruptSetup() }
 
   private func captureState() -> CaptureState {
     #if DEBUG
@@ -294,13 +303,38 @@ final class IOSRecoveryViewController: UIViewController {
     }
     return scene.screen.isCaptured ? .captured : .safe
   }
+  private var captureFailure: IOSVaultFailure {
+    captureState() == .captured ? .screenCaptureActive : .unavailable
+  }
   private func captureChanged() {
-    guard !closed, viewIfLoaded?.window != nil else { return }
+    // Before attachment/start, the initial shield is still authoritative.
+    // viewDidAppear performs the first complete scene/capture admission check.
+    guard started, !closed, viewIfLoaded?.window != nil else { return }
+    if captureState() == .captured { finish(.failure(.screenCaptureActive)); return }
+    if UIApplication.shared.applicationState != .active || attachedScene?.activationState != .foregroundActive {
+      interruptSetup(); return
+    }
     if !displayIsSafe() { finish(.failure(.unavailable)) }
+  }
+  private func interruptSetup() {
+    // Once persistence has started, retain its existing uncertainty handling.
+    let knownDraft = session != nil && session?.phase != .committing
+    finish(.failure(knownDraft ? .recoveryInterrupted : .inactive))
+  }
+  private func screenshotTaken() {
+    guard let session, !closed else { return }
+    let visibleWords: Bool
+    switch session.phase {
+    case .revealing, .diceBase: visibleWords = true
+    case .entering: visibleWords = session.selectedCount > 0 || session.prefixLength > 0
+    case .confirming: visibleWords = session.answerCount > 0 || session.prefixLength > 0
+    default: visibleWords = false
+    }
+    if visibleWords && shield.isHidden { finish(.failure(.recoveryScreenshotExposure)) }
   }
   private func displayIsSafe() -> Bool {
     captureState() == .safe && UIApplication.shared.applicationState == .active &&
-      attachedWindow === view.window && attachedScene === view.window?.windowScene
+      attachedScene?.activationState == .foregroundActive && attachedWindow === view.window && attachedScene === view.window?.windowScene
   }
 
   private func render(postFocus: Bool = true) throws {
@@ -650,7 +684,7 @@ final class IOSRecoveryViewController: UIViewController {
 
   private func createNewWalletAfterExhaustion() {
     guard !closed, let old = session, old.phase == .confirmationExhausted else { return }
-    guard displayIsSafe() else { finish(.failure(.unavailable)); return }
+    guard displayIsSafe() else { finish(.failure(captureFailure)); return }
     do {
       // The creation flow still owns its original empty-storage admission.
       // No Save was admitted: retire UI buffers, then request a fresh Rust draft.
@@ -664,6 +698,7 @@ final class IOSRecoveryViewController: UIViewController {
   }
 
   private func submitRecovery() throws {
+    idle.endSecret(owner: secretWakeOwner)
     try submission?.submit { self.finish($0) }
     if !closed { try render() }
   }
@@ -817,6 +852,7 @@ final class IOSRecoveryViewController: UIViewController {
     shield.isHidden = false
     column.accessibilityElementsHidden = true
     clearColumn()
+    idle.endSecret(owner: secretWakeOwner)
     observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
     let complete: (Result<Void, IOSVaultFailure>) -> Void = { cleanup in
       self.session = nil; self.submission = nil

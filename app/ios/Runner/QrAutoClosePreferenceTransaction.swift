@@ -41,7 +41,7 @@ struct IOSQrAutoCloseDisableIntent: Equatable {
 }
 
 enum IOSQrAutoCloseCredentialResult: Equatable {
-  case succeeded, cancelled, denied, unavailable
+  case succeeded, cancelled, denied, locked, timedOut, unavailable
 }
 
 protocol IOSQrAutoCloseCancellable: AnyObject {
@@ -74,14 +74,18 @@ final class IOSQrAutoCloseCredentialAuthenticator: IOSQrAutoCloseCredentialAuthe
   }
 
   static func classify(_ error: Error?) -> IOSQrAutoCloseCredentialResult {
-    guard let error = error as? LAError else { return .denied }
+    guard let error = error as? LAError else { return .unavailable }
     switch error.code {
-    case .userCancel, .appCancel, .systemCancel:
+    case .userCancel:
       return .cancelled
-    case .passcodeNotSet, .notInteractive, .biometryNotAvailable:
+    case .authenticationFailed:
+      return .denied
+    case .biometryLockout:
+      return .locked
+    case .appCancel, .systemCancel, .invalidContext, .passcodeNotSet, .notInteractive, .biometryNotAvailable:
       return .unavailable
     default:
-      return .denied
+      return .unavailable
     }
   }
 }
@@ -311,12 +315,12 @@ final class IOSQrAutoClosePreferenceTransactionCoordinator {
           guard let self, let active, self.pending === active else { return }
           self.settle(active, outcome: .cancelled, revokeHandoff: false)
         }
-      case .denied:
+      case .denied, .locked:
         self.completeHandoff(active) { [weak self, weak active] in
           guard let self, let active, self.pending === active else { return }
           self.settle(active, outcome: .denied, revokeHandoff: false)
         }
-      case .unavailable:
+      case .unavailable, .timedOut:
         self.completeHandoff(active) { [weak self, weak active] in
           guard let self, let active, self.pending === active else { return }
           self.settle(active, outcome: .unavailable, revokeHandoff: false)

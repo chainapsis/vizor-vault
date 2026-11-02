@@ -42,6 +42,7 @@ private final class RetirementRig {
   var automaticAuthentication = true
   var authentications = 0, authenticationCancellations = 0
   var authenticationBusy = false
+  var authenticationFailures: [IOSQrAutoCloseCredentialResult] = []
   var authenticationReplies: [(IOSQrAutoCloseCredentialResult) -> Void] = []
   var prepareFailure = false, performFailure = false, presentationFailure = false, finalizationFailure = false
   var preparations = 0, mutations = 0, presentations = 0, disables = 0, finalizations = 0
@@ -73,6 +74,7 @@ private final class RetirementRig {
         self.confirm = confirm; self.cancel = cancel
       }, disable: { self.disables += 1; self.confirm = nil; self.cancel = nil },
       dismiss: { self.dismissed = $0 }, authenticationBusy: { self.authenticationBusy = $0 },
+      authenticationFailure: { self.authenticationFailures.append($0) },
       authenticate: { reply in
         self.authentications += 1; self.authenticationReplies.append(reply)
         if self.automaticAuthentication { reply(.succeeded) }
@@ -278,7 +280,7 @@ final class RetirementTests: XCTestCase {
 
   func testFinalNativeActionPromptsOnceAndFailureRetriesWithoutDeleting() {
     onMain {
-      for outcome in [IOSQrAutoCloseCredentialResult.cancelled, .denied, .unavailable] {
+      for outcome in [IOSQrAutoCloseCredentialResult.cancelled, .denied, .locked, .timedOut, .unavailable] {
         let rig = RetirementRig(); rig.automaticAuthentication = false
         let flow = rig.flow(); flow.start { self.success($0, .removed) }; rig.queue.step()
         XCTAssertEqual(rig.authentications, 0)
@@ -287,6 +289,8 @@ final class RetirementTests: XCTestCase {
         XCTAssertTrue(rig.queue.workers.isEmpty); XCTAssertEqual(rig.mutations, 0)
         rig.authenticationReplies[0](outcome)
         XCTAssertFalse(rig.authenticationBusy); XCTAssertEqual(rig.mutations, 0)
+        XCTAssertEqual(rig.authenticationFailures, [outcome])
+        XCTAssertEqual(rig.presentations, 1, "Retry keeps the same acknowledged confirmation")
         rig.confirm?(); XCTAssertEqual(rig.authentications, 2)
         rig.authenticationReplies[0](.succeeded) // Stale successful result has no authority.
         XCTAssertTrue(rig.queue.workers.isEmpty)
@@ -325,6 +329,7 @@ final class RetirementTests: XCTestCase {
       let rig = RetirementRig(); rig.automaticAuthentication = false
       let flow = rig.flow(); flow.start { self.success($0, .removed) }; rig.queue.step(); rig.confirm?()
       rig.queue.timeouts[0](); XCTAssertFalse(rig.authenticationBusy)
+      XCTAssertEqual(rig.authenticationFailures, [.timedOut])
       rig.confirm?(); rig.authenticationReplies[0](.succeeded)
       XCTAssertTrue(rig.queue.workers.isEmpty)
       rig.authenticationReplies[1](.succeeded); rig.authenticationReplies[1](.succeeded)

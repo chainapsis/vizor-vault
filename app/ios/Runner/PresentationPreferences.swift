@@ -520,6 +520,7 @@ protocol IOSQrPresentationEffects {
 }
 
 final class IOSIdlePreferenceController {
+  static let shared = IOSIdlePreferenceController()
   typealias Schedule = (TimeInterval, @escaping () -> Void) -> () -> Void
   private let read: () -> Bool
   private let write: (Bool) -> Void
@@ -528,6 +529,7 @@ final class IOSIdlePreferenceController {
   private let foreground: () -> Bool
   private var prior: Bool?
   private var owners = Set<String>()
+  private var secretOwners = Set<String>()
   private var lastActivity: TimeInterval
   private var cancelTimer: (() -> Void)?
   private var timerGeneration: UInt64 = 0
@@ -566,18 +568,33 @@ final class IOSIdlePreferenceController {
   func end(owner: String) -> Bool {
     precondition(Thread.isMainThread)
     guard owners.remove(owner) != nil else { return false }
-    if owners.isEmpty { releaseGrant() }
+    refreshGrant()
+    return true
+  }
+
+  func beginSecret(owner: String) {
+    precondition(Thread.isMainThread)
+    guard secretOwners.insert(owner).inserted else { return }
+    refreshGrant()
+  }
+
+  @discardableResult
+  func endSecret(owner: String) -> Bool {
+    precondition(Thread.isMainThread)
+    guard secretOwners.remove(owner) != nil else { return false }
+    refreshGrant()
     return true
   }
 
   private func refreshGrant() {
     timerGeneration &+= 1
     cancelTimer?(); cancelTimer = nil
-    guard !owners.isEmpty else { return }
-    let remaining = lastActivity + Self.activityWindow - clock()
-    guard remaining > 0 else { releaseGrant(); return }
+    let remaining = owners.isEmpty ? 0 : lastActivity + Self.activityWindow - clock()
+    guard !secretOwners.isEmpty || remaining > 0 else { releaseGrant(); return }
     if prior == nil { prior = read() }
     if !read() { write(true) }
+    // Secret-display ownership never changes the timed owners' activity clock.
+    guard remaining > 0 else { return }
     let generation = timerGeneration
     cancelTimer = schedule(remaining) { [weak self] in
       guard let self, self.timerGeneration == generation else { return }
@@ -635,7 +652,7 @@ final class IOSSceneQrPresentationEffects: IOSQrPresentationEffects {
   private let window: () -> UIWindow?
   private let idle: IOSIdlePreferenceController
   private let observe: (IOSSceneQrPresentationObservation) -> Void
-  init(window: @escaping () -> UIWindow?, idle: IOSIdlePreferenceController = IOSIdlePreferenceController(),
+  init(window: @escaping () -> UIWindow?, idle: IOSIdlePreferenceController = .shared,
        observe: @escaping (IOSSceneQrPresentationObservation) -> Void = { _ in }) {
     self.window = window
     self.idle = idle

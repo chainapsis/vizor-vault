@@ -2285,7 +2285,7 @@ final class RecoveryTests: XCTestCase {
       try onMain {
         let controller = IOSRecoveryViewController(testMode: .create, native: native,
           committer: ManualRecoveryCommitter(), capture: { state }) { result in
-            self.assertFailure(result, .unavailable)
+            self.assertFailure(result, state == .captured ? .screenCaptureActive : .unavailable)
             done.fulfill()
           }
         ui = try NativeRecoveryTestUI(controller, scene: scene, shown: { shown.fulfill() })
@@ -2309,7 +2309,7 @@ final class RecoveryTests: XCTestCase {
     var ui: NativeRecoveryTestUI?
     try onMain {
       let controller = IOSRecoveryViewController(testMode: .restore, committer: committer, capture: { capture }) { result in
-        self.assertFailure(result, .unavailable)
+        self.assertFailure(result, .screenCaptureActive)
         callbacks += 1; done.fulfill()
       }
       ui = try NativeRecoveryTestUI(controller, scene: scene, shown: { shown.fulfill() })
@@ -2349,7 +2349,7 @@ final class RecoveryTests: XCTestCase {
         committer: ManualRecoveryCommitter(), capture: {
           reads += 1
           return reads == 1 ? .safe : .captured
-        }) { result in self.assertFailure(result, .unavailable); done.fulfill() }
+        }) { result in self.assertFailure(result, .screenCaptureActive); done.fulfill() }
       ui = try NativeRecoveryTestUI(controller, scene: scene, shown: { shown.fulfill() })
     }
     defer { onMain { ui?.hide() } }
@@ -2358,7 +2358,7 @@ final class RecoveryTests: XCTestCase {
       XCTAssertTrue(ui!.controller.testShieldVisible)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { $0 as? UIButton }.isEmpty)
     }
-    XCTAssertEqual(reads, 2)
+    XCTAssertEqual(reads, 3)
     XCTAssertEqual(native.aborts, 1)
   }
 
@@ -2439,7 +2439,7 @@ final class RecoveryTests: XCTestCase {
     onMain { ui?.window.isHidden = true }
   }
 
-  func testRecoveryHasNoCountdownAndDoesNotChangePriorIdleTimerPolicy() throws {
+  func testRecoveryKeepsVisibleSetupAwakeWithoutCountdownAndRestoresPriorPolicy() throws {
     let shown = expectation(description: "native create shown")
     let done = expectation(description: "native create cancelled")
     var ui: NativeRecoveryTestUI?
@@ -2462,7 +2462,7 @@ final class RecoveryTests: XCTestCase {
     }
     wait(for: [shown], timeout: 8)
     onMain {
-      XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
+      XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled)
       let texts = NativeRecoveryTestUI.descendants(ui!.controller.view)
         .compactMap { ($0 as? UILabel)?.text }
       XCTAssertFalse(texts.contains { $0.hasPrefix("Time remaining ") })
@@ -3011,5 +3011,126 @@ final class RecoveryTests: XCTestCase {
   private func onMain<T>(_ action: () throws -> T) rethrows -> T {
     if Thread.isMainThread { return try action() }
     return try DispatchQueue.main.sync(execute: action)
+  }
+}
+
+
+extension RecoveryTests {
+  func testVisibleSetupWakeReleasesAfterConcealmentAndPreservesTheInterruptionFact() throws {
+    let cases: [(IOSRecoverySession.Mode, Bool)] = [
+      (.create, false), (.create, true), (.restore, false), (.restore, true),
+      (.createDice, false), (.createDice, true),
+    ]
+    for (mode, screenshot) in cases {
+      let native = RecoveryFaultNative(); native.publicDisplay = true
+      let shown = expectation(description: "public native setup visible")
+      let done = expectation(description: "exact interruption drained")
+      var ui: NativeRecoveryTestUI!, disabled = false
+      try onMain {
+        let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
+        let controller = IOSRecoveryViewController(testMode: mode, native: native,
+          committer: ManualRecoveryCommitter(), capture: { .safe }, idle: idle) { result in
+            self.assertFailure(result, screenshot ? .recoveryScreenshotExposure : .recoveryInterrupted)
+            XCTAssertTrue(ui.controller.testShieldVisible)
+            XCTAssertFalse(disabled, "The exact wake grant must end after concealment and before terminal delivery")
+            done.fulfill()
+          }
+        ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+      }
+      wait(for: [shown], timeout: 8)
+      try onMain {
+        XCTAssertTrue(disabled)
+        if mode == .restore {
+          if screenshot { try ui.typeAndSubmit("abandon") }
+          else {
+            for _ in 0..<23 { try ui.typeAndSubmit("abandon") }
+            try ui.typeAndSubmit("art")
+          }
+        } else if mode == .create && !screenshot {
+          try ui.click("I've written all 24 words")
+        }
+        XCTAssertTrue(disabled, "The visible confirmation and restore review keep the same wake owner")
+        if screenshot { ui.controller.testScreenshotTaken() }
+        else { ui.controller.interrupt() }
+        XCTAssertTrue(ui.controller.testShieldVisible)
+        XCTAssertFalse(disabled)
+      }
+      wait(for: [done], timeout: 8)
+      onMain { ui.window.isHidden = true }
+    }
+  }
+
+  func testInFlightSetupInterruptionDoesNotClaimThatAnAppDraftWasDiscarded() throws {
+    let shown = expectation(description: "restore shown"), done = expectation(description: "commit interruption drained")
+    let committer = ManualRecoveryCommitter()
+    var ui: NativeRecoveryTestUI!
+    try onMain {
+      ui = try NativeRecoveryTestUI(IOSRecoveryViewController(testMode: .restore,
+        committer: committer, capture: { .safe }) { result in
+          self.assertFailure(result, .inactive)
+          done.fulfill()
+        }, shown: { shown.fulfill() })
+    }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      try ui.restoreAndConfirm()
+      ui.controller.interrupt()
+      XCTAssertTrue(ui.controller.testShieldVisible)
+      XCTAssertEqual(committer.cancels, 1)
+      committer.cleanup?(.success(()))
+    }
+    wait(for: [done], timeout: 8)
+    onMain { ui.window.isHidden = true }
+  }
+}
+
+
+extension RecoveryTests {
+  func testDiceEntryScreenshotDoesNotInventExposureOrCancelItsDraft() throws {
+    let shown = expectation(description: "dice controls shown"), done = expectation(description: "explicit close")
+    let native = RecoveryFaultNative(); native.publicDisplay = true
+    var ui: NativeRecoveryTestUI!
+    try onMain {
+      ui = try NativeRecoveryTestUI(IOSRecoveryViewController(testMode: .createDice, native: native,
+        committer: ManualRecoveryCommitter(), capture: { .safe }) { result in
+          self.assertFailure(result, .cancelled); done.fulfill()
+        }, shown: { shown.fulfill() })
+    }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      try ui.click(IOSNativeCopy.wroteAllStartingWords)
+      try ui.click(IOSNativeCopy.diceFace(2))
+      let labelsBefore = NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { ($0 as? UILabel)?.text }
+      ui.controller.testScreenshotTaken()
+      XCTAssertFalse(ui.controller.testShieldVisible)
+      XCTAssertEqual(native.aborts, 0)
+      XCTAssertEqual(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { ($0 as? UILabel)?.text }, labelsBefore)
+      try ui.click(IOSNativeCopy.undoLastRoll)
+      ui.controller.close()
+    }
+    wait(for: [done], timeout: 8)
+    XCTAssertEqual(native.aborts, 1)
+    onMain { ui.window.isHidden = true }
+  }
+
+  func testEmptyRestoreScreenshotIsNotReportedAsExposureOrExplicitCancellation() throws {
+    let shown = expectation(description: "empty restore shown"), done = expectation(description: "explicit close")
+    var ui: NativeRecoveryTestUI!
+    try onMain {
+      ui = try NativeRecoveryTestUI(IOSRecoveryViewController(testMode: .restore,
+        committer: ManualRecoveryCommitter(), capture: { .safe }) { result in
+          self.assertFailure(result, .cancelled); done.fulfill()
+        }, shown: { shown.fulfill() })
+    }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      ui.controller.testScreenshotTaken()
+      XCTAssertFalse(ui.controller.testShieldVisible)
+      XCTAssertTrue(ui.controller.testRecoveryInputIsFirstResponder)
+      try ui.typeAndSubmit("abandon")
+      ui.controller.close()
+    }
+    wait(for: [done], timeout: 8)
+    onMain { ui.window.isHidden = true }
   }
 }

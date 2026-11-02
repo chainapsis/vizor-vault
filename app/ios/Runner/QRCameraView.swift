@@ -482,10 +482,15 @@ final class IOSQrCameraRegistration {
         return
       }
       guard call.arguments == nil || call.arguments is NSNull else {
-        result(false)
+        result(FlutterError(code: "invalid_argument", message: "Invalid camera permission request.", details: nil))
         return
       }
-      bridge.requestCameraPermission { result($0) }
+      bridge.requestCameraPermission { outcome in
+        switch outcome {
+        case .success(let granted): result(granted)
+        case .failure(let failure): result(FlutterError(code: failure.channelCode, message: "Camera access could not be checked.", details: nil))
+        }
+      }
     }
   }
 }

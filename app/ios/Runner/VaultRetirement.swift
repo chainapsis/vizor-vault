@@ -107,6 +107,7 @@ final class IOSVaultRetirementFlow {
   private var prompt: (() -> Void)?
   private var authenticationTimeout: (() -> Void)?
   private var authenticationResult: IOSQrAutoCloseCredentialResult?
+  private let authenticationFailure: (IOSQrAutoCloseCredentialResult) -> Void
   private var credentialSucceeded = false
   private var permit: IOSRetirementPermit?
   private var phase = Phase.new
@@ -134,6 +135,7 @@ final class IOSVaultRetirementFlow {
        disable: @escaping () -> Void,
        dismiss: @escaping (@escaping (Result<Void, IOSVaultFailure>) -> Void) -> Void,
        authenticationBusy: @escaping (Bool) -> Void = { _ in },
+       authenticationFailure: @escaping (IOSQrAutoCloseCredentialResult) -> Void = { _ in },
        authenticate: @escaping (@escaping (IOSQrAutoCloseCredentialResult) -> Void) -> () -> Void = {
          IOSDeviceCredentialPrompt.authenticate(reason: IOSNativeCopy.retirementAuthenticationReason, completion: $0)
        }) {
@@ -144,6 +146,7 @@ final class IOSVaultRetirementFlow {
     self.prepare = prepare; self.perform = perform; self.finalize = finalize; self.present = present
     self.disable = disable; self.dismiss = dismiss
     self.authenticate = authenticate; self.authenticationBusy = authenticationBusy
+    self.authenticationFailure = authenticationFailure
   }
 
   func start(completion: @escaping Completion) {
@@ -187,7 +190,7 @@ final class IOSVaultRetirementFlow {
       guard let self, let attempt else { return }
       if self.phase == .authenticating, self.permit === attempt, self.credentialSucceeded {
         self.cancel(reason: .cancelActivationExpired) { _ in }
-      } else { self.credentialResult(.unavailable, attempt: attempt) }
+      } else { self.credentialResult(.timedOut, attempt: attempt) }
     }
     let cancellation = authenticate { [weak self, weak attempt] outcome in
       guard let self, let attempt else { return }
@@ -226,7 +229,9 @@ final class IOSVaultRetirementFlow {
     guard let attempt = permit else { diagnostics.fail(.confirmation); finish(.failure(.storage)); return }
     guard outcome == .succeeded else {
       attempt.revoke(); permit = nil; authenticationResult = nil
-      phase = .confirming; authenticationBusy?(false); return
+      phase = .confirming; authenticationBusy?(false)
+      authenticationFailure(outcome)
+      return
     }
     guard attempt.authorize(), let reservation, let owned = prepared, let perform else {
       diagnostics.fail(.confirmation)

@@ -176,6 +176,11 @@ enum IOSNativeCopy {
   static var checked: String { text("native_common_checked") }
   static var removeWallet: String { text("native_retirement_remove") }
   static var keepWallet: String { text("native_retirement_keep") }
+  static var retirementAuthenticationCancelled: String { text("native_retirement_auth_cancelled") }
+  static var retirementAuthenticationFailed: String { text("native_retirement_auth_failed") }
+  static var retirementAuthenticationLocked: String { text("native_retirement_auth_locked") }
+  static var retirementAuthenticationTimeout: String { text("native_retirement_auth_timeout") }
+  static var retirementAuthenticationUnavailable: String { text("native_retirement_auth_unavailable") }
   static var retirementUnlock: String {
     text("native_retirement_unlock")
   }

@@ -1200,6 +1200,61 @@
         }
       }
     },
+    "native_retirement_auth_cancelled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wallet removal was cancelled. Your wallet is still on this phone."
+          }
+        }
+      }
+    },
+    "native_retirement_auth_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device authentication failed. Try Remove again."
+          }
+        }
+      }
+    },
+    "native_retirement_auth_locked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device authentication is locked. Unlock your phone, then try Remove again."
+          }
+        }
+      }
+    },
+    "native_retirement_auth_timeout": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device authentication timed out. Try Remove again."
+          }
+        }
+      }
+    },
+    "native_retirement_auth_unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device authentication is unavailable. Check your device lock, then try Remove again."
+          }
+        }
+      }
+    },
     "native_retirement_body": {
       "extractionState": "manual",
       "localizations": {

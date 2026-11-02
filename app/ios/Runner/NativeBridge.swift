@@ -304,7 +304,7 @@ final class NativeBridge {
     store: { [unowned self] in self.presentationStore },
     worker: { [unowned self] work in self.rustQueue.async(execute: DispatchWorkItem(block: work)) },
     main: { work in DispatchQueue.main.async(execute: work) })
-  private let idlePreferences = IOSIdlePreferenceController()
+  private let idlePreferences = IOSIdlePreferenceController.shared
   private lazy var requestKeepAwake = IOSRequestKeepAwakeController(idle: idlePreferences)
   private var accountStorageOwner: IOSVaultStorageGate.Owner?
   private let accountCleanup = IOSAccountCleanup()
@@ -1068,12 +1068,12 @@ final class NativeBridge {
     return cameraAuthorized || (!custodyUnavailable && !cameraAdmissions.hasOwner)
   }
 
-  func requestCameraPermission(reply: @escaping (Bool) -> Void) {
+  func requestCameraPermission(reply: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
-    guard lifecycleGate.ticketIfActive() != nil else { reply(false); return }
+    guard lifecycleGate.ticketIfActive() != nil else { reply(.failure(.inactive)); return }
     let status = cameraAuthorizationStatus
-    if status == .authorized { reply(true); return }
-    guard !custodyUnavailable, !cameraAdmissions.hasOwner else { reply(false); return }
+    if status == .authorized { reply(.success(true)); return }
+    guard !custodyUnavailable, !cameraAdmissions.hasOwner else { reply(.failure(.busy)); return }
     do {
       try cameraPermission.request({ completed in
         switch status {
@@ -1082,8 +1082,15 @@ final class NativeBridge {
         case .denied, .restricted: completed(false)
         @unknown default: completed(false)
         }
-      }, waitForForegroundReturn: status == .notDetermined, reply: reply)
-    } catch { reply(false) }
+      }, waitForForegroundReturn: status == .notDetermined) { granted in
+        guard self.lifecycleGate.ticketIfActive() != nil else { reply(.failure(.inactive)); return }
+        if granted { reply(.success(true)); return }
+        switch self.cameraAuthorizationStatus {
+        case .denied, .restricted: reply(.success(false))
+        default: reply(.failure(.unavailable))
+        }
+      }
+    } catch { reply(.failure((error as? IOSVaultFailure) ?? .unavailable)) }
   }
 
   private func cameraCanStart(_ handle: String) -> Bool {
@@ -1435,8 +1442,8 @@ final class NativeBridge {
     if !unifiedAddress { addressScans.interrupt() }
     closeGenericCamera()
     revokeAccountDisplay(cancelPending: true)
-    recoveryPresenter?.close()
-    phrasePresenter?.close()
+    recoveryPresenter?.interrupt()
+    phrasePresenter?.interrupt()
     passphrasePresenter?.close()
     // Invalidate protected retrieval before waiting on Rust. Authentication runs
     // on its own worker, so this queue never waits on a Keychain prompt.
@@ -1481,7 +1488,7 @@ final class NativeBridge {
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
     let externalOwner = phraseAdmission.unavailable || passphraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault || cameraAdmissions.hasOwner
     revokeAccountDisplay(cancelPending: false)
-    recoveryPresenter?.close()
+    recoveryPresenter?.interrupt()
     // Only an expected protected Keychain read may survive temporary inactivity.
     // The privacy cover stays visible; actual background always resets everything.
     closeGenericCamera()
@@ -1896,7 +1903,7 @@ final class NativeBridge {
           finalize: { try coordinator.confirmRetirement($0, diagnostics: diagnostics) },
           present: { confirm, cancel in try controller.present(from: presenter, confirm: confirm, cancel: cancel) },
           disable: controller.disable, dismiss: controller.dismissVerified,
-          authenticationBusy: controller.setAuthenticating, authenticate: authenticate)
+          authenticationBusy: controller.setAuthenticating, authenticationFailure: controller.setAuthenticationFailure, authenticate: authenticate)
       }, completion: reply)
     case "startVaultAddressScan":
       guard let id = IOSAccountReveal.parse(call.arguments) else {

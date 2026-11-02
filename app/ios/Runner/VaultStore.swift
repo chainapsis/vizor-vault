@@ -5,7 +5,8 @@ import Security
 
 enum IOSVaultFailure: Error, Equatable {
   case inactive, busy, cancelled, expired, denied, unavailable, authenticationRequired
-  case authenticationCancelled
+  case authenticationCancelled, authenticationFailed, authenticationLocked, authenticationTimeout, authenticationUnavailable
+  case recoveryInterrupted, phraseInterrupted, screenCaptureActive, recoveryScreenshotExposure
   case alreadyExists, missing, corrupt, storage, native, invalidInput, passphraseMismatch
   case resourceLimit, unsupportedAddress, consensusBranchExpiry, oneTimeAddressVerificationDisabled
   case unsupportedRequest, unsupportedVersion
@@ -28,6 +29,14 @@ enum IOSVaultFailure: Error, Equatable {
     case .networkMismatch: return "vault_network_mismatch"
     case .authenticationRequired: return "vault_authentication_required"
     case .authenticationCancelled: return "vault_authentication_cancelled"
+    case .authenticationFailed: return "vault_authentication_failed"
+    case .authenticationLocked: return "vault_authentication_locked"
+    case .authenticationTimeout: return "vault_authentication_timeout"
+    case .authenticationUnavailable: return "vault_authentication_unavailable"
+    case .recoveryInterrupted: return "vault_recovery_interrupted"
+    case .phraseInterrupted: return "vault_phrase_interrupted"
+    case .screenCaptureActive: return "vault_screen_capture_active"
+    case .recoveryScreenshotExposure: return "vault_recovery_screenshot_exposure"
     case .invalidInput: return "vault_invalid_input"
     case .bindingMismatch: return "vault_binding_mismatch"
     case .signingFailed: return "vault_signing_failed"
@@ -66,6 +75,23 @@ enum IOSVaultFailure: Error, Equatable {
     case .missing: return .custodyMissing
     case .corrupt: return .custodyCorrupt
     default: return self
+    }
+  }
+
+  var isSigningAuthenticationOutcome: Bool {
+    switch self {
+    case .authenticationCancelled, .authenticationFailed, .authenticationLocked,
+         .authenticationTimeout, .authenticationUnavailable: return true
+    default: return false
+    }
+  }
+
+  static func signingAuthentication(_ status: OSStatus) -> Self? {
+    switch status {
+    case errSecUserCanceled: return .authenticationCancelled
+    case errSecAuthFailed: return .authenticationFailed
+    case errSecInteractionNotAllowed, errSecNotAvailable: return .authenticationUnavailable
+    default: return nil
     }
   }
 
@@ -1158,16 +1184,13 @@ private final class IOSVaultStore {
       endRead()
       guard status == errSecSuccess else {
         if case .signingRoundFinish = intent { diagnostics?.failKeychain(status) }
-        let authentication = IOSVaultFailure.keychain(status).custodyReadFailure
-        let rollbackEligible: Bool
+        let failure: IOSVaultFailure
         switch intent {
         case .sharedSpendFinish, .signingRoundFinish:
-          rollbackEligible = [.cancelled, .denied].contains(authentication)
-        default: rollbackEligible = false
+          failure = IOSVaultFailure.signingAuthentication(status) ?? IOSVaultFailure.keychain(status).custodyReadFailure
+        default: failure = IOSVaultFailure.keychain(status).custodyReadFailure
         }
-        return failed(
-          rollbackEligible ? .authenticationCancelled : authentication,
-          reason: IOSVaultFailure.keychainDiagnosticReason(status))
+        return failed(failure, reason: IOSVaultFailure.keychainDiagnosticReason(status))
       }
       diagnostics?.mark("protected-postcheck")
       guard isCurrent() else { return failed(.cancelled) }
@@ -2538,7 +2561,7 @@ final class IOSVaultCoordinator {
     precondition(Thread.isMainThread)
     let handoff = lifetime.willResignActive()
     if !handoff {
-      if let display = phraseDisplay { retirePhraseDisplay(display, failure: .cancelled) }
+      if let display = phraseDisplay { retirePhraseDisplay(display, failure: .phraseInterrupted) }
       cancelAndResetOwner(allowIdleReset: allowIdleReset, closeSelectedContext: false)
     }
     return handoff
@@ -2547,7 +2570,7 @@ final class IOSVaultCoordinator {
   func didEnterBackground(allowIdleReset: Bool = true) {
     precondition(Thread.isMainThread)
     lifetime.didEnterBackground()
-    if let display = phraseDisplay { retirePhraseDisplay(display, failure: .cancelled) }
+    if let display = phraseDisplay { retirePhraseDisplay(display, failure: .phraseInterrupted) }
     cancelAndResetOwner(allowIdleReset: allowIdleReset, closeSelectedContext: true)
   }
 
@@ -2575,7 +2598,10 @@ final class IOSVaultCoordinator {
       // A public status read is informational and may itself be unavailable.
       // The native close-begin result is the authority for hidden ownership.
       cleanupWaiters.append { _ in finishInterruption() }
-      retire(operation, failure: .cancelled)
+      let failure: IOSVaultFailure
+      if case .read(.phrase) = operation.intent { failure = .phraseInterrupted }
+      else { failure = .cancelled }
+      retire(operation, failure: failure)
     }
     else { finishInterruption() }
   }
@@ -4169,7 +4195,7 @@ final class IOSVaultCoordinator {
     operation.response = nil
     if case .success(let ready)? = operation.ready { ready.closePresentation() }
     operation.ready = nil
-    let recoverableAuthentication = failure == .authenticationCancelled && {
+    let recoverableAuthentication = failure?.isSigningAuthenticationOutcome == true && {
       switch operation.intent {
       case .read(.sharedSpendFinish), .read(.signingRoundFinish): return true
       default: return false
@@ -4230,8 +4256,7 @@ final class IOSVaultCoordinator {
         }
         self.notifyCleanupWaiters()
         if let failure {
-          let delivered: IOSVaultFailure = recoverableAuthentication ? .authenticationCancelled : failure
-          callback?(.failure(self.hasCleanupFault ? .storage : delivered))
+          callback?(.failure(self.hasCleanupFault ? .storage : failure))
         }
       }
     }

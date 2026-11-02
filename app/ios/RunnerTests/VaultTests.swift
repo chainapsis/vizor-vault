@@ -382,6 +382,23 @@ private final class RemovalKeychain: IOSVaultKeychain {
 }
 
 private final class FaultVaultSessions: IOSVaultNativeSessions {
+  var beginSpendOverride: ((VaultSpendBinding) -> VaultNativeLeaseResult)?
+  var phaseSpendOverride: ((VaultNativeToken) -> VaultSpendPhaseResult)?
+  var rollbackSpendOverride: ((VaultNativeToken) -> VaultNativeRollbackResult)?
+  var spendFinishes = 0
+  func beginSpend(_ binding: VaultSpendBinding) -> VaultNativeLeaseResult {
+    beginSpendOverride?(binding) ?? vault_spend_begin(binding)
+  }
+  func phaseSpend(_ token: VaultNativeToken) -> VaultSpendPhaseResult {
+    phaseSpendOverride?(token) ?? vault_spend_phase(token)
+  }
+  func rollbackSpend(_ token: VaultNativeToken) -> VaultNativeRollbackResult {
+    rollbackSpendOverride?(token) ?? vault_spend_rollback(token)
+  }
+  func finishSpend(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult {
+    spendFinishes += 1
+    return vault_custody_spend_finish(lease, protected.baseAddress, protected.count)
+  }
   var abortStatus: UInt32?
   var resetSucceeds = true
   var resets = 0
@@ -4548,7 +4565,7 @@ final class VaultTests: XCTestCase {
     keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
     var acknowledged = false
     onMain { coordinator.revealPhrase(id: "phrase", conceal: { _ in }) {
-      XCTAssertEqual($0.failure, .cancelled); cancelled.fulfill()
+      XCTAssertEqual($0.failure, .phraseInterrupted); cancelled.fulfill()
     } }
     wait(for: [reading], timeout: 8)
     onMain {
@@ -4692,7 +4709,7 @@ final class VaultTests: XCTestCase {
         let presenter = UIViewController(); window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
         controller = IOSPhraseViewController(id: "phrase", coordinator: coordinator,
           storageOwner: try! coordinator.storageGate.reserveOwner()) { result in
-          XCTAssertEqual(result.failure, .unavailable)
+          XCTAssertEqual(result.failure, .screenCaptureActive)
           XCTAssertTrue(controller.testShieldVisible)
           XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view).allSatisfy { !$0.isAccessibilityElement || $0.accessibilityValue == nil })
           XCTAssertNil(presenter.presentedViewController); XCTAssertFalse(coordinator.isBusy); done.fulfill()
@@ -4865,7 +4882,7 @@ final class VaultTests: XCTestCase {
       window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
       controller = IOSPhraseViewController(id: "phrase-capture-cancel", coordinator: coordinator,
         storageOwner: try! coordinator.storageGate.reserveOwner()) { result in
-        XCTAssertEqual(result.failure, .unavailable); done.fulfill()
+        XCTAssertEqual(result.failure, .screenCaptureActive); done.fulfill()
       }
       controller.setTestCapture { capture }
       presenter.present(controller, animated: false)
@@ -4902,7 +4919,7 @@ final class VaultTests: XCTestCase {
       window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
       controller = IOSPhraseViewController(id: "phrase-stale-handoff", coordinator: coordinator,
         storageOwner: try! coordinator.storageGate.reserveOwner()) { result in
-        XCTAssertEqual(result.failure, .cancelled); done.fulfill()
+        XCTAssertEqual(result.failure, .phraseInterrupted); done.fulfill()
       }
       controller.setTestCapture { .safe }
       controller.testScreenFocus = { _ in visible.fulfill() }
@@ -4915,6 +4932,48 @@ final class VaultTests: XCTestCase {
         .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true }.count, 24)
       controller.willResignActive(protectedReadHandoff: true)
       XCTAssertTrue(controller.testShieldVisible)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
+        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Recovery word ") != true && $0.accessibilityValue == nil })
+    }
+    wait(for: [done], timeout: 8)
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
+    onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+  }
+
+  func testVisiblePhraseScreenshotReportsExposureAfterConcealingAndReleasingWake() throws {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let visible = expectation(description: "phrase words visible")
+    let done = expectation(description: "visible phrase cancelled")
+    var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
+    var disabled = false
+    onMain {
+      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }!
+      previous = scene.windows.first { $0.isKeyWindow }
+      let presenter = UIViewController()
+      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
+      let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
+      controller = IOSPhraseViewController(id: "phrase-screenshot", coordinator: coordinator,
+        storageOwner: try! coordinator.storageGate.reserveOwner(), idle: idle) { result in
+        XCTAssertEqual(result.failure, .recoveryScreenshotExposure); done.fulfill()
+      }
+      controller.setTestCapture { .safe }
+      controller.testScreenFocus = { _ in visible.fulfill() }
+      presenter.present(controller, animated: false)
+    }
+    wait(for: [visible], timeout: 8)
+    onMain {
+      XCTAssertFalse(controller.testShieldVisible)
+      XCTAssertTrue(disabled)
+      XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
+        .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true }.count, 24)
+      controller.testScreenshotTaken()
+      XCTAssertTrue(controller.testShieldVisible)
+      XCTAssertFalse(disabled)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
         .allSatisfy { $0.accessibilityLabel?.hasPrefix("Recovery word ") != true && $0.accessibilityValue == nil })
     }
@@ -9530,7 +9589,12 @@ final class VaultTests: XCTestCase {
     var granted: Bool?
     onMain {
       XCTAssertTrue(bridge.canRequestCameraPermission)
-      bridge.requestCameraPermission { granted = $0 }
+      bridge.requestCameraPermission { outcome in
+        switch outcome {
+        case .success(let value): granted = value
+        case .failure: XCTFail("An authorized camera query must succeed")
+        }
+      }
     }
     XCTAssertEqual(granted, true)
 
@@ -10398,5 +10462,88 @@ final class QrCameraTeardownTests: XCTestCase {
       ["com.chainapsis.seal/qr-camera/4102", "com.chainapsis.seal/qr-camera/4103"])
     XCTAssertTrue(record.retirements.allSatisfy { $0.1 })
     onMain { messenger = nil }
+  }
+}
+
+
+extension VaultTests {
+  func testSigningAuthenticationClassificationUsesOnlyObservedKeychainFacts() {
+    let cases: [(OSStatus, IOSVaultFailure)] = [
+      (errSecUserCanceled, .authenticationCancelled), (errSecAuthFailed, .authenticationFailed),
+      (errSecInteractionNotAllowed, .authenticationUnavailable), (errSecNotAvailable, .authenticationUnavailable),
+    ]
+    for (status, expected) in cases {
+      XCTAssertEqual(IOSVaultFailure.signingAuthentication(status), expected)
+      XCTAssertTrue(expected.isSigningAuthenticationOutcome)
+      XCTAssertNotEqual(IOSVaultFailure.signingAuthentication(status), .authenticationLocked)
+      XCTAssertNotEqual(IOSVaultFailure.signingAuthentication(status), .authenticationTimeout)
+    }
+    XCTAssertNil(IOSVaultFailure.signingAuthentication(errSecDecode))
+    XCTAssertFalse(IOSVaultFailure.denied.isSigningAuthenticationOutcome)
+  }
+
+  func testInactiveCameraPermissionQueryIsNotReportedAsPermissionDenial() {
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations())
+    let bridge = NativeBridge(testVault: coordinator, admission: IOSRustAdmission(),
+      testPresentationSafe: { true }, testCameraAuthorized: { true })
+    onMain {
+      bridge.requestCameraPermission { outcome in
+        XCTAssertEqual(outcome.failure, .inactive)
+        if case .success = outcome { XCTFail("Inactive is not an OS permission decision") }
+      }
+    }
+  }
+
+  func testProtectedSigningAuthFailureRollsBackBeforeTypedCallbackAndBlocksOnUncertainRollback() {
+    for (status, expected): (OSStatus, IOSVaultFailure) in [
+      (errSecUserCanceled, .authenticationCancelled), (errSecAuthFailed, .authenticationFailed),
+      (errSecInteractionNotAllowed, .authenticationUnavailable),
+    ] {
+      for rollbackFails in [false, true] {
+        let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
+        let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(),
+          now: clock.now, sessions: sessions)
+        onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
+        var lease = VaultNativeToken()
+        _ = withUnsafeMutableBytes(of: &lease) { $0.initializeMemory(as: UInt8.self, repeating: 7) }
+        let expectedLease = withUnsafeBytes(of: lease) { Data($0) }
+        var order: [String] = []
+        sessions.beginSpendOverride = { _ in VaultNativeLeaseResult(status: 0, lease: lease) }
+        sessions.phaseSpendOverride = { _ in
+          var phase = VaultSpendPhaseResult(); phase.status = 0; phase.phase = 6
+          phase.lifetime_kind = IOSQrLifetime.timedTag; phase.remaining_ms = 42_000
+          return phase
+        }
+        sessions.rollbackSpendOverride = { token in
+          XCTAssertEqual(withUnsafeBytes(of: token) { Data($0) }, expectedLease)
+          order.append("rollback")
+          var result = VaultNativeRollbackResult(); result.status = rollbackFails ? 9 : 0
+          result.lifetime_kind = IOSQrLifetime.timedTag; result.remaining_ms = 42_000
+          return result
+        }
+        keychain.copyFailure = status; keychain.onCopy = { order.append("read") }
+        var value = VaultSpendBinding()
+        _ = withUnsafeMutableBytes(of: &value) { $0.initializeMemory(as: UInt8.self, repeating: 3) }
+        let binding = IOSSharedSpendBinding(taking: &value)
+        let done = expectation(description: "typed auth follows exact rollback drain")
+        var owner: IOSVaultStorageGate.Owner!
+        onMain {
+          owner = try! coordinator.storageGate.reserveOwner()
+          coordinator.withStorageOwner(owner) {
+            coordinator.finishSharedSpend(binding: binding, deadline: clock.now() + 42) { outcome in
+              order.append("callback")
+              XCTAssertEqual(outcome.failure, rollbackFails ? .storage : expected)
+              XCTAssertEqual(order, ["read", "rollback", "callback"])
+              XCTAssertEqual(sessions.spendFinishes, 0)
+              XCTAssertEqual(coordinator.hasCleanupFault, rollbackFails)
+              done.fulfill()
+            }
+          }
+        }
+        wait(for: [done], timeout: 8)
+        onMain { owner.close() }
+      }
+    }
   }
 }

@@ -1010,3 +1010,46 @@ extension PresentationPreferencesTests {
     XCTAssertTrue(idle.end(owner: "prior-on")); XCTAssertTrue(disabled)
   }
 }
+
+
+extension PresentationPreferencesTests {
+  func testSecretWakeSurvivesTimedExpiryWithoutRefillingTheTimedOwner() {
+    var now: TimeInterval = 0, disabled = false
+    var timers: [() -> Void] = []
+    let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 },
+      clock: { now }, schedule: { _, callback in timers.append(callback); return {} }, foreground: { true })
+    XCTAssertTrue(idle.begin(owner: "request"))
+    now = 30; idle.beginSecret(owner: "recovery")
+    now = 120; timers.last?(); XCTAssertTrue(disabled)
+    now = 1000; XCTAssertTrue(disabled)
+    XCTAssertTrue(idle.endSecret(owner: "recovery")); XCTAssertFalse(disabled)
+    XCTAssertTrue(idle.end(owner: "request")); XCTAssertFalse(disabled)
+  }
+
+  func testEndingSecretWakePreservesLiveTimedGrantAndRejectsOldRelease() {
+    var now: TimeInterval = 0, disabled = false
+    var timers: [() -> Void] = []
+    let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 },
+      clock: { now }, schedule: { _, callback in timers.append(callback); return {} }, foreground: { true })
+    idle.beginSecret(owner: "old"); XCTAssertTrue(timers.isEmpty)
+    XCTAssertTrue(idle.begin(owner: "request"))
+    now = 20; idle.beginSecret(owner: "new")
+    XCTAssertTrue(idle.endSecret(owner: "old")); XCTAssertTrue(disabled)
+    XCTAssertFalse(idle.endSecret(owner: "old")); XCTAssertTrue(disabled)
+    now = 40; XCTAssertTrue(idle.endSecret(owner: "new")); XCTAssertTrue(disabled)
+    now = 120; timers.last?(); XCTAssertFalse(disabled)
+    XCTAssertTrue(idle.end(owner: "request"))
+  }
+
+  func testSecretWakeRestoresPreexistingGrantAndReleasesEveryOwner() {
+    for initial in [false, true] {
+      var disabled = initial
+      let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
+      idle.beginSecret(owner: "phrase"); idle.beginSecret(owner: "restore")
+      XCTAssertTrue(disabled)
+      XCTAssertTrue(idle.endSecret(owner: "phrase")); XCTAssertTrue(disabled)
+      XCTAssertTrue(idle.endSecret(owner: "restore")); XCTAssertEqual(disabled, initial)
+      XCTAssertFalse(idle.endSecret(owner: "restore")); XCTAssertEqual(disabled, initial)
+    }
+  }
+}

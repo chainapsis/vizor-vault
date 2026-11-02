@@ -1398,7 +1398,7 @@ final class IOSSharedSpendCoordinator {
       }
       switch result {
       case .failure(let failure):
-        guard failure == .authenticationCancelled || failure == .denied else {
+        guard failure.isSigningAuthenticationOutcome else {
           self.retire(current, failure); return
         }
         let observed: IOSQrLifetime
@@ -1674,6 +1674,10 @@ final class IOSSharedSpendCoordinator {
     case .denied: return "denied"
     case .authenticationRequired: return "authentication_required"
     case .authenticationCancelled: return "authentication_cancelled"
+    case .authenticationFailed: return "authentication_failed"
+    case .authenticationLocked: return "authentication_locked"
+    case .authenticationTimeout: return "authentication_timeout"
+    case .authenticationUnavailable: return "authentication_unavailable"
     case .unavailable: return "unavailable"
     case .alreadyExists: return "already_exists"
     case .missing: return "missing"
@@ -1684,6 +1688,10 @@ final class IOSSharedSpendCoordinator {
     case .bindingMismatch: return "binding_mismatch"
     case .backupMismatch: return "backup_mismatch"
     case .backupExhausted: return "backup_exhausted"
+    case .recoveryInterrupted: return "recovery_interrupted"
+    case .phraseInterrupted: return "phrase_interrupted"
+    case .screenCaptureActive: return "screen_capture_active"
+    case .recoveryScreenshotExposure: return "recovery_screenshot_exposure"
     case .signingFailed: return "signing_failed"
     case .resourceLimit: return "resource_limit"
     case .unsupportedAddress: return "unsupported_address"
@@ -2778,9 +2786,13 @@ final class IOSSigningRoundCoordinator {
       switch result {
       case .failure(let failure):
         diagnostics.fail(failure.diagnosticReason)
-        if failure == .authenticationCancelled {
-          stage.phase = .reviewing
-          completion(.failure(failure))
+        if failure.isSigningAuthenticationOutcome {
+          guard let lifetimeFailure = stage.lifetime.failure(now: self.now()) else {
+            stage.phase = .reviewing
+            completion(.failure(failure))
+            return
+          }
+          completion(.failure(lifetimeFailure)); self.terminateCurrent(lifetimeFailure)
         } else {
           completion(.failure(failure)); self.terminateCurrent(failure)
         }
@@ -3206,6 +3218,10 @@ final class IOSSigningRoundCoordinator {
     case .denied: return "denied"
     case .authenticationRequired: return "authentication_required"
     case .authenticationCancelled: return "authentication_cancelled"
+    case .authenticationFailed: return "authentication_failed"
+    case .authenticationLocked: return "authentication_locked"
+    case .authenticationTimeout: return "authentication_timeout"
+    case .authenticationUnavailable: return "authentication_unavailable"
     case .unavailable: return "unavailable"
     case .storage: return "storage"
     case .resourceLimit: return "resource_limit"

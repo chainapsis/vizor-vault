@@ -240,6 +240,20 @@ final class IOSRetirementViewController: UIViewController {
     refreshPrimaryConfiguration()
   }
 
+  func setAuthenticationFailure(_ outcome: IOSQrAutoCloseCredentialResult) {
+    precondition(Thread.isMainThread)
+    guard !disabled, !finishing, !authenticating else { return }
+    switch outcome {
+    case .succeeded: return
+    case .cancelled: status.text = IOSNativeCopy.retirementAuthenticationCancelled
+    case .denied: status.text = IOSNativeCopy.retirementAuthenticationFailed
+    case .locked: status.text = IOSNativeCopy.retirementAuthenticationLocked
+    case .timedOut: status.text = IOSNativeCopy.retirementAuthenticationTimeout
+    case .unavailable: status.text = IOSNativeCopy.retirementAuthenticationUnavailable
+    }
+    status.isHidden = false
+  }
+
   func disable() {
     precondition(Thread.isMainThread)
     guard !disabled else { return }
