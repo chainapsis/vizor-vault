@@ -561,7 +561,10 @@ final class RecoveryTests: XCTestCase {
     try fillPublicConfirmation(session)
     var replacement: VaultNativeLeaseResult?
     native.beforeConfirmationReturn = {
-      XCTAssertNoThrow(try session.close().get())
+      switch session.close() {
+      case .success: break
+      case .failure: XCTFail("Closing the old editor must release its exact draft")
+      }
       replacement = vault_custody_create()
       XCTAssertEqual(replacement?.status, 0)
     }
@@ -660,7 +663,7 @@ final class RecoveryTests: XCTestCase {
         XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { ($0 as? UILabel)?.text }.contains(IOSNativeCopy.confirmationExhausted))
       }
       try NativePolishCapture.captureState("backup-confirmation-exhausted", profile: profile, controller: ui.controller, test: self)
-      try onMain { ui.hide() }
+      onMain { ui.hide() }
       wait(for: [done], timeout: 8)
     }
     #else

@@ -1682,6 +1682,8 @@ final class IOSSharedSpendCoordinator {
     case .native, .passphraseMismatch: return "native"
     case .invalidInput: return "invalid_input"
     case .bindingMismatch: return "binding_mismatch"
+    case .backupMismatch: return "backup_mismatch"
+    case .backupExhausted: return "backup_exhausted"
     case .signingFailed: return "signing_failed"
     case .resourceLimit: return "resource_limit"
     case .unsupportedAddress: return "unsupported_address"
