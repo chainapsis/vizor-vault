@@ -3410,9 +3410,10 @@ class RecoveryInstrumentation : Instrumentation() {
                 } else {
                     if (flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true) return
                     if (normalUnlock && !unlockAttempted &&
-                        flutterNode(FlutterControlId.ACTION_AUTHENTICATE_ENTRY, action = true) != null) {
+                        flutterNode(FlutterControlId.SETTINGS_RECHECK, action = true) != null &&
+                        flutterNode("Unlock wallet") != null) {
                         walkthroughCheckpoint("explicit_unlock_offered")
-                        clickFlutter(FlutterControlId.ACTION_AUTHENTICATE_ENTRY)
+                        clickFlutter(FlutterControlId.SETTINGS_RECHECK)
                         unlockAttempted = true
                         allow(activity)
                     }
