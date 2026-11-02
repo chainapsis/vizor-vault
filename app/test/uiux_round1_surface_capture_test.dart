@@ -3401,7 +3401,7 @@ void main() {
     File('${output.path}/manifest.json').writeAsStringSync('$manifest\n');
     expect(
       entries.map((entry) => entry['flow']).toSet(),
-      hasLength(_canvasFinalCapture ? 14 : 13),
+      hasLength(_canvasFinalCapture ? 15 : 14),
     );
     expect(
       entries.every(
