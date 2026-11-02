@@ -3269,6 +3269,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!exists()); check(mkdirs())
         }
         var failureType: String? = null
+        var failureDiagnostic: JSONObject? = null
         try {
             selectFixtureNetworkThroughSettings(report)
             val activity = startActivitySync(Intent(targetContext, E2EMainActivity::class.java)
@@ -3297,6 +3298,17 @@ class RecoveryInstrumentation : Instrumentation() {
         } catch (error: Throwable) {
             // No exception message, generic legacy dump or AX traversal in a random-word interval.
             failureType = error.javaClass.simpleName
+            // Static call-site metadata only: never message, cause text or toString().
+            failureDiagnostic = JSONObject().put("frames", JSONArray(error.stackTrace.take(12).map {
+                JSONObject().put("className", it.className).put("methodName", it.methodName)
+                    .put("fileName", it.fileName ?: JSONObject.NULL).put("lineNumber", it.lineNumber)
+            })).put("vaultFailureCode", (error as? VaultFailure)?.code?.name ?: JSONObject.NULL)
+            runCatching {
+                currentActivity?.let { activity -> mainValue {
+                    failureDiagnostic!!.put("generatedCreateCount", activity.walkthroughGeneratedCreates())
+                        .put("backupCheckCount", activity.walkthroughBackupChecks().size)
+                } }
+            }
         } finally {
             // Cleanup failure must not escape to the legacy screenshot/AX catch.
             runCatching {
@@ -3310,6 +3322,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val evidence = walkthroughResult(if (failureType == null) "passed" else "failed")
         if (failureType != null) {
             evidence.put("failureType", failureType)
+            failureDiagnostic?.let { evidence.put("failureDiagnostic", it) }
             if (!walkthroughSensitive && walkthroughPublicFixture) runCatching {
                 evidence.put("observedState", walkthroughPublicState())
                 walkthroughSavePublicScreen("failure-public.png")
@@ -3461,8 +3474,9 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun walkthroughRecovery(activity: E2EMainActivity, scenario: String) {
         walkthroughSensitive = true
-        walkthroughPhase = "actual_created_words"
+        walkthroughPhase = "created_setup_entry"
         launchFlutterCreation(activity) // Real Created entropy; no public restore replacement.
+        walkthroughPhase = "actual_created_words"
         await { activity.walkthroughGeneratedCreates() == 1 && activity.hasDirectDiceWords() }
         if (scenario in setOf("words-home", "words-screen-off", "kill-words")) {
             check(mainValue { activity.window.attributes.flags and
@@ -3549,6 +3563,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun walkthroughRounds(activity: E2EMainActivity) {
         val readsBeforeSign = E2EVaultKeys.protectedReads.get()
+        walkthroughPhase = "round_zero_present_response"
         presentSigningRound(activity, signingRoundAsset("base-owned-transparent-two-round", 0),
             replay = false, completeResponse = false)
         check(E2EVaultKeys.protectedReads.get() == readsBeforeSign + 1)
@@ -3614,6 +3629,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val runtime = mainValue { checkNotNull(activity.cameraRuntimeObservation()).runtime }
         java.io.File(walkthroughDirectory, "camera-runtime.json").writeText(runtime.toString(2))
         walkthroughCheckpoint("permission_settings_return_camera_streaming")
+        walkthroughPhase = "permission_public_capture"
         walkthroughSavePublicScreen("permission-return-public.png")
     }
 
