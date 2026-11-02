@@ -90,8 +90,8 @@ class LinkedTexReviewBody extends StatelessWidget {
               ),
               const SizedBox(height: HazeSpacing.md),
               HazeFactRow(
-                label: ScreenCopy.expiresAtBlock,
-                value: '${review.expiryHeight}',
+                label: ScreenCopy.expiryLabel(review.expiryHeight),
+                value: ScreenCopy.expiryValue(review.expiryHeight),
               ),
               const Text(ScreenCopy.chainStatusUnavailable),
             ],

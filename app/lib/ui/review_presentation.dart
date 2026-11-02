@@ -8,7 +8,7 @@ String formatReviewZecAmount(int zatoshi) {
   if (zatoshi < 0) {
     throw ArgumentError.value(zatoshi, 'zatoshi', 'Must be unsigned');
   }
-  return formatZat(zatoshi).replaceFirst(' ZEC', '');
+  return formatZat(zatoshi).replaceFirst(RegExp(r' (?:ZEC|TAZ)$'), '');
 }
 
 /// Compacts a display address after trimming surrounding whitespace.

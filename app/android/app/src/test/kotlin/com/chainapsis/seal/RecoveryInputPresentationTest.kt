@@ -712,6 +712,46 @@ class RecoveryInputPresentationTest {
         }
     }
 
+    @Test fun wordPrivacyNoticeIsScreenReaderOnlyOnceBeforeSecretViewsAttach() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        val manager = activity.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+        shadowOf(manager).setEnabled(true)
+        val announcements = mutableListOf<String>()
+        parent.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun sendAccessibilityEventUnchecked(host: View, event: android.view.accessibility.AccessibilityEvent) {
+                if (event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_ANNOUNCEMENT) {
+                    assertEquals(0, parent.childCount)
+                    announcements.add(event.text.joinToString(""))
+                }
+            }
+        }
+        try {
+            val notice = NativeWordPrivacyNotice()
+            notice.beforeReveal(parent)
+            parent.addView(View(activity))
+            notice.beforeReveal(parent)
+            assertEquals(listOf("This screen hides recovery words from TalkBack."), announcements)
+            assertTrue(descendants(parent).filterIsInstance<TextView>().isEmpty())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun removalCopyKeepsAuthenticationRefusalSeparateFromPassphraseRecoveryRequirement() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        try {
+            val activity = controller.get()
+            assertEquals("Removal not completed. Nothing was removed. Try again or keep this wallet.",
+                activity.getString(R.string.native_retirement_not_completed))
+            assertEquals("Only this phone’s copy is removed. Any other copies are unchanged. " +
+                "Restoring a passphrase wallet also needs its exact passphrase.",
+                activity.getString(R.string.native_retirement_scope))
+        } finally { controller.pause().stop().destroy() }
+    }
+
     @Test fun creationHasNoInputTimerAndKeepsSecurityWarnings() =
         checkWordScreen(AndroidRecoverySession.Mode.CREATE)
 
@@ -749,8 +789,24 @@ class RecoveryInputPresentationTest {
         val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator) {}
         if (keepAwake) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val parent = activity.findViewById<ViewGroup>(android.R.id.content)
+        val manager = activity.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+        shadowOf(manager).setEnabled(true)
+        val privacyAnnouncements = mutableListOf<String>()
+        parent.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun sendAccessibilityEventUnchecked(host: View, event: android.view.accessibility.AccessibilityEvent) {
+                if (event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_ANNOUNCEMENT) {
+                    assertNull(overlay.parent)
+                    privacyAnnouncements.add(event.text.joinToString(""))
+                }
+            }
+        }
         try {
-            overlay.present(activity.findViewById(android.R.id.content))
+            overlay.present(parent)
+            assertEquals(listOf("This screen hides recovery words from TalkBack."), privacyAnnouncements)
+            assertFalse(descendants(overlay).filterIsInstance<TextView>().any {
+                it.text.toString() == activity.getString(R.string.native_phrase_talkback_warning)
+            })
             assertEquals(keepAwake, activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
             if (confirmed) {
                 val confirm = overlay.findViewById<Button>(R.id.vault_native_recovery_primary)

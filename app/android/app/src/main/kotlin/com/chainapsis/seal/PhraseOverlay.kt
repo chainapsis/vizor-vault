@@ -45,6 +45,7 @@ internal class AndroidPhraseOverlay(
     }
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
+    private val wordPrivacyNotice = NativeWordPrivacyNotice()
     private val scroll = NativeEdgeFadeScrollView(context, ground)
     private var words: AndroidPhraseWords? = null
     private var phraseHeading: TextView? = null
@@ -99,6 +100,7 @@ internal class AndroidPhraseOverlay(
             hiddenSiblings.add(child to child.importantForAccessibility)
             child.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
+        wordPrivacyNotice.beforeReveal(parent)
         parent.addView(this, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         NativeEntryMotion.showContent(this)
         requestApplyInsets()

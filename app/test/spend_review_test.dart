@@ -2,8 +2,18 @@ import 'package:vault/ui/copy/model_copy.dart';
 
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/spend_review.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
+import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/review_route.dart';
+import 'package:vault/ui/signing_intent_review.dart';
+import 'package:vault/ui/spend_review_body.dart';
+import 'package:vault/ui/spend_review_details.dart';
+import 'package:vault/ui/verified_value_flow.dart';
 
 List<int> _bytes(int value, [int length = 32]) =>
     List<int>.filled(length, value);
@@ -102,6 +112,7 @@ Map<String, dynamic> _review() => {
       marker: 60,
     ),
   ],
+  'opaque_zero_outputs': <Object>[],
   'pool_balances': [
     {'pool': 'orchard', 'input_zat': 1000, 'output_zat': 900, 'net_zat': 100},
     {'pool': 'ironwood', 'input_zat': 700, 'output_zat': 700, 'net_zat': 0},
@@ -110,6 +121,7 @@ Map<String, dynamic> _review() => {
   'fee_zat': 100,
   'conventional_fee_zat': 100,
   'fee_above_standard': false,
+  'change_index_unusual': false,
   'fee_overpay_zat': 0,
   'external_payment_zat': 1100,
   'external_debit_zat': 500,
@@ -149,6 +161,22 @@ Map<String, dynamic> _dependentScope() => {
     'approval_record_digest': _bytes(93),
   },
 };
+
+Map<String, dynamic> _reviewWithOpaqueZero() {
+  final value = _review();
+  final outputs = value['outputs'] as List;
+  outputs.removeAt(1);
+  final orchardBalance = (value['pool_balances'] as List).first as Map;
+  orchardBalance['output_zat'] = 400;
+  orchardBalance['net_zat'] = 600;
+  value['fee_zat'] = 600;
+  value['conventional_fee_zat'] = 600;
+  value['external_debit_zat'] = 1000;
+  value['opaque_zero_outputs'] = [
+    {'pool': 'orchard', 'count': 1},
+  ];
+  return value;
+}
 
 Map<String, dynamic> _copy(Map<String, dynamic> value) =>
     jsonDecode(jsonEncode(value)) as Map<String, dynamic>;
@@ -236,6 +264,7 @@ void main() {
     expect(review.feeZat, 100);
     expect(review.conventionalFeeZat, 100);
     expect(review.feeOverpayZat, 0);
+    expect(review.changeIndexUnusual, isFalse);
     expect(review.resourceUsage.reviewCborBytes, 2048);
     expect(review.externalPaymentZat, 1100);
     expect(review.externalDebitZat, 500);
@@ -257,6 +286,261 @@ void main() {
     expect(
       () => review.outputs.first.memo?.bytes[0] = 0,
       throwsUnsupportedError,
+    );
+  });
+
+  test('requires a native boolean for unusual change index', () {
+    final unusual = _review()..['change_index_unusual'] = true;
+    expect(SpendReview.fromVerifiedFacts(unusual).changeIndexUnusual, isTrue);
+    for (final bad in [null, 0, 1, 'false', <Object>[]]) {
+      final invalid = _review()..['change_index_unusual'] = bad;
+      expect(() => SpendReview.fromVerifiedFacts(invalid), _invalidReview);
+    }
+    final missing = _review()..remove('change_index_unusual');
+    expect(() => SpendReview.fromVerifiedFacts(missing), _invalidReview);
+  });
+
+  test('requires canonical typed opaque zero-output facts', () {
+    final parsed = SpendReview.fromVerifiedFacts(_reviewWithOpaqueZero());
+    expect(parsed.opaqueZeroOutputs, hasLength(1));
+    expect(parsed.opaqueZeroOutputs.single.pool, SpendPool.orchard);
+    expect(parsed.opaqueZeroOutputs.single.count, 1);
+
+    final missing = _review()..remove('opaque_zero_outputs');
+    expect(() => SpendReview.fromVerifiedFacts(missing), _invalidReview);
+    for (final bad in [null, false, <String, Object>{}, 'orchard']) {
+      final invalid = _review()..['opaque_zero_outputs'] = bad;
+      expect(() => SpendReview.fromVerifiedFacts(invalid), _invalidReview);
+    }
+    for (final entry in [
+      {'pool': 'transparent', 'count': 1},
+      {'pool': 'orchard', 'count': 0},
+      {'pool': 'orchard', 'count': -1},
+      {'pool': 'orchard', 'count': 1, 'address': 'invented'},
+    ]) {
+      final invalid = _review()..['opaque_zero_outputs'] = [entry];
+      expect(() => SpendReview.fromVerifiedFacts(invalid), _invalidReview);
+    }
+    final duplicate = _review()
+      ..['opaque_zero_outputs'] = [
+        {'pool': 'orchard', 'count': 1},
+        {'pool': 'orchard', 'count': 1},
+      ];
+    expect(() => SpendReview.fromVerifiedFacts(duplicate), _invalidReview);
+    final reversed = _review()
+      ..['opaque_zero_outputs'] = [
+        {'pool': 'ironwood', 'count': 1},
+        {'pool': 'orchard', 'count': 1},
+      ];
+    expect(() => SpendReview.fromVerifiedFacts(reversed), _invalidReview);
+  });
+
+  testWidgets('shows one bounded opaque zero-output block per pool fact', (
+    tester,
+  ) async {
+    final review = SpendReview.fromVerifiedFacts(_reviewWithOpaqueZero());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: SpendReviewBody(review: review)),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text(ScreenCopy.zeroValueShieldedOutput), findsOneWidget);
+    expect(find.text(ScreenCopy.opaqueZeroOutputDetail), findsOneWidget);
+    expect(find.text('1 · Orchard'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('opaque-zero-output-orchard')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('No memo'), findsNothing);
+  });
+
+  testWidgets('shows native unusual-change warning once after retained value', (
+    tester,
+  ) async {
+    final review = SpendReview.fromVerifiedFacts(
+      _review()..['change_index_unusual'] = true,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: SpendReviewBody(review: review)),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byType(ChangeIndexUnusualWarning), findsOneWidget);
+    expect(find.text(ScreenCopy.changeIndexUnusualWarning), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.byType(ChangeIndexUnusualWarning)).dy,
+      greaterThan(
+        tester
+            .getTopLeft(
+              find.byKey(const ValueKey('review-legend-swatch-Back to you')),
+            )
+            .dy,
+      ),
+    );
+  });
+
+  testWidgets('round aggregate override suppresses member candidate warning', (
+    tester,
+  ) async {
+    final review = SpendReview.fromVerifiedFacts(
+      _review()..['change_index_unusual'] = true,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: SpendReviewBody(
+              review: review,
+              changeIndexUnusualOverride: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byType(ChangeIndexUnusualWarning), findsNothing);
+  });
+
+  testWidgets('member warning stays at retained total, not internal rows', (
+    tester,
+  ) async {
+    final value = _review()..['change_index_unusual'] = true;
+    ((value['outputs'] as List)[2] as Map)['role'] = 'owned_internal';
+    value['external_payment_zat'] = 400;
+    value['external_debit_zat'] = 500;
+    final review = SpendReview.fromVerifiedFacts(value);
+    final outputs = verifiedSpendOutputs(
+      review,
+      AccountDisplayName.defaultAccount0,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: Column(
+              children: [
+                SpendRetainedSummary(
+                  outputs: outputs,
+                  changeIndexUnusual: true,
+                ),
+                SpendReviewDetails(review: review, outputs: outputs),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byType(ChangeIndexUnusualWarning), findsOneWidget);
+    expect(find.text(ScreenCopy.change), findsNWidgets(2));
+    expect(
+      tester.getTopLeft(find.byType(ChangeIndexUnusualWarning)).dy,
+      lessThan(
+        tester
+            .getTopLeft(
+              find.byKey(const ValueKey('verified-value-output-detail-1')),
+            )
+            .dy,
+      ),
+    );
+    for (final index in [1, 2]) {
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey('verified-value-output-detail-$index')),
+          matching: find.byType(ChangeIndexUnusualWarning),
+        ),
+        findsNothing,
+      );
+    }
+  });
+
+  testWidgets('complete zero output stays in details without changing intent', (
+    tester,
+  ) async {
+    final value = _review();
+    final zero = (value['outputs'] as List).first as Map<String, dynamic>;
+    zero['amount_zat'] = 0;
+    final orchardBalance = (value['pool_balances'] as List).first as Map;
+    orchardBalance['output_zat'] = 500;
+    orchardBalance['net_zat'] = 500;
+    value['fee_zat'] = 500;
+    value['conventional_fee_zat'] = 500;
+    value['external_payment_zat'] = 700;
+    value['external_debit_zat'] = 500;
+    final review = SpendReview.fromVerifiedFacts(value);
+    final outputs = verifiedSpendOutputs(
+      review,
+      AccountDisplayName.defaultAccount0,
+    );
+
+    expect(review.payments, hasLength(1));
+    expect(review.payments.single.amountZat, 700);
+    expect(
+      review.outputs.where((output) => output.amountZat == 0),
+      hasLength(1),
+    );
+    expect(outputs.where((output) => output.amountZat == 0), hasLength(1));
+    expect(isSingleSendDetailsReview(review), isTrue);
+    expect(review.orchardToIronwoodOutput, isNull);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: SigningIntentReview(
+              amountZat: review.externalPaymentZat,
+              action: ScreenCopy.youSend,
+              accountName: AccountDisplayName.defaultAccount0,
+              review: review,
+              detailsContent: const SizedBox.shrink(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(VerifiedRecipient), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is HazeAmountText && widget.amount == 700,
+      ),
+      findsOneWidget,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: SpendReviewDetails(
+              review: review,
+              outputs: outputs,
+              singleSendAccountLabel:
+                  AccountDisplayName.defaultAccount0.signingLabel,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(SpendRecipientSummary), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is HazeChunkedValue && widget.value == zero['address'],
+      ),
+      findsOneWidget,
     );
   });
 
@@ -332,48 +616,67 @@ void main() {
     expect(() => SpendReview.fromVerifiedFacts(withActions), _invalidReview);
   });
 
-  test(
-    'accepts zero internal outputs and multiple mixed-pool internal outputs',
-    () {
-      final noChange = _review();
-      (noChange['outputs'] as List).removeAt(1);
-      final orchardBalance = (noChange['pool_balances'] as List).first as Map;
-      orchardBalance['output_zat'] = 400;
-      orchardBalance['net_zat'] = 600;
-      noChange['fee_zat'] = 600;
-      noChange['conventional_fee_zat'] = 600;
-      noChange['external_debit_zat'] = 1000;
-      expect(SpendReview.fromVerifiedFacts(noChange).internalOutputs, isEmpty);
+  test('preserves complete zero facts outside monetary output projections', () {
+    final noChange = _review();
+    (noChange['outputs'] as List).removeAt(1);
+    final orchardBalance = (noChange['pool_balances'] as List).first as Map;
+    orchardBalance['output_zat'] = 400;
+    orchardBalance['net_zat'] = 600;
+    noChange['fee_zat'] = 600;
+    noChange['conventional_fee_zat'] = 600;
+    noChange['external_debit_zat'] = 1000;
+    expect(SpendReview.fromVerifiedFacts(noChange).internalOutputs, isEmpty);
 
-      final multiple = _review();
-      ((multiple['outputs'] as List)[2] as Map)['role'] = 'owned_internal';
-      multiple['external_payment_zat'] = 400;
-      multiple['external_debit_zat'] = 500;
-      final parsed = SpendReview.fromVerifiedFacts(multiple);
-      expect(parsed.internalOutputs, hasLength(2));
-      expect(parsed.internalOutputs.map((output) => output.pool), [
-        SpendPool.orchard,
-        SpendPool.ironwood,
-      ]);
+    final verifiedZero = _review();
+    ((verifiedZero['outputs'] as List)[1] as Map)['amount_zat'] = 0;
+    final zeroOrchardBalance =
+        (verifiedZero['pool_balances'] as List).first as Map;
+    zeroOrchardBalance['output_zat'] = 400;
+    zeroOrchardBalance['net_zat'] = 600;
+    verifiedZero['fee_zat'] = 600;
+    verifiedZero['conventional_fee_zat'] = 600;
+    verifiedZero['external_debit_zat'] = 1000;
+    final parsedZero = SpendReview.fromVerifiedFacts(verifiedZero);
+    expect(parsedZero.internalOutputs, isEmpty);
+    final completeZero = parsedZero.outputs.singleWhere(
+      (output) => output.amountZat == 0,
+    );
+    expect(completeZero.role, SpendOutputRole.ownedInternal);
+    expect(completeZero.address, isNotEmpty);
+    expect(completeZero.memo, isNotNull);
+    expect(
+      verifiedSpendOutputs(
+        parsedZero,
+        AccountDisplayName.defaultAccount0,
+      ).where((output) => output.amountZat == 0),
+      hasLength(1),
+    );
 
-      final saplingOutput = _review();
-      (saplingOutput['outputs'] as List).add(
-        _output(
-          pool: 'sapling',
-          index: 0,
-          role: 'external_payment',
-          amount: 50,
-          marker: 61,
-          addressKind: 'sapling',
-          receiverKind: 'sapling',
-        ),
-      );
-      expect(
-        () => SpendReview.fromVerifiedFacts(saplingOutput),
-        _invalidReview,
-      );
-    },
-  );
+    final multiple = _review();
+    ((multiple['outputs'] as List)[2] as Map)['role'] = 'owned_internal';
+    multiple['external_payment_zat'] = 400;
+    multiple['external_debit_zat'] = 500;
+    final parsed = SpendReview.fromVerifiedFacts(multiple);
+    expect(parsed.internalOutputs, hasLength(2));
+    expect(parsed.internalOutputs.map((output) => output.pool), [
+      SpendPool.orchard,
+      SpendPool.ironwood,
+    ]);
+
+    final saplingOutput = _review();
+    (saplingOutput['outputs'] as List).add(
+      _output(
+        pool: 'sapling',
+        index: 0,
+        role: 'external_payment',
+        amount: 50,
+        marker: 61,
+        addressKind: 'sapling',
+        receiverKind: 'sapling',
+      ),
+    );
+    expect(() => SpendReview.fromVerifiedFacts(saplingOutput), _invalidReview);
+  });
 
   test(
     'required unsigned zero spends stay required while dummy spends do not',

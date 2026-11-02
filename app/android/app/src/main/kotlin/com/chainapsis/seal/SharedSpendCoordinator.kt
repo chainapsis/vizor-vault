@@ -1133,8 +1133,8 @@ internal class AndroidSharedSpendCoordinator(
 private val SHARED_SPEND_REVIEW_FIELDS = setOf(
     "schema_version", "request_id", "request_digest", "review_hash", "network",
     "account_commitment", "transaction_version", "consensus_branch_id", "expiry_height",
-    "scope", "effect_hash", "shielded_sighash", "inputs", "outputs", "pool_balances",
-    "fee_zat", "conventional_fee_zat", "fee_overpay_zat", "fee_above_standard", "external_payment_zat",
+    "scope", "effect_hash", "shielded_sighash", "inputs", "outputs", "opaque_zero_outputs", "pool_balances",
+    "fee_zat", "conventional_fee_zat", "fee_overpay_zat", "fee_above_standard", "change_index_unusual", "external_payment_zat",
     "external_debit_zat", "required_signatures", "action_counts", "resource_usage",
 )
 
@@ -1467,6 +1467,29 @@ internal fun validateShieldedInputAddressSource(input: Map<*, *>): Boolean =
     input["address_source"] in setOf("standard", "one_time", "refund") &&
         (input["address_source"] == "standard" || (input["pool"] == "ironwood" && input["authorization"] == "required"))
 
+internal fun validateOpaqueZeroOutputs(value: Any?): Boolean {
+    val outputs = value as? List<*> ?: return false
+    if (outputs.size > 2) return false
+    var previousPool = -1
+    for (raw in outputs) {
+        val item = raw as? Map<*, *> ?: return false
+        if (item.keys != setOf("pool", "count")) return false
+        val pool = when (item["pool"]) {
+            "orchard" -> 0
+            "ironwood" -> 1
+            else -> return false
+        }
+        val count = when (val count = item["count"]) {
+            is Int -> count.toLong()
+            is Long -> count
+            else -> return false
+        }
+        if (pool <= previousPool || count !in 1..0xffff_ffffL) return false
+        previousPool = pool
+    }
+    return true
+}
+
 internal fun validateSharedSpendReview(value: Map<String, Any?>): Boolean {
     fun Map<String, Any?>.exact(vararg names: String) = keys == names.toSet()
     fun Any?.uint() = (this is Int && this >= 0) || (this is Long && this >= 0)
@@ -1480,7 +1503,7 @@ internal fun validateSharedSpendReview(value: Map<String, Any?>): Boolean {
         value["transaction_version"] !in setOf(5, 6) || !(value["consensus_branch_id"].uint()) ||
         !(value["expiry_height"].uint()) || !(value["fee_zat"].uint()) ||
         !(value["conventional_fee_zat"].uint()) || !(value["fee_overpay_zat"].uint()) ||
-        value["fee_above_standard"] !is Boolean ||
+        value["fee_above_standard"] !is Boolean || value["change_index_unusual"] !is Boolean ||
         !(value["external_payment_zat"].uint()) || !(value["external_debit_zat"].uint()) ||
         !value["request_id"].hex(32) || !value["request_digest"].hex(32) ||
         !value["review_hash"].hex(32) || !value["account_commitment"].hex(32) ||
@@ -1496,6 +1519,7 @@ internal fun validateSharedSpendReview(value: Map<String, Any?>): Boolean {
             item["authorization"] !in setOf("required", "preauthorized_dummy") ||
             !validateShieldedInputAddressSource(item) }) return false
     val outputs = objects("outputs") ?: return false
+    if (!validateOpaqueZeroOutputs(value["opaque_zero_outputs"])) return false
     if (outputs.any { item -> !item.exact("pool", "action_index", "role", "address_kind", "receiver_kind", "address", "receiver_hex", "amount_zat", "memo_hex", "memo_kind") ||
             item["pool"] !in pools || !item["action_index"].uint() || !item["amount_zat"].uint() ||
             item["role"] !in setOf("external_payment", "owned_external_payment", "owned_internal") ||

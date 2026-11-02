@@ -52,8 +52,8 @@ void main() {
       final response = nativeReview();
       final review = TransactionReview.fromNative(response);
       expect(review.external['amount_zat'], 200000);
-      expect(formatZat(200000), '0.002 ZEC');
-      expect(formatZat(1), '0.00000001 ZEC');
+      expect(formatZat(200000), '0.002 TAZ');
+      expect(formatZat(1), '0.00000001 TAZ');
       expect(escapeControls('a\n\u202eb\u2066'), r'a\u000a\u202eb\u2066');
       expect(review.memoHex.length, 1024);
       expect(review.memoText, 'Seal G1 synthetic external memo');

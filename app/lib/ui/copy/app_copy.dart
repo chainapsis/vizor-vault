@@ -30,9 +30,9 @@ abstract final class AppCopy {
       'Finish the current step, then switch networks again.',
     AppMessage.networkChangeFailed =>
       'The network could not be changed. Try again.',
-    AppMessage.setupUnverified => 'Vault setup could not be verified. Keep your recovery backup. Inspect storage again before continuing.',
-    AppMessage.establishedWalletMissing => 'This app previously observed a protected vault. Its storage is now absent. Keep your recovery backup before taking any recovery steps.',
-    AppMessage.establishedProfileChanged => 'The vault protection profile has changed. Keep your recovery backup and inspect this device before continuing.',
+    AppMessage.setupUnverified => 'Wallet setup could not be confirmed. Keep your recovery words and check this wallet before continuing.',
+    AppMessage.establishedWalletMissing => 'The wallet on this phone is no longer available. Keep your recovery words before choosing a recovery option.',
+    AppMessage.establishedProfileChanged => 'This phone’s wallet protection has changed. Keep your recovery words and check this wallet before continuing.',
     AppMessage.passphraseClosed => 'Passphrase wallet closed.',
     AppMessage.passphraseOpened => 'Passphrase wallet opened.',
     AppMessage.passphraseCancelled => 'Opening cancelled.',
@@ -47,29 +47,31 @@ abstract final class AppCopy {
       'Setup time ran out. Start again in a private space.',
     AppMessage.setupDenied =>
       'Device authentication was denied. Your vault was not confirmed.',
-    AppMessage.setupCleanupUncertain => 'Storage cleanup could not be confirmed. Close and reopen the app before another setup attempt.',
+    AppMessage.setupCleanupUncertain => 'This setup step could not be closed safely. Close and reopen the app before trying again.',
     AppMessage.setupIncomplete =>
-      'Vault setup did not complete. Inspect storage before trying again.',
+      'Wallet setup did not finish. Check this wallet before trying again.',
+    AppMessage.setupInterrupted =>
+      'Wallet setup did not finish. Start again when you’re ready.',
     AppMessage.phraseHidden => 'Recovery words hidden.',
     AppMessage.phraseCancelled => 'Recovery word viewing cancelled.',
-    AppMessage.custodyCleanupUncertain => 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.',
+    AppMessage.custodyCleanupUncertain => 'This step could not be closed safely. Close and reopen the app before continuing.',
     AppMessage.phraseDenied =>
       'Device authentication was denied. Your recovery words were not shown.',
     AppMessage.phraseExpired =>
       'Recovery word viewing expired. Start again in a private space.',
-    AppMessage.phraseUnavailable =>
-      'Recovery word viewing is unavailable on this device.',
+    AppMessage.phraseUnavailable => 'Recovery words can’t be shown from this installation. Restore using your recovery words.',
     AppMessage.phraseIncompleteActive => 'Recovery word viewing did not complete. Try again while this app is active.',
-    AppMessage.phraseIncompleteStorage => 'Recovery word viewing did not complete. Inspect storage before continuing.',
+    AppMessage.phraseIncompleteStorage =>
+      'Recovery words could not be shown. Check this wallet before continuing.',
     AppMessage.accountQrCancelled =>
       'Account QR was cancelled. Slide again when you are ready.',
-    AppMessage.accountRevealStorage => 'The account could not be revealed. Keep your recovery backup and inspect this device before retrying.',
+    AppMessage.accountRevealStorage => 'Account details could not be shown. Keep your recovery words and check this wallet before trying again.',
     AppMessage.accountRevealActive =>
       'The account could not be revealed. Try again while this app is active.',
     AppMessage.removalCancelled =>
       'Removal cancelled. Your wallet has not been removed by this attempt.',
-    AppMessage.removalUnconfirmed => 'Removal could not be confirmed. Keep your recovery backup. Check this attempt again before continuing.',
-    AppMessage.removalCleanupUncertain => 'Custody cleanup could not be confirmed. Keep your recovery backup and close and reopen the app before continuing.',
+    AppMessage.removalUnconfirmed => 'Wallet removal could not be confirmed. Check this wallet before trying again.',
+    AppMessage.removalCleanupUncertain => 'This removal step could not be closed safely. Keep your recovery words and close and reopen the app before continuing.',
     AppMessage.walletRemoved =>
       'Wallet removed from this phone. Any other copies are unchanged.',
     AppMessage.notUnlocked => 'Not unlocked. You can try again.',

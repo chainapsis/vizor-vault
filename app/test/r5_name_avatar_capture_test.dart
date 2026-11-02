@@ -98,17 +98,20 @@ final class _CatalogQrSetting implements QrAutoCloseService {
 
 void _validateCaptureDestination(String directory, String source) {
   if (!directory.startsWith('/') ||
-      !RegExp(r'^[0-9a-f]{40}$').hasMatch(source)) {
+      (source != 'working-tree' &&
+          !RegExp(r'^[0-9a-f]{40}$').hasMatch(source))) {
     throw StateError(
-      'Explicit absolute capture directory and exact source revision are required',
+      'Explicit absolute capture directory and a revision or working-tree marker are required',
     );
   }
-  final head = Process.runSync('git', ['rev-parse', 'HEAD']);
-  final clean = Process.runSync('git', ['diff', '--quiet', 'HEAD', '--']);
-  if (head.exitCode != 0 ||
-      head.stdout.toString().trim() != source ||
-      clean.exitCode != 0) {
-    throw StateError('Capture source must match the clean current checkout');
+  if (source != 'working-tree') {
+    final head = Process.runSync('git', ['rev-parse', 'HEAD']);
+    final clean = Process.runSync('git', ['diff', '--quiet', 'HEAD', '--']);
+    if (head.exitCode != 0 ||
+        head.stdout.toString().trim() != source ||
+        clean.exitCode != 0) {
+      throw StateError('Capture source must match the clean current checkout');
+    }
   }
   final target = Directory(directory);
   if (target.existsSync() && target.listSync().isNotEmpty) {
@@ -516,6 +519,10 @@ void main() {
       app.selectSection(AppSection.settings);
       await t.pumpAndSettle();
       await snapshot('settings', 'read-error');
+      await openRow('Profile image', VaultSemanticIds.settingsProfileImage);
+      await snapshot('settings-avatar-picker', 'read-error', sheet: true);
+      await t.tap(vaultControl(VaultSemanticIds.actionPageClose));
+      await t.pumpAndSettle();
       passphrase.selected = WalletContextKind.unavailable;
       await refreshVerified();
       await t.pumpAndSettle();

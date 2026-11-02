@@ -107,7 +107,7 @@
     <string name="native_retirement_not_completed">Removal not completed. Nothing was removed. Try again or keep this wallet.</string>
     <string name="native_retirement_pane">Remove wallet</string>
     <string name="native_retirement_remove">Remove wallet</string>
-    <string name="native_retirement_scope">Only this phone’s copy is removed. Any other copies are unchanged.</string>
+    <string name="native_retirement_scope">Only this phone’s copy is removed. Any other copies are unchanged. Restoring a passphrase wallet also needs its exact passphrase.</string>
     <string name="native_retirement_title">Remove wallet from this phone</string>
     <string name="native_retirement_unlock">Unlock your phone to remove this wallet.</string>
     <string name="native_wallet_finishing_message">Finishing on this phone…</string>
@@ -115,4 +115,5 @@
     <string name="native_passphrase_too_long_retry">This passphrase is too long. Enter a shorter passphrase.</string>
     <string name="native_passphrase_unlock_denied_retry">Your phone did not unlock this wallet. Try your passcode again.</string>
     <string name="native_passphrase_unlock_unavailable">Passcode access is unavailable. Close this screen and try again.</string>
+    <string name="native_phrase_talkback_warning">This screen hides recovery words from TalkBack.</string>
 </resources>

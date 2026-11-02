@@ -282,7 +282,7 @@ final class UnifiedScanTests: XCTestCase {
         "lifetime": ["kind": "untimed"], "stagedFinalCandidate": false,
         "signingRound": false,
       ], requestState: "scanning")
-      let started = try rig.coordinator.start(id: id).get()
+      let started = try rig.coordinator.start(id: id, purpose: .any).get()
       let alias = started["handle"] as! String
       let admission = rig.installCapture(started)
       XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:a"), .candidate)
@@ -307,7 +307,7 @@ final class UnifiedScanTests: XCTestCase {
                    VAULT_UR_UNKNOWN.rawValue] {
       let rig = Rig(begin: begin())
       rig.requestMessageType = family
-      let started = try rig.coordinator.start(id: id).get()
+      let started = try rig.coordinator.start(id: id, purpose: .any).get()
       let alias = started["handle"] as! String
       _ = rig.installCapture(started)
       let fragment = family == VAULT_UR_UNKNOWN.rawValue ? "ur:bytes/unsupported" : "fixture-request:a"
@@ -331,7 +331,7 @@ final class UnifiedScanTests: XCTestCase {
     ] {
       let rig = Rig(begin: begin())
       rig.roundNative = roundFailure(status)
-      let started = try rig.coordinator.start(id: id).get()
+      let started = try rig.coordinator.start(id: id, purpose: .any).get()
       let alias = started["handle"] as! String
       let admission = rig.installCapture(started)
       XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:a"), .candidate)
@@ -360,7 +360,7 @@ final class UnifiedScanTests: XCTestCase {
   func testCanonicalAdoptionResourceLimitRetiresNeutralBeforeSelectedPreparation() throws {
     let rig = Rig(begin: begin())
     rig.roundNative = roundFailure(13)
-    let started = try rig.coordinator.start(id: id).get()
+    let started = try rig.coordinator.start(id: id, purpose: .any).get()
     let alias = started["handle"] as! String
     let admission = rig.installCapture(started)
     XCTAssertEqual(
@@ -398,7 +398,7 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertFalse(rig.coordinator.hasOwner)
     XCTAssertFalse(rig.gate.hasForeignOwner(nil))
 
-    let fresh = try rig.coordinator.start(id: String(repeating: "4", count: 64)).get()
+    let fresh = try rig.coordinator.start(id: String(repeating: "4", count: 64), purpose: .any).get()
     XCTAssertTrue(rig.coordinator.hasOwner)
     retireNewAdmission(rig, response: fresh)
     XCTAssertFalse(rig.coordinator.hasOwner)
@@ -409,7 +409,7 @@ final class UnifiedScanTests: XCTestCase {
     let rig = Rig(begin: begin())
     rig.roundNative = roundFailure(13, scanSeed: 4)
     rig.roundAdoptFailure = .native
-    let started = try rig.coordinator.start(id: id).get()
+    let started = try rig.coordinator.start(id: id, purpose: .any).get()
     let alias = started["handle"] as! String
     let admission = rig.installCapture(started)
     XCTAssertEqual(
@@ -447,7 +447,7 @@ final class UnifiedScanTests: XCTestCase {
         "version": 1, "id": id, "handle": selected, "phase": "scanning",
         "lifetime": ["kind": "untimed"], "stagedFinalCandidate": false,
       ], requestState: "scanning")
-      let started = try rig.coordinator.start(id: id).get()
+      let started = try rig.coordinator.start(id: id, purpose: .any).get()
       let admission = rig.installCapture(started)
       XCTAssertEqual(
         rig.coordinator.receive(handle: started["handle"] as! String, fragment: "fixture-request:a"),
@@ -503,7 +503,7 @@ final class UnifiedScanTests: XCTestCase {
       "version": 1, "id": id, "handle": selected, "phase": "scanning",
       "lifetime": ["kind": "untimed"], "stagedFinalCandidate": false,
     ], requestState: "scanning")
-    let started = try rig.coordinator.start(id: id).get()
+    let started = try rig.coordinator.start(id: id, purpose: .any).get()
     let alias = started["handle"] as! String
     let admission = rig.installCapture(started)
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:a"), .candidate)
@@ -579,7 +579,7 @@ final class UnifiedScanTests: XCTestCase {
       "version": 1, "id": id, "handle": selected, "phase": "scanning",
       "lifetime": ["kind": "untimed"], "stagedFinalCandidate": false,
     ], requestState: "scanning")
-    let started = try rig.coordinator.start(id: id).get()
+    let started = try rig.coordinator.start(id: id, purpose: .any).get()
     let alias = started["handle"] as! String
     let admission = rig.installCapture(started)
     XCTAssertEqual(
@@ -627,7 +627,7 @@ final class UnifiedScanTests: XCTestCase {
       "version": 1, "id": id, "handle": selected, "phase": "scanning",
       "lifetime": ["kind": "untimed"], "stagedFinalCandidate": false,
     ], requestState: "scanning")
-    let started = try rig.coordinator.start(id: id).get()
+    let started = try rig.coordinator.start(id: id, purpose: .any).get()
     let alias = started["handle"] as! String
     let admission = rig.installCapture(started)
     XCTAssertEqual(
@@ -657,7 +657,7 @@ final class UnifiedScanTests: XCTestCase {
 
   func testUnifiedCommandsUseExactClosedMapsAndStrictPositiveGeneration() {
     XCTAssertNotNil(IOSUnifiedScanCommand.parse(
-      method: "startUnifiedScan", arguments: ["version": 1, "id": id]))
+      method: "startUnifiedScan", arguments: ["version": 2, "id": id, "purpose": "any"]))
     for method in [
       "adoptUnifiedScan", "cancelUnifiedScan",
       "acknowledgeUnifiedScanCancelledHidden",
@@ -680,9 +680,107 @@ final class UnifiedScanTests: XCTestCase {
       method: "acknowledgeUnifiedScanSelection",
       arguments: command(["selection": "other", "selectedHandle": selected])))
     XCTAssertNil(IOSUnifiedScanCommand.parse(
-      method: "startUnifiedScan", arguments: ["version": true, "id": id]))
+      method: "startUnifiedScan", arguments: ["version": true, "id": id, "purpose": "any"]))
     XCTAssertNil(IOSUnifiedScanCommand.parse(
-      method: "startUnifiedScan", arguments: ["version": 1, "id": String(repeating: "0", count: 64)]))
+      method: "startUnifiedScan", arguments: ["version": 2, "id": String(repeating: "0", count: 64), "purpose": "any"]))
+  }
+
+  func testOnlyStartUsesVersionTwoWithRequiredClosedPurpose() {
+    for purpose in ["any", "address"] {
+      let parsed = IOSUnifiedScanCommand.parse(method: "startUnifiedScan",
+        arguments: ["version": 2, "id": id, "purpose": purpose])
+      XCTAssertEqual(parsed?.purpose?.rawValue, purpose)
+    }
+    for version: Any in [1, 2.0, true, "2", NSNull()] {
+      XCTAssertNil(IOSUnifiedScanCommand.parse(method: "startUnifiedScan",
+        arguments: ["version": version, "id": id, "purpose": "address"]))
+    }
+    for purpose: Any in ["request", "ADDRESS", "", true, 1, NSNull()] {
+      XCTAssertNil(IOSUnifiedScanCommand.parse(method: "startUnifiedScan",
+        arguments: ["version": 2, "id": id, "purpose": purpose]))
+    }
+    for arguments: [String: Any] in [
+      ["version": 1, "id": id],
+      ["version": 2, "id": id],
+      ["version": 2, "id": id, "purpose": "address", "extra": 1],
+    ] {
+      XCTAssertNil(IOSUnifiedScanCommand.parse(method: "startUnifiedScan", arguments: arguments))
+    }
+    for method in ["adoptUnifiedScan", "cancelUnifiedScan", "acknowledgeUnifiedScanCancelledHidden"] {
+      XCTAssertNil(IOSUnifiedScanCommand.parse(method: method, arguments: command(["version": 2])))
+      XCTAssertNil(IOSUnifiedScanCommand.parse(method: method, arguments: command(["purpose": "address"])))
+      XCTAssertNil(IOSUnifiedScanCommand.parse(method: method, arguments: command())?.purpose)
+    }
+  }
+
+  func testAddressPurposeRejectsEveryRequestFamilyBeforeAdoptionAndAllowsFreshScanAfterAck() throws {
+    for family in [VAULT_UR_SIGN_REQUEST.rawValue, VAULT_UR_ROUND_REQUEST.rawValue,
+                   VAULT_UR_BATCH_REQUEST.rawValue] {
+      let rig = Rig(begin: begin())
+      rig.requestMessageType = family
+      let response = try rig.coordinator.start(id: id, purpose: .address).get()
+      XCTAssertEqual(response["version"] as? Int, 1)
+      let alias = try XCTUnwrap(response["handle"] as? String)
+      _ = rig.installCapture(response)
+      XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:a"), .inactive)
+      XCTAssertEqual(rig.neutralCancels, 1)
+      XCTAssertEqual(rig.spendNativeCalls, 0)
+      XCTAssertEqual(rig.spendAdoptCalls, 0)
+      XCTAssertEqual(rig.prepareRoundCalls, 0)
+      XCTAssertEqual(rig.roundAdoptCalls, 0)
+      XCTAssertNil(rig.adoptedOwner)
+      XCTAssertNil(rig.roundAdoptedOwner)
+      XCTAssertTrue(rig.selectedHints.isEmpty)
+      XCTAssertEqual(rig.events.last?["version"] as? Int, 1)
+      XCTAssertEqual(rig.events.last?["phase"] as? String, "error")
+      XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String,
+        "scan_purpose_request_not_allowed")
+      XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:late"), .inactive)
+      XCTAssertEqual(rig.neutralCancels, 1)
+      XCTAssertEqual(rig.events.count, 1)
+      XCTAssertEqual(rig.coordinator.start(id: String(repeating: "4", count: 64), purpose: .any).failure, .busy)
+      let record = try XCTUnwrap(rig.captureRecord)
+      XCTAssertTrue(record.captureClosedAppDrained)
+      XCTAssertFalse(record.hiddenAndRootReleased)
+      retireNewAdmission(rig, response: response)
+      XCTAssertTrue(record.hiddenAndRootReleased)
+      XCTAssertFalse(rig.gate.hasForeignOwner(nil))
+      rig.begin = begin(seed: 4)
+      let fresh = try rig.coordinator.start(id: String(repeating: "4", count: 64), purpose: .any).get()
+      XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:late"), .inactive)
+      retireNewAdmission(rig, response: fresh)
+    }
+  }
+
+  func testAddressPurposeStillVerifiesAnAddressThroughTheExistingAdoption() throws {
+    let rig = Rig(begin: begin())
+    let response = try rig.coordinator.start(id: id, purpose: .address).get()
+    let selected = try enterPassiveAddress(rig, response: response)
+    XCTAssertEqual(selected["version"] as? Int, 1)
+    XCTAssertNotNil(rig.adoptedOwner)
+    XCTAssertEqual(rig.spendNativeCalls, 0)
+    XCTAssertEqual(rig.prepareRoundCalls, 0)
+    retireNewAdmission(rig, response: response)
+    XCTAssertFalse(rig.gate.hasForeignOwner(nil))
+  }
+
+  func testAddressPurposeCleanupFailureStaysBlockedInsteadOfReportingOrdinaryRefusal() throws {
+    let rig = Rig(begin: begin())
+    rig.cancelStatus = 9
+    let response = try rig.coordinator.start(id: id, purpose: .address).get()
+    let alias = try XCTUnwrap(response["handle"] as? String)
+    _ = rig.installCapture(response)
+    XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:a"), .inactive)
+    XCTAssertTrue(rig.coordinator.hasCleanupFault)
+    XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String, "storage")
+    var closed: Result<[String: Any], IOSVaultFailure>?
+    rig.coordinator.acknowledgeCancelledHidden(
+      startedCommand(response, method: "acknowledgeUnifiedScanCancelledHidden")) { closed = $0 }
+    XCTAssertEqual(closed?.failure, .storage)
+    XCTAssertTrue(rig.gate.hasCleanupFault)
+    XCTAssertEqual(rig.coordinator.start(id: String(repeating: "4", count: 64), purpose: .any).failure, .busy)
+    XCTAssertEqual(rig.spendNativeCalls, 0)
+    XCTAssertEqual(rig.prepareRoundCalls, 0)
   }
 
   func testUnifiedStoppedReceiptTransfersOnceToFreshSelectedHandle() {
@@ -697,7 +795,7 @@ final class UnifiedScanTests: XCTestCase {
 
   func testMissingPreclassificationRecordFaultsOwnerWithoutReleasingAdmission() throws {
     let rig = Rig(begin: begin())
-    let response = try rig.coordinator.start(id: id).get()
+    let response = try rig.coordinator.start(id: id, purpose: .any).get()
     let admission = IOSCameraAdmission(
       token: 1, viewId: 2, handle: response["handle"] as! String,
       generation: 1, purpose: .unified)
@@ -732,7 +830,7 @@ final class UnifiedScanTests: XCTestCase {
 
   func testUntimedUnifiedScanHasNoWallClockExpiryAcrossInactiveInterval() throws {
     let rig = Rig(begin: begin())
-    let response = try rig.coordinator.start(id: id).get()
+    let response = try rig.coordinator.start(id: id, purpose: .any).get()
     XCTAssertEqual((response["lifetime"] as? [String: Any])?["kind"] as? String, "untimed")
 
     rig.now += 121
@@ -754,7 +852,7 @@ final class UnifiedScanTests: XCTestCase {
 
   func testTimedUnifiedAdoptionKeepsOriginalDeadlineWithoutRenewal() throws {
     let rig = Rig(begin: begin(kind: IOSQrLifetime.timedTag, remainingMs: 120_000))
-    let response = try rig.coordinator.start(id: id).get()
+    let response = try rig.coordinator.start(id: id, purpose: .any).get()
     let alias = response["handle"] as! String
     let admission = rig.installCapture(response)
     rig.now = 150
@@ -781,7 +879,7 @@ final class UnifiedScanTests: XCTestCase {
 
   func testTimedUnifiedScanExpiresAtItsCapturedDeadline() throws {
     let rig = Rig(begin: begin(kind: IOSQrLifetime.timedTag, remainingMs: 120_000))
-    let response = try rig.coordinator.start(id: id).get()
+    let response = try rig.coordinator.start(id: id, purpose: .any).get()
     let alias = response["handle"] as! String
     rig.now = 220
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "u1example"), .inactive)
@@ -798,7 +896,7 @@ final class UnifiedScanTests: XCTestCase {
   func testExpiryDuringTransferKeepsExpiredTerminalReason() throws {
     let rig = Rig(begin: begin(kind: IOSQrLifetime.timedTag, remainingMs: 20))
     rig.addressNative = { _ in }
-    let response = try rig.coordinator.start(id: id).get()
+    let response = try rig.coordinator.start(id: id, purpose: .any).get()
     let alias = response["handle"] as! String
     let admission = rig.installCapture(response)
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "u1example"), .candidate)
@@ -822,7 +920,7 @@ final class UnifiedScanTests: XCTestCase {
 
   func testUnsupportedResultIsPublishedOnceAndInactiveDoesNotRetireOwner() throws {
     let rig = Rig(begin: begin(), validateAddress: { _ in false })
-    let response = try rig.coordinator.start(id: id).get()
+    let response = try rig.coordinator.start(id: id, purpose: .any).get()
     let alias = response["handle"] as! String
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "not supported"), .unsupported)
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "still unsupported"), .unsupported)
@@ -838,7 +936,7 @@ final class UnifiedScanTests: XCTestCase {
 
   func testGuidanceReplacesOnlyDifferentConsecutiveKeysAndKeepsNetworkCause() throws {
     let rig = Rig(begin: begin(), validateAddress: { _ in false })
-    let response = try rig.coordinator.start(id: id).get()
+    let response = try rig.coordinator.start(id: id, purpose: .any).get()
     let alias = response["handle"] as! String
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "unrelated"), .unsupported)
     rig.classifications.append(IOSAddressClassification.accept(
@@ -865,7 +963,7 @@ final class UnifiedScanTests: XCTestCase {
 
   func testClassifierCategoryMustMatchCandidateLength() throws {
     let short = Rig(begin: begin())
-    let shortResponse = try short.coordinator.start(id: id).get()
+    let shortResponse = try short.coordinator.start(id: id, purpose: .any).get()
     short.classifications.append(IOSAddressClassification.accept(
       status: 0, category: 2, detectedNetwork: 2, addressKind: 1, receiverMask: 1)!)
     XCTAssertEqual(short.coordinator.receive(
@@ -873,7 +971,7 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertTrue(short.coordinator.hasCleanupFault)
 
     let long = Rig(begin: begin())
-    let longResponse = try long.coordinator.start(id: id).get()
+    let longResponse = try long.coordinator.start(id: id, purpose: .any).get()
     long.classifications.append(IOSAddressClassification.accept(
       status: 0, category: 1, detectedNetwork: 2, addressKind: 1, receiverMask: 1)!)
     XCTAssertEqual(long.coordinator.receive(
@@ -884,7 +982,7 @@ final class UnifiedScanTests: XCTestCase {
 
   func testLostSelectionReplyCanStillBeInterruptedAndJoined() throws {
     let rig = Rig(begin: begin())
-    let response = try rig.coordinator.start(id: id).get()
+    let response = try rig.coordinator.start(id: id, purpose: .any).get()
     let alias = response["handle"] as! String
     let admission = rig.installCapture(response)
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "u1example"), .candidate)
@@ -908,7 +1006,7 @@ final class UnifiedScanTests: XCTestCase {
 
   func testPassiveCleanupUsesExactRecordWithoutLegacyPresentationAssociation() throws {
     let rig = Rig(begin: begin())
-    let response = try rig.coordinator.start(id: id).get()
+    let response = try rig.coordinator.start(id: id, purpose: .any).get()
     let selectedSession = try enterPassiveAddress(rig, response: response)
     let selectedHandle = try XCTUnwrap(
       (selectedSession["session"] as? [String: Any])?["handle"] as? String)
@@ -935,7 +1033,7 @@ final class UnifiedScanTests: XCTestCase {
 
   func testNeutralRetirementJoinsCaptureDrainAndHiddenBeforeReleasingRoot() throws {
     let rig = Rig(begin: begin())
-    let response = try rig.coordinator.start(id: id).get()
+    let response = try rig.coordinator.start(id: id, purpose: .any).get()
     _ = rig.installCapture(response)
     var pendingRecord: IOSCaptureCleanupRecord?
     rig.captureClose = { pendingRecord = $0 }
@@ -956,7 +1054,7 @@ final class UnifiedScanTests: XCTestCase {
 
   func testSelectedCleanupClosesPassiveWrapperWhenSelectionAckNeverArrived() throws {
     let rig = Rig(begin: begin())
-    let response = try rig.coordinator.start(id: id).get()
+    let response = try rig.coordinator.start(id: id, purpose: .any).get()
     let selectedSession = try enterPassiveAddress(rig, response: response)
     let selectedHandle = try XCTUnwrap(
       (selectedSession["session"] as? [String: Any])?["handle"] as? String)
@@ -976,7 +1074,7 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertTrue(rig.coordinator.hasOwner)
 
     XCTAssertThrowsError(
-      try rig.coordinator.start(id: String(repeating: "4", count: 64)).get())
+      try rig.coordinator.start(id: String(repeating: "4", count: 64), purpose: .any).get())
     let presentation = IOSScanPresentationCommand.parse([
       "version": 1, "id": id, "handle": selectedHandle, "selection": "address",
     ])!
@@ -984,14 +1082,14 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertTrue(rig.coordinator.acknowledgePresentation(presentation))
     XCTAssertFalse(rig.coordinator.hasOwner)
 
-    let replacement = try rig.coordinator.start(id: String(repeating: "4", count: 64)).get()
+    let replacement = try rig.coordinator.start(id: String(repeating: "4", count: 64), purpose: .any).get()
     XCTAssertTrue(rig.coordinator.hasOwner)
     retireNewAdmission(rig, response: replacement)
   }
 
   func testSelectedCleanupIsIdempotentAfterSelectionAckReplyWasLost() throws {
     let rig = Rig(begin: begin())
-    let response = try rig.coordinator.start(id: id).get()
+    let response = try rig.coordinator.start(id: id, purpose: .any).get()
     let selectedSession = try enterPassiveAddress(rig, response: response)
     let selectedHandle = try XCTUnwrap(
       (selectedSession["session"] as? [String: Any])?["handle"] as? String)
@@ -1026,13 +1124,13 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertTrue(rig.coordinator.acknowledgePresentation(presentation))
     XCTAssertFalse(rig.coordinator.hasOwner)
     XCTAssertFalse(rig.gate.hasForeignOwner(nil))
-    let replacement = try rig.coordinator.start(id: String(repeating: "4", count: 64)).get()
+    let replacement = try rig.coordinator.start(id: String(repeating: "4", count: 64), purpose: .any).get()
     retireNewAdmission(rig, response: replacement)
   }
 
   func testPresentationHiddenReleasesCaptureButNotLogicalAddressStorage() throws {
     let rig = Rig(begin: begin())
-    let response = try rig.coordinator.start(id: id).get()
+    let response = try rig.coordinator.start(id: id, purpose: .any).get()
     let selectedSession = try enterPassiveAddress(rig, response: response)
     let selectedHandle = try XCTUnwrap(
       (selectedSession["session"] as? [String: Any])?["handle"] as? String)
@@ -1060,7 +1158,7 @@ final class UnifiedScanTests: XCTestCase {
   func testUncertainAdoptionReplyLatchesCleanupFault() throws {
     let rig = Rig(begin: begin())
     rig.addressNative = { _ in }
-    let response = try rig.coordinator.start(id: id).get()
+    let response = try rig.coordinator.start(id: id, purpose: .any).get()
     let alias = response["handle"] as! String
     let admission = rig.installCapture(response)
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "u1example"), .candidate)
@@ -1084,7 +1182,7 @@ final class UnifiedScanTests: XCTestCase {
   func testFailedUnpublishedStartDoesNotLeaveAnOwner() {
     let rig = Rig(begin: begin())
     rig.cameraRegistered = false
-    XCTAssertEqual(rig.coordinator.start(id: id).failure, .native)
+    XCTAssertEqual(rig.coordinator.start(id: id, purpose: .any).failure, .native)
     XCTAssertFalse(rig.coordinator.hasOwner)
     XCTAssertEqual(rig.neutralCancels, 1)
   }

@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/native_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
@@ -96,6 +97,18 @@ void main() {
     await app.refreshInventory();
     expect(app.setupCompletionSerial, 0);
   });
+
+  test(
+    'native inactive setup uses the approved generic interruption notice',
+    () async {
+      await prepareSetup();
+      recovery.onLaunch = () async =>
+          throw const NativeFailure('vault_inactive');
+      await app.launchRecovery(RecoveryMode.create);
+      expect(app.recoveryMessage, AppMessage.setupInterrupted);
+      expect(app.setupCompletionSerial, 0);
+    },
+  );
 
   test('cancelled setup does not emit completion', () async {
     await prepareSetup();

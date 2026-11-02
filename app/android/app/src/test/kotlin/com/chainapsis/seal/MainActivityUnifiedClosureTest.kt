@@ -93,6 +93,20 @@ class MainActivityUnifiedClosureTest {
         }
     }
 
+    @Test fun unifiedStartRejectsOldOrAmbiguousInputBeforeNativeAdmission() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val method = MainActivity::class.java.getDeclaredMethod("handleUnifiedCall", MethodCall::class.java,
+            MethodChannel.Result::class.java).apply { isAccessible = true }
+        val input = mapOf<String, Any?>("version" to 2, "id" to "ab".repeat(32), "purpose" to "address")
+        for (invalid in listOf(input - "purpose", input + ("purpose" to "request"), input + ("version" to 1),
+            input + ("version" to 2.0), input + ("version" to true), input + ("unexpected" to "field"))) {
+            val reply = Reply()
+            assertEquals(true, method.invoke(activity, MethodCall("startUnifiedScan", invalid), reply))
+            assertEquals("invalid_argument", reply.error); assertNull(reply.value)
+            assertNull(MainActivity::class.java.getDeclaredField("nativeScope").apply { isAccessible = true }.get(activity))
+        }
+    }
+
     @Test fun selectedCancellationJoinsTheRetainedCaptureEvenWhenTheSigningStageIsAlreadyAbsent() {
         val f = Fixture()
         val reply = f.call("handleRoundCall", "cancelSigningScan", f.selectedArgs())

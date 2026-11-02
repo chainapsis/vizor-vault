@@ -995,7 +995,7 @@ open class MainActivity : FlutterActivity() {
                     val scope = try { reserveScope(ScopeKind.UNIFIED, command.id) }
                     catch (error: Exception) { failed(error); return true }
                     scope.committed = true
-                    val started = rustAdmission.transition { unifiedScans.start(command.id) }
+                    val started = rustAdmission.transition { unifiedScans.start(command.id, checkNotNull(command.purpose)) }
                     if (started.isFailure && !unifiedScans.hasOwner) finishScope(scope, !unifiedScans.hasCleanupFault)
                     deliver(started)
                 }

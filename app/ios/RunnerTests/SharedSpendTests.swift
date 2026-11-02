@@ -175,11 +175,13 @@ final class SharedSpendTests: XCTestCase {
         "nullifier": String(repeating: "11", count: 32), "randomized_key": String(repeating: "22", count: 32),
         "authorization": "required", "address_source": "standard"]],
       "outputs": [["pool": "orchard"]],
+      "opaque_zero_outputs": [],
       "pool_balances": [["pool": "orchard"]],
       "fee_zat": 10_000,
       "conventional_fee_zat": 10_000,
       "fee_overpay_zat": 0,
       "fee_above_standard": false,
+      "change_index_unusual": false,
       "external_payment_zat": 1,
       "external_debit_zat": 10_001,
       "required_signatures": [["pool": "orchard"]],
@@ -365,13 +367,13 @@ final class SharedSpendTests: XCTestCase {
         "max_qr_side": NSNull(), "qr_payload_bytes": NSNull(),
       ],
       "content": [
-      "fee_zat": 10_000, "fee_above_standard": false, "total_leaving_zat": 10_001,
+      "fee_zat": 10_000, "fee_above_standard": false, "change_index_unusual": false, "total_leaving_zat": 10_001,
       "pools": [[
         "pool": "orchard", "input_zat": 10_001, "owned_output_zat": 0,
         "external_output_zat": 1, "net_zat": "10001",
       ]],
       "verified_intermediates": [],
-      "members": [["global_ordinal": roundIndex, "review": member]],
+      "members": [["global_ordinal": roundIndex, "change_index_unusual": false, "review": member]],
       ],
     ]
     let data = try! JSONSerialization.data(withJSONObject: value)
@@ -440,6 +442,8 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  // Structurally aligned saved DTO; retained hashes are historical values,
+  // not a new native PCZT validation receipt. See z3-z4-projection-provenance.json.
   private func rustSchemaTwoRoundFixture() -> (review: [String: Any], binding: [UInt8]) {
     let url = try! XCTUnwrap(
       Bundle(for: Self.self).url(forResource: "round-review-schema2", withExtension: "json")
@@ -1175,9 +1179,11 @@ final class SharedSpendTests: XCTestCase {
   }
 
   func testSigningRoundActualMixedSourceFixturePreservesAmountsAndBinding() throws {
+    // This checks saved presentation values and parser structure only; the
+    // native runtime corpus separately revalidates current SDK-generated PCZTs.
     let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "one-time-mixed-round-review", withExtension: "json"))
     let data = try Data(contentsOf: url)
-    XCTAssertEqual(data.count, 6183)
+    XCTAssertEqual(data.count, 6295)
     let source = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     let hex = try XCTUnwrap(source["review_binding"] as? String)
     let binding = stride(from: 0, to: hex.count, by: 2).map { offset -> UInt8 in
@@ -1292,6 +1298,149 @@ final class SharedSpendTests: XCTestCase {
     for bad: Any in [NSNull(), 0, 1, "false"] {
       XCTAssertNil(parse { $0["fee_above_standard"] = bad })
     }
+  }
+
+  func testReviewChangeIndexWarningRequiresJSONBooleanWithoutDefault() {
+    func parse(_ mutate: (inout [String: Any]) -> Void) -> IOSSharedSpendReview? {
+      let expected = binding()
+      return reviewBytes(expected, mutate: mutate).withUnsafeBytes {
+        IOSSharedSpendReview(bytes: UnsafeBufferPointer(
+          start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count), binding: expected)
+      }
+    }
+    // Parser controls only; these maps are not PCZT or binding fixtures.
+    for flag in [false, true] {
+      let parsed = parse { $0["change_index_unusual"] = flag }
+      XCTAssertNotNil(parsed)
+      XCTAssertEqual((parsed?.review["change_index_unusual"] as? NSNumber)?.boolValue, flag)
+    }
+    XCTAssertNil(parse { _ = $0.removeValue(forKey: "change_index_unusual") })
+    for bad: Any in [NSNull(), 0, 1, 1.0, "false", [false]] {
+      XCTAssertNil(parse { $0["change_index_unusual"] = bad })
+    }
+  }
+
+  func testPaymentRoundRequiresTypedTerminalEnvelopeAndCandidateFlagsWithoutCandidateInference() {
+    let fixture = rustSchemaTwoRoundFixture()
+    func parse(_ top: Any?, _ candidate: Any?, terminal: Any?) -> IOSSigningRoundReview? {
+      var value = fixture.review
+      var content = value["content"] as! [String: Any]
+      var members = content["members"] as! [[String: Any]]
+      for index in members.indices {
+        var member = members[index]["review"] as! [String: Any]
+        member["change_index_unusual"] = candidate
+        members[index]["review"] = member
+        members[index]["change_index_unusual"] = terminal
+      }
+      content["members"] = members
+      content["change_index_unusual"] = top
+      value["content"] = content
+      return parseRustSchemaTwoRound(value, binding: fixture.binding)
+    }
+    // Test the native JSON boundary, not the core's graph policy or hashes.
+    for top in [false, true] {
+      for terminal in [false, true] {
+        for candidate in [false, true] {
+          XCTAssertNotNil(parse(top, candidate, terminal: terminal))
+        }
+      }
+    }
+    let consumedIntermediate = parse(false, true, terminal: false)
+    let consumedContent = consumedIntermediate?.review["content"] as? [String: Any]
+    let consumedMember = (consumedContent?["members"] as? [[String: Any]])?.first
+    let candidate = consumedMember?["review"] as? [String: Any]
+    XCTAssertEqual((consumedContent?["change_index_unusual"] as? NSNumber)?.boolValue, false)
+    XCTAssertEqual((consumedMember?["change_index_unusual"] as? NSNumber)?.boolValue, false)
+    XCTAssertEqual((candidate?["change_index_unusual"] as? NSNumber)?.boolValue, true)
+    XCTAssertNil(parse(nil, false, terminal: false))
+    XCTAssertNil(parse(false, nil, terminal: false))
+    XCTAssertNil(parse(false, false, terminal: nil))
+    for bad: Any in [NSNull(), 0, 1, 1.0, "false", [false]] {
+      XCTAssertNil(parse(bad, false, terminal: false))
+      XCTAssertNil(parse(false, bad, terminal: false))
+      XCTAssertNil(parse(false, false, terminal: bad))
+    }
+  }
+
+  func testSingleReviewOpaqueZeroCountsRequireCanonicalClosedTypedArray() {
+    func parse(_ value: Any?) -> IOSSharedSpendReview? {
+      let expected = binding()
+      return reviewBytes(expected, mutate: { $0["opaque_zero_outputs"] = value }).withUnsafeBytes {
+        IOSSharedSpendReview(bytes: UnsafeBufferPointer(
+          start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count), binding: expected)
+      }
+    }
+    // JSON type controls only; Rust separately enforces counts against actions.
+    for value: [[String: Any]] in [
+      [], [["pool": "orchard", "count": 1]], [["pool": "ironwood", "count": 1]],
+      [["pool": "orchard", "count": 1], ["pool": "ironwood", "count": 2]],
+      [["pool": "ironwood", "count": Int(UInt32.max)]],
+    ] {
+      let parsed = parse(value)
+      XCTAssertNotNil(parsed)
+      XCTAssertEqual(parsed?.review["opaque_zero_outputs"] as? NSArray, value as NSArray)
+    }
+    let invalidValues: [Any?] = [
+      nil, NSNull(), false, 0, "[]", [1],
+      [["pool": "orchard"]], [["count": 1]],
+      [["pool": "orchard", "count": 1, "extra": true]],
+      [["pool": "ironwood", "count": 1], ["pool": "orchard", "count": 1]],
+      [["pool": "orchard", "count": 1], ["pool": "orchard", "count": 2]],
+      [["pool": "orchard", "count": 1], ["pool": "ironwood", "count": 1], ["pool": "ironwood", "count": 2]],
+    ]
+    for value in invalidValues { XCTAssertNil(parse(value)) }
+    for pool: Any in ["transparent", "sapling", "Orchard", "", 1, true, NSNull()] {
+      XCTAssertNil(parse([["pool": pool, "count": 1]]))
+    }
+    for count: Any in [0, -1, true, 1.5, "1", NSNull(), Int(UInt32.max) + 1] {
+      XCTAssertNil(parse([["pool": "orchard", "count": count]]))
+    }
+  }
+
+  func testOpaqueZeroCountRejectsIntegralFloatingJsonToken() {
+    let expected = binding()
+    let data = reviewBytes(expected) {
+      $0["opaque_zero_outputs"] = [["pool": "orchard", "count": 1]]
+    }
+    let original = String(data: data, encoding: .utf8)!
+    let altered = original.replacingOccurrences(of: "\"count\":1", with: "\"count\":1.0")
+    XCTAssertNotEqual(altered, original)
+    let parsed = Data(altered.utf8).withUnsafeBytes {
+      IOSSharedSpendReview(bytes: UnsafeBufferPointer(
+        start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count), binding: expected)
+    }
+    XCTAssertNil(parsed)
+  }
+
+  func testPaymentRoundOpaqueZeroCountsExistOnlyInsideRawReview() {
+    let fixture = rustSchemaTwoRoundFixture()
+    func parse(_ value: Any?) -> IOSSigningRoundReview? {
+      var review = fixture.review
+      var content = review["content"] as! [String: Any]
+      var members = content["members"] as! [[String: Any]]
+      var member = members[0]["review"] as! [String: Any]
+      member["opaque_zero_outputs"] = value
+      members[0]["review"] = member
+      content["members"] = members
+      review["content"] = content
+      return parseRustSchemaTwoRound(review, binding: fixture.binding)
+    }
+    XCTAssertNotNil(parse([] as [Any]))
+    XCTAssertNotNil(parse([["pool": "orchard", "count": 1], ["pool": "ironwood", "count": 1]]))
+    XCTAssertNil(parse(nil))
+    XCTAssertNil(parse([["pool": "orchard", "count": true]]))
+    XCTAssertNil(parse([["pool": "orchard", "count": 1], ["pool": "orchard", "count": 1]]))
+    var review = fixture.review
+    var content = review["content"] as! [String: Any]
+    content["opaque_zero_outputs"] = [] as [Any]
+    review["content"] = content
+    XCTAssertNil(parseRustSchemaTwoRound(review, binding: fixture.binding))
+    content.removeValue(forKey: "opaque_zero_outputs")
+    var members = content["members"] as! [[String: Any]]
+    members[0]["opaque_zero_outputs"] = [] as [Any]
+    content["members"] = members
+    review["content"] = content
+    XCTAssertNil(parseRustSchemaTwoRound(review, binding: fixture.binding))
   }
 
   func testIndependentBatchFeeWarningRequiresExactAnyChildBoolean() {

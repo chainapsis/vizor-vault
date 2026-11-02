@@ -155,15 +155,20 @@ class SigningIntentReview extends StatelessWidget {
         voting == null &&
         ((round?.isPayment == true && round!.externalOutgoingZat == 0) ||
             (review != null &&
-                review!.outputs.every(
-                  (output) => output.role != SpendOutputRole.externalPayment,
-                )));
+                review!.outputs
+                    .where((output) => output.amountZat > 0)
+                    .every(
+                      (output) =>
+                          output.role != SpendOutputRole.externalPayment,
+                    )));
     final privacy = voting != null
         ? ScreenCopy.noFundsSent
         : publicRecipient
         ? ScreenCopy.publicRecipientCaution
         : internalOnly
-        ? publicInput
+        ? action == ScreenCopy.youMove
+              ? ScreenCopy.movedWithinWallet
+              : publicInput
               ? ScreenCopy.retainedPublicInputPrivacy
               : crossPool
               ? ScreenCopy.retainedCrossPoolPrivacy

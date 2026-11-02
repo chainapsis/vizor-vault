@@ -33,6 +33,7 @@ enum IOSNativeCopy {
   static var phraseWarning: String {
     text("native_phrase_warning")
   }
+  static var phraseVoiceOverWarning: String { text("native_phrase_voiceover_warning") }
   static var doneViewing: String { text("native_phrase_done") }
   static func recoveryWord(_ position: Int) -> String {
     format("native_recovery_word_number", position)

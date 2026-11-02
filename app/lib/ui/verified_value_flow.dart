@@ -159,7 +159,7 @@ class VerifiedValueFlow extends StatelessWidget {
     final resultTitle = facts.action == ScreenCopy.shield
         ? ScreenCopy.becomesPrivate
         : facts.action == ScreenCopy.move
-        ? ScreenCopy.staysInWallet
+        ? ScreenCopy.movedWithinWallet
         : recipients.isEmpty
         ? ScreenCopy.staysInWallet
         : publicRecipient

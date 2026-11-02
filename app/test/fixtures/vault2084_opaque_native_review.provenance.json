@@ -1,0 +1,7 @@
+{
+  "source": "generate_protocol_v1_fixtures/runtime-inputs/native-corpus-qr/testnet-ordinary/expected-review.json",
+  "source_sha256": "8325767a866d4512df9fb3a322f243b45880efbcc1412bc806d489ed259d7c02",
+  "evidence": "actual vault-mobile native JSON from the public request admitted by current Core; byte-for-byte copy, no hash or field editing",
+  "pczt_family": "public native-producer ordinary testnet",
+  "real_wallet_data": false
+}

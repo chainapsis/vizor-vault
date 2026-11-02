@@ -47,9 +47,10 @@ typedef UnifiedSelectionPreparer = PreparedUnifiedSelection Function(
 );
 
 final class _UnifiedOperation {
-  _UnifiedOperation(this.id);
+  _UnifiedOperation(this.id, this.purpose);
 
   final String id;
+  final UnifiedScanPurpose purpose;
   Future<UnifiedScanSession>? start;
   UnifiedScanSession? session;
   QrLifetime? lifetime;
@@ -161,6 +162,7 @@ final class UnifiedScanController extends ChangeNotifier {
     'invalid_input',
     'binding_mismatch',
     'signing_failed',
+    'scan_purpose_request_not_allowed',
   };
   static const _localSupportCodes = {
     _genericSupportCode,
@@ -184,6 +186,8 @@ final class UnifiedScanController extends ChangeNotifier {
   late final StreamSubscription<String> _privacy;
 
   _UnifiedOperation? _operation;
+  UnifiedScanPurpose _purpose = UnifiedScanPurpose.any;
+  UnifiedScanPurpose get purpose => _purpose;
   Timer? _timeout;
   Completer<void>? _resume;
   int _generation = 0;
@@ -253,8 +257,10 @@ final class UnifiedScanController extends ChangeNotifier {
           operation.privacyStartedCleanup &&
           operation.cleanup != null);
 
-  Future<void> start() async {
+  Future<void> start({UnifiedScanPurpose? purpose}) async {
     if (!canStart) return;
+    if (purpose != null) _purpose = purpose;
+    final scanPurpose = _purpose;
     _settledOutcome = null;
     _terminalFailure = null;
     _inactiveEvent = null;
@@ -288,11 +294,11 @@ final class UnifiedScanController extends ChangeNotifier {
       return;
     }
 
-    final current = _UnifiedOperation(newPrivateOperationId());
+    final current = _UnifiedOperation(newPrivateOperationId(), scanPurpose);
     _operation = current;
     phase = UnifiedScanPhase.starting;
     _notify();
-    final pending = _service.start(current.id);
+    final pending = _service.start(current.id, purpose: current.purpose);
     current.start = pending;
     try {
       final session = await pending;
@@ -499,6 +505,10 @@ final class UnifiedScanController extends ChangeNotifier {
           await _closeForFailure(current, const NativeFailure('expired'));
         }
         return;
+      }
+      if (current.purpose == UnifiedScanPurpose.address &&
+          selection is UnifiedRequestSelection) {
+        throw const NativeFailure('scan_purpose_request_not_allowed');
       }
       final prepared = prepareSelection(selection);
       if (prepared.selectedHandle != selection.selectedHandle) {
@@ -943,6 +953,9 @@ final class UnifiedScanController extends ChangeNotifier {
     'expired' => expiredMessage,
     'camera_permission' => const ControllerMessage(
       ControllerMessageCode.cameraPermissionRequired,
+    ),
+    'scan_purpose_request_not_allowed' => const ControllerMessage(
+      ControllerMessageCode.unifiedScanSigningRequest,
     ),
     'network_mismatch' => networkMismatchMessage,
     'invalid_input' => SharedRequestController.invalidInputMessage,

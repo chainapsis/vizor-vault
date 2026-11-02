@@ -40,6 +40,7 @@ enum ControllerMessageCode {
   responseHidden,
   unifiedScanGuidance,
   unifiedScanUnsupported,
+  unifiedScanSigningRequest,
   unifiedScanCleanupUnconfirmed,
   unifiedScanExpired,
   unifiedScanNetworkMismatch,

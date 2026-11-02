@@ -18,7 +18,7 @@ class UnifiedScanContractTest {
         ByteBuffer.allocate(44).putInt(status).put(ByteArray(32) { 5 }).putInt(unique).putInt(expected).array()
 
     @Test fun exactMethodsRequireNonzeroIdentitiesPositiveIntegerGenerationAndClosedKeys() {
-        assertNotNull(UnifiedScanCommand.parse("startUnifiedScan", mapOf("version" to 1, "id" to id)))
+        assertNotNull(UnifiedScanCommand.parse("startUnifiedScan", mapOf("version" to 2, "id" to id, "purpose" to "any")))
         for (method in listOf("adoptUnifiedScan", "cancelUnifiedScan", "acknowledgeUnifiedScanCancelledHidden")) {
             assertNotNull(UnifiedScanCommand.parse(method, command()))
             for (value in listOf<Any>(0, -1, 1.0, true, "7")) {
@@ -31,7 +31,31 @@ class UnifiedScanContractTest {
         assertNull(UnifiedScanCommand.parse("acknowledgeUnifiedScanSelection", command("selection" to "request", "selectedHandle" to handle)))
         assertNull(UnifiedScanCommand.parse("acknowledgeUnifiedScanSelection", command("selection" to "other", "selectedHandle" to selected)))
         assertNull(UnifiedScanCommand.parse("startUnifiedScan", mapOf("version" to true, "id" to id)))
-        assertNull(UnifiedScanCommand.parse("startUnifiedScan", mapOf("version" to 1, "id" to "0".repeat(64))))
+        assertNull(UnifiedScanCommand.parse("startUnifiedScan", mapOf("version" to 2, "id" to "0".repeat(64), "purpose" to "any")))
+    }
+
+    @Test fun startAloneRequiresVersionTwoAndAnExplicitClosedPurpose() {
+        val start = mapOf<String, Any?>("version" to 2, "id" to id, "purpose" to "any")
+        for ((wire, purpose) in listOf("any" to UnifiedScanPurpose.ANY, "address" to UnifiedScanPurpose.ADDRESS)) {
+            assertEquals(purpose, UnifiedScanCommand.parse("startUnifiedScan", start + ("purpose" to wire))?.purpose)
+        }
+        for (version in listOf<Any?>(null, 1, 3, 2L, 2.0, true, "2")) {
+            assertNull(UnifiedScanCommand.parse("startUnifiedScan", start + ("version" to version)))
+        }
+        for (purpose in listOf<Any?>(null, "", "request", "ADDRESS", true, 1, listOf("address"))) {
+            assertNull(UnifiedScanCommand.parse("startUnifiedScan", start + ("purpose" to purpose)))
+        }
+        assertNull(UnifiedScanCommand.parse("startUnifiedScan", start - "purpose"))
+        assertNull(UnifiedScanCommand.parse("startUnifiedScan", start + ("extra" to "not allowed")))
+        assertNull(UnifiedScanCommand.parse("startUnifiedScan", mapOf("version" to 1, "id" to id)))
+        for (method in UnifiedScanCommand.methods - "startUnifiedScan") {
+            assertNull(UnifiedScanCommand.parse(method, command() + ("version" to 2)))
+        }
+        for (method in listOf("adoptUnifiedScan", "cancelUnifiedScan", "acknowledgeUnifiedScanCancelledHidden")) {
+            assertNotNull(UnifiedScanCommand.parse(method, command()))
+            assertNull(UnifiedScanCommand.parse(method, command() + ("version" to 2)))
+            assertNull(UnifiedScanCommand.parse(method, command() + ("purpose" to "any")))
+        }
     }
 
     @Test fun oldAdoptionNameIsRejectedInsteadOfFallingBack() {

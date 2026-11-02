@@ -1,3 +1,5 @@
+import '../data/unified_scan_service.dart' show UnifiedScanPurpose;
+
 import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
@@ -48,6 +50,8 @@ final class UnifiedScanScreen extends StatelessWidget {
       final message = controller.message == null
           ? transferring
                 ? ScreenCopy.openingRequest
+                : controller.purpose == UnifiedScanPurpose.address
+                ? ScreenCopy.checkReceivingAddress
                 : controllerMessageText(UnifiedScanController.guidance)
           : controllerMessageText(controller.message!);
       return SharedScanPresentation(

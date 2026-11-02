@@ -25,6 +25,7 @@ enum AppMessage {
   setupDenied,
   setupCleanupUncertain,
   setupIncomplete,
+  setupInterrupted,
   phraseHidden,
   phraseCancelled,
   custodyCleanupUncertain,

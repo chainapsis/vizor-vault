@@ -60,6 +60,12 @@ pub const PROVISIONAL_MAX_REVIEW_CBOR_BYTES: usize = 64 * 1024;
 /// Fixed ZIP-317 revision-0 comparison baseline, not a signing fee limit.
 pub const ZIP317_REV0_MARGINAL_FEE_ZAT: u64 = 5_000;
 const ZIP317_REV0_GRACE_ACTIONS: u32 = 2;
+/// Display-only recovery warning boundary for terminal transparent change.
+///
+/// This is not an address admission limit. The highest non-hardened index
+/// remains valid and signable; values strictly greater than this boundary are
+/// surfaced to the user because an ordinary restore may not scan that far.
+pub const TRANSPARENT_CHANGE_INDEX_WARNING_THRESHOLD: u32 = 1_000;
 /// Host-side proof/finalization budget. It is intentionally separate from the compact
 /// signer PCZT budget: frozen valid proven PCZTs are already larger than 64 KiB.
 /// This is a conservative PoC allocation guard, not a measured phone capability.
@@ -334,6 +340,14 @@ pub struct ActionCountV2 {
     pub actions: u32,
 }
 
+/// Count of admitted zero-value shielded outputs whose optional address and
+/// memo facts were not both available for a truthful typed review row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpaqueZeroOutputCountV2 {
+    pub pool: ReviewPoolV2,
+    pub count: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResourceUsageV2 {
     pub signer_pczt_bytes: u32,
@@ -360,10 +374,16 @@ pub struct SpendReviewV2 {
     /// Present only in the separately authorized schema-3 operation profile.
     pub transparent_inputs: Vec<ReviewedTransparentInput>,
     pub outputs: Vec<SpendOutputV2>,
+    pub opaque_zero_outputs: Vec<OpaqueZeroOutputCountV2>,
     pub pool_balances: Vec<PoolBalanceV2>,
     pub fee_zat: u64,
     pub conventional_fee_zat: u64,
     pub fee_overpay_zat: u64,
+    /// Rust-verified transaction-local Internal-scope change index warning.
+    ///
+    /// A signing-round aggregate may clear this member fact when the output is
+    /// consumed by any verified manifest edge, including a later round.
+    pub change_index_unusual: bool,
     pub external_payment_zat: u64,
     pub external_debit_zat: u64,
     pub required_signatures: Vec<SignatureLocationV2>,
@@ -375,6 +395,24 @@ impl SpendReviewV2 {
     pub fn fee_above_standard(&self) -> bool {
         fee_above_zip317_rev0(self.fee_zat, self.resource_usage.total_actions)
     }
+}
+
+pub(crate) fn transparent_change_index_unusual_at(
+    output: &ReviewedTransparentOutput,
+    threshold: u32,
+) -> bool {
+    matches!(
+        output.classification,
+        TransparentOutputClassification::VerifiedChange {
+            scope: crate::transparent_inputs::TransparentInputScope::Internal,
+            child_index,
+            ..
+        } if child_index > threshold
+    )
+}
+
+pub(crate) fn transparent_change_index_unusual(output: &ReviewedTransparentOutput) -> bool {
+    transparent_change_index_unusual_at(output, TRANSPARENT_CHANGE_INDEX_WARNING_THRESHOLD)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -654,6 +692,7 @@ struct PoolAnalysis {
     required: Vec<SignatureLocationV2>,
     input_zat: u64,
     output_zat: u64,
+    opaque_zero_output_count: u32,
     action_count: usize,
     required_input_dependencies: Vec<VerifiedShieldedInputFactV2>,
     verified_output_dependencies: Vec<VerifiedShieldedOutputFactV2>,
@@ -818,6 +857,10 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
 
     let transparent_output_analysis =
         analyze_transparent_outputs(policy.network, &pczt, transparent_context)?;
+    let change_index_unusual = transparent_output_analysis
+        .facts
+        .iter()
+        .any(transparent_change_index_unusual);
     if (orchard.input_zat != 0 || ironwood.input_zat != 0)
         && transparent_output_analysis
             .review
@@ -845,6 +888,14 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     if review_items > policy.max_review_items {
         return Err(SpendError::ResourceReviewItems);
     }
+
+    let opaque_zero_outputs = [
+        (ReviewPoolV2::Orchard, orchard.opaque_zero_output_count),
+        (ReviewPoolV2::Ironwood, ironwood.opaque_zero_output_count),
+    ]
+    .into_iter()
+    .filter_map(|(pool, count)| (count != 0).then_some(OpaqueZeroOutputCountV2 { pool, count }))
+    .collect();
 
     let mut dependency_inputs = orchard.required_input_dependencies;
     dependency_inputs.extend(ironwood.required_input_dependencies);
@@ -944,6 +995,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         inputs,
         transparent_inputs,
         outputs,
+        opaque_zero_outputs,
         pool_balances: vec![
             pool_balance(ReviewPoolV2::Orchard, orchard.input_zat, orchard.output_zat),
             pool_balance(
@@ -960,6 +1012,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         fee_zat,
         conventional_fee_zat,
         fee_overpay_zat,
+        change_index_unusual,
         external_payment_zat,
         external_debit_zat,
         required_signatures: required,
@@ -1525,6 +1578,7 @@ fn analyze_pool(
     let mut required = Vec::new();
     let mut input_zat = 0u64;
     let mut output_zat = 0u64;
+    let mut opaque_zero_output_count = 0u32;
     let mut action_count = 0usize;
     let mut declared = None;
     let mut required_input_dependencies = Vec::new();
@@ -1694,13 +1748,76 @@ fn analyze_pool(
                     has_base_internal_marker = true;
                 }
                 if output_value == 0 {
+                    let complete_review = (|| {
+                        let recipient = action.output().recipient().as_ref()?;
+                        let owned_scope = fvk.scope_for_address(recipient);
+                        let (role, address) = match owned_scope {
+                            Some(Scope::External) => (
+                                OutputRoleV2::OwnedExternalPayment,
+                                orchard_only_address(policy.network, recipient),
+                            ),
+                            Some(Scope::Internal) => (
+                                OutputRoleV2::OwnedInternal,
+                                orchard_only_address(policy.network, recipient),
+                            ),
+                            None => {
+                                let address = action.output().user_address().as_ref()?;
+                                crate::verify_user_address(policy.network, address, recipient)
+                                    .ok()?;
+                                (OutputRoleV2::ExternalPayment, address.clone())
+                            }
+                        };
+                        let memo = memos.get(index).and_then(|memo| *memo)?;
+                        let memo_kind = match classify_memo(memo).ok()? {
+                            MemoKind::Empty => SpendMemoKindV2::Empty,
+                            MemoKind::Text => SpendMemoKindV2::Text,
+                            MemoKind::Arbitrary => SpendMemoKindV2::Arbitrary,
+                        };
+                        let address_kind = classify_address_kind(policy.network, &address).ok()?;
+                        Some((role, address, memo, memo_kind, address_kind))
+                    })();
+                    let Some((role, address, memo, memo_kind, address_kind)) = complete_review
+                    else {
+                        opaque_zero_output_count = opaque_zero_output_count
+                            .checked_add(1)
+                            .ok_or_else(|| custom("opaque zero-output count overflow"))?;
+                        verified_output_dependencies.push(VerifiedShieldedOutputFactV2 {
+                            pool,
+                            action_index: index as u32,
+                            value_zat: 0,
+                            receiver: None,
+                            role: None,
+                            note_commitment: output_commitment,
+                        });
+                        continue;
+                    };
+                    let recipient = action
+                        .output()
+                        .recipient()
+                        .as_ref()
+                        .expect("complete zero-output review checked the recipient");
+                    let receiver = recipient.to_raw_address_bytes();
                     verified_output_dependencies.push(VerifiedShieldedOutputFactV2 {
                         pool,
                         action_index: index as u32,
                         value_zat: 0,
+                        // Preserve the graph fact: zero-value outputs are not
+                        // promoted into dependency edges by display metadata.
                         receiver: None,
                         role: None,
                         note_commitment: output_commitment,
+                    });
+                    outputs.push(SpendOutputV2 {
+                        pool,
+                        action_index: index as u32,
+                        role,
+                        address_kind,
+                        receiver_kind: ReceiverKindV2::Orchard,
+                        address,
+                        receiver: receiver.to_vec(),
+                        amount_zat: 0,
+                        memo: Some(memo.to_vec()),
+                        memo_kind,
                     });
                     continue;
                 }
@@ -1798,6 +1915,7 @@ fn analyze_pool(
         required,
         input_zat,
         output_zat,
+        opaque_zero_output_count,
         action_count,
         required_input_dependencies,
         verified_output_dependencies,
@@ -2119,7 +2237,7 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
 
     let mut e = minicbor::Encoder::new(Vec::new());
     let result: Result<(), CborError> = (|| {
-        e.array(if review.schema_version == 3 { 23 } else { 22 })?
+        e.array(if review.schema_version == 3 { 25 } else { 23 })?
             .u8(review.schema_version)?
             .bytes(&review.request_id)?
             .bytes(&review.request_digest)?
@@ -2172,6 +2290,11 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
             e.u8(memo_kind(output.memo_kind))?;
         }
 
+        e.array(review.opaque_zero_outputs.len() as u64)?;
+        for count in &review.opaque_zero_outputs {
+            e.array(2)?.u8(pool(count.pool))?.u32(count.count)?;
+        }
+
         e.array(review.pool_balances.len() as u64)?;
         for balance in &review.pool_balances {
             e.array(4)?
@@ -2182,8 +2305,11 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
         }
         e.u64(review.fee_zat)?
             .u64(review.conventional_fee_zat)?
-            .u64(review.fee_overpay_zat)?
-            .u64(review.external_payment_zat)?
+            .u64(review.fee_overpay_zat)?;
+        if review.schema_version == 3 {
+            e.bool(review.change_index_unusual)?;
+        }
+        e.u64(review.external_payment_zat)?
             .u64(review.external_debit_zat)?;
 
         e.array(review.required_signatures.len() as u64)?;
@@ -2312,6 +2438,58 @@ pub enum SpendError {
 
 #[cfg(test)]
 mod tests {
+    fn transparent_output_with_classification(
+        classification: TransparentOutputClassification,
+    ) -> ReviewedTransparentOutput {
+        ReviewedTransparentOutput {
+            action_index: 0,
+            value_zat: 1,
+            script_pubkey: vec![0x51],
+            classification,
+        }
+    }
+
+    #[test]
+    fn transparent_change_warning_is_internal_only_and_strictly_above_threshold() {
+        use crate::transparent_inputs::TransparentInputScope;
+
+        for (child_index, expected) in [(999, false), (1_000, false), (1_001, true)] {
+            let output = transparent_output_with_classification(
+                TransparentOutputClassification::VerifiedChange {
+                    pubkey: [0x02; 33],
+                    scope: TransparentInputScope::Internal,
+                    child_index,
+                },
+            );
+            assert_eq!(transparent_change_index_unusual(&output), expected);
+        }
+
+        let maximum = transparent_output_with_classification(
+            TransparentOutputClassification::VerifiedChange {
+                pubkey: [0x02; 33],
+                scope: TransparentInputScope::Internal,
+                child_index: 0x7fff_ffff,
+            },
+        );
+        assert!(transparent_change_index_unusual(&maximum));
+
+        for classification in [
+            TransparentOutputClassification::OwnedExternal {
+                pubkey: [0x02; 33],
+                child_index: 1_001,
+            },
+            TransparentOutputClassification::VerifiedChange {
+                pubkey: [0x02; 33],
+                scope: TransparentInputScope::Ephemeral,
+                child_index: 1_001,
+            },
+            TransparentOutputClassification::External,
+        ] {
+            let output = transparent_output_with_classification(classification);
+            assert!(!transparent_change_index_unusual(&output));
+        }
+    }
+
     #[test]
     fn validated_spend_pczt_uses_movable_zeroizing_ownership() {
         let validated = fixture("ordinary-zero-change");
@@ -2387,6 +2565,26 @@ mod tests {
             SpendScopeV2::Single,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn fully_verified_zero_output_is_reviewed_without_blocking_signing() {
+        let validated = fixture("ordinary-zero-change");
+        assert!(
+            validated
+                .review()
+                .outputs
+                .iter()
+                .any(|output| output.amount_zat == 0)
+        );
+        assert!(validated.review().opaque_zero_outputs.is_empty());
+        assert!(validated.verified_facts().shielded_outputs().iter().any(
+            |output| output.value_zat() == 0
+                && output.receiver().is_none()
+                && output.role().is_none()
+        ));
+        let result = sign_operation_member(validated, &SEED).unwrap();
+        assert!(!result.signatures.is_empty());
     }
 
     fn canonical_addresses_around_review_limit(

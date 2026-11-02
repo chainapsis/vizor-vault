@@ -4715,6 +4715,7 @@ final class VaultTests: XCTestCase {
     var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
     var capture = IOSPhraseViewController.CaptureState.safe
     var focusCount = 0
+    var announcements: [String] = []
     onMain {
       let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }!
@@ -4726,6 +4727,11 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(result.failure, .cancelled); done.fulfill()
       }
       controller.setTestCapture { capture }
+      controller.testVoiceOverNotice.testIsVoiceOverRunning = { true }
+      controller.testVoiceOverNotice.testAnnouncement = { [weak controller] message in
+        XCTAssertTrue(controller?.testShieldVisible == true)
+        announcements.append(message)
+      }
       controller.testScreenFocus = { target in
         focusCount += 1
         XCTAssertEqual((target as? UILabel)?.text, "Your recovery words")
@@ -4762,6 +4768,9 @@ final class VaultTests: XCTestCase {
     wait(for: [focused], timeout: 8)
     onMain {
       XCTAssertEqual(focusCount, 1)
+      controller.testCaptureChanged()
+      controller.testCaptureChanged()
+      XCTAssertEqual(announcements, [IOSNativeCopy.phraseVoiceOverWarning])
       XCTAssertFalse(controller.testShieldVisible)
       XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
         .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true }.count, 24)
@@ -5343,8 +5352,19 @@ final class VaultTests: XCTestCase {
     create(coordinator)
     let reads = keys.readPolicies.count
     let id = String(repeating: "d", count: 64)
+    for invalid: [String: Any] in [
+      ["version": 1, "id": id],
+      ["version": 1, "id": id, "purpose": "any"],
+      ["version": 2, "id": id],
+      ["version": 2, "id": id, "purpose": "request"],
+    ] {
+      XCTAssertEqual((bridgeCall(messenger, "startUnifiedScan", invalid) as? FlutterError)?.code,
+        "invalid_argument")
+      XCTAssertFalse(gate.hasForeignOwner(nil))
+      XCTAssertEqual(keys.readPolicies.count, reads)
+    }
     let started = try XCTUnwrap(bridgeCall(messenger, "startUnifiedScan",
-      ["version": 1, "id": id]) as? [String: Any])
+      ["version": 2, "id": id, "purpose": "any"]) as? [String: Any])
     let sourceHandle = try XCTUnwrap(started["handle"] as? String)
     let generation = try XCTUnwrap(started["generation"])
     var platform: IOSQrCameraPlatformView!
@@ -5448,7 +5468,7 @@ final class VaultTests: XCTestCase {
 
     let freshId = String(repeating: "e", count: 64)
     let fresh = try XCTUnwrap(bridgeCall(messenger, "startUnifiedScan",
-      ["version": 1, "id": freshId]) as? [String: Any])
+      ["version": 2, "id": freshId, "purpose": "any"]) as? [String: Any])
     let freshHandle = try XCTUnwrap(fresh["handle"] as? String)
     XCTAssertNotEqual(freshHandle, sourceHandle)
     let freshCommand: [String: Any] = ["version": 1, "id": freshId,

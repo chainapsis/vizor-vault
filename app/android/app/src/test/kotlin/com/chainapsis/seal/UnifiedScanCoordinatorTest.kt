@@ -28,7 +28,7 @@ class UnifiedScanCoordinatorTest {
         val registrationElapsed: Long = 0) {
         val id = "1".repeat(64); val alias = "2".repeat(64); val selectedAlias = "3".repeat(64)
         val scheduler = UnifiedScheduler()
-        val gate = AndroidVaultStorageGate(); val root = gate.reserveOwner()
+        val gate = AndroidVaultStorageGate(); var root = gate.reserveOwner()
         val cameras = CameraAdmissionRegistry()
         val events = mutableListOf<Map<String, Any?>>()
         var physical: CameraAdmission? = null
@@ -36,7 +36,7 @@ class UnifiedScanCoordinatorTest {
         var captureUse: AndroidVaultStorageGate.Use? = null
         var stops = 0; var releasedViews = 0; var rootReleases = 0; var registrations = 0; var rebinds = 0
         var rejectedSelected = 0
-        var adopted = 0; var nativeCancelled = 0; var targetCancelled = 0; var targetHidden = 0; var stoppedSelected = 0
+        var adopted = 0; var requestTargetEntries = 0; var nativeCancelStatus = 0; var nativeCancelled = 0; var targetCancelled = 0; var targetHidden = 0; var stoppedSelected = 0
         var targetOwned = false; var foreground = true; var validAddress = false; var nullAdoption = false
         var urMessageType = VaultUrMessageType.ROUND_REQUEST.nativeValue
         var afterNativeAdopt: (() -> Unit)? = null
@@ -71,11 +71,12 @@ class UnifiedScanCoordinatorTest {
                     .put(ByteArray(32) { 2 }).putInt(1).putInt(if (ready) 1 else 3)
                     .putInt(if (timed) 1 else 2).putInt(if (timed) 100 else 0).putInt(if (ready) 3 else 1).array()
             }
-            override fun cancel(neutral: ByteArray): Int { nativeCancelled++; return 0 }
+            override fun cancel(neutral: ByteArray): Int { nativeCancelled++; return nativeCancelStatus }
         }
         val target = object : UnifiedScanTarget {
             private fun request(id: String, unique: Int, expected: Int, signingRound: Boolean,
                 lifetime: AndroidQrLifetime, capture: ScanCaptureRecord, activate: Boolean): Result<Map<String, Any?>> = runCatching {
+                requestTargetEntries++
                 if (!activate) throw VaultFailure(VaultFailureCode.CANCELLED)
                 capture.selectRequest(
                     capture.source,
@@ -121,7 +122,7 @@ class UnifiedScanCoordinatorTest {
             if (begun && withCapture) {
                 val admission = cameras.reserve(42, it)!!; physical = admission
                 captureUse = root.acquireUse()
-                val record = ScanCaptureRecord(ScanCaptureSource(1, id, alias, 1, admission), object : ScanCaptureResources {
+                val record = ScanCaptureRecord(ScanCaptureSource(1, id, it, registrations.toLong(), admission), object : ScanCaptureResources {
                     override fun stop(record: ScanCaptureRecord) { stops++ }
                     override fun rebindConsumer(record: ScanCaptureRecord, previous: Long, next: Long): Boolean {
                         rebinds++; return previous == 1L && next == 2L
@@ -141,9 +142,9 @@ class UnifiedScanCoordinatorTest {
             { id, handle, generation -> capture?.takeIf { it.source.id == id && it.source.handle == handle && it.source.generation == generation } },
             { record, binding -> cameras.transferConsumer(record.source.admission, binding.handle) != null && record.rebindSelectedConsumer(binding) },
             { record -> if (cameras.recordFor(record.source.admission) === record) cameras.complete(record.source.admission) else !cameras.hasOwner },
-            { alias })
-        fun start() = coordinator.start(id).getOrThrow()
-        fun command(method: String = "adoptUnifiedScan") = UnifiedScanCommand(method, id, alias, 1)
+            { if (registrations == 0) alias else "4".repeat(64) })
+        fun start(purpose: UnifiedScanPurpose = UnifiedScanPurpose.ANY) = coordinator.start(id, purpose).getOrThrow()
+        fun command(method: String = "adoptUnifiedScan") = UnifiedScanCommand(method, id, physical?.handle ?: alias, registrations.toLong())
         fun frame(text: String = "ur:test-request/public") = coordinator.frame(physical!!, text.encodeToByteArray())
         fun adopt(done: (Result<Map<String, Any?>>) -> Unit) = coordinator.adopt(command(), done)
         fun adoptNow(): Map<String, Any?> { var result: Result<Map<String, Any?>>? = null; adopt { result = it }; return result!!.getOrThrow() }
@@ -291,6 +292,81 @@ class UnifiedScanCoordinatorTest {
             assertEquals(1, f.nativeCancelled)
         }
     }
+    @Test fun addressPurposeRejectsAllSigningFamiliesBeforeAdoptionAndWaitsForExactClosure() {
+        for (type in listOf(VaultUrMessageType.SIGN_REQUEST, VaultUrMessageType.BATCH_REQUEST, VaultUrMessageType.ROUND_REQUEST)) {
+            val f = Fixture(); f.urMessageType = type.nativeValue
+            val session = f.start(UnifiedScanPurpose.ADDRESS)
+            assertEquals(1, session["version"])
+            assertFalse(session.containsKey("purpose"))
+            val oldAdmission = f.physical!!
+            val bytes = "ur:test-request/public".encodeToByteArray()
+            assertTrue(f.coordinator.frame(oldAdmission, bytes))
+            assertTrue(bytes.all { it == 0.toByte() })
+            assertEquals("error", f.events.single()["phase"])
+            assertEquals("scan_purpose_request_not_allowed", (f.events.single()["result"] as Map<*, *>)["code"])
+            assertEquals(0, f.adopted); assertEquals(0, f.requestTargetEntries)
+            assertFalse(f.targetOwned); assertTrue(f.coordinator.hasOwner)
+            assertFalse(f.coordinator.hasCleanupFault)
+            assertTrue(f.root.isCurrent); assertEquals(1, f.stops)
+            assertTrue(f.coordinator.start(f.id, UnifiedScanPurpose.ANY).isFailure)
+            val late = "ur:test-request/late".encodeToByteArray()
+            assertFalse(f.coordinator.frame(oldAdmission, late))
+            assertTrue(late.all { it == 0.toByte() })
+            var adopted: Result<Map<String, Any?>>? = null
+            f.adopt { adopted = it }
+            assertTrue(adopted!!.isFailure)
+            assertEquals(0, f.adopted); assertEquals(0, f.requestTargetEntries)
+            var cancelled: Result<Map<String, Any?>>? = null
+            f.cancel { cancelled = it }; assertNull(cancelled)
+            f.stopped()
+            assertEquals("revoked", cancelled!!.getOrThrow()["status"])
+            assertEquals(1, f.nativeCancelled); assertEquals(0, f.targetCancelled)
+            assertTrue(f.root.isCurrent); assertTrue(f.coordinator.hasOwner)
+            var hidden: Result<Map<String, Any?>>? = null
+            f.hidden { hidden = it }
+            assertEquals("closed", hidden!!.getOrThrow()["status"])
+            assertFalse(f.root.isCurrent); assertFalse(f.coordinator.hasOwner)
+            assertFalse(f.cameras.hasOwner); assertEquals(1, f.rootReleases)
+            assertEquals(1, f.releasedViews); assertFalse(f.coordinator.hasCleanupFault)
+            f.root = f.gate.reserveOwner()
+            val next = f.start(UnifiedScanPurpose.ANY)
+            assertEquals(2L, next["generation"])
+            val stale = "ur:test-request/stale".encodeToByteArray()
+            assertFalse(f.coordinator.frame(oldAdmission, stale))
+            assertTrue(stale.all { it == 0.toByte() })
+            assertTrue(f.frame()); f.adoptNow()
+            assertEquals(1, f.adopted); assertEquals(1, f.requestTargetEntries)
+            assertTrue(f.targetOwned)
+        }
+    }
+
+    @Test fun addressPurposeStillAdoptsAndVerifiesAddressQrNormally() {
+        val f = Fixture(); f.validAddress = true
+        f.start(UnifiedScanPurpose.ADDRESS)
+        assertTrue(f.frame("u".repeat(100)))
+        assertTrue(f.events.isEmpty()); assertEquals(1, f.stops)
+        f.stopped()
+        assertEquals("candidate", f.events.single()["phase"])
+        val selected = f.adoptNow()
+        assertEquals("address", selected["selection"])
+        assertTrue(f.ack("address").isSuccess)
+        assertEquals(1, f.adopted); assertEquals(0, f.requestTargetEntries)
+        assertFalse(f.coordinator.hasOwner); assertTrue(f.targetOwned)
+    }
+
+    @Test fun failedWrongPurposeCleanupCannotReopenAScanner() {
+        val f = Fixture(); f.nativeCancelStatus = 1
+        f.start(UnifiedScanPurpose.ADDRESS); f.frame()
+        f.stopped()
+        assertTrue(f.coordinator.hasCleanupFault)
+        var hidden: Result<Map<String, Any?>>? = null
+        f.hidden { hidden = it }
+        assertTrue(hidden!!.isFailure)
+        assertTrue(f.coordinator.start(f.id, UnifiedScanPurpose.ANY).isFailure)
+        assertEquals(1, f.registrations); assertEquals(0, f.adopted)
+        assertEquals(0, f.requestTargetEntries)
+    }
+
     @Test fun cancelJoinsPhysicalAndNativeCleanupThenKeepsCustodyUntilTheHiddenAck() {
         val f = Fixture(); f.start(); f.frame(); f.adoptNow(); f.deferTargetCancel = true
         var cancelled: Result<Map<String, Any?>>? = null; f.cancel { cancelled = it }

@@ -13,6 +13,7 @@ import 'package:vault/data/account_service.dart';
 import 'package:vault/data/address_service.dart';
 import 'package:vault/data/app_version_service.dart';
 import 'package:vault/data/linked_tex_review.dart';
+import 'package:vault/data/native_spend_review.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/data/qr_lifetime.dart';
@@ -38,6 +39,7 @@ import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/signing_intent_review.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/spend_review_body.dart';
+import 'package:vault/ui/spend_review_details.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 import 'package:vault/ui/vault_problem.dart' show RecoveryTopic;
@@ -403,6 +405,39 @@ Widget _longAmountDetailsFrame(CaptureViewport viewport, GlobalKey boundary) =>
       ),
     );
 
+List<int> _identityHex(String value) => [
+  for (var offset = 0; offset < value.length; offset += 2)
+    int.parse(value.substring(offset, offset + 2), radix: 16),
+];
+
+Widget _opaqueZeroDetailsFrame(CaptureViewport viewport, GlobalKey boundary) {
+  final source = File('test/fixtures/vault2084_opaque_native_review.json')
+      .readAsStringSync();
+  final raw = Map<String, dynamic>.from(jsonDecode(source) as Map);
+  final native = NativeSpendReview.decodeJson(
+    source,
+    identity: NativeSpendReviewIdentity(
+      requestId: _identityHex(raw['request_id'] as String),
+      requestDigest: _identityHex(raw['request_digest'] as String),
+      accountCommitment: _identityHex(raw['account_commitment'] as String),
+      reviewHash: _identityHex(raw['review_hash'] as String),
+      effectHash: _identityHex(raw['effect_hash'] as String),
+      shieldedSighash: _identityHex(raw['shielded_sighash'] as String),
+    ),
+  );
+  final review = native.review;
+  return _reviewFrame(
+    viewport,
+    boundary,
+    title: ScreenCopy.transactionDetails,
+    body: SpendReviewDetails(
+      review: review,
+      outputs: verifiedSpendOutputs(review, AccountDisplayName.defaultAccount0),
+      singleSendAccountLabel: AccountDisplayName.defaultAccount0.signingLabel,
+    ),
+  );
+}
+
 Map<String, Object?> _entry({
   required String flow,
   required int step,
@@ -494,6 +529,21 @@ final _requestFailureStates = <String, _ExpectedCatalogState>{
 };
 
 void _assertExpectedCatalogState(WidgetTester tester, String id) {
+  if (id == '2084-opaque-zero-details') {
+    expect(find.byType(SpendReviewDetails), findsOneWidget, reason: id);
+    expect(
+      find.byKey(const ValueKey('opaque-zero-output-orchard')),
+      findsOneWidget,
+      reason: id,
+    );
+    expect(
+      find.byKey(const ValueKey('opaque-zero-output-ironwood')),
+      findsOneWidget,
+      reason: id,
+    );
+    expect(find.text(ScreenCopy.outputs), findsWidgets, reason: id);
+    return;
+  }
   if (id == 'recovery-expired' || id == 'vault-problem-network-mismatch') {
     expect(
       find.text(
@@ -967,6 +1017,11 @@ void main() {
 
     for (final viewport in [..._phoneViewports, ..._denseViewports]) {
       await _selectCatalogNetwork(1);
+      await capture(
+        '2084-opaque-zero-details',
+        viewport,
+        (boundary) async => _opaqueZeroDetailsFrame(viewport, boundary),
+      );
       await capture('storage-opening', viewport, (boundary) async {
         final signer = VaultController(CustodyObservationNative());
         final app = AppController(

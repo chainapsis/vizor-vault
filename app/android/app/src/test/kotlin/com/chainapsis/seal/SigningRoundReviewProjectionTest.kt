@@ -35,19 +35,19 @@ class SigningRoundReviewProjectionTest {
         assertTrue(valid(projection()))
     }
 
-    @Test fun acceptsTheRustFeeWarningProjectionWithOriginalNativeFacts() {
+    @Test fun acceptsTheStoredPresentationDtoWithPinnedProjectionBytes() {
         val bytes = javaClass.getResourceAsStream("/round-review-schema2.json")!!.use { it.readBytes() }
-        assertEquals(6418, bytes.size)
+        assertEquals(6530, bytes.size)
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
-        assertEquals("dc518aac204715089d36dfa62352392f8ff500d52b2b535bc243577bee3fc4fc", digest)
-        val native = actualRustSchema2PaymentReview()
-        assertEquals(1, native["roundCount"])
-        assertTrue(validSigningRoundReview(native, native["review_binding"] as String) { "mainnet" })
+        assertEquals("4f756a0ffb7c73be6c12fb5afdae1ee2f2fb3ab8d245d73c16d226b0f575bd54", digest)
+        val projection = storedSchema2PaymentReviewProjection()
+        assertEquals(1, projection["roundCount"])
+        assertTrue(validSigningRoundReview(projection, projection["review_binding"] as String) { "mainnet" })
     }
 
     @Test fun paymentFeeWarningsRequireNativeBooleansAndAnyMemberAgreement() {
-        val original = actualRustSchema2PaymentReview()
+        val original = storedSchema2PaymentReviewProjection()
         fun projected(top: Any?, memberFlag: Any?, omitMember: Boolean = false): Map<String, Any?> {
             @Suppress("UNCHECKED_CAST")
             val content = (original["content"] as Map<String, Any?>).toMutableMap()
@@ -72,6 +72,76 @@ class SigningRoundReviewProjectionTest {
         }
         assertFalse(accepted(projected(false, false, omitMember = true)))
     }
+    @Test fun paymentChangeWarningsKeepTerminalEnvelopesSeparateFromNestedCandidates() {
+        val original = storedSchema2PaymentReviewProjection()
+        // Structural parser variants only; never rewrite the stored projection resource, hashes or bindings.
+        fun projected(top: Any?, terminalFlag: Any?, candidateFlag: Any?, omitEnvelope: Boolean = false,
+            omitCandidate: Boolean = false, extraEnvelopeKey: Boolean = false): Map<String, Any?> {
+            @Suppress("UNCHECKED_CAST")
+            val content = (original["content"] as Map<String, Any?>).toMutableMap()
+            @Suppress("UNCHECKED_CAST")
+            val members = (content["members"] as List<Map<String, Any?>>).map { member ->
+                @Suppress("UNCHECKED_CAST")
+                val review = (member["review"] as Map<String, Any?>).toMutableMap()
+                if (omitCandidate) review.remove("change_index_unusual") else review["change_index_unusual"] = candidateFlag
+                member.toMutableMap().apply {
+                    this["review"] = review
+                    if (omitEnvelope) remove("change_index_unusual") else this["change_index_unusual"] = terminalFlag
+                    if (extraEnvelopeKey) this["extra"] = false
+                }
+            }
+            content["members"] = members
+            if (top == null) content.remove("change_index_unusual") else content["change_index_unusual"] = top
+            return original + ("content" to content)
+        }
+        fun accepted(value: Map<String, Any?>) = validSigningRoundReview(value,
+            original["review_binding"] as String) { "mainnet" }
+        // A high-index candidate consumed by a later round has no terminal warning.
+        assertTrue(accepted(projected(false, false, true)))
+        assertTrue(accepted(projected(true, true, true)))
+        assertTrue(accepted(projected(false, false, false)))
+        for (invalid in listOf<Any?>(null, "false", 0, 1, 0.0, emptyList<Boolean>())) {
+            assertFalse(accepted(projected(invalid, false, false)))
+            assertFalse(accepted(projected(false, invalid, false)))
+            assertFalse(accepted(projected(false, false, invalid)))
+        }
+        assertFalse(accepted(projected(false, false, false, omitEnvelope = true)))
+        assertFalse(accepted(projected(false, false, false, omitCandidate = true)))
+        assertFalse(accepted(projected(false, false, false, extraEnvelopeKey = true)))
+    }
+
+    @Test fun paymentOpaqueZerosAreRequiredOnRawMembersWithoutAggregateOrEnvelopeFields() {
+        val original = storedSchema2PaymentReviewProjection()
+        fun projected(opaque: Any?, omit: Boolean = false, onEnvelope: Boolean = false,
+            onContent: Boolean = false): Map<String, Any?> {
+            @Suppress("UNCHECKED_CAST")
+            val content = (original["content"] as Map<String, Any?>).toMutableMap()
+            @Suppress("UNCHECKED_CAST")
+            val members = (content["members"] as List<Map<String, Any?>>).map { member ->
+                @Suppress("UNCHECKED_CAST")
+                val review = (member["review"] as Map<String, Any?>).toMutableMap()
+                if (omit) review.remove("opaque_zero_outputs") else review["opaque_zero_outputs"] = opaque
+                member.toMutableMap().apply {
+                    this["review"] = review
+                    if (onEnvelope) this["opaque_zero_outputs"] = emptyList<Any>()
+                }
+            }
+            content["members"] = members
+            if (onContent) content["opaque_zero_outputs"] = emptyList<Any>()
+            return original + ("content" to content)
+        }
+        fun accepted(value: Map<String, Any?>) = validSigningRoundReview(value,
+            original["review_binding"] as String) { "mainnet" }
+        assertTrue(accepted(projected(emptyList<Any>())))
+        assertTrue(accepted(projected(listOf(mapOf("pool" to "orchard", "count" to 1)))))
+        for (invalid in listOf<Any?>(null, false, 1, "[]", listOf(mapOf("pool" to "orchard", "count" to 0)))) {
+            assertFalse(accepted(projected(invalid)))
+        }
+        assertFalse(accepted(projected(emptyList<Any>(), omit = true)))
+        assertFalse(accepted(projected(emptyList<Any>(), onEnvelope = true)))
+        assertFalse(accepted(projected(emptyList<Any>(), onContent = true)))
+    }
+
     @Test fun derivedProjectionBoundsFortyMembersIndependentlyOfLogicalRoundCount() {
         assertTrue(valid(projection(40)))
         assertFalse(valid(projection(41)))

@@ -14,6 +14,7 @@
       "pool": "ironwood"
     }
   ],
+  "change_index_unusual": false,
   "consensus_branch_id": 933566043,
   "conventional_fee_zat": 10000,
   "effect_hash": "a1d02dea1d85e6111acd619635c7adb9cf855fa297646fe02893faac9156dc81",
@@ -44,6 +45,7 @@
     }
   ],
   "network": "testnet",
+  "opaque_zero_outputs": [],
   "outputs": [
     {
       "action_index": 0,

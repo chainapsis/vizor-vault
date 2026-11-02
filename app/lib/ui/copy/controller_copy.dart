@@ -1,4 +1,5 @@
 import 'controller_messages.dart';
+import 'screen_copy.dart';
 
 String controllerMessageText(
   ControllerMessage message,
@@ -68,13 +69,16 @@ String controllerMessageText(
     'The response is hidden. Check your wallet app before signing again.',
   ControllerMessageCode.unifiedScanGuidance =>
     'Show a signing request or receiving address from your wallet app.',
+  ControllerMessageCode.unifiedScanSigningRequest =>
+    'This is a signing request. Use Scan request on Home.',
   ControllerMessageCode.unifiedScanUnsupported =>
     "This QR isn't a request or address from your wallet app.",
   ControllerMessageCode.unifiedScanCleanupUnconfirmed =>
     'Vizor Vault could not finish closing this scan. Close and reopen the app.',
   ControllerMessageCode.unifiedScanExpired =>
     'This scan expired. Start a new scan when you are ready.',
-  ControllerMessageCode.unifiedScanNetworkMismatch => 'This request uses a different network. Select the matching network in Vault Settings, then scan it again.',
+  ControllerMessageCode.unifiedScanNetworkMismatch =>
+    ScreenCopy.wrongNetworkCause,
   ControllerMessageCode.unifiedScanFailed =>
     'The scan could not be completed. Start a new scan and try again.',
   ControllerMessageCode.cameraResourceBusy =>

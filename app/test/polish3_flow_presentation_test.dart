@@ -129,6 +129,7 @@ Map<String, dynamic> _round(
   value['content'] = {
     'fee_zat': member['fee_zat'],
     'fee_above_standard': member['fee_above_standard'],
+    'change_index_unusual': member['change_index_unusual'],
     'total_leaving_zat': member['external_debit_zat'],
     'pools': [
       for (final p in (member['pool_balances'] as List).cast<Map>())
@@ -149,7 +150,11 @@ Map<String, dynamic> _round(
         }(),
     ],
     'members': [
-      {'global_ordinal': 0, 'review': member},
+      {
+        'global_ordinal': 0,
+        'change_index_unusual': member['change_index_unusual'],
+        'review': member,
+      },
     ],
     'verified_intermediates': <Object>[],
   };
@@ -337,20 +342,23 @@ void main() {
         await tester.pumpAndSettle();
         final (fullIntent, compactCaption) = switch (scenario) {
           'multiple-recipient-review' => (
-            'Slide to send 0.0004 ZEC',
-            'Slide to send 0.0004 ZEC',
+            'Slide to send 0.0004 TAZ',
+            'Slide to send 0.0004 TAZ',
           ),
           'migration-immediate-single-review' => (
-            'Slide to move funds',
-            'Move funds',
+            'Slide to move 142.22500001 TAZ',
+            'Move 142.22500001 TAZ',
           ),
           'migration-private-round-1-review' ||
           'migration-private-round-2-review' => (
-            'Slide to move funds',
-            'Move funds',
+            'Slide to move 0.0099 TAZ',
+            'Move 0.0099 TAZ',
           ),
-          'voting-round-2-review' => ('Slide to delegate', 'Delegate'),
-          _ => ('Slide to send 0.002 ZEC', 'Slide to send 0.002 ZEC'),
+          'voting-round-2-review' => (
+            'Slide to delegate 0.25 TAZ',
+            'Delegate 0.25 TAZ',
+          ),
+          _ => ('Slide to send 0.002 TAZ', 'Slide to send 0.002 TAZ'),
         };
         final slide = tester.widget<SlideToApprove>(
           find.byType(SlideToApprove),
@@ -371,16 +379,28 @@ void main() {
               ),
             )
             .join();
-        if (fullIntent.startsWith('Slide to send ')) {
-          expect(renderedCaption, contains('Slide to send'));
-          expect(renderedCaption, contains('ZEC'));
-          expect(
-            renderedCaption.replaceAll(RegExp(r'[^0-9.]'), ''),
-            fullIntent.replaceAll(RegExp(r'[^0-9.]'), ''),
-          );
-        } else {
-          expect(renderedCaption, fullIntent);
-        }
+        final amountMatch = RegExp(
+          r'^Slide to (?:send|move|protect|delegate) ([0-9]+(?:\.[0-9]+)?) TAZ$',
+        ).firstMatch(fullIntent);
+        expect(amountMatch, isNotNull);
+        final exactAmount = amountMatch!.group(1)!;
+        final actionPrefix = fullIntent.substring(
+          0,
+          fullIntent.indexOf(exactAmount),
+        );
+        expect(renderedCaption, contains(actionPrefix));
+        expect(renderedCaption, contains('TAZ'));
+        expect(renderedCaption.replaceAll(RegExp(r'[^0-9.]'), ''), exactAmount);
+        final renderedAmountTokens = find
+            .descendant(
+              of: find.byKey(const ValueKey('slide-to-approve-label')),
+              matching: find.byType(Text),
+            )
+            .evaluate()
+            .map((element) => (element.widget as Text).data)
+            .whereType<String>()
+            .toList(growable: false);
+        expect(renderedAmountTokens, contains(exactAmount));
         if (scenario == 'multiple-recipient-review') {
           expect(find.text('To 4 recipients'), findsOneWidget);
           expect(find.byType(VerifiedRecipient), findsNWidgets(4));

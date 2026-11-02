@@ -167,7 +167,7 @@ void main() {
                     child: Scaffold(
                       bottomNavigationBar: ReviewApprovalDock(
                         binding: 'public-numeric-layout-control',
-                        label: 'Slide to send $expected ZEC',
+                        label: 'Slide to send $expected TAZ',
                         onCompleted: () {},
                         onCancel: () {},
                       ),
@@ -222,17 +222,17 @@ void main() {
               final number = find.byKey(
                 const ValueKey('review-headline-number'),
               );
-              expect(visibleText(number), '$expected ZEC');
+              expect(visibleText(number), '$expected TAZ');
               expect(
                 visibleText(find.byType(ReviewValueBar)),
-                contains('$expected\u00a0ZEC'),
+                contains('$expected\u00a0TAZ'),
               );
               expect(
                 tester.getRect(find.text('Send')).bottom,
                 lessThanOrEqualTo(tester.getRect(number).top),
               );
               expect(
-                find.bySemanticsLabel('Send $expected ZEC'),
+                find.bySemanticsLabel('Send $expected TAZ'),
                 findsOneWidget,
               );
               expect(find.byType(EditableText), findsNothing);
@@ -273,7 +273,7 @@ void main() {
                 if (span is! TextSpan) return;
                 final effective = inherited.merge(span.style);
                 if (span.text == expected) numericStyle = effective;
-                if (span.text == ' ZEC') actualUnitStyle = effective;
+                if (span.text == ' TAZ') actualUnitStyle = effective;
                 for (final child in span.children ?? const <InlineSpan>[]) {
                   inspectSpan(child, effective);
                 }
@@ -284,7 +284,7 @@ void main() {
               final renderedSize = rich.textScaler.scale(fontSize);
               final unitSize = rich.textScaler.scale(
                 actualUnitStyle?.fontSize ??
-                    tester.widget<Text>(find.text('ZEC')).style!.fontSize!,
+                    tester.widget<Text>(find.text('TAZ')).style!.fontSize!,
               );
               expect(
                 unitSize,
@@ -293,7 +293,7 @@ void main() {
               );
               final unitInline = rich.text
                   .toPlainText(includeSemanticsLabels: false)
-                  .endsWith(' ZEC');
+                  .endsWith(' TAZ');
               final dock = tester.getRect(find.byType(ReviewApprovalDock));
               expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
               expect(dock.bottom, lessThanOrEqualTo(viewport.size.height));
@@ -309,7 +309,7 @@ void main() {
                 viewport: viewport,
                 primaryControls: [
                   'Cancel request',
-                  'Slide to send $expected ZEC',
+                  'Slide to send $expected TAZ',
                 ],
                 evidence: {
                   'componentControlOnly': true,
@@ -375,7 +375,7 @@ void main() {
             (widget) =>
                 widget is RichText &&
                 widget.text.toPlainText(includeSemanticsLabels: false) ==
-                    '0.125 ZEC',
+                    '0.125 TAZ',
           ),
         );
         expect(

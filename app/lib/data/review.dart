@@ -659,13 +659,16 @@ String formatZat(int amount) {
   if (amount < 0) throw const FormatException('Negative amount');
   final whole = amount ~/ 100000000;
   final remainder = amount % 100000000;
-  if (remainder == 0) return '$whole ZEC';
+  final unit = reviewAmountUnit;
+  if (remainder == 0) return '$whole $unit';
   final fraction = remainder
       .toString()
       .padLeft(8, '0')
       .replaceFirst(RegExp(r'0+$'), '');
-  return '$whole.$fraction ZEC';
+  return '$whole.$fraction $unit';
 }
+
+String get reviewAmountUnit => kSignerNetwork == 'testnet' ? 'TAZ' : 'ZEC';
 
 String escapeControls(String text) => text.runes.map((rune) {
   final hidden =

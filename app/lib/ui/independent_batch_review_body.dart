@@ -129,8 +129,8 @@ class IndependentBatchTransactionDetails extends StatelessWidget {
         ),
         const Divider(height: 1),
         _BatchDetailFactRow(
-          label: ScreenCopy.expiresAtBlock,
-          value: '${item.expiryHeight}',
+          label: ScreenCopy.expiryLabel(item.expiryHeight),
+          value: ScreenCopy.expiryValue(item.expiryHeight),
         ),
         if (item.external['memo_kind'] == 'arbitrary') ...[
           const SizedBox(height: HazeSpacing.sm),

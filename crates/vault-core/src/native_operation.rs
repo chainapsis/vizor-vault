@@ -392,9 +392,9 @@ use crate::signing_round_verification::{
 };
 #[cfg(feature = "native-vault")]
 pub use crate::signing_round_verification::{
-    SigningRoundLimitError, SigningRoundPoolReview, SigningRoundPrepareError,
-    SigningRoundProjectionError, SigningRoundResponseProjection, SigningRoundReview,
-    SigningRoundReviewBinding, SigningRoundVerifiedIntermediate,
+    SigningRoundLimitError, SigningRoundMemberChangeIndexReview, SigningRoundPoolReview,
+    SigningRoundPrepareError, SigningRoundProjectionError, SigningRoundResponseProjection,
+    SigningRoundReview, SigningRoundReviewBinding, SigningRoundVerifiedIntermediate,
 };
 #[cfg(all(test, feature = "native-vault"))]
 use crate::signing_round_verification::{

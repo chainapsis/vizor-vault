@@ -2059,6 +2059,26 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(native.aborts, 1)
   }
 
+  func testRecoveryVoiceOverNoticeIsAssistiveOnlyAndOncePerSession() {
+    onMain {
+      let notice = IOSRecoveryVoiceOverNotice()
+      var active = false
+      var announcements: [String] = []
+      notice.testIsVoiceOverRunning = { active }
+      notice.testAnnouncement = { announcements.append($0) }
+      notice.announceIfNeeded()
+      XCTAssertTrue(announcements.isEmpty)
+      active = true
+      notice.announceIfNeeded()
+      notice.announceIfNeeded()
+      active = false
+      notice.announceIfNeeded()
+      active = true
+      notice.announceIfNeeded()
+      XCTAssertEqual(announcements, ["VoiceOver can read recovery words aloud. Use a private space."])
+    }
+  }
+
   func testCreateGridAndConfirmationMoveFocusToNonSecretHeadingsAndSuppressLateFocus() throws {
     let shown = expectation(description: "native create shown")
     let initialFocused = expectation(description: "first reveal heading focused")
@@ -2067,6 +2087,7 @@ final class RecoveryTests: XCTestCase {
     lateFocus.isInverted = true
     let done = expectation(description: "native create cancelled")
     var suppressFocus = false
+    var announcements: [String] = []
     var ui: NativeRecoveryTestUI?
     try onMain {
       let controller = IOSRecoveryViewController(testMode: .create,
@@ -2074,6 +2095,8 @@ final class RecoveryTests: XCTestCase {
           self.assertFailure(result, .cancelled)
           done.fulfill()
         }
+      controller.testVoiceOverNotice.testIsVoiceOverRunning = { true }
+      controller.testVoiceOverNotice.testAnnouncement = { announcements.append($0) }
       controller.testScreenFocus = { target in
         if suppressFocus { lateFocus.fulfill(); return }
         let label = target as? UILabel
@@ -2105,6 +2128,7 @@ final class RecoveryTests: XCTestCase {
       XCTAssertEqual(header.titleLabel.numberOfLines, 0)
       suppressFocus = true
       try ui!.click("Show words again")
+      XCTAssertEqual(announcements, [IOSNativeCopy.phraseVoiceOverWarning])
       ui!.controller.close()
     }
     wait(for: [lateFocus], timeout: 0.2)
@@ -2153,6 +2177,7 @@ final class RecoveryTests: XCTestCase {
     let backupFocused = expectation(description: "ordinary wallet backup heading focused")
     let done = expectation(description: "native dice create cancelled")
     var baseFocusSeen = false
+    var announcements: [String] = []
     var ui: NativeRecoveryTestUI?
     try onMain {
       let controller = IOSRecoveryViewController(testMode: .createDice,
@@ -2160,6 +2185,8 @@ final class RecoveryTests: XCTestCase {
           self.assertFailure(result, .cancelled)
           done.fulfill()
         }
+      controller.testVoiceOverNotice.testIsVoiceOverRunning = { true }
+      controller.testVoiceOverNotice.testAnnouncement = { announcements.append($0) }
       controller.testScreenFocus = { target in
         let label = target as? UILabel
         XCTAssertTrue(label?.accessibilityTraits.contains(.header) == true)
@@ -2192,6 +2219,12 @@ final class RecoveryTests: XCTestCase {
         .first { $0.configuration?.title == "Undo last roll" })
       let mix = try XCTUnwrap(descendants.compactMap { $0 as? UIButton }
         .first { $0.configuration?.title == "Mix and show wallet backup" })
+      let firstFace = try XCTUnwrap(descendants.first {
+        $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryDiceFace(1)
+      })
+      let firstRow = try XCTUnwrap(firstFace.superview as? UIStackView)
+      let grid = try XCTUnwrap(firstRow.superview as? UIStackView)
+      XCTAssertEqual(grid.customSpacing(after: firstRow), 8)
       XCTAssertFalse(undo.isEnabled)
       XCTAssertFalse(mix.isEnabled)
       for index in 0..<50 { try ui!.click(String(index % 6 + 1)) }
@@ -2210,6 +2243,7 @@ final class RecoveryTests: XCTestCase {
       let texts = NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { ($0 as? UILabel)?.text }
       XCTAssertEqual(NativeRecoveryTestUI.descendants(ui!.controller.view).filter { $0 is IOSSecretWordCell }.count, 24)
       XCTAssertFalse(texts.contains { $0.contains("recomputation base") })
+      XCTAssertEqual(announcements, [IOSNativeCopy.phraseVoiceOverWarning])
       ui!.hide()
     }
     wait(for: [done], timeout: 8)
@@ -2258,12 +2292,15 @@ final class RecoveryTests: XCTestCase {
   func testRestoreUIUsesSecureSystemInputLocalCandidatesAndOneRestoreAction() throws {
     let shown = expectation(description: "native restore shown")
     let done = expectation(description: "native restore cancelled")
+    var announcements: [String] = []
     var ui: NativeRecoveryTestUI?
     try onMain {
       let controller = IOSRecoveryViewController(testMode: .restore,
         committer: ManualRecoveryCommitter(), capture: { .safe }) { result in
           self.assertFailure(result, .cancelled); done.fulfill()
         }
+      controller.testVoiceOverNotice.testIsVoiceOverRunning = { true }
+      controller.testVoiceOverNotice.testAnnouncement = { announcements.append($0) }
       ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
     }
     wait(for: [shown], timeout: 8)
@@ -2322,6 +2359,7 @@ final class RecoveryTests: XCTestCase {
       try ui!.enter("abandon")
       XCTAssertEqual(NativeRecoveryTestUI.descendants(ui!.controller.view)
         .first { $0.accessibilityLabel == "Recovery word 24" }?.accessibilityValue, "art")
+      XCTAssertEqual(announcements, [IOSNativeCopy.phraseVoiceOverWarning])
       ui!.hide()
     }
     wait(for: [done], timeout: 8)

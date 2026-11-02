@@ -7,6 +7,8 @@ import 'privacy_events.dart';
 import 'qr_lifetime.dart';
 import 'shared_spend_service.dart';
 
+enum UnifiedScanPurpose { any, address }
+
 const _stableUnifiedFailureCodes = {
   'inactive',
   'busy',
@@ -27,6 +29,7 @@ const _stableUnifiedFailureCodes = {
   'invalid_input',
   'binding_mismatch',
   'signing_failed',
+  'scan_purpose_request_not_allowed',
 };
 
 final class UnifiedScanSession {
@@ -562,7 +565,10 @@ abstract interface class UnifiedScanService {
   Stream<UnifiedScanEvent> get events;
   Stream<SelectedScanStateHint> get selectedStateHints;
   Stream<String> get privacyRevocations;
-  Future<UnifiedScanSession> start(String id);
+  Future<UnifiedScanSession> start(
+    String id, {
+    required UnifiedScanPurpose purpose,
+  });
   Future<UnifiedScanSelection> adopt(
     UnifiedScanSession session,
     QrLifetime maximumLifetime,
@@ -608,10 +614,17 @@ final class PlatformUnifiedScanService implements UnifiedScanService {
       _privacy.forOperation(PrivateOperation.unifiedScan);
 
   @override
-  Future<UnifiedScanSession> start(String id) async {
+  Future<UnifiedScanSession> start(
+    String id, {
+    required UnifiedScanPurpose purpose,
+  }) async {
     _requireId(id);
     return UnifiedScanSession.fromReply(
-      await _invoke('startUnifiedScan', {'version': 1, 'id': id}),
+      await _invoke('startUnifiedScan', {
+        'version': 2,
+        'id': id,
+        'purpose': purpose.name,
+      }),
       id,
     );
   }

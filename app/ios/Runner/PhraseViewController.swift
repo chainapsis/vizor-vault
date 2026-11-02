@@ -16,6 +16,7 @@ final class IOSPhraseViewController: UIViewController {
   private var started = false
   private var protectedHandoffObserved = false
   private var hasShownWords = false
+  private let voiceOverNotice = IOSRecoveryVoiceOverNotice()
   private var disappearanceStarted = false
   private var disappeared = false
   private var dismissalScheduled = false
@@ -35,6 +36,7 @@ final class IOSPhraseViewController: UIViewController {
   #if DEBUG
   private var testCapture: (() -> CaptureState)?
   var testScreenFocus: ((UIView) -> Void)?
+  var testVoiceOverNotice: IOSRecoveryVoiceOverNotice { voiceOverNotice }
   func testCaptureChanged() { captureChanged() }
   var testShieldVisible: Bool { !shield.isHidden }
   func setTestCapture(_ capture: @escaping () -> CaptureState) { testCapture = capture }
@@ -298,6 +300,7 @@ final class IOSPhraseViewController: UIViewController {
     guard !closed, coordinator.phrasePresentationState(id: id).current else {
       finish(.failure(.cancelled)); return
     }
+    voiceOverNotice.announceIfNeeded()
     setPrivateAccessibilityHidden(false)
     shield.isHidden = true
     hasShownWords = true

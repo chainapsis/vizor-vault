@@ -7,9 +7,9 @@ use serde_json::{Value, json};
 use vault_core::{
     ReviewNetwork,
     spend_v2::{
-        ActionCountV2, AddressKindV2, InputAuthorizationV2, OutputRoleV2, PoolBalanceV2,
-        ReceiverKindV2, ReviewPoolV2, SignatureLocationV2, SpendMemoKindV2, SpendReviewV2,
-        SpendScopeV2,
+        ActionCountV2, AddressKindV2, InputAuthorizationV2, OpaqueZeroOutputCountV2, OutputRoleV2,
+        PoolBalanceV2, ReceiverKindV2, ReviewPoolV2, SignatureLocationV2, SpendMemoKindV2,
+        SpendReviewV2, SpendScopeV2,
     },
 };
 
@@ -67,11 +67,13 @@ pub(crate) fn encode(review: &SpendReviewV2, review_hash: &[u8; 32]) -> Result<V
         "shielded_sighash": hex::encode(review.shielded_sighash),
         "inputs": inputs,
         "outputs": outputs,
+        "opaque_zero_outputs": review.opaque_zero_outputs.iter().map(opaque_zero_output_json).collect::<Vec<_>>(),
         "pool_balances": review.pool_balances.iter().map(balance_json).collect::<Vec<_>>(),
         "fee_zat": review.fee_zat,
         "conventional_fee_zat": review.conventional_fee_zat,
         "fee_overpay_zat": review.fee_overpay_zat,
         "fee_above_standard": review.fee_above_standard(),
+        "change_index_unusual": review.change_index_unusual,
         "external_payment_zat": review.external_payment_zat,
         "external_debit_zat": review.external_debit_zat,
         "required_signatures": review.required_signatures.iter().map(signature_json).collect::<Vec<_>>(),
@@ -156,6 +158,10 @@ fn balance_json(value: &PoolBalanceV2) -> Value {
 
 fn action_json(value: &ActionCountV2) -> Value {
     json!({"pool": pool(value.pool), "actions": value.actions})
+}
+
+fn opaque_zero_output_json(value: &OpaqueZeroOutputCountV2) -> Value {
+    json!({"pool": pool(value.pool), "count": value.count})
 }
 
 /// Projects saved, previously native-derived public review facts into the new
@@ -291,7 +297,13 @@ fn project_saved_fee_warning(value: &mut Value) -> Result<bool> {
         let warnings = members
             .iter_mut()
             .map(|member| {
-                project_saved_fee_warning(member.get_mut("review").context("member review")?)
+                let warning =
+                    project_saved_fee_warning(member.get_mut("review").context("member review")?)?;
+                let member = member.as_object_mut().context("member envelope")?;
+                member
+                    .entry("change_index_unusual")
+                    .or_insert(Value::Bool(false));
+                Ok(warning)
             })
             .collect::<Result<Vec<_>>>()?;
         let warning = warnings.into_iter().any(|warning| warning);
@@ -302,6 +314,9 @@ fn project_saved_fee_warning(value: &mut Value) -> Result<bool> {
             );
         }
         content.insert("fee_above_standard".into(), warning.into());
+        content
+            .entry("change_index_unusual")
+            .or_insert(Value::Bool(false));
         return Ok(warning);
     } else if let Some(items) = object.get_mut("items") {
         let items = items.as_array_mut().context("independent items")?;
@@ -343,6 +358,12 @@ fn project_saved_fee_warning(value: &mut Value) -> Result<bool> {
         );
     }
     object.insert("fee_above_standard".into(), warning.into());
+    object
+        .entry("opaque_zero_outputs")
+        .or_insert_with(|| Value::Array(Vec::new()));
+    object
+        .entry("change_index_unusual")
+        .or_insert(Value::Bool(false));
     Ok(warning)
 }
 
@@ -350,6 +371,8 @@ fn strip_fee_warning(value: &mut Value) {
     match value {
         Value::Object(object) => {
             object.remove("fee_above_standard");
+            object.remove("opaque_zero_outputs");
+            object.remove("change_index_unusual");
             object.values_mut().for_each(strip_fee_warning);
         }
         Value::Array(values) => values.iter_mut().for_each(strip_fee_warning),

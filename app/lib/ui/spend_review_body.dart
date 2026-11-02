@@ -50,6 +50,7 @@ class SigningRoundReviewBody extends StatelessWidget {
             isPassphraseWallet: isPassphraseWallet,
             showSigningAccount: showSigningAccount,
             detailsSemanticsIdentifier: detailsSemanticsIdentifier,
+            changeIndexUnusualOverride: review.changeIndexUnusual,
           ),
           if (review.intermediates.isNotEmpty)
             _RoundDependencies(review: review),
@@ -73,7 +74,11 @@ class SigningRoundReviewBody extends StatelessWidget {
       final spend = member.review.review;
       final outputs = verifiedSpendOutputs(spend, accountName);
       final recipients = outputs
-          .where((o) => o.ownership == VerifiedOutputOwnership.recipient)
+          .where(
+            (o) =>
+                o.ownership == VerifiedOutputOwnership.recipient &&
+                o.amountZat > 0,
+          )
           .toList();
       members.add(
         ReviewSheetSection(
@@ -93,12 +98,15 @@ class SigningRoundReviewBody extends StatelessWidget {
                   crossPool: crossPool,
                 ),
               ),
+            if (member.changeIndexUnusual)
+              SpendRetainedSummary(outputs: outputs, changeIndexUnusual: true),
             SpendReviewDetails(
               review: spend,
               outputs: outputs,
               outputIndexOffset: outputOffset,
               isPassphraseWallet: isPassphraseWallet,
               showFeeWarning: false,
+              changeIndexUnusualOverride: member.changeIndexUnusual,
             ),
           ],
         ),
@@ -238,6 +246,7 @@ class SpendReviewBody extends StatelessWidget {
     this.showSigningAccount = true,
     this.actionOverride,
     this.detailsSemanticsIdentifier,
+    this.changeIndexUnusualOverride,
   });
 
   final SpendReview review;
@@ -247,6 +256,7 @@ class SpendReviewBody extends StatelessWidget {
   final bool showResult, showFee, showDebit, showSigningAccount;
   final String? actionOverride;
   final String? detailsSemanticsIdentifier;
+  final bool? changeIndexUnusualOverride;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -264,12 +274,16 @@ class SpendReviewBody extends StatelessWidget {
           showSigningAccount: showSigningAccount,
           showFee: showFee,
           showDebit: showDebit,
+          changeIndexUnusual:
+              changeIndexUnusualOverride ?? review.changeIndexUnusual,
         ),
         SpendReviewDetails(
           review: review,
           outputs: verifiedSpendOutputs(review, accountName),
           isPassphraseWallet: isPassphraseWallet,
           showFeeWarning: !showFee,
+          changeIndexUnusualOverride: changeIndexUnusualOverride,
+          showChangeIndexWarning: false,
         ),
       ],
     ),
@@ -369,39 +383,41 @@ List<VerifiedValueOutput> verifiedSpendOutputs(
 ) {
   final migrationOutput = review.orchardToIronwoodOutput;
   return [
-    for (final payment in review.payments)
-      VerifiedValueOutput(
-        ownership: VerifiedOutputOwnership.recipient,
-        role: payment.role,
-        addressKind: payment.addressKind,
-        amountZat: payment.amountZat,
-        poolLabel: _poolLabel(payment.pool),
-        address: payment.address,
-        memo: payment.memo == null
-            ? null
-            : VerifiedMemoFacts(
-                displayText: payment.memo!.displayText,
-                rawHex: payment.memo!.hex,
-              ),
-        ownershipNote: payment.role == SpendOutputRole.ownedExternalPayment
-            ? ScreenCopy.addressBelongsTo(accountName.signingLabel)
-            : null,
-      ),
-    for (final output in review.internalOutputs)
-      VerifiedValueOutput(
-        ownership: VerifiedOutputOwnership.retained,
-        role: output.role,
-        addressKind: output.addressKind,
-        isMoveTarget: identical(migrationOutput, output),
-        amountZat: output.amountZat,
-        poolLabel: _poolLabel(output.pool),
-        address: output.address,
-        memo: output.memo == null
-            ? null
-            : VerifiedMemoFacts(
-                displayText: output.memo!.displayText,
-                rawHex: output.memo!.hex,
-              ),
-      ),
+    for (final payment in review.outputs)
+      if (payment.role != SpendOutputRole.ownedInternal)
+        VerifiedValueOutput(
+          ownership: VerifiedOutputOwnership.recipient,
+          role: payment.role,
+          addressKind: payment.addressKind,
+          amountZat: payment.amountZat,
+          poolLabel: _poolLabel(payment.pool),
+          address: payment.address,
+          memo: payment.memo == null
+              ? null
+              : VerifiedMemoFacts(
+                  displayText: payment.memo!.displayText,
+                  rawHex: payment.memo!.hex,
+                ),
+          ownershipNote: payment.role == SpendOutputRole.ownedExternalPayment
+              ? ScreenCopy.addressBelongsTo(accountName.signingLabel)
+              : null,
+        ),
+    for (final output in review.outputs)
+      if (output.role == SpendOutputRole.ownedInternal)
+        VerifiedValueOutput(
+          ownership: VerifiedOutputOwnership.retained,
+          role: output.role,
+          addressKind: output.addressKind,
+          isMoveTarget: identical(migrationOutput, output),
+          amountZat: output.amountZat,
+          poolLabel: _poolLabel(output.pool),
+          address: output.address,
+          memo: output.memo == null
+              ? null
+              : VerifiedMemoFacts(
+                  displayText: output.memo!.displayText,
+                  rawHex: output.memo!.hex,
+                ),
+        ),
   ];
 }

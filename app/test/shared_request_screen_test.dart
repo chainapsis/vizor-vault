@@ -209,14 +209,14 @@ void _expectApprovalNumeralLines(WidgetTester tester, String exact) {
       }
       if (numeric) {
         glyphs.add((char: text[index], rect: rect));
-      } else if ('ZEC'.contains(text[index])) {
+      } else if ('TAZ'.contains(text[index])) {
         currency.add((char: text[index], rect: rect));
       }
     }
   }
   expect(visible.toString(), contains('Slide to send'));
-  expect(visible.toString(), contains('ZEC'));
-  expect(currency.map((g) => g.char).join(), 'ZEC');
+  expect(visible.toString(), contains('TAZ'));
+  expect(currency.map((g) => g.char).join(), 'TAZ');
   expect(
     glyphs.map((g) => g.char).join(),
     exact,
@@ -1566,8 +1566,8 @@ void main() {
           final slide = tester.widget<SlideToApprove>(
             find.byType(SlideToApprove),
           );
-          expect(slide.label, 'Slide to send $exact ZEC');
-          expect(slide.compactLabel, 'Slide to send $exact ZEC');
+          expect(slide.label, 'Slide to send $exact TAZ');
+          expect(slide.compactLabel, 'Slide to send $exact TAZ');
           final frozen = value.controller.review!;
           expect(
             slide.binding,
@@ -1580,7 +1580,7 @@ void main() {
           );
           expect(value.controller.phase, RequestPhase.reviewing);
           expect(
-            find.bySemanticsLabel('Slide to send $exact ZEC'),
+            find.bySemanticsLabel('Slide to send $exact TAZ'),
             findsOneWidget,
           );
           _expectApprovalNumeralLines(tester, exact);
@@ -1596,7 +1596,7 @@ void main() {
                   find.byKey(const ValueKey('review-action-amount')),
                 )
                 .label,
-            'You send $exact ZEC\nFrom Account 0\n · Zcash testnet',
+            'You send $exact TAZ\nFrom Account 0\n · Zcash testnet',
           );
           final number = tester
               .widget<RichText>(
@@ -1610,7 +1610,7 @@ void main() {
               .text
               .toPlainText(includeSemanticsLabels: false);
           expect(
-            number == exact || number == '$exact ZEC',
+            number == exact || number == '$exact TAZ',
             isTrue,
             reason: 'The verified headline keeps the complete numeral unbroken; only the unit may move',
           );
@@ -1873,14 +1873,14 @@ void main() {
               ),
             )
             .join();
-        expect(visible, '$expected ZEC');
+        expect(visible, '$expected TAZ');
         expect(
           tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
-          'Slide to send $expected ZEC',
+          'Slide to send $expected TAZ',
         );
         expect(
           find.bySemanticsLabel(
-            'You send $expected ZEC\nFrom Account 0\n · Zcash testnet',
+            'You send $expected TAZ\nFrom Account 0\n · Zcash testnet',
           ),
           findsOneWidget,
         );
@@ -1994,8 +1994,16 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
         if (label == null) {
           expect(find.textContaining('Review closes in'), findsNothing);
+          expect(
+            find.bySemanticsLabel(ScreenCopy.reviewOneMinuteAnnouncement),
+            findsNothing,
+          );
         } else {
           expect(find.text(label), findsOneWidget);
+          expect(
+            find.bySemanticsLabel(ScreenCopy.reviewOneMinuteAnnouncement),
+            elapsed == 240 ? findsOneWidget : findsNothing,
+          );
         }
         expect(value.controller.remaining.inSeconds, 300 - elapsed);
         expect(identical(value.controller.review, boundReview), isTrue);
@@ -2020,9 +2028,23 @@ void main() {
   testWidgets(
     'authentication cancellation restores the same review for a fresh slide',
     (tester) async {
-      final value = rig(cancelFirstAuthentication: true);
+      var now = Duration.zero;
+      final value = rig(cancelFirstAuthentication: true, now: () => now);
       await _reachReview(tester, value);
       final review = value.controller.review;
+
+      now = const Duration(minutes: 4);
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        find.bySemanticsLabel(ScreenCopy.reviewOneMinuteAnnouncement),
+        findsOneWidget,
+      );
+      now += const Duration(seconds: 1);
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        find.bySemanticsLabel(ScreenCopy.reviewOneMinuteAnnouncement),
+        findsNothing,
+      );
 
       await _completeApprovalSlide(tester, pointer: 41);
 
@@ -2031,6 +2053,10 @@ void main() {
       expect(value.controller.canApprove, isTrue);
       expect(value.finishCalls, 1);
       expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(ScreenCopy.reviewOneMinuteAnnouncement),
+        findsNothing,
+      );
 
       await _completeApprovalSlide(tester, pointer: 42);
 
@@ -2040,6 +2066,43 @@ void main() {
       final closing = value.controller.close(terminal: true);
       await _pumpFrames(tester);
       await closing;
+    },
+  );
+
+  testWidgets(
+    'last-minute review announcement is not delayed until foreground',
+    (tester) async {
+      var now = Duration.zero;
+      final value = rig(now: () => now);
+      await _reachReview(tester, value);
+      final binding = tester.binding;
+      addTearDown(
+        () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+      );
+
+      now = const Duration(seconds: 239);
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        find.bySemanticsLabel(ScreenCopy.reviewOneMinuteAnnouncement),
+        findsNothing,
+      );
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      now = const Duration(seconds: 241);
+      await tester.pump(const Duration(seconds: 2));
+      expect(
+        find.bySemanticsLabel(ScreenCopy.reviewOneMinuteAnnouncement),
+        findsNothing,
+      );
+
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(value.controller.phase, RequestPhase.reviewing);
+      expect(
+        find.bySemanticsLabel(ScreenCopy.reviewOneMinuteAnnouncement),
+        findsNothing,
+      );
+      await _closeController(tester, value.controller);
     },
   );
 
@@ -2147,7 +2210,7 @@ void main() {
       tester
           .getSemantics(find.byKey(const ValueKey('review-action-amount')))
           .label,
-      'You move 142.22500001 ZEC\nFrom Account 0\n · Zcash testnet',
+      'You move 142.22500001 TAZ\nFrom Account 0\n · Zcash testnet',
     );
     expect(find.text('Spending from'), findsNothing);
     await tester.ensureVisible(
@@ -2194,8 +2257,8 @@ void main() {
     expect(value.controller.review, same(frozen));
     expect(find.text('Scan response'), findsOneWidget);
     expect(find.byKey(const ValueKey('response-qr-card')), findsOneWidget);
-    expect(find.text('142.22500001\u00a0ZEC'), findsNothing);
-    expect(find.text('0\u00a0ZEC'), findsNothing);
+    expect(find.text('142.22500001\u00a0TAZ'), findsNothing);
+    expect(find.text('0\u00a0TAZ'), findsNothing);
     expect(find.text('Transaction details'), findsNothing);
     expect(find.text('Signed payment details'), findsNothing);
     expect(find.textContaining('actual confirmation'), findsNothing);
@@ -2525,9 +2588,9 @@ void main() {
       expect(find.text('Sent'), findsNothing);
       expect(find.text('To'), findsNothing);
       expect(find.text('Transaction details'), findsNothing);
-      expect(find.text('0.00990000\u00a0ZEC'), findsNothing);
+      expect(find.text('0.00990000\u00a0TAZ'), findsNothing);
       expect(find.text('This account'), findsNothing);
-      expect(find.bySemanticsLabel('0 ZEC'), findsNothing);
+      expect(find.bySemanticsLabel('0 TAZ'), findsNothing);
       expect(tester.takeException(), isNull);
       await _closeController(tester, value.controller);
       semantics.dispose();
@@ -2572,7 +2635,7 @@ void main() {
           },
         );
         if (stage == 'response') {
-          expect(find.text('142.22500001\u00a0ZEC'), findsNothing);
+          expect(find.text('142.22500001\u00a0TAZ'), findsNothing);
           expect(find.text('Transaction details'), findsNothing);
           expect(
             find.byKey(const ValueKey('response-qr-card')),

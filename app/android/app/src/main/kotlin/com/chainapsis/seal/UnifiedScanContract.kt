@@ -6,9 +6,12 @@ internal fun unifiedIdentity(value: Any?): String? = (value as? String)?.takeIf 
     CameraFramePolicy.isValidHandle(it) && it.any { digit -> digit != '0' }
 }
 
+internal enum class UnifiedScanPurpose { ANY, ADDRESS }
+
 internal data class UnifiedScanCommand(
     val method: String, val id: String, val handle: String? = null, val generation: Long? = null,
     val selection: String? = null, val selectedHandle: String? = null, val revision: Int? = null,
+    val purpose: UnifiedScanPurpose? = null,
 ) {
     companion object {
         val methods = setOf("startUnifiedScan", "adoptUnifiedScan", "acknowledgeUnifiedScanSelection",
@@ -17,9 +20,18 @@ internal data class UnifiedScanCommand(
         fun parse(method: String, value: Any?): UnifiedScanCommand? {
             if (method !in methods) return null
             val source = value as? Map<*, *> ?: return null
-            if (source["version"] !is Int || source["version"] != 1) return null
+            val version = if (method == "startUnifiedScan") 2 else 1
+            if (source["version"] !is Int || source["version"] != version) return null
             val id = unifiedIdentity(source["id"]) ?: return null
-            if (method == "startUnifiedScan") return if (source.keys == setOf("version", "id")) UnifiedScanCommand(method, id) else null
+            if (method == "startUnifiedScan") {
+                if (source.keys != setOf("version", "id", "purpose")) return null
+                val purpose = when (source["purpose"]) {
+                    "any" -> UnifiedScanPurpose.ANY
+                    "address" -> UnifiedScanPurpose.ADDRESS
+                    else -> return null
+                }
+                return UnifiedScanCommand(method, id, purpose = purpose)
+            }
             if (method in setOf("readSelectedScanState", "consumeSelectedScanState", "acknowledgeScanPresentation")) {
                 val extras = when (method) {
                     "consumeSelectedScanState" -> setOf("revision")

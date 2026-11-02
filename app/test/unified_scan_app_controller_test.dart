@@ -159,6 +159,80 @@ void main() {
     rigs.clear();
   });
 
+  for (final purpose in UnifiedScanPurpose.values) {
+    test(
+      'Home entry passes immutable native purpose ${purpose.name}',
+      () async {
+        final rig = _Rig(
+          selectionKind: purpose == UnifiedScanPurpose.address
+              ? 'address'
+              : 'request',
+        );
+        rigs.add(rig);
+        await rig.ready();
+        await rig.app.openUnifiedScan(purpose: purpose);
+        expect(rig.unified.purposes, [purpose]);
+        expect(rig.app.stage, AppStage.unifiedScan);
+        expect(rig.request.starts, isEmpty);
+        await rig.app.closeUnifiedScan();
+      },
+    );
+  }
+
+  for (final purpose in UnifiedScanPurpose.values) {
+    testWidgets('Home tile dispatches ${purpose.name} purpose', (tester) async {
+      final rig = _Rig(selectionKind: 'address');
+      rigs.add(rig);
+      await rig.ready();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProductShell(
+            controller: rig.app,
+            cameraBuilder: (handle, _) => _StableCameraProbe(handle: handle),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final control = vaultControl(
+        purpose == UnifiedScanPurpose.address
+            ? 'vault.home.check_receive_address'
+            : VaultSemanticIds.actionScanRequest,
+      );
+      await tester.ensureVisible(control);
+      await tester.tap(control);
+      await tester.pump();
+      expect(rig.unified.purposes, [purpose]);
+      expect(rig.request.starts, isEmpty);
+      await tester.runAsync(rig.app.closeUnifiedScan);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  test('address-purpose request selection cannot prepare or publish a signing route', () async {
+    final rig = _Rig(selectionKind: 'request');
+    rigs.add(rig);
+    await rig.ready();
+    await rig.app.openUnifiedScan(purpose: UnifiedScanPurpose.address);
+    final id = rig.unified.starts.single;
+    rig.unified.emitCandidate();
+    await _flush(20);
+    expect(rig.app.requests.phase, RequestPhase.idle);
+    expect(rig.app.requests.hasOwner, isFalse);
+    expect(rig.request.starts, isEmpty);
+    expect(rig.request.approvals, isEmpty);
+    expect(
+      controllerMessageText(rig.app.unified.terminalFailure!.message),
+      'This is a signing request. Use Scan request on Home.',
+    );
+    expect(rig.unified.selections, isEmpty);
+    expect(rig.unified.cancellations, [id]);
+    expect(rig.unified.cancelledHidden, [id]);
+    expect(
+      rig.app.unified.terminalFailure?.supportCode,
+      'scan_purpose_request_not_allowed',
+    );
+  });
+
   test('request selection publishes no route until receipt and starts no second intake', () async {
     final rig = _Rig(selectionKind: 'request');
     rigs.add(rig);

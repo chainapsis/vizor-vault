@@ -53,6 +53,39 @@ class NetworkFeeWarning extends StatelessWidget {
   );
 }
 
+/// Presents the native-verified change-index warning without reproducing
+/// threshold or transaction-graph policy in Dart.
+class ChangeIndexUnusualWarning extends StatelessWidget {
+  const ChangeIndexUnusualWarning({super.key});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 2, bottom: 8),
+    child: MergeSemantics(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ExcludeSemantics(
+            child: VaultIcon(
+              VaultGlyph.warning,
+              size: 14,
+              color: context.warningMark,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              ScreenCopy.changeIndexUnusualWarning,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: context.secondaryText),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 class ReviewActionAmount extends StatelessWidget {
   const ReviewActionAmount({
     super.key,

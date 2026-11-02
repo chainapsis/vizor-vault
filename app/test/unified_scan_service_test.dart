@@ -544,6 +544,34 @@ void main() {
     }
   });
 
+  for (final purpose in UnifiedScanPurpose.values) {
+    test(
+      'start input v2 explicitly binds ${purpose.name} with existing v1 reply',
+      () async {
+        const channel = MethodChannel('com.chainapsis.seal/native');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        MethodCall? received;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          received = call;
+          return _start();
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final session = await PlatformUnifiedScanService().start(
+          _id,
+          purpose: purpose,
+        );
+        expect(received!.method, 'startUnifiedScan');
+        expect(received!.arguments, {
+          'version': 2,
+          'id': _id,
+          'purpose': purpose.name,
+        });
+        expect(session.id, _id);
+      },
+    );
+  }
+
   test(
     'platform failures preserve only admitted codes and normalize unknowns',
     () async {
@@ -569,7 +597,7 @@ void main() {
       final service = PlatformUnifiedScanService();
 
       await expectLater(
-        service.start(_id),
+        service.start(_id, purpose: UnifiedScanPurpose.any),
         throwsA(
           isA<NativeFailure>()
               .having((failure) => failure.code, 'code', 'network_mismatch')
@@ -593,7 +621,7 @@ void main() {
 
       platformCode = 'vault_resource_limit';
       await expectLater(
-        service.start(_id),
+        service.start(_id, purpose: UnifiedScanPurpose.any),
         throwsA(
           isA<NativeFailure>()
               .having((failure) => failure.code, 'code', 'resource_limit')
@@ -617,7 +645,7 @@ void main() {
       ]) {
         platformCode = 'vault_$code';
         await expectLater(
-          service.start(_id),
+          service.start(_id, purpose: UnifiedScanPurpose.any),
           throwsA(
             isA<NativeFailure>().having(
               (failure) => failure.code,
@@ -630,7 +658,7 @@ void main() {
 
       platformCode = 'one_time_address_verification_disabled';
       await expectLater(
-        service.start(_id),
+        service.start(_id, purpose: UnifiedScanPurpose.any),
         throwsA(
           isA<NativeFailure>().having(
             (failure) => failure.code,
@@ -642,7 +670,7 @@ void main() {
 
       platformCode = 'vendor-secret-code';
       await expectLater(
-        service.start(_id),
+        service.start(_id, purpose: UnifiedScanPurpose.any),
         throwsA(
           isA<NativeFailure>()
               .having(
@@ -665,7 +693,7 @@ void main() {
 
       platformCode = 'vault_vendor-secret-code';
       await expectLater(
-        service.start(_id),
+        service.start(_id, purpose: UnifiedScanPurpose.any),
         throwsA(
           isA<NativeFailure>().having(
             (failure) => failure.code,
@@ -677,7 +705,7 @@ void main() {
 
       platformDetails = {'qr': 'must not cross the boundary'};
       await expectLater(
-        service.start(_id),
+        service.start(_id, purpose: UnifiedScanPurpose.any),
         throwsA(
           isA<NativeFailure>()
               .having(
@@ -831,7 +859,7 @@ void main() {
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
       final service = PlatformUnifiedScanService();
-      final session = await service.start(_id);
+      final session = await service.start(_id, purpose: UnifiedScanPurpose.any);
       final selection = await service.adopt(session, session.lifetime);
       final selectedRequest = selection as UnifiedRequestSelection;
       final state = await service.readSelectedState(selectedRequest);
@@ -853,7 +881,11 @@ void main() {
         'cancelUnifiedScan',
         'acknowledgeUnifiedScanCancelledHidden',
       ]);
-      expect(calls.first.arguments, {'version': 1, 'id': _id});
+      expect(calls.first.arguments, {
+        'version': 2,
+        'id': _id,
+        'purpose': 'any',
+      });
       final identity = {
         'version': 1,
         'id': _id,

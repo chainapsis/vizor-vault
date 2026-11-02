@@ -1,3 +1,4 @@
+import '../data/unified_scan_service.dart' show UnifiedScanPurpose;
 import 'copy/screen_copy.dart';
 import 'copy/shell_copy.dart';
 import 'copy/app_copy.dart';
@@ -213,7 +214,7 @@ class _ProductShellState extends State<ProductShell> {
                   semanticsIdentifier: VaultSemanticIds.requestKeepSigning,
                   onPressed: () => Navigator.of(promptContext).pop(false),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: HazeSpacing.xs),
                 VaultIdentifiedSemantics(
                   identifier: VaultSemanticIds.requestCancelRemaining,
                   child: TextButton(
@@ -1322,7 +1323,11 @@ class HomeScreen extends StatelessWidget {
             label: ScreenCopy.checkReceiveAddress,
             icon: VaultGlyph.shieldCheck,
             identifier: 'vault.home.check_receive_address',
-            onTap: enabled ? controller.openUnifiedScan : null,
+            onTap: enabled
+                ? () => controller.openUnifiedScan(
+                    purpose: UnifiedScanPurpose.address,
+                  )
+                : null,
           ),
           scan: controller.homeAccessUnavailable
               ? _CheckWalletButton(controller: controller)

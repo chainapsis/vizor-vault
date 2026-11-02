@@ -925,17 +925,22 @@ internal fun validSigningRoundReview(
         geometry["max_qr_side"] != null || geometry["qr_payload_bytes"] != null) return false
     val content = obj(root["content"]) ?: return false
     val members = objects(content["members"], MAX_SIGNING_ROUND_MEMBERS) ?: return false
+    val memberFields = if (root["purpose"] == "payment") setOf("global_ordinal", "review", "change_index_unusual")
+        else setOf("global_ordinal", "review")
     if (members.size.toLong() != end - first || members.withIndex().any { (i, member) ->
-        member.keys != setOf("global_ordinal", "review") || uint(member["global_ordinal"], 0xffff_ffffL) != first + i || obj(member["review"]) == null
+        member.keys != memberFields || uint(member["global_ordinal"], 0xffff_ffffL) != first + i || obj(member["review"]) == null
     }) return false
     when (root["purpose"]) {
         "payment" -> {
             if (members.any { member ->
                 val review = obj(member["review"]) ?: return false
                 val inputs = objects(review["inputs"], 128) ?: return false
-                review["fee_above_standard"] !is Boolean || inputs.any { !validateShieldedInputAddressSource(it) }
+                member["change_index_unusual"] !is Boolean || review["fee_above_standard"] !is Boolean ||
+                    review["change_index_unusual"] !is Boolean || !validateOpaqueZeroOutputs(review["opaque_zero_outputs"]) ||
+                    inputs.any { !validateShieldedInputAddressSource(it) }
             }) return false
-            if (content.keys != setOf("fee_zat", "fee_above_standard", "total_leaving_zat", "pools", "verified_intermediates", "members") || uint(content["fee_zat"]) == null || uint(content["total_leaving_zat"]) == null) return false
+            if (content.keys != setOf("fee_zat", "fee_above_standard", "change_index_unusual", "total_leaving_zat", "pools", "verified_intermediates", "members") || uint(content["fee_zat"]) == null || uint(content["total_leaving_zat"]) == null) return false
+            if (content["change_index_unusual"] !is Boolean) return false
             if (content["fee_above_standard"] !is Boolean || content["fee_above_standard"] !=
                 members.any { obj(it["review"])?.get("fee_above_standard") == true }) return false
             val pools = objects(content["pools"], 3) ?: return false

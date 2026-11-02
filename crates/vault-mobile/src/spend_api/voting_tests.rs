@@ -81,6 +81,8 @@ fn facts<'a>(
         final_round: true,
         review_binding: binding,
         fee_zat: 0,
+        change_index_unusual: false,
+        member_change_index_reviews: &[],
         total_leaving_zat: 0,
         projected_response_canonical_bytes: 512,
         projected_response_fragment_count: 2,

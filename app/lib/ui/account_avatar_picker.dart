@@ -244,7 +244,7 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
                   ? null
                   : widget.controller.load,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: HazeSpacing.xs),
           ],
           HazeButton(
             label: ScreenCopy.close,

@@ -691,7 +691,7 @@ void main() {
         find.byKey(const ValueKey('slide-to-approve-control')),
         findsOneWidget,
       );
-      expect(find.textContaining('Back to you 0.00000000 ZEC'), findsNothing);
+      expect(find.textContaining('Back to you 0.00000000 TAZ'), findsNothing);
       final memoTrailingZeroBytes = _memoTrailingZeroBytes();
       final rawMemoHex =
           (((_maxSendMainnetReview()['outputs'] as List).single
@@ -711,7 +711,7 @@ void main() {
         flow: 'Max send review',
         screenId: 'max-send-review',
         variant: 'base',
-        primaryControls: const ['Slide to send 0.0099 ZEC', 'Cancel request'],
+        primaryControls: const ['Slide to send 0.0099 TAZ', 'Cancel request'],
         evidence: {
           'renderPath': 'ProductShell > SharedRequestScreen',
           'completeReviewDock': true,

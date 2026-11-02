@@ -25,6 +25,8 @@ class SpendReviewDetails extends StatelessWidget {
     this.singleSendAccountLabel,
     this.isPassphraseWallet = false,
     this.showFeeWarning = true,
+    this.changeIndexUnusualOverride,
+    this.showChangeIndexWarning = true,
   });
   final SpendReview review;
   final List<VerifiedValueOutput> outputs;
@@ -32,6 +34,8 @@ class SpendReviewDetails extends StatelessWidget {
   final String? singleSendAccountLabel;
   final bool isPassphraseWallet;
   final bool showFeeWarning;
+  final bool? changeIndexUnusualOverride;
+  final bool showChangeIndexWarning;
 
   @override
   Widget build(BuildContext context) {
@@ -51,6 +55,9 @@ class SpendReviewDetails extends StatelessWidget {
             accountLabel: accountLabel,
             isPassphraseWallet: isPassphraseWallet,
             showFeeWarning: showFeeWarning,
+            changeIndexUnusual: showChangeIndexWarning
+                ? changeIndexUnusualOverride ?? review.changeIndexUnusual
+                : false,
             outputIndexOffset: outputIndexOffset,
           ),
         _SingleSendLowerDetails(
@@ -182,8 +189,8 @@ class _SingleSendLowerDetails extends StatelessWidget {
               const NetworkFeeWarning(),
             _SingleSendFactRow(
               key: const ValueKey('single-send-fee-1'),
-              label: ScreenCopy.expiresAtBlock,
-              value: '${review.expiryHeight}',
+              label: ScreenCopy.expiryLabel(review.expiryHeight),
+              value: ScreenCopy.expiryValue(review.expiryHeight),
               divider: review.scope is DependentSpendScope,
             ),
             if (review.scope case final DependentSpendScope scope) ...[
@@ -314,6 +321,12 @@ class _SingleSendLowerDetails extends StatelessWidget {
                     : null,
                 divider: index != outputs.length - 1,
               ),
+            if (outputs.isNotEmpty && review.opaqueZeroOutputs.isNotEmpty)
+              const Divider(height: 1),
+            for (final (index, opaque) in review.opaqueZeroOutputs.indexed) ...[
+              if (index > 0) const Divider(height: 1),
+              _OpaqueZeroOutputBlock(output: opaque),
+            ],
           ],
         ),
         ReviewSheetSection(
@@ -680,6 +693,48 @@ class _SingleSendOutputRow extends StatelessWidget {
   );
 }
 
+class _OpaqueZeroOutputBlock extends StatelessWidget {
+  const _OpaqueZeroOutputBlock({required this.output});
+
+  final SpendOpaqueZeroOutput output;
+
+  @override
+  Widget build(BuildContext context) => MergeSemantics(
+    child: Padding(
+      key: ValueKey('opaque-zero-output-${output.pool.name}'),
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            ScreenCopy.zeroValueShieldedOutput,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: Theme.of(context).colorScheme.onSurface,
+              fontSize: 15,
+              height: 21 / 15,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            ScreenCopy.opaqueZeroOutputDetail,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: context.secondaryText,
+              fontSize: 13,
+              height: 19 / 13,
+            ),
+          ),
+          const SizedBox(height: 6),
+          HazeFactRow(
+            label: ScreenCopy.outputs,
+            value: '${output.count} · ${_pool(output.pool)}',
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 String _outputTitle(
   VerifiedValueOutput output,
   List<VerifiedValueOutput> outputs,
@@ -705,6 +760,57 @@ String _outputTitle(
       : ScreenCopy.backToYouOf(retained.indexOf(output) + 1, retained.length);
 }
 
+/// A transaction-member-level retained-value fact. The unusual-index warning
+/// belongs to this verified aggregate and never claims which internal output
+/// carries the high child index.
+class SpendRetainedSummary extends StatelessWidget {
+  const SpendRetainedSummary({
+    super.key,
+    required this.outputs,
+    required this.changeIndexUnusual,
+    this.primary = false,
+  });
+
+  final List<VerifiedValueOutput> outputs;
+  final bool changeIndexUnusual;
+  final bool primary;
+
+  @override
+  Widget build(BuildContext context) {
+    final retainedZat = outputs
+        .where((output) => output.ownership == VerifiedOutputOwnership.retained)
+        .fold<int>(0, (sum, output) => sum + output.amountZat);
+    if (retainedZat == 0) return const SizedBox.shrink();
+    final amount = HazeAmountText(
+      retainedZat,
+      key: primary ? const ValueKey('review-headline-number') : null,
+      textAlign: TextAlign.end,
+      style: HazeType.value.copyWith(
+        fontSize: 14,
+        height: 22 / 14,
+        fontWeight: FontWeight.w400,
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ReviewSheetSummaryRow(
+          key: const ValueKey('review-legend-swatch-Back to you'),
+          label: ScreenCopy.backToYou,
+          divider: false,
+          value: primary
+              ? KeyedSubtree(
+                  key: const ValueKey('review-action-amount'),
+                  child: amount,
+                )
+              : amount,
+        ),
+        if (changeIndexUnusual) const ChangeIndexUnusualWarning(),
+      ],
+    );
+  }
+}
+
 class SpendReviewSummary extends StatelessWidget {
   const SpendReviewSummary({
     super.key,
@@ -717,9 +823,11 @@ class SpendReviewSummary extends StatelessWidget {
     this.showFee = true,
     this.showFeeWarning = true,
     this.showDebit = true,
+    this.changeIndexUnusual,
   });
 
   final bool showSigningAccount, showFee, showDebit, showFeeWarning;
+  final bool? changeIndexUnusual;
   final SpendReview review;
   final List<VerifiedValueOutput> outputs;
   final String accountLabel;
@@ -730,16 +838,14 @@ class SpendReviewSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final recipients = outputs
         .where(
-          (output) => output.ownership == VerifiedOutputOwnership.recipient,
+          (output) =>
+              output.ownership == VerifiedOutputOwnership.recipient &&
+              output.amountZat > 0,
         )
         .toList(growable: false);
     final retained = outputs
         .where((output) => output.ownership == VerifiedOutputOwnership.retained)
         .toList(growable: false);
-    final retainedZat = retained.fold<int>(
-      0,
-      (sum, output) => sum + output.amountZat,
-    );
     final publicSource =
         review.transparentInputs.isNotEmpty ||
         retained.any((output) => output.poolLabel == ScreenCopy.transparent);
@@ -794,13 +900,11 @@ class SpendReviewSummary extends StatelessWidget {
               strong: true,
               semanticsIdentifier: VaultSemanticIds.reviewTotalDebit,
             ),
-          if (retainedZat > 0)
-            _summaryAmountRow(
-              context,
-              ScreenCopy.backToYou,
-              retainedZat,
-              divider: false,
-            ),
+          SpendRetainedSummary(
+            outputs: outputs,
+            changeIndexUnusual: changeIndexUnusual ?? review.changeIndexUnusual,
+            primary: review.payments.isEmpty,
+          ),
           for (final (index, recipient) in recipients.indexed) ...[
             const SizedBox(height: HazeSpacing.md),
             SpendRecipientSummary(

@@ -65,18 +65,61 @@ class SharedRequestScreen extends StatefulWidget {
   State<SharedRequestScreen> createState() => _SharedRequestScreenState();
 }
 
-class _SharedRequestScreenState extends State<SharedRequestScreen> {
+class _SharedRequestScreenState extends State<SharedRequestScreen>
+    with WidgetsBindingObserver {
   final _scroll = ScrollController();
   final _approvalProgress = ValueNotifier<double>(0);
   final _platformPresentation = PlatformQrPresentationService();
+  final _lastMinuteAnnouncements = <String>{};
+  final _backgroundedTimedRequests = <String>{};
   String? _contentIdentity;
+  late AppLifecycleState _lifecycleState;
   final _scanCompletion = GlobalKey<RequestScanCompletionState>();
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _lifecycleState =
+        WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _scroll.dispose();
     _approvalProgress.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lifecycleState = state;
+    final controller = widget.controller;
+    final operationId = controller.operationId;
+    if (operationId != null && controller.hasTimedBudget) {
+      if (state == AppLifecycleState.resumed) {
+        if (_backgroundedTimedRequests.remove(operationId) &&
+            controller.remaining > Duration.zero &&
+            controller.remaining <= const Duration(minutes: 1)) {
+          _lastMinuteAnnouncements.add(operationId);
+        }
+      } else {
+        _backgroundedTimedRequests.add(operationId);
+      }
+    }
+    if (mounted) setState(() {});
+  }
+
+  bool _claimLastMinuteAnnouncement(SharedRequestController controller) {
+    final operationId = controller.operationId;
+    return _lifecycleState == AppLifecycleState.resumed &&
+        operationId != null &&
+        controller.phase == RequestPhase.reviewing &&
+        controller.hasTimedBudget &&
+        controller.remaining > Duration.zero &&
+        controller.remaining <= const Duration(minutes: 1) &&
+        _lastMinuteAnnouncements.add(operationId);
   }
 
   void _approve(String operationId, SharedReviewReady frozen) {
@@ -418,25 +461,26 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                   (sum, output) => sum + output.amountZat,
                 )
               : review.externalPaymentZat);
+      final approvalAmount = formatReviewZecAmount(responseAmount);
       final approvalAction = votingRound != null
-          ? ScreenCopy.delegateVerb
+          ? ScreenCopy.delegateAmountVerb(approvalAmount)
           : shielding
-          ? ScreenCopy.shieldVerb
+          ? ScreenCopy.protectAmountVerb(approvalAmount)
           : privateRoundTransfer
-          ? ScreenCopy.moveFundsVerb
+          ? ScreenCopy.moveAmountVerb(approvalAmount)
           : migrationOutput != null
-          ? ScreenCopy.moveFundsVerb
+          ? ScreenCopy.moveAmountVerb(approvalAmount)
           : batchRound && roundReview.externalOutgoingZat == 0
-          ? ScreenCopy.moveFundsVerb
+          ? ScreenCopy.moveAmountVerb(approvalAmount)
           : batchReview != null
-          ? ScreenCopy.sendAmountVerb(formatReviewZecAmount(responseAmount))
+          ? ScreenCopy.sendAmountVerb(approvalAmount)
           : presentationReview != null && presentationReview.payments.isEmpty
-          ? ScreenCopy.keepInWalletVerb
-          : ScreenCopy.sendAmountVerb(formatReviewZecAmount(responseAmount));
+          ? ScreenCopy.moveAmountVerb(approvalAmount)
+          : ScreenCopy.sendAmountVerb(approvalAmount);
       final pendingDescription = votingRound != null
           ? ScreenCopy.approvingAmount(
               ScreenCopy.votingPower.toLowerCase(),
-              formatReviewZecAmount(responseAmount),
+              approvalAmount,
             )
           : batchRound && roundReview.externalOutgoingZat == 0
           ? ScreenCopy.approvingTransactions(roundReview.members.length)
@@ -445,11 +489,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                 migrationOutput != null ||
                 internalMove
           ? ScreenCopy.approvingAmount(
-              approvalAction,
-              formatReviewZecAmount(responseAmount),
+              shielding ? ScreenCopy.shieldVerb : ScreenCopy.moveFundsVerb,
+              approvalAmount,
             )
           : ScreenCopy.approvingPayment(
-              formatReviewZecAmount(responseAmount),
+              approvalAmount,
               batchReview?.items.length ??
                   (batchRound
                       ? roundReview.members.fold<int>(
@@ -738,6 +782,19 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                   const Duration(
                                                     minutes: 1,
                                                   )) ...[
+                                            if (_claimLastMinuteAnnouncement(
+                                              controller,
+                                            ))
+                                              Semantics(
+                                                key: ValueKey(
+                                                  'review-last-minute-${controller.operationId}',
+                                                ),
+                                                container: true,
+                                                liveRegion: true,
+                                                label: ScreenCopy
+                                                    .reviewOneMinuteAnnouncement,
+                                                child: const SizedBox.shrink(),
+                                              ),
                                             _PhaseTime(
                                               label: ScreenCopy.reviewClosesIn,
                                               remaining: controller.remaining,
@@ -774,6 +831,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                               detailsContent:
                                                   singleSendRoundDetails
                                                   ? SpendReviewDetails(
+                                                      changeIndexUnusualOverride:
+                                                          roundReview
+                                                              .changeIndexUnusual,
                                                       isPassphraseWallet: widget
                                                           .isPassphraseWallet,
                                                       review:
@@ -907,6 +967,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
 }
 
 String? _requestStatusMessage(SharedRequestController controller) {
+  if (controller.signedResponseExpired) {
+    return ScreenCopy.signedResponseExpiredBody;
+  }
   final message = controller.message;
   if (message == null) {
     return ScreenCopy.requestScanGuidance;

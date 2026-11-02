@@ -114,9 +114,9 @@ internal class RoundNativeFake : SigningRoundNative {
         "first_ordinal" to roundIndex, "end_ordinal" to roundIndex + memberCount, "expected_prefix_digest" to if (roundIndex > 0) "13".repeat(32) else null,
         "projected_prefix_digest" to "14".repeat(32), "final_round" to false,
         "projected_response_geometry" to mapOf("canonical_bytes" to 400, "fragment_count" to responseCount, "max_qr_side" to null, "qr_payload_bytes" to null),
-        "content" to mapOf("fee_zat" to 10_000, "fee_above_standard" to false, "total_leaving_zat" to 10_001,
+        "content" to mapOf("fee_zat" to 10_000, "fee_above_standard" to false, "change_index_unusual" to false, "total_leaving_zat" to 10_001,
             "pools" to listOf(mapOf("pool" to "ironwood", "input_zat" to 10_001, "owned_output_zat" to 0, "external_output_zat" to 1, "net_zat" to "10001")),
-            "verified_intermediates" to emptyList<Any>(), "members" to List(memberCount) { mapOf("global_ordinal" to roundIndex + it, "review" to mapOf("inputs" to emptyList<Any>(), "fee_above_standard" to false)) }),
+            "verified_intermediates" to emptyList<Any>(), "members" to List(memberCount) { mapOf("global_ordinal" to roundIndex + it, "change_index_unusual" to false, "review" to mapOf("inputs" to emptyList<Any>(), "opaque_zero_outputs" to emptyList<Any>(), "fee_above_standard" to false, "change_index_unusual" to false)) }),
     ) else mapOf(
         "ok" to true, "kind" to "signingRoundResponse", "protocolVersion" to 1,
         "operationId" to nativeId, "roundIndex" to roundIndex, "roundDigest" to "22".repeat(32),

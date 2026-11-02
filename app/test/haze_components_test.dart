@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/review.dart' show formatZat;
+import 'package:vault/data/signer_network.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/app_theme.dart';
 
@@ -108,7 +111,7 @@ void main() {
 
   test('amount splitting keeps exact semantics and eight visual digits', () {
     for (final MapEntry(key: amount, value: expected) in vectors.entries) {
-      expect(formatZat(amount), '$expected ZEC', reason: '$amount zat');
+      expect(formatZat(amount), '$expected TAZ', reason: '$amount zat');
       final split = splitZat(amount);
       expect(split.significant, expected, reason: '$amount zat');
       expect(
@@ -144,12 +147,51 @@ void main() {
       expect(spans, hasLength(2), reason: '$amount zat');
       expect(
         spans.map((span) => span.toPlainText()).join(),
-        '$expected\u00a0ZEC',
+        '$expected\u00a0TAZ',
         reason: '$amount zat',
       );
       expect(spans[0].toPlainText(), expected, reason: '$amount zat');
-      expect(spans[1].toPlainText(), '\u00a0ZEC', reason: '$amount zat');
-      expect(find.text('$expected\u00a0ZEC'), findsOneWidget);
+      expect(spans[1].toPlainText(), '\u00a0TAZ', reason: '$amount zat');
+      expect(find.text('$expected\u00a0TAZ'), findsOneWidget);
     }
+  });
+
+  testWidgets('network amounts use TAZ or ZEC in visible and semantic copy', (
+    tester,
+  ) async {
+    const channel = MethodChannel('com.chainapsis.seal/native');
+    var network = 1;
+    var epoch = signerNetworkState.epoch + 1;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      expect(call.method, 'networkState');
+      return {'version': 1, 'network': network, 'epoch': epoch};
+    });
+    addTearDown(() async {
+      network = 2;
+      epoch++;
+      await verifyNativeSignerNetwork();
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      );
+    });
+    expect(signerNetworkState.network, 2);
+    expect(formatZat(20000), '0.0002 TAZ');
+    expect(ScreenCopy.zecSuffix, ' TAZ');
+    expect(ScreenCopy.sendAmountVerb('0.0002'), 'send 0.0002 TAZ');
+
+    await tester.pumpWidget(const MaterialApp(home: HazeAmountText(20000)));
+    expect(find.text('0.0002\u00a0TAZ'), findsOneWidget);
+    expect(find.bySemanticsLabel('0.0002 TAZ'), findsOneWidget);
+
+    await verifyNativeSignerNetwork();
+    expect(formatZat(20000), '0.0002 ZEC');
+    expect(ScreenCopy.zecSuffix, ' ZEC');
+    expect(ScreenCopy.sendAmountVerb('0.0002'), 'send 0.0002 ZEC');
+    await tester.pumpWidget(const MaterialApp(home: HazeAmountText(20000)));
+    expect(find.text('0.0002\u00a0ZEC'), findsOneWidget);
+    expect(find.bySemanticsLabel('0.0002 ZEC'), findsOneWidget);
   });
 }

@@ -67,7 +67,7 @@ void main() {
   );
 
   testWidgets(
-    'long amount and ZEC occupy one complete visible line at 200 percent',
+    'long amount and TAZ occupy one complete visible line at 200 percent',
     (t) async {
       final semantics = t.ensureSemantics();
       await t.pumpWidget(
@@ -75,7 +75,7 @@ void main() {
       );
       final p = paragraph(t, find.byType(HazeAmountText));
       final value = p.text.toPlainText(includeSemanticsLabels: false);
-      expect(value, '142.22500001\u00a0ZEC');
+      expect(value, '142.22500001\u00a0TAZ');
       final boxes = p.getBoxesForSelection(
         TextSelection(baseOffset: 0, extentOffset: value.length),
       );
@@ -86,7 +86,7 @@ void main() {
       );
       final amountBounds = t.getRect(find.byType(HazeAmountText));
       expect(actual.width, lessThanOrEqualTo(amountBounds.width + .1));
-      expect(find.bySemanticsLabel('142.22500001 ZEC'), findsOneWidget);
+      expect(find.bySemanticsLabel('142.22500001 TAZ'), findsOneWidget);
       expect(t.takeException(), isNull);
       semantics.dispose();
     },

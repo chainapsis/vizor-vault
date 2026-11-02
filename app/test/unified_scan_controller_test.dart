@@ -170,6 +170,7 @@ final class _Service implements UnifiedScanService {
       StreamController<SelectedScanStateHint>.broadcast(sync: true);
   final log = <String>[];
   final starts = <String>[];
+  final purposes = <UnifiedScanPurpose>[];
   final cancels = <String>[];
   final cancelledHidden = <String>[];
   final selectionAcks = <String>[];
@@ -200,8 +201,12 @@ final class _Service implements UnifiedScanService {
   @override
   Stream<String> get privacyRevocations => privacyController.stream;
   @override
-  Future<UnifiedScanSession> start(String id) async {
+  Future<UnifiedScanSession> start(
+    String id, {
+    required UnifiedScanPurpose purpose,
+  }) async {
     starts.add(id);
+    purposes.add(purpose);
     passiveOwner = true;
     selectionAckProcessed = false;
     session = _session(id, timed: timed);
@@ -396,6 +401,24 @@ void main() {
       log: log,
     );
   }
+
+  test(
+    'retry preserves address purpose until a new Home intent replaces it',
+    () async {
+      final value = rig();
+      await value.controller.start(purpose: UnifiedScanPurpose.address);
+      await value.controller.close();
+      await value.controller.start();
+      expect(value.service.purposes, [
+        UnifiedScanPurpose.address,
+        UnifiedScanPurpose.address,
+      ]);
+      await value.controller.close();
+      await value.controller.start(purpose: UnifiedScanPurpose.any);
+      expect(value.service.purposes.last, UnifiedScanPurpose.any);
+      expect(value.prepared, isEmpty);
+    },
+  );
 
   test(
     'requests permission once and commits only after exact receipt',

@@ -51,7 +51,8 @@ internal class AndroidUnifiedScanCoordinator(
     private data class Key(val id: String, val handle: String, val generation: Long) {
         fun base(): Map<String, Any?> = mapOf("version" to 1, "id" to id, "handle" to handle, "generation" to generation)
     }
-    private class Operation(val key: Key, val token: ByteArray, val lifetime: AndroidQrLifetime, val network: Int) {
+    private class Operation(val key: Key, val token: ByteArray, val lifetime: AndroidQrLifetime, val network: Int,
+        val purpose: UnifiedScanPurpose) {
         var phase = Phase.SCANNING
         var capture: ScanCaptureRecord? = null
         var frame: ByteArray? = null
@@ -90,7 +91,7 @@ internal class AndroidUnifiedScanCoordinator(
         it.key.handle == handle && it.phase == Phase.SCANNING && !fault
     }?.key?.generation
 
-    fun start(id: String): Result<Map<String, Any?>> = runCatching {
+    fun start(id: String, purpose: UnifiedScanPurpose): Result<Map<String, Any?>> = runCatching {
         scheduler.requireMain()
         if (fault) fail(VaultFailureCode.STORAGE)
         if (!foreground()) fail(VaultFailureCode.INACTIVE)
@@ -103,7 +104,7 @@ internal class AndroidUnifiedScanCoordinator(
         catch (failure: Exception) { if (failure !is VaultBeginRejection) fault = true; throw failure }
         val network = native.selectedNetwork()
         if (network !in 1..2) { native.cancel(begun.lease); fail(VaultFailureCode.NATIVE) }
-        val current = Operation(key, begun.lease, begun.lifetime, network).also { operation = it }
+        val current = Operation(key, begun.lease, begun.lifetime, network, purpose).also { operation = it }
         try {
             if (!registerCamera(alias) || !beginKeepAwake(id)) fail(VaultFailureCode.BUSY)
             current.lifetime.remainingMilliseconds(scheduler.now())?.let { remaining ->
@@ -126,6 +127,10 @@ internal class AndroidUnifiedScanCoordinator(
             val ur = ascii && bytes.toString(Charsets.US_ASCII).startsWith("ur:")
             val messageType = if (ur) VaultUrMessageType.fromNative(native.messageType(bytes)) else null
             val request = messageType?.isSigningRequest == true
+            if (request && current.purpose == UnifiedScanPurpose.ADDRESS) {
+                retire(current, VaultFailureCode.SCAN_PURPOSE_REQUEST_NOT_ALLOWED)
+                return true
+            }
             if (ur && !request) {
                 retire(current, VaultFailureCode.UNSUPPORTED_REQUEST)
                 return true

@@ -175,7 +175,7 @@ class WelcomeScreen extends StatelessWidget {
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(height: 12),
+                                    const SizedBox(height: HazeSpacing.xs),
                                     SizedBox(
                                       width: 272,
                                       child: VaultIdentifiedSemantics(

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../data/app_version_service.dart';
 import '../data/native_support_diagnostic.dart';
+import '../data/signer_network.dart';
 import 'copy/screen_copy.dart';
 import 'copy/shell_copy.dart';
 import 'design_tokens.dart';
@@ -125,6 +127,7 @@ class VaultProblemDetails extends StatelessWidget {
           if (retirementDiagnostic.nativeStatus case final status?)
             Text(ScreenCopy.nativeStatus(status)),
         ],
+        const _SupportEnvironmentDetails(),
       ],
     );
   }
@@ -137,4 +140,38 @@ class VaultProblemDetails extends StatelessWidget {
     if (diagnostic.keystoreStatus case final status?)
       Text(ScreenCopy.keystoreStatus(status)),
   ];
+}
+
+class _SupportEnvironmentDetails extends StatefulWidget {
+  const _SupportEnvironmentDetails();
+
+  @override
+  State<_SupportEnvironmentDetails> createState() =>
+      _SupportEnvironmentDetailsState();
+}
+
+class _SupportEnvironmentDetailsState
+    extends State<_SupportEnvironmentDetails> {
+  late final Future<AppVersionMetadata?> _version = AppVersionService().read();
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      FutureBuilder<AppVersionMetadata?>(
+        future: _version,
+        builder: (context, snapshot) => switch (snapshot.data) {
+          final value? => Text(
+            ScreenCopy.supportVersion('${value.name} (${value.build})'),
+          ),
+          null => const SizedBox.shrink(),
+        },
+      ),
+      Text(
+        ScreenCopy.supportNetwork(
+          kSignerNetwork == 'testnet' ? 'Testnet' : 'Mainnet',
+        ),
+      ),
+    ],
+  );
 }

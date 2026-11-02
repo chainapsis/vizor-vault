@@ -7,10 +7,21 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.View
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.LinearLayout
 import kotlin.math.ceil
+
+/** One public screen-reader notice per modal, before its secret views attach. */
+internal class NativeWordPrivacyNotice {
+    private var announced = false
+    fun beforeReveal(parent: ViewGroup) {
+        if (announced) return
+        announced = true
+        parent.announceForAccessibility(parent.resources.getString(R.string.native_phrase_talkback_warning))
+    }
+}
 
 /// Native views borrow one dictionary word at draw time. No second phrase,
 /// editable text, saved state, clipboard or Flutter secret model is created.

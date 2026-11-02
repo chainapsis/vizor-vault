@@ -744,6 +744,49 @@ pub(crate) fn with_public_fixture_transparent_input(
 }
 
 #[cfg(test)]
+pub(crate) fn with_public_fixture_internal_change_output(
+    pczt: &Pczt,
+    context: &TransparentAccountContext,
+    child_index: u32,
+) -> Vec<u8> {
+    let mut bundle = transparent_wire(pczt).unwrap();
+    assert_eq!(bundle.outputs.len(), 1);
+    let child = NonHardenedChildIndex::from_index(child_index).unwrap();
+    let pubkey = context
+        .account_pubkey
+        .derive_address_pubkey(TransparentKeyScope::INTERNAL, child)
+        .unwrap()
+        .serialize();
+    let script =
+        TransparentAddress::from_pubkey(&secp256k1::PublicKey::from_slice(&pubkey).unwrap())
+            .script()
+            .to_bytes();
+    let output = &mut bundle.outputs[0];
+    output.script_pubkey = script;
+    output.bip32_derivation.clear();
+    output.bip32_derivation.insert(
+        pubkey,
+        Zip32Wire {
+            seed_fingerprint: context.seed_fingerprint(),
+            derivation_path: vec![
+                44 | HARDENED,
+                network_params(context.network()).network_type().coin_type() | HARDENED,
+                ACCOUNT_INDEX | HARDENED,
+                1,
+                child_index,
+            ],
+        },
+    );
+    let replacement = postcard::to_allocvec(&bundle).unwrap();
+    let mut bytes = pczt.clone().serialize().unwrap();
+    let start = 9 + postcard::to_allocvec(pczt.global()).unwrap().len();
+    let original = postcard::to_allocvec(pczt.transparent()).unwrap();
+    assert_eq!(bytes[start - 1], 1);
+    bytes.splice(start..start + original.len(), replacement);
+    bytes
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use pczt::roles::redactor::Redactor;
@@ -941,6 +984,28 @@ mod tests {
         assert_eq!(scope, TransparentInputScope::Ephemeral);
         assert_eq!(derived_index, child_index);
         assert_eq!(derived_pubkey, pubkey);
+    }
+
+    #[test]
+    fn high_internal_change_index_warns_and_still_signs_once() {
+        let (network, payment, ordinary, context) = fixture();
+        let pczt = Pczt::parse(&with_public_fixture_internal_change_output(
+            &payment, &context, 1_001,
+        ))
+        .unwrap();
+        let outputs = classify_transparent_outputs(network, &pczt, &context, 1).unwrap();
+        assert_eq!(outputs.len(), 1);
+        assert!(crate::spend_v2::transparent_change_index_unusual(
+            &outputs[0]
+        ));
+
+        let reviewed = validate_transparent_inputs(network, &pczt, &context, 1).unwrap();
+        let seed = bip39::Mnemonic::from_entropy(&[0_u8; 32])
+            .unwrap()
+            .to_seed_normalized("");
+        let signatures =
+            sign_transparent_inputs(network, &pczt, &context, &ordinary, &reviewed, &seed).unwrap();
+        assert_eq!(signatures.len(), 1);
     }
 
     #[cfg(feature = "native-vault")]

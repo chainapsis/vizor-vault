@@ -144,7 +144,7 @@ void main() {
     final fee = find.byWidgetPredicate(
       (widget) =>
           widget is Semantics &&
-          widget.properties.label == 'Network fee, 0.00035 ZEC',
+          widget.properties.label == 'Network fee, 0.00035 TAZ',
     );
     expect(fee, findsOneWidget);
 

@@ -20,6 +20,7 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
       StreamController<SelectedScanStateHint>.broadcast(sync: true);
   final privacyController = StreamController<String>.broadcast(sync: true);
   final starts = <String>[];
+  final purposes = <UnifiedScanPurpose>[];
   final selections = <String>[];
   final presentationAcknowledgements =
       <({String id, String handle, String selection})>[];
@@ -84,8 +85,12 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
   Stream<String> get privacyRevocations => privacyController.stream;
 
   @override
-  Future<UnifiedScanSession> start(String id) async {
+  Future<UnifiedScanSession> start(
+    String id, {
+    required UnifiedScanPurpose purpose,
+  }) async {
     starts.add(id);
+    purposes.add(purpose);
     return session = UnifiedScanSession.fromReply({
       'version': 1,
       'id': id,

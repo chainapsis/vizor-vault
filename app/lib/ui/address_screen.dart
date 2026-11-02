@@ -428,7 +428,7 @@ String _addressKindLabel(AddressKind kind) => switch (kind) {
   AddressKind.ua => ScreenCopy.unifiedAddress,
   AddressKind.p2pkh ||
   AddressKind.p2sh ||
-  AddressKind.tex => ScreenCopy.publicAddress,
+  AddressKind.tex => ScreenCopy.texAddress,
   AddressKind.sapling || AddressKind.sprout => ScreenCopy.shieldedAddress,
 };
 

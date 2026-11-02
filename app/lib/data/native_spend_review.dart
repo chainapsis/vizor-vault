@@ -133,6 +133,9 @@ final class NativeSpendReview {
         'outputs': _list(native['outputs'])
             .map(_output)
             .toList(growable: false),
+        'opaque_zero_outputs': _list(native['opaque_zero_outputs'])
+            .map((value) => _sameFields(value, const {'pool', 'count'}))
+            .toList(growable: false),
         'pool_balances': _list(native['pool_balances'])
             .map(
               (value) => _sameFields(value, const {
@@ -147,6 +150,7 @@ final class NativeSpendReview {
         'conventional_fee_zat': native['conventional_fee_zat'],
         'fee_overpay_zat': native['fee_overpay_zat'],
         'fee_above_standard': native['fee_above_standard'],
+        'change_index_unusual': native['change_index_unusual'],
         'external_payment_zat': native['external_payment_zat'],
         'external_debit_zat': native['external_debit_zat'],
         'required_signatures': _list(native['required_signatures'])
@@ -207,11 +211,13 @@ final class NativeSpendReview {
     'shielded_sighash',
     'inputs',
     'outputs',
+    'opaque_zero_outputs',
     'pool_balances',
     'fee_zat',
     'conventional_fee_zat',
     'fee_overpay_zat',
     'fee_above_standard',
+    'change_index_unusual',
     'external_payment_zat',
     'external_debit_zat',
     'required_signatures',

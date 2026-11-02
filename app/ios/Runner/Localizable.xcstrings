@@ -551,6 +551,17 @@
         }
       }
     },
+    "native_phrase_voiceover_warning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VoiceOver can read recovery words aloud. Use a private space."
+          }
+        }
+      }
+    },
     "native_phrase_warning": {
       "extractionState": "manual",
       "localizations": {
@@ -1228,7 +1239,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Only this phone’s copy is removed. Any other copies are unchanged."
+            "value": "Only this phone’s copy is removed. Any other copies are unchanged. Restoring a passphrase wallet also needs its exact passphrase."
           }
         }
       }

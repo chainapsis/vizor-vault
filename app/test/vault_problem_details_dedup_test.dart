@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/native_support_diagnostic.dart';
+import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/retirement_diagnostic.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/vault_problem.dart';
@@ -36,6 +38,43 @@ Future<void> openDetails(WidgetTester tester, VaultProblem problem) async {
 }
 
 void main() {
+  testWidgets('support details include current version and network', (
+    tester,
+  ) async {
+    const channel = MethodChannel('com.chainapsis.seal/native');
+    final epoch = signerNetworkState.epoch + 1;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async => switch (call.method) {
+        'appVersion' => {
+          'version': 1,
+          'name': '0.1.0',
+          'build': '2026102084',
+          'supportedNetworkUpgrade': 'NU7',
+        },
+        'networkState' => {'version': 1, 'network': 1, 'epoch': epoch},
+        _ => throw MissingPluginException(),
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+    await verifyNativeSignerNetwork();
+
+    await openDetails(
+      tester,
+      VaultProblem.observation(
+        VaultProblemKind.corrupt,
+        entryInspectionDiagnostic: diagnostic(),
+      ),
+    );
+    expect(find.text('Version: 0.1.0 (2026102084)'), findsOneWidget);
+    expect(find.text('Network: Mainnet'), findsOneWidget);
+  });
+
   for (final (phase, reason, field, value, label) in [
     (
       'signing-protected-read',

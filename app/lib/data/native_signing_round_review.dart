@@ -47,10 +47,12 @@ final class NativeSigningRoundMember {
   const NativeSigningRoundMember._({
     required this.globalOrdinal,
     required this.reviewHashHex,
+    required this.changeIndexUnusual,
     required this.review,
   });
   final int globalOrdinal;
   final String reviewHashHex;
+  final bool changeIndexUnusual;
   final NativeSpendReview review;
 }
 
@@ -270,6 +272,7 @@ final class NativeSigningRoundReview {
   bool get isVoting => purpose == NativeSigningRoundPurpose.votingDelegation;
   int get feeZat => _paymentContent!.feeZat;
   bool get feeAboveStandard => _paymentContent!.feeAboveStandard;
+  bool get changeIndexUnusual => _paymentContent!.changeIndexUnusual;
   int get totalLeavingZat => _paymentContent!.totalLeavingZat;
   List<NativeSigningRoundPool> get pools => _paymentContent!.pools;
   List<NativeSigningRoundMember> get members => _paymentContent!.members;
@@ -283,6 +286,7 @@ final class _PaymentContent {
   const _PaymentContent({
     required this.feeZat,
     required this.feeAboveStandard,
+    required this.changeIndexUnusual,
     required this.totalLeavingZat,
     required this.pools,
     required this.members,
@@ -290,6 +294,7 @@ final class _PaymentContent {
   });
   final int feeZat;
   final bool feeAboveStandard;
+  final bool changeIndexUnusual;
   final int totalLeavingZat;
   final List<NativeSigningRoundPool> pools;
   final List<NativeSigningRoundMember> members;
@@ -317,6 +322,7 @@ _ParsedContent _payment(
   _keys(content, const {
     'fee_zat',
     'fee_above_standard',
+    'change_index_unusual',
     'total_leaving_zat',
     'pools',
     'verified_intermediates',
@@ -355,9 +361,11 @@ _ParsedContent _payment(
   var memberFee = 0;
   for (var index = 0; index < rawMembers.length; index++) {
     final envelope = _object(rawMembers[index]);
-    _keys(envelope, const {'global_ordinal', 'review'});
+    _keys(envelope, const {'global_ordinal', 'change_index_unusual', 'review'});
     final ordinal = _uint(envelope['global_ordinal'], 0xffffffff);
     if (ordinal != firstOrdinal + index) throw const FormatException();
+    final terminalChangeIndexUnusual = envelope['change_index_unusual'];
+    if (terminalChangeIndexUnusual is! bool) throw const FormatException();
     final member = _object(envelope['review']);
     final reviewHash = _hex(member['review_hash'], 32);
     final decoded = NativeSpendReview.decodeRoundMemberJson(
@@ -383,6 +391,7 @@ _ParsedContent _payment(
       NativeSigningRoundMember._(
         globalOrdinal: ordinal,
         reviewHashHex: reviewHash,
+        changeIndexUnusual: terminalChangeIndexUnusual,
         review: decoded,
       ),
     );
@@ -392,6 +401,12 @@ _ParsedContent _payment(
   if (feeAboveStandard is! bool ||
       members.any((member) => member.review.review.feeAboveStandard) !=
           feeAboveStandard) {
+    throw const FormatException();
+  }
+  final changeIndexUnusual = content['change_index_unusual'];
+  if (changeIndexUnusual is! bool ||
+      members.any((member) => member.changeIndexUnusual) !=
+          changeIndexUnusual) {
     throw const FormatException();
   }
   final leaving = _uint(content['total_leaving_zat'], _maximumMoney);
@@ -428,6 +443,7 @@ _ParsedContent _payment(
     payment: _PaymentContent(
       feeZat: fee,
       feeAboveStandard: feeAboveStandard,
+      changeIndexUnusual: changeIndexUnusual,
       totalLeavingZat: leaving,
       pools: List.unmodifiable(pools),
       members: List.unmodifiable(members),

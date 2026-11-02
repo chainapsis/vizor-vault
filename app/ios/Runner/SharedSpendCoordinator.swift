@@ -284,8 +284,8 @@ final class IOSSharedSpendReview {
     "schema_version", "request_id", "request_digest", "review_hash", "network",
     "account_commitment", "transaction_version", "consensus_branch_id",
     "expiry_height", "scope", "effect_hash", "shielded_sighash", "inputs",
-    "outputs", "pool_balances", "fee_zat", "conventional_fee_zat",
-    "fee_overpay_zat", "fee_above_standard", "external_payment_zat", "external_debit_zat",
+    "outputs", "opaque_zero_outputs", "pool_balances", "fee_zat", "conventional_fee_zat",
+    "fee_overpay_zat", "fee_above_standard", "change_index_unusual", "external_payment_zat", "external_debit_zat",
     "required_signatures", "action_counts", "resource_usage",
   ]
 
@@ -536,7 +536,9 @@ final class IOSSharedSpendReview {
   }
 
   private static func validateSupportedReviewFacts(_ review: [String: Any]) -> Bool {
-    guard boolean(review["fee_above_standard"]) != nil else { return false }
+    guard boolean(review["fee_above_standard"]) != nil,
+          boolean(review["change_index_unusual"]) != nil,
+          validOpaqueZeroOutputs(review["opaque_zero_outputs"]) else { return false }
     let pools: Set<String> = ["transparent", "orchard", "ironwood"]
     for field in ["inputs", "outputs", "pool_balances", "required_signatures", "action_counts"] {
       guard let items = review[field] as? [[String: Any]],
@@ -554,6 +556,21 @@ final class IOSSharedSpendReview {
       return (addressKind.map { ["unified", "transparent", "tex"].contains($0) } ?? true) &&
         (receiverKind.map { ["transparent", "orchard"].contains($0) } ?? true)
     }
+  }
+
+  /// Counts only; the native producer verifies the underlying zero actions.
+  static func validOpaqueZeroOutputs(_ value: Any?) -> Bool {
+    guard let outputs = value as? [[String: Any]], outputs.count <= 2 else { return false }
+    var previousPool = -1
+    for output in outputs {
+      guard Set(output.keys) == ["pool", "count"],
+            let pool = output["pool"] as? String,
+            let index = ["orchard", "ironwood"].firstIndex(of: pool), index > previousPool,
+            let count = unsigned(output["count"], maximum: Int(UInt32.max)), count > 0
+      else { return false }
+      previousPool = index
+    }
+    return true
   }
 
   /// Only native-verified public provenance crosses into review presentation.
@@ -1842,14 +1859,20 @@ final class IOSSigningRoundReview {
   }
 
   private static func validContent(_ content: [String: Any], purpose: String, first: Int, end: Int) -> Bool {
+    let memberFields: Set<String> = purpose == "payment"
+      ? ["global_ordinal", "change_index_unusual", "review"]
+      : ["global_ordinal", "review"]
     guard let members = content["members"] as? [[String: Any]], members.count == end - first,
           members.enumerated().allSatisfy({ index, member in
-            Set(member.keys) == ["global_ordinal", "review"] && integer(member["global_ordinal"]) == first + index && member["review"] is [String: Any]
+            Set(member.keys) == memberFields && integer(member["global_ordinal"]) == first + index &&
+              member["review"] is [String: Any] &&
+              (purpose != "payment" || boolean(member["change_index_unusual"]) != nil)
           }) else { return false }
     switch purpose {
     case "payment":
-      guard Set(content.keys) == ["fee_zat", "fee_above_standard", "total_leaving_zat", "pools", "verified_intermediates", "members"],
+      guard Set(content.keys) == ["fee_zat", "fee_above_standard", "change_index_unusual", "total_leaving_zat", "pools", "verified_intermediates", "members"],
             uint(content["fee_zat"]) != nil, uint(content["total_leaving_zat"]) != nil,
+            Self.boolean(content["change_index_unusual"]) != nil,
             let feeAboveStandard = Self.boolean(content["fee_above_standard"]),
             feeAboveStandard == members.contains(where: { envelope in
               guard let member = envelope["review"] as? [String: Any] else { return false }
@@ -1859,7 +1882,9 @@ final class IOSSigningRoundReview {
             members.allSatisfy({ envelope in
               guard let member = envelope["review"] as? [String: Any],
                     Self.integer(member["schema_version"]) == 3,
-                    Self.boolean(member["fee_above_standard"]) != nil else { return false }
+                    Self.boolean(member["fee_above_standard"]) != nil,
+                    Self.boolean(member["change_index_unusual"]) != nil,
+                    IOSSharedSpendReview.validOpaqueZeroOutputs(member["opaque_zero_outputs"]) else { return false }
               return IOSSharedSpendReview.validShieldedInputs(member["inputs"])
             }),
             let intermediates = content["verified_intermediates"] as? [[String: Any]], intermediates.count <= 64, intermediates.allSatisfy(validIntermediate)

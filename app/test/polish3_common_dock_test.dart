@@ -203,7 +203,7 @@ void main() {
           final text = tester.widget<Text>(find.byType(Text).first);
           expect(
             text.textSpan!.toPlainText(),
-            '${splitZat(amount).significant}\u00a0ZEC',
+            '${splitZat(amount).significant}\u00a0TAZ',
           );
           expect(text.semanticsLabel, formatZat(amount));
           expect(
@@ -364,11 +364,11 @@ void main() {
                   ),
                 );
                 final value = valueParagraph.text.toPlainText();
-                expect(value, '${splitZat(amount).significant}\u00a0ZEC');
+                expect(value, '${splitZat(amount).significant}\u00a0TAZ');
                 final numberBoxes = valueParagraph.getBoxesForSelection(
                   TextSelection(
                     baseOffset: 0,
-                    extentOffset: value.indexOf('\u00a0ZEC'),
+                    extentOffset: value.indexOf('\u00a0TAZ'),
                   ),
                 );
                 expect(

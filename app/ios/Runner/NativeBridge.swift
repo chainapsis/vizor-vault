@@ -1640,7 +1640,7 @@ final class NativeBridge {
       catch { result(Self.flutterError(code: "vault_storage", message: "Home image is unavailable now.")) }
     case "startUnifiedScan":
       guard let request = IOSUnifiedScanCommand.parse(
-        method: call.method, arguments: call.arguments) else {
+        method: call.method, arguments: call.arguments), let purpose = request.purpose else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid unified scan.")); return
       }
       guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault,
@@ -1658,7 +1658,7 @@ final class NativeBridge {
           ? "vault_inactive" : "vault_camera_permission"
         result(Self.flutterError(code: code, message: "Private camera is unavailable now.")); return
       }
-      switch unifiedScans.start(id: request.id) {
+      switch unifiedScans.start(id: request.id, purpose: purpose) {
       case .success(let value): result(value)
       case .failure(let failure):
         result(Self.flutterError(code: failure.channelCode, message: "Unified scan did not start."))

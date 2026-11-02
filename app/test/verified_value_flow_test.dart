@@ -75,7 +75,7 @@ void main() {
         tester
             .getSemantics(find.byKey(const ValueKey('review-action-amount')))
             .label,
-        'Send 0.002 ZEC',
+        'Send 0.002 TAZ',
       );
       expect(find.text('Private payment'), findsOneWidget);
       expect(find.text('Network fee'), findsOneWidget);
@@ -117,14 +117,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Raw memo bytes'), findsOneWidget);
       expect(
-        find.bySemanticsLabel(RegExp(RegExp.escape('Recipient 1, 0.002 ZEC'))),
+        find.bySemanticsLabel(RegExp(RegExp.escape('Recipient 1, 0.002 TAZ'))),
         findsOneWidget,
       );
       expect(
         find.descendant(
           of: find.byType(BottomSheet),
           matching: find.bySemanticsLabel(
-            RegExp(RegExp.escape('Back to you, 0.0079 ZEC')),
+            RegExp(RegExp.escape('Back to you, 0.0079 TAZ')),
           ),
         ),
         findsOneWidget,
@@ -310,7 +310,7 @@ void main() {
       final renderedAmount = amountParagraph.text.toPlainText(
         includeSemanticsLabels: false,
       );
-      expect(renderedAmount, contains('\u00a0ZEC'));
+      expect(renderedAmount, contains('\u00a0TAZ'));
       for (final box in amountParagraph.getBoxesForSelection(
         TextSelection(baseOffset: 0, extentOffset: renderedAmount.length),
       )) {

@@ -100,6 +100,7 @@ internal class AndroidRecoveryOverlay(
     private var revealHeading: TextView? = null
     private var revealRange: TextView? = null
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
+    private val wordPrivacyNotice = NativeWordPrivacyNotice()
 
     init {
         id = R.id.vault_native_recovery_overlay
@@ -137,6 +138,7 @@ internal class AndroidRecoveryOverlay(
             hiddenSiblings.add(child to child.importantForAccessibility)
             child.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
+        wordPrivacyNotice.beforeReveal(parent)
         parent.addView(this, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         NativeEntryMotion.showContent(this)
         requestApplyInsets()

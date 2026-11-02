@@ -20,7 +20,7 @@ use crate::{
     governance::prefix::{ComputedVotingPrefix, compute_voting_prefix},
     signing_account::SigningAccountContext,
     signing_member::{MemberError, SigningMemberRef, ValidatedSigningMember},
-    spend_v2::{OutputRoleV2, SpendError, SpendPolicyV2},
+    spend_v2::{OutputRoleV2, SpendError, SpendPolicyV2, transparent_change_index_unusual},
     transparent_inputs::TransparentOutputClassification,
     verified_graph::prefix::{ComputedNativePrefix, PrefixError, compute_prefix_round},
     verified_graph::{GraphCheckError, OrderedValidatedMember, RetainedGraphFacts},
@@ -139,9 +139,42 @@ pub struct SigningRoundReview {
     pub(crate) binding: SigningRoundReviewBinding,
     pools: Vec<SigningRoundPoolReview>,
     verified_intermediates: Vec<SigningRoundVerifiedIntermediate>,
+    member_change_index_reviews: Vec<SigningRoundMemberChangeIndexReview>,
     fee_zat: u64,
+    change_index_unusual: bool,
     total_leaving_zat: u64,
     voting: Option<SigningRoundVotingReview>,
+}
+
+/// Graph-context review fact for one payment member.
+///
+/// Unlike the member's transaction-local review candidate, this flag is false
+/// when the unusual Internal-scope output is consumed anywhere in the verified
+/// signing manifest, including a later round.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SigningRoundMemberChangeIndexReview {
+    global_ordinal: u32,
+    unusual: bool,
+}
+
+impl SigningRoundMemberChangeIndexReview {
+    /// Constructs a frozen projection fact. Production instances are created
+    /// by `aggregate_review`; this constructor also lets strict adapter tests
+    /// exercise the exact cross-crate DTO without fabricating graph state.
+    pub const fn new(global_ordinal: u32, unusual: bool) -> Self {
+        Self {
+            global_ordinal,
+            unusual,
+        }
+    }
+
+    pub const fn global_ordinal(&self) -> u32 {
+        self.global_ordinal
+    }
+
+    pub const fn unusual(&self) -> bool {
+        self.unusual
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -176,8 +209,14 @@ impl SigningRoundReview {
     pub fn verified_intermediates(&self) -> &[SigningRoundVerifiedIntermediate] {
         &self.verified_intermediates
     }
+    pub fn member_change_index_reviews(&self) -> &[SigningRoundMemberChangeIndexReview] {
+        &self.member_change_index_reviews
+    }
     pub const fn fee_zat(&self) -> u64 {
         self.fee_zat
+    }
+    pub const fn change_index_unusual(&self) -> bool {
+        self.change_index_unusual
     }
     pub const fn total_leaving_zat(&self) -> u64 {
         self.total_leaving_zat
@@ -834,7 +873,9 @@ pub(crate) fn compute_candidate_review(
                 binding: SigningRoundReviewBinding(hash.finalize().into()),
                 pools: Vec::new(),
                 verified_intermediates: Vec::new(),
+                member_change_index_reviews: Vec::new(),
                 fee_zat: 0,
+                change_index_unusual: false,
                 total_leaving_zat: 0,
                 voting: Some(SigningRoundVotingReview {
                     round_id: first.round_id,
@@ -875,6 +916,11 @@ pub(crate) fn aggregate_review(
     let mut owned = [0u64; 4];
     let mut external = [0u64; 4];
     let mut fee = 0u64;
+    let mut change_index_unusual = false;
+    let mut member_change_index_reviews = Vec::new();
+    member_change_index_reviews
+        .try_reserve_exact(members.len())
+        .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
     let current_child_edges = manifest.edges().iter().filter(|edge| {
         edge.child_ordinal() >= round.start_ordinal()
             && edge.child_ordinal() < round.end_ordinal_exclusive()
@@ -884,6 +930,7 @@ pub(crate) fn aggregate_review(
             && edge.parent_ordinal() < round.end_ordinal_exclusive()
     });
     for member in members {
+        let mut member_change_index_unusual = false;
         fee = fee
             .checked_add(member.validated.review().fee_zat)
             .ok_or(SigningRoundPrepareError::Arithmetic)?;
@@ -941,7 +988,20 @@ pub(crate) fn aggregate_review(
                         .ok_or(SigningRoundPrepareError::Arithmetic)?
                 }
             }
+            let consumed_anywhere = manifest.edges().iter().any(|edge| {
+                edge.parent_ordinal() == member.global_ordinal
+                    && edge.parent_pool() == PoolId::Transparent
+                    && edge.parent_output_index() == output.action_index
+            });
+            if terminal_transparent_change_index_unusual(output, consumed_anywhere) {
+                member_change_index_unusual = true;
+                change_index_unusual = true;
+            }
         }
+        member_change_index_reviews.push(SigningRoundMemberChangeIndexReview {
+            global_ordinal: member.global_ordinal,
+            unusual: member_change_index_unusual,
+        });
     }
     let pools_ids = [PoolId::Transparent, PoolId::Orchard, PoolId::Ironwood];
     let mut pools = Vec::new();
@@ -1027,6 +1087,7 @@ pub(crate) fn aggregate_review(
         })
         .and_then(|value| value.checked_add(pools.len().checked_mul(49)?))
         .and_then(|value| value.checked_add(verified_intermediates.len().checked_mul(17)?))
+        .and_then(|value| value.checked_add(member_change_index_reviews.len().checked_mul(5)?))
         .ok_or(SigningRoundPrepareError::Arithmetic)?;
     if review_bytes > limits.max_review_bytes {
         return Err(SigningRoundPrepareError::ResourceLimit);
@@ -1041,6 +1102,7 @@ pub(crate) fn aggregate_review(
     hash.update(request.round_digest().as_bytes());
     hash.update(candidate.digest());
     hash.update(fee.to_be_bytes());
+    hash.update([u8::from(change_index_unusual)]);
     hash.update(total_leaving.to_be_bytes());
     for pool in &pools {
         hash.update([pool.pool as u8]);
@@ -1054,6 +1116,10 @@ pub(crate) fn aggregate_review(
         hash.update([intermediate.pool as u8]);
         hash.update(intermediate.action_index.to_be_bytes());
         hash.update(intermediate.value_zat.to_be_bytes());
+    }
+    for member in &member_change_index_reviews {
+        hash.update(member.global_ordinal.to_be_bytes());
+        hash.update([u8::from(member.unusual)]);
     }
     for member in members {
         hash.update(member.global_ordinal.to_be_bytes());
@@ -1077,10 +1143,19 @@ pub(crate) fn aggregate_review(
         binding: SigningRoundReviewBinding(hash.finalize().into()),
         pools,
         verified_intermediates,
+        member_change_index_reviews,
         fee_zat: fee,
+        change_index_unusual,
         total_leaving_zat: total_leaving,
         voting: None,
     })
+}
+
+fn terminal_transparent_change_index_unusual(
+    output: &crate::transparent_inputs::ReviewedTransparentOutput,
+    consumed_anywhere: bool,
+) -> bool {
+    !consumed_anywhere && transparent_change_index_unusual(output)
 }
 
 pub(crate) fn pool_from_review(
@@ -1107,6 +1182,19 @@ fn pool_index(pool: PoolId) -> Result<usize, SigningRoundPrepareError> {
 mod budget_tests {
     use super::*;
 
+    fn internal_change(child_index: u32) -> crate::transparent_inputs::ReviewedTransparentOutput {
+        crate::transparent_inputs::ReviewedTransparentOutput {
+            action_index: 0,
+            value_zat: 1,
+            script_pubkey: vec![0x51],
+            classification: TransparentOutputClassification::VerifiedChange {
+                pubkey: [0x02; 33],
+                scope: crate::transparent_inputs::TransparentInputScope::Internal,
+                child_index,
+            },
+        }
+    }
+
     fn limits(max_signatures: usize) -> SigningRoundLimits {
         SigningRoundLimits::new(40, 1, max_signatures, 1, 1, 40).unwrap()
     }
@@ -1118,5 +1206,12 @@ mod budget_tests {
         assert!(!signature_count_fits(97, &limits(97)));
         assert!(signature_count_fits(95, &limits(95)));
         assert!(!signature_count_fits(96, &limits(95)));
+    }
+
+    #[test]
+    fn graph_consumption_suppresses_an_unusual_member_change_candidate() {
+        let output = internal_change(1_001);
+        assert!(terminal_transparent_change_index_unusual(&output, false));
+        assert!(!terminal_transparent_change_index_unusual(&output, true));
     }
 }

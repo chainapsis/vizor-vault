@@ -1933,6 +1933,7 @@ class AppController extends ChangeNotifier {
         recoveryMessage = switch (failure.code) {
           'vault_expired' => AppMessage.setupExpired,
           'vault_denied' => AppMessage.setupDenied,
+          'vault_inactive' => AppMessage.setupInterrupted,
           'vault_storage' => AppMessage.setupCleanupUncertain,
           _ => AppMessage.setupIncomplete,
         };
@@ -2373,7 +2374,9 @@ class AppController extends ChangeNotifier {
     };
   }
 
-  Future<void> openUnifiedScan() async {
+  Future<void> openUnifiedScan({
+    UnifiedScanPurpose purpose = UnifiedScanPurpose.any,
+  }) async {
     if (busy ||
         !hasLockedVault ||
         !hasViewingContext ||
@@ -2390,7 +2393,7 @@ class AppController extends ChangeNotifier {
     _newPrivateRoute();
     _dispatch(AppEvent.openUnifiedScan);
     notifyListeners();
-    await unified.start();
+    await unified.start(purpose: purpose);
   }
 
   Future<void> closeUnifiedScan() async {

@@ -121,11 +121,13 @@ final class IOSRecoveryViewController: UIViewController {
   private var diceFinishControl: UIButton?
   private var keyboardTopInView: CGFloat?
   private let entryAppearance = IOSNativeEntryAppearance()
+  private let voiceOverNotice = IOSRecoveryVoiceOverNotice()
 
   #if DEBUG
   private var testCapture: (() -> CaptureState)?
   var testReviewFocus: ((UIView) -> Void)?
   var testScreenFocus: ((UIView) -> Void)?
+  var testVoiceOverNotice: IOSRecoveryVoiceOverNotice { voiceOverNotice }
   convenience init(testMode: IOSRecoverySession.Mode, native: IOSRecoveryNative = IOSDirectRecoveryNative(),
                    committer: IOSRecoveryCommitter, capture: @escaping () -> CaptureState,
                    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
@@ -311,7 +313,7 @@ final class IOSRecoveryViewController: UIViewController {
       focusTarget = addSetupHeading(IOSNativeCopy.writeDownRecoveryWords)
       column.addArrangedSubview(IOSNativeNoticeRow(text: IOSNativeCopy.writeDownRecoveryWordsDetail,
         icon: .warning))
-      column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { IOSRecoveryWordView(session, $0) }))
+      column.addArrangedSubview(wordGrid((0..<24).map { IOSRecoveryWordView(session, $0) }))
       let written = addPinnedPrimary(IOSNativeCopy.wroteAllRecoveryWords) {
         self.mutate {
           try session.beginConfirmation()
@@ -338,7 +340,7 @@ final class IOSRecoveryViewController: UIViewController {
     addText(IOSNativeCopy.wordsBeforeMixingDetail)
     column.addArrangedSubview(IOSNativeNoticeRow(text: IOSNativeCopy.wordsBeforeMixingRecordDetail,
       icon: .info, emphasis: false))
-    column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { IOSRecoveryWordView(session, $0) }))
+    column.addArrangedSubview(wordGrid((0..<24).map { IOSRecoveryWordView(session, $0) }))
     let written = addPinnedPrimary(IOSNativeCopy.wroteAllStartingWords) {
       self.mutate {
         try session.finishDiceBasePreview()
@@ -366,7 +368,7 @@ final class IOSRecoveryViewController: UIViewController {
     icon.heightAnchor.constraint(equalToConstant: 20).isActive = true; icon.isAccessibilityElement = false
     warning.addArrangedSubview(icon); warning.addArrangedSubview(message); warning.isHidden = true
     column.addArrangedSubview(warning); diceMessageLabel = message; diceMessageContainer = warning
-    for faces in [[1, 2, 3], [4, 5, 6]] {
+    for (rowIndex, faces) in [[1, 2, 3], [4, 5, 6]].enumerated() {
       let row = stack()
       row.axis = .horizontal
       row.distribution = .fillEqually
@@ -387,6 +389,7 @@ final class IOSRecoveryViewController: UIViewController {
         row.addArrangedSubview(control)
       }
       column.addArrangedSubview(row)
+      if rowIndex == 0 { column.setCustomSpacing(8, after: row) }
     }
     diceUndoControl = button(IOSNativeCopy.undoLastRoll, filled: false) {
       self.mutate {
@@ -584,7 +587,7 @@ final class IOSRecoveryViewController: UIViewController {
       warning.arrangedSubviews.forEach { ($0 as? UILabel)?.textColor = IOSRecoveryStyle.error; ($0 as? UIImageView)?.tintColor = IOSRecoveryStyle.error }
       column.addArrangedSubview(warning)
     } else { addText(IOSNativeCopy.checkRecoveryWordsDetail, size: 15).textColor = IOSRecoveryStyle.secondary }
-    column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { position in
+    column.addArrangedSubview(wordGrid((0..<24).map { position in
       IOSRecoveryWordView(session, position) {
         self.mutate {
           try session.beginEditing(at: position)
@@ -640,6 +643,11 @@ final class IOSRecoveryViewController: UIViewController {
     try submission?.submit { self.finish($0) }
     if !closed { try render() }
   }
+  private func wordGrid(_ cells: [UIView]) -> IOSSecretWordGrid {
+    if !cells.isEmpty, displayIsSafe() { voiceOverNotice.announceIfNeeded() }
+    return IOSSecretWordGrid(cells)
+  }
+
   private func addShowWordsAgain(_ session: IOSRecoverySession) {
     let action = button(IOSNativeCopy.showWordsAgain, filled: false) {
       self.mutate { try session.showWordsAgain(); try self.render(); self.scroll.setContentOffset(.zero, animated: false) }
@@ -709,7 +717,7 @@ final class IOSRecoveryViewController: UIViewController {
         cell.setCurrentInput(position == (session.editingPosition ?? session.selectedCount))
         return cell
       }
-      selectedWords?.addArrangedSubview(IOSSecretWordGrid(cells))
+      selectedWords?.addArrangedSubview(wordGrid(cells))
     } else {
       let cells = try (0..<3).compactMap { slot -> UIView? in
         guard let position = try session.confirmationRequestedPosition(at: slot) else { return nil }
@@ -720,7 +728,7 @@ final class IOSRecoveryViewController: UIViewController {
         cell.setCurrentInput(slot == session.answerCount)
         return cell
       }
-      selectedWords?.addArrangedSubview(IOSSecretWordGrid(cells))
+      selectedWords?.addArrangedSubview(wordGrid(cells))
     }
     prefixInput?.isEnabled = restoring
       ? session.editingPosition != nil || session.selectedCount < 24
@@ -1376,6 +1384,33 @@ private final class IOSNativeScrollEdge: UIView {
     gradient.locations = [0, 1]
   }
   required init?(coder: NSCoder) { nil }
+}
+
+/// One public, assistive-only notice for a native word-display session.
+final class IOSRecoveryVoiceOverNotice {
+  private var announced = false
+  #if DEBUG
+  var testIsVoiceOverRunning: (() -> Bool)?
+  var testAnnouncement: ((String) -> Void)?
+  #endif
+
+  func announceIfNeeded() {
+    let active: Bool
+    #if DEBUG
+    active = testIsVoiceOverRunning?() ?? UIAccessibility.isVoiceOverRunning
+    #else
+    active = UIAccessibility.isVoiceOverRunning
+    #endif
+    guard active, !announced else { return }
+    announced = true
+    let message = IOSNativeCopy.phraseVoiceOverWarning
+    #if DEBUG
+    testAnnouncement?(message)
+    #endif
+    let announcement = NSAttributedString(string: message,
+      attributes: [.accessibilitySpeechQueueAnnouncement: NSNumber(value: true)])
+    UIAccessibility.post(notification: .announcement, argument: announcement)
+  }
 }
 
 /// A scrollable public status on an opaque theme ground; no secret content.

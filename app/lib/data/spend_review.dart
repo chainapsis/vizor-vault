@@ -172,6 +172,15 @@ final class SpendOutput {
   final ReviewMemo? memo;
 }
 
+/// A verified zero-value shielded output whose recipient and memo could not be
+/// decoded. It is intentionally not promoted to a normal [SpendOutput].
+final class SpendOpaqueZeroOutput {
+  const SpendOpaqueZeroOutput._({required this.pool, required this.count});
+
+  final SpendPool pool;
+  final int count;
+}
+
 final class SpendPoolBalance {
   const SpendPoolBalance._({
     required this.pool,
@@ -279,6 +288,16 @@ final class SpendReview {
             ),
           )
           .toList(growable: false);
+      final opaqueZeroOutputs = _boundedList(
+        value['opaque_zero_outputs'],
+        2,
+      ).map(_opaqueZeroOutput).toList(growable: false);
+      for (var index = 1; index < opaqueZeroOutputs.length; index++) {
+        if (opaqueZeroOutputs[index - 1].pool.index >=
+            opaqueZeroOutputs[index].pool.index) {
+          throw const FormatException();
+        }
+      }
       final poolBalances = _boundedList(
         value['pool_balances'],
         _reviewPools.length,
@@ -291,6 +310,8 @@ final class SpendReview {
       final feeOverpayZat = _uint(value['fee_overpay_zat'], _maximumMoney);
       final feeAboveStandard = value['fee_above_standard'];
       if (feeAboveStandard is! bool) throw const FormatException();
+      final changeIndexUnusual = value['change_index_unusual'];
+      if (changeIndexUnusual is! bool) throw const FormatException();
       final externalPaymentZat = _uint(
         value['external_payment_zat'],
         _maximumMoney,
@@ -318,6 +339,7 @@ final class SpendReview {
         inputs: inputs,
         transparentInputs: transparentInputs,
         outputs: outputs,
+        opaqueZeroOutputs: opaqueZeroOutputs,
         poolBalances: poolBalances,
         requiredSignatures: requiredSignatures,
         actionCounts: actionCounts,
@@ -347,11 +369,15 @@ final class SpendReview {
           transparentInputs,
         ),
         outputs: frozenOutputs,
+        opaqueZeroOutputs: List<SpendOpaqueZeroOutput>.unmodifiable(
+          opaqueZeroOutputs,
+        ),
         poolBalances: List<SpendPoolBalance>.unmodifiable(poolBalances),
         feeZat: feeZat,
         conventionalFeeZat: conventionalFeeZat,
         feeOverpayZat: feeOverpayZat,
         feeAboveStandard: feeAboveStandard,
+        changeIndexUnusual: changeIndexUnusual,
         externalPaymentZat: externalPaymentZat,
         externalDebitZat: externalDebitZat,
         requiredSignatures: List<SpendSignatureLocation>.unmodifiable(
@@ -362,13 +388,16 @@ final class SpendReview {
         payments: List<SpendOutput>.unmodifiable(
           frozenOutputs.where(
             (output) =>
-                output.role == SpendOutputRole.externalPayment ||
-                output.role == SpendOutputRole.ownedExternalPayment,
+                output.amountZat > 0 &&
+                (output.role == SpendOutputRole.externalPayment ||
+                    output.role == SpendOutputRole.ownedExternalPayment),
           ),
         ),
         internalOutputs: List<SpendOutput>.unmodifiable(
           frozenOutputs.where(
-            (output) => output.role == SpendOutputRole.ownedInternal,
+            (output) =>
+                output.amountZat > 0 &&
+                output.role == SpendOutputRole.ownedInternal,
           ),
         ),
       );
@@ -392,11 +421,13 @@ final class SpendReview {
     required this.inputs,
     required this.transparentInputs,
     required this.outputs,
+    required this.opaqueZeroOutputs,
     required this.poolBalances,
     required this.feeZat,
     required this.conventionalFeeZat,
     required this.feeOverpayZat,
     required this.feeAboveStandard,
+    required this.changeIndexUnusual,
     required this.externalPaymentZat,
     required this.externalDebitZat,
     required this.requiredSignatures,
@@ -420,11 +451,13 @@ final class SpendReview {
     'shielded_sighash',
     'inputs',
     'outputs',
+    'opaque_zero_outputs',
     'pool_balances',
     'fee_zat',
     'conventional_fee_zat',
     'fee_overpay_zat',
     'fee_above_standard',
+    'change_index_unusual',
     'external_payment_zat',
     'external_debit_zat',
     'required_signatures',
@@ -450,11 +483,13 @@ final class SpendReview {
   final List<SpendInput> inputs;
   final List<SpendTransparentInput> transparentInputs;
   final List<SpendOutput> outputs;
+  final List<SpendOpaqueZeroOutput> opaqueZeroOutputs;
   final List<SpendPoolBalance> poolBalances;
   final int feeZat;
   final int conventionalFeeZat;
   final int feeOverpayZat;
   final bool feeAboveStandard;
+  final bool changeIndexUnusual;
   final int externalPaymentZat;
   final int externalDebitZat;
   final List<SpendSignatureLocation> requiredSignatures;
@@ -471,7 +506,7 @@ final class SpendReview {
   SpendOutput? get orchardToIronwoodOutput {
     if (scope is! SingleSpendScope ||
         transactionVersion != 6 ||
-        outputs.length != 1 ||
+        payments.length + internalOutputs.length != 1 ||
         payments.isNotEmpty ||
         internalOutputs.length != 1 ||
         externalPaymentZat != 0 ||
@@ -633,7 +668,7 @@ SpendOutput _output(Object? value, {bool allowOwnedTransparent = false}) {
   if (receiverKind != expectedReceiver ||
       !addressKindMatchesPool ||
       !roleMatchesPool ||
-      amount == 0) {
+      (amount == 0 && pool == SpendPool.transparent)) {
     throw const FormatException();
   }
 
@@ -670,6 +705,18 @@ SpendOutput _output(Object? value, {bool allowOwnedTransparent = false}) {
     amountZat: amount,
     memo: memo,
   );
+}
+
+SpendOpaqueZeroOutput _opaqueZeroOutput(Object? value) {
+  final map = _object(value);
+  _requireKeys(map, const {'pool', 'count'});
+  final pool = _pool(map['pool']);
+  if (pool != SpendPool.orchard && pool != SpendPool.ironwood) {
+    throw const FormatException();
+  }
+  final count = _uint(map['count'], _maximumUint32);
+  if (count == 0) throw const FormatException();
+  return SpendOpaqueZeroOutput._(pool: pool, count: count);
 }
 
 SpendPoolBalance _poolBalance(Object? value) {
@@ -818,6 +865,7 @@ void _validateTopology({
   required List<SpendInput> inputs,
   required List<SpendTransparentInput> transparentInputs,
   required List<SpendOutput> outputs,
+  required List<SpendOpaqueZeroOutput> opaqueZeroOutputs,
   required List<SpendPoolBalance> poolBalances,
   required List<SpendSignatureLocation> requiredSignatures,
   required List<SpendActionCount> actionCounts,
@@ -957,6 +1005,13 @@ void _validateTopology({
     }
     if (output.role == SpendOutputRole.externalPayment) {
       nonownedExternalPayment += output.amountZat;
+    }
+  }
+  for (final opaque in opaqueZeroOutputs) {
+    final actionCount = countByPool[opaque.pool];
+    if (actionCount == null ||
+        outputCounts[opaque.pool]! + opaque.count > actionCount) {
+      throw const FormatException();
     }
   }
   if (computedExternalPayment > _maximumMoney ||

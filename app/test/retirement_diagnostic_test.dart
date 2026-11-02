@@ -284,7 +284,7 @@ void main() {
       expect(app.canCheckRetirement, isFalse);
       expect(
         AppCopy.optional(app.retirementMessage),
-        contains('Custody cleanup could not be confirmed'),
+        contains('This removal step could not be closed safely'),
       );
       expect(tester.takeException(), isNull);
     },

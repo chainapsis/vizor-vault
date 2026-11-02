@@ -225,8 +225,8 @@ class _TransactionDetails extends StatelessWidget {
           ),
         _Amount(label: ScreenCopy.transactionFee, amount: transaction.feeZat),
         HazeFactRow(
-          label: ScreenCopy.expiresAtBlock,
-          value: '${transaction.expiryHeight}',
+          label: ScreenCopy.expiryLabel(transaction.expiryHeight),
+          value: ScreenCopy.expiryValue(transaction.expiryHeight),
         ),
       ],
     );

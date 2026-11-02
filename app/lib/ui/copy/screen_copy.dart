@@ -1,3 +1,4 @@
+import '../../data/review.dart' show reviewAmountUnit;
 import '../review_presentation.dart' show reviewAddressGroups;
 
 /// User-visible copy shared by Vault's Dart screens and components.
@@ -22,12 +23,14 @@ abstract final class ScreenCopy {
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address verification';
   static const settingOff = 'Off';
+  static String get amountUnit => reviewAmountUnit;
+  static String amountWithUnit(String amount) => '$amount $amountUnit';
   static String approvingAmount(String action, String amount) =>
-      'Approving $action: $amount ZEC';
+      'Approving $action: ${amountWithUnit(amount)}';
   static String approvingPayment(String amount, int recipients) =>
       recipients == 1
-      ? 'Approving $amount ZEC to the address above'
-      : 'Approving $amount ZEC to $recipients recipients';
+      ? 'Approving ${amountWithUnit(amount)} to the address above'
+      : 'Approving ${amountWithUnit(amount)} to $recipients recipients';
   static String approvingTransactions(int count) =>
       'Approving $count transactions';
   static const confirmWithScreenLock = 'Confirm with your screen lock';
@@ -48,7 +51,7 @@ abstract final class ScreenCopy {
   static const scanKeepCameraGuidance =
       "Keep the camera on your wallet app's QR until it finishes.";
   static const wrongNetworkCause =
-      'This request does not match the network selected on this phone.';
+      'This request uses a different network. Match the network in Vault Settings and your wallet app.';
   static const selectedOnPhone = 'Selected on this phone';
   static const scanResponse = 'Scan response';
   static const responseSendingInstruction =
@@ -198,8 +201,8 @@ abstract final class ScreenCopy {
       "This address is for Regtest, which Vault can't check. Show a Mainnet or Testnet address in your wallet app.";
   static String addressMixedMismatchBody(String account) =>
       "Part of this address isn't from $account. Check the account in your wallet app before using it.";
-  static String wrongAddressNetworkBody(String network) =>
-      'This address is for $network. Switch to $network in Settings, then scan it again.';
+  static String wrongAddressNetworkBody(String _) =>
+      'This address uses a different network. Match the network in Vault Settings and your wallet app.';
   static const matchesThisAccount = 'Matches this account';
   static const changeAddressComponent = 'Change address';
   static const doesNotMatchThisAccount = "Doesn't match this account";
@@ -285,7 +288,7 @@ abstract final class ScreenCopy {
   static String removingWalletDescription(String account) =>
       'Keep this app open while this phone removes $account.';
   static const removalUnconfirmed =
-      'This phone could not confirm whether the wallet was removed. Check the result before continuing.';
+      'Wallet removal could not be confirmed. Check this wallet before trying again.';
   static String removeWalletDescription(String account) =>
       'This phone will stop signing for $account; your recovery words can restore it later. You’ll confirm removal on the next screen.';
   static const removeWallet = 'Remove wallet';
@@ -316,10 +319,10 @@ abstract final class ScreenCopy {
       'Unlock this phone with your PIN, pattern or password, then come back and tap Unlock wallet.';
   static const iosUnlockPhoneInstruction =
       'Unlock this phone from its Lock Screen with your passcode, then come back and tap Unlock wallet.';
-  static const androidScreenLockOff = 'Screen lock was turned off';
-  static const iosPasscodeOff = 'The phone’s passcode was turned off';
+  static const androidScreenLockOff = 'Screen lock is off';
+  static const iosPasscodeOff = 'Screen lock is off';
   static const screenLockRecoveryWarning =
-      'Keep your recovery backup. Turning screen lock back on may not restore access to this wallet.';
+      'Set a screen lock in this phone’s Settings, then try again.';
   static const forgotAndroidScreenLock = "I forgot this phone’s screen lock";
   static const forgotIosPasscode = "I forgot this phone’s passcode";
   static const androidCannotResetScreenLock =
@@ -392,6 +395,11 @@ abstract final class ScreenCopy {
   static const paymentFee = 'Payment fee';
   static const transactionFee = 'Transaction fee';
   static const expiresAtBlock = 'Expires at block';
+  static const expiry = 'Expiry';
+  static const noExpiry = 'No expiry';
+  static String expiryLabel(int height) =>
+      height == 0 ? expiry : expiresAtBlock;
+  static String expiryValue(int height) => height == 0 ? noExpiry : '$height';
   static const chainStatusUnavailable =
       'This phone cannot check the current chain height or whether the funding input remains unspent.';
   static const ironwood = 'Ironwood';
@@ -418,6 +426,7 @@ abstract final class ScreenCopy {
   static const move = 'Move';
   static const becomesPrivate = 'Becomes private';
   static const staysInWallet = 'Stays in your wallet';
+  static const movedWithinWallet = 'Moved within your wallet';
   static const publicRecipient = 'Public recipient';
   static const includesPublicRecipient = 'Includes a public recipient';
   static const includesPublicFunds = 'Includes public funds';
@@ -466,6 +475,8 @@ abstract final class ScreenCopy {
       'Recipient $index of $count';
   static const networkFee = 'Network fee';
   static const feeAboveStandardWarning = 'Higher than the usual network fee';
+  static const changeIndexUnusualWarning =
+      'This change address is far beyond your usual addresses. A restore may not find it.';
   static const backToYou = 'Back to you';
   static String backToYouOf(int index, int count) =>
       'Back to you $index of $count';
@@ -582,7 +593,14 @@ abstract final class ScreenCopy {
   static const shieldVerb = 'shield';
   static const moveFundsVerb = 'move funds';
   static const keepInWalletVerb = 'keep in wallet';
-  static String sendAmountVerb(String amount) => 'send $amount ZEC';
+  static String sendAmountVerb(String amount) =>
+      'send ${amountWithUnit(amount)}';
+  static String protectAmountVerb(String amount) =>
+      'protect ${amountWithUnit(amount)}';
+  static String moveAmountVerb(String amount) =>
+      'move ${amountWithUnit(amount)}';
+  static String delegateAmountVerb(String amount) =>
+      'delegate ${amountWithUnit(amount)}';
   static String shieldedBalance(String account) =>
       '$account · Shielded balance';
   static const thisAccount = 'This account';
@@ -606,6 +624,8 @@ abstract final class ScreenCopy {
   static const responseRetentionDetail =
       'Hiding this QR does not erase a response already copied to your wallet app. Check your wallet app before signing again.';
   static const reviewClosesIn = 'Review closes in';
+  static const reviewOneMinuteAnnouncement =
+      'One minute left to review this request.';
   static const scanNextRequest = 'Scan next request';
   static const done = 'Done';
   static String slideTo(String action) => 'Slide to $action';
@@ -637,6 +657,8 @@ abstract final class ScreenCopy {
   static const paymentCannotBeSigned = "This payment can't be signed here";
   static const scanARequest = 'Scan a request';
   static const signedResponseExpired = 'Signed response expired';
+  static const signedResponseExpiredBody =
+      'This response is no longer available on this phone. Start a new request in your wallet app.';
   static const signedResponseUnavailable = 'Signed response unavailable';
   static const reviewExpired = 'Review expired';
   static const wrongNetwork = 'Wrong network';
@@ -663,10 +685,13 @@ abstract final class ScreenCopy {
 
   static const fee = 'Fee';
   static const change = 'Change';
+  static const zeroValueShieldedOutput = 'Zero-value shielded output';
+  static const opaqueZeroOutputDetail =
+      'This phone could not read its address and memo.';
   static const memo = 'Memo';
   static String actionAmount(String action, String amount) => '$action $amount';
-  static const zecSuffix = ' ZEC';
-  static const zecNonBreakingSuffix = '\u00a0ZEC';
+  static String get zecSuffix => ' $amountUnit';
+  static String get zecNonBreakingSuffix => '\u00a0$amountUnit';
   static const sendVerbPrefix = 'send ';
   static String phaseTime(String label, int minutes, int seconds) =>
       '$label $minutes:${seconds.toString().padLeft(2, '0')}';
@@ -685,5 +710,7 @@ abstract final class ScreenCopy {
   static String storageInspectionDiagnostic(String phase, String reason) =>
       'Storage inspection diagnostic: $phase / $reason';
   static String supportCode(String code) => 'Code: $code';
+  static String supportVersion(String version) => 'Version: $version';
+  static String supportNetwork(String network) => 'Network: $network';
   static String removalPhase(String phase) => 'Removal phase: $phase';
 }

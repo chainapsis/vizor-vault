@@ -836,6 +836,30 @@ class SharedSpendCoordinatorTest {
         )))
     }
 
+    @Test fun opaqueZeroOutputsRequireClosedCanonicalTypedPoolCounts() {
+        fun item(pool: Any?, count: Any?) = mapOf("pool" to pool, "count" to count)
+        assertTrue(validateOpaqueZeroOutputs(emptyList<Any>()))
+        assertTrue(validateOpaqueZeroOutputs(listOf(item("orchard", 1))))
+        assertTrue(validateOpaqueZeroOutputs(listOf(item("ironwood", 1L))))
+        assertTrue(validateOpaqueZeroOutputs(listOf(item("orchard", 1), item("ironwood", 2))))
+        for (invalid in listOf<Any?>(null, false, 1, "[]", emptyMap<String, Any>(), listOf(null))) {
+            assertFalse(validateOpaqueZeroOutputs(invalid))
+        }
+        for (invalid in listOf<Any?>(null, false, 0, -1, 0x1_0000_0000L, 1.0, "1")) {
+            assertFalse(validateOpaqueZeroOutputs(listOf(item("orchard", invalid))))
+        }
+        for (pool in listOf<Any?>(null, true, "transparent", "sapling", "ORCHARD")) {
+            assertFalse(validateOpaqueZeroOutputs(listOf(item(pool, 1))))
+        }
+        assertFalse(validateOpaqueZeroOutputs(listOf(item("orchard", 1), item("orchard", 2))))
+        assertFalse(validateOpaqueZeroOutputs(listOf(item("ironwood", 1), item("orchard", 1))))
+        assertFalse(validateOpaqueZeroOutputs(listOf(item("orchard", 1), item("ironwood", 1), item("ironwood", 2))))
+        assertFalse(validateOpaqueZeroOutputs(listOf(mapOf("pool" to "orchard"))))
+        assertFalse(validateOpaqueZeroOutputs(listOf(mapOf("count" to 1))))
+        assertFalse(validateOpaqueZeroOutputs(listOf(item("orchard", 1) + ("address" to "invented"))))
+        assertFalse(validateOpaqueZeroOutputs(listOf(item("orchard", 1) + ("memo_kind" to "none"))))
+    }
+
     @Test fun sharedSpendReviewRejectsSaplingFactsAcrossSchemaTwoCollections() {
         fun review(): MutableMap<String, Any?> = mutableMapOf(
             "schema_version" to 2,
@@ -847,6 +871,7 @@ class SharedSpendCoordinatorTest {
             "conventional_fee_zat" to 10_000,
             "fee_overpay_zat" to 0,
             "fee_above_standard" to false,
+            "change_index_unusual" to false,
             "external_payment_zat" to 1,
             "external_debit_zat" to 10_001,
             "request_id" to "11".repeat(32),
@@ -856,6 +881,7 @@ class SharedSpendCoordinatorTest {
             "effect_hash" to "55".repeat(32),
             "shielded_sighash" to "66".repeat(32),
             "scope" to mapOf("kind" to "single"),
+            "opaque_zero_outputs" to emptyList<Any>(),
             "inputs" to listOf(mapOf(
                 "pool" to "orchard", "action_index" to 0, "value_zat" to 1,
                 "nullifier" to "01".repeat(32), "randomized_key" to "02".repeat(32),
@@ -873,12 +899,32 @@ class SharedSpendCoordinatorTest {
             "resource_usage" to mapOf("signer_pczt_bytes" to 1, "total_actions" to 1, "required_signatures" to 1, "review_cbor_bytes" to 1),
         )
         assertTrue(validateSharedSpendReview(review()))
+        assertFalse(validateSharedSpendReview(review().apply { remove("opaque_zero_outputs") }))
+        assertFalse(validateSharedSpendReview(review().apply { this["opaque_zero_outputs"] = null }))
+        val verifiedZero = review()
+        @Suppress("UNCHECKED_CAST")
+        val zeroOutput = ((verifiedZero["outputs"] as List<Map<String, Any?>>).single()).toMutableMap()
+        zeroOutput["amount_zat"] = 0
+        zeroOutput["memo_kind"] = "text"
+        zeroOutput["memo_hex"] = "6869"
+        verifiedZero["outputs"] = listOf(zeroOutput)
+        assertTrue(validateSharedSpendReview(verifiedZero))
+        assertEquals("utest1q", zeroOutput["address"])
+        assertEquals("6869", zeroOutput["memo_hex"])
+        assertEquals("text", zeroOutput["memo_kind"])
         for (flag in listOf(null, "false", 0)) {
             val changed = review()
             if (flag == null) changed.remove("fee_above_standard") else changed["fee_above_standard"] = flag
             assertFalse(validateSharedSpendReview(changed))
         }
         assertTrue(validateSharedSpendReview(review().apply { this["fee_above_standard"] = true }))
+        for (flag in listOf<Any?>(null, "false", 0, 1, 0.0, emptyList<Boolean>())) {
+            val changed = review()
+            if (flag == null) changed.remove("change_index_unusual") else changed["change_index_unusual"] = flag
+            assertFalse("accepted non-boolean change warning: $flag", validateSharedSpendReview(changed))
+        }
+        assertFalse(validateSharedSpendReview(review().apply { this["change_index_unusual"] = null }))
+        assertTrue(validateSharedSpendReview(review().apply { this["change_index_unusual"] = true }))
         for (source in listOf(null, "otivk", 16, 21)) {
             val changed = review()
             @Suppress("UNCHECKED_CAST")

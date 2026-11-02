@@ -94,6 +94,31 @@ void main() {
     expect(() => _spend(missing), throwsFormatException);
   });
 
+  test(
+    'native spend requires a boolean unusual-change flag without a default',
+    () {
+      for (final bad in [null, 0, 1, 'false', <Object>[]]) {
+        final source = _source('nu7-standard', 'spend-review.json');
+        source['change_index_unusual'] = bad;
+        expect(() => _spend(source), throwsFormatException);
+      }
+      final missing = _source('nu7-standard', 'spend-review.json')
+        ..remove('change_index_unusual');
+      expect(() => _spend(missing), throwsFormatException);
+    },
+  );
+
+  test('native spend requires strict opaque zero-output facts', () {
+    final missing = _source('nu7-standard', 'spend-review.json')
+      ..remove('opaque_zero_outputs');
+    expect(() => _spend(missing), throwsFormatException);
+    for (final bad in [null, false, <String, Object>{}, 'orchard']) {
+      final source = _source('nu7-standard', 'spend-review.json');
+      source['opaque_zero_outputs'] = bad;
+      expect(() => _spend(source), throwsFormatException);
+    }
+  });
+
   test('payment aggregate requires the exact any-member boolean', () {
     for (final bad in [null, 0, 1, 'false', true]) {
       final source = _source('nu7-standard', 'round-review.json');
@@ -107,6 +132,54 @@ void main() {
     (masked['content'] as Map)['fee_above_standard'] = false;
     expect(() => _round(masked), throwsFormatException);
   });
+
+  test(
+    'payment aggregate uses terminal flags instead of member candidates',
+    () {
+      final source = _source('nu7-standard', 'round-review.json');
+      final content = source['content'] as Map;
+      final member = (content['members'] as List).single as Map;
+      final memberReview = member['review'] as Map;
+      memberReview['change_index_unusual'] = true;
+      member['change_index_unusual'] = false;
+      content['change_index_unusual'] = false;
+      var parsed = _round(source);
+      expect(parsed.members.single.review.review.changeIndexUnusual, isTrue);
+      expect(parsed.members.single.changeIndexUnusual, isFalse);
+      expect(parsed.changeIndexUnusual, isFalse);
+
+      member['change_index_unusual'] = true;
+      content['change_index_unusual'] = true;
+      parsed = _round(source);
+      expect(parsed.members.single.changeIndexUnusual, isTrue);
+      expect(parsed.changeIndexUnusual, isTrue);
+
+      member['change_index_unusual'] = false;
+      expect(() => _round(source), throwsFormatException);
+
+      for (final bad in [null, 0, 1, 'false', <Object>[]]) {
+        final invalid = _source('nu7-standard', 'round-review.json');
+        (invalid['content'] as Map)['change_index_unusual'] = bad;
+        expect(() => _round(invalid), throwsFormatException);
+      }
+      final missing = _source('nu7-standard', 'round-review.json');
+      (missing['content'] as Map).remove('change_index_unusual');
+      expect(() => _round(missing), throwsFormatException);
+
+      final missingMember = _source('nu7-standard', 'round-review.json');
+      final missingEnvelope =
+          ((missingMember['content'] as Map)['members'] as List).single as Map;
+      missingEnvelope.remove('change_index_unusual');
+      expect(() => _round(missingMember), throwsFormatException);
+      for (final bad in [null, 0, 1, 'false', <Object>[]]) {
+        final invalid = _source('nu7-standard', 'round-review.json');
+        final envelope =
+            ((invalid['content'] as Map)['members'] as List).single as Map;
+        envelope['change_index_unusual'] = bad;
+        expect(() => _round(invalid), throwsFormatException);
+      }
+    },
+  );
 
   test('payment member requires its native boolean fee flag', () {
     for (final bad in [null, 0, 1, 'false']) {
@@ -134,6 +207,46 @@ void main() {
       (member['review'] as Map)['consensus_branch_id'] = branch;
       expect(() => _round(round), throwsFormatException);
     }
+  });
+
+  testWidgets('round details use terminal unusual-change context only', (
+    tester,
+  ) async {
+    final source = _source('nu7-standard', 'round-review.json');
+    final content = source['content'] as Map;
+    final envelope = (content['members'] as List).single as Map;
+    final member = envelope['review'] as Map;
+    member['change_index_unusual'] = true;
+    envelope['change_index_unusual'] = false;
+    content['change_index_unusual'] = false;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: SigningRoundReviewBody(review: _round(source)),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(ChangeIndexUnusualWarning), findsNothing);
+
+    envelope['change_index_unusual'] = true;
+    content['change_index_unusual'] = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: SigningRoundReviewBody(review: _round(source)),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(ChangeIndexUnusualWarning), findsOneWidget);
   });
 
   for (final viewport in captureViewports) {

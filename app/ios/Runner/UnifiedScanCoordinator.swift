@@ -3,6 +3,7 @@ import Foundation
 
 struct IOSUnifiedScanCommand: Equatable {
   enum Selection: String { case request, address }
+  enum Purpose: String { case any, address }
 
   static let methods: Set<String> = [
     "startUnifiedScan",
@@ -18,18 +19,22 @@ struct IOSUnifiedScanCommand: Equatable {
   let generation: Int64?
   let selection: Selection?
   let selectedHandle: String?
+  let purpose: Purpose?
 
   static func parse(method: String, arguments: Any?) -> IOSUnifiedScanCommand? {
     guard methods.contains(method), let source = arguments as? [String: Any],
-          strictInteger(source["version"]) == 1,
           let id = identity(source["id"])
     else { return nil }
     if method == "startUnifiedScan" {
-      guard Set(source.keys) == ["version", "id"] else { return nil }
+      guard Set(source.keys) == ["version", "id", "purpose"],
+            strictInteger(source["version"]) == 2,
+            let raw = source["purpose"] as? String,
+            let purpose = Purpose(rawValue: raw) else { return nil }
       return IOSUnifiedScanCommand(
         method: method, id: id, handle: nil, generation: nil,
-        selection: nil, selectedHandle: nil)
+        selection: nil, selectedHandle: nil, purpose: purpose)
     }
+    guard strictInteger(source["version"]) == 1 else { return nil }
     let selectionMethod = method == "acknowledgeUnifiedScanSelection"
     var expected: Set<String> = ["version", "id", "handle", "generation"]
     if selectionMethod { expected.formUnion(["selection", "selectedHandle"]) }
@@ -40,7 +45,7 @@ struct IOSUnifiedScanCommand: Equatable {
     if !selectionMethod {
       return IOSUnifiedScanCommand(
         method: method, id: id, handle: handle, generation: generation,
-        selection: nil, selectedHandle: nil)
+        selection: nil, selectedHandle: nil, purpose: nil)
     }
     guard let raw = source["selection"] as? String,
           let selection = Selection(rawValue: raw),
@@ -48,7 +53,7 @@ struct IOSUnifiedScanCommand: Equatable {
     else { return nil }
     return IOSUnifiedScanCommand(
       method: method, id: id, handle: handle, generation: generation,
-      selection: selection, selectedHandle: selected)
+      selection: selection, selectedHandle: selected, purpose: nil)
   }
 
   static func identity(_ value: Any?) -> String? {
@@ -144,6 +149,7 @@ final class IOSUnifiedScanCoordinator {
     let lifetime: IOSQrLifetime
     let storageOwner: IOSVaultStorageGate.Owner
     let network: IOSVaultNetwork
+    let purpose: IOSUnifiedScanCommand.Purpose
     var phase: Phase = .scanning
     var selection: IOSUnifiedScanCommand.Selection?
     var requestType: UInt32?
@@ -162,10 +168,12 @@ final class IOSUnifiedScanCoordinator {
     var cleanupWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
 
     init(id: String, handle: VaultNativeToken, alias: String, generation: Int64,
-         lifetime: IOSQrLifetime, storageOwner: IOSVaultStorageGate.Owner, network: IOSVaultNetwork) {
+         lifetime: IOSQrLifetime, storageOwner: IOSVaultStorageGate.Owner, network: IOSVaultNetwork,
+         purpose: IOSUnifiedScanCommand.Purpose) {
       self.id = id; self.handle = handle; self.alias = alias
       self.generation = generation; self.lifetime = lifetime
       self.storageOwner = storageOwner; self.network = network
+      self.purpose = purpose
     }
   }
 
@@ -467,7 +475,7 @@ final class IOSUnifiedScanCoordinator {
     else if current.phase != .retiring { retireNeutral(current, failure: .cancelled) }
   }
 
-  func start(id: String) -> Result<[String: Any], IOSVaultFailure> {
+  func start(id: String, purpose: IOSUnifiedScanCommand.Purpose) -> Result<[String: Any], IOSVaultFailure> {
     precondition(Thread.isMainThread)
     guard IOSUnifiedScanCommand.identity(id) != nil else { return .failure(.invalidInput) }
     guard !hasCleanupFault, operation == nil else { return .failure(.busy) }
@@ -491,7 +499,7 @@ final class IOSUnifiedScanCoordinator {
     nextGeneration = nextGeneration == Int64.max ? 1 : nextGeneration + 1
     let current = Operation(
       id: id, handle: begin.lease, alias: alias, generation: nextGeneration,
-      lifetime: lifetime, storageOwner: root, network: selectedNetwork())
+      lifetime: lifetime, storageOwner: root, network: selectedNetwork(), purpose: purpose)
     operation = current
     scheduleExpiry(current)
     guard registerCamera(alias) else {
@@ -524,6 +532,11 @@ final class IOSUnifiedScanCoordinator {
     let requestTypes = [VAULT_UR_SIGN_REQUEST.rawValue, VAULT_UR_ROUND_REQUEST.rawValue,
                         VAULT_UR_BATCH_REQUEST.rawValue]
     let isRequest = boundedAscii && requestTypes.contains(messageType) && fragment == fragment.lowercased()
+    if isRequest && current.purpose == .address {
+      retireNeutral(current, failure: .unsupportedRequest,
+        terminalCode: "scan_purpose_request_not_allowed")
+      return .inactive
+    }
     if boundedAscii && ((!requestTypes.contains(messageType) && messageType != VAULT_UR_UNKNOWN.rawValue) ||
                         (messageType == VAULT_UR_UNKNOWN.rawValue && fragment.hasPrefix("ur:"))) {
       retireNeutral(current, failure: .unsupportedRequest)
@@ -1157,7 +1170,9 @@ final class IOSUnifiedScanCoordinator {
     else if current.phase != .retiring { retireNeutral(current, failure: .cancelled) }
   }
 
-  private func retireNeutral(_ current: Operation, failure: IOSVaultFailure) {
+  private func retireNeutral(
+    _ current: Operation, failure: IOSVaultFailure, terminalCode: String? = nil
+  ) {
     guard operation === current, current.phase != .retiring else { return }
     current.phase = .retiring; current.timer?.cancel(); current.frame?.close(); current.frame = nil
     let released = Self.released(cancelNeutral(current.handle))
@@ -1170,7 +1185,13 @@ final class IOSUnifiedScanCoordinator {
       if case .failure = capture { self.hasCleanupFault = true; current.storageOwner.block() }
       current.cleanup = self.hasCleanupFault ? .failure(.storage) : capture
       if failure != .cancelled {
-        self.event(self.envelope(current, phase: "error", result: ["code": Self.errorCode(failure)]))
+        let code: String
+        if let terminalCode {
+          code = self.hasCleanupFault ? Self.errorCode(.storage) : terminalCode
+        } else {
+          code = Self.errorCode(failure)
+        }
+        self.event(self.envelope(current, phase: "error", result: ["code": code]))
       }
       self.finishCleanup(current)
     }

@@ -668,7 +668,7 @@ List<InlineSpan> hazeAmountSpans(
   ];
 }
 
-/// An exact ZEC amount. Semantics always read the complete canonical value.
+/// An exact network amount. Semantics always read the complete canonical value.
 class HazeAmountText extends StatelessWidget {
   const HazeAmountText(
     this.amount, {

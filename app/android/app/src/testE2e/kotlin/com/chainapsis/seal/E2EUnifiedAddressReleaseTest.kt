@@ -85,7 +85,7 @@ class E2EUnifiedAddressReleaseTest {
             shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.CAMERA)
             MainActivity::class.java.getDeclaredField("unifiedScans\$delegate")
                 .apply { isAccessible = true }.set(activity, lazyOf(coordinator))
-            coordinator.start(id).getOrThrow()
+            coordinator.start(id, UnifiedScanPurpose.ADDRESS).getOrThrow()
             operation = checkNotNull(activity.unifiedOperationForObservation())
             observer.begin(record, "public-address")
             check(coordinator.frame(admission, "public-address".encodeToByteArray()))

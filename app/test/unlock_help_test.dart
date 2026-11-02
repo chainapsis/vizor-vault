@@ -342,12 +342,12 @@ void main() {
               in android
                   ? const [
                       'Screen lock is temporarily locked',
-                      'Screen lock was turned off',
+                      'Screen lock is off',
                       'I forgot this phone’s screen lock',
                     ]
                   : const [
                       'The phone’s passcode is temporarily locked',
-                      'The phone’s passcode was turned off',
+                      'Screen lock is off',
                       'I forgot this phone’s passcode',
                     ]) {
             await tester.scrollUntilVisible(find.text(title), 240);
