@@ -961,15 +961,26 @@ void main() {
         }
         expect(matrix, findsOneWidget);
         if (scene != 'single') {
+          await tester.ensureVisible(vaultControl(VaultSemanticIds.qrPause));
+          await tester.pump();
           await tester.tap(vaultControl(VaultSemanticIds.qrPause));
           await tester.pump(const Duration(milliseconds: 160));
           expect(find.text('Play'), findsOneWidget);
           expect(find.text('Next'), findsOneWidget);
         }
-        if (scene == 'round-position')
+        if (scene == 'round-position') {
           expect(find.text(ScreenCopy.requestOf(2, 2)), findsOneWidget);
-        if (scene == 'timed')
+        }
+        if (scene == 'timed') {
           expect(find.byKey(const ValueKey('qr-time-left')), findsOneWidget);
+        }
+        final responseScroll = tester
+            .widget<SingleChildScrollView>(
+              find.byKey(const ValueKey('shared-request-scroll')),
+            )
+            .controller!;
+        responseScroll.jumpTo(0);
+        await tester.pump();
         Future<void> snapshot(String suffix) => captureDesignSurface(
           tester,
           boundaryKey: boundary,
