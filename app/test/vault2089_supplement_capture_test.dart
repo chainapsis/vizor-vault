@@ -527,12 +527,34 @@ Future<void> _prepare(
       await app.openRequestReview();
       service.emitScanReady(app.requests.operationId!);
       await _pump(tester);
+      await tester.pumpWidget(
+        _frame(
+          viewport,
+          boundary,
+          ListenableBuilder(
+            listenable: app,
+            builder: (_, _) => app.stage == AppStage.requestReview
+                ? SharedRequestScreen(
+                    controller: app.requests,
+                    onExit: app.closeRequestReview,
+                    onResponseDone: app.completeRequestResponse,
+                    presentationService: _Presentation(),
+                  )
+                : ProductShell(controller: app),
+          ),
+        ),
+      );
+      await _pump(tester);
       await tester.runAsync(app.requests.approve);
+      await _pump(tester);
       expect(app.requests.phase, RequestPhase.responded);
       expect(app.requests.remainingRoundExitFence, isNotNull);
-      app.onLifecycle(AppLifecycleState.paused);
-      await tester.runAsync(app.closeRequestReview);
-      app.onLifecycle(AppLifecycleState.resumed);
+      await tester.runAsync(() async {
+        app.onLifecycle(AppLifecycleState.paused);
+        await Future<void>.delayed(Duration.zero);
+        app.onLifecycle(AppLifecycleState.resumed);
+        await Future<void>.delayed(Duration.zero);
+      });
       await _pump(tester);
       expect(app.stage, AppStage.shell);
       expect(app.recoveryMessage, AppMessage.remainingRequestsCancelled);
