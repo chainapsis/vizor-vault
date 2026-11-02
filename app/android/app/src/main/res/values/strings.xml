@@ -71,6 +71,10 @@
     <string name="native_recovery_entry_progress">%1$d of 24 words entered · Word %2$d</string>
     <string name="native_recovery_error_title">Check your recovery words</string>
     <string name="native_recovery_fix_to_continue">Fix a word to continue</string>
+    <!-- Draft failure copy: awaiting user approval before install RELEASE. -->
+    <string name="native_recovery_confirmation_mismatch">The words don\'t match. Check your written words and try again.</string>
+    <string name="native_recovery_confirmation_exhausted">The words didn’t match after three attempts. This wallet was not saved. Create a new wallet to try again.</string>
+    <string name="native_recovery_create_new_wallet">Create a new wallet</string>
     <string name="native_recovery_input_error">Type a full recovery word, or choose a suggestion.</string>
     <string name="native_recovery_invalid_phrase">These words don\'t form a valid recovery phrase. Check your paper and tap a word to fix it.</string>
     <string name="native_recovery_invalid_words">These recovery words are not valid together. Check your paper and tap a word to fix it.</string>

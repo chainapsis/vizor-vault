@@ -83,6 +83,16 @@ internal class SyntheticRecoveryNative : RecoveryNative {
         challenges++
         return packet(challengeBytes)
     }
+    var backupCheckCalls = 0
+    var backupCheckResult = 2L
+    var checkedAnswers: ByteArray? = null
+    override fun checkConfirmation(token: ByteArray, answers: ByteArray): Long {
+        tokenReferences.add(token)
+        checkedAnswers = answers
+        backupCheckCalls++
+        if ((backupCheckResult ushr 32).toInt() == 25) owned = false
+        return backupCheckResult
+    }
     override fun abort(token: ByteArray): Int {
         tokenReferences.add(token)
         aborts++
@@ -108,6 +118,46 @@ class RecoverySessionTest {
         }
         fun enterPhrase() { repeat(24) { choose(it) } }
         fun enterAnswers() { repeat(3) { choose(it) } }
+    }
+
+    @Test fun backupCheckMustMatchBeforeSaveAndDoesNotStartWorkDeadline() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        f.session.beginConfirmation(); f.enterAnswers()
+        assertCode(VaultFailureCode.CORRUPT) { f.session.commit({ _, _ -> fail(); false }, { fail(); false }) }
+        assertNull(f.session.workDeadline)
+        f.native.backupCheckResult = (24L shl 32) or 2L
+        assertEquals(AndroidRecoverySession.BackupCheck.RETRY, f.session.checkConfirmation())
+        assertEquals(0, f.session.answerCount)
+        assertTrue(f.native.checkedAnswers!!.all { it == 0.toByte() })
+        assertTrue(f.session.confirmationMismatch)
+        assertNull(f.session.workDeadline)
+        f.enterAnswers(); f.native.backupCheckResult = 0L
+        assertEquals(AndroidRecoverySession.BackupCheck.MATCHED, f.session.checkConfirmation())
+        assertTrue(f.session.confirmationMatched)
+        assertNull(f.session.workDeadline)
+        f.session.showWordsAgain(); f.session.beginConfirmation(); f.enterAnswers()
+        assertFalse(f.session.confirmationMatched)
+        assertEquals(AndroidRecoverySession.BackupCheck.MATCHED, f.session.checkConfirmation())
+        assertEquals(3, f.native.backupCheckCalls)
+        f.session.close()
+    }
+
+    @Test fun knownExhaustionClearsExactTokenAndLateCloseCannotResetReplacement() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        f.session.beginConfirmation(); f.enterAnswers()
+        f.native.backupCheckResult = 25L shl 32
+        assertEquals(AndroidRecoverySession.BackupCheck.EXHAUSTED, f.session.checkConfirmation())
+        assertEquals(AndroidRecoverySession.Phase.EXHAUSTED, f.session.phase)
+        assertEquals(0, f.session.answerCount)
+        assertTrue(f.native.checkedAnswers!!.all { it == 0.toByte() })
+        assertNull(f.session.workDeadline)
+        // Another native owner exists before an old overlay/background close.
+        f.native.owned = true
+        f.native.abortStatus = 6
+        f.session.close(); f.session.close()
+        assertEquals(0, f.native.aborts)
+        assertEquals(0, f.native.resets)
+        assertTrue(f.native.owned)
     }
 
     @Test fun confirmationCanvasReadsOnlyTheRequestedSlotAndActualEnteredAnswer() {
@@ -448,6 +498,7 @@ class RecoverySessionTest {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
         f.session.beginConfirmation()
         f.enterAnswers()
+        assertEquals(AndroidRecoverySession.BackupCheck.MATCHED, f.session.checkConfirmation())
         var borrowedToken: ByteArray? = null
         var borrowedAnswers: ByteArray? = null
         var coordinatorCopy: ByteArray? = null
@@ -479,6 +530,7 @@ class RecoverySessionTest {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
         f.session.beginConfirmation()
         f.enterAnswers()
+        assertEquals(AndroidRecoverySession.BackupCheck.MATCHED, f.session.checkConfirmation())
         assertFalse(f.session.commit({ _, _ -> false }, { fail(); false }))
         assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
         assertEquals(1, f.native.aborts)

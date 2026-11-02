@@ -13,6 +13,7 @@ internal interface RecoveryNative {
     fun restore(indices: ByteArray): ByteArray
     fun words(token: ByteArray): ByteArray
     fun challenge(token: ByteArray): ByteArray
+    fun checkConfirmation(token: ByteArray, answers: ByteArray): Long
     fun abort(token: ByteArray): Int
     fun reset(): Boolean
 }
@@ -28,6 +29,7 @@ internal class DirectRecoveryNative(private val resetIfOwned: () -> Boolean) : R
     override fun restore(indices: ByteArray) = NativeBridge.vaultRestore(indices)
     override fun words(token: ByteArray) = NativeBridge.vaultWords(token)
     override fun challenge(token: ByteArray) = NativeBridge.vaultChallenge(token)
+    override fun checkConfirmation(token: ByteArray, answers: ByteArray) = NativeBridge.vaultCheckConfirmation(token, answers)
     override fun abort(token: ByteArray) = NativeBridge.vaultAbort(token)
     override fun reset() = resetIfOwned()
 }
@@ -40,8 +42,13 @@ internal class AndroidRecoverySession(
     val mode: Mode,
 ) : AutoCloseable {
     enum class Mode { CREATE, CREATE_DICE, RESTORE }
-    enum class Phase { DICE_BASE, DICE_ENTRY, ENTERING, REVEALING, CONFIRMING, READY_TO_PROTECT, COMMITTING, CLOSED }
+    enum class Phase { DICE_BASE, DICE_ENTRY, ENTERING, REVEALING, CONFIRMING, READY_TO_PROTECT, EXHAUSTED, COMMITTING, CLOSED }
     enum class DiceFinish { READY, TOO_FEW, BIASED }
+    enum class BackupCheck { MATCHED, RETRY, EXHAUSTED }
+    var confirmationMatched = false
+        private set
+    var confirmationMismatch = false
+        private set
 
     val dictionary: List<String>
     var workDeadline: Long? = null
@@ -190,6 +197,7 @@ internal class AndroidRecoverySession(
             indices[selectedCount * 2] = 0
             indices[selectedCount * 2 + 1] = 0
         } else if (phase == Phase.CONFIRMING && answerCount > 0) {
+            confirmationMatched = false
             answerCount--
             answers[answerCount * 2] = 0
             answers[answerCount * 2 + 1] = 0
@@ -328,6 +336,44 @@ internal class AndroidRecoverySession(
         return if (phase == Phase.CONFIRMING && slot in 0 until answerCount) readIndex(answers, slot) else null
     }
 
+    fun checkConfirmation(): BackupCheck {
+        requireLive()
+        if (phase != Phase.CONFIRMING || answerCount != 3) throw VaultFailure(VaultFailureCode.CORRUPT)
+        val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
+        val result = native.checkConfirmation(current, answers)
+        val status = (result ushr 32).toInt()
+        val remaining = result and 0xffffffffL
+        return when (status) {
+            0 -> {
+                if (remaining !in 0L..2L) throw VaultFailure(VaultFailureCode.NATIVE)
+                confirmationMatched = true
+                confirmationMismatch = false
+                BackupCheck.MATCHED
+            }
+            24 -> {
+                if (remaining !in 1L..2L) throw VaultFailure(VaultFailureCode.NATIVE)
+                confirmationMatched = false
+                confirmationMismatch = true
+                answers.fill(0)
+                answerCount = 0
+                erasePrefix()
+                BackupCheck.RETRY
+            }
+            25 -> {
+                if (remaining != 0L) throw VaultFailure(VaultFailureCode.NATIVE)
+                // Rust has already erased/dropped this exact draft. Keep no token
+                // for a generic reset that could touch a later replacement.
+                current.fill(0)
+                token = null
+                eraseBuffers()
+                phase = Phase.EXHAUSTED
+                BackupCheck.EXHAUSTED
+            }
+            5 -> throw VaultFailure(VaultFailureCode.EXPIRED)
+            else -> throw VaultFailure(VaultFailureCode.NATIVE)
+        }
+    }
+
     fun showWordsAgain() {
         requireLive()
         if (phase != Phase.CONFIRMING) throw VaultFailure(VaultFailureCode.CANCELLED)
@@ -335,6 +381,8 @@ internal class AndroidRecoverySession(
         catch (failure: Exception) { close(); throw failure }
         answers.fill(0)
         answerCount = 0
+        confirmationMatched = false
+        confirmationMismatch = false
         erasePrefix()
         phase = Phase.REVEALING
     }
@@ -345,7 +393,7 @@ internal class AndroidRecoverySession(
     ): Boolean {
         requireLive()
         val restored = phase == Phase.READY_TO_PROTECT
-        if (!restored && (phase != Phase.CONFIRMING || answerCount != 3)) {
+        if (!restored && (phase != Phase.CONFIRMING || answerCount != 3 || !confirmationMatched)) {
             throw VaultFailure(VaultFailureCode.CORRUPT)
         }
         val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
@@ -432,6 +480,8 @@ internal class AndroidRecoverySession(
 
     private fun erasePrefix() { prefix.fill('\u0000'); prefixLength = 0 }
     private fun eraseBuffers() {
+        confirmationMatched = false
+        confirmationMismatch = false
         indices.fill(0)
         answers.fill(0)
         positions?.fill(0)

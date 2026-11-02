@@ -3628,6 +3628,7 @@ class VaultCoordinatorTest {
         val recovery = AndroidRecoverySession(draft, { f.scheduler.now() }, AndroidRecoverySession.Mode.CREATE)
         recovery.beginConfirmation()
         repeat(3) { index -> draft.dictionaryWords[index].forEach(recovery::type); recovery.select(index) }
+        assertEquals(AndroidRecoverySession.BackupCheck.MATCHED, recovery.checkConfirmation())
         val submission = AndroidRecoverySubmission(recovery, AndroidVaultProfile.STRONGBOX, f.coordinator)
         var result: Result<Unit>? = null
         submission.submit { result = it; submission.cancel { assertTrue(it.isSuccess) } }
@@ -3646,6 +3647,7 @@ class VaultCoordinatorTest {
         val recovery = AndroidRecoverySession(native, { f.scheduler.now() }, AndroidRecoverySession.Mode.CREATE)
         recovery.beginConfirmation()
         repeat(3) { index -> native.dictionaryWords[index].forEach(recovery::type); recovery.select(index) }
+        assertEquals(AndroidRecoverySession.BackupCheck.MATCHED, recovery.checkConfirmation())
         return AndroidRecoverySubmission(recovery, AndroidVaultProfile.STRONGBOX, f.coordinator)
     }
 

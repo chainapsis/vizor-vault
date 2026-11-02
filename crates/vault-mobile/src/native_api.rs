@@ -277,6 +277,10 @@ pub enum VaultNativeStatus {
     UnsupportedRequest = 22,
     /// The known request family uses an unsupported data version.
     UnsupportedVersion = 23,
+    /// A complete backup attempt mismatched; the same draft remains pending.
+    BackupMismatch = 24,
+    /// The final allowed backup attempt failed and the exact draft was erased.
+    BackupExhausted = 25,
 }
 
 #[repr(C)]

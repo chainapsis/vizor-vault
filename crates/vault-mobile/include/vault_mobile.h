@@ -96,7 +96,8 @@ VaultIndependentBatchReviewResult vault_custody_independent_batch_review(
  * 19 unsupported Sapling spend or output (the matched scan owner is discarded),
  * 20 NU7 expiry precedes network activation (no signing authority is granted),
  * 21 local one-time input verification is disabled,
- * 22 unsupported typed request, 23 unsupported typed message version.
+ * 22 unsupported typed request, 23 unsupported typed message version,
+ * 24 backup mismatch (same draft pending), 25 backup exhausted (exact draft erased).
  * 11 describes request/selection mismatch, never corrupt custody.
  * Failure outputs are empty/zero. */
 typedef struct VaultNativeLeaseResult {
@@ -387,8 +388,19 @@ VaultNativeLeaseResult vault_custody_restore(const uint8_t *input, size_t len);
 VaultNativeFinishResult vault_custody_complete_restore(VaultNativeToken token);
 VaultNativeFinishResult vault_custody_words(VaultNativeToken token); /* 48 secret bytes */
 VaultNativeFinishResult vault_custody_challenge(VaultNativeToken token); /* 3 positions */
-/* Three big-endian u16 answers; consumes the matching creation draft even on
- * a wrong answer. Restored drafts use vault_custody_complete_restore instead.
+/* Native-only non-consuming backup check: exactly 3 big-endian u16 indices.
+ * Status 0 matched, 24 retry (remaining 2/1), 25 exhausted (remaining 0, erased).
+ * A correct third attempt is 0/0. Other failures have remaining 0. No payload/free. */
+typedef struct VaultBackupCheckResult {
+  uint32_t status;
+  uint32_t attempts_remaining;
+} VaultBackupCheckResult;
+VaultBackupCheckResult vault_custody_check_confirmation(VaultNativeToken token,
+    const uint8_t *input, size_t len);
+/* Three big-endian u16 answers; requires a prior matched creation check.
+ * Unchecked admission returns 3 without consuming or starting a work clock.
+ * Admitted final transfer consumes the draft even for changed wrong answers.
+ * Restored drafts use vault_custody_complete_restore instead.
  * Success returns the 80-byte SECRET plaintext to protect atomically.
  * Free every output with vault_mobile_free and clear native caller copies. */
 VaultNativeFinishResult vault_custody_confirm(VaultNativeToken token,

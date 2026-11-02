@@ -815,7 +815,7 @@ mod tests {
         use crate::native_vault::VaultDraft;
         use zeroize::Zeroizing;
 
-        let draft =
+        let mut draft =
             VaultDraft::from_entropy_for_network(Zeroizing::new([0; 32]), NetworkId::Testnet)
                 .unwrap();
         let words = draft.word_indices().unwrap();
@@ -824,6 +824,7 @@ mod tests {
                 .confirmation_positions()
                 .map(|position| words[position as usize]),
         );
+        draft.check_confirmation(answers.as_slice()).unwrap();
         let export = draft
             .confirm(answers.as_slice())
             .unwrap()
@@ -1021,7 +1022,7 @@ mod tests {
             .unwrap()
             .to_seed_normalized("");
         for network in [NetworkId::Mainnet, NetworkId::Testnet] {
-            let vault =
+            let mut vault =
                 VaultDraft::from_entropy_for_network(Zeroizing::new([0u8; 32]), network).unwrap();
             let words = vault.word_indices().unwrap();
             let answers = Zeroizing::new(
@@ -1029,6 +1030,7 @@ mod tests {
                     .confirmation_positions()
                     .map(|position| words[position as usize]),
             );
+            vault.check_confirmation(answers.as_slice()).unwrap();
             let vault = vault.confirm(answers.as_slice()).unwrap();
             let account = vault.account_export().unwrap();
             let ordinary = AccountContext::from_account_export(&account).unwrap();
@@ -1041,7 +1043,7 @@ mod tests {
             .unwrap();
             context.verify_selected_seed(&ordinary, &seed).unwrap();
 
-            let foreign_vault =
+            let mut foreign_vault =
                 VaultDraft::from_entropy_for_network(Zeroizing::new([1u8; 32]), network).unwrap();
             let foreign_words = foreign_vault.word_indices().unwrap();
             let foreign_answers = Zeroizing::new(
@@ -1049,6 +1051,9 @@ mod tests {
                     .confirmation_positions()
                     .map(|position| foreign_words[position as usize]),
             );
+            foreign_vault
+                .check_confirmation(foreign_answers.as_slice())
+                .unwrap();
             let foreign_vault = foreign_vault.confirm(foreign_answers.as_slice()).unwrap();
             let foreign_account = foreign_vault.account_export().unwrap();
             let foreign_ordinary = AccountContext::from_account_export(&foreign_account).unwrap();

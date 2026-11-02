@@ -64,14 +64,15 @@ pub use unified_scan_api::{
     vault_unified_scan_adopt_address, vault_unified_scan_adopt_spend, vault_unified_scan_begin,
 };
 pub use vault_api::{
-    VaultDiceMutationResult, VaultScanResult, vault_custody_abort,
+    VaultBackupCheckResult, VaultDiceMutationResult, VaultScanResult, vault_custody_abort,
     vault_custody_begin_independent_batch_review_scan,
     vault_custody_begin_multiple_recipient_review_scan, vault_custody_begin_review_scan,
-    vault_custody_challenge, vault_custody_complete_restore, vault_custody_confirm,
-    vault_custody_create, vault_custody_create_dice, vault_custody_dice_append,
-    vault_custody_dice_base_words, vault_custody_dice_finish, vault_custody_dice_undo,
-    vault_custody_dictionary, vault_custody_network_status, vault_custody_render_account,
-    vault_custody_restore, vault_custody_validate, vault_custody_words,
+    vault_custody_challenge, vault_custody_check_confirmation, vault_custody_complete_restore,
+    vault_custody_confirm, vault_custody_create, vault_custody_create_dice,
+    vault_custody_dice_append, vault_custody_dice_base_words, vault_custody_dice_finish,
+    vault_custody_dice_undo, vault_custody_dictionary, vault_custody_network_status,
+    vault_custody_render_account, vault_custody_restore, vault_custody_validate,
+    vault_custody_words,
 };
 pub use viewing_api::{
     VaultPassphraseContextBeginResult, VaultPassphraseContextCloseResult,

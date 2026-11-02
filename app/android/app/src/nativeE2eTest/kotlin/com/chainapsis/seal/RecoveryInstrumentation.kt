@@ -2211,6 +2211,11 @@ class RecoveryInstrumentation : Instrumentation() {
             return status(indices(RESULT_WORDS))
         }
         override fun challenge(token: ByteArray) = status(byteArrayOf(1, 12, 23))
+        // Public UI adapter only; real confirmation is covered by the Rust ABI.
+        override fun checkConfirmation(token: ByteArray, answers: ByteArray): Long {
+            check(owned && token.contentEquals(this.token) && answers.size == 6)
+            return 2L
+        }
         override fun abort(token: ByteArray): Int {
             check(this.token.contentEquals(token))
             aborts++
@@ -7505,6 +7510,9 @@ class RecoveryInstrumentation : Instrumentation() {
         waitForIdleSync()
         val directory = java.io.File(activity.filesDir, "polish-catalog").apply { mkdirs() }
         val metrics = JSONArray()
+        val backupFailureCapture = polishCaptureIds?.singleOrNull()?.takeIf {
+            it == "create-confirm-mismatch" || it == "create-confirm-exhausted"
+        }
         var creationFromFlutter = false
         var catalogSettingsOpen = false
         val serif = activity.assets.open("flutter_assets/assets/fonts/YoungSerif-Regular.ttf").use { it.readBytes() }
@@ -7811,6 +7819,20 @@ class RecoveryInstrumentation : Instrumentation() {
                     // Keep the native creation phase; replace only the display
                     // packet before any generated word can reach a screenshot.
                     override fun words(token: ByteArray) = ByteArray(52).also { it[51] = 102 }
+                    private var checks = 0
+                    override fun checkConfirmation(token: ByteArray, answers: ByteArray): Long {
+                        if (backupFailureCapture == null) return direct.checkConfirmation(token, answers)
+                        // Display-only public fixture, not a cryptographic check PASS.
+                        // Real mismatch/budget/zeroization are covered by Rust/ABI tests.
+                        check(answers.size == 6)
+                        checks++
+                        if (backupFailureCapture == "create-confirm-exhausted" && checks == 3) {
+                            check(direct.abort(token) == 0)
+                            return 25L shl 32
+                        }
+                        check(checks in 1..2)
+                        return (24L shl 32) or (3 - checks).toLong()
+                    }
                 }
                 activity.recoveryResult = null
             }
@@ -7864,6 +7886,33 @@ class RecoveryInstrumentation : Instrumentation() {
                 if (polishCaptureIds == setOf("create-confirm-done")) {
                     closeRecovery()
                     awaitFlutter("Vault setup cancelled.")
+                    awaitFlutterActions(FlutterControlId.SETUP_CREATE)
+                    java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
+                    report.putString("polishCatalogDirectory", directory.absolutePath)
+                    report.putBoolean("publicFixtureOnly", true)
+                    report.putBoolean("osAuthenticationEstablished", false)
+                    finish(Activity.RESULT_OK, report)
+                    return
+                }
+                if (backupFailureCapture != null) {
+                    val attempts = if (backupFailureCapture == "create-confirm-exhausted") 3 else 1
+                    repeat(attempts) { attempt ->
+                        if (attempt > 0) repeat(3) { enterWord(activity, "abandon") }
+                        click(activity, R.id.vault_native_recovery_primary)
+                        await {
+                            val current = recovery() ?: return@await false
+                            val session = AndroidRecoveryOverlay::class.java.getDeclaredField("session")
+                                .apply { isAccessible = true }.get(current) as AndroidRecoverySession
+                            if (attempt == 2) session.phase == AndroidRecoverySession.Phase.EXHAUSTED
+                            else session.phase == AndroidRecoverySession.Phase.CONFIRMING && session.answerCount == 0
+                        }
+                    }
+                    record(backupFailureCapture)
+                    metrics.getJSONObject(metrics.length() - 1)
+                        .put("confirmation_result_source", "capture_only_public_fixture_mock")
+                        .put("real_rust_confirmation_established", false)
+                        .put("attempts_presented", attempts)
+                    closeRecovery()
                     awaitFlutterActions(FlutterControlId.SETUP_CREATE)
                     java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
                     report.putString("polishCatalogDirectory", directory.absolutePath)

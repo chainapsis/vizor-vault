@@ -26,6 +26,7 @@ use crate::{
 
 pub const WORD_COUNT: usize = 24;
 pub const CONFIRMATION_COUNT: usize = 3;
+pub const MAX_CONFIRMATION_ATTEMPTS: u8 = 3;
 pub const PAYLOAD_BYTES: usize = 80;
 const MAGIC: &[u8; 8] = b"VZOFFV1\0";
 const VERSION: u16 = 1;
@@ -71,6 +72,16 @@ pub struct VaultDraft {
     material: VaultMaterial,
     positions: [u8; CONFIRMATION_COUNT],
     origin: VaultDraftOrigin,
+    confirmation_attempts: u8,
+    confirmation_verified: bool,
+}
+
+/// Bounded facts only; no expected word or failed-position information.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackupConfirmation {
+    Matched { attempts_remaining: u8 },
+    Mismatch { attempts_remaining: u8 },
+    Exhausted,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -501,6 +512,8 @@ impl VaultDraft {
                         material,
                         positions,
                         origin,
+                        confirmation_attempts: 0,
+                        confirmation_verified: false,
                     });
                 }
             }
@@ -509,6 +522,9 @@ impl VaultDraft {
     }
 
     pub fn word_indices(&self) -> Result<Zeroizing<[u16; WORD_COUNT]>, VaultError> {
+        if self.confirmation_attempts == MAX_CONFIRMATION_ATTEMPTS && !self.confirmation_verified {
+            return Err(VaultError::InvalidConfirmation);
+        }
         self.material.word_indices()
     }
 
@@ -516,16 +532,75 @@ impl VaultDraft {
         &self.positions
     }
 
-    /// A wrong confirmation consumes the draft, as does a successful one.
-    pub fn confirm(self, answers: &[u16]) -> Result<VaultMaterial, VaultError> {
+    /// Checks one complete answer set without releasing the draft or material.
+    /// Attempts belong to this entropy owner, not its native presentation.
+    pub fn check_confirmation(
+        &mut self,
+        answers: &[u16],
+    ) -> Result<BackupConfirmation, VaultError> {
+        if self.origin != VaultDraftOrigin::Created {
+            return Err(VaultError::InvalidDraftProvenance);
+        }
+        if self.confirmation_attempts == MAX_CONFIRMATION_ATTEMPTS && !self.confirmation_verified {
+            return Ok(BackupConfirmation::Exhausted);
+        }
+        if answers.len() != CONFIRMATION_COUNT || answers.iter().any(|word| *word >= 2048) {
+            return Err(VaultError::InvalidConfirmation);
+        }
         let words = self.material.word_indices()?;
-        if answers.len() != CONFIRMATION_COUNT
-            || self
-                .positions
-                .iter()
-                .zip(answers)
-                .any(|(position, answer)| words[*position as usize] != *answer)
+        let matched = self.answers_match(&words, answers);
+        if self.confirmation_verified && matched {
+            return Ok(BackupConfirmation::Matched {
+                attempts_remaining: MAX_CONFIRMATION_ATTEMPTS - self.confirmation_attempts,
+            });
+        }
+        self.confirmation_verified = false;
+        if self.confirmation_attempts == MAX_CONFIRMATION_ATTEMPTS {
+            self.material.entropy.zeroize();
+            return Ok(BackupConfirmation::Exhausted);
+        }
+        self.confirmation_attempts += 1;
+        let attempts_remaining = MAX_CONFIRMATION_ATTEMPTS - self.confirmation_attempts;
+        if matched {
+            self.confirmation_verified = true;
+            return Ok(BackupConfirmation::Matched { attempts_remaining });
+        }
+        if attempts_remaining == 0 {
+            self.material.entropy.zeroize();
+            Ok(BackupConfirmation::Exhausted)
+        } else {
+            Ok(BackupConfirmation::Mismatch { attempts_remaining })
+        }
+    }
+
+    pub const fn confirmation_verified(&self) -> bool {
+        self.confirmation_verified
+    }
+
+    fn answers_match(&self, words: &[u16; WORD_COUNT], answers: &[u16]) -> bool {
+        // All three public challenge positions are compared with fixed work.
+        // The compiler barriers prevent answer-dependent elimination of a
+        // later comparison after an earlier mismatch. The accumulator is secret.
+        let mut difference = Zeroizing::new(0u16);
+        for index in 0..CONFIRMATION_COUNT {
+            let values = Zeroizing::new([
+                core::hint::black_box(words[self.positions[index] as usize]),
+                core::hint::black_box(answers[index]),
+            ]);
+            *difference = core::hint::black_box(*difference | (values[0] ^ values[1]));
+        }
+        *difference == 0
+    }
+
+    /// The final transfer remains consuming and independently rechecks answers.
+    pub fn confirm(self, answers: &[u16]) -> Result<VaultMaterial, VaultError> {
+        if (self.origin == VaultDraftOrigin::Created && !self.confirmation_verified)
+            || answers.len() != CONFIRMATION_COUNT
         {
+            return Err(VaultError::InvalidConfirmation);
+        }
+        let words = self.material.word_indices()?;
+        if !self.answers_match(&words, answers) {
             return Err(VaultError::InvalidConfirmation);
         }
         Ok(self.material)
@@ -1415,8 +1490,7 @@ mod tests {
 
     fn confirmed_for_network(words: &[u16], network: NetworkId) -> VaultMaterial {
         let draft = VaultDraft::restore_for_network(words, network).unwrap();
-        let answers = Zeroizing::new(draft.positions.map(|position| words[position as usize]));
-        draft.confirm(answers.as_slice()).unwrap()
+        draft.complete_restore().unwrap()
     }
 
     #[test]
@@ -1483,7 +1557,9 @@ mod tests {
     fn confirmation_has_distinct_positions_and_checks_each_answer() {
         for wrong in 0..CONFIRMATION_COUNT {
             let words = synthetic_words();
-            let draft = VaultDraft::restore(&words).unwrap();
+            let mut draft =
+                VaultDraft::from_entropy_for_network(Zeroizing::new([0; 32]), NetworkId::Mainnet)
+                    .unwrap();
             let positions = draft.confirmation_positions();
             assert!(
                 positions
@@ -1495,11 +1571,137 @@ mod tests {
             assert_ne!(positions[1], positions[2]);
             let mut answers = Zeroizing::new(positions.map(|position| words[position as usize]));
             answers[wrong] ^= 1;
-            assert!(matches!(
-                draft.confirm(answers.as_slice()),
-                Err(VaultError::InvalidConfirmation)
-            ));
+            assert_eq!(
+                draft.check_confirmation(answers.as_slice()).unwrap(),
+                BackupConfirmation::Mismatch {
+                    attempts_remaining: 2
+                }
+            );
+            assert_eq!(*draft.word_indices().unwrap(), words);
         }
+    }
+
+    #[test]
+    fn backup_checks_retain_budget_and_allow_correct_third_then_idempotent_match() {
+        let words = synthetic_words();
+        let mut draft =
+            VaultDraft::from_entropy_for_network(Zeroizing::new([0; 32]), NetworkId::Mainnet)
+                .unwrap();
+        let correct = Zeroizing::new(draft.positions.map(|p| words[p as usize]));
+        let mut wrong = Zeroizing::new(*correct);
+        wrong[0] ^= 1;
+        assert_eq!(
+            draft.check_confirmation(wrong.as_slice()).unwrap(),
+            BackupConfirmation::Mismatch {
+                attempts_remaining: 2
+            }
+        );
+        assert_eq!(*draft.word_indices().unwrap(), words);
+        assert_eq!(
+            draft.check_confirmation(wrong.as_slice()).unwrap(),
+            BackupConfirmation::Mismatch {
+                attempts_remaining: 1
+            }
+        );
+        assert_eq!(
+            draft.check_confirmation(correct.as_slice()).unwrap(),
+            BackupConfirmation::Matched {
+                attempts_remaining: 0
+            }
+        );
+        assert_eq!(
+            draft.check_confirmation(correct.as_slice()).unwrap(),
+            BackupConfirmation::Matched {
+                attempts_remaining: 0
+            }
+        );
+        assert!(draft.confirm(correct.as_slice()).is_ok());
+    }
+
+    #[test]
+    fn third_wrong_erases_and_changed_answers_cannot_use_a_verified_draft() {
+        let words = synthetic_words();
+        let make = || {
+            VaultDraft::from_entropy_for_network(Zeroizing::new([0; 32]), NetworkId::Mainnet)
+                .unwrap()
+        };
+        let mut draft = make();
+        let correct = Zeroizing::new(draft.positions.map(|p| words[p as usize]));
+        let mut wrong = Zeroizing::new(*correct);
+        wrong.iter_mut().for_each(|word| *word ^= 1);
+        for remaining in [2, 1] {
+            assert_eq!(
+                draft.check_confirmation(wrong.as_slice()).unwrap(),
+                BackupConfirmation::Mismatch {
+                    attempts_remaining: remaining
+                }
+            );
+        }
+        assert_eq!(
+            draft.check_confirmation(wrong.as_slice()).unwrap(),
+            BackupConfirmation::Exhausted
+        );
+        assert_eq!(*draft.material.entropy, [0; 32]);
+        assert!(draft.word_indices().is_err());
+        assert_eq!(
+            draft.check_confirmation(correct.as_slice()).unwrap(),
+            BackupConfirmation::Exhausted
+        );
+        assert!(matches!(
+            draft.confirm(correct.as_slice()),
+            Err(VaultError::InvalidConfirmation)
+        ));
+        let mut verified = make();
+        let correct = Zeroizing::new(verified.positions.map(|p| words[p as usize]));
+        assert!(matches!(
+            verified.check_confirmation(correct.as_slice()),
+            Ok(BackupConfirmation::Matched { .. })
+        ));
+        let mut changed = Zeroizing::new(*correct);
+        changed[1] ^= 1;
+        assert!(matches!(
+            verified.confirm(changed.as_slice()),
+            Err(VaultError::InvalidConfirmation)
+        ));
+        let unchecked = make();
+        let correct = Zeroizing::new(unchecked.positions.map(|p| words[p as usize]));
+        assert!(matches!(
+            unchecked.confirm(correct.as_slice()),
+            Err(VaultError::InvalidConfirmation)
+        ));
+    }
+
+    #[test]
+    fn malformed_checks_preserve_verified_state_and_remaining_budget() {
+        let mut draft =
+            VaultDraft::from_entropy_for_network(Zeroizing::new([0; 32]), NetworkId::Mainnet)
+                .unwrap();
+        let words = synthetic_words();
+        let correct = Zeroizing::new(draft.positions.map(|p| words[p as usize]));
+        assert!(draft.check_confirmation(&[2048; 3]).is_err());
+        assert!(draft.check_confirmation(&[]).is_err());
+        assert_eq!(
+            draft.check_confirmation(correct.as_slice()).unwrap(),
+            BackupConfirmation::Matched {
+                attempts_remaining: 2
+            }
+        );
+        assert!(draft.check_confirmation(&[2048; 3]).is_err());
+        assert_eq!(
+            draft.check_confirmation(correct.as_slice()).unwrap(),
+            BackupConfirmation::Matched {
+                attempts_remaining: 2
+            }
+        );
+        let mut wrong = Zeroizing::new(*correct);
+        wrong[2] ^= 1;
+        assert_eq!(
+            draft.check_confirmation(wrong.as_slice()).unwrap(),
+            BackupConfirmation::Mismatch {
+                attempts_remaining: 1
+            }
+        );
+        assert!(!draft.confirmation_verified());
     }
 
     #[test]
@@ -1668,9 +1870,13 @@ mod tests {
 
     #[test]
     fn generated_entropy_and_recovery_produce_the_same_account() {
-        let draft = VaultDraft::generate().unwrap();
+        let mut draft = VaultDraft::generate().unwrap();
         let words = draft.word_indices().unwrap();
         let answers = Zeroizing::new(draft.positions.map(|position| words[position as usize]));
+        assert!(matches!(
+            draft.check_confirmation(answers.as_slice()),
+            Ok(BackupConfirmation::Matched { .. })
+        ));
         let created = draft.confirm(answers.as_slice()).unwrap();
         let recovered = confirmed(words.as_slice());
         assert_eq!(
@@ -1816,7 +2022,7 @@ mod tests {
         let lease = *operation.lease_bytes();
         assert!(vault.finish_spend(operation, &lease).is_ok());
 
-        let foreign_draft =
+        let mut foreign_draft =
             VaultDraft::from_entropy_for_network(Zeroizing::new([1; 32]), NetworkId::Testnet)
                 .unwrap();
         let foreign_words = foreign_draft.word_indices().unwrap();
@@ -1825,6 +2031,10 @@ mod tests {
                 .confirmation_positions()
                 .map(|position| foreign_words[position as usize]),
         );
+        assert!(matches!(
+            foreign_draft.check_confirmation(foreign_answers.as_slice()),
+            Ok(BackupConfirmation::Matched { .. })
+        ));
         let foreign = foreign_draft.confirm(foreign_answers.as_slice()).unwrap();
         let foreign = foreign.account_export().unwrap();
         let foreign_ufvk = UnifiedFullViewingKey::decode(&params, &foreign.canonical_ufvk).unwrap();

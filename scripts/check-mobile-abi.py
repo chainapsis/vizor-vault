@@ -216,6 +216,12 @@ def main():
     for name in ("vault_custody_words", "vault_custody_challenge"):
         getattr(library, name).argtypes = [Token]
         getattr(library, name).restype = FinishResult
+    class BackupCheckResult(ctypes.Structure):
+        _fields_ = [("status", ctypes.c_uint32), ("attempts_remaining", ctypes.c_uint32)]
+    assert ctypes.sizeof(BackupCheckResult) == 8 and ctypes.alignment(BackupCheckResult) == 4
+    assert BackupCheckResult.attempts_remaining.offset == 4
+    library.vault_custody_check_confirmation.argtypes = [Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
+    library.vault_custody_check_confirmation.restype = BackupCheckResult
     library.vault_custody_confirm.argtypes = [Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
     library.vault_custody_confirm.restype = FinishResult
     library.vault_custody_abort.argtypes = [Token]
@@ -386,6 +392,19 @@ def main():
         assert all(position < 24 for position in positions)
         assert take(library.vault_custody_challenge(token)) == (0, positions)
         answers = b"".join(words[position*2:position*2+2] for position in positions)
+        assert take(secret_call(library.vault_custody_confirm, answers, token)) == (3, b"")
+        wrong = (int.from_bytes(answers[:2], "big") ^ 1).to_bytes(2, "big") + answers[2:]
+        assert library.vault_custody_check_confirmation(token, None, 6).status == 1
+        assert secret_call(library.vault_custody_check_confirmation, answers[:4], token).status == 1
+        for remaining in (2, 1):
+            checked = secret_call(library.vault_custody_check_confirmation, wrong, token)
+            assert (checked.status, checked.attempts_remaining) == (24, remaining)
+            assert take(library.vault_custody_words(token)) == (0, words)
+            assert take(library.vault_custody_challenge(token)) == (0, positions)
+            assert take(secret_call(library.vault_custody_confirm, answers, token)) == (3, b"")
+        for _ in range(2):
+            checked = secret_call(library.vault_custody_check_confirmation, answers, token)
+            assert (checked.status, checked.attempts_remaining) == (0, 0)
         status, payload = take(secret_call(library.vault_custody_confirm, answers, token))
         assert status == 0 and len(payload) == 80
         assert take(library.vault_custody_words(token)) == (6, b"")
@@ -395,6 +414,24 @@ def main():
     payload = confirmed_payload()
     original_payload = bytes(payload)
     wrong_account_payload = confirmed_payload(generate=True)
+    exhausted = library.vault_custody_create()
+    assert exhausted.status == 0
+    status, words = take(library.vault_custody_words(exhausted.lease))
+    assert status == 0
+    status, positions = take(library.vault_custody_challenge(exhausted.lease))
+    assert status == 0
+    answers = b"".join(words[position*2:position*2+2] for position in positions)
+    wrong = (int.from_bytes(answers[:2], "big") ^ 1).to_bytes(2, "big") + answers[2:]
+    for status, remaining in ((24, 2), (24, 1), (25, 0)):
+        checked = secret_call(library.vault_custody_check_confirmation, wrong, exhausted.lease)
+        assert (checked.status, checked.attempts_remaining) == (status, remaining)
+    assert secret_call(library.vault_custody_check_confirmation, answers, exhausted.lease).status == 6
+    assert take(secret_call(library.vault_custody_confirm, answers, exhausted.lease)) == (6, b"")
+    replacement = library.vault_custody_create()
+    assert replacement.status == 0
+    assert secret_call(library.vault_custody_check_confirmation, wrong, exhausted.lease).status == 6
+    assert take(library.vault_custody_words(replacement.lease))[0] == 0
+    assert library.vault_custody_abort(replacement.lease) == 0
     assert secret_call(library.vault_custody_validate, payload) == 0
     assert library.vault_custody_validate(None, 80) == 1
     for length in (0, 32, 64, 79, 81):
@@ -749,7 +786,8 @@ def main():
                    "invalid plaintext pointer/length rejection", "wrong account rejection",
                    "real canonical response once", "stale lease preserves newer operation",
                    "24-word checksum/range/length", "draft exclusion and stable challenge",
-                   "one-use backup confirmation", "canonical real account export",
+                   "bounded backup check, correct third and one-use save",
+                   "exhaustion and stale checks preserve replacement", "canonical real account export",
                    "payload metadata/entropy/account corruption", "raw seed rejected",
                    "exact completed-response hash/lease and original deadline",
                    "one-use bounded QR display, explicit free and retained response owner",

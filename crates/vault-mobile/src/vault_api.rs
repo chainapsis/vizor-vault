@@ -3,8 +3,8 @@
 use super::*;
 use vault_core::dice_entropy::DiceEntropyDraft;
 use vault_core::native_vault::{
-    CONFIRMATION_COUNT, PAYLOAD_BYTES, VaultDraft, VaultError, VaultMaterial, WORD_COUNT,
-    english_word,
+    BackupConfirmation, CONFIRMATION_COUNT, PAYLOAD_BYTES, VaultDraft, VaultError, VaultMaterial,
+    WORD_COUNT, english_word,
 };
 #[cfg(test)]
 use vault_protocol::AccountExport;
@@ -41,6 +41,22 @@ impl VaultScanResult {
             handle,
             lifetime_kind: lifetime.kind(),
             remaining_ms: lifetime.remaining_ms(),
+        }
+    }
+}
+
+/// Fixed native backup-check facts; never contains an answer or payload.
+#[repr(C)]
+pub struct VaultBackupCheckResult {
+    pub status: VaultNativeStatus,
+    pub attempts_remaining: u32,
+}
+
+impl VaultBackupCheckResult {
+    fn failure(status: VaultNativeStatus) -> Self {
+        Self {
+            status,
+            attempts_remaining: 0,
         }
     }
 }
@@ -346,15 +362,50 @@ impl DraftOwner {
         Ok(Zeroizing::new(draft.confirmation_positions().to_vec()))
     }
 
+    fn check_confirmation(
+        &mut self,
+        token: VaultNativeToken,
+        answers: &[u16],
+        now: Instant,
+    ) -> Result<VaultBackupCheckResult, VaultNativeStatus> {
+        let PendingDraftState::Backup { draft, provenance } =
+            &mut self.current_mut(token, now)?.state
+        else {
+            return Err(VaultNativeStatus::Pending);
+        };
+        if *provenance == BackupProvenance::Restored {
+            return Err(VaultNativeStatus::BindingMismatch);
+        }
+        let outcome = draft
+            .check_confirmation(answers)
+            .map_err(|_| VaultNativeStatus::InvalidInput)?;
+        Ok(match outcome {
+            BackupConfirmation::Matched { attempts_remaining } => VaultBackupCheckResult {
+                status: VaultNativeStatus::Ok,
+                attempts_remaining: u32::from(attempts_remaining),
+            },
+            BackupConfirmation::Mismatch { attempts_remaining } => VaultBackupCheckResult {
+                status: VaultNativeStatus::BackupMismatch,
+                attempts_remaining: u32::from(attempts_remaining),
+            },
+            BackupConfirmation::Exhausted => {
+                // The core erased the entropy; drop only the exact locked owner.
+                self.pending = None;
+                VaultBackupCheckResult::failure(VaultNativeStatus::BackupExhausted)
+            }
+        })
+    }
+
     fn take_confirmation(
         &mut self,
         token: VaultNativeToken,
         now: Instant,
     ) -> Result<VaultDraft, VaultNativeStatus> {
-        let PendingDraftState::Backup { provenance, .. } = &self.current(token, now)?.state else {
+        let PendingDraftState::Backup { draft, provenance } = &self.current(token, now)?.state
+        else {
             return Err(VaultNativeStatus::Pending);
         };
-        if *provenance == BackupProvenance::Restored {
+        if *provenance == BackupProvenance::Restored || !draft.confirmation_verified() {
             return Err(VaultNativeStatus::BindingMismatch);
         }
         let pending = self.pending.take().ok_or(VaultNativeStatus::InvalidLease)?;
@@ -690,6 +741,37 @@ pub extern "C" fn vault_custody_challenge(token: VaultNativeToken) -> VaultNativ
     )
 }
 
+/// Checks one answer set against the exact Rust-owned draft without consuming it.
+/// No protected-work clock or payload is created.
+///
+/// # Safety
+/// `input` must be readable and unchanged for exactly `len` bytes during this
+/// call. Only three big-endian u16 dictionary indices are admitted.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_custody_check_confirmation(
+    token: VaultNativeToken,
+    input: *const u8,
+    len: usize,
+) -> VaultBackupCheckResult {
+    let _network_entry = crate::network_api::entry();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() || len != CONFIRMATION_COUNT * 2 {
+            return Err(VaultNativeStatus::InvalidInput);
+        }
+        // SAFETY: Exact size checked; caller keeps the native answer bytes valid.
+        let words = decode_words(
+            unsafe { std::slice::from_raw_parts(input, len) },
+            CONFIRMATION_COUNT,
+        )?;
+        with_draft(|draft| draft.check_confirmation(token, &words, Instant::now()))?
+    }))
+    .unwrap_or_else(|_| {
+        let _ = with_draft(|draft| draft.abort(token, Instant::now()));
+        Err(VaultNativeStatus::Internal)
+    });
+    result.unwrap_or_else(VaultBackupCheckResult::failure)
+}
+
 /// # Safety
 /// `input` must remain valid, readable, and unchanged for `len` bytes during
 /// this call, with no concurrent mutation. It contains three big-endian word
@@ -1021,6 +1103,10 @@ mod tests {
         answers: &[u16],
         now: Instant,
     ) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+        let checked = owner.check_confirmation(token, answers, now)?;
+        if checked.status != VaultNativeStatus::Ok {
+            return Err(checked.status);
+        }
         let draft = owner.take_confirmation(token, now)?;
         let payload = derive_confirmed_payload(draft, answers);
         owner.commit_confirmation(token, payload, now)
@@ -1638,6 +1724,110 @@ mod tests {
     }
 
     #[test]
+    fn backup_check_result_layout_and_statuses_are_fixed() {
+        assert_eq!(std::mem::size_of::<VaultBackupCheckResult>(), 8);
+        assert_eq!(std::mem::align_of::<VaultBackupCheckResult>(), 4);
+        assert_eq!(
+            std::mem::offset_of!(VaultBackupCheckResult, attempts_remaining),
+            4
+        );
+        assert_eq!(VaultNativeStatus::BackupMismatch as u32, 24);
+        assert_eq!(VaultNativeStatus::BackupExhausted as u32, 25);
+    }
+
+    #[test]
+    fn backup_check_budget_is_nonconsuming_and_correct_third_is_idempotent() {
+        let mut owner = DraftOwner::default();
+        let now = Instant::now();
+        let token = owner.begin(None, now).unwrap();
+        assert_eq!(
+            owner.take_confirmation(token, now).err(),
+            Some(VaultNativeStatus::BindingMismatch)
+        );
+        let words = packet_words(&owner.words(token, now).unwrap());
+        let positions = owner.challenge(token, now).unwrap();
+        let correct = Zeroizing::new(
+            positions
+                .iter()
+                .map(|p| words[*p as usize])
+                .collect::<Vec<_>>(),
+        );
+        let mut wrong = Zeroizing::new(correct.to_vec());
+        wrong[0] = (wrong[0] + 1) % 2048;
+        for remaining in [2, 1] {
+            let result = owner.check_confirmation(token, &wrong, now).unwrap();
+            assert_eq!(result.status, VaultNativeStatus::BackupMismatch);
+            assert_eq!(result.attempts_remaining, remaining);
+            assert_eq!(*owner.challenge(token, now).unwrap(), *positions);
+            assert_eq!(packet_words(&owner.words(token, now).unwrap()), words);
+            assert!(owner.confirming.is_none());
+        }
+        for _ in 0..2 {
+            let result = owner.check_confirmation(token, &correct, now).unwrap();
+            assert_eq!(result.status, VaultNativeStatus::Ok);
+            assert_eq!(result.attempts_remaining, 0);
+            assert!(owner.confirming.is_none());
+        }
+        assert!(confirm(&mut owner, token, &correct, now).is_ok());
+        assert_eq!(
+            owner.check_confirmation(token, &correct, now).err(),
+            Some(VaultNativeStatus::InvalidLease)
+        );
+    }
+
+    #[test]
+    fn exhausted_and_stale_checks_cannot_reset_a_replacement() {
+        let mut owner = DraftOwner::default();
+        let now = Instant::now();
+        let token = owner.begin(None, now).unwrap();
+        let words = packet_words(&owner.words(token, now).unwrap());
+        let positions = owner.challenge(token, now).unwrap();
+        let mut wrong = Zeroizing::new(
+            positions
+                .iter()
+                .map(|p| (words[*p as usize] + 1) % 2048)
+                .collect::<Vec<_>>(),
+        );
+        for status in [
+            VaultNativeStatus::BackupMismatch,
+            VaultNativeStatus::BackupMismatch,
+            VaultNativeStatus::BackupExhausted,
+        ] {
+            assert_eq!(
+                owner.check_confirmation(token, &wrong, now).unwrap().status,
+                status
+            );
+        }
+        assert!(owner.pending.is_none() && owner.confirming.is_none());
+        assert_eq!(
+            owner.take_confirmation(token, now).err(),
+            Some(VaultNativeStatus::InvalidLease)
+        );
+        let next = owner.begin(None, now).unwrap();
+        assert_eq!(
+            owner.check_confirmation(token, &wrong, now).err(),
+            Some(VaultNativeStatus::InvalidLease)
+        );
+        assert_eq!(owner.abort(token, now), VaultNativeStatus::InvalidLease);
+        wrong[0] = 2048;
+        assert_eq!(
+            owner.check_confirmation(next, &wrong, now).err(),
+            Some(VaultNativeStatus::InvalidInput)
+        );
+        let words = packet_words(&owner.words(next, now).unwrap());
+        let positions = owner.challenge(next, now).unwrap();
+        let answers = Zeroizing::new(
+            positions
+                .iter()
+                .map(|p| words[*p as usize])
+                .collect::<Vec<_>>(),
+        );
+        let result = owner.check_confirmation(next, &answers, now).unwrap();
+        assert_eq!(result.status, VaultNativeStatus::Ok);
+        assert_eq!(result.attempts_remaining, 2);
+    }
+
+    #[test]
     fn draft_confirmation_is_one_use_and_stale_tokens_preserve_replacement() {
         let mut owner = DraftOwner::default();
         let now = Instant::now();
@@ -1820,7 +2010,16 @@ mod tests {
         answers[0] = (answers[0] + 1) % 2048;
         assert_eq!(
             confirm(&mut owner, token, &answers, now).err(),
-            Some(VaultNativeStatus::InvalidInput)
+            Some(VaultNativeStatus::BackupMismatch)
+        );
+        assert!(owner.pending.is_some());
+        assert_eq!(
+            confirm(&mut owner, token, &answers, now).err(),
+            Some(VaultNativeStatus::BackupMismatch)
+        );
+        assert_eq!(
+            confirm(&mut owner, token, &answers, now).err(),
+            Some(VaultNativeStatus::BackupExhausted)
         );
         assert!(owner.pending.is_none());
         let token = owner.begin(None, now).unwrap();
@@ -1861,6 +2060,13 @@ mod tests {
                     .map(|p| words[*p as usize])
                     .collect::<Vec<_>>(),
             );
+            assert_eq!(
+                owner
+                    .check_confirmation(token, &answers, now)
+                    .unwrap()
+                    .status,
+                VaultNativeStatus::Ok
+            );
             let draft = owner.take_confirmation(token, now).unwrap();
             assert!(matches!(
                 owner.take_confirmation(token, now),
@@ -1897,6 +2103,23 @@ mod tests {
         let mut generated = DraftOwner::default();
         let generated_token = generated.begin(None, now).unwrap();
         let generated_submit = now + DRAFT_TIMEOUT + Duration::from_secs(1);
+        let words = packet_words(&generated.words(generated_token, generated_submit).unwrap());
+        let positions = generated
+            .challenge(generated_token, generated_submit)
+            .unwrap();
+        let answers = Zeroizing::new(
+            positions
+                .iter()
+                .map(|p| words[*p as usize])
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            generated
+                .check_confirmation(generated_token, &answers, generated_submit)
+                .unwrap()
+                .status,
+            VaultNativeStatus::Ok
+        );
         let _generated_draft = generated
             .take_confirmation(generated_token, generated_submit)
             .unwrap();
@@ -1912,6 +2135,20 @@ mod tests {
         let dice_submit = now + LEGACY_DICE_DRAFT_TIMEOUT + Duration::from_secs(1);
         append_faces(&mut dice, dice_token, dice_submit, &faces);
         dice.dice_finish(dice_token, dice_submit).unwrap();
+        let words = packet_words(&dice.words(dice_token, dice_submit).unwrap());
+        let positions = dice.challenge(dice_token, dice_submit).unwrap();
+        let answers = Zeroizing::new(
+            positions
+                .iter()
+                .map(|p| words[*p as usize])
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            dice.check_confirmation(dice_token, &answers, dice_submit)
+                .unwrap()
+                .status,
+            VaultNativeStatus::Ok
+        );
         let _dice_draft = dice.take_confirmation(dice_token, dice_submit).unwrap();
         let dice_confirming = dice.confirming.as_ref().unwrap();
         assert_eq!(dice_confirming.opened_at, dice_submit);

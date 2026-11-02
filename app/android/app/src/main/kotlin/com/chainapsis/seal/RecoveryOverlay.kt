@@ -149,7 +149,8 @@ internal class AndroidRecoveryOverlay(
         }
     }
 
-    override fun close() = finish(failure(VaultFailureCode.CANCELLED))
+    override fun close() = finish(failure(if (session.phase == AndroidRecoverySession.Phase.EXHAUSTED)
+        VaultFailureCode.BACKUP_EXHAUSTED else VaultFailureCode.CANCELLED))
 
     override fun onDetachedFromWindow() {
         if (!closed) close()
@@ -164,6 +165,7 @@ internal class AndroidRecoveryOverlay(
             AndroidRecoverySession.Phase.REVEALING -> renderReveal()
             AndroidRecoverySession.Phase.ENTERING, AndroidRecoverySession.Phase.CONFIRMING -> renderInput()
             AndroidRecoverySession.Phase.READY_TO_PROTECT -> renderReadyToProtect()
+            AndroidRecoverySession.Phase.EXHAUSTED -> renderExhaustedBackup()
             AndroidRecoverySession.Phase.COMMITTING -> {
                 renderStatus(resources.getString(R.string.native_recovery_protecting_title),
                     resources.getString(R.string.native_recovery_protecting_body), NativeVizorGlyph.LOCK, heading)
@@ -450,11 +452,21 @@ internal class AndroidRecoveryOverlay(
                 matches?.addView(it, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
             }
         }
+        if (!restoring && session.confirmationMismatch) {
+            column.addView(text(resources.getString(R.string.native_recovery_confirmation_mismatch),
+                14f, regular, errorInk, 0).apply {
+                accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_ASSERTIVE
+            }, rowParams(12))
+        }
         if (!restoring) {
             primary = button(resources.getString(R.string.native_recovery_confirm_backup), true) {
                 mutate {
                     if (session.phase == AndroidRecoverySession.Phase.CONFIRMING && session.answerCount == 3) {
-                        renderConfirmedBackup()
+                        when (session.checkConfirmation()) {
+                            AndroidRecoverySession.BackupCheck.MATCHED -> renderConfirmedBackup()
+                            AndroidRecoverySession.BackupCheck.RETRY,
+                            AndroidRecoverySession.BackupCheck.EXHAUSTED -> render()
+                        }
                     }
                 }
             }.apply { id = R.id.vault_native_recovery_primary }
@@ -702,6 +714,16 @@ internal class AndroidRecoveryOverlay(
     private fun protectVault() {
         submission.submit { finish(it) }
         if (!closed) render()
+    }
+
+    private fun renderExhaustedBackup() {
+        renderStatus(resources.getString(R.string.native_recovery_confirm_backup),
+            resources.getString(R.string.native_recovery_confirmation_exhausted), NativeVizorGlyph.WARNING, errorInk)
+        pinPrimary(button(resources.getString(R.string.native_recovery_create_new_wallet), true) {
+            // Return through the existing exact close/worker-drain boundary.
+            // A new creation requires the ordinary Flutter empty/admission path.
+            finish(failure(VaultFailureCode.BACKUP_EXHAUSTED))
+        }.apply { id = R.id.vault_native_recovery_primary })
     }
 
     private fun renderConfirmedBackup() {

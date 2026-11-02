@@ -5,7 +5,7 @@ use crate::android::{fixed_bytes, native_packet, native_token};
 use jni::{
     JNIEnv,
     objects::{JByteArray, JByteBuffer, JObject},
-    sys::{jbyteArray, jint},
+    sys::{jbyteArray, jint, jlong},
 };
 use std::{
     ffi::CString,
@@ -2037,6 +2037,29 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultChallenge<'loc
     token: JByteArray<'local>,
 ) -> jbyteArray {
     token_buffer(&env, &token, |token| vault_custody_challenge(token))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultCheckConfirmation<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    token: JByteArray<'local>,
+    answers: JByteArray<'local>,
+) -> jlong {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let token = native_token(&env, &token)?;
+        let bytes = fixed_bytes::<6>(&env, &answers)?;
+        // SAFETY: The zeroizing array is valid and unchanged for this call.
+        Ok::<_, VaultNativeStatus>(unsafe {
+            vault_custody_check_confirmation(token, bytes.as_ptr(), bytes.len())
+        })
+    }))
+    .unwrap_or(Err(VaultNativeStatus::Internal))
+    .unwrap_or_else(|status| VaultBackupCheckResult {
+        status,
+        attempts_remaining: 0,
+    });
+    ((u64::from(result.status as u32) << 32) | u64::from(result.attempts_remaining)) as jlong
 }
 
 #[unsafe(no_mangle)]

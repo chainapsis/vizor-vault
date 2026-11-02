@@ -769,14 +769,24 @@ class RecoveryInputPresentationTest {
     @Test fun recoveryDoesNotChangeAnotherKeepAwakeOwner() =
         checkWordScreen(AndroidRecoverySession.Mode.CREATE, keepAwake = true)
 
+    @Test fun mismatchedBackupReturnsToTheSameEditorWithoutSuccess() =
+        checkWordScreen(AndroidRecoverySession.Mode.CREATE, confirmed = true, backupFailure = 24)
+
+    @Test fun exhaustedBackupOffersFreshCreationAndKeepsItsTypedFailure() =
+        checkWordScreen(AndroidRecoverySession.Mode.CREATE, confirmed = true, backupFailure = 25)
+
     private fun checkWordScreen(mode: AndroidRecoverySession.Mode, confirmed: Boolean = false,
-                                keepAwake: Boolean = false) {
+                                keepAwake: Boolean = false, backupFailure: Int? = null) {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
         val fonts = repositoryFontAssets()
         check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
             .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
-        val session = AndroidRecoverySession(SyntheticRecoveryNative(), SystemClock::elapsedRealtime, mode)
+        val native = SyntheticRecoveryNative().apply {
+            if (backupFailure != null) backupCheckResult = (backupFailure.toLong() shl 32) or
+                if (backupFailure == 24) 2L else 0L
+        }
+        val session = AndroidRecoverySession(native, SystemClock::elapsedRealtime, mode)
         if (confirmed) {
             session.beginConfirmation()
             repeat(3) {
@@ -791,7 +801,10 @@ class RecoveryInputPresentationTest {
             }, RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
                 arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
             { error("No custody owner") }, {})
-        val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator) {}
+        val completions = mutableListOf<Result<Unit>>()
+        val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator) {
+            completions.add(it)
+        }
         if (keepAwake) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val parent = activity.findViewById<ViewGroup>(android.R.id.content)
@@ -826,6 +839,41 @@ class RecoveryInputPresentationTest {
                 confirm.performClick()
             }
             val labels = descendants(overlay).filterIsInstance<TextView>().map { it.text.toString() }
+            if (backupFailure != null) {
+                assertEquals(1, native.backupCheckCalls)
+                assertFalse("Backup confirmed" in labels)
+                assertFalse("Save wallet" in labels)
+                assertEquals(0, session.answerCount)
+                assertFalse(session.confirmationMatched)
+                assertEquals(0, native.resets)
+                assertEquals(0, native.aborts)
+                val primary = overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
+                if (backupFailure == 24) {
+                    assertEquals(AndroidRecoverySession.Phase.CONFIRMING, session.phase)
+                    val notice = descendants(overlay).filterIsInstance<TextView>().single {
+                        it.text.toString() == activity.getString(R.string.native_recovery_confirmation_mismatch)
+                    }
+                    assertEquals(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE, notice.accessibilityLiveRegion)
+                    assertEquals("Confirm backup", primary.text.toString())
+                    assertFalse(primary.isEnabled)
+                    val editor = overlay.findViewById<EditText>(R.id.vault_native_recovery_word_input)
+                    assertTrue(editor.isEnabled)
+                    assertEquals(View.VISIBLE, editor.visibility)
+                    assertTrue(completions.isEmpty())
+                } else {
+                    assertEquals(AndroidRecoverySession.Phase.EXHAUSTED, session.phase)
+                    assertTrue(activity.getString(R.string.native_recovery_confirmation_exhausted) in labels)
+                    assertEquals("Create a new wallet", primary.text.toString())
+                    assertTrue(primary.isEnabled)
+                    primary.performClick()
+                    assertEquals(1, completions.size)
+                    assertEquals(VaultFailureCode.BACKUP_EXHAUSTED,
+                        (completions.single().exceptionOrNull() as VaultFailure).code)
+                    assertEquals(0, native.aborts)
+                    assertEquals(0, native.resets)
+                }
+                return
+            }
             if (confirmed) {
                 assertTrue("Backup confirmed" in labels)
                 assertTrue("Save wallet" in labels)

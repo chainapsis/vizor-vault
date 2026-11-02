@@ -96,6 +96,7 @@ internal object NativeBridge {
     external fun vaultCompleteRestore(token: ByteArray): ByteArray
     external fun vaultWords(token: ByteArray): ByteArray
     external fun vaultChallenge(token: ByteArray): ByteArray
+    external fun vaultCheckConfirmation(token: ByteArray, answers: ByteArray): Long
     external fun vaultConfirm(token: ByteArray, answers: ByteArray): ByteArray
     external fun vaultAbort(token: ByteArray): Int
     external fun vaultExportBegin(kind: Int, intent: ByteArray): ByteArray

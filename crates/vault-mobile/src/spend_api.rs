@@ -3191,13 +3191,14 @@ mod tests {
     }
 
     fn other_vault_payload() -> Zeroizing<Vec<u8>> {
-        let draft = VaultDraft::generate_for_network(NetworkId::Mainnet).unwrap();
+        let mut draft = VaultDraft::generate_for_network(NetworkId::Mainnet).unwrap();
         let words = draft.word_indices().unwrap();
         let answers = Zeroizing::new(
             draft
                 .confirmation_positions()
                 .map(|position| words[position as usize]),
         );
+        draft.check_confirmation(answers.as_slice()).unwrap();
         Zeroizing::new(
             draft
                 .confirm(answers.as_slice())
@@ -4130,13 +4131,14 @@ mod tests {
         let binding = binding([0x39; 32], &validated);
         let operation = NativeSpendOperation::begin(validated, observed(binding)).unwrap();
         let lease = *operation.lease_bytes();
-        let other = VaultDraft::generate_for_network(NetworkId::Mainnet).unwrap();
+        let mut other = VaultDraft::generate_for_network(NetworkId::Mainnet).unwrap();
         let other_words = other.word_indices().unwrap();
         let other_answers = Zeroizing::new(
             other
                 .confirmation_positions()
                 .map(|position| other_words[position as usize]),
         );
+        other.check_confirmation(other_answers.as_slice()).unwrap();
         let other = other.confirm(other_answers.as_slice()).unwrap();
         assert!(other.finish_spend(operation, &lease).is_err());
 

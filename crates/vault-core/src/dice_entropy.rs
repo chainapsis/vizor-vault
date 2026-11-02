@@ -342,13 +342,16 @@ mod tests {
             let mut dice = draft([9; 32]);
             dice.network = network;
             append_ascii(&mut dice, rolls);
-            let created_draft = dice.finish().unwrap();
+            let mut created_draft = dice.finish().unwrap();
             let words = created_draft.word_indices().unwrap();
             let answers = Zeroizing::new(
                 created_draft
                     .confirmation_positions()
                     .map(|position| words[position as usize]),
             );
+            created_draft
+                .check_confirmation(answers.as_slice())
+                .unwrap();
             let created = created_draft.confirm(answers.as_slice()).unwrap();
 
             let restored_draft =
