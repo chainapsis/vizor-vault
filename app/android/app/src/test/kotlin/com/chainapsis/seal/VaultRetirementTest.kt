@@ -171,6 +171,25 @@ class VaultRetirementTest {
         }
     }
 
+    @Test fun platformErrorMatrixReturnsToConfirmationWithoutDeletingBeforeAnExplicitRetry() {
+        for (case in authenticationErrorCases) {
+            val f = Fixture(); f.automaticAuthentication = false
+            val flow = f.flow(); f.start(flow); f.scheduler.drain(); flow.confirm()
+            assertEquals(case.credential, deviceCredentialAuthenticationError(case.platformCode))
+            f.authenticationReplies.single()(deviceCredentialAuthenticationError(case.platformCode))
+            f.scheduler.drain()
+            f.unchanged(); assertFalse(f.authenticating); assertTrue(f.launches.isEmpty())
+            assertEquals(0, f.events.count { it == "key-delete" })
+            flow.confirm(); assertEquals(2, f.authentications)
+            f.authenticationReplies.first()(QrAutoCloseCredentialResult.SUCCEEDED)
+            f.scheduler.drain(); f.unchanged()
+            f.authenticationReplies.last()(QrAutoCloseCredentialResult.SUCCEEDED)
+            f.scheduler.drain()
+            assertEquals(VaultRetirementOutcome.REMOVED, f.launches.single().getOrThrow())
+            assertEquals(1, f.events.count { it == "key-delete" })
+        }
+    }
+
     @Test fun expectedInactiveDefersSuccessUntilSameNativePresentationIsActive() {
         val f = Fixture(); f.automaticAuthentication = false
         val flow = f.flow(); f.start(flow); f.scheduler.drain(); flow.confirm()

@@ -84,12 +84,13 @@ internal fun unifiedFailure(status: Int): VaultFailureCode = when (status) {
     21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
     22 -> VaultFailureCode.UNSUPPORTED_REQUEST
     23 -> VaultFailureCode.UNSUPPORTED_VERSION
+    26 -> VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE
     else -> VaultFailureCode.NATIVE
 }
 
 internal fun consumeUnifiedLease(packet: ByteArray?, now: Long): AndroidQrLifetimeLease {
     if (packet == null) throw VaultFailure(VaultFailureCode.STORAGE)
-    if (packet.size != 44 || ByteBuffer.wrap(packet).int !in (0..23).filter { it != 12 }) {
+    if (packet.size != 44 || ByteBuffer.wrap(packet).int !in (0..23).filter { it != 12 } + 26) {
         packet.fill(0)
         throw VaultFailure(VaultFailureCode.STORAGE)
     }
@@ -108,7 +109,7 @@ internal class UnifiedRoundAdoption private constructor(
                 if (packet.size != 56) throw VaultFailure(VaultFailureCode.STORAGE)
                 val value = ByteBuffer.wrap(packet)
                 val status = value.int
-                if (status !in (0..23).filter { it != 12 }) throw VaultFailure(VaultFailureCode.STORAGE)
+                if (status !in (0..23).filter { it != 12 } + 26) throw VaultFailure(VaultFailureCode.STORAGE)
                 if (status == 4 && (4 until packet.size).all { packet[it] == 0.toByte() }) throw VaultFailure(VaultFailureCode.BUSY)
                 if (status !in setOf(0, 4)) {
                     if ((4 until packet.size).any { packet[it] != 0.toByte() }) throw VaultFailure(VaultFailureCode.STORAGE)

@@ -197,6 +197,30 @@ class UnifiedScanCoordinatorTest {
         assertFalse(f.frame(" malformed "))
         assertEquals("address_malformed", (f.events.last()["result"] as Map<*, *>)["code"])
     }
+
+    @Test fun paymentLinkGuidanceNeverSelectsParsesOrRetainsTheDecodedAddress() {
+        val f = Fixture(); f.start()
+        repeat(2) {
+            val bytes = "zcash:utest1example?amount=1".encodeToByteArray()
+            assertFalse(f.coordinator.frame(f.physical!!, bytes))
+            assertTrue(bytes.all { it == 0.toByte() })
+        }
+        assertEquals("payment_link", (f.events.single()["result"] as Map<*, *>)["code"])
+        assertEquals(0, f.stops + f.adopted + f.requestTargetEntries)
+        assertNull(f.input); assertNull(f.observedInput)
+        assertTrue(f.coordinator.allowsCamera(f.alias))
+        assertFalse(f.events.toString().contains("utest1example"))
+        for (value in listOf("ZCASH:utest1example", "https://example.com", "zcash:",
+            "zcash: bad", "zcash:bad\n", "zcash:é")) {
+            val invalid = Fixture(); invalid.start()
+            assertFalse(invalid.frame(value))
+            assertEquals("unsupported_qr", (invalid.events.single()["result"] as Map<*, *>)["code"])
+            assertEquals(0, invalid.stops + invalid.adopted + invalid.requestTargetEntries)
+        }
+        f.classifications += addressClassification(category = 3)
+        assertFalse(f.frame("zcash:malformed"))
+        assertEquals("address_malformed", (f.events.last()["result"] as Map<*, *>)["code"])
+    }
     @Test fun classifierLengthAndUnavailableNetworkRemainNativeGuards() {
         val f = Fixture(); f.start()
         f.classifications += addressClassification(category = 2, network = 1)

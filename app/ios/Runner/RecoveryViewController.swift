@@ -277,7 +277,7 @@ final class IOSRecoveryViewController: UIViewController {
   }
   override func viewWillDisappear(_ animated: Bool) {
     disappearanceStarted = true
-    if !closed { finish(.failure(.cancelled)) }
+    if !closed { finish(.failure(closeFailure)) }
     super.viewWillDisappear(animated)
   }
   override func viewDidDisappear(_ animated: Bool) {
@@ -285,7 +285,10 @@ final class IOSRecoveryViewController: UIViewController {
     disappeared = true
     completeIfReady()
   }
-  func close() { precondition(Thread.isMainThread); finish(.failure(.cancelled)) }
+  private var closeFailure: IOSVaultFailure {
+    session?.phase == .confirmationExhausted ? .backupExhausted : .cancelled
+  }
+  func close() { precondition(Thread.isMainThread); finish(.failure(closeFailure)) }
   func interrupt() { precondition(Thread.isMainThread); interruptSetup() }
 
   private func captureState() -> CaptureState {

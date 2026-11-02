@@ -1335,6 +1335,7 @@ fn map_prepare(error: vault_core::native_operation::SigningRoundPrepareError) ->
     use vault_core::native_operation::SigningRoundPrepareError;
     match error {
         SigningRoundPrepareError::Binding => VaultNativeStatus::BindingMismatch,
+        SigningRoundPrepareError::NotRoundZero => VaultNativeStatus::RoundContinuationUnavailable,
         SigningRoundPrepareError::NetworkMismatch => VaultNativeStatus::NetworkMismatch,
         SigningRoundPrepareError::UnsupportedSapling => VaultNativeStatus::UnsupportedSapling,
         SigningRoundPrepareError::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
@@ -3801,7 +3802,10 @@ fn prepare_round(
                 if viewing.accepted_round.is_some() {
                     return Err(VaultNativeStatus::Pending);
                 }
-                if request_identity.round_index != 0 || request_identity.expected_prefix.is_some() {
+                if request_identity.round_index != 0 {
+                    return Err(VaultNativeStatus::RoundContinuationUnavailable);
+                }
+                if request_identity.expected_prefix.is_some() {
                     return Err(VaultNativeStatus::BindingMismatch);
                 }
                 (ActiveLineage::RoundZero, None, fresh_lifetime)
@@ -7560,6 +7564,42 @@ mod tests {
         assert_eq!(
             crate::vault_passphrase_context_cancel(pending.context),
             VaultNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn closed_round_continuation_is_a_typed_refusal_before_approval() {
+        assert_eq!(VaultNativeStatus::RoundContinuationUnavailable as u32, 26);
+        assert_eq!(
+            map_prepare(vault_core::native_operation::SigningRoundPrepareError::NotRoundZero),
+            VaultNativeStatus::RoundContinuationUnavailable
+        );
+        assert_eq!(
+            map_prepare(vault_core::native_operation::SigningRoundPrepareError::Binding),
+            VaultNativeStatus::BindingMismatch
+        );
+        let _guard = crate::lock_process_owner_for_test();
+        let _selection = install_base_selection();
+        let requests = independent_two_round_requests();
+        let next = requests.later(AcceptedPrefixDigest::new([0x91; 32]));
+        assert!(matches!(
+            prepare_round_zero(
+                next,
+                SpendPolicyV2::provisional(crate::selected_network()),
+                limits(),
+            ),
+            Err(VaultNativeStatus::RoundContinuationUnavailable)
+        ));
+        assert!(matches!(
+            OWNER.get().unwrap().lock().unwrap().state,
+            SessionState::Idle
+        ));
+        assert!(
+            viewing_api::owner()
+                .lock()
+                .unwrap()
+                .accepted_round
+                .is_none()
         );
     }
 

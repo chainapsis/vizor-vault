@@ -11,6 +11,7 @@ import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/setup_metadata_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/account_screen.dart';
+import 'package:vault/ui/copy/app_messages.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
@@ -351,7 +352,7 @@ void main() {
   );
 
   testWidgets(
-    'presentation failure returns Home with its cause and preserves connection guidance',
+    'presentation failure clears only after a later display is acknowledged',
     (tester) async {
       rig.app.connectionIntroductionPending = true;
       rig.presentation.onBegin = (_) async =>
@@ -370,8 +371,35 @@ void main() {
         ),
         findsOneWidget,
       );
+
+      rig.presentation.onBegin = null;
+      rig.app.openAccountReveal();
+      await rig.reveal();
+      await tester.pumpAndSettle();
+
+      expect(rig.app.stage, AppStage.accountReveal);
+      expect(rig.app.accountDisplay, isNotNull);
+      expect(rig.app.recoveryMessage, isNull);
+      expect(rig.app.connectionIntroductionPending, isFalse);
+      await tester.runAsync(rig.app.closeAccountReveal);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('display acknowledgement preserves unrelated Home notices', (
+    tester,
+  ) async {
+    rig.app.recoveryMessage = AppMessage.remainingRequestsCancelled;
+    await tester.pumpWidget(_host(rig));
+
+    await rig.reveal();
+    await tester.pumpAndSettle();
+
+    expect(rig.app.accountDisplay, isNotNull);
+    expect(rig.app.recoveryMessage, AppMessage.remainingRequestsCancelled);
+    await tester.runAsync(rig.app.closeAccountReveal);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'close before the first presented frame preserves connection guidance',

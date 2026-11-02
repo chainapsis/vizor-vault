@@ -416,7 +416,8 @@ List<String> _componentLines(AddressVerification result) {
 }
 
 bool _shieldedOwnershipUnconfirmed(AddressVerification result) =>
-    result.receiverMask & 1 != 0 &&
+    result.verdict == AddressVerdict.foreign &&
+    result.receiverMask == 1 &&
     result.orchardState == AddressComponentState.foreign;
 
 String _details(AddressVerification result) {

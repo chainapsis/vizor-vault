@@ -7,6 +7,7 @@ import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/ui/request_controller.dart';
+import 'package:vault/ui/copy/controller_messages.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/lazy_qr_frame_player.dart';
@@ -468,6 +469,59 @@ void main() {
       expect(controller.visibleRoundIndex, 1);
       expect(controller.visibleRoundCount, 3);
       expect(controller.remainingRoundExitFence, isNotNull);
+    },
+  );
+
+  test(
+    'rescanning a successor for a closed operation gives terminal guidance',
+    () async {
+      late final RecordingSharedSpendService service;
+      service = RecordingSharedSpendService(
+        canonicalRound: true,
+        roundReviewBuilder: (id) => {
+          ...service.defaultRoundReview(id),
+          'roundCount': 3,
+          'final_round': false,
+        },
+      )..installChannel();
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: _AllowedCamera(),
+      );
+      addTearDown(() async {
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+
+      await controller.start();
+      final id = controller.operationId!;
+      service.emitScanReady(id);
+      await _flush();
+      await controller.approve();
+      await controller.hideResponse(completedNormally: true);
+      await controller.start();
+
+      service.emitError(id, 'round_continuation_unavailable');
+      await _flush();
+
+      expect(controller.phase, RequestPhase.idle);
+      expect(
+        controller.message,
+        const ControllerMessage(
+          ControllerMessageCode.roundContinuationUnavailable,
+        ),
+      );
+      expect(
+        controller.message?.code,
+        isNot(ControllerMessageCode.requestVerificationRetry),
+      );
+      expect(
+        controller.message?.code,
+        isNot(ControllerMessageCode.requestVerificationRescan),
+      );
+      expect(controller.responseFailureCode, 'round_continuation_unavailable');
     },
   );
 

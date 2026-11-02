@@ -9,7 +9,7 @@ enum IOSVaultFailure: Error, Equatable {
   case recoveryInterrupted, phraseInterrupted, screenCaptureActive, recoveryScreenshotExposure
   case alreadyExists, missing, corrupt, storage, native, invalidInput, passphraseMismatch
   case resourceLimit, unsupportedAddress, consensusBranchExpiry, oneTimeAddressVerificationDisabled
-  case unsupportedRequest, unsupportedVersion
+  case unsupportedRequest, unsupportedVersion, roundContinuationUnavailable
   case bindingMismatch, signingFailed
   case backupMismatch, backupExhausted
   case custodyMissing, custodyCorrupt
@@ -23,6 +23,7 @@ enum IOSVaultFailure: Error, Equatable {
     case .resourceLimit: return "vault_resource_limit"
     case .unsupportedRequest: return "vault_unsupported_request"
     case .unsupportedVersion: return "vault_unsupported_version"
+    case .roundContinuationUnavailable: return "vault_round_continuation_unavailable"
     case .unsupportedAddress: return "vault_unsupported_address"
     case .consensusBranchExpiry: return "vault_consensus_branch_expiry"
     case .oneTimeAddressVerificationDisabled: return "one_time_address_verification_disabled"
@@ -60,6 +61,7 @@ enum IOSVaultFailure: Error, Equatable {
     case 21: return .oneTimeAddressVerificationDisabled
     case 22: return .unsupportedRequest
     case 23: return .unsupportedVersion
+    case 26: return .roundContinuationUnavailable
     default: return nil
     }
   }

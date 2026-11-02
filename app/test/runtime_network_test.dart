@@ -197,6 +197,35 @@ void main() {
     expect(AppCopy.optional(app.networkMessage), isNotNull);
   });
 
+  for (final (code, message) in [
+    ('vault_authentication_failed', AppMessage.authenticationFailed),
+    ('vault_authentication_locked', AppMessage.authenticationLocked),
+    ('vault_authentication_timeout', AppMessage.authenticationTimeout),
+    ('vault_authentication_unavailable', AppMessage.authenticationUnavailable),
+  ]) {
+    test('$code preserves Settings with its exact retry reason', () async {
+      final vault = MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'ios-keychain-device-passcode',
+      );
+      final app = controller(vault);
+      await app.refreshInventory();
+      app.selectSection(AppSection.settings);
+      final original = app.inventory;
+      switchReply = (_) => throw PlatformException(code: code);
+
+      await app.switchNetwork(true);
+
+      expect(kSignerNetwork, 'mainnet');
+      expect(app.stage, AppStage.shell);
+      expect(app.section, AppSection.settings);
+      expect(identical(app.inventory, original), isTrue);
+      expect(app.hasLockedVault, isTrue);
+      expect(app.networkMessage, message);
+      expect(app.custodyFault, isNull);
+    });
+  }
+
   test('an empty target still leaves the shell for Welcome', () async {
     final vault = MemoryVaultService(
       state: VaultState.locked,

@@ -1540,7 +1540,6 @@ class HomeScreen extends StatelessWidget {
     }
     if (controller.recoveryMessage == AppMessage.accountQrPresentationFailed ||
         controller.recoveryMessage == AppMessage.remainingRequestsCancelled ||
-        controller.recoveryMessage == AppMessage.responseHiddenCheckWallet ||
         controller.recoveryMessage == AppMessage.phraseScreenshotExposure) {
       return HomeGuidanceCard(
         kind: 'notice',

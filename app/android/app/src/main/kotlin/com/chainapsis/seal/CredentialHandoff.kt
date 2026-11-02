@@ -98,7 +98,12 @@ internal class AndroidCredentialHandoff(
         native: Boolean,
         completion: (Result<CredentialHandoffTicket>) -> Unit,
     ) {
-        if (!foreground() || active != null || remainingMs !in 1..120_000 ||
+        val isForeground = foreground()
+        if (!isForeground || active != null) {
+            completion(Result.failure(VaultFailure(if (!isForeground) VaultFailureCode.INACTIVE else VaultFailureCode.BUSY)))
+            return
+        }
+        if (remainingMs !in 1..120_000 ||
             purpose !in (if (native) NATIVE_PURPOSES else setOf("entry", "signing", "qrPreference")) ||
             ((native || purpose == "entry") && id != null) ||
             (purpose in setOf("signing", "qrPreference") &&

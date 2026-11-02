@@ -202,6 +202,45 @@ void main() {
     );
   }
 
+  test(
+    'starting create clears a previous restore presentation failure',
+    () async {
+      await app.refreshInventory();
+      recovery.onLaunch = () async =>
+          throw const NativeFailure('vault_recovery_interrupted');
+      await app.beginRestore();
+      expect(app.stage, AppStage.welcome);
+      expect(app.recoveryMessage, AppMessage.recoveryInterrupted);
+
+      app.begin();
+
+      expect(app.stage, AppStage.checklist);
+      expect(app.recoveryMessage, isNull);
+    },
+  );
+
+  test('backup exhaustion close returns silently to Welcome', () async {
+    await prepareSetup();
+    recovery.onLaunch = () async =>
+        RecoveryOutcome.cancelledAfterBackupExhaustion;
+
+    await app.launchRecovery(RecoveryMode.create);
+
+    expect(app.stage, AppStage.welcome);
+    expect(app.recoveryMessage, isNull);
+    expect(app.inventory?.state, VaultState.empty);
+  });
+
+  test('ordinary create cancellation stays on device protection', () async {
+    await prepareSetup();
+    recovery.onLaunch = () async => RecoveryOutcome.cancelled;
+
+    await app.launchRecovery(RecoveryMode.create);
+
+    expect(app.stage, AppStage.protection);
+    expect(app.recoveryMessage, AppMessage.setupCancelled);
+  });
+
   test('setup completion notice is dismissible without clearing connection guidance', () async {
     await completeSetup();
     expect(app.connectionIntroductionPending, isTrue);

@@ -28,7 +28,8 @@ typedef enum VaultUrMessageType {
   VAULT_UR_BATCH_REQUEST = 6, VAULT_UR_BATCH_RESPONSE = 7
 } VaultUrMessageType;
 /* Fixed local refusal statuses; never serialized as response QR data. */
-enum { VAULT_STATUS_UNSUPPORTED_REQUEST = 22, VAULT_STATUS_UNSUPPORTED_VERSION = 23 };
+enum { VAULT_STATUS_UNSUPPORTED_REQUEST = 22, VAULT_STATUS_UNSUPPORTED_VERSION = 23,
+       VAULT_STATUS_ROUND_CONTINUATION_UNAVAILABLE = 26 };
 uint32_t vault_ur_message_type(const uint8_t *fragment, size_t len);
 
 /* Direct native custody only. These values never cross a Flutter channel. */
@@ -97,7 +98,8 @@ VaultIndependentBatchReviewResult vault_custody_independent_batch_review(
  * 20 NU7 expiry precedes network activation (no signing authority is granted),
  * 21 local one-time input verification is disabled,
  * 22 unsupported typed request, 23 unsupported typed message version,
- * 24 backup mismatch (same draft pending), 25 backup exhausted (exact draft erased).
+ * 24 backup mismatch (same draft pending), 25 backup exhausted (exact draft erased),
+ * 26 continuation requires a signing owner that this phone already closed.
  * 11 describes request/selection mismatch, never corrupt custody.
  * Failure outputs are empty/zero. */
 typedef struct VaultNativeLeaseResult {

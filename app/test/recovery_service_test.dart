@@ -70,6 +70,32 @@ void main() {
     },
   );
 
+  test(
+    'only exhausted create closure has the definitely-unsaved outcome',
+    () async {
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => throw PlatformException(code: 'vault_backup_exhausted'),
+      );
+      for (final mode in [RecoveryMode.create, RecoveryMode.createDice]) {
+        expect(
+          await PlatformRecoveryService().launch(
+            mode,
+            RecoveryProfile.androidStrongBox,
+          ),
+          RecoveryOutcome.cancelledAfterBackupExhaustion,
+        );
+      }
+      await expectLater(
+        PlatformRecoveryService().launch(
+          RecoveryMode.restore,
+          RecoveryProfile.androidStrongBox,
+        ),
+        fails('recovery_unavailable'),
+      );
+    },
+  );
+
   test('fault details never become a cancelled or completed result', () async {
     for (final code in [
       'vault_storage',

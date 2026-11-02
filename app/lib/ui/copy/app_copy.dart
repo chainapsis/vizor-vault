@@ -30,6 +30,12 @@ abstract final class AppCopy {
       'Finish the current step, then switch networks again.',
     AppMessage.networkChangeFailed =>
       'The network could not be changed. Try again.',
+    AppMessage.authenticationFailed => 'Device unlock failed. Try again.',
+    AppMessage.authenticationLocked =>
+      'Device unlock is locked. Unlock your phone, then try again.',
+    AppMessage.authenticationTimeout => 'Device unlock timed out. Try again.',
+    AppMessage.authenticationUnavailable =>
+      'Device unlock is unavailable. Check your device lock, then try again.',
     AppMessage.setupUnverified => 'Wallet setup could not be confirmed. Keep your recovery words and check this wallet before continuing.',
     AppMessage.establishedWalletMissing => 'The wallet on this phone is no longer available. Keep your recovery words before choosing a recovery option.',
     AppMessage.establishedProfileChanged => 'This phone’s wallet protection has changed. Keep your recovery words and check this wallet before continuing.',

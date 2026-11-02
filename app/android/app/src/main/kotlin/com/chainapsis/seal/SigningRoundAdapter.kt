@@ -869,6 +869,7 @@ internal class AndroidSigningRoundAdapter(
         21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
         22 -> VaultFailureCode.UNSUPPORTED_REQUEST
         23 -> VaultFailureCode.UNSUPPORTED_VERSION
+        26 -> VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE
         else -> VaultFailureCode.NATIVE
     }
     private fun decodeObject(bytes: ByteArray): Map<String, Any?> = try {

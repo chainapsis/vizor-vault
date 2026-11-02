@@ -506,8 +506,36 @@ void main() {
     }
   }
 
+  testWidgets('Orchard-only no-match stays truthfully unconfirmed', (
+    tester,
+  ) async {
+    final controller = await _showVerification(
+      tester,
+      result: (id, handle) => _verification(
+        id,
+        handle,
+        verdict: 'foreign',
+        receiverMask: 1,
+        orchardState: 'foreign',
+        transparentState: 'absent',
+      ),
+      accountName: AccountDisplayName.fromLocalInput('Travel vault'),
+    );
+
+    expect(find.text(ScreenCopy.addressNotConfirmed), findsOneWidget);
+    expect(
+      find.text(
+        ScreenCopy.addressShieldedOwnershipUnconfirmedBody('Travel vault'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text(ScreenCopy.addressNotFrom('Travel vault')), findsNothing);
+    await controller.close();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
-    'Orchard no-match stays unconfirmed when a unified address has other receivers',
+    'mixed mismatch keeps the strong warning when transparent ownership matches',
     (tester) async {
       final controller = await _showVerification(
         tester,
@@ -523,11 +551,9 @@ void main() {
         accountName: AccountDisplayName.fromLocalInput('Travel vault'),
       );
 
-      expect(find.text(ScreenCopy.addressNotConfirmed), findsOneWidget);
+      expect(find.text(ScreenCopy.addressDoesNotFullyMatch), findsOneWidget);
       expect(
-        find.text(
-          ScreenCopy.addressShieldedOwnershipUnconfirmedBody('Travel vault'),
-        ),
+        find.text(ScreenCopy.addressMixedMismatchBody('Travel vault')),
         findsOneWidget,
       );
       expect(
@@ -538,8 +564,13 @@ void main() {
         find.text(ScreenCopy.publicOption(ScreenCopy.matchesThisAccount)),
         findsOneWidget,
       );
-      expect(find.text(ScreenCopy.addressDoesNotFullyMatch), findsNothing);
-      expect(find.text(ScreenCopy.doesNotMatchThisAccount), findsNothing);
+      expect(find.text(ScreenCopy.addressNotConfirmed), findsNothing);
+      expect(
+        find.text(
+          ScreenCopy.addressShieldedOwnershipUnconfirmedBody('Travel vault'),
+        ),
+        findsNothing,
+      );
       await controller.close();
       await tester.pumpWidget(const SizedBox.shrink());
     },

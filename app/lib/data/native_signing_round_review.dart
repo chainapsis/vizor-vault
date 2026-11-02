@@ -280,6 +280,65 @@ final class NativeSigningRoundReview {
       _paymentContent!.intermediates;
   int get externalOutgoingZat =>
       pools.fold(0, (sum, pool) => sum + pool.externalOutputZat);
+
+  /// Verified payment output value, including owned external self-payments.
+  int get paymentOutputZat => members.fold(
+    0,
+    (sum, member) => sum + member.review.review.externalPaymentZat,
+  );
+
+  /// Whether any member contains a verified externally owned payment output.
+  ///
+  /// Output role, rather than its amount, distinguishes a zero-value external
+  /// payment from an internal move for presentation.
+  bool get hasExternalPayment =>
+      isPayment &&
+      members.any(
+        (member) => member.review.review.payments.any(
+          (output) => output.role == SpendOutputRole.externalPayment,
+        ),
+      );
+
+  /// Whether every member is a verified transparent-to-shielded transfer.
+  bool get allMembersShielding =>
+      isPayment &&
+      members.isNotEmpty &&
+      members.every((member) {
+        final review = member.review.review;
+        return review.transparentInputs.isNotEmpty &&
+            review.payments.isEmpty &&
+            review.internalOutputs.any(
+              (output) =>
+                  output.pool == SpendPool.orchard ||
+                  output.pool == SpendPool.ironwood,
+            );
+      });
+
+  /// Verified shielded value increase summed across all round members.
+  int get shieldedValueIncreaseZat => members.fold(
+    0,
+    (sum, member) => sum + member.review.review.shieldedValueIncreaseZat,
+  );
+
+  /// Whether every member is an internal transfer with no payment output.
+  bool get allMembersInternalMove =>
+      isPayment &&
+      members.isNotEmpty &&
+      members.every((member) {
+        final review = member.review.review;
+        return review.payments.isEmpty && review.internalOutputs.isNotEmpty;
+      });
+
+  /// Verified owned internal output value summed across all round members.
+  int get internalOutputZat => members.fold(
+    0,
+    (sum, member) =>
+        sum +
+        member.review.review.internalOutputs.fold<int>(
+          0,
+          (memberSum, output) => memberSum + output.amountZat,
+        ),
+  );
 }
 
 final class _PaymentContent {

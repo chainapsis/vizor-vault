@@ -221,7 +221,7 @@ class SigningIntentReview extends StatelessWidget {
                           children: [
                             if (round?.isPayment == true &&
                                 round!.members.length > 1 &&
-                                round.externalOutgoingZat == 0) ...[
+                                !round.hasExternalPayment) ...[
                               Text(action, style: text.bodySmall),
                               Text(
                                 ScreenCopy.transactionCount(
@@ -294,7 +294,7 @@ class SigningIntentReview extends StatelessWidget {
                             if (batch != null ||
                                 (round?.isPayment == true &&
                                     round!.members.length > 1 &&
-                                    round.externalOutgoingZat > 0))
+                                    round.hasExternalPayment))
                               Text(
                                 ScreenCopy.transactionCount(
                                   batch?.items.length ?? round!.members.length,

@@ -114,6 +114,9 @@ final class UnifiedScanController extends ChangeNotifier {
   static const unsupportedMessage = ControllerMessage(
     ControllerMessageCode.unifiedScanUnsupported,
   );
+  static const paymentLinkMessage = ControllerMessage(
+    ControllerMessageCode.unifiedScanPaymentLink,
+  );
   static const cleanupMessage = ControllerMessage(
     ControllerMessageCode.unifiedScanCleanupUnconfirmed,
   );
@@ -165,6 +168,7 @@ final class UnifiedScanController extends ChangeNotifier {
     'unsupported_request',
     'unsupported_version',
     'one_time_address_verification_disabled',
+    'round_continuation_unavailable',
     'storage',
     'native',
     'invalid_input',
@@ -540,6 +544,7 @@ final class UnifiedScanController extends ChangeNotifier {
     UnifiedScanDetectedNetwork? detected,
   ) => switch (code) {
     UnifiedScanGuidanceCode.unsupportedQr => unsupportedMessage,
+    UnifiedScanGuidanceCode.paymentLink => paymentLinkMessage,
     UnifiedScanGuidanceCode.addressMalformed => const ControllerMessage(
       ControllerMessageCode.addressMalformed,
     ),
@@ -1042,6 +1047,9 @@ final class UnifiedScanController extends ChangeNotifier {
     'resource_limit' => SharedRequestController.resourceLimitMessage,
     'one_time_address_verification_disabled' =>
       SharedRequestController.oneTimeAddressVerificationDisabledMessage,
+    'round_continuation_unavailable' => const ControllerMessage(
+      ControllerMessageCode.roundContinuationUnavailable,
+    ),
     'unsupported_request' => const ControllerMessage(
       ControllerMessageCode.unsupportedRequest,
     ),

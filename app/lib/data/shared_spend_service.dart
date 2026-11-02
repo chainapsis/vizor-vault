@@ -56,6 +56,7 @@ const _stableErrorCodes = {
   'resource_limit',
   'unsupported_request',
   'unsupported_version',
+  'round_continuation_unavailable',
   'unsupported_address',
   'one_time_address_verification_disabled',
   'consensus_branch_expiry',

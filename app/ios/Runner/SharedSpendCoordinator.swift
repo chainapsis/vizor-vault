@@ -1697,6 +1697,7 @@ final class IOSSharedSpendCoordinator {
     case .unsupportedAddress: return "unsupported_address"
     case .unsupportedRequest: return "unsupported_request"
     case .unsupportedVersion: return "unsupported_version"
+    case .roundContinuationUnavailable: return "round_continuation_unavailable"
     case .consensusBranchExpiry: return "consensus_branch_expiry"
     case .oneTimeAddressVerificationDisabled: return "one_time_address_verification_disabled"
     case .custodyMissing: return "custody_missing"
@@ -2560,7 +2561,7 @@ final class IOSSigningRoundCoordinator {
         case 5: failure = .expired
         case 9: failure = .storage
         case 11: failure = .networkMismatch
-        case 1, 3, 8, 13, 19, 20, 22, 23:
+        case 1, 3, 8, 13, 19, 20, 22, 23, 26:
           let canonical = native.outcome == 0 && Self.zero(native.review) &&
             Self.zero(native.request_retire) && Self.zero(native.terminal_cancel) &&
             Self.zero(native.response.display) && Self.zero(native.response.acknowledgement) &&
@@ -3228,6 +3229,7 @@ final class IOSSigningRoundCoordinator {
     case .unsupportedAddress: return "unsupported_address"
     case .unsupportedRequest: return "unsupported_request"
     case .unsupportedVersion: return "unsupported_version"
+    case .roundContinuationUnavailable: return "round_continuation_unavailable"
     case .networkMismatch: return "network_mismatch"
     case .consensusBranchExpiry: return "consensus_branch_expiry"
     case .oneTimeAddressVerificationDisabled: return "one_time_address_verification_disabled"

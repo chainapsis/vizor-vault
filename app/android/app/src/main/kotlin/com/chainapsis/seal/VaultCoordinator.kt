@@ -42,11 +42,11 @@ internal interface VaultAuthenticator {
 }
 
 internal fun vaultAuthenticationError(code: Int): VaultFailureCode = when (code) {
+    BiometricPrompt.BIOMETRIC_ERROR_CANCELED,
     BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED -> VaultFailureCode.CANCELLED
     BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT -> VaultFailureCode.AUTHENTICATION_TIMEOUT
     BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
     BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> VaultFailureCode.AUTHENTICATION_LOCKED
-    BiometricPrompt.BIOMETRIC_ERROR_CANCELED,
     BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT,
     BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS,
     BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL,
@@ -150,6 +150,7 @@ internal class VaultBeginRejection(status: Int) : Exception("native_begin_reject
         7, 14, 15 -> VaultFailureCode.UNAVAILABLE
         22 -> VaultFailureCode.UNSUPPORTED_REQUEST
         23 -> VaultFailureCode.UNSUPPORTED_VERSION
+        26 -> VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE
         else -> throw IllegalArgumentException("Unknown native begin status")
     }
 }
@@ -283,6 +284,7 @@ internal fun consumeNativeDisplayPacket(packet: ByteArray): ByteArray {
                 5 -> VaultFailureCode.EXPIRED
                 22 -> VaultFailureCode.UNSUPPORTED_REQUEST
                 23 -> VaultFailureCode.UNSUPPORTED_VERSION
+                26 -> VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE
                 else -> VaultFailureCode.NATIVE
             })
         }
@@ -371,6 +373,7 @@ internal fun consumeNativeProductPacket(packet: ByteArray, maximumSize: Int): By
                 22 -> VaultFailureCode.UNSUPPORTED_REQUEST
                 23 -> VaultFailureCode.UNSUPPORTED_VERSION
                 7, 14, 15 -> VaultFailureCode.UNAVAILABLE
+                26 -> VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE
                 else -> VaultFailureCode.NATIVE
             })
         }
@@ -415,6 +418,9 @@ internal object AndroidViewingBootstrapState {
     private var state = State.UNATTEMPTED
     private var retryReason: VaultFailureCode? = null
 
+    fun retryable(reason: VaultFailureCode): Boolean = reason.isAuthenticationRetryable() ||
+        reason in setOf(VaultFailureCode.EXPIRED, VaultFailureCode.INACTIVE, VaultFailureCode.BUSY)
+
     @Synchronized fun classify(nativeStatus: Int): VaultFailureCode? {
         if (nativeStatus == 0) {
             ready()
@@ -428,7 +434,7 @@ internal object AndroidViewingBootstrapState {
     }
 
     @Synchronized fun retryRequired(reason: VaultFailureCode) {
-        require(reason in setOf(VaultFailureCode.CANCELLED, VaultFailureCode.DENIED, VaultFailureCode.EXPIRED))
+        require(retryable(reason))
         retryReason = reason
         state = State.RETRY_REQUIRED
     }
@@ -828,16 +834,17 @@ internal class AndroidVaultCoordinator(
         scheduler.requireMain()
         when (val failure = AndroidViewingBootstrapState.classify(nativeAccess.viewingStatus())) {
             null -> { completion(Result.success(Unit)); return }
-            VaultFailureCode.AUTHENTICATION_REQUIRED,
-            VaultFailureCode.CANCELLED,
-            VaultFailureCode.DENIED,
-            VaultFailureCode.EXPIRED -> Unit
-            else -> { completion(Result.failure(VaultFailure(failure))); return }
+            else -> if (failure != VaultFailureCode.AUTHENTICATION_REQUIRED &&
+                !AndroidViewingBootstrapState.retryable(failure)) {
+                completion(Result.failure(VaultFailure(failure))); return
+            }
         }
         val viewing = try { beginViewingInstall() }
         catch (failure: Exception) {
-            AndroidViewingBootstrapState.invalidated()
-            completion(Result.failure(stableFailure(failure)))
+            val stable = keylessFailure(failure)
+            if (AndroidViewingBootstrapState.retryable(stable.code)) AndroidViewingBootstrapState.retryRequired(stable.code)
+            else AndroidViewingBootstrapState.invalidated()
+            completion(Result.failure(stable))
             return
         }
         start(Intent.ViewingInstall(viewing), { result -> completion(result.map { Unit }) })
@@ -1788,7 +1795,11 @@ internal class AndroidVaultCoordinator(
                 scheduler.requireMain()
                 if (operation !== current || current.phase != Phase.AUTHENTICATING || current.authenticationAttempt != attempt) return@accepted
                 val ticket = result.getOrNull()
-                if (ticket == null) retire(current, VaultFailure(VaultFailureCode.UNAVAILABLE))
+                if (ticket == null) {
+                    val rejection = result.exceptionOrNull() as? VaultFailure ?: VaultFailure(VaultFailureCode.INACTIVE)
+                    retire(current, activeFailure(current.ticket) ?: if (rejection.code == VaultFailureCode.CANCELLED)
+                        VaultFailure(VaultFailureCode.INACTIVE) else rejection)
+                }
                 else {
                     val failure = activeFailure(current.ticket)
                     if (failure != null || cipher(current) !== cipher) {
@@ -1809,7 +1820,7 @@ internal class AndroidVaultCoordinator(
     private fun launchAuthentication(current: Operation, cipher: Cipher, attempt: Long) {
         activeFailure(current.ticket)?.let { retire(current, it); return }
         if (operation !== current || current.phase != Phase.AUTHENTICATING || current.authenticationAttempt != attempt || cipher(current) !== cipher) {
-            retire(current, VaultFailure(VaultFailureCode.UNAVAILABLE))
+            retire(current, VaultFailure(if (cipher(current) !== cipher) VaultFailureCode.NATIVE else VaultFailureCode.INACTIVE))
             return
         }
         try {
@@ -1853,7 +1864,7 @@ internal class AndroidVaultCoordinator(
                 current.prompt = prompt
                 val ticket = current.handoff
                 if (ticket == null || !credentialHandoff.launched(ticket)) {
-                    retire(current, VaultFailure(VaultFailureCode.UNAVAILABLE))
+                    retire(current, activeFailure(current.ticket) ?: VaultFailure(VaultFailureCode.INACTIVE))
                 }
             } else prompt.close()
         } catch (failure: Exception) { retire(current, stableFailure(failure)) }
@@ -2122,7 +2133,7 @@ internal class AndroidVaultCoordinator(
         current.handoff?.let(credentialHandoff::revoke)
         current.handoff = null
         if (current.intent is Intent.ViewingInstall) {
-            if (failure?.code in setOf(VaultFailureCode.CANCELLED, VaultFailureCode.DENIED, VaultFailureCode.EXPIRED)) {
+            if (failure != null && AndroidViewingBootstrapState.retryable(failure.code)) {
                 AndroidViewingBootstrapState.retryRequired(checkNotNull(failure).code)
             } else AndroidViewingBootstrapState.invalidated()
         }
@@ -2171,6 +2182,7 @@ internal class AndroidVaultCoordinator(
             scheduler.main {
                 cleanupsPending--
                 val cleaned = cleanupResult()
+                if (current.intent is Intent.ViewingInstall && cleaned.isFailure) AndroidViewingBootstrapState.invalidated()
                 cleanupCompletion?.invoke(cleaned)
                 notifyCleanupWaiters()
                 if (failure != null) callback?.invoke(Result.failure(
@@ -2180,6 +2192,7 @@ internal class AndroidVaultCoordinator(
                 ))
             }
         } } catch (_: Exception) {
+            if (current.intent is Intent.ViewingInstall) AndroidViewingBootstrapState.invalidated()
             retainUnverified(current, current.reservation.owner)
             prepared?.let(unverifiedCleanup::add)
             closeReservation(current.reservation)

@@ -281,6 +281,8 @@ pub enum VaultNativeStatus {
     BackupMismatch = 24,
     /// The final allowed backup attempt failed and the exact draft was erased.
     BackupExhausted = 25,
+    /// A later round cannot continue after its exact local owner was closed.
+    RoundContinuationUnavailable = 26,
 }
 
 #[repr(C)]

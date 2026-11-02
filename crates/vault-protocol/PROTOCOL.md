@@ -201,7 +201,7 @@ information keys are never hash inputs.
   round_index_u32_be || round_hash || accepted_prefix_hash || fee_u64_be ||
   total_leaving_u64_be || pools || intermediates || members)`. Each pool is
   `pool_u8 || input_u64_be || owned_output_u64_be || external_output_u64_be ||
-  net_u64_be`. Each intermediate is `parent_ordinal_u32_be || pool_u8 ||
+  net_i128_be` (signed two's-complement, 16 bytes). Each intermediate is `parent_ordinal_u32_be || pool_u8 ||
   action_u32_be || value_u64_be`. Each member is `ordinal_u32_be || request_id
   || request_hash || review_hash || effect_hash || shielded_sighash`, followed
   by each required `pool_u8 || action_u32_be`, followed by each reviewed output

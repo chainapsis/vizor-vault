@@ -790,6 +790,14 @@ class AppController extends ChangeNotifier {
           NativeFailureKind.cancelled || NativeFailureKind.denied => null,
           NativeFailureKind.busy ||
           NativeFailureKind.inactive => AppMessage.networkBusy,
+          NativeFailureKind.authenticationFailed =>
+            AppMessage.authenticationFailed,
+          NativeFailureKind.authenticationLocked =>
+            AppMessage.authenticationLocked,
+          NativeFailureKind.authenticationTimeout =>
+            AppMessage.authenticationTimeout,
+          NativeFailureKind.authenticationUnavailable =>
+            AppMessage.authenticationUnavailable,
           _ => AppMessage.networkChangeFailed,
         };
       }
@@ -867,6 +875,7 @@ class AppController extends ChangeNotifier {
   var _disposed = false;
   var _active = true;
   bool _backgrounded = false;
+  bool _remainingRoundBeforeInactivity = false;
   int _seenSigningReadSerial = 0;
   Completer<void>? _resume;
   RecoveryProfile? _expectedCreatedProfile;
@@ -1071,6 +1080,10 @@ class AppController extends ChangeNotifier {
           VaultInspectionCode.inspectionCancelled,
           VaultInspectionCode.inspectionDenied,
           VaultInspectionCode.inspectionExpired,
+          VaultInspectionCode.authenticationFailed,
+          VaultInspectionCode.authenticationLocked,
+          VaultInspectionCode.authenticationTimeout,
+          VaultInspectionCode.authenticationUnavailable,
         }.contains(classificationCode)) {
       return VaultProblem.observation(
         VaultProblemKind.authenticationRequired,
@@ -1529,6 +1542,10 @@ class AppController extends ChangeNotifier {
           VaultInspectionCode.inspectionCancelled,
           VaultInspectionCode.inspectionDenied,
           VaultInspectionCode.inspectionExpired,
+          VaultInspectionCode.authenticationFailed,
+          VaultInspectionCode.authenticationLocked,
+          VaultInspectionCode.authenticationTimeout,
+          VaultInspectionCode.authenticationUnavailable,
         }.contains(failureCode) ||
         observed?.inspectionCode ==
             VaultInspectionCode.iosInteractionRequired) {
@@ -1938,6 +1955,8 @@ class AppController extends ChangeNotifier {
       }
       if (outcome == RecoveryOutcome.completed) {
         _expectedCreatedProfile = profile;
+      } else if (outcome == RecoveryOutcome.cancelledAfterBackupExhaustion) {
+        recoveryMessage = null;
       } else {
         recoveryMessage = AppMessage.setupCancelled;
       }
@@ -1985,16 +2004,20 @@ class AppController extends ChangeNotifier {
         }
       }
       if (!_disposed) {
-        if (returnsToWelcomeOnCancel &&
-            (outcome == RecoveryOutcome.cancelled ||
-                presentationFailure != null) &&
+        if (((returnsToWelcomeOnCancel &&
+                    (outcome == RecoveryOutcome.cancelled ||
+                        presentationFailure != null)) ||
+                outcome == RecoveryOutcome.cancelledAfterBackupExhaustion) &&
             attemptEpoch == _navigationEpoch) {
           if (!_setupCleanupFault &&
               custodyFault == null &&
               _inventoryFailure == null &&
               inventory?.state == VaultState.empty) {
             selectedProfile = null;
-            if (outcome == RecoveryOutcome.cancelled) recoveryMessage = null;
+            if (outcome == RecoveryOutcome.cancelled ||
+                outcome == RecoveryOutcome.cancelledAfterBackupExhaustion) {
+              recoveryMessage = null;
+            }
             _dispatch(AppEvent.setupCancelled);
           } else {
             _dispatch(AppEvent.storageFault);
@@ -2094,18 +2117,28 @@ class AppController extends ChangeNotifier {
       }
       phraseMessage = _setupCleanupFault
           ? AppMessage.custodyCleanupUncertain
-          : switch (failure.code) {
-              'vault_cancelled' => AppMessage.phraseCancelled,
-              'vault_denied' => AppMessage.phraseDenied,
-              'vault_expired' => AppMessage.phraseExpired,
-              'vault_phrase_interrupted' => AppMessage.phraseInterrupted,
-              'vault_screen_capture_active' =>
-                AppMessage.recoveryScreenCaptureActive,
-              'vault_recovery_screenshot_exposure' =>
-                AppMessage.phraseScreenshotExposure,
-              'vault_unavailable' ||
-              'phrase_not_supported' => AppMessage.phraseUnavailable,
-              _ => AppMessage.phraseIncompleteActive,
+          : switch (NativeFailureInfo(failure).kind) {
+              NativeFailureKind.cancelled => AppMessage.phraseCancelled,
+              NativeFailureKind.denied => AppMessage.phraseDenied,
+              NativeFailureKind.expired => AppMessage.phraseExpired,
+              NativeFailureKind.authenticationFailed =>
+                AppMessage.authenticationFailed,
+              NativeFailureKind.authenticationLocked =>
+                AppMessage.authenticationLocked,
+              NativeFailureKind.authenticationTimeout =>
+                AppMessage.authenticationTimeout,
+              NativeFailureKind.authenticationUnavailable =>
+                AppMessage.authenticationUnavailable,
+              _ => switch (failure.code) {
+                'vault_phrase_interrupted' => AppMessage.phraseInterrupted,
+                'vault_screen_capture_active' =>
+                  AppMessage.recoveryScreenCaptureActive,
+                'vault_recovery_screenshot_exposure' =>
+                  AppMessage.phraseScreenshotExposure,
+                'vault_unavailable' ||
+                'phrase_not_supported' => AppMessage.phraseUnavailable,
+                _ => AppMessage.phraseIncompleteActive,
+              },
             };
       if (!_setupCleanupFault &&
           failure.code == 'vault_recovery_screenshot_exposure') {
@@ -2223,6 +2256,11 @@ class AppController extends ChangeNotifier {
   }
 
   void onLifecycle(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive) {
+      _remainingRoundBeforeInactivity =
+          stage == AppStage.requestReview &&
+          requests.remainingRoundExitFence != null;
+    }
     final hadRemainingRoundBeforeBackground =
         const {
           AppLifecycleState.hidden,
@@ -2230,7 +2268,8 @@ class AppController extends ChangeNotifier {
           AppLifecycleState.detached,
         }.contains(state) &&
         stage == AppStage.requestReview &&
-        requests.remainingRoundExitFence != null;
+        (_remainingRoundBeforeInactivity ||
+            requests.remainingRoundExitFence != null);
     qrAutoClose.onLifecycle(state);
     unified.onLifecycle(state);
     requests.onLifecycle(state);
@@ -2281,6 +2320,7 @@ class AppController extends ChangeNotifier {
             !_setupCleanupFault,
       );
       if (actualBackground) {
+        _remainingRoundBeforeInactivity = false;
         _retireCredentialContext();
         if (hadRemainingRoundBeforeBackground) {
           recoveryMessage = AppMessage.remainingRequestsCancelled;
@@ -2306,6 +2346,9 @@ class AppController extends ChangeNotifier {
       if (_retirementAttempt case final attempt? when attempt.receipt == null) {
         unawaited(_queryRetirement(attempt));
       }
+    }
+    if (state == AppLifecycleState.resumed) {
+      _remainingRoundBeforeInactivity = false;
     }
     setActive(state == AppLifecycleState.resumed);
     if ((const {
@@ -2793,12 +2836,19 @@ class AppController extends ChangeNotifier {
     if (_disposed ||
         stage != AppStage.accountReveal ||
         _accountId != id ||
-        !identical(accountDisplay, display) ||
-        !connectionIntroductionPending) {
+        !identical(accountDisplay, display)) {
       return;
     }
-    connectionIntroductionPending = false;
-    notifyListeners();
+    var changed = false;
+    if (connectionIntroductionPending) {
+      connectionIntroductionPending = false;
+      changed = true;
+    }
+    if (recoveryMessage == AppMessage.accountQrPresentationFailed) {
+      recoveryMessage = null;
+      changed = true;
+    }
+    if (changed) notifyListeners();
   }
 
   bool get _retirementCleanupSafe =>
@@ -3212,7 +3262,9 @@ class AppController extends ChangeNotifier {
     _cancelRestoreEntry();
     _restoreEntryRoute = false;
     retirementMessage = null;
-    _dispatch(AppEvent.beginSetup);
+    if (_dispatch(AppEvent.beginSetup)) {
+      recoveryMessage = null;
+    }
     notifyListeners();
   }
 

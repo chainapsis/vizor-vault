@@ -565,10 +565,11 @@ void main() {
     (tester) async {
       for (final zeroValue in [false, true]) {
         final source = _selfPaymentRound(external: false, zeroValue: zeroValue);
-        final review = NativeSigningRoundReview.fromNative(
+        final round = NativeSigningRoundReview.fromNative(
           source,
           expectedBinding: source['review_binding'] as String,
-        ).members.single.review.review;
+        );
+        final review = round.members.single.review.review;
 
         await tester.pumpWidget(
           MaterialApp(
@@ -592,6 +593,15 @@ void main() {
           SpendOutputRole.ownedExternalPayment,
         );
         expect(review.payments.single.amountZat, zeroValue ? 0 : 10000);
+        expect(round.paymentOutputZat, zeroValue ? 0 : 10000);
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is ReviewActionAmount &&
+                widget.amountZat == (zeroValue ? 0 : 10000),
+          ),
+          findsOneWidget,
+        );
         expect(
           find.text(
             zeroValue
@@ -1011,4 +1021,90 @@ void main() {
       );
     }
   }
+
+  for (final count in [2, 3]) {
+    testWidgets(
+      '$count-member shielding keeps aggregate intent and public-input privacy',
+      (tester) async {
+        final service = RecordingSharedSpendService(canonicalRound: true);
+        addTearDown(service.dispose);
+        final source = shieldingRoundMembersForDisplay(
+          service.defaultRoundReview('ab' * 32),
+          count: count,
+        );
+        final round = NativeSigningRoundReview.fromNative(
+          source,
+          expectedBinding: source['review_binding'] as String,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: SigningIntentReview(
+                  amountZat: round.shieldedValueIncreaseZat,
+                  action: ScreenCopy.youShield,
+                  roundReview: round,
+                  accountName: AccountDisplayName.defaultAccount0,
+                  detailsContent: const SizedBox.shrink(),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text(ScreenCopy.youShield), findsOneWidget);
+        expect(find.text(ScreenCopy.transactionCount(count)), findsOneWidget);
+        expect(
+          find.text(ScreenCopy.retainedPublicInputPrivacy),
+          findsOneWidget,
+        );
+        expect(find.text(ScreenCopy.movedWithinWallet), findsNothing);
+      },
+    );
+  }
+
+  testWidgets('zero-value external round remains an external send', (
+    tester,
+  ) async {
+    final service = RecordingSharedSpendService(canonicalRound: true);
+    addTearDown(service.dispose);
+    final source = zeroExternalPaymentRoundMembersForDisplay(
+      service.defaultRoundReview('ab' * 32),
+      count: 2,
+    );
+    final round = NativeSigningRoundReview.fromNative(
+      source,
+      expectedBinding: source['review_binding'] as String,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: SigningIntentReview(
+              amountZat: round.externalOutgoingZat,
+              action: ScreenCopy.youSend,
+              roundReview: round,
+              accountName: AccountDisplayName.defaultAccount0,
+              detailsContent: const SizedBox.shrink(),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(round.hasExternalPayment, isTrue);
+    expect(find.text(ScreenCopy.youSend), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is ReviewActionAmount && widget.amountZat == 0,
+      ),
+      findsOneWidget,
+    );
+    expect(find.text(ScreenCopy.privateIntent), findsOneWidget);
+    expect(find.text(ScreenCopy.movedWithinWallet), findsNothing);
+  });
 }

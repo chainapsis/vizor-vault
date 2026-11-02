@@ -124,3 +124,79 @@ Map<String, dynamic> shieldingRoundForDisplay(Map<String, dynamic> source) {
   source['content'] = content;
   return source;
 }
+
+/// Creates a bounded multi-member public shielding display projection.
+/// Native admission is established separately; this only varies verified
+/// presentation facts for widget and capture coverage.
+Map<String, dynamic> shieldingRoundMembersForDisplay(
+  Map<String, dynamic> source, {
+  required int count,
+}) => repeatIndependentRoundMembers(
+  shieldingRoundForDisplay(source),
+  count: count,
+);
+
+/// Converts the shielding display projection to a shielded-pool internal move.
+Map<String, dynamic> internalMoveRoundMembersForDisplay(
+  Map<String, dynamic> source, {
+  required int count,
+}) {
+  final result = jsonDecode(jsonEncode(source)) as Map<String, dynamic>;
+  final content = result['content'] as Map<String, dynamic>;
+  final member = (content['members'] as List).single as Map<String, dynamic>;
+  final review = member['review'] as Map<String, dynamic>;
+  final outputs = (review['outputs'] as List).cast<Map<String, dynamic>>();
+  final external = outputs.singleWhere(
+    (output) => output['role'] == 'external_payment',
+  );
+  final amount = external['amount_zat'] as int;
+  external['role'] = 'owned_internal';
+  review
+    ..['external_payment_zat'] = 0
+    ..['external_debit_zat'] = review['fee_zat'];
+  final roundPool = (content['pools'] as List)
+      .cast<Map<String, dynamic>>()
+      .singleWhere((pool) => pool['pool'] == external['pool']);
+  roundPool
+    ..['external_output_zat'] = 0
+    ..['owned_output_zat'] = (roundPool['owned_output_zat'] as int) + amount
+    ..['net_zat'] = (int.parse(roundPool['net_zat'] as String) - amount)
+        .toString();
+  content['total_leaving_zat'] = review['fee_zat'];
+  return repeatIndependentRoundMembers(result, count: count);
+}
+
+/// Retains an external-payment role while moving its verified amount to zero.
+Map<String, dynamic> zeroExternalPaymentRoundMembersForDisplay(
+  Map<String, dynamic> source, {
+  required int count,
+}) {
+  final result = jsonDecode(jsonEncode(source)) as Map<String, dynamic>;
+  final content = result['content'] as Map<String, dynamic>;
+  final member = (content['members'] as List).single as Map<String, dynamic>;
+  final review = member['review'] as Map<String, dynamic>;
+  final outputs = (review['outputs'] as List).cast<Map<String, dynamic>>();
+  final external = outputs.singleWhere(
+    (output) => output['role'] == 'external_payment',
+  );
+  final retained = outputs.singleWhere(
+    (output) => output['role'] == 'owned_internal',
+  );
+  final amount = external['amount_zat'] as int;
+  external['amount_zat'] = 0;
+  retained['amount_zat'] = (retained['amount_zat'] as int) + amount;
+  review
+    ..['external_payment_zat'] = 0
+    ..['external_debit_zat'] = review['fee_zat'];
+
+  final roundPool = (content['pools'] as List)
+      .cast<Map<String, dynamic>>()
+      .singleWhere((pool) => pool['pool'] == external['pool']);
+  roundPool
+    ..['external_output_zat'] = 0
+    ..['owned_output_zat'] = (roundPool['owned_output_zat'] as int) + amount
+    ..['net_zat'] = (int.parse(roundPool['net_zat'] as String) - amount)
+        .toString();
+  content['total_leaving_zat'] = review['fee_zat'];
+  return repeatIndependentRoundMembers(result, count: count);
+}

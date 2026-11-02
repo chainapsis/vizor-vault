@@ -40,6 +40,16 @@ internal data class QrAutoCloseDisableIntent(
 
 internal enum class QrAutoCloseCredentialResult { SUCCEEDED, CANCELLED, DENIED, UNAVAILABLE }
 
+internal fun deviceCredentialAuthenticationError(code: Int): QrAutoCloseCredentialResult = when (code) {
+    BiometricPrompt.BIOMETRIC_ERROR_CANCELED,
+    BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED -> QrAutoCloseCredentialResult.CANCELLED
+    BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT,
+    BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS,
+    BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL,
+    BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE -> QrAutoCloseCredentialResult.UNAVAILABLE
+    else -> QrAutoCloseCredentialResult.DENIED
+}
+
 internal interface QrAutoCloseCredentialAuthenticator {
     fun authenticate(
         intent: QrAutoCloseDisableIntent,
@@ -81,18 +91,7 @@ internal object AndroidDeviceCredentialPrompt {
                 }
 
                 override fun onAuthenticationError(code: Int, message: CharSequence) {
-                    val result = when (code) {
-                        BiometricPrompt.BIOMETRIC_ERROR_CANCELED,
-                        BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED ->
-                            QrAutoCloseCredentialResult.CANCELLED
-                        BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT,
-                        BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS,
-                        BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL,
-                        BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE ->
-                            QrAutoCloseCredentialResult.UNAVAILABLE
-                        else -> QrAutoCloseCredentialResult.DENIED
-                    }
-                    completion(result)
+                    completion(deviceCredentialAuthenticationError(code))
                 }
 
                 // A failed attempt is not a terminal authentication result.

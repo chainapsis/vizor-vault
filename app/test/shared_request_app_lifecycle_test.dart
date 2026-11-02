@@ -33,8 +33,19 @@ Future<void> _settleUntil(bool Function() condition) async {
 }
 
 final class _LifecycleRig {
-  _LifecycleRig({bool canonicalRound = false})
-    : request = RecordingSharedSpendService(canonicalRound: canonicalRound) {
+  _LifecycleRig({bool canonicalRound = false, bool remainingRounds = false}) {
+    late final RecordingSharedSpendService service;
+    service = RecordingSharedSpendService(
+      canonicalRound: canonicalRound,
+      roundReviewBuilder: remainingRounds
+          ? (id) => {
+              ...service.defaultRoundReview(id),
+              'roundCount': 3,
+              'final_round': false,
+            }
+          : null,
+    );
+    request = service;
     request.installChannel();
     app = AppController(
       signer,
@@ -58,7 +69,7 @@ final class _LifecycleRig {
   final account = RecordingAccountService();
   final phrase = RecordingPhraseService();
   final address = RecordingAddressService();
-  final RecordingSharedSpendService request;
+  late final RecordingSharedSpendService request;
   Future<void> Function()? onHiddenFrame;
   late final AppController app;
 
@@ -69,9 +80,16 @@ final class _LifecycleRig {
 
     final id = app.requests.operationId!;
     request.emitScanReady(id);
-    await _settleUntil(() => app.requests.awaitingReview);
-    if (phase == RequestPhase.verifying) return;
-    request.emitReview(id);
+    if (phase == RequestPhase.verifying) {
+      await _settleUntil(() => app.requests.awaitingReview);
+      return;
+    }
+    if (request.canonicalRound) {
+      await _settleUntil(() => app.requests.phase == RequestPhase.reviewing);
+    } else {
+      await _settleUntil(() => app.requests.awaitingReview);
+      request.emitReview(id);
+    }
     expect(app.requests.phase, RequestPhase.reviewing);
     if (phase == RequestPhase.reviewing) return;
 
@@ -380,6 +398,49 @@ void main() {
       expect(rig.app.hasLockedVault, isTrue);
       expect(rig.app.hasViewingContext, isTrue);
       expect(rig.app.canSwitchNetwork, isTrue);
+    },
+  );
+
+  test('actual inactive-hidden-paused background reports cancelled remaining rounds', () async {
+    await rig.dispose();
+    rig = _LifecycleRig(canonicalRound: true, remainingRounds: true);
+    await rig.app.refreshInventory();
+    await rig.openAt(RequestPhase.responded);
+    expect(rig.app.requests.remainingRoundExitFence, isNotNull);
+
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    rig.app.onLifecycle(AppLifecycleState.inactive);
+    expect(rig.app.requests.hasOwner, isTrue);
+    expect(rig.app.recoveryMessage, isNull);
+
+    rig.app.onLifecycle(AppLifecycleState.hidden);
+    rig.app.onLifecycle(AppLifecycleState.paused);
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await _settleUntil(() => rig.app.stage == AppStage.shell);
+
+    expect(rig.app.recoveryMessage, AppMessage.remainingRequestsCancelled);
+    expect(rig.app.requests.hasOwner, isFalse);
+  });
+
+  test(
+    'credential-style inactive-resumed transition keeps remaining rounds',
+    () async {
+      await rig.dispose();
+      rig = _LifecycleRig(canonicalRound: true, remainingRounds: true);
+      await rig.app.refreshInventory();
+      await rig.openAt(RequestPhase.responded);
+
+      rig.app.onLifecycle(AppLifecycleState.inactive);
+      expect(rig.app.requests.hasOwner, isTrue);
+      expect(rig.app.recoveryMessage, isNull);
+
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await _settle();
+
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.app.requests.hasOwner, isTrue);
+      expect(rig.app.requests.remainingRoundExitFence, isNotNull);
+      expect(rig.app.recoveryMessage, isNull);
     },
   );
 

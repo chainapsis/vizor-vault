@@ -6,6 +6,21 @@ class SceneDelegate: FlutterSceneDelegate {
   private var displayClosedObserver: NSObjectProtocol?
   private var displayRevokedObserver: NSObjectProtocol?
 
+  #if DEBUG
+  var testNativeBridge: NativeBridge?
+  @discardableResult func testInstallCaptureObserver() -> Bool {
+    installCaptureObserver()
+    return captureObserver != nil
+  }
+  #endif
+
+  private var nativeBridge: NativeBridge {
+    #if DEBUG
+    if let testNativeBridge { return testNativeBridge }
+    #endif
+    return NativeBridge.shared
+  }
+
   deinit {
     if let displayClosedObserver { NotificationCenter.default.removeObserver(displayClosedObserver) }
     if let displayRevokedObserver { NotificationCenter.default.removeObserver(displayRevokedObserver) }
@@ -19,22 +34,22 @@ class SceneDelegate: FlutterSceneDelegate {
 
   override func sceneWillResignActive(_ scene: UIScene) {
     installPrivacyCover()
-    NativeBridge.shared.willResignActive()
+    nativeBridge.willResignActive()
     super.sceneWillResignActive(scene)
   }
 
   override func sceneDidEnterBackground(_ scene: UIScene) {
     installPrivacyCover()
-    NativeBridge.shared.resetSensitiveState()
+    nativeBridge.resetSensitiveState()
     super.sceneDidEnterBackground(scene)
   }
 
   override func sceneDidBecomeActive(_ scene: UIScene) {
     super.sceneDidBecomeActive(scene)
     installCaptureObserver()
-    NativeBridge.shared.didBecomeActive()
-    if captureObserver?.isSafe != true, NativeBridge.shared.hasPrivatePresentation {
-      NativeBridge.shared.captureProtectionChanged()
+    nativeBridge.didBecomeActive()
+    if captureObserver?.isSafe != true, nativeBridge.hasPrivatePresentation {
+      nativeBridge.captureProtectionChanged()
     }
     removePrivacyCoverIfSafe()
   }
@@ -46,15 +61,18 @@ class SceneDelegate: FlutterSceneDelegate {
       observer.isUserInteractionEnabled = false
       observer.accessibilityElementsHidden = true
       observer.onUnsafe = { [weak self] in
-        guard NativeBridge.shared.hasPrivatePresentation else { return }
-        self?.installPrivacyCover()
-        NativeBridge.shared.revokePrivatePresentation()
+        guard let self, self.nativeBridge.hasPrivatePresentation else { return }
+        // The phrase observer knows whether words were visible. Do not replace
+        // its screenshot exposure result with a generic cancellation first.
+        guard !self.nativeBridge.hasPhrasePresentation else { return }
+        self.installPrivacyCover()
+        self.nativeBridge.revokePrivatePresentation()
       }
       observer.onCaptureChange = { [weak self, weak observer] in
         guard let self, let observer else { return }
-        if !observer.isSafe, NativeBridge.shared.hasPrivatePresentation {
+        if !observer.isSafe, self.nativeBridge.hasPrivatePresentation {
           self.installPrivacyCover()
-          NativeBridge.shared.captureProtectionChanged()
+          self.nativeBridge.captureProtectionChanged()
         }
         self.removePrivacyCoverIfSafe()
       }
@@ -72,7 +90,7 @@ class SceneDelegate: FlutterSceneDelegate {
     guard let window else { return }
     IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window,
       captureSafe: captureObserver?.isSafe == true,
-      cleanupRequiresCover: NativeBridge.shared.requiresPrivacyCover)
+      cleanupRequiresCover: nativeBridge.requiresPrivacyCover)
   }
 
   private func installPrivacyCover() {

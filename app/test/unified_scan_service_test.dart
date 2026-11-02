@@ -463,6 +463,7 @@ void main() {
     for (final code in [
       'unsupported_request',
       'unsupported_version',
+      'round_continuation_unavailable',
       'one_time_address_verification_disabled',
     ]) {
       final refusal = UnifiedScanEvent.fromNative({
@@ -480,6 +481,7 @@ void main() {
   test('guidance codes accept only their exact network shape', () {
     for (final (code, network) in [
       ('unsupported_qr', null),
+      ('payment_link', null),
       ('address_malformed', null),
       ('address_too_long', 'testnet'),
       ('address_too_long_wrong_network', 'mainnet'),
@@ -497,6 +499,7 @@ void main() {
     }
     for (final (code, network) in [
       ('unsupported_qr', 'mainnet'),
+      ('payment_link', 'mainnet'),
       ('address_malformed', 'regtest'),
       ('address_too_long', null),
       ('address_too_long_wrong_network', 'regtest'),

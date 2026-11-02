@@ -145,7 +145,14 @@ internal class AndroidUnifiedScanCoordinator(
                     1 -> true
                     2 -> { guidance(current, sizeGuidance(value.detectedNetwork, current.network)); false }
                     3 -> { guidance(current, "address_malformed" to null); false }
-                    4 -> { guidance(current, "unsupported_qr" to null); false }
+                    4 -> {
+                        val prefix = "zcash:".toByteArray(Charsets.US_ASCII)
+                        val paymentLink = bytes.size > prefix.size &&
+                            prefix.indices.all { bytes[it] == prefix[it] } &&
+                            bytes.all { it.toInt() in 0x21..0x7e }
+                        guidance(current, (if (paymentLink) "payment_link" else "unsupported_qr") to null)
+                        false
+                    }
                     else -> fail(VaultFailureCode.STORAGE)
                 }
             } else false

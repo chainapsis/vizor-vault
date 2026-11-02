@@ -710,4 +710,87 @@ void main() {
     expect(parsed.feeZat, 10000);
     expect(parsed.totalLeavingZat, 85000);
   });
+
+  test(
+    'aggregates verified shielding and internal movement across members',
+    () {
+      final service = RecordingSharedSpendService(canonicalRound: true);
+      addTearDown(service.dispose);
+      for (final count in [1, 2, 3]) {
+        final shieldingSource = shieldingRoundMembersForDisplay(
+          service.defaultRoundReview(_id),
+          count: count,
+        );
+        final shielding = NativeSigningRoundReview.fromNative(
+          shieldingSource,
+          expectedBinding: shieldingSource['review_binding'] as String,
+        );
+
+        expect(shielding.allMembersShielding, isTrue);
+        expect(shielding.hasExternalPayment, isFalse);
+        expect(shielding.shieldedValueIncreaseZat, count * 90000);
+      }
+
+      final moveSource = internalMoveRoundMembersForDisplay(
+        service.defaultRoundReview(_id),
+        count: 2,
+      );
+      final move = NativeSigningRoundReview.fromNative(
+        moveSource,
+        expectedBinding: moveSource['review_binding'] as String,
+      );
+      expect(move.allMembersShielding, isFalse);
+      expect(move.allMembersInternalMove, isTrue);
+      expect(move.internalOutputZat, 2 * 990000);
+    },
+  );
+
+  test('classifies a zero-value external payment by its verified role', () {
+    final service = RecordingSharedSpendService(canonicalRound: true);
+    addTearDown(service.dispose);
+    final source = zeroExternalPaymentRoundMembersForDisplay(
+      service.defaultRoundReview(_id),
+      count: 2,
+    );
+    final review = NativeSigningRoundReview.fromNative(
+      source,
+      expectedBinding: source['review_binding'] as String,
+    );
+
+    expect(review.externalOutgoingZat, 0);
+    expect(review.hasExternalPayment, isTrue);
+    expect(review.allMembersInternalMove, isFalse);
+    expect(
+      review.members.every(
+        (member) =>
+            member.review.review.payments.single.role ==
+                SpendOutputRole.externalPayment &&
+            member.review.review.payments.single.amountZat == 0,
+      ),
+      isTrue,
+    );
+  });
+
+  test('keeps owned-external payment value in round payment totals', () {
+    final source = jsonDecode(
+      File('test/fixtures/output-roles/self-mainnet.native-review.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final single = NativeSigningRoundReview.fromNative(
+      source,
+      expectedBinding: source['review_binding'] as String,
+    );
+    final memberAmount = single.members.single.review.review.externalPaymentZat;
+
+    expect(memberAmount, greaterThan(0));
+    expect(single.externalOutgoingZat, 0);
+    expect(single.paymentOutputZat, memberAmount);
+
+    final repeatedSource = repeatIndependentRoundMembers(source, count: 2);
+    final repeated = NativeSigningRoundReview.fromNative(
+      repeatedSource,
+      expectedBinding: repeatedSource['review_binding'] as String,
+    );
+    expect(repeated.paymentOutputZat, memberAmount * 2);
+  });
 }

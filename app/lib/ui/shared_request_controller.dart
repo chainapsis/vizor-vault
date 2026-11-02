@@ -72,6 +72,7 @@ const _responseFailureCodes = {
   'unsupported_address',
   'one_time_address_verification_disabled',
   'consensus_branch_expiry',
+  'round_continuation_unavailable',
 };
 
 final class _SharedRequestOperation {
@@ -2003,6 +2004,10 @@ final class SharedRequestController extends ChangeNotifier {
       oneTimeAddressVerificationDisabledMessage,
     NativeFailure(code: 'consensus_branch_expiry') when !signing =>
       consensusBranchExpiryMessage,
+    NativeFailure(code: 'round_continuation_unavailable') =>
+      const ControllerMessage(
+        ControllerMessageCode.roundContinuationUnavailable,
+      ),
     CustodyFault() => walletAccessMessage,
     _ =>
       signing

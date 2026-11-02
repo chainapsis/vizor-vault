@@ -459,6 +459,36 @@ void main() {
     },
   );
 
+  for (final code in [
+    'vault_authentication_failed',
+    'vault_authentication_locked',
+    'vault_authentication_timeout',
+    'vault_authentication_unavailable',
+  ]) {
+    test('$code keeps the explicit Unlock retry route', () async {
+      vault.onInventory = () async =>
+          throw const NativeFailure('vault_authentication_required');
+      vault.onInspect = () async => throw NativeFailure(code);
+
+      await app.refreshInventory();
+
+      expect(app.stage, AppStage.storageBlocked);
+      expect(app.storageProblem.title, 'Wallet locked');
+      expect(app.storageProblem.entryInspectionCode, code);
+      expect(app.custodyFault, isNull);
+
+      vault
+        ..onInventory = null
+        ..state = VaultState.locked
+        ..profile = RecoveryProfile.androidStrongBox.wireId;
+      vault.onInspect = vault.inventory;
+      await app.inspectStorage();
+
+      expect(app.stage, AppStage.shell);
+      expect(app.hasLockedVault, isTrue);
+    });
+  }
+
   test('inspection authentication survives only temporary inactivity without duplicate queries', () async {
     vault.onInventory = () async => VaultInventory.fromNative({
       'version': 1,

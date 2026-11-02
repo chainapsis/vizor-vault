@@ -173,6 +173,33 @@ void main() {
     },
   );
 
+  for (final (code, message) in [
+    ('vault_authentication_failed', AppMessage.authenticationFailed),
+    ('vault_authentication_locked', AppMessage.authenticationLocked),
+    ('vault_authentication_timeout', AppMessage.authenticationTimeout),
+    ('vault_authentication_unavailable', AppMessage.authenticationUnavailable),
+  ]) {
+    test(
+      '$code keeps phrase viewing retryable with its exact reason',
+      () async {
+        await open();
+        app.acknowledgePhrase(true);
+        phrase.onLaunch = () async => throw NativeFailure(code);
+
+        await app.launchPhraseView();
+
+        expect(app.stage, AppStage.phraseView);
+        expect(app.phraseMessage, message);
+        expect(app.custodyFault, isNull);
+
+        phrase.onLaunch = () async => PhraseOutcome.closed;
+        app.acknowledgePhrase(true);
+        await app.launchPhraseView();
+        expect(app.stage, AppStage.shell);
+      },
+    );
+  }
+
   test('verified inventory clears primary context before a later unrelated failure', () async {
     await open();
     app.acknowledgePhrase(true);

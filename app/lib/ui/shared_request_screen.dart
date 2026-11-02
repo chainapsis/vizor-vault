@@ -6,7 +6,6 @@ import '../data/account_display_name.dart';
 import '../data/native_service.dart';
 import '../data/presentation_preferences_service.dart';
 import '../data/shared_spend_service.dart';
-import '../data/spend_review.dart';
 import '../data/signer_network.dart';
 import 'action_dock.dart';
 import 'app_theme.dart';
@@ -418,22 +417,15 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final roundLabel = _visibleRoundLabel(controller);
       final presentationReview = singleRoundReview ?? review;
       final migrationOutput = presentationReview?.orchardToIronwoodOutput;
-      final roundShielding =
-          singleRoundReview != null &&
-          singleRoundReview.transparentInputs.isNotEmpty &&
-          singleRoundReview.payments.isEmpty &&
-          singleRoundReview.internalOutputs.any(
-            (output) =>
-                output.pool == SpendPool.orchard ||
-                output.pool == SpendPool.ironwood,
-          );
+      final roundShielding = roundReview?.allMembersShielding ?? false;
       final shielding = roundShielding;
       final batchRound =
           roundReview?.isPayment == true && roundReview!.members.length > 1;
       final internalMove =
-          presentationReview != null &&
-          presentationReview.payments.isEmpty &&
-          presentationReview.internalOutputs.isNotEmpty;
+          (roundReview?.allMembersInternalMove ?? false) ||
+          (review != null &&
+              review.payments.isEmpty &&
+              review.internalOutputs.isNotEmpty);
       final privateRoundTransfer =
           roundReview != null &&
           roundReview.roundCount > 1 &&
@@ -442,18 +434,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final responseAmount =
           votingRound?.delegatedAmountZat ??
           batchReview?.totalRecipientZat ??
-          (singleRoundReview == null
-              ? null
-              : roundShielding
-              ? singleRoundReview.shieldedValueIncreaseZat
-              : singleRoundReview.payments.isEmpty
-              ? singleRoundReview.internalOutputs.fold<int>(
-                  0,
-                  (sum, output) => sum + output.amountZat,
-                )
-              : singleRoundReview.externalPaymentZat) ??
           (roundReview?.isPayment == true
-              ? roundReview!.externalOutgoingZat
+              ? roundShielding
+                    ? roundReview!.shieldedValueIncreaseZat
+                    : roundReview!.allMembersInternalMove
+                    ? roundReview.internalOutputZat
+                    : roundReview.paymentOutputZat
               : null) ??
           (review == null
               ? 0
@@ -472,7 +458,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           ? ScreenCopy.moveAmountVerb(approvalAmount)
           : migrationOutput != null
           ? ScreenCopy.moveAmountVerb(approvalAmount)
-          : batchRound && roundReview.externalOutgoingZat == 0
+          : batchRound && !roundReview.hasExternalPayment
           ? ScreenCopy.moveAmountVerb(approvalAmount)
           : batchReview != null
           ? ScreenCopy.sendAmountVerb(approvalAmount)
@@ -484,8 +470,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               ScreenCopy.votingPower.toLowerCase(),
               approvalAmount,
             )
-          : batchRound && roundReview.externalOutgoingZat == 0
-          ? ScreenCopy.approvingTransactions(roundReview.members.length)
           : shielding ||
                 privateRoundTransfer ||
                 migrationOutput != null ||
@@ -494,6 +478,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               shielding ? ScreenCopy.shieldVerb : ScreenCopy.moveFundsVerb,
               approvalAmount,
             )
+          : batchRound && !roundReview.hasExternalPayment
+          ? ScreenCopy.approvingTransactions(roundReview.members.length)
           : ScreenCopy.approvingPayment(
               approvalAmount,
               batchReview?.items.length ??
@@ -839,9 +825,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                             null ||
                                                         privateRoundTransfer ||
                                                         (batchRound &&
-                                                            roundReview
-                                                                    .externalOutgoingZat ==
-                                                                0))
+                                                            !roundReview
+                                                                .hasExternalPayment))
                                                   ? ScreenCopy.youMove
                                                   : ScreenCopy.youSend,
                                               accountName: widget.accountName,
@@ -1071,6 +1056,9 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       SharedRequestController.consensusBranchExpiryMessage,
       const ControllerMessage(ControllerMessageCode.unsupportedRequest),
       const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
+      const ControllerMessage(
+        ControllerMessageCode.roundContinuationUnavailable,
+      ),
     }.contains(controller.message) ||
     controller.signedResponseExpired;
 

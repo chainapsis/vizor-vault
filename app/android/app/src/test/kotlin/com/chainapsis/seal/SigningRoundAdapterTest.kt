@@ -204,6 +204,7 @@ class SigningRoundAdapterTest {
             11 to VaultFailureCode.NETWORK_MISMATCH,
             21 to VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED, 3 to VaultFailureCode.BINDING_MISMATCH,
             1 to VaultFailureCode.INVALID_INPUT, 8 to VaultFailureCode.SIGNING_FAILED,
+            26 to VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE,
             9 to VaultFailureCode.STORAGE, 99 to VaultFailureCode.NATIVE)) {
             val f = Fixture(); f.native.hiddenStatus = status
             val alias = f.capture()
@@ -481,6 +482,7 @@ class SigningRoundAdapterTest {
             1 to VaultFailureCode.INVALID_INPUT, 3 to VaultFailureCode.BINDING_MISMATCH,
             8 to VaultFailureCode.SIGNING_FAILED, 11 to VaultFailureCode.NETWORK_MISMATCH,
             23 to VaultFailureCode.UNSUPPORTED_VERSION,
+            26 to VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE,
         )) {
             val f = Fixture()
             val alias = f.coordinator.start(f.id).getOrThrow().handle

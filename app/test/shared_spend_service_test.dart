@@ -675,6 +675,7 @@ void main() {
       'signing_failed',
       'unsupported_request',
       'unsupported_version',
+      'round_continuation_unavailable',
     ]) {
       final refusal = SharedSpendEvent.fromNative(
         _event('error', {'code': code}),
@@ -851,6 +852,10 @@ void main() {
         ('unsupported_version', 'unsupported_version'),
         ('vault_unsupported_request', 'unsupported_request'),
         ('vault_unsupported_version', 'unsupported_version'),
+        (
+          'vault_round_continuation_unavailable',
+          'round_continuation_unavailable',
+        ),
         ('vault_consensus_branch_expiry', 'consensus_branch_expiry'),
       ]) {
         messenger.setMockMethodCallHandler(

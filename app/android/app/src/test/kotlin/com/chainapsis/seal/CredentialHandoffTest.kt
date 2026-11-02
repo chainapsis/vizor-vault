@@ -75,6 +75,30 @@ class CredentialHandoffTest {
         }
     }
 
+    @Test fun inactiveAndBusyRefusalsKeepTheirCauseWithoutRevokingAnotherHandoff() {
+        for (purpose in listOf("entry", "phraseReveal", "creation", "signing", "retirement")) {
+            val f = Harness(); f.foreground = false
+            fun attempt(): VaultFailureCode {
+                var failure: Throwable? = null
+                val completed: (Result<CredentialHandoffTicket>) -> Unit = { failure = it.exceptionOrNull() }
+                if (purpose in setOf("entry", "signing")) f.handoff.begin(purpose,
+                    if (purpose == "entry") null else "ab".repeat(32), 100, completed)
+                else f.handoff.beginNative(purpose, 100, completed)
+                return (failure as VaultFailure).code
+            }
+            assertEquals(VaultFailureCode.INACTIVE, attempt())
+            assertTrue(f.payloads.isEmpty()); assertEquals(0, f.revoked)
+            f.foreground = true
+            val original = f.begin(purpose)
+            assertEquals(VaultFailureCode.BUSY, attempt())
+            assertEquals(1, f.payloads.size); assertEquals(0, f.revoked)
+            assertTrue(f.handoff.launched(original))
+            var delivered = false
+            f.handoff.complete(original) { delivered = true }
+            assertTrue(delivered)
+        }
+    }
+
     @Test fun reservationAndPositiveBeginAcknowledgementDoNotExemptPause() {
         val f = Harness()
         val ticket = f.begin()

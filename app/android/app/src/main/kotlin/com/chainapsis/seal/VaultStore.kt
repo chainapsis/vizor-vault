@@ -1124,6 +1124,7 @@ internal class AndroidVaultStore(
                     } else VaultFailureCode.CUSTODY_CORRUPT)
                     22 -> throw VaultFailure(VaultFailureCode.UNSUPPORTED_REQUEST)
                     23 -> throw VaultFailure(VaultFailureCode.UNSUPPORTED_VERSION)
+                    26 -> throw VaultFailure(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE)
                     else -> throw VaultFailure(VaultFailureCode.NATIVE)
                 }
                 if (packet.size == 4) throw VaultFailure(VaultFailureCode.NATIVE)

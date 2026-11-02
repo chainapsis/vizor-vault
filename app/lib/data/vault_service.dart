@@ -32,7 +32,11 @@ enum VaultInspectionCode {
   inspectionDenied('APP-I07', VaultState.unavailable),
   inspectionExpired('APP-I08', VaultState.unavailable),
   networkMismatch('APP-I09', VaultState.unavailable),
-  entryAuthenticationRequired('APP-I10', VaultState.unavailable);
+  entryAuthenticationRequired('APP-I10', VaultState.unavailable),
+  authenticationFailed('APP-I11', VaultState.unavailable),
+  authenticationLocked('APP-I12', VaultState.unavailable),
+  authenticationTimeout('APP-I13', VaultState.unavailable),
+  authenticationUnavailable('APP-I14', VaultState.unavailable);
 
   const VaultInspectionCode(this.wireId, this.state);
 
@@ -57,6 +61,11 @@ enum VaultInspectionCode {
         NativeFailureKind.expired => inspectionExpired,
         NativeFailureKind.networkMismatch => networkMismatch,
         NativeFailureKind.authenticationRequired => entryAuthenticationRequired,
+        NativeFailureKind.authenticationFailed => authenticationFailed,
+        NativeFailureKind.authenticationLocked => authenticationLocked,
+        NativeFailureKind.authenticationTimeout => authenticationTimeout,
+        NativeFailureKind.authenticationUnavailable =>
+          authenticationUnavailable,
         _ => channelUnavailable,
       };
 }

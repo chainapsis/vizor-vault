@@ -328,6 +328,7 @@ final class UnifiedScanTests: XCTestCase {
       (11, .networkMismatch), (13, .resourceLimit), (19, .unsupportedAddress),
       (20, .consensusBranchExpiry), (21, .oneTimeAddressVerificationDisabled),
       (22, .unsupportedRequest), (23, .unsupportedVersion),
+      (26, .roundContinuationUnavailable),
     ] {
       let rig = Rig(begin: begin())
       rig.roundNative = roundFailure(status)
@@ -345,6 +346,11 @@ final class UnifiedScanTests: XCTestCase {
       XCTAssertEqual(rig.spendAdoptCalls, 0)
       XCTAssertFalse(rig.coordinator.ownsSelectedCapture(handle: selected))
       retireNewAdmission(rig, response: started)
+      let expectedCode = failure.channelCode.replacingOccurrences(of: "vault_", with: "")
+      XCTAssertTrue(rig.events.contains {
+        $0["phase"] as? String == "error" &&
+          ($0["result"] as? [String: Any])?["code"] as? String == expectedCode
+      })
     }
   }
 
@@ -932,6 +938,43 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertEqual(Set(result?.keys.map { $0 } ?? []), ["code", "detectedNetwork"])
     XCTAssertEqual(result?["code"] as? String, "unsupported_qr")
     XCTAssertTrue(result?["detectedNetwork"] is NSNull)
+  }
+
+  func testPaymentLinkGuidanceNeverSelectsAnAddressOrStartsSigning() throws {
+    let cases: [(String, String)] = [
+      ("zcash:u1publicfixture?amount=1", "payment_link"),
+      ("zcash:t1publicfixture", "payment_link"),
+      ("ZCASH:u1publicfixture", "unsupported_qr"),
+      ("zcash :u1publicfixture", "unsupported_qr"),
+      ("zcash%3Au1publicfixture", "unsupported_qr"),
+      ("https://example.invalid/zcash:u1publicfixture", "unsupported_qr"),
+      ("zcash:", "unsupported_qr"),
+      ("zcash:u1publicfixture\n", "unsupported_qr"),
+      ("zcash:\u{0000}publicfixture", "unsupported_qr"),
+      ("zcash:é", "unsupported_qr"),
+    ]
+    for purpose in [IOSUnifiedScanCommand.Purpose.any, .address] {
+      for (fragment, expected) in cases {
+        let rig = Rig(begin: begin(), validateAddress: { _ in false })
+        let started = try rig.coordinator.start(id: id, purpose: purpose).get()
+        let alias = started["handle"] as! String
+        XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: fragment), .unsupported)
+        XCTAssertEqual(rig.events.count, 1)
+        XCTAssertEqual(rig.events.first?["phase"] as? String, "unsupported")
+        let result = try XCTUnwrap(rig.events.first?["result"] as? [String: Any])
+        XCTAssertEqual(Set(result.keys), ["code", "detectedNetwork"])
+        XCTAssertEqual(result["code"] as? String, expected)
+        XCTAssertTrue(result["detectedNetwork"] is NSNull)
+        XCTAssertEqual(rig.spendNativeCalls, 0)
+        XCTAssertEqual(rig.prepareRoundCalls, 0)
+        XCTAssertEqual(rig.spendAdoptCalls, 0)
+        XCTAssertEqual(rig.roundAdoptCalls, 0)
+        XCTAssertNil(rig.adoptedOwner)
+        XCTAssertNil(rig.roundAdoptedOwner)
+        XCTAssertTrue(rig.coordinator.hasOwner)
+        retireNewAdmission(rig, response: started)
+      }
+    }
   }
 
   func testGuidanceReplacesOnlyDifferentConsecutiveKeysAndKeepsNetworkCause() throws {

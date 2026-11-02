@@ -958,6 +958,44 @@ void main() {
   );
 
   test(
+    'payment-link guidance stays distinct without adopting an address',
+    () async {
+      final value = rig();
+      await value.controller.start();
+
+      value.service.eventsController.add(
+        _event(
+          value.service.session,
+          'unsupported',
+          guidanceCode: 'payment_link',
+        ),
+      );
+
+      expect(value.controller.phase, UnifiedScanPhase.scanning);
+      expect(
+        value.controller.message,
+        UnifiedScanController.paymentLinkMessage,
+      );
+      expect(
+        controllerMessageText(value.controller.message!),
+        "Payment links can't be checked here. Show the plain address QR in your wallet app.",
+      );
+      expect(value.prepared, isEmpty);
+      expect(value.service.selectionAcks, isEmpty);
+
+      value.service.eventsController.add(
+        _event(value.service.session, 'unsupported'),
+      );
+      expect(
+        value.controller.message,
+        UnifiedScanController.unsupportedMessage,
+      );
+      expect(value.controller.phase, UnifiedScanPhase.scanning);
+      await value.controller.close();
+    },
+  );
+
+  test(
     'inactive scanning keeps only the newest guidance before resume',
     () async {
       final value = rig();
@@ -1068,6 +1106,12 @@ void main() {
         (
           'one_time_address_verification_disabled',
           SharedRequestController.oneTimeAddressVerificationDisabledMessage,
+        ),
+        (
+          'round_continuation_unavailable',
+          const ControllerMessage(
+            ControllerMessageCode.roundContinuationUnavailable,
+          ),
         ),
         (
           'unsupported_request',

@@ -17,6 +17,31 @@ class UnifiedScanContractTest {
     private fun spend(status: Int = 4, unique: Int = 1, expected: Int = 2) =
         ByteBuffer.allocate(44).putInt(status).put(ByteArray(32) { 5 }).putInt(unique).putInt(expected).array()
 
+    @Test fun closedRoundContinuationKeepsItsLocalReasonAndRejectsPayloadOnRefusal() {
+        assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, unifiedFailure(26))
+        val lease = ByteBuffer.allocate(44).putInt(26).array()
+        val leaseFailure = runCatching { consumeUnifiedLease(lease, 10) }.exceptionOrNull() as VaultFailure
+        assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, leaseFailure.code)
+        assertTrue(lease.all { it == 0.toByte() })
+        val packet = ByteBuffer.allocate(56).putInt(26).array()
+        val failure = runCatching { UnifiedRoundAdoption.consume(packet, AndroidQrLifetime.Untimed, 10) }
+            .exceptionOrNull() as VaultFailure
+        assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, failure.code)
+        assertTrue(packet.all { it == 0.toByte() })
+        for (status in listOf(24, 25, 27)) {
+            val unknown = ByteBuffer.allocate(56).putInt(status).array()
+            assertEquals(VaultFailureCode.STORAGE, (runCatching {
+                UnifiedRoundAdoption.consume(unknown, AndroidQrLifetime.Untimed, 10)
+            }.exceptionOrNull() as VaultFailure).code)
+            assertTrue(unknown.all { it == 0.toByte() })
+        }
+        val withPayload = ByteBuffer.allocate(56).putInt(26).put(1).array()
+        assertEquals(VaultFailureCode.STORAGE, (runCatching {
+            UnifiedRoundAdoption.consume(withPayload, AndroidQrLifetime.Untimed, 10)
+        }.exceptionOrNull() as VaultFailure).code)
+        assertTrue(withPayload.all { it == 0.toByte() })
+    }
+
     @Test fun exactMethodsRequireNonzeroIdentitiesPositiveIntegerGenerationAndClosedKeys() {
         assertNotNull(UnifiedScanCommand.parse("startUnifiedScan", mapOf("version" to 2, "id" to id, "purpose" to "any")))
         for (method in listOf("adoptUnifiedScan", "cancelUnifiedScan", "acknowledgeUnifiedScanCancelledHidden")) {

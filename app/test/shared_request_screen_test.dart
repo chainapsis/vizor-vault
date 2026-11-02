@@ -24,6 +24,7 @@ import 'package:vault/ui/lazy_qr_frame_player.dart';
 import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/review_details_components.dart';
 import 'package:vault/ui/review_route.dart';
+import 'package:vault/ui/review_presentation.dart';
 import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
@@ -39,6 +40,7 @@ import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/signing_round_display_fixtures.dart';
 import 'support/vault_icon_finders.dart';
 
 const _channel = MethodChannel('com.chainapsis.seal/native');
@@ -51,6 +53,9 @@ const _vault2064Capture = bool.fromEnvironment(
   'VAULT2064_SEND_DETAILS_CAPTURE',
 );
 const _vault2064ProductRevision = '92bd3b6b053eae7fddbb77b84f89d5b0d447272e';
+const _vault2090FinancialCapture = bool.fromEnvironment(
+  'VAULT2090_FINANCIAL_CAPTURE',
+);
 
 final _review = jsonDecode(
   File('test/fixtures/spend_v2_review.json').readAsStringSync(),
@@ -631,6 +636,52 @@ Future<void> _captureRouteGuidance(
   await tester.pumpAndSettle();
 }
 
+Future<void> _captureFinancialShieldingSegments(
+  WidgetTester tester, {
+  required GlobalKey boundaryKey,
+  required CaptureViewport viewport,
+  required int memberCount,
+  required int shieldedValueIncreaseZat,
+  required String approvalLabel,
+}) async {
+  final scrollable = find
+      .descendant(
+        of: find.byKey(const ValueKey('shared-request-scroll')),
+        matching: find.byType(Scrollable),
+      )
+      .first;
+  final position = tester.state<ScrollableState>(scrollable).position;
+  final maxScrollExtent = position.maxScrollExtent;
+  final segments = <(String, double)>[
+    ('top', 0),
+    if (maxScrollExtent > 1) ...[
+      ('middle', maxScrollExtent / 2),
+      ('end', maxScrollExtent),
+    ],
+  ];
+  for (final (segment, offset) in segments) {
+    position.jumpTo(offset);
+    await _pumpFrames(tester);
+    await captureDesignSurface(
+      tester,
+      boundaryKey: boundaryKey,
+      scenario: 'vault2090-shielding-$memberCount-members-$segment',
+      viewport: viewport,
+      primaryControls: [approvalLabel],
+      evidence: {
+        'presentationOnly': true,
+        'memberCount': memberCount,
+        'shieldedValueIncreaseZat': shieldedValueIncreaseZat,
+        'companionLabel':
+            'Shielded amount ${formatReviewZecAmount(shieldedValueIncreaseZat)}',
+        'scrollSegment': segment,
+        'scrollOffset': position.pixels,
+        'maxScrollExtent': maxScrollExtent,
+      },
+    );
+  }
+}
+
 Future<void> _captureVault2064SendDetails(
   WidgetTester tester,
   _ScreenRig rig,
@@ -763,6 +814,16 @@ void main() {
       controllerMessageText(
         const ControllerMessage(
           ControllerMessageCode.unsupportedRequestVersion,
+        ),
+      ),
+      false,
+    ),
+    (
+      'round_continuation_unavailable',
+      ScreenCopy.requestUnavailable,
+      controllerMessageText(
+        const ControllerMessage(
+          ControllerMessageCode.roundContinuationUnavailable,
         ),
       ),
       false,
@@ -1356,6 +1417,335 @@ void main() {
       },
     );
   }
+
+  for (final count in [2, 3]) {
+    testWidgets('$count-member shielding uses the verified aggregate', (
+      tester,
+    ) async {
+      const viewport = (
+        name: '390-light',
+        size: Size(390, 844),
+        textScale: 1.0,
+        brightness: Brightness.light,
+      );
+      if (_vault2090FinancialCapture) {
+        configureCaptureViewport(tester, viewport, safeArea: true);
+      }
+      late RecordingSharedSpendService service;
+      service = RecordingSharedSpendService(
+        canonicalRound: true,
+        roundReviewBuilder: (id) => shieldingRoundMembersForDisplay(
+          service.defaultRoundReview(id),
+          count: count,
+        ),
+      )..installChannel();
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: _AllowedCamera(),
+      );
+      addTearDown(() async {
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+      await controller.start();
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: SharedRequestScreen(
+              controller: controller,
+              onExit: controller.close,
+              cameraBuilder: _CameraPreview().build,
+              presentationService: _PresentationService(),
+            ),
+          ),
+        ),
+      );
+      service.emitScanReady(controller.operationId!, remainingMs: 300000);
+      await _pumpFrames(tester);
+      await _finishScanCompletion(tester);
+      final round = (controller.review! as SharedRoundReviewReady).review;
+      final amount = formatReviewZecAmount(round.shieldedValueIncreaseZat);
+      final approvalLabel = ScreenCopy.slideTo(
+        ScreenCopy.protectAmountVerb(amount),
+      );
+
+      expect(round.allMembersShielding, isTrue);
+      expect(round.shieldedValueIncreaseZat, count * 90000);
+      expect(find.text(ScreenCopy.youShield), findsOneWidget);
+      expect(find.text(ScreenCopy.transactionCount(count)), findsOneWidget);
+      expect(find.text(ScreenCopy.retainedPublicInputPrivacy), findsOneWidget);
+      expect(
+        tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+        approvalLabel,
+      );
+      expect(find.bySemanticsLabel(approvalLabel), findsOneWidget);
+      if (_vault2090FinancialCapture) {
+        await _captureFinancialShieldingSegments(
+          tester,
+          boundaryKey: boundary,
+          viewport: viewport,
+          memberCount: count,
+          shieldedValueIncreaseZat: round.shieldedValueIncreaseZat,
+          approvalLabel: approvalLabel,
+        );
+      }
+      await _closeController(tester, controller);
+    });
+  }
+
+  if (_vault2090FinancialCapture) {
+    for (final viewport in captureViewports.where(
+      (candidate) => candidate.name != '390-light',
+    )) {
+      for (final count in [2, 3]) {
+        testWidgets('capture $count-member shielding ${viewport.name}', (
+          tester,
+        ) async {
+          configureCaptureViewport(tester, viewport, safeArea: true);
+          late RecordingSharedSpendService service;
+          service = RecordingSharedSpendService(
+            canonicalRound: true,
+            roundReviewBuilder: (id) => shieldingRoundMembersForDisplay(
+              service.defaultRoundReview(id),
+              count: count,
+            ),
+          )..installChannel();
+          final controller = SharedRequestController(
+            service,
+            waitForHiddenFrame: () async {},
+            camera: _AllowedCamera(),
+          );
+          addTearDown(() async {
+            if (controller.hasOwner) {
+              await controller.close(terminal: true);
+            }
+            controller.dispose();
+            await service.dispose();
+          });
+          await controller.start();
+          final boundary = GlobalKey();
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: boundary,
+              child: MaterialApp(
+                theme: buildAppTheme(Brightness.light),
+                darkTheme: buildAppTheme(Brightness.dark),
+                themeMode: ThemeMode.system,
+                home: SharedRequestScreen(
+                  controller: controller,
+                  onExit: controller.close,
+                  cameraBuilder: _CameraPreview().build,
+                  presentationService: _PresentationService(),
+                ),
+              ),
+            ),
+          );
+          service.emitScanReady(controller.operationId!, remainingMs: 300000);
+          await _pumpFrames(tester);
+          await _finishScanCompletion(tester);
+          expect(controller.phase, RequestPhase.reviewing);
+          final round = (controller.review! as SharedRoundReviewReady).review;
+          final amount = formatReviewZecAmount(round.shieldedValueIncreaseZat);
+          final approvalLabel = ScreenCopy.slideTo(
+            ScreenCopy.protectAmountVerb(amount),
+          );
+
+          expect(round.allMembersShielding, isTrue);
+          expect(find.text(ScreenCopy.youShield), findsOneWidget);
+          expect(
+            find.text(ScreenCopy.retainedPublicInputPrivacy),
+            findsOneWidget,
+          );
+          expect(find.bySemanticsLabel(approvalLabel), findsOneWidget);
+          await _captureFinancialShieldingSegments(
+            tester,
+            boundaryKey: boundary,
+            viewport: viewport,
+            memberCount: count,
+            shieldedValueIncreaseZat: round.shieldedValueIncreaseZat,
+            approvalLabel: approvalLabel,
+          );
+          await _closeController(tester, controller);
+        });
+      }
+    }
+  }
+
+  testWidgets('zero-value external round uses send intent and action', (
+    tester,
+  ) async {
+    late RecordingSharedSpendService service;
+    service = RecordingSharedSpendService(
+      canonicalRound: true,
+      roundReviewBuilder: (id) => zeroExternalPaymentRoundMembersForDisplay(
+        service.defaultRoundReview(id),
+        count: 2,
+      ),
+    )..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+    await controller.start();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: SharedRequestScreen(
+          controller: controller,
+          onExit: controller.close,
+          cameraBuilder: _CameraPreview().build,
+          presentationService: _PresentationService(),
+        ),
+      ),
+    );
+    service.emitScanReady(controller.operationId!, remainingMs: 300000);
+    await _pumpFrames(tester);
+    await _finishScanCompletion(tester);
+    final round = (controller.review! as SharedRoundReviewReady).review;
+    final approvalLabel = ScreenCopy.slideTo(
+      ScreenCopy.sendAmountVerb(formatReviewZecAmount(0)),
+    );
+
+    expect(round.externalOutgoingZat, 0);
+    expect(round.hasExternalPayment, isTrue);
+    expect(find.text(ScreenCopy.youSend), findsOneWidget);
+    expect(find.text(ScreenCopy.privateIntent), findsOneWidget);
+    expect(
+      tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+      approvalLabel,
+    );
+    expect(find.bySemanticsLabel(approvalLabel), findsOneWidget);
+    expect(find.text(ScreenCopy.movedWithinWallet), findsNothing);
+    await _closeController(tester, controller);
+  });
+
+  testWidgets('single owned-external payment preserves its verified amount', (
+    tester,
+  ) async {
+    final source = jsonDecode(
+      File('test/fixtures/output-roles/self-mainnet.native-review.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
+    late RecordingSharedSpendService service;
+    service = RecordingSharedSpendService(
+      canonicalRound: true,
+      roundReviewBuilder: (id) => {
+        ...source,
+        'operation_id': id,
+        'review_binding': sharedSpendFixtureHandle,
+      },
+    )..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+      expectedNetwork: SpendNetwork.mainnet,
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+    await controller.start();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: SharedRequestScreen(
+          controller: controller,
+          onExit: controller.close,
+          cameraBuilder: _CameraPreview().build,
+          presentationService: _PresentationService(),
+        ),
+      ),
+    );
+    service.emitScanReady(controller.operationId!, remainingMs: 300000);
+    await _pumpFrames(tester);
+    await _finishScanCompletion(tester);
+    expect(controller.phase, RequestPhase.reviewing);
+    expect(controller.review, isA<SharedRoundReviewReady>());
+    final round = (controller.review! as SharedRoundReviewReady).review;
+    final review = round.members.single.review.review;
+    final amount = review.payments.single.amountZat;
+
+    expect(review.payments.single.role, SpendOutputRole.ownedExternalPayment);
+    expect(amount, greaterThan(0));
+    expect(round.externalOutgoingZat, 0);
+    expect(round.paymentOutputZat, amount);
+    expect(find.text(ScreenCopy.youSend), findsOneWidget);
+    expect(find.text(ScreenCopy.retainedCrossPoolPrivacy), findsOneWidget);
+    final approvalLabel = ScreenCopy.slideTo(
+      ScreenCopy.sendAmountVerb(formatReviewZecAmount(amount)),
+    );
+    expect(
+      tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+      approvalLabel,
+    );
+    expect(find.bySemanticsLabel(approvalLabel), findsOneWidget);
+    await _closeController(tester, controller);
+  });
+
+  testWidgets('multi-member internal move uses the verified aggregate', (
+    tester,
+  ) async {
+    late RecordingSharedSpendService service;
+    service = RecordingSharedSpendService(
+      canonicalRound: true,
+      roundReviewBuilder: (id) => internalMoveRoundMembersForDisplay(
+        service.defaultRoundReview(id),
+        count: 2,
+      ),
+    )..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+    await controller.start();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: SharedRequestScreen(
+          controller: controller,
+          onExit: controller.close,
+          cameraBuilder: _CameraPreview().build,
+          presentationService: _PresentationService(),
+        ),
+      ),
+    );
+    service.emitScanReady(controller.operationId!, remainingMs: 300000);
+    await _pumpFrames(tester);
+    await _finishScanCompletion(tester);
+    final round = (controller.review! as SharedRoundReviewReady).review;
+    final amount = formatReviewZecAmount(round.internalOutputZat);
+    final approvalLabel = ScreenCopy.slideTo(ScreenCopy.moveAmountVerb(amount));
+
+    expect(round.allMembersInternalMove, isTrue);
+    expect(round.internalOutputZat, 2 * 990000);
+    expect(find.text(ScreenCopy.youMove), findsOneWidget);
+    expect(find.text(ScreenCopy.movedWithinWallet), findsOneWidget);
+    expect(
+      tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+      approvalLabel,
+    );
+    expect(find.bySemanticsLabel(approvalLabel), findsOneWidget);
+    await _closeController(tester, controller);
+  });
   testWidgets('common request remaining round owns the sole header close', (
     tester,
   ) async {

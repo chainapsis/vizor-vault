@@ -778,6 +778,19 @@ class RecoveryInputPresentationTest {
     @Test fun exhaustedDiceBackupActionStartsANewBaseWithoutClosingTheOverlay() =
         checkWordScreen(AndroidRecoverySession.Mode.CREATE_DICE, confirmed = true, backupFailure = 25)
 
+    @Test fun exhaustedBackupCloseKeepsItsDistinctDefinitelyUnsavedResultAfterExactCleanup() {
+        for (mode in listOf(AndroidRecoverySession.Mode.CREATE, AndroidRecoverySession.Mode.CREATE_DICE)) {
+            checkWordScreen(mode, confirmed = true, backupFailure = 25, exhaustedExit = "close")
+        }
+    }
+
+    @Test fun exhaustedBackupBackDelegateKeepsTheSameDefinitelyUnsavedResult() {
+        for (mode in listOf(AndroidRecoverySession.Mode.CREATE, AndroidRecoverySession.Mode.CREATE_DICE)) {
+            // Both MainActivity Back handlers delegate to this exact overlay.close().
+            checkWordScreen(mode, confirmed = true, backupFailure = 25, exhaustedExit = "back")
+        }
+    }
+
     @Test fun recoveryAuthenticationFailureOffersOneExplicitRetryWithoutRecreatingWords() {
         for (code in listOf(VaultFailureCode.AUTHENTICATION_CANCELLED, VaultFailureCode.AUTHENTICATION_FAILED,
             VaultFailureCode.AUTHENTICATION_LOCKED, VaultFailureCode.AUTHENTICATION_TIMEOUT,
@@ -788,7 +801,7 @@ class RecoveryInputPresentationTest {
 
     private fun checkWordScreen(mode: AndroidRecoverySession.Mode, confirmed: Boolean = false,
                                 keepAwake: Boolean = false, backupFailure: Int? = null,
-                                authenticationFailure: VaultFailureCode? = null) {
+                                authenticationFailure: VaultFailureCode? = null, exhaustedExit: String? = null) {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
         val fonts = repositoryFontAssets()
@@ -906,6 +919,19 @@ class RecoveryInputPresentationTest {
                     assertTrue(activity.getString(R.string.native_recovery_confirmation_exhausted) in labels)
                     assertEquals("Create a new wallet", primary.text.toString())
                     assertTrue(primary.isEnabled)
+                    if (exhaustedExit != null) {
+                        if (exhaustedExit == "close") overlay.findViewById<View>(R.id.vault_native_recovery_close).performClick()
+                        else overlay.close()
+                        assertEquals(VaultFailureCode.BACKUP_EXHAUSTED,
+                            (completions.single().exceptionOrNull() as VaultFailure).code)
+                        assertEquals(AndroidRecoverySession.Phase.CLOSED, session.phase)
+                        assertNull(overlay.parent)
+                        assertEquals(0, session.answerCount)
+                        assertFalse(native.owned)
+                        primary.performClick()
+                        assertEquals(1, completions.size)
+                        return
+                    }
                     native.wordValue = 7
                     primary.performClick()
                     assertTrue(completions.isEmpty())

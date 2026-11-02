@@ -23,6 +23,7 @@ const _stableUnifiedFailureCodes = {
   'consensus_branch_expiry',
   'unsupported_request',
   'unsupported_version',
+  'round_continuation_unavailable',
   'one_time_address_verification_disabled',
   'storage',
   'native',
@@ -150,6 +151,7 @@ sealed class UnifiedScanEvent {
     final result = _exactMap(value, const {'code', 'detectedNetwork'});
     final code = switch (result['code']) {
       'unsupported_qr' => UnifiedScanGuidanceCode.unsupportedQr,
+      'payment_link' => UnifiedScanGuidanceCode.paymentLink,
       'address_malformed' => UnifiedScanGuidanceCode.addressMalformed,
       'address_too_long' => UnifiedScanGuidanceCode.addressTooLong,
       'address_too_long_wrong_network' =>
@@ -167,6 +169,7 @@ sealed class UnifiedScanEvent {
     };
     final valid = switch (code) {
       UnifiedScanGuidanceCode.unsupportedQr ||
+      UnifiedScanGuidanceCode.paymentLink ||
       UnifiedScanGuidanceCode.addressMalformed => detected == null,
       UnifiedScanGuidanceCode.addressTooLong =>
         detected == UnifiedScanDetectedNetwork.mainnet ||
@@ -213,6 +216,7 @@ sealed class UnifiedScanEvent {
 
 enum UnifiedScanGuidanceCode {
   unsupportedQr,
+  paymentLink,
   addressMalformed,
   addressTooLong,
   addressTooLongWrongNetwork,

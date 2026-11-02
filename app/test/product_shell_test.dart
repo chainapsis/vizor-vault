@@ -1188,6 +1188,42 @@ void main() {
       },
     );
 
+    testWidgets('connection introduction precedes the hidden-response reminder', (
+      tester,
+    ) async {
+      await pumpLockedHome(tester);
+      final app = tester
+          .widget<ProductShell>(find.byType(ProductShell))
+          .controller;
+      app
+        ..connectionIntroductionPending = true
+        ..recoveryMessage = AppMessage.responseHiddenCheckWallet
+        ..notifyListeners();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('home-guidance-introduction')),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'The response is hidden. Check your wallet app before signing again.',
+        ),
+        findsNothing,
+      );
+
+      app
+        ..connectionIntroductionPending = false
+        ..notifyListeners();
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'The response is hidden. Check your wallet app before signing again.',
+        ),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('presents the actual account above its signing hero', (
       tester,
     ) async {
@@ -1766,6 +1802,35 @@ void main() {
         },
       );
     }
+
+    testWidgets('connection warning precedes the hidden-response reminder', (
+      tester,
+    ) async {
+      final warning = ConnectionObservation.fromNative({
+        'version': 1,
+        'support': 'observed',
+        'airplaneMode': 'off',
+        'wifi': 'on',
+        'bluetooth': 'off',
+        'usbDebugging': 'unknown',
+      });
+      await mount(tester, ConnectionFake()..result = warning);
+      final app = tester
+          .widget<ProductShell>(find.byType(ProductShell))
+          .controller;
+      app
+        ..recoveryMessage = AppMessage.responseHiddenCheckWallet
+        ..notifyListeners();
+      await tester.pumpAndSettle();
+
+      expect(find.text(warning.warning!), findsOneWidget);
+      expect(
+        find.text(
+          'The response is hidden. Check your wallet app before signing again.',
+        ),
+        findsNothing,
+      );
+    });
 
     testWidgets(
       'Android preparation shows observed tiles without gating setup',

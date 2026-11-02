@@ -568,7 +568,11 @@ final class IOSUnifiedScanCoordinator {
         case 3:
           guard publishGuidance(("address_malformed", nil), on: current) else { return .inactive }
         case 4:
-          guard publishGuidance(("unsupported_qr", nil), on: current) else { return .inactive }
+          let prefix = Array("zcash:".utf8)
+          let paymentLink = bytes.count > prefix.count && bytes.starts(with: prefix) &&
+            bytes.allSatisfy { (0x21...0x7e).contains($0) }
+          let guidance = paymentLink ? "payment_link" : "unsupported_qr"
+          guard publishGuidance((guidance, nil), on: current) else { return .inactive }
         default:
           retireNeutral(current, failure: .storage); return .inactive
         }
@@ -802,7 +806,7 @@ final class IOSUnifiedScanCoordinator {
               let result else {
           fail(self.operation === current ? .storage : .cancelled); return
         }
-        if [UInt32(1), 3, 8, 11, 13, 19, 20, 21, 22, 23].contains(result.status), !Self.nonzero(result.scan),
+        if [UInt32(1), 3, 8, 11, 13, 19, 20, 21, 22, 23, 26].contains(result.status), !Self.nonzero(result.scan),
            result.unique_fragments == 0, result.expected_fragments == 0,
            result.lifetime_kind == 0, result.remaining_ms == 0,
            result.frame_state == 0 {

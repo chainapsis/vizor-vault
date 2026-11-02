@@ -410,6 +410,7 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     var viewingReady = false
     var viewingPrepares = 0
     var viewingInvalidates = 0
+    var viewingCancelStatus = 0
     val viewingInvalidateStatuses = ArrayDeque<Int>()
     var passphrasePrepares = 0
     var passphrasePrepareStatus = 0
@@ -420,7 +421,7 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         return 0
     }
     override fun viewingInstallCommit(token: ByteArray): Int { viewingReady = true; return 0 }
-    override fun viewingInstallCancel(token: ByteArray): Int = 0
+    override fun viewingInstallCancel(token: ByteArray): Int = viewingCancelStatus
     override fun viewingInvalidate(): Int {
         viewingInvalidates++
         val status = viewingInvalidateStatuses.removeFirstOrNull() ?: 0

@@ -630,6 +630,69 @@ final class RecoveryTests: XCTestCase {
     wait(for: [done], timeout: 8)
   }
 
+  func testSetupCloseReportsExhaustionOnlyAfterThreeFailedBackupChecks() throws {
+    for exhausted in [false, true] {
+      for closeWithButton in [false, true] {
+        let shown = expectation(description: "setup close state shown")
+        let done = expectation(description: "setup close result after dismissal")
+        let native = RecoveryFaultNative(); native.publicDisplay = true
+        native.confirmationResults = [
+          VaultBackupCheckResult(status: 24, attempts_remaining: 2),
+          VaultBackupCheckResult(status: 24, attempts_remaining: 1),
+          VaultBackupCheckResult(status: 25, attempts_remaining: 0),
+        ]
+        let committer = ManualRecoveryCommitter()
+        var completions = 0
+        var ui: NativeRecoveryTestUI!
+        try onMain {
+          ui = try NativeRecoveryTestUI(IOSRecoveryViewController(testMode: .create, native: native,
+            committer: committer, capture: { .safe }) { result in
+            completions += 1
+            self.assertFailure(result, exhausted ? .backupExhausted : .cancelled)
+            done.fulfill()
+          }, shown: { shown.fulfill() })
+        }
+        wait(for: [shown], timeout: 8)
+        try onMain {
+          if exhausted {
+            try ui.click(IOSNativeCopy.wroteAllRecoveryWords)
+            for _ in 0..<3 {
+              try fillPublicConfirmation(ui)
+              try ui.click(IOSNativeCopy.confirmBackupAction)
+            }
+            XCTAssertNotNil(NativeRecoveryTestUI.descendants(ui.controller.view).first {
+              $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryConfirmationExhausted
+            })
+            XCTAssertEqual(native.exhaustedRetirements, 1)
+          }
+          if closeWithButton {
+            let close = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+              .compactMap { $0 as? UIButton }.first {
+                $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryCancel
+              })
+            close.sendActions(for: .touchUpInside)
+          } else {
+            ui.presenter.dismiss(animated: false)
+          }
+          XCTAssertTrue(ui.controller.testShieldVisible)
+          XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
+            .compactMap { $0 as? IOSSecretWordCell }.allSatisfy { $0.accessibilityValue == nil })
+          XCTAssertNil(committer.token)
+        }
+        wait(for: [done], timeout: 8)
+        onMain {
+          ui.controller.close()
+          XCTAssertEqual(completions, 1)
+          XCTAssertEqual(native.confirmationChecks, exhausted ? 3 : 0)
+          XCTAssertEqual(native.resets, 0)
+          if exhausted { XCTAssertEqual(native.aborts, 0) }
+          XCTAssertNil(committer.token)
+          ui.hide()
+        }
+      }
+    }
+  }
+
   func testBackupConfirmationFailureCatalog() throws {
     #if VAULT_NATIVE_POLISH_CAPTURE
     XCTAssertEqual(NativePolishCapture.n1Profiles.count, 4, "2088 needs both 390 and compact profiles")

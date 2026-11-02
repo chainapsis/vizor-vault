@@ -302,6 +302,8 @@ private class SyntheticVaultSessions : VaultNativeSessions {
 }
 
 private class RecordingCredentialHandoff : CredentialHandoff {
+    var rejection: VaultFailureCode? = null
+    var acceptsLaunch = true
     var dartBegins = 0
     var nativeBegins = 0
     override fun begin(
@@ -311,6 +313,7 @@ private class RecordingCredentialHandoff : CredentialHandoff {
         completion: (Result<CredentialHandoffTicket>) -> Unit,
     ) {
         dartBegins++
+        rejection?.let { completion(Result.failure(VaultFailure(it))); return }
         completion(Result.success(CredentialHandoffTicket(purpose, id, "01".repeat(32))))
     }
     override fun beginNative(
@@ -319,9 +322,10 @@ private class RecordingCredentialHandoff : CredentialHandoff {
         completion: (Result<CredentialHandoffTicket>) -> Unit,
     ) {
         nativeBegins++
+        rejection?.let { completion(Result.failure(VaultFailure(it))); return }
         completion(Result.success(CredentialHandoffTicket(purpose, null, "02".repeat(32))))
     }
-    override fun launched(ticket: CredentialHandoffTicket) = true
+    override fun launched(ticket: CredentialHandoffTicket) = acceptsLaunch
     override fun complete(ticket: CredentialHandoffTicket, delivery: () -> Unit) = delivery()
     override fun revoke(ticket: CredentialHandoffTicket) = Unit
 }
@@ -353,11 +357,16 @@ class VaultCoordinatorTest {
         }
     }
 
-    @Test fun systemAuthenticationErrorsKeepExplicitCancelSeparateFromKnownFailureReasons() {
+    @Test fun systemAuthenticationErrorsKeepCancellationConsistentWithCredentialOnlyIntents() {
         assertEquals(VaultFailureCode.CANCELLED,
             vaultAuthenticationError(android.hardware.biometrics.BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED))
-        assertEquals(VaultFailureCode.AUTHENTICATION_UNAVAILABLE,
+        assertEquals(VaultFailureCode.CANCELLED,
             vaultAuthenticationError(android.hardware.biometrics.BiometricPrompt.BIOMETRIC_ERROR_CANCELED))
+        for (case in authenticationErrorCases) {
+            assertEquals("platform ${case.platformCode}", case.vault, vaultAuthenticationError(case.platformCode))
+            assertEquals("credential ${case.platformCode}", case.credential,
+                deviceCredentialAuthenticationError(case.platformCode))
+        }
         assertEquals(VaultFailureCode.AUTHENTICATION_LOCKED,
             vaultAuthenticationError(android.hardware.biometrics.BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT))
         assertEquals(VaultFailureCode.AUTHENTICATION_LOCKED,
@@ -366,6 +375,21 @@ class VaultCoordinatorTest {
             vaultAuthenticationError(android.hardware.biometrics.BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT))
         assertEquals(VaultFailureCode.AUTHENTICATION_FAILED,
             vaultAuthenticationError(android.hardware.biometrics.BiometricPrompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS))
+    }
+
+    @Test fun closedRoundContinuationSurvivesBeginAndReviewPacketsWithoutAnyAuthority() {
+        val expected = VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE
+        assertEquals(expected, VaultBeginRejection(26).code)
+        val begin = ByteBuffer.allocate(36).putInt(26).array()
+        assertEquals(expected, (runCatching { consumeNativeBeginPacket(begin) }
+            .exceptionOrNull() as VaultBeginRejection).code)
+        assertTrue(begin.all { it == 0.toByte() })
+        for (consume in listOf<(ByteArray) -> ByteArray>(
+            { consumeNativeProductPacket(it, 1024) }, ::consumeNativeDisplayPacket)) {
+            val packet = ByteBuffer.allocate(4).putInt(26).array()
+            assertEquals(expected, (runCatching { consume(packet) }.exceptionOrNull() as VaultFailure).code)
+            assertTrue(packet.all { it == 0.toByte() })
+        }
     }
 
     @Test fun credentialPromptUsesTheProductTitle() {
@@ -540,6 +564,10 @@ class VaultCoordinatorTest {
             VaultFailureCode.CANCELLED,
             VaultFailureCode.DENIED,
             VaultFailureCode.EXPIRED,
+            VaultFailureCode.AUTHENTICATION_FAILED,
+            VaultFailureCode.AUTHENTICATION_LOCKED,
+            VaultFailureCode.AUTHENTICATION_TIMEOUT,
+            VaultFailureCode.AUTHENTICATION_UNAVAILABLE,
         )) {
             AndroidViewingBootstrapState.removed()
             val f = fixture()
@@ -573,6 +601,176 @@ class VaultCoordinatorTest {
                 AndroidViewingBootstrapState.removed()
             }
         }
+    }
+
+    @Test fun platformAuthenticationErrorMatrixPreservesEachIntentAndExplicitRetry() {
+        for (intent in listOf("viewing", "phrase", "network", "shared", "round", "create", "restore")) {
+            for (case in authenticationErrorCases) {
+                AndroidViewingBootstrapState.removed()
+                var decryptions = 0
+                val f = fixture { cipher, ciphertext -> decryptions++; cipher.doFinal(ciphertext) }
+                val creating = intent in setOf("create", "restore")
+                val signing = intent in setOf("shared", "round")
+                val context = "$intent/platform ${case.platformCode}"
+                try {
+                    if (!creating) f.existingVault()
+                    val deadline = f.scheduler.now() + if (creating) 300_000 else 120_000
+                    val begin = {
+                        when (intent) {
+                            "viewing" -> f.coordinator.bootstrapViewing { f.results.add(it.map { null }) }
+                            "phrase" -> f.coordinator.revealPhrase("ab".repeat(32), deadline, {}, f.results::add)
+                            "network" -> f.coordinator.prepareNetworkEntry(ByteArray(32) { 9 }) { f.results.add(it.map { null }) }
+                            "shared" -> f.coordinator.finish("ab".repeat(32), SharedSpendProfile.SHARED_SPEND,
+                                ByteArray(32) { 8 }, deadline) { f.results.add(it.map { null }) }
+                            "round" -> f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 },
+                                ByteArray(32) { 8 }, ByteArray(32) { 9 }, deadline) { f.results.add(it.map { null }) }
+                            "create" -> f.create()
+                            "restore" -> f.coordinator.completeRestoredDraft(AndroidVaultProfile.STRONGBOX,
+                                ByteArray(32) { 7 }, deadline, f::creationRetry, f.results::add)
+                            else -> error("Unknown synthetic authentication intent")
+                        }
+                    }
+                    begin()
+                    f.scheduler.drain()
+                    val prompt = f.auth.prompts.single()
+                    assertEquals(context, 0, decryptions)
+                    prompt.failure(vaultAuthenticationError(case.platformCode))
+                    assertTrue(context, f.results.isEmpty())
+                    f.scheduler.drain()
+                    assertEquals(context, 0, decryptions)
+                    assertEquals(context, 0, f.native.viewingInvalidates)
+                    assertFalse(context, f.coordinator.hasCleanupFault)
+                    val expected = if ((creating || signing) && case.vault == VaultFailureCode.CANCELLED)
+                        VaultFailureCode.AUTHENTICATION_CANCELLED else case.vault
+                    if (creating) {
+                        assertTrue(context, f.results.isEmpty())
+                        assertEquals(context, expected, f.creationRetries.single().first)
+                        assertEquals(context, 0, f.native.confirmations + f.native.restores)
+                        assertEquals(context, 0, f.keys.deleted)
+                        assertEquals(context, deadline, f.scheduler.clock + f.scheduler.timers.single().milliseconds)
+                        assertTrue(context, f.creationRetries.single().second())
+                        assertSame(prompt.cipher, f.auth.prompts.last().cipher)
+                        f.success()
+                        assertTrue(context, f.results.single().isSuccess)
+                    } else {
+                        assertEquals(context, expected, f.failure())
+                        assertFalse(context, f.coordinator.isBusy)
+                        if (signing) {
+                            assertEquals(context, 1, if (intent == "round") f.native.roundRollbacks.size
+                                else f.sharedSpendRollbacks.size)
+                        } else {
+                            if (intent == "viewing") {
+                                assertEquals(context, expected, f.coordinator.viewingInventoryFailure())
+                                assertEquals(context, expected, f.coordinator.viewingInventoryFailure())
+                            }
+                            f.results.clear()
+                            begin()
+                            f.scheduler.drain()
+                            assertEquals(context, 2, f.auth.prompts.size)
+                            f.success()
+                            assertTrue(context, f.results.single().isSuccess)
+                        }
+                    }
+                    val completed = f.results.size
+                    prompt.queuedSuccess(prompt.cipher)
+                    prompt.queuedFailure(VaultFailureCode.CANCELLED)
+                    f.scheduler.drain()
+                    assertEquals(context, completed, f.results.size)
+                } finally { AndroidViewingBootstrapState.removed() }
+            }
+        }
+    }
+
+    @Test fun handoffRefusalBeforePromptPreservesRetryableInventoryAndNeverReadsTheKey() {
+        for (intent in listOf("viewing", "phrase", "network")) for (code in listOf(
+            VaultFailureCode.INACTIVE, VaultFailureCode.BUSY, VaultFailureCode.CANCELLED, VaultFailureCode.EXPIRED)) {
+            AndroidViewingBootstrapState.removed()
+            val f = fixture { _, _ -> error("A refused prompt cannot decrypt") }
+            try {
+                f.existingVault()
+                f.handoff.rejection = code
+                val begin = {
+                    when (intent) {
+                        "viewing" -> f.coordinator.bootstrapViewing { f.results.add(it.map { null }) }
+                        "phrase" -> f.coordinator.revealPhrase("ab".repeat(32), f.scheduler.now() + 120_000,
+                            {}, f.results::add)
+                        "network" -> f.coordinator.prepareNetworkEntry(ByteArray(32) { 9 }) { f.results.add(it.map { null }) }
+                        else -> error("Unknown synthetic admission intent")
+                    }
+                }
+                begin()
+                f.scheduler.drain()
+                val expected = if (code == VaultFailureCode.CANCELLED) VaultFailureCode.INACTIVE else code
+                assertEquals(expected, f.failure())
+                if (intent == "viewing") assertEquals(expected, f.coordinator.viewingInventoryFailure())
+                assertTrue(f.auth.prompts.isEmpty())
+                assertFalse(f.coordinator.hasCleanupFault)
+                assertEquals(0, f.native.viewingInvalidates)
+                f.results.clear()
+                f.handoff.rejection = null
+                begin()
+                f.scheduler.drain()
+                assertEquals(1, f.auth.prompts.size)
+                assertTrue(f.results.isEmpty())
+            } finally {
+                f.coordinator.retireForInactivity(); f.scheduler.drain()
+                AndroidViewingBootstrapState.removed()
+            }
+        }
+    }
+
+    @Test fun refusedPromptLaunchIsInactiveAndCannotInvalidateTheViewingInstallation() {
+        AndroidViewingBootstrapState.removed()
+        val f = fixture()
+        try {
+            f.existingVault(); f.handoff.acceptsLaunch = false
+            f.coordinator.bootstrapViewing { f.results.add(it.map { null }) }
+            f.scheduler.drain()
+            assertEquals(VaultFailureCode.INACTIVE, f.failure())
+            assertEquals(VaultFailureCode.INACTIVE, f.coordinator.viewingInventoryFailure())
+            assertEquals(1, f.auth.prompts.single().cancelled)
+            assertEquals(0, f.native.viewingPrepares + f.native.viewingInvalidates)
+            f.results.clear(); f.handoff.acceptsLaunch = true
+            f.coordinator.bootstrapViewing { f.results.add(it.map { null }) }
+            f.scheduler.drain(); f.success()
+            assertTrue(f.results.single().isSuccess)
+        } finally { AndroidViewingBootstrapState.removed() }
+    }
+
+    @Test fun genuineBootstrapKeyInvalidationDoesNotBecomeAnAuthenticationRetry() {
+        AndroidViewingBootstrapState.removed()
+        val f = fixture { _, _ -> throw android.security.keystore.KeyPermanentlyInvalidatedException() }
+        try {
+            f.existingVault()
+            f.coordinator.bootstrapViewing { f.results.add(it.map { null }) }
+            f.scheduler.drain(); f.success()
+            assertEquals(VaultFailureCode.CUSTODY_CORRUPT, f.failure())
+            assertEquals(VaultFailureCode.UNAVAILABLE, f.coordinator.viewingInventoryFailure())
+            assertEquals(1, f.native.viewingInvalidates)
+            f.results.clear()
+            f.coordinator.bootstrapViewing { f.results.add(it.map { null }) }
+            assertEquals(VaultFailureCode.UNAVAILABLE, f.failure())
+            assertEquals(1, f.auth.prompts.size)
+        } finally { AndroidViewingBootstrapState.removed() }
+    }
+
+    @Test fun uncertainBootstrapCleanupRemainsStorageAndCannotOfferAnotherPrompt() {
+        AndroidViewingBootstrapState.removed()
+        val f = fixture()
+        try {
+            f.existingVault(); f.native.viewingCancelStatus = 9
+            f.coordinator.bootstrapViewing { f.results.add(it.map { null }) }
+            f.scheduler.drain()
+            f.auth.prompts.single().failure(vaultAuthenticationError(5))
+            f.scheduler.drain()
+            assertEquals(VaultFailureCode.STORAGE, f.failure())
+            assertTrue(f.coordinator.hasCleanupFault)
+            assertEquals(VaultFailureCode.UNAVAILABLE, f.coordinator.viewingInventoryFailure())
+            f.results.clear()
+            f.coordinator.bootstrapViewing { f.results.add(it.map { null }) }
+            assertEquals(VaultFailureCode.UNAVAILABLE, f.failure())
+            assertEquals(1, f.auth.prompts.size)
+        } finally { AndroidViewingBootstrapState.removed() }
     }
 
     @Test fun everyNonDartCredentialPromptUsesOneNativeLifecycleHandoff() {

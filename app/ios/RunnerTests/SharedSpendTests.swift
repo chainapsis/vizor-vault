@@ -2555,6 +2555,7 @@ final class SharedSpendTests: XCTestCase {
       for (status, expected, malformed): (UInt32, IOSVaultFailure, Bool) in [
         (5, .expired, false), (11, .networkMismatch, false),
         (21, .oneTimeAddressVerificationDisabled, false), (21, .native, true),
+        (26, .roundContinuationUnavailable, false), (26, .native, true),
         (3, .bindingMismatch, false), (9, .storage, false), (99, .native, false)
       ] {
         let id = String(repeating: "a", count: 64)
@@ -3396,6 +3397,7 @@ final class SharedSpendTests: XCTestCase {
         (11, "network_mismatch"), (13, "resource_limit"), (19, "unsupported_address"),
         (20, "consensus_branch_expiry"), (21, "one_time_address_verification_disabled"),
         (22, "unsupported_request"), (23, "unsupported_version"),
+        (26, "round_continuation_unavailable"),
       ] {
         let id = String(repeating: status == 22 ? "2" : "3", count: 64)
         let gate = IOSVaultStorageGate()
