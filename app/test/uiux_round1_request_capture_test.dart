@@ -256,7 +256,9 @@ class _Presentation implements QrPresentationService {
 
 Map<String, dynamic> _nativeReview(String scenario) {
   Object? convert(Object? value) {
-    if (value is List && value.every((byte) => byte is int)) {
+    if (value is List &&
+        value.isNotEmpty &&
+        value.every((byte) => byte is int)) {
       return value
           .cast<int>()
           .map((b) => b.toRadixString(16).padLeft(2, '0'))
@@ -536,7 +538,15 @@ class _Rig {
       service.emitReview(app.requests.operationId!, remainingMs: 120000);
     }
     await _pump(tester);
-    expect(app.requests.phase, RequestPhase.reviewing);
+    expect(
+      app.requests.phase,
+      RequestPhase.reviewing,
+      reason:
+          '${app.requests.message?.code.name}/'
+          '${app.requests.responseFailureCode}/'
+          '${app.requests.responseFailureBoundary?.name}/'
+          '${app.requests.supportDiagnostic}',
+    );
   }
 
   Future<void> dispose(WidgetTester tester) async {
@@ -1119,7 +1129,7 @@ void main() {
         rig.approval.complete();
         await approval;
         expect(rig.app.requests.phase, RequestPhase.responded);
-        await rig.app.requests.hideResponse();
+        await rig.app.hideRequestResponse(completedNormally: false);
         await _pump(tester);
         expect(rig.app.stage, AppStage.shell);
         expect(rig.app.requests.hasUnconfirmedResponse, isTrue);
