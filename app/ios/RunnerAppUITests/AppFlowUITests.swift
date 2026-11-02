@@ -385,10 +385,10 @@ final class AppFlowUITests: XCTestCase {
   private func semanticAmount(_ value: Int64) -> String {
     let whole = value / 100_000_000
     let remainder = value % 100_000_000
-    if remainder == 0 { return "\(whole) ZEC" }
+    if remainder == 0 { return "\(whole) \(fixtureCurrencyUnit)" }
     var fraction = String(format: "%08lld", remainder)
     while fraction.last == "0" { fraction.removeLast() }
-    return "\(whole).\(fraction) ZEC"
+    return "\(whole).\(fraction) \(fixtureCurrencyUnit)"
   }
 
   private func verifyTransactionValueFlow(
@@ -708,12 +708,35 @@ final class AppFlowUITests: XCTestCase {
     return peer
   }
 
-  private func selectFixtureNetworkAfterWalletReady() {
-    guard fixtureNetworkActivationPending else { return }
-    fixtureNetworkActivationPending = false
+  private var fixtureNetworkForAssertions: String {
     let selected = Self.nativeCorpusDescriptor?.network
       ?? ProcessInfo.processInfo.environment["VAULT_CANONICAL_PAIRED_NETWORK"]
       ?? ProcessInfo.processInfo.environment["VAULT_CURRENT_SHARED_NETWORK"] ?? "testnet"
+    precondition(["mainnet", "testnet"].contains(selected), "Invalid fixture network")
+    // The existing packaged signing-round contract requires testnet for every
+    // canonical case. Do not infer the expected currency from displayed copy.
+    if signingRoundProfile != nil { precondition(selected == "testnet") }
+    return selected
+  }
+
+  private var fixtureCurrencyUnit: String {
+    switch fixtureNetworkForAssertions {
+    case "mainnet": return "ZEC"
+    case "testnet": return "TAZ"
+    default: preconditionFailure("Invalid fixture network")
+    }
+  }
+
+  private var networkOptionDiagnostic: Bool {
+    name.contains("testCanonicalSigningRoundOrdinaryDone") &&
+      ProcessInfo.processInfo.environment["VAULT_NETWORK_OPTION_DIAGNOSTIC"] == "1"
+  }
+  private var networkOptionDiagnosticRecorded = false
+
+  private func selectFixtureNetworkAfterWalletReady() {
+    guard fixtureNetworkActivationPending else { return }
+    fixtureNetworkActivationPending = false
+    let selected = fixtureNetworkForAssertions
     guard selected == "testnet" else { return }
     guard !element("Zcash testnet").exists else { return }
     // The one wallet is ready on Mainnet. Its first Testnet derivation uses
@@ -724,6 +747,50 @@ final class AppFlowUITests: XCTestCase {
     wait(identifier: "vault.settings.network.testnet_option")
     XCTAssertTrue(element(identifier: "vault.settings.network.mainnet").isSelected)
     XCTAssertFalse(element(identifier: "vault.settings.network.testnet_option").isSelected)
+    if networkOptionDiagnostic {
+      let id = "vault.settings.network.testnet_option"
+      let row = element(identifier: id)
+      func frame(_ rect: CGRect) -> [String: Any] {
+        var value: [String: Any] = ["empty": rect.isEmpty, "null": rect.isNull,
+                                    "infinite": rect.isInfinite]
+        if [rect.minX, rect.minY, rect.width, rect.height].allSatisfy({ $0.isFinite }) {
+          value.merge(["x": Double(rect.minX), "y": Double(rect.minY),
+                       "width": Double(rect.width), "height": Double(rect.height)]) { _, new in new }
+        }
+        return value
+      }
+      let roles = app.descendants(matching: .any).matching(
+        NSPredicate(format: "identifier == %@", id)).allElementsBoundByIndex
+      let windows = app.windows.allElementsBoundByIndex.filter {
+        $0.exists && $0.descendants(matching: .any).matching(
+          NSPredicate(format: "identifier == %@", id)).count == 1
+      }
+      let peers = windows.flatMap { $0.descendants(matching: .button).allElementsBoundByIndex }
+        .filter { $0.exists && $0.frame.intersects(row.frame) }
+      let metadata: [String: Any] = [
+        "scope": "public network option only; not a signing gate",
+        "identifier": id, "role_count": roles.count, "type": row.elementType.rawValue,
+        "label": row.label, "value": String(describing: row.value ?? NSNull()),
+        "enabled": row.isEnabled, "hittable": row.isHittable, "selected": row.isSelected,
+        "frame": frame(row.frame), "app_frame": frame(app.frame),
+        "app_contains_role": app.frame.contains(row.frame),
+        "owning_window_count": windows.count,
+        "owning_window_frames": windows.map { frame($0.frame) },
+        "intersecting_button_peers": peers.map { peer -> [String: Any] in
+          ["frame": frame(peer.frame), "same_frame": peer.frame == row.frame,
+           "enabled": peer.isEnabled, "hittable": peer.isHittable]
+        },
+        "existing_resolver_accepts": resolvedAction(identifier: id) != nil,
+      ]
+      let attachment = XCTAttachment(
+        data: try! JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys]),
+        uniformTypeIdentifier: "public.json")
+      attachment.name = "public-network-option-diagnostic.json"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+      networkOptionDiagnosticRecorded = true
+      return
+    }
     tap(identifier: "vault.settings.network.testnet_option")
     authenticate("Allow")
     let switched = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -1182,7 +1249,7 @@ final class AppFlowUITests: XCTestCase {
   private func currentSharedSigningAction() -> String {
     let action = element(identifier: "vault.review.approve")
     let expression = try! NSRegularExpression(
-      pattern: #"^Slide to (send [0-9]+(?:\.[0-9]{1,8})? ZEC|shield|move funds|delegate|keep in wallet)$"#
+      pattern: #"^Slide to (send [0-9]+(?:\.[0-9]{1,8})? \#(fixtureCurrencyUnit)|shield|move funds|delegate|keep in wallet)$"#
     )
     let label = action.label
     let range = NSRange(label.startIndex..<label.endIndex, in: label)
@@ -1195,6 +1262,10 @@ final class AppFlowUITests: XCTestCase {
 
   func testCanonicalSigningRoundOrdinaryDone() throws {
     prepareCanonicalSigningRoundWallet()
+    if networkOptionDiagnostic {
+      XCTAssertTrue(networkOptionDiagnosticRecorded, "The requested Network-row checkpoint was not observed")
+      throw XCTSkip("Public Network-row diagnostic only; QR, approval and signing were not run")
+    }
 
     tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
