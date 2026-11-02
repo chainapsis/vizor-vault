@@ -79,6 +79,7 @@ const _canvasFinalCapture = bool.fromEnvironment('VAULT_CANVAS_FINAL_CAPTURE');
 const _captureFilterValue = String.fromEnvironment(
   'UIUX_ROUND2_CAPTURE_FILTER',
 );
+const _captureTheme = String.fromEnvironment('VAULT_CANVAS_CAPTURE_THEME');
 const _productSourceRevision = String.fromEnvironment(
   'VAULT_PRODUCT_SOURCE_REVISION',
   defaultValue: 'working-tree',
@@ -149,10 +150,27 @@ const _denseViewports = <CaptureViewport>[
   ),
 ];
 
-final _catalogViewports = <CaptureViewport>[
-  ..._phoneViewports,
-  if (!_canvasFinalCapture) ..._denseViewports,
-];
+List<CaptureViewport> _selectCatalogViewports() {
+  if (_captureTheme != '' &&
+      _captureTheme != 'light' &&
+      _captureTheme != 'dark') {
+    throw StateError(
+      'VAULT_CANVAS_CAPTURE_THEME must be empty, light, or dark; '
+      'got $_captureTheme',
+    );
+  }
+  return <CaptureViewport>[
+    for (final viewport in _phoneViewports)
+      if (_captureTheme == '' || viewport.brightness.name == _captureTheme)
+        viewport,
+    if (!_canvasFinalCapture)
+      for (final viewport in _denseViewports)
+        if (_captureTheme == '' || viewport.brightness.name == _captureTheme)
+          viewport,
+  ];
+}
+
+final _catalogViewports = _selectCatalogViewports();
 
 typedef _Rig = ({AppController app, VaultController signer});
 
@@ -733,6 +751,7 @@ Future<Widget> _remainingRequestsFrame(
   GlobalKey boundary, {
   void Function(Future<void> Function())? bindCleanup,
 }) async {
+  await _selectCatalogNetwork(1);
   late final RecordingSharedSpendService service;
   service = RecordingSharedSpendService(
     review: _mainnetMemberReview(),
@@ -2317,9 +2336,12 @@ void main() {
     if (_captureFilter.isNotEmpty) {
       expect(rendered.keys.toSet(), _captureFilter);
       for (final id in _captureFilter) {
+        final expectedViewports = id == 'targeted-2085-home-art-stamp-compact'
+            ? {_denseViewports.first.name}
+            : {for (final viewport in _catalogViewports) viewport.name};
         expect(
           rendered[id]!.keys.where((key) => key != 'details_sheets').toSet(),
-          {for (final viewport in _catalogViewports) viewport.name},
+          expectedViewports,
           reason: id,
         );
       }
