@@ -1483,6 +1483,9 @@ class HomeScreen extends StatelessWidget {
         kind: 'notice',
         icon: VaultGlyph.info,
         message: notice,
+        onClose: controller.unifiedScanFailureNotice == null
+            ? null
+            : controller.dismissUnifiedScanFailure,
         actions: [
           if (controller.unifiedScanFailureNotice case final failure?)
             _HomeGuidanceAction(

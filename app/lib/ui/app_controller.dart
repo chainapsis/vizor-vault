@@ -3328,6 +3328,13 @@ class AppController extends ChangeNotifier {
     unified.clearTerminalFailure();
   }
 
+  /// Dismisses the completed scan diagnostic shown on Home.
+  void dismissUnifiedScanFailure() {
+    if (_unifiedScanFailureNotice == null) return;
+    _clearUnifiedScanFailure();
+    notifyListeners();
+  }
+
   void _forwardAccountNameChange() {
     if (accountNames.busy) _settingsNamePresentation = null;
     if (!_disposed) notifyListeners();

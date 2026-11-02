@@ -8,8 +8,10 @@ import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/home_presentation.dart';
 import 'package:vault/ui/scroll_affordance.dart';
 import 'package:vault/ui/vault_icon.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart';
+import 'support/vault_semantic_finders.dart';
 
 class _NonlinearScanLabelScaler extends TextScaler {
   const _NonlinearScanLabelScaler(this.labelScale, this.otherScale);
@@ -406,6 +408,86 @@ void main() {
       expect(calls, before + 1);
     }
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'only dismissible guidance exposes a non-overlapping 44px Close action',
+    (tester) async {
+      viewport(tester, const Size(320, 740));
+      const message =
+          'The scan could not be completed. Start a new scan and try again.';
+      var dismissals = 0;
+      await tester.pumpWidget(
+        _home(
+          scale: 2,
+          logicalSize: const Size(320, 740),
+          action: () {},
+          guidance: HomeGuidanceCard(
+            icon: VaultGlyph.info,
+            message: message,
+            kind: 'notice',
+            onClose: () => dismissals++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final close = vaultControl(VaultSemanticIds.actionClose);
+      expect(close, findsOneWidget);
+      expect(tester.getSize(close), const Size.square(44));
+      expect(tester.getSemantics(close).label, 'Close');
+      expect(
+        tester.getRect(find.text(message)).right,
+        lessThanOrEqualTo(tester.getRect(close).left),
+      );
+
+      await tester.tap(close);
+      await tester.pump(const Duration(milliseconds: 139));
+      expect(dismissals, 0);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(dismissals, 1);
+
+      for (final kind in [
+        'unavailable',
+        'busy',
+        'unconfirmed',
+        'connection',
+        'introduction',
+      ]) {
+        await tester.pumpWidget(
+          _home(
+            action: () {},
+            guidance: HomeGuidanceCard(
+              icon: VaultGlyph.info,
+              message: kind,
+              kind: kind,
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
+      }
+    },
+  );
+
+  testWidgets('reduced motion dismisses guidance without a fade delay', (
+    tester,
+  ) async {
+    var dismissals = 0;
+    await tester.pumpWidget(
+      _home(
+        reduced: true,
+        action: () {},
+        guidance: HomeGuidanceCard(
+          icon: VaultGlyph.info,
+          message: 'Failure',
+          kind: 'notice',
+          onClose: () => dismissals++,
+        ),
+      ),
+    );
+    await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+    expect(dismissals, 1);
   });
 
   testWidgets(

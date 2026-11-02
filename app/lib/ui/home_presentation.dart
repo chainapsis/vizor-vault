@@ -4,9 +4,12 @@ import 'package:flutter/material.dart';
 
 import '../data/home_art.dart';
 import 'app_theme.dart';
+import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'scroll_affordance.dart';
+import 'vault_identified_semantics.dart';
 import 'vault_icon.dart';
+import 'vault_semantic_ids.dart';
 
 // Two 20px label lines and the 24px icon must fit the normal tile's 66px interior.
 bool _compactHome(BuildContext context) =>
@@ -428,7 +431,7 @@ class _HomeScanPictureButtonState extends State<HomeScanPictureButton> {
   }
 }
 
-class HomeGuidanceCard extends StatelessWidget {
+class HomeGuidanceCard extends StatefulWidget {
   const HomeGuidanceCard({
     super.key,
     required this.icon,
@@ -438,6 +441,7 @@ class HomeGuidanceCard extends StatelessWidget {
     this.identifier,
     this.title,
     this.actions = const [],
+    this.onClose,
     this.glass = true,
     required this.kind,
   });
@@ -448,6 +452,7 @@ class HomeGuidanceCard extends StatelessWidget {
   final String message, kind;
   final String? title;
   final List<Widget> actions;
+  final VoidCallback? onClose;
   final bool glass;
   HomeGuidanceCard inPanel() => HomeGuidanceCard(
     icon: icon,
@@ -457,13 +462,40 @@ class HomeGuidanceCard extends StatelessWidget {
     message: message,
     title: title,
     actions: actions,
+    onClose: onClose,
     glass: false,
     kind: kind,
   );
 
   @override
+  State<HomeGuidanceCard> createState() => _HomeGuidanceCardState();
+}
+
+class _HomeGuidanceCardState extends State<HomeGuidanceCard> {
+  bool _dismissing = false;
+
+  @override
+  void didUpdateWidget(covariant HomeGuidanceCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onClose == null || oldWidget.kind != widget.kind) {
+      _dismissing = false;
+    }
+  }
+
+  Future<void> _dismiss() async {
+    if (_dismissing || widget.onClose == null) return;
+    if (HazeMotion.reduced(context)) {
+      widget.onClose!();
+      return;
+    }
+    setState(() => _dismissing = true);
+    await Future<void>.delayed(HazeMotion.feedback);
+    if (mounted) widget.onClose?.call();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final foreground = glass
+    final foreground = widget.glass
         ? Colors.white
         : Theme.of(context).colorScheme.onSurface;
     final body = Padding(
@@ -481,9 +513,9 @@ class HomeGuidanceCard extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(top: 1),
                   child: VaultIcon(
-                    icon,
+                    widget.icon,
                     size: 20,
-                    color: iconColor ?? foreground,
+                    color: widget.iconColor ?? foreground,
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -492,52 +524,96 @@ class HomeGuidanceCard extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (title != null)
+                      if (widget.title != null)
                         Text(
-                          title!,
+                          widget.title!,
                           style: TextStyle(
                             fontWeight: FontWeight.w600,
                             color: foreground,
                           ),
                         ),
-                      Text(message),
+                      Text(widget.message),
                     ],
                   ),
                 ),
+                if (widget.onClose != null) ...[
+                  const SizedBox(width: 8),
+                  VaultIdentifiedSemantics(
+                    identifier: VaultSemanticIds.actionClose,
+                    child: Semantics(
+                      label: ScreenCopy.close,
+                      button: true,
+                      enabled: !_dismissing,
+                      onTap: _dismissing ? null : _dismiss,
+                      excludeSemantics: true,
+                      child: SizedBox.square(
+                        dimension: 44,
+                        child: IconButton(
+                          tooltip: ScreenCopy.close,
+                          onPressed: _dismissing ? null : _dismiss,
+                          alignment: Alignment.topCenter,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 44,
+                            height: 44,
+                          ),
+                          style: IconButton.styleFrom(
+                            foregroundColor: foreground,
+                            disabledForegroundColor: foreground.withValues(
+                              alpha: .55,
+                            ),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            backgroundColor: Colors.transparent,
+                          ),
+                          icon: const VaultIcon(VaultGlyph.close, size: 20),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
-            if (actions.isNotEmpty) ...[const SizedBox(height: 12), ...actions],
+            if (widget.actions.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              ...widget.actions,
+            ],
           ],
         ),
       ),
     );
-    return Semantics(
-      key: identifier == null ? null : ValueKey(identifier),
-      identifier: identifier,
-      liveRegion: true,
-      button: onTap == null ? null : true,
-      onTap: onTap,
-      child: GestureDetector(
-        onTap: onTap,
-        excludeFromSemantics: true,
-        behavior: HitTestBehavior.opaque,
-        child: ClipRRect(
-          key: ValueKey('home-guidance-$kind'),
-          borderRadius: BorderRadius.circular(16),
-          child: glass
-              ? BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                  child: ColoredBox(
-                    color: AppColors.homeGuidanceShade,
+    final reduced = HazeMotion.reduced(context);
+    return AnimatedOpacity(
+      opacity: _dismissing ? 0 : 1,
+      duration: reduced ? Duration.zero : HazeMotion.feedback,
+      curve: HazeMotion.exit,
+      child: Semantics(
+        key: widget.identifier == null ? null : ValueKey(widget.identifier),
+        identifier: widget.identifier,
+        liveRegion: true,
+        button: widget.onTap == null ? null : true,
+        onTap: widget.onTap,
+        child: GestureDetector(
+          onTap: widget.onTap,
+          excludeFromSemantics: true,
+          behavior: HitTestBehavior.opaque,
+          child: ClipRRect(
+            key: ValueKey('home-guidance-${widget.kind}'),
+            borderRadius: BorderRadius.circular(16),
+            child: widget.glass
+                ? BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                    child: ColoredBox(
+                      color: AppColors.homeGuidanceShade,
+                      child: body,
+                    ),
+                  )
+                : ColoredBox(
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? AppColors.darkBase
+                        : Colors.white,
                     child: body,
                   ),
-                )
-              : ColoredBox(
-                  color: Theme.of(context).brightness == Brightness.dark
-                      ? AppColors.darkBase
-                      : Colors.white,
-                  child: body,
-                ),
+          ),
         ),
       ),
     );

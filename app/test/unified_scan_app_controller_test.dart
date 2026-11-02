@@ -812,6 +812,40 @@ void main() {
     expect(rig.app.recoveryMessage, isNull);
   });
 
+  testWidgets('Home Close clears only the completed unified scan notice', (
+    tester,
+  ) async {
+    final rig = _Rig(selectionKind: 'request');
+    rigs.add(rig);
+    await rig.ready();
+    rig.app.recoveryMessage = AppMessage.phraseHidden;
+    await rig.app.openUnifiedScan();
+    rig.emitUnifiedError('native');
+    await tester.pump();
+    await tester.pump();
+    expect(rig.app.unifiedScanFailureNotice, isNotNull);
+    expect(rig.app.unified.terminalFailure, isNotNull);
+
+    await tester.pumpWidget(
+      MaterialApp(home: ProductShell(controller: rig.app)),
+    );
+    await tester.pump();
+    expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
+    expect(find.text('Details for support'), findsOneWidget);
+
+    await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+    await tester.pump(const Duration(milliseconds: 140));
+    await tester.pump();
+
+    expect(rig.app.unifiedScanFailureNotice, isNull);
+    expect(rig.app.unified.terminalFailure, isNull);
+    expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
+    expect(find.text('Details for support'), findsNothing);
+    expect(rig.app.recoveryMessage, AppMessage.phraseHidden);
+    expect(find.text('Recovery words hidden.'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final directFailure in [true, false]) {
     test(
       'privacy revoke then ${directFailure ? 'direct failure' : 'raw event'} closes to the same Home notice',
