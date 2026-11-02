@@ -614,6 +614,11 @@ class VaultCoordinatorTest {
                 val context = "$intent/platform ${case.platformCode}"
                 try {
                     if (!creating) f.existingVault()
+                    if (intent == "network") f.native.networkPreparation = { token, payload ->
+                        assertArrayEquals(ByteArray(32) { 9 }, token)
+                        assertArrayEquals(f.native.expected, payload)
+                        0
+                    }
                     val deadline = f.scheduler.now() + if (creating) 300_000 else 120_000
                     val begin = {
                         when (intent) {

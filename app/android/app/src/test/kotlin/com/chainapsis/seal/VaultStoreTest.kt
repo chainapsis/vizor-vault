@@ -293,6 +293,9 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         secretReferences.add(payload)
         return validationStatus ?: if (payload.contentEquals(expected)) 0 else 1
     }
+    var networkPreparation: ((ByteArray, ByteArray) -> Int)? = null
+    override fun networkPrepare(token: ByteArray, payload: ByteArray): Int =
+        networkPreparation?.invoke(token, payload) ?: throw VaultFailure(VaultFailureCode.NATIVE)
     var networkStatus = 0
     var networkChecks = 0
     override fun networkStatus(payload: ByteArray): Int {

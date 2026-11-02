@@ -20,7 +20,7 @@ class UnifiedScanContractTest {
     @Test fun closedRoundContinuationKeepsItsLocalReasonAndRejectsPayloadOnRefusal() {
         assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, unifiedFailure(26))
         val lease = ByteBuffer.allocate(44).putInt(26).array()
-        val leaseFailure = runCatching { consumeUnifiedLease(lease, 10) }.exceptionOrNull() as VaultFailure
+        val leaseFailure = runCatching { consumeUnifiedLease(lease, 10) }.exceptionOrNull() as VaultBeginRejection
         assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, leaseFailure.code)
         assertTrue(lease.all { it == 0.toByte() })
         val packet = ByteBuffer.allocate(56).putInt(26).array()
