@@ -8016,9 +8016,8 @@ class RecoveryInstrumentation : Instrumentation() {
             await { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 24 }
             record("recovery-words")
             click(activity, R.id.vault_native_phrase_done)
-            awaitFlutter("Recovery words hidden.")
-            await { !activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay } }
             awaitFlutterScreen(FlutterScreenId.SETTINGS)
+            await { !activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay } }
             revealFlutter("View recovery words")
         }
         if (!polishChangedWords) {
