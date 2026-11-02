@@ -10,6 +10,7 @@ enum IOSVaultFailure: Error, Equatable {
   case resourceLimit, unsupportedAddress, consensusBranchExpiry, oneTimeAddressVerificationDisabled
   case unsupportedRequest, unsupportedVersion
   case bindingMismatch, signingFailed
+  case backupMismatch, backupExhausted
   case custodyMissing, custodyCorrupt
   /// Request or native-selected transaction network mismatch.
   case networkMismatch
@@ -30,6 +31,8 @@ enum IOSVaultFailure: Error, Equatable {
     case .invalidInput: return "vault_invalid_input"
     case .bindingMismatch: return "vault_binding_mismatch"
     case .signingFailed: return "vault_signing_failed"
+    case .backupMismatch: return "vault_backup_mismatch"
+    case .backupExhausted: return "vault_backup_exhausted"
     case .passphraseMismatch: return "vault_passphrase_mismatch"
     default: return "vault_\(self)"
     }
@@ -1050,7 +1053,16 @@ private final class IOSVaultStore {
       else { return .failure(.alreadyExists) }
     } catch let failure as IOSVaultFailure { return .failure(failure) }
     catch { return .failure(.unavailable) }
-    guard buffer.status == 0 else { return .failure(buffer.status == 5 ? .expired : .native) }
+    guard buffer.status == 0 else {
+      switch buffer.status {
+      case 1: return .failure(.invalidInput)
+      case 3, 6: return .failure(.bindingMismatch)
+      case 5: return .failure(.expired)
+      case 24: return .failure(.backupMismatch)
+      case 25: return .failure(.backupExhausted)
+      default: return .failure(.native)
+      }
+    }
     return autoreleasepool {
       buffer.withBytes { bytes -> Result<IOSVaultReadResult, IOSVaultFailure> in
         guard bytes.count == IOSVaultQueries.payloadBytes,

@@ -22,6 +22,9 @@ enum IOSNativeAccessibilityID {
   static let recoveryWordInput = "vault.native.recovery.word_input"
   static let recoveryKeepCurrent = "vault.native.recovery.keep_current"
   static let recoveryConfirm = "vault.native.recovery.confirm"
+  static let recoveryConfirmationMismatch = "vault.native.recovery.confirmation_mismatch"
+  static let recoveryConfirmationExhausted = "vault.native.recovery.confirmation_exhausted"
+  static let recoveryCreateNewWallet = "vault.native.recovery.create_new_wallet"
   static let recoveryRestore = "vault.native.recovery.restore"
   static let recoverySave = "vault.native.recovery.save"
   static let recoveryBackupWritten = "vault.native.recovery.backup_written"
@@ -115,7 +118,6 @@ final class IOSRecoveryViewController: UIViewController {
   private var diceMessageLabel: UILabel?
   private var diceMessageContainer: UIStackView?
   private var centeredStatus: IOSNativeStatusContent?
-  private var backupConfirmationAccepted = false
   private var diceFaceControls: [UIButton] = []
   private var diceUndoControl: UIButton?
   private var diceFinishControl: UIButton?
@@ -309,7 +311,6 @@ final class IOSRecoveryViewController: UIViewController {
     case .diceBase: focusTarget = try renderDiceBase(session)
     case .diceEntry: focusTarget = renderDiceEntry(session)
     case .revealing:
-      backupConfirmationAccepted = false
       focusTarget = addSetupHeading(IOSNativeCopy.writeDownRecoveryWords)
       column.addArrangedSubview(IOSNativeNoticeRow(text: IOSNativeCopy.writeDownRecoveryWordsDetail,
         icon: .warning))
@@ -322,6 +323,16 @@ final class IOSRecoveryViewController: UIViewController {
       }
       written.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryBackupWritten
     case .entering, .confirming: focusTarget = try renderInput(session)
+    case .backupConfirmed:
+      focusTarget = addCenteredStatus(IOSNativeCopy.backupConfirmed, body: IOSNativeCopy.backupConfirmedDetail, icon: .check)
+      let save = addPinnedPrimary(IOSNativeCopy.saveWallet) { self.mutate { try self.submitRecovery() } }
+      save.accessibilityIdentifier = IOSNativeAccessibilityID.recoverySave
+      addShowWordsAgain(session)
+    case .confirmationExhausted:
+      focusTarget = addCenteredStatus(IOSNativeCopy.confirmBackup, body: IOSNativeCopy.confirmationExhausted, icon: .warning)
+      centeredStatus?.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryConfirmationExhausted
+      let restart = addPinnedPrimary(IOSNativeCopy.createNewWallet) { self.createNewWalletAfterExhaustion() }
+      restart.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryCreateNewWallet
     case .readyToProtect:
       // The single Restore wallet action consumes this transient phase
       // synchronously. If rendering reaches it, fail closed instead of
@@ -445,14 +456,6 @@ final class IOSRecoveryViewController: UIViewController {
     if restoring, session.selectedCount == 24, session.editingPosition == nil {
       return renderRestoreReview(session)
     }
-    if !restoring, session.answerCount == 3, backupConfirmationAccepted {
-      let heading = addCenteredStatus(IOSNativeCopy.backupConfirmed, body: IOSNativeCopy.backupConfirmedDetail,
-        icon: .check)
-      let save = addPinnedPrimary(IOSNativeCopy.saveWallet) { self.mutate { try self.submitRecovery() } }
-      save.accessibilityIdentifier = IOSNativeAccessibilityID.recoverySave
-      addShowWordsAgain(session)
-      return heading
-    }
     let heading: UILabel
     if pinnedRestoreInput {
       let header = stack(); header.spacing = 8; header.translatesAutoresizingMaskIntoConstraints = false
@@ -488,6 +491,12 @@ final class IOSRecoveryViewController: UIViewController {
       inputTitle?.textColor = IOSRecoveryStyle.secondary
     }
     heading.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryScreen
+    if !restoring, session.confirmationMismatch {
+      let warning = IOSNativeNoticeRow(text: IOSNativeCopy.confirmationMismatch, icon: .warning)
+      warning.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryConfirmationMismatch
+      warning.arrangedSubviews.forEach { ($0 as? UILabel)?.textColor = IOSRecoveryStyle.error; ($0 as? UIImageView)?.tintColor = IOSRecoveryStyle.error }
+      column.addArrangedSubview(warning)
+    }
     let input = IOSRecoveryTextField()
     input.borderStyle = .none
     input.font = IOSRecoveryStyle.valueFont(24, compatibleWith: traitCollection)
@@ -567,7 +576,7 @@ final class IOSRecoveryViewController: UIViewController {
       primary = addPinnedPrimary(IOSNativeCopy.confirmBackupAction) {
         self.mutate {
           guard session.answerCount == 3 else { throw IOSVaultFailure.corrupt }
-          self.backupConfirmationAccepted = true
+          _ = try session.checkConfirmation()
           try self.render()
           self.scroll.setContentOffset(.zero, animated: false)
         }
@@ -637,6 +646,21 @@ final class IOSRecoveryViewController: UIViewController {
       updatingPrefixInput = false
       try refreshInput()
     }
+  }
+
+  private func createNewWalletAfterExhaustion() {
+    guard !closed, let old = session, old.phase == .confirmationExhausted else { return }
+    guard displayIsSafe() else { finish(.failure(.unavailable)); return }
+    do {
+      // The creation flow still owns its original empty-storage admission.
+      // No Save was admitted: retire UI buffers, then request a fresh Rust draft.
+      if case .failure(let failure) = old.close() { throw failure }
+      let fresh = try IOSRecoverySession(mode: mode, native: native, cleanupFailure: cleanupFailure)
+      session = fresh
+      submission = IOSRecoverySubmission(session: fresh, committer: committer)
+      try render()
+      scroll.setContentOffset(.zero, animated: false)
+    } catch { finish(.failure(error as? IOSVaultFailure ?? .native)) }
   }
 
   private func submitRecovery() throws {
@@ -965,7 +989,10 @@ final class IOSRecoveryViewController: UIViewController {
   private func addPinnedPrimary(_ title: String, action: @escaping () -> Void) -> UIButton {
     let value = IOSRecoveryButton(title: title, filled: true)
     value.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
-    value.addAction(UIAction { [weak self] _ in if self?.closed == false { action() } }, for: .touchUpInside)
+    value.addAction(UIAction { [weak self, weak value] _ in
+      guard let self, let value, !self.closed, self.primary === value else { return }
+      action()
+    }, for: .touchUpInside)
     value.translatesAutoresizingMaskIntoConstraints = false
     value.accessibilityElementsHidden = column.accessibilityElementsHidden
     view.insertSubview(value, belowSubview: shield)
@@ -982,7 +1009,10 @@ final class IOSRecoveryViewController: UIViewController {
   private func button(_ title: String, filled: Bool, action: @escaping () -> Void) -> UIButton {
     let button = IOSRecoveryButton(title: title, filled: filled)
     button.heightAnchor.constraint(greaterThanOrEqualToConstant: filled ? 56 : 48).isActive = true
-    button.addAction(UIAction { [weak self] _ in if self?.closed == false { action() } }, for: .touchUpInside)
+    button.addAction(UIAction { [weak self, weak button] _ in
+      guard let self, let button, !self.closed, button.isDescendant(of: self.view) else { return }
+      action()
+    }, for: .touchUpInside)
     return button
   }
 }

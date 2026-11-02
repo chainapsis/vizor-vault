@@ -40,6 +40,7 @@ protocol IOSRecoveryNative {
   func restore(_ bytes: UnsafeRawBufferPointer) -> VaultNativeLeaseResult
   func words(_ token: VaultNativeToken) -> VaultNativeFinishResult
   func challenge(_ token: VaultNativeToken) -> VaultNativeFinishResult
+  func checkConfirmation(_ token: VaultNativeToken, answers: UnsafeRawBufferPointer) -> VaultBackupCheckResult
   func abort(_ token: VaultNativeToken) -> UInt32
   func reset() -> Bool
 }
@@ -65,6 +66,9 @@ struct IOSDirectRecoveryNative: IOSRecoveryNative {
   }
   func words(_ token: VaultNativeToken) -> VaultNativeFinishResult { vault_custody_words(token) }
   func challenge(_ token: VaultNativeToken) -> VaultNativeFinishResult { vault_custody_challenge(token) }
+  func checkConfirmation(_ token: VaultNativeToken, answers: UnsafeRawBufferPointer) -> VaultBackupCheckResult {
+    vault_custody_check_confirmation(token, answers.baseAddress?.assumingMemoryBound(to: UInt8.self), answers.count)
+  }
   func abort(_ token: VaultNativeToken) -> UInt32 { vault_custody_abort(token) }
   func reset() -> Bool { resetIfOwned() }
 }
@@ -99,7 +103,8 @@ private final class IOSRecoveryBytes {
 /// public dictionary entry at a time; there is no complete-phrase getter.
 final class IOSRecoverySession {
   enum Mode { case create, createDice, restore }
-  enum Phase { case diceBase, diceEntry, entering, revealing, confirming, readyToProtect, committing, closed }
+  enum Phase { case diceBase, diceEntry, entering, revealing, confirming, backupConfirmed, confirmationExhausted, readyToProtect, committing, closed }
+  enum ConfirmationOutcome: Equatable { case matched, mismatch, exhausted }
   enum DiceFinish { case ready, tooFew, biased }
 
   static let minimumDiceRolls = 50
@@ -113,6 +118,7 @@ final class IOSRecoverySession {
   private(set) var lastEditedPosition: Int?
   private(set) var diceCount = 0
   private(set) var diceRestartRequired = false
+  private(set) var confirmationMismatch = false
 
   private let native: IOSRecoveryNative
   private let cleanupFailure: () -> Void
@@ -121,6 +127,7 @@ final class IOSRecoverySession {
   private let prefix = IOSRecoveryBytes(8)
   private let positions = IOSRecoveryBytes(3)
   private var hasChallenge = false
+  private var confirmationVerified = false
   private var token: VaultNativeToken?
   private var terminalFailure: IOSVaultFailure?
 
@@ -154,6 +161,7 @@ final class IOSRecoverySession {
   deinit { _ = close() }
 
   func requireLive() throws {
+    if phase == .confirmationExhausted { throw IOSVaultFailure.backupExhausted }
     guard phase != .closed else { throw IOSVaultFailure.cancelled }
   }
 
@@ -376,12 +384,58 @@ final class IOSRecoverySession {
     return Int(positions[answerCount])
   }
 
+  /// Only the exact native draft can accept the three answers. This check is
+  /// keyless and does not create or extend the final protected-work ticket.
+  @discardableResult
+  func checkConfirmation() throws -> ConfirmationOutcome {
+    try requireLive()
+    guard phase == .confirming, answerCount == 3, let token else {
+      throw IOSVaultFailure.bindingMismatch
+    }
+    let result = answers.borrow { native.checkConfirmation(token, answers: $0) }
+    guard phase == .confirming, answerCount == 3, self.token != nil else {
+      throw terminalFailure ?? IOSVaultFailure.cancelled
+    }
+    switch result.status {
+    case 0 where result.attempts_remaining <= 2:
+      confirmationVerified = true
+      confirmationMismatch = false
+      phase = .backupConfirmed
+      return .matched
+    case 24 where (1...2).contains(result.attempts_remaining):
+      answers.erase(); answerCount = 0; erasePrefix()
+      confirmationVerified = false; confirmationMismatch = true
+      return .mismatch
+    case 25 where result.attempts_remaining == 0:
+      // Rust has already retired this exact draft. Never abort a replacement.
+      eraseToken()
+      eraseBuffers()
+      phase = .confirmationExhausted
+      return .exhausted
+    case 1: throw IOSVaultFailure.invalidInput
+    case 6:
+      // The check authoritatively reports this exact token absent. Detach it
+      // before failure cleanup so an old abort/reset cannot touch a replacement.
+      eraseToken(); eraseBuffers()
+      throw IOSVaultFailure.bindingMismatch
+    case 3: throw IOSVaultFailure.bindingMismatch
+    case 4: throw IOSVaultFailure.busy
+    case 5: throw IOSVaultFailure.expired
+    case 9: throw IOSVaultFailure.storage
+    default: throw IOSVaultFailure.native
+    }
+  }
+
   func showWordsAgain() throws {
     try requireLive()
-    guard phase == .confirming else { throw IOSVaultFailure.cancelled }
+    guard phase == .confirming || phase == .backupConfirmed else { throw IOSVaultFailure.cancelled }
     do { try readWords() }
     catch { let cleanup = close(); throw cleanup.failure ?? error }
-    answers.erase(); answerCount = 0; erasePrefix(); phase = .revealing
+    // Re-enter all three answers and require a fresh Rust result. Rust keeps
+    // the original budget and admits the same verified answers idempotently.
+    answers.erase(); answerCount = 0
+    confirmationVerified = false; confirmationMismatch = false
+    erasePrefix(); phase = .revealing
   }
 
   /// Acceptance synchronously copies the answers inside the native coordinator.
@@ -390,12 +444,12 @@ final class IOSRecoverySession {
               restored: (VaultNativeToken) -> Bool) throws -> Bool {
     try requireLive()
     let isRestore = phase == .readyToProtect
-    guard (isRestore || (phase == .confirming && answerCount == 3)), let token else {
-      throw IOSVaultFailure.corrupt
+    guard (isRestore || (phase == .backupConfirmed && confirmationVerified && answerCount == 3)), let token else {
+      throw IOSVaultFailure.bindingMismatch
     }
     phase = .committing
     let accepted = isRestore ? restored(token) : answers.borrow { confirmed(token, $0) }
-    if accepted { self.token = nil; eraseBuffers() }
+    if accepted { eraseToken(); eraseBuffers() }
     else if let failure = close().failure { throw failure }
     return accepted
   }
@@ -404,8 +458,9 @@ final class IOSRecoverySession {
   func close() -> Result<Void, IOSVaultFailure> {
     guard phase != .closed else { return terminalFailure.map { .failure($0) } ?? .success(()) }
     phase = .closed
-    let owned = token
-    token = nil
+    var owned = token
+    eraseToken()
+    defer { if owned != nil { withUnsafeMutableBytes(of: &owned!) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } } }
     var released = true
     if let owned {
       let status = native.abort(owned)
@@ -427,6 +482,12 @@ final class IOSRecoverySession {
     try requireLive()
     guard phase == .entering || phase == .confirming else { throw IOSVaultFailure.cancelled }
   }
+  private func eraseToken() {
+    if token != nil {
+      withUnsafeMutableBytes(of: &token!) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+      token = nil
+    }
+  }
   private func erasePrefix() { prefix.erase(); prefixLength = 0 }
   private func eraseBuffers() {
     indices.erase(); answers.erase(); prefix.erase(); positions.erase()
@@ -434,6 +495,7 @@ final class IOSRecoverySession {
     diceCount = 0; diceRestartRequired = false
     editingPosition = nil; lastEditedPosition = nil
     hasChallenge = false
+    confirmationVerified = false; confirmationMismatch = false
   }
   private func takeDraft(_ result: VaultNativeLeaseResult) throws {
     guard result.status == 0 else {
@@ -459,7 +521,7 @@ final class IOSRecoverySession {
     let firstFailure = terminalFailure == nil
     terminalFailure = .storage
     phase = .closed
-    token = nil
+    eraseToken()
     eraseBuffers()
     if firstFailure { cleanupFailure() }
     return .storage

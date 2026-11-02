@@ -848,6 +848,9 @@ private struct IOSCreationModeRecoveryNative: IOSRecoveryNative {
   }
   func words(_ token: VaultNativeToken) -> VaultNativeFinishResult { direct.words(token) }
   func challenge(_ token: VaultNativeToken) -> VaultNativeFinishResult { direct.challenge(token) }
+  func checkConfirmation(_ token: VaultNativeToken, answers: UnsafeRawBufferPointer) -> VaultBackupCheckResult {
+    direct.checkConfirmation(token, answers: answers)
+  }
   func abort(_ token: VaultNativeToken) -> UInt32 { direct.abort(token) }
   func reset() -> Bool { direct.reset() }
 }
@@ -891,6 +894,9 @@ private struct IOSDiceCreationRecoveryNative: IOSRecoveryNative {
   }
   func words(_ token: VaultNativeToken) -> VaultNativeFinishResult { direct.words(token) }
   func challenge(_ token: VaultNativeToken) -> VaultNativeFinishResult { direct.challenge(token) }
+  func checkConfirmation(_ token: VaultNativeToken, answers: UnsafeRawBufferPointer) -> VaultBackupCheckResult {
+    direct.checkConfirmation(token, answers: answers)
+  }
   func abort(_ token: VaultNativeToken) -> UInt32 { direct.abort(token) }
   func reset() -> Bool { direct.reset() }
 }

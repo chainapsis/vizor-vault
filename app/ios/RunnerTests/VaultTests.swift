@@ -6091,16 +6091,107 @@ final class VaultTests: XCTestCase {
     XCTAssertTrue(keychain.readPolicies.isEmpty)
   }
 
-  func testWrongBackupAnswerCannotReachKeychainAndConsumesDraft() {
+  func testBackupCheckRetriesOnSameDraftAndCorrectThirdCanStoreOnce() {
+    let native = IOSDirectRecoveryNative()
     let keychain = SyntheticVaultKeychain()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations())
     onMain { coordinator.didBecomeActive() }
-    let (token, _) = draft()
-    let done = expectation(description: "wrong backup ended")
+    let (token, correct) = draft(verified: false)
+    var wrong = correct
+    let index = ((UInt16(wrong[0]) << 8 | UInt16(wrong[1])) + 1) % 2048
+    wrong[0] = UInt8(index >> 8); wrong[1] = UInt8(index & 255)
+    for remaining in [UInt32(2), 1] {
+      let checked = wrong.withUnsafeBytes { native.checkConfirmation(token, answers: $0) }
+      XCTAssertEqual(checked.status, 24)
+      XCTAssertEqual(checked.attempts_remaining, remaining)
+      XCTAssertTrue(keychain.additionMetadata.isEmpty)
+      let words = vault_custody_words(token)
+      XCTAssertEqual(words.status, 0)
+      vault_mobile_free(words.response)
+    }
+    for _ in 0..<2 {
+      let checked = correct.withUnsafeBytes { native.checkConfirmation(token, answers: $0) }
+      XCTAssertEqual(checked.status, 0)
+      XCTAssertEqual(checked.attempts_remaining, 0, "An idempotent match must not refill the budget")
+    }
+    let done = expectation(description: "verified third attempt stores")
     onMain {
-      Data(repeating: 255, count: 6).withUnsafeBytes {
+      correct.withUnsafeBytes {
+        XCTAssertTrue(coordinator.createConfirmedDraft(token: token, answers: $0,
+          deadline: IOSMonotonicClock.now() + 300) { result in
+            XCTAssertNil(result.failure)
+            done.fulfill()
+          })
+      }
+    }
+    wait(for: [done], timeout: 8)
+    XCTAssertEqual(keychain.additionMetadata.count, 1)
+    let duplicate = correct.withUnsafeBytes { vault_custody_confirm(token, $0.baseAddress, $0.count) }
+    defer { vault_mobile_free(duplicate.response) }
+    XCTAssertEqual(duplicate.status, 6)
+    XCTAssertEqual(duplicate.response.len, 0)
+  }
+
+  func testBackupExhaustionAndStaleCleanupCannotAffectReplacement() {
+    let native = IOSDirectRecoveryNative()
+    let (token, correct) = draft(verified: false)
+    var wrong = correct
+    for offset in stride(from: 0, to: 6, by: 2) {
+      let index = ((UInt16(wrong[offset]) << 8 | UInt16(wrong[offset + 1])) + 1) % 2048
+      wrong[offset] = UInt8(index >> 8); wrong[offset + 1] = UInt8(index & 255)
+    }
+    for (status, remaining) in [(UInt32(24), UInt32(2)), (24, 1), (25, 0)] {
+      let checked = wrong.withUnsafeBytes { native.checkConfirmation(token, answers: $0) }
+      XCTAssertEqual(checked.status, status)
+      XCTAssertEqual(checked.attempts_remaining, remaining)
+    }
+    let fourth = correct.withUnsafeBytes { native.checkConfirmation(token, answers: $0) }
+    XCTAssertEqual(fourth.status, 6)
+    let rejected = correct.withUnsafeBytes { vault_custody_confirm(token, $0.baseAddress, $0.count) }
+    XCTAssertEqual(rejected.status, 6)
+    XCTAssertEqual(rejected.response.len, 0)
+    vault_mobile_free(rejected.response)
+    let replacement = vault_custody_create()
+    XCTAssertEqual(replacement.status, 0)
+    defer { XCTAssertEqual(vault_custody_abort(replacement.lease), 0) }
+    XCTAssertEqual(vault_custody_abort(token), 6)
+    let stale = wrong.withUnsafeBytes { native.checkConfirmation(token, answers: $0) }
+    XCTAssertEqual(stale.status, 6)
+    let words = vault_custody_words(replacement.lease)
+    defer { vault_mobile_free(words.response) }
+    XCTAssertEqual(words.status, 0)
+  }
+
+  func testUncheckedBackupSaveAndMalformedCheckDoNotConsumePendingDraft() {
+    let native = IOSDirectRecoveryNative()
+    let (token, correct) = draft(verified: false)
+    defer { XCTAssertEqual(vault_custody_abort(token), 0) }
+    let rejected = correct.withUnsafeBytes { vault_custody_confirm(token, $0.baseAddress, $0.count) }
+    XCTAssertEqual(rejected.status, 3)
+    XCTAssertEqual(rejected.response.len, 0)
+    vault_mobile_free(rejected.response)
+    let malformed = Data(repeating: 0, count: 5).withUnsafeBytes { native.checkConfirmation(token, answers: $0) }
+    XCTAssertEqual(malformed.status, 1)
+    XCTAssertEqual(malformed.attempts_remaining, 0)
+    let matched = correct.withUnsafeBytes { native.checkConfirmation(token, answers: $0) }
+    XCTAssertEqual(matched.status, 0)
+    XCTAssertEqual(matched.attempts_remaining, 2)
+  }
+
+  func testChangedVerifiedBackupAnswerCannotReachKeychainAndConsumesDraft() {
+    let keychain = SyntheticVaultKeychain()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations())
+    onMain { coordinator.didBecomeActive() }
+    let (token, correct) = draft()
+    var changed = correct
+    let index = (UInt16(changed[0]) << 8 | UInt16(changed[1]))
+    let wrong = (index + 1) % 2048
+    changed[0] = UInt8(wrong >> 8); changed[1] = UInt8(wrong & 255)
+    let done = expectation(description: "changed backup ended")
+    onMain {
+      changed.withUnsafeBytes {
         coordinator.createConfirmedDraft(token: token, answers: $0, deadline: IOSMonotonicClock.now() + 300) { result in
-          XCTAssertEqual(result.failure, .native)
+          XCTAssertEqual(result.failure, .invalidInput)
           done.fulfill()
         }
       }
@@ -9719,7 +9810,7 @@ final class VaultTests: XCTestCase {
     wait(for: [done], timeout: 8)
   }
 
-  private func draft() -> (VaultNativeToken, Data) {
+  private func draft(verified: Bool = true) -> (VaultNativeToken, Data) {
     let draft = vault_custody_create()
     XCTAssertEqual(draft.status, 0)
     let words = vault_custody_words(draft.lease)
@@ -9735,6 +9826,13 @@ final class VaultTests: XCTestCase {
     let answers = Data(positions.flatMap { position in
       [wordBytes[Int(position) * 2], wordBytes[Int(position) * 2 + 1]]
     })
+    if verified {
+      let check = answers.withUnsafeBytes {
+        vault_custody_check_confirmation(draft.lease, $0.baseAddress, $0.count)
+      }
+      XCTAssertEqual(check.status, 0)
+      XCTAssertLessThanOrEqual(check.attempts_remaining, 2)
+    }
     return (draft.lease, answers)
   }
 

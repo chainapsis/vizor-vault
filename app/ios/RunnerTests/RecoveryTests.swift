@@ -360,8 +360,13 @@ private final class RecoveryFaultNative: IOSRecoveryNative {
   var zeroRestoreToken = false
   var aborts = 0
   var resets = 0
+  var creates = 0
+  var confirmationChecks = 0
+  var beforeConfirmationReturn: (() -> Void)?
+  var exhaustedRetirements = 0
+  var confirmationResults: [VaultBackupCheckResult] = []
   func dictionary() -> VaultNativeFinishResult { direct.dictionary() }
-  func create() -> VaultNativeLeaseResult { direct.create() }
+  func create() -> VaultNativeLeaseResult { creates += 1; return direct.create() }
   func createDice() -> VaultNativeLeaseResult { direct.createDice() }
   func diceBaseWords(_ token: VaultNativeToken) -> VaultNativeFinishResult { publicWords(direct.diceBaseWords(token)) }
   func diceAppend(_ token: VaultNativeToken, face: UInt32) -> VaultDiceMutationResult {
@@ -384,11 +389,285 @@ private final class RecoveryFaultNative: IOSRecoveryNative {
     return result
   }
   func challenge(_ token: VaultNativeToken) -> VaultNativeFinishResult { direct.challenge(token) }
+  func checkConfirmation(_ token: VaultNativeToken, answers: UnsafeRawBufferPointer) -> VaultBackupCheckResult {
+    confirmationChecks += 1
+    defer { beforeConfirmationReturn?() }
+    XCTAssertEqual(answers.count, 6)
+    if !confirmationResults.isEmpty {
+      let result = confirmationResults.removeFirst()
+      if result.status == 25 {
+        // This UI-only adapter retires its synthetic owner as the real Rust
+        // exhausted result does. It never supplies a production Save proof.
+        XCTAssertEqual(direct.abort(token), 0)
+        exhaustedRetirements += 1
+      }
+      return result
+    }
+    if publicDisplay { return VaultBackupCheckResult(status: 0, attempts_remaining: 2) }
+    return direct.checkConfirmation(token, answers: answers)
+  }
   func abort(_ token: VaultNativeToken) -> UInt32 { aborts += 1; return abortStatus ?? direct.abort(token) }
   func reset() -> Bool { resets += 1; return resetSucceeds && direct.reset() }
 }
 
 final class RecoveryTests: XCTestCase {
+  private func fillPublicConfirmation(_ session: IOSRecoverySession, wrong: Int = 0) throws {
+    for slot in 0..<3 {
+      let position = try XCTUnwrap(session.confirmationRequestedPosition(at: slot))
+      let word = slot < wrong ? "ability" : (position == 23 ? "art" : "abandon")
+      try session.replacePrefix(word)
+      try session.select(try XCTUnwrap(session.dictionary.firstIndex(of: word)))
+    }
+  }
+
+  private func fillPublicConfirmation(_ ui: NativeRecoveryTestUI) throws {
+    for _ in 0..<3 {
+      let prompt = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { ($0 as? UILabel)?.text }.first { $0.hasPrefix("Enter word ") })
+      try ui.typeAndSubmit(prompt == "Enter word 24" ? "art" : "abandon")
+    }
+  }
+
+  func testBackupCheckResultHasThePublishedAllocationFreeLayout() {
+    XCTAssertEqual(MemoryLayout<VaultBackupCheckResult>.size, 8)
+    XCTAssertEqual(MemoryLayout<VaultBackupCheckResult>.alignment, 4)
+  }
+
+  func testBackupMismatchRetainsDraftAndOnlyNativeMatchEnablesOneSave() throws {
+    let native = RecoveryFaultNative(); native.publicDisplay = true
+    native.confirmationResults = [
+      VaultBackupCheckResult(status: 24, attempts_remaining: 2),
+      VaultBackupCheckResult(status: 24, attempts_remaining: 1),
+      VaultBackupCheckResult(status: 0, attempts_remaining: 0),
+    ]
+    let session = try IOSRecoverySession(mode: .create, native: native)
+    defer { _ = session.close() }
+    try session.beginConfirmation()
+    let positions = try (0..<3).map { try XCTUnwrap(session.confirmationRequestedPosition(at: $0)) }
+    try fillPublicConfirmation(session, wrong: 1)
+    XCTAssertThrowsError(try session.commit(confirmed: { _, _ in XCTFail("Unchecked Save"); return true }, restored: { _ in XCTFail(); return true })) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .bindingMismatch)
+    }
+    XCTAssertEqual(try session.checkConfirmation(), .mismatch)
+    XCTAssertEqual(session.phase, .confirming)
+    XCTAssertEqual(session.answerCount, 0)
+    XCTAssertEqual(session.prefixLength, 0)
+    XCTAssertEqual(native.aborts, 0)
+    XCTAssertEqual(try (0..<3).map { try session.confirmationRequestedPosition(at: $0) }, positions.map(Optional.some))
+    try session.showWordsAgain()
+    try session.beginConfirmation()
+    try fillPublicConfirmation(session, wrong: 3)
+    XCTAssertEqual(try session.checkConfirmation(), .mismatch)
+    XCTAssertEqual(session.answerCount, 0)
+    XCTAssertEqual(native.creates, 1, "Retry must keep the same Rust draft")
+    try fillPublicConfirmation(session)
+    XCTAssertEqual(try session.checkConfirmation(), .matched)
+    XCTAssertEqual(session.phase, .backupConfirmed)
+    var saves = 0
+    XCTAssertTrue(try session.commit(confirmed: { token, answers in
+      saves += 1; XCTAssertEqual(answers.count, 6)
+      // The UI-only verifier above is a stub; simulate exact consumption here.
+      XCTAssertEqual(vault_custody_abort(token), 0)
+      return true
+    }, restored: { _ in XCTFail(); return false }))
+    XCTAssertThrowsError(try session.commit(confirmed: { _, _ in saves += 1; return true }, restored: { _ in XCTFail(); return true }))
+    XCTAssertEqual(saves, 1)
+    XCTAssertEqual(session.answerCount, 0)
+  }
+
+  func testMatchedThirdAttemptReentryClearsAnswersAndRequiresAnotherNativeResult() throws {
+    let native = RecoveryFaultNative(); native.publicDisplay = true
+    native.confirmationResults = [
+      VaultBackupCheckResult(status: 24, attempts_remaining: 2),
+      VaultBackupCheckResult(status: 24, attempts_remaining: 1),
+      VaultBackupCheckResult(status: 0, attempts_remaining: 0),
+      VaultBackupCheckResult(status: 0, attempts_remaining: 0),
+    ]
+    let session = try IOSRecoverySession(mode: .create, native: native)
+    defer { _ = session.close() }
+    try session.beginConfirmation()
+    for _ in 0..<2 { try fillPublicConfirmation(session, wrong: 1); XCTAssertEqual(try session.checkConfirmation(), .mismatch) }
+    try fillPublicConfirmation(session)
+    XCTAssertEqual(try session.checkConfirmation(), .matched)
+    try session.showWordsAgain()
+    XCTAssertEqual(session.answerCount, 0)
+    try session.beginConfirmation()
+    XCTAssertEqual(session.phase, .confirming)
+    XCTAssertThrowsError(try session.commit(confirmed: { _, _ in XCTFail(); return true }, restored: { _ in XCTFail(); return true }))
+    try fillPublicConfirmation(session)
+    XCTAssertEqual(try session.checkConfirmation(), .matched)
+    XCTAssertEqual(native.confirmationChecks, 4)
+    XCTAssertEqual(native.creates, 1)
+  }
+
+  func testExhaustedConfirmationDetachesOldTokenBeforeCloseAndReplacement() throws {
+    let native = RecoveryFaultNative(); native.publicDisplay = true
+    native.confirmationResults = [
+      VaultBackupCheckResult(status: 24, attempts_remaining: 2),
+      VaultBackupCheckResult(status: 24, attempts_remaining: 1),
+      VaultBackupCheckResult(status: 25, attempts_remaining: 0),
+    ]
+    let session = try IOSRecoverySession(mode: .create, native: native)
+    try session.beginConfirmation()
+    for _ in 0..<2 { try fillPublicConfirmation(session, wrong: 3); XCTAssertEqual(try session.checkConfirmation(), .mismatch) }
+    try fillPublicConfirmation(session, wrong: 3)
+    XCTAssertEqual(try session.checkConfirmation(), .exhausted)
+    XCTAssertEqual(session.phase, .confirmationExhausted)
+    XCTAssertEqual(session.answerCount, 0)
+    XCTAssertEqual(native.exhaustedRetirements, 1)
+    XCTAssertThrowsError(try session.checkConfirmation()) { XCTAssertEqual($0 as? IOSVaultFailure, .backupExhausted) }
+    XCTAssertThrowsError(try session.commit(confirmed: { _, _ in XCTFail(); return true }, restored: { _ in XCTFail(); return true })) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .backupExhausted)
+    }
+    let replacement = vault_custody_create()
+    XCTAssertEqual(replacement.status, 0)
+    defer { XCTAssertEqual(vault_custody_abort(replacement.lease), 0) }
+    XCTAssertNoThrow(try session.close().get())
+    XCTAssertNoThrow(try session.close().get())
+    XCTAssertEqual(native.aborts, 0)
+    XCTAssertEqual(native.resets, 0)
+    let words = vault_custody_words(replacement.lease)
+    defer { vault_mobile_free(words.response) }
+    XCTAssertEqual(words.status, 0, "Old exhaustion cleanup must not reset a replacement")
+  }
+
+  func testStaleBackupCheckDetachesTokenBeforeFailureCleanup() throws {
+    let native = RecoveryFaultNative(); native.publicDisplay = true
+    native.confirmationResults = [VaultBackupCheckResult(status: 6, attempts_remaining: 0)]
+    let session = try IOSRecoverySession(mode: .create, native: native)
+    try session.beginConfirmation()
+    try fillPublicConfirmation(session)
+    // Replace the old synthetic owner before its stale status reaches Swift.
+    XCTAssertTrue(IOSNativeOwner.reset())
+    let replacement = vault_custody_create()
+    XCTAssertEqual(replacement.status, 0)
+    defer { XCTAssertEqual(vault_custody_abort(replacement.lease), 0) }
+    XCTAssertThrowsError(try session.checkConfirmation()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .bindingMismatch)
+    }
+    XCTAssertEqual(session.answerCount, 0)
+    XCTAssertNoThrow(try session.close().get())
+    XCTAssertEqual(native.aborts, 0)
+    XCTAssertEqual(native.resets, 0)
+    let words = vault_custody_words(replacement.lease)
+    defer { vault_mobile_free(words.response) }
+    XCTAssertEqual(words.status, 0)
+  }
+
+  func testLateMatchedResultCannotReviveClosedEditorOrResetReplacement() throws {
+    let native = RecoveryFaultNative(); native.publicDisplay = true
+    let session = try IOSRecoverySession(mode: .create, native: native)
+    try session.beginConfirmation()
+    try fillPublicConfirmation(session)
+    var replacement: VaultNativeLeaseResult?
+    native.beforeConfirmationReturn = {
+      XCTAssertNoThrow(try session.close().get())
+      replacement = vault_custody_create()
+      XCTAssertEqual(replacement?.status, 0)
+    }
+    XCTAssertThrowsError(try session.checkConfirmation()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
+    }
+    XCTAssertEqual(session.phase, .closed)
+    XCTAssertEqual(session.answerCount, 0)
+    XCTAssertEqual(native.resets, 0)
+    let fresh = try XCTUnwrap(replacement)
+    defer { XCTAssertEqual(vault_custody_abort(fresh.lease), 0) }
+    let words = vault_custody_words(fresh.lease)
+    defer { vault_mobile_free(words.response) }
+    XCTAssertEqual(words.status, 0)
+  }
+
+  func testBackupFailureUIRetriesAndOffersFreshCreationWithoutFalseSuccess() throws {
+    let shown = expectation(description: "backup retry shown")
+    let done = expectation(description: "backup retry closed")
+    let native = RecoveryFaultNative(); native.publicDisplay = true
+    native.confirmationResults = [
+      VaultBackupCheckResult(status: 24, attempts_remaining: 2),
+      VaultBackupCheckResult(status: 24, attempts_remaining: 1),
+      VaultBackupCheckResult(status: 25, attempts_remaining: 0),
+    ]
+    let committer = ManualRecoveryCommitter()
+    var ui: NativeRecoveryTestUI!
+    try onMain {
+      ui = try NativeRecoveryTestUI(IOSRecoveryViewController(testMode: .create, native: native,
+        committer: committer, capture: { .safe }) { _ in done.fulfill() }, shown: { shown.fulfill() })
+    }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      try ui.click("I've written all 24 words")
+      for attempt in 1...3 {
+        try fillPublicConfirmation(ui)
+        let confirm = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UIButton }
+          .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryConfirm })
+        try ui.click(IOSNativeCopy.confirmBackupAction)
+        confirm.sendActions(for: .touchUpInside)
+        XCTAssertEqual(native.confirmationChecks, attempt, "Retired controls cannot consume another attempt")
+        let views = NativeRecoveryTestUI.descendants(ui.controller.view)
+        let labels = views.compactMap { ($0 as? UILabel)?.text }
+        XCTAssertFalse(labels.contains(IOSNativeCopy.backupConfirmed))
+        XCTAssertFalse(views.compactMap { $0 as? UIButton }.contains { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoverySave })
+        if attempt < 3 {
+          XCTAssertTrue(labels.contains(IOSNativeCopy.confirmationMismatch))
+          XCTAssertTrue(ui.controller.testRecoveryInputIsFirstResponder)
+          XCTAssertEqual(views.compactMap { $0 as? IOSSecretWordCell }.compactMap(\.accessibilityValue).count, 0)
+        } else {
+          XCTAssertTrue(labels.contains(IOSNativeCopy.confirmationExhausted))
+          XCTAssertFalse(ui.controller.testRecoveryInputIsFirstResponder)
+        }
+      }
+      XCTAssertNil(committer.token)
+      XCTAssertEqual(native.aborts, 0)
+      try ui.click(IOSNativeCopy.createNewWallet)
+      XCTAssertEqual(native.creates, 2)
+      XCTAssertEqual(native.resets, 0)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { ($0 as? UILabel)?.text }.contains(IOSNativeCopy.writeDownRecoveryWords))
+      ui.hide()
+    }
+    wait(for: [done], timeout: 8)
+  }
+
+  func testBackupConfirmationFailureCatalog() throws {
+    #if VAULT_NATIVE_POLISH_CAPTURE
+    XCTAssertEqual(NativePolishCapture.n1Profiles.count, 4, "2088 needs both 390 and compact profiles")
+    for profile in NativePolishCapture.n1Profiles {
+      let shown = expectation(description: "public failure capture shown")
+      let done = expectation(description: "public failure capture closed")
+      let native = RecoveryFaultNative(); native.publicDisplay = true
+      native.confirmationResults = [
+        VaultBackupCheckResult(status: 24, attempts_remaining: 2),
+        VaultBackupCheckResult(status: 24, attempts_remaining: 1),
+        VaultBackupCheckResult(status: 25, attempts_remaining: 0),
+      ]
+      var ui: NativeRecoveryTestUI!
+      try onMain {
+        let controller = IOSRecoveryViewController(testMode: .create, native: native,
+          committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
+        controller.overrideUserInterfaceStyle = profile.style
+        ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+      }
+      wait(for: [shown], timeout: 8)
+      NativePolishCapture.awaitEntryEndpoint(controller: ui.controller, test: self)
+      try onMain {
+        NativePolishCapture.apply(profile, to: ui.controller)
+        try ui.click("I've written all 24 words")
+        try fillPublicConfirmation(ui)
+        try ui.click(IOSNativeCopy.confirmBackupAction)
+      }
+      try NativePolishCapture.captureState("backup-confirmation-mismatch", profile: profile, controller: ui.controller, test: self, keyboard: true)
+      try onMain {
+        for _ in 0..<2 { try fillPublicConfirmation(ui); try ui.click(IOSNativeCopy.confirmBackupAction) }
+        XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { ($0 as? UILabel)?.text }.contains(IOSNativeCopy.confirmationExhausted))
+      }
+      try NativePolishCapture.captureState("backup-confirmation-exhausted", profile: profile, controller: ui.controller, test: self)
+      try onMain { ui.hide() }
+      wait(for: [done], timeout: 8)
+    }
+    #else
+    throw XCTSkip("Excluded public native capture harness is not enabled")
+    #endif
+  }
+
   func testConfirmationDisplayReadsOnlyRequestedPositionsAndActualEnteredIndices() throws {
     let native = RecoveryFaultNative(); native.publicDisplay = true
     let session = try IOSRecoverySession(mode: .create, native: native)
@@ -517,7 +796,8 @@ final class RecoveryTests: XCTestCase {
         ui.controller.view.bounds.maxY - ui.controller.view.safeAreaInsets.bottom - 16, accuracy: 1)
       try ui.click("Confirm backup")
       XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { ($0 as? UILabel)?.text }.contains("Backup confirmed"))
-      XCTAssertNil(committer.token, "Confirm changes only presentation; Save wallet keeps the protected commit")
+      XCTAssertEqual(native.confirmationChecks, 1, "Only the native check may enable success")
+      XCTAssertNil(committer.token, "The check does not start protected Save")
       try ui.click("Show words again")
       try ui.click("I've written all 24 words")
       confirm = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UIButton }
@@ -1700,6 +1980,9 @@ final class RecoveryTests: XCTestCase {
     }
 
     do {
+      let checked = vault_custody_check_confirmation(token, answers, 6)
+      XCTAssertEqual(checked.status, 0)
+      XCTAssertLessThanOrEqual(checked.attempts_remaining, 2)
       let confirmed = vault_custody_confirm(token, answers, 6)
       defer { vault_mobile_free(confirmed.response) }
       guard confirmed.status == 0,

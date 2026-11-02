@@ -111,6 +111,9 @@ enum IOSNativeCopy {
   static func diceRollCount(_ count: Int, minimum: Int) -> String {
     format("native_recovery_dice_count", count, minimum)
   }
+  static var confirmationMismatch: String { text("native_recovery_confirmation_mismatch") }
+  static var confirmationExhausted: String { text("native_recovery_confirmation_exhausted") }
+  static var createNewWallet: String { text("native_recovery_create_new_wallet") }
   static var backupConfirmed: String { text("native_recovery_backup_confirmed") }
   static var backupConfirmedDetail: String {
     text("native_recovery_backup_confirmed_body")

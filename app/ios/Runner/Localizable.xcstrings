@@ -639,6 +639,39 @@
         }
       }
     },
+    "native_recovery_confirmation_exhausted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The words didn’t match after three attempts. This wallet was not saved. Create a new wallet to try again."
+          }
+        }
+      }
+    },
+    "native_recovery_confirmation_mismatch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The words don't match. Check your written words and try again."
+          }
+        }
+      }
+    },
+    "native_recovery_create_new_wallet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create a new wallet"
+          }
+        }
+      }
+    },
     "native_recovery_dice_base_body": {
       "extractionState": "manual",
       "localizations": {
