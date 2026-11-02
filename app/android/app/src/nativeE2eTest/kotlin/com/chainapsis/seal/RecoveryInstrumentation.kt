@@ -45,6 +45,8 @@ class RecoveryInstrumentation : Instrumentation() {
     private var walkthroughPhase = "startup"
     private var walkthroughCheckpointCount = 0
     private val walkthroughCheckpoints = JSONArray()
+    private val walkthroughCaptures = JSONArray()
+    private var walkthroughResponseObservation: JSONObject? = null
     private val walkthroughCases = setOf(
         "backup-retry-save", "backup-exhaust-restart", "backup-exhaust-close", "backup-exhaust-back",
         "backup-show-again", "words-home", "words-screen-off", "save-auth-retry",
@@ -2454,6 +2456,7 @@ class RecoveryInstrumentation : Instrumentation() {
         replay: Boolean,
         assertReviewHasNoAuthorization: Boolean = false,
         completeResponse: Boolean = true,
+        inspectResponseFrames: Boolean = true,
     ): JSONObject {
         stage = "signing-round ${fixture.case} round ${fixture.round}${if (replay) " replay" else ""}"
         val reads = E2EVaultKeys.protectedReads.get()
@@ -2532,6 +2535,31 @@ class RecoveryInstrumentation : Instrumentation() {
             allow(activity)
         }
         awaitFlutterScreenText(FlutterScreenId.RESPONSE, "Scan response")
+        if (!inspectResponseFrames) {
+            check(walkthroughCase in setOf("rounds-background", "response-back", "kill-response") &&
+                !replay && !completeResponse)
+            val pattern = Regex("Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with your wallet app\\.")
+            await { currentFlutterQrFrame(FlutterQrFrameKind.RESPONSE, pattern) != null }
+            val painted = checkNotNull(currentFlutterQrFrame(FlutterQrFrameKind.RESPONSE, pattern))
+            val bounds = android.graphics.Rect().also(painted.third::getBoundsInScreen)
+            check(painted.third.isVisibleToUser && !bounds.isEmpty)
+            val owner = mainValue { activity.signingRoundRuntimeDiagnostic() }
+            check(owner.getBoolean("ownerPresent") && owner.getBoolean("responsePresent"))
+            val readDelta = E2EVaultKeys.protectedReads.get() - reads
+            val authDelta = activity.testAuth.snapshot().length() - auth
+            check(readDelta == 1 && authDelta == 2)
+            // Lifecycle observation only; no competing native frame RPC or pixel inspection.
+            return JSONObject().put("case", fixture.case).put("round", fixture.round)
+                .put("protectedReadDelta", readDelta).put("authenticationEventDelta", authDelta)
+                .put("paintedFrameIndex", painted.first).put("paintedFrameCount", painted.second)
+                .put("paintedResponseFrameObserved", true).put("nativeResponseOwnerObserved", true)
+                .put("nativeResponseFrameRpcPerformed", false).put("responsePixelsDecoded", false)
+                .put("evidenceScope", "lifecycle_response_observation")
+                .also {
+                    walkthroughResponseObservation = it
+                    java.io.File(walkthroughDirectory, "response-observation.json").writeText(it.toString(2))
+                }
+        }
         val frameEvidence = signingRoundFrameSnapshot(activity)
             ?: error("Missing signing-round response matrices")
         val decodedFrames = decodeSigningRoundMatrices(frameEvidence)
@@ -3360,6 +3388,8 @@ class RecoveryInstrumentation : Instrumentation() {
         .put("schema", "vizor.android-walkthrough-r3.v1").put("scenario", walkthroughCase)
         .put("status", status).put("phase", walkthroughPhase).put("processId", android.os.Process.myPid())
         .put("checkpoints", walkthroughCheckpoints).put("syntheticCustody", true)
+        .put("optionalCaptures", walkthroughCaptures)
+        .put("responseObservation", walkthroughResponseObservation ?: JSONObject.NULL)
         .put("syntheticAuthentication", true).put("realOsVaultAuthentication", false)
         .put("decodedRequestInputSynthetic", walkthroughCase in setOf(
             "rounds-background", "response-back", "kill-review", "kill-response"))
@@ -3565,7 +3595,8 @@ class RecoveryInstrumentation : Instrumentation() {
         val readsBeforeSign = E2EVaultKeys.protectedReads.get()
         walkthroughPhase = "round_zero_present_response"
         presentSigningRound(activity, signingRoundAsset("base-owned-transparent-two-round", 0),
-            replay = false, completeResponse = false)
+            replay = false, assertReviewHasNoAuthorization = true, completeResponse = false,
+            inspectResponseFrames = false)
         check(E2EVaultKeys.protectedReads.get() == readsBeforeSign + 1)
         walkthroughCheckpoint("round_zero_response_before_background")
         check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
@@ -3587,7 +3618,8 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun walkthroughResponse(activity: E2EMainActivity) {
         presentSigningRound(activity, signingRoundAsset("base-ordinary-ironwood", 0),
-            replay = false, completeResponse = false)
+            replay = false, assertReviewHasNoAuthorization = true, completeResponse = false,
+            inspectResponseFrames = false)
         walkthroughCheckpoint("response_before_android_back")
         check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
         awaitFlutterScreen(FlutterScreenId.RESPONSE)
@@ -3595,11 +3627,10 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.RESPONSE_DONE)
         walkthroughAwaitHome(activity)
         walkthroughCheckpoint("response_done_home")
-        // Preserve the actual guidance surface for human ordering review while the runner is alive.
-        walkthroughSavePublicScreen("done-home-public.png")
         check(flutterNode(WalkthroughControl.CONNECTION_SETTINGS, action = true) != null ||
             flutterNode("Connect Vizor Vault in your wallet app. If this account is already connected, scan a request right away.") != null)
         check(flutterNode("The response is hidden. Check your wallet app before signing again.") == null)
+        walkthroughSavePublicScreen("done-home-public.png")
     }
 
     private fun walkthroughPermission(activity: E2EMainActivity) {
@@ -3652,15 +3683,26 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun walkthroughSavePublicScreen(name: String) {
         check(walkthroughPublicFixture && !walkthroughSensitive)
-        val bitmap = checkNotNull(uiAutomation.takeScreenshot())
-        try { java.io.FileOutputStream(java.io.File(walkthroughDirectory, name)).use {
-            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
-        } } finally { bitmap.recycle() }
+        val entry = JSONObject().put("name", name)
+        if (mainValue { checkNotNull(currentActivity).window.attributes.flags and
+                android.view.WindowManager.LayoutParams.FLAG_SECURE != 0 }) {
+            walkthroughCaptures.put(entry.put("status", "not-captured").put("reason", "secure_window"))
+            return
+        }
+        val captured = runCatching {
+            val bitmap = checkNotNull(uiAutomation.takeScreenshot())
+            try { java.io.FileOutputStream(java.io.File(walkthroughDirectory, name)).use {
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+            } } finally { bitmap.recycle() }
+        }.isSuccess
+        walkthroughCaptures.put(if (captured) entry.put("status", "captured")
+            else entry.put("status", "not-captured").put("reason", "capture_unavailable"))
     }
 
     private fun walkthroughKillRequest(activity: E2EMainActivity, scenario: String) {
         val fixture = signingRoundAsset("base-ordinary-ironwood", 0)
-        if (scenario == "kill-response") presentSigningRound(activity, fixture, replay = false, completeResponse = false)
+        if (scenario == "kill-response") presentSigningRound(activity, fixture, replay = false,
+            assertReviewHasNoAuthorization = true, completeResponse = false, inspectResponseFrames = false)
         else {
             activity.twoAppRequestFrames = fixture.frames
             clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)

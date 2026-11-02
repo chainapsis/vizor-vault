@@ -669,9 +669,11 @@ class E2EMainActivity : MainActivity() {
     // The callback stays in this native test process. Never serialize its word.
     internal fun answerWalkthroughConfirmation(wrong: Boolean, enter: (String) -> Unit) {
         check(walkthroughR3 && directDiceRelay.hasWords())
-        val title = e2eViews(window.decorView).filterIsInstance<android.widget.TextView>()
-            .single { it.id == R.id.vault_native_recovery_title }.text.toString()
-        check(title.matches(Regex("Enter word [0-9]+")))
+        val overlay = e2eViews(window.decorView).filterIsInstance<AndroidRecoveryOverlay>()
+            .single { it.isShown }
+        val title = e2eViews(overlay).filterIsInstance<android.widget.TextView>()
+            .single { it.isShown && it.id == R.id.vault_native_recovery_title &&
+                it.text.toString().matches(Regex("Enter word [0-9]+")) }.text.toString()
         directDiceRelay.withWordAt(title.substringAfterLast(' ').toInt() - 1, wrong, enter)
     }
 
