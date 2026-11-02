@@ -498,7 +498,7 @@ class _HomeGuidanceCardState extends State<HomeGuidanceCard> {
     final foreground = widget.glass
         ? Colors.white
         : Theme.of(context).colorScheme.onSurface;
-    final body = Padding(
+    final content = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       child: DefaultTextStyle(
         style: Theme.of(context).textTheme.bodyMedium!
@@ -520,25 +520,48 @@ class _HomeGuidanceCardState extends State<HomeGuidanceCard> {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (widget.title != null)
-                        Text(
-                          widget.title!,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            color: foreground,
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      right: widget.onClose == null ? 0 : 32,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (widget.title != null)
+                          Text(
+                            widget.title!,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: foreground,
+                            ),
                           ),
-                        ),
-                      Text(widget.message),
-                    ],
+                        Text(widget.message),
+                      ],
+                    ),
                   ),
                 ),
-                if (widget.onClose != null) ...[
-                  const SizedBox(width: 8),
-                  VaultIdentifiedSemantics(
+              ],
+            ),
+            if (widget.actions.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              ...widget.actions,
+            ],
+          ],
+        ),
+      ),
+    );
+    final body = widget.onClose == null
+        ? content
+        : Stack(
+            children: [
+              content,
+              Positioned(
+                top: 2,
+                right: 4,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: VaultIdentifiedSemantics(
                     identifier: VaultSemanticIds.actionClose,
                     child: Semantics(
                       label: ScreenCopy.close,
@@ -549,9 +572,7 @@ class _HomeGuidanceCardState extends State<HomeGuidanceCard> {
                       child: SizedBox.square(
                         dimension: 44,
                         child: IconButton(
-                          tooltip: ScreenCopy.close,
                           onPressed: _dismissing ? null : _dismiss,
-                          alignment: Alignment.topCenter,
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints.tightFor(
                             width: 44,
@@ -570,17 +591,10 @@ class _HomeGuidanceCardState extends State<HomeGuidanceCard> {
                       ),
                     ),
                   ),
-                ],
-              ],
-            ),
-            if (widget.actions.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              ...widget.actions,
+                ),
+              ),
             ],
-          ],
-        ),
-      ),
-    );
+          );
     final reduced = HazeMotion.reduced(context);
     return AnimatedOpacity(
       opacity: _dismissing ? 0 : 1,

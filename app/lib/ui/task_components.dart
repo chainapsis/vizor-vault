@@ -73,7 +73,7 @@ class HazeButton extends StatelessWidget {
     final button = switch (kind) {
       HazeButtonKind.secondary => TextButton(
         style: TextButton.styleFrom(
-          minimumSize: const Size.fromHeight(HazeSizing.action),
+          minimumSize: const Size.fromHeight(HazeSizing.primaryAction),
         ),
         onPressed: action,
         child: content,

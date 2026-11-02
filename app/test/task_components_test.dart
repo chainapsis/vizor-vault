@@ -19,6 +19,35 @@ import 'support/vault_icon_finders.dart';
 void main() {
   setUpAll(loadCaptureFonts);
 
+  testWidgets('secondary and primary actions share the 56px minimum', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              HazeButton(label: 'Try again', onPressed: () {}),
+              const SizedBox(height: 8),
+              HazeButton(
+                label: 'Close request',
+                kind: HazeButtonKind.secondary,
+                onPressed: () {},
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final primary = tester.getRect(find.byType(FilledButton));
+    final secondary = tester.getRect(find.byType(TextButton));
+    expect(primary.height, 56);
+    expect(secondary.height, primary.height);
+    expect(secondary.top - primary.bottom, 8);
+  });
+
   for (final brightness in Brightness.values) {
     testWidgets('$brightness off toggle keeps thumb contrast and geometry', (
       tester,

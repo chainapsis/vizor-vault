@@ -433,9 +433,31 @@ void main() {
       await tester.pumpAndSettle();
 
       final close = vaultControl(VaultSemanticIds.actionClose);
+      final card = find.byKey(const ValueKey('home-guidance-notice'));
       expect(close, findsOneWidget);
       expect(tester.getSize(close), const Size.square(44));
       expect(tester.getSemantics(close).label, 'Close');
+      final hitRect = tester.getRect(close);
+      final cardRect = tester.getRect(card);
+      final iconRect = tester.getRect(
+        find.descendant(of: close, matching: find.byType(VaultIcon)),
+      );
+      expect(cardRect.contains(hitRect.topLeft), isTrue);
+      expect(cardRect.contains(hitRect.bottomRight), isTrue);
+      expect(cardRect.right - iconRect.right, 16);
+      expect(iconRect.center, hitRect.center);
+      expect(
+        tester
+            .widget<Material>(
+              find.ancestor(of: close, matching: find.byType(Material)).first,
+            )
+            .type,
+        MaterialType.transparency,
+      );
+      expect(
+        find.descendant(of: card, matching: find.byType(Tooltip)),
+        findsNothing,
+      );
       expect(
         tester.getRect(find.text(message)).right,
         lessThanOrEqualTo(tester.getRect(close).left),
@@ -469,6 +491,40 @@ void main() {
       }
     },
   );
+
+  testWidgets('all four Close hit-target corners work without a tooltip', (
+    tester,
+  ) async {
+    var dismissals = 0;
+    await tester.pumpWidget(
+      _home(
+        reduced: true,
+        action: () {},
+        guidance: HomeGuidanceCard(
+          icon: VaultGlyph.info,
+          message: 'Failure',
+          kind: 'notice',
+          onClose: () => dismissals++,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final close = vaultControl(VaultSemanticIds.actionClose);
+    final rect = tester.getRect(close).deflate(1);
+    for (final point in [
+      rect.topLeft,
+      rect.topRight,
+      rect.bottomLeft,
+      rect.bottomRight,
+    ]) {
+      await tester.tapAt(point);
+    }
+    expect(dismissals, 4);
+    final press = await tester.startGesture(rect.center);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(Tooltip), findsNothing);
+    await press.up();
+  });
 
   testWidgets('reduced motion dismisses guidance without a fade delay', (
     tester,
