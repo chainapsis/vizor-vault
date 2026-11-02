@@ -737,7 +737,7 @@ Future<void> _prepare(
         controller.dispose();
         await service.dispose();
       });
-      await tester.runAsync(controller.approve);
+      await controller.approve();
       expect(controller.phase, RequestPhase.responded);
       await tester.pumpWidget(
         _frame(
