@@ -865,6 +865,7 @@ class AppController extends ChangeNotifier {
   bool _restoreEntryRoute = false;
   var _privateRouteEpoch = 0;
   var _inventoryEpoch = 0;
+  var _completedInventorySerial = 0;
   var _accountNameEpoch = 0;
   int? _presentationRefreshEpoch;
   var _accountNameAvailable = false;
@@ -1633,6 +1634,7 @@ class AppController extends ChangeNotifier {
         _failHomePresentationRefresh();
       }
     }
+    ++_completedInventorySerial;
     notifyListeners();
     return _InventoryReadOutcome.completed;
   }
@@ -1991,6 +1993,7 @@ class AppController extends ChangeNotifier {
         await _resume!.future;
       }
       _settleOperation(lease, PrivateCloseOutcome.released);
+      final completedInventoryBeforeReturn = _completedInventorySerial;
       if (!_disposed) {
         await _requestInventory(_InventoryReason.protectedReadReturn);
         if (!_active) {
@@ -2004,11 +2007,12 @@ class AppController extends ChangeNotifier {
         }
       }
       if (!_disposed) {
+        final sameAttempt = attemptEpoch == _navigationEpoch;
         if (((returnsToWelcomeOnCancel &&
                     (outcome == RecoveryOutcome.cancelled ||
                         presentationFailure != null)) ||
                 outcome == RecoveryOutcome.cancelledAfterBackupExhaustion) &&
-            attemptEpoch == _navigationEpoch) {
+            sameAttempt) {
           if (!_setupCleanupFault &&
               custodyFault == null &&
               _inventoryFailure == null &&
@@ -2022,6 +2026,19 @@ class AppController extends ChangeNotifier {
           } else {
             _dispatch(AppEvent.storageFault);
           }
+        } else if (sameAttempt &&
+            const {
+              RecoveryMode.create,
+              RecoveryMode.createDice,
+            }.contains(mode) &&
+            presentationFailure?.code == 'vault_recovery_interrupted' &&
+            _completedInventorySerial > completedInventoryBeforeReturn &&
+            !_setupCleanupFault &&
+            custodyFault == null &&
+            _inventoryFailure == null &&
+            inventory?.state == VaultState.empty) {
+          selectedProfile = null;
+          _dispatch(AppEvent.setupCancelled);
         }
 
         notifyListeners();

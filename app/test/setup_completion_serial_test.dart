@@ -2,6 +2,7 @@ import 'package:vault/ui/copy/vault_copy.dart';
 
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/native_service.dart';
@@ -240,6 +241,79 @@ void main() {
     expect(app.stage, AppStage.protection);
     expect(app.recoveryMessage, AppMessage.setupCancelled);
   });
+
+  for (final mode in [RecoveryMode.create, RecoveryMode.createDice]) {
+    test(
+      '${mode.name} interruption returns to Welcome after resumed fresh empty inventory',
+      () async {
+        await prepareSetup();
+        final interrupted = Completer<RecoveryOutcome>();
+        recovery.onLaunch = () => interrupted.future;
+
+        final launch = app.launchRecovery(mode);
+        while (recovery.calls.isEmpty) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        app.onLifecycle(AppLifecycleState.inactive);
+        app.onLifecycle(AppLifecycleState.hidden);
+        app.onLifecycle(AppLifecycleState.paused);
+        interrupted.completeError(
+          const NativeFailure('vault_recovery_interrupted'),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(app.recoveryBusy, isTrue);
+
+        app.onLifecycle(AppLifecycleState.resumed);
+        await launch;
+
+        expect(app.stage, AppStage.welcome);
+        expect(app.recoveryMessage, AppMessage.recoveryInterrupted);
+        expect(app.selectedProfile, isNull);
+        expect(app.inventory?.state, VaultState.empty);
+        expect(app.setupCompletionSerial, 0);
+      },
+    );
+  }
+
+  for (final (name, configureInventory, expectedStage)
+      in <(String, void Function(MemoryVaultService), AppStage)>[
+        (
+          'deferred inventory',
+          (vault) =>
+              vault.onInventory = () async =>
+                  throw const NativeFailure('vault_busy'),
+          AppStage.protection,
+        ),
+        (
+          'storage fault',
+          (vault) =>
+              vault.onInventory = () async =>
+                  throw const NativeFailure('vault_storage'),
+          AppStage.storageBlocked,
+        ),
+        (
+          'locked inventory',
+          (vault) => vault
+            ..state = VaultState.locked
+            ..profile = RecoveryProfile.androidStrongBox.wireId,
+          AppStage.shell,
+        ),
+      ]) {
+    test('create interruption keeps the safe route for $name', () async {
+      await prepareSetup();
+      configureInventory(vault);
+      recovery.onLaunch = () async =>
+          throw const NativeFailure('vault_recovery_interrupted');
+
+      await app.launchRecovery(RecoveryMode.create);
+
+      expect(app.stage, expectedStage);
+      expect(app.stage, isNot(AppStage.welcome));
+      expect(app.recoveryMessage, AppMessage.recoveryInterrupted);
+      expect(app.selectedProfile, RecoveryProfile.androidStrongBox);
+      expect(app.setupCompletionSerial, 0);
+    });
+  }
 
   test('setup completion notice is dismissible without clearing connection guidance', () async {
     await completeSetup();
