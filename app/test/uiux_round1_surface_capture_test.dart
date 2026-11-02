@@ -1310,9 +1310,11 @@ void main() {
             );
           final connections = ConnectionStateController(service)
             ..onLifecycle(AppLifecycleState.resumed);
-          for (var tick = 0; tick < 4; tick++) {
-            await Future<void>.delayed(Duration.zero);
-          }
+          await tester.runAsync(() async {
+            for (var tick = 0; tick < 4; tick++) {
+              await Future<void>.delayed(Duration.zero);
+            }
+          });
           expect(connections.observation.warning, isNotNull);
           addTearDown(() {
             connections.dispose();
@@ -1376,9 +1378,11 @@ void main() {
               'result': {'code': 'native'},
             }),
           );
-          for (var tick = 0; tick < 12; tick++) {
-            await Future<void>.delayed(Duration.zero);
-          }
+          await tester.runAsync(() async {
+            for (var tick = 0; tick < 12; tick++) {
+              await Future<void>.delayed(Duration.zero);
+            }
+          });
           expect(app.stage, AppStage.shell);
           expect(app.unifiedScanFailureNotice, isNotNull);
           addTearDown(() async {
@@ -2262,10 +2266,12 @@ void main() {
             await app.refreshInventory();
             await app.openUnifiedScan(purpose: UnifiedScanPurpose.address);
             unified.emitCandidate();
-            for (var tick = 0; tick < 20; tick++) {
-              await Future<void>.delayed(Duration.zero);
-            }
-            expect(app.stage, AppStage.unifiedScan);
+            await tester.runAsync(() async {
+              for (var tick = 0; tick < 20; tick++) {
+                await Future<void>.delayed(Duration.zero);
+              }
+            });
+            expect(app.stage, AppStage.shell);
             expect(app.requests.hasOwner, isFalse);
             expect(request.starts, isEmpty);
             expect(request.approvals, isEmpty);
@@ -3318,7 +3324,7 @@ void main() {
           'address-purpose-request-refusal',
           'signing request refused by address-purpose scan',
           'Check receive address',
-          'Unified address-purpose scanner cancels the request candidate before publishing a signing route. This is the scanner terminal surface before its existing return to Home, not a Home failure-guidance card.',
+          'Unified address-purpose scanner cancels the request candidate before publishing a signing route, then follows the existing return to Home and shows its bounded failure notice there.',
         ),
       );
     }
