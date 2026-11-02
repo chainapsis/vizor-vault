@@ -8,6 +8,360 @@ import LocalAuthentication
 import Security
 import UIKit
 
+// Excluded R3 harness: generated words never leave the app process. The runner
+// must verify its actual capture-disabled xctestrun before enabling this lane.
+private let iosR3RecoveryCallback: CFNotificationCallback = { _, _, name, _, _ in
+  guard let value = name?.rawValue as String? else { return }
+  DispatchQueue.main.async { IOSR3RecoveryRelay.receive(value) }
+}
+
+private enum IOSR3RecoveryRelay {
+  private enum Step {
+    case button(String)
+    case answer(wrong: Bool, status: UInt32, remaining: UInt32)
+    case replacement
+    case finish(saved: Bool)
+  }
+  static var enabled: Bool {
+    ProcessInfo.processInfo.arguments.contains("--seal-r3-created-relay-e2e")
+  }
+  private static var selected: String {
+    let args = ProcessInfo.processInfo.arguments
+    guard let index = args.firstIndex(of: "--seal-r3-created-relay-e2e"), index + 1 < args.count else { return "" }
+    return args[index + 1]
+  }
+  private static let cases = ["mismatch-save", "exhaust-restart", "exhaust-close", "show-again", "words-home"]
+  private static var prefix: String {
+    "com.chainapsis.seal.r3-recovery.\(ProcessInfo.processInfo.environment["VAULT_IOS_R3_NONCE"] ?? "")."
+  }
+  private final class Packet {
+    let bytes = UnsafeMutablePointer<UInt8>.allocate(capacity: 51)
+    init() { bytes.initialize(repeating: 0, count: 51) }
+    func clearWords() { _ = memset_s(bytes, 51, 0, 48) }
+    func clear() { _ = memset_s(bytes, 51, 0, 51) }
+    deinit { clear(); bytes.deallocate() }
+  }
+  private static let packet = Packet()
+  private static var dictionary: [String] = [] // Public BIP39 dictionary only.
+  private static var hasWords = false
+  private static var hasPositions = false
+  private static var liveDraft = false
+  private static var creates = 0
+  private static var wordPackets = 0
+  private static var checks: [(UInt32, UInt32)] = []
+  private static var events: [[String: Any]] = []
+  private static var observers: [NSObjectProtocol] = []
+  private static var snapshot: (() -> IOSAppE2ERuntimeSnapshot)?
+  private static var inventory: (() -> IOSVaultInventory)?
+  private static var initialCommits = 0
+  private static var priorIdle = false
+  private static var begun = false
+  private static var ready = false
+  private static var started = false
+  private static var failed = false
+  private static var closing = false
+  private static var closed = false
+  private static var homeObserved = false
+  private static var epoch = 0
+  private static var steps: [Step] = []
+
+  static func configure(snapshot read: @escaping () -> IOSAppE2ERuntimeSnapshot,
+                        inventory observe: @escaping () -> IOSVaultInventory) {
+    guard enabled else { return }
+    precondition(Thread.isMainThread && !begun && cases.contains(selected))
+    let env = ProcessInfo.processInfo.environment
+    precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
+    precondition(ProcessInfo.processInfo.arguments.filter { $0.hasPrefix("--seal-") }
+      == ["--seal-app-e2e", "--seal-r3-created-relay-e2e"])
+    precondition(env["VAULT_R3_CAPTURE_POLICY_CHECKED"] == "1")
+    precondition(env["VAULT_IOS_R3_NONCE"]?.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
+    precondition(!IOSCreationModeE2E.enabled && !IOSDiceCreationE2E.enabled && !iosPresentationE2EEnabled
+      && !iosRuntimeNetworkE2E && !IOSSigningRoundE2E.enabled)
+    begun = true; snapshot = read; inventory = observe
+    initialCommits = IOSAppE2E.keychain.creations
+    priorIdle = UIApplication.shared.isIdleTimerDisabled
+    for action in ["continue", "contain"] {
+      CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+        iosR3RecoveryCallback, (prefix + action) as CFString, nil, .deliverImmediately)
+    }
+    observers.append(NotificationCenter.default.addObserver(
+      forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
+        guard begun && !closed && creates > 0 else { return }
+        clear(); epoch += 1
+        if selected != "words-home" { contain("unexpected-inactive") }
+      })
+    observers.append(NotificationCenter.default.addObserver(
+      forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+        guard begun && !closed && creates > 0 else { return }
+        clear(); homeObserved = true
+        record("actual-background")
+        if selected == "words-home" { finish(saved: false) }
+      })
+    record("configured")
+  }
+
+  static var evidence: [String: Any] {
+    ["schema": "seal.ios-r3-created-relay.v1", "case": selected,
+     "nativeGeneratedDraft": true, "systemKeychainExercised": false,
+     "osAuthenticationExercised": false, "wordExported": false,
+     "explicitScreenshots": 0, "creates": creates, "wordPacketReads": wordPackets,
+     "checks": checks.map { ["status": $0.0, "attemptsRemaining": $0.1] },
+     "events": events, "failed": failed, "closed": closed]
+  }
+  private static func record(_ phase: String, _ facts: [String: Any] = [:]) {
+    precondition(Thread.isMainThread)
+    events.append(facts.merging(["phase": phase]) { _, new in new })
+    IOSAppE2E.flushEvidence()
+  }
+  private static func signal(_ name: String) {
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+      CFNotificationName((prefix + name) as CFString), nil, nil, true)
+  }
+  private static func clear() {
+    packet.clear(); hasWords = false; hasPositions = false
+  }
+  static func captureDictionary(_ result: VaultNativeFinishResult) {
+    guard result.status == 0, let p = result.response.data, result.response.len <= 20 * 1024,
+          let text = String(bytes: UnsafeBufferPointer(start: p, count: result.response.len), encoding: .utf8) else {
+      failed = true; return
+    }
+    let words = text.split(separator: "\n").map(String.init)
+    guard words.count == 2048, Set(words).count == 2048 else { failed = true; return }
+    dictionary = words
+  }
+  static func created(_ result: VaultNativeLeaseResult) {
+    precondition(Thread.isMainThread)
+    if liveDraft { failed = true }
+    clear()
+    guard result.status == 0 else { failed = true; return }
+    creates += 1; liveDraft = true
+    record("created", ["count": creates])
+  }
+  static func captureWords(_ result: VaultNativeFinishResult) {
+    precondition(Thread.isMainThread)
+    guard liveDraft, result.status == 0, result.response.len == 48, let p = result.response.data,
+          (0..<24).allSatisfy({ Int(p[$0 * 2]) * 256 + Int(p[$0 * 2 + 1]) < 2048 }) else {
+      failed = true; clear(); return
+    }
+    packet.bytes.update(from: p, count: 48); hasWords = true; wordPackets += 1
+    if !ready {
+      let ticket = epoch
+      awaitCondition(ticket: ticket, condition: {
+        hasWords && control(IOSNativeAccessibilityID.recoveryBackupWritten) != nil
+      }) {
+        guard UIApplication.shared.isIdleTimerDisabled else { contain("word-wake-missing"); return }
+        ready = true
+        record("words-ready", ["idleTimerDisabled": true])
+        signal("words-ready")
+      }
+    }
+  }
+  static func captureChallenge(_ result: VaultNativeFinishResult) {
+    precondition(Thread.isMainThread)
+    guard result.status == 0, result.response.len == 3, let p = result.response.data,
+          (0..<3).allSatisfy({ p[$0] < 24 }), Set((0..<3).map { p[$0] }).count == 3 else {
+      failed = true; clear(); return
+    }
+    packet.bytes.advanced(by: 48).update(from: p, count: 3); hasPositions = true
+  }
+  static func checked(_ result: VaultBackupCheckResult) {
+    precondition(Thread.isMainThread)
+    checks.append((result.status, result.attempts_remaining))
+    if result.status != 24 { packet.clearWords(); hasWords = false }
+    if result.status == 25 { liveDraft = false; clear() }
+    record("actual-rust-check", ["status": result.status, "attemptsRemaining": result.attempts_remaining])
+  }
+  static func aborted(_ status: UInt32) {
+    clear()
+    if status == 0 || status == 5 { liveDraft = false }
+    else { failed = true }
+    record("actual-abort", ["status": status])
+  }
+  static func reset(_ success: Bool) {
+    clear(); if success { liveDraft = false } else { failed = true }
+    record("actual-reset", ["success": success])
+  }
+
+  fileprivate static func receive(_ value: String) {
+    guard enabled, begun, !closed else { return }
+    if value == prefix + "contain" { contain("runner-requested-containment"); return }
+    guard value == prefix + "continue", ready, !started else { return }
+    started = true
+    if selected == "words-home" { signal("home-ready"); return }
+    let written = Step.button(IOSNativeAccessibilityID.recoveryBackupWritten)
+    let again = Step.button(IOSNativeAccessibilityID.recoveryShowWords)
+    let cancel = Step.button(IOSNativeAccessibilityID.recoveryCancel)
+    let wrong2 = Step.answer(wrong: true, status: 24, remaining: 2)
+    let wrong1 = Step.answer(wrong: true, status: 24, remaining: 1)
+    let exhausted = Step.answer(wrong: true, status: 25, remaining: 0)
+    switch selected {
+    case "mismatch-save":
+      steps = [written, wrong2, .answer(wrong: false, status: 0, remaining: 1),
+               .button(IOSNativeAccessibilityID.recoverySave), .finish(saved: true)]
+    case "show-again":
+      steps = [written, wrong2, again, written, wrong1, again, written,
+               .answer(wrong: false, status: 0, remaining: 0), again, written,
+               .answer(wrong: false, status: 0, remaining: 0), cancel, .finish(saved: false)]
+    case "exhaust-restart":
+      steps = [written, wrong2, wrong1, exhausted,
+               .button(IOSNativeAccessibilityID.recoveryCreateNewWallet), .replacement,
+               cancel, .finish(saved: false)]
+    case "exhaust-close":
+      steps = [written, wrong2, wrong1, exhausted, cancel, .finish(saved: false)]
+    default: contain("invalid-scenario"); return
+    }
+    advance()
+  }
+
+  private static func advance() {
+    guard !failed, !closing, !steps.isEmpty else { if failed { contain("relay-failed") }; return }
+    let next = steps.removeFirst(), ticket = epoch
+    switch next {
+    case .button(let id):
+      awaitCondition(ticket: ticket, condition: { control(id) != nil }) {
+        guard let button = control(id) as? UIButton else { contain("button-unavailable"); return }
+        if id == IOSNativeAccessibilityID.recoverySave { clear() }
+        button.sendActions(for: .touchUpInside)
+        DispatchQueue.main.async { if ticket == epoch { advance() } }
+      }
+    case .answer(let wrong, let expectedStatus, let remaining):
+      awaitCondition(ticket: ticket, condition: { control(IOSNativeAccessibilityID.recoveryWordInput) != nil }) {
+        guard hasPositions, dictionary.count == 2048 else { contain("input-state-unavailable"); return }
+        // Retain the one 48-byte native relay packet across a retry; the
+        // production session itself never exposes the expected answer packet.
+        guard hasWords else { contain("word-packet-unavailable"); return }
+        for slot in 0..<3 {
+          guard let input = control(IOSNativeAccessibilityID.recoveryWordInput) as? UITextField else {
+            contain("input-unavailable"); return
+          }
+          let position = Int(packet.bytes[48 + slot])
+          var index = Int(packet.bytes[position * 2]) * 256 + Int(packet.bytes[position * 2 + 1])
+          if wrong && slot == 0 { index = (index + 1) % 2048 }
+          input.text = dictionary[index] // One native UI word; never returned to XCTest/Dart.
+          input.sendActions(for: .editingChanged)
+          guard input.delegate?.responds(to: #selector(UITextFieldDelegate.textFieldShouldReturn(_:))) == true else {
+            contain("input-delegate-unavailable"); return
+          }
+          _ = input.delegate?.textFieldShouldReturn?(input)
+        }
+        let before = checks.count
+        guard let confirm = control(IOSNativeAccessibilityID.recoveryConfirm) as? UIButton else {
+          contain("confirm-unavailable"); return
+        }
+        confirm.sendActions(for: .touchUpInside)
+        guard checks.count == before + 1, let actual = checks.last,
+              actual.0 == expectedStatus, actual.1 == remaining else { contain("rust-result-mismatch"); return }
+        DispatchQueue.main.async { if ticket == epoch { advance() } }
+      }
+    case .replacement:
+      awaitCondition(ticket: ticket, condition: {
+        creates == 2 && hasWords && control(IOSNativeAccessibilityID.recoveryBackupWritten) != nil
+      }) {
+        record("fresh-draft-after-exhaustion", ["oldDraftExhausted": checks.last?.0 == 25, "creates": creates])
+        advance()
+      }
+    case .finish(let saved): finish(saved: saved)
+    }
+  }
+
+  private static func controllers() -> [UIViewController] {
+    func descend(_ controller: UIViewController) -> [UIViewController] {
+      [controller] + controller.children.flatMap(descend) + (controller.presentedViewController.map(descend) ?? [])
+    }
+    return UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .flatMap { $0.windows }.filter { !$0.isHidden }.compactMap { $0.rootViewController }.flatMap(descend)
+  }
+  private static func recoveryController() -> IOSRecoveryViewController? {
+    controllers().compactMap { $0 as? IOSRecoveryViewController }.first
+  }
+  private static func control(_ identifier: String) -> UIControl? {
+    guard UIApplication.shared.applicationState == .active,
+          let owner = recoveryController(), owner.viewIfLoaded?.window != nil,
+          !owner.isBeingPresented, !owner.isBeingDismissed else { return nil }
+    func find(_ view: UIView) -> UIControl? {
+      guard !view.isHidden, view.alpha > 0 else { return nil }
+      if view.accessibilityIdentifier == identifier, let control = view as? UIControl, control.isEnabled { return control }
+      for child in view.subviews { if let value = find(child) { return value } }
+      return nil
+    }
+    return find(owner.view)
+  }
+  private static func awaitCondition(ticket: Int, condition: @escaping () -> Bool,
+                                     deadline: TimeInterval = ProcessInfo.processInfo.systemUptime + 10,
+                                     then action: @escaping () -> Void) {
+    guard ticket == epoch, !closed else { return }
+    if condition() { action(); return }
+    guard ProcessInfo.processInfo.systemUptime < deadline else { contain("native-step-timeout"); return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+      awaitCondition(ticket: ticket, condition: condition, deadline: deadline, then: action)
+    }
+  }
+  private static func contain(_ reason: String) {
+    guard !closed else { return }
+    failed = true; epoch += 1; steps.removeAll(); clear()
+    record(reason)
+    recoveryController()?.interrupt() // Existing concealment/abort action; no guard bypass.
+    finish(saved: false)
+  }
+  private static func finish(saved: Bool) {
+    guard !closing, !closed else { return }
+    closing = true; steps.removeAll(); clear()
+    let deadline = ProcessInfo.processInfo.systemUptime + 15
+    func observe() {
+      guard !closed, let read = snapshot, let observeInventory = inventory else { return }
+      let state = read(), commits = IOSAppE2E.keychain.creations - initialCommits
+      if saved && commits == 1 { liveDraft = false }
+      let clean = recoveryController() == nil && !liveDraft && !state.storageOwner && !state.vaultBusy
+        && !state.storageCleanupFault && !state.cleanupFault && !state.canonicalCleanupFault && !state.unifiedCleanupFault
+        && !state.canonicalSigningOwner && !state.sharedOwner && !state.unifiedOwner && !state.unifiedPassive
+        && !state.addressOwner && !state.cameraOwner && !state.responseLeaseRetained && !state.framesRetained
+      if clean {
+        let value = observeInventory()
+        let idleRestored = UIApplication.shared.isIdleTimerDisabled == priorIdle
+        let good = !failed && idleRestored && commits == (saved ? 1 : 0)
+          && value == (saved ? .locked : .empty) && (selected != "words-home" || homeObserved)
+        failed = !good; closed = true; clear()
+        observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
+        for action in ["continue", "contain"] {
+          CFNotificationCenterRemoveObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+            CFNotificationName((prefix + action) as CFString), nil)
+        }
+        record("closed", ["passed": good, "buffersCleared": !hasWords && !hasPositions,
+          "inventory": value.rawValue, "storeCommits": commits, "ownerZero": true, "idleRestored": idleRestored])
+        if good { signal("passed") }
+        signal("closed")
+        return
+      }
+      if ProcessInfo.processInfo.systemUptime >= deadline {
+        failed = true; clear(); record("cleanup-unconfirmed")
+        // Deliberately no CLOSED/PASS signal: the runner must not query/capture.
+        return
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: observe)
+    }
+    observe()
+  }
+}
+
+private struct IOSR3RecoveryNative: IOSRecoveryNative {
+  let direct: IOSDirectRecoveryNative
+  func dictionary() -> VaultNativeFinishResult { let r = direct.dictionary(); IOSR3RecoveryRelay.captureDictionary(r); return r }
+  func create() -> VaultNativeLeaseResult { let r = direct.create(); IOSR3RecoveryRelay.created(r); return r }
+  func createDice() -> VaultNativeLeaseResult { direct.createDice() }
+  func diceBaseWords(_ token: VaultNativeToken) -> VaultNativeFinishResult { direct.diceBaseWords(token) }
+  func diceAppend(_ token: VaultNativeToken, face: UInt32) -> VaultDiceMutationResult { direct.diceAppend(token, face: face) }
+  func diceUndo(_ token: VaultNativeToken) -> VaultDiceMutationResult { direct.diceUndo(token) }
+  func diceFinish(_ token: VaultNativeToken) -> UInt32 { direct.diceFinish(token) }
+  func restore(_ bytes: UnsafeRawBufferPointer) -> VaultNativeLeaseResult { direct.restore(bytes) }
+  func words(_ token: VaultNativeToken) -> VaultNativeFinishResult { let r = direct.words(token); IOSR3RecoveryRelay.captureWords(r); return r }
+  func challenge(_ token: VaultNativeToken) -> VaultNativeFinishResult { let r = direct.challenge(token); IOSR3RecoveryRelay.captureChallenge(r); return r }
+  func checkConfirmation(_ token: VaultNativeToken, answers: UnsafeRawBufferPointer) -> VaultBackupCheckResult {
+    let r = direct.checkConfirmation(token, answers: answers); IOSR3RecoveryRelay.checked(r); return r
+  }
+  func abort(_ token: VaultNativeToken) -> UInt32 { let r = direct.abort(token); IOSR3RecoveryRelay.aborted(r); return r }
+  func reset() -> Bool { let r = direct.reset(); IOSR3RecoveryRelay.reset(r); return r }
+}
+
 private let iosAppE2ENotificationCallback: CFNotificationCallback = { _, _, name, _, _ in
   IOSAppE2E.handleTwoAppNotification(name)
 }
@@ -2840,6 +3194,9 @@ enum IOSAppE2E {
     IOSSigningFaultE2E.configureRuntimeSnapshot { bridge.appE2ERuntimeSnapshot() }
     IOSSigningRoundE2E.configureFinalHomeSnapshot { bridge.appE2ERuntimeSnapshot() }
     IOSUnifiedScanE2E.configure { bridge.appE2ERuntimeSnapshot() }
+    IOSR3RecoveryRelay.configure(snapshot: { bridge.appE2ERuntimeSnapshot() }, inventory: {
+      IOSVaultInventory.observe(keychain: keychain, expectations: activeExpectations()).state
+    })
     return bridge
   }
 
@@ -2867,6 +3224,7 @@ enum IOSAppE2E {
   }
 
   static func recoveryNative(_ direct: IOSDirectRecoveryNative) -> IOSRecoveryNative {
+    if IOSR3RecoveryRelay.enabled { return IOSR3RecoveryNative(direct: direct) }
     if IOSDiceCreationE2E.enabled { return IOSDiceCreationRecoveryNative(direct: direct) }
     if IOSCreationModeE2E.enabled { return IOSCreationModeRecoveryNative(direct: direct) }
     return direct
@@ -3827,6 +4185,10 @@ enum IOSAppE2E {
       return
     }
     precondition(Thread.isMainThread)
+    if IOSR3RecoveryRelay.enabled {
+      writeAtomicJSON(IOSR3RecoveryRelay.evidence, to: evidence)
+      return
+    }
     if IOSDiceCreationE2E.enabled {
       writeAtomicJSON([
         "schema": "seal.ios-dice-create-app.v1", "syntheticCustodyOnly": true,

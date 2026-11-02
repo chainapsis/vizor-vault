@@ -77,6 +77,147 @@ final class AppFlowUITests: XCTestCase {
     let expiryHeight: Int64
   }
 
+  private var r3CreatedCase: String? {
+    let selections = [
+      "testR3CreatedMismatchThenSave": "mismatch-save",
+      "testR3CreatedExhaustionThenNewDraft": "exhaust-restart",
+      "testR3CreatedExhaustionThenClose": "exhaust-close",
+      "testR3CreatedShowWordsKeepsBudget": "show-again",
+      "testR3CreatedWordsHomeReleasesWake": "words-home",
+    ]
+    return selections.first(where: { name.contains($0.key) })?.value
+  }
+
+  // Validate the actual selected manifest before launching the sensitive app.
+  // The external runner must execute this same manifest, with diagnostics never;
+  // these checks cannot attest what an unrelated xcodebuild command executes.
+  private func prepareR3CreatedSelection() throws {
+    guard let selected = r3CreatedCase else { return }
+    let env = ProcessInfo.processInfo.environment
+    guard let path = env["VAULT_R3_EFFECTIVE_XCTESTRUN"], path.hasPrefix("/"),
+          let nonce = env["VAULT_IOS_R3_NONCE"],
+          nonce.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
+          let revision = env["VAULT_EXPECTED_SOURCE_REVISION"],
+          revision.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil else {
+      throw NSError(domain: "R3CapturePolicyUnconfirmed", code: 1)
+    }
+    let bytes = try Data(contentsOf: URL(fileURLWithPath: path))
+    guard bytes.count <= 2 * 1024 * 1024,
+          let document = try PropertyListSerialization.propertyList(from: bytes, format: nil) as? [String: Any] else {
+      throw NSError(domain: "R3CapturePolicyUnconfirmed", code: 2)
+    }
+    let targets: [[String: Any]]
+    if let configurations = document["TestConfigurations"] as? [[String: Any]] {
+      targets = configurations.flatMap { $0["TestTargets"] as? [[String: Any]] ?? [] }
+    } else {
+      targets = document.filter { !$0.key.hasPrefix("__") }.compactMap { $0.value as? [String: Any] }
+    }
+    let method = ["mismatch-save": "testR3CreatedMismatchThenSave",
+                  "exhaust-restart": "testR3CreatedExhaustionThenNewDraft",
+                  "exhaust-close": "testR3CreatedExhaustionThenClose",
+                  "show-again": "testR3CreatedShowWordsKeepsBudget",
+                  "words-home": "testR3CreatedWordsHomeReleasesWake"][selected]!
+    guard targets.count == 1, let target = targets.first,
+          target["SystemAttachmentLifetime"] as? String == "keepNever",
+          target["UserAttachmentLifetime"] as? String == "keepAlways",
+          target["PreferredScreenCaptureFormat"] as? String == "screenshot",
+          target["OnlyTestIdentifiers"] as? [String] == ["AppFlowUITests/" + method],
+          (target["BlueprintName"] as? String == "RunnerAppUITests" || document["RunnerAppUITests"] != nil),
+          (target["SkipTestIdentifiers"] as? [String] ?? []).isEmpty else {
+      throw NSError(domain: "R3CapturePolicyUnconfirmed", code: 3)
+    }
+    app.launchArguments += ["--seal-r3-created-relay-e2e", selected]
+    app.launchEnvironment["VAULT_IOS_R3_NONCE"] = nonce
+    app.launchEnvironment["VAULT_R3_CAPTURE_POLICY_CHECKED"] = "1"
+    app.launchEnvironment["VAULT_EXPECTED_SOURCE_REVISION"] = revision
+  }
+
+  func testR3CreatedMismatchThenSave() throws { try runR3CreatedScenario() }
+  func testR3CreatedExhaustionThenNewDraft() throws { try runR3CreatedScenario() }
+  func testR3CreatedExhaustionThenClose() throws { try runR3CreatedScenario() }
+  func testR3CreatedShowWordsKeepsBudget() throws { try runR3CreatedScenario() }
+  func testR3CreatedWordsHomeReleasesWake() throws { try runR3CreatedScenario() }
+
+  private func runR3CreatedScenario() throws {
+    guard let selected = r3CreatedCase,
+          let nonce = ProcessInfo.processInfo.environment["VAULT_IOS_R3_NONCE"] else {
+      throw NSError(domain: "R3SelectionMissing", code: 1)
+    }
+    fixtureNetworkActivationPending = false
+    let prefix = "com.chainapsis.seal.r3-recovery.\(nonce)."
+    let ready = DarwinSignal(test: self, name: prefix + "words-ready", oneShot: true)
+    let closed = DarwinSignal(test: self, name: prefix + "closed", oneShot: true)
+    let passed = DarwinSignal(test: self, name: prefix + "passed", oneShot: true)
+    let homeReady = selected == "words-home"
+      ? DarwinSignal(test: self, name: prefix + "home-ready", oneShot: true) : nil
+
+    // The last tap transitions into random word display. Never query the app's
+    // accessibility hierarchy after it until the native CLOSED barrier arrives.
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    tap(identifier: "vault.setup.create")
+    tap(identifier: "vault.setup.check_protection"); tap(identifier: "vault.setup.check_protection")
+    wait("Create wallet")
+    tap(identifier: "vault.setup.create")
+    guard XCTWaiter.wait(for: [ready.expectation], timeout: 20) == .completed else {
+      DarwinSignal.post(prefix + "contain")
+      _ = XCTWaiter.wait(for: [closed.expectation], timeout: 20)
+      XCUIDevice.shared.press(.home)
+      throw NSError(domain: "R3NativeReadinessUnconfirmedNoCapture", code: 1)
+    }
+    DarwinSignal.post(prefix + "continue")
+    if let homeReady {
+      guard XCTWaiter.wait(for: [homeReady.expectation], timeout: 10) == .completed else {
+        DarwinSignal.post(prefix + "contain")
+        _ = XCTWaiter.wait(for: [closed.expectation], timeout: 20)
+        XCUIDevice.shared.press(.home)
+        throw NSError(domain: "R3NativeHomeReadinessUnconfirmedNoCapture", code: 1)
+      }
+      XCUIDevice.shared.press(.home)
+      // Process state is not an accessibility/word query. Resume without any
+      // UI inspection so native cleanup may finish before its CLOSED barrier.
+      let background = app.wait(for: .runningBackground, timeout: 5)
+        || app.wait(for: .runningBackgroundSuspended, timeout: 5)
+      guard background else {
+        DarwinSignal.post(prefix + "contain")
+        _ = XCTWaiter.wait(for: [closed.expectation], timeout: 20)
+        throw NSError(domain: "R3ActualBackgroundUnconfirmedNoCapture", code: 1)
+      }
+      app.activate()
+    }
+    guard XCTWaiter.wait(for: [closed.expectation], timeout: 35) == .completed else {
+      DarwinSignal.post(prefix + "contain")
+      // A timeout is not CLOSED. No screenshot, app query or diagnostic helper.
+      XCUIDevice.shared.press(.home)
+      throw NSError(domain: "R3NativeCleanupUnconfirmedNoCapture", code: 1)
+    }
+    guard XCTWaiter.wait(for: [passed.expectation], timeout: 1) == .completed else {
+      throw NSError(domain: "R3NativeScenarioFailedAfterConcealment", code: 1)
+    }
+    // All app assertions below occur after concealment and exact native cleanup.
+    if selected == "mismatch-save" {
+      waitForLockedHome()
+    } else {
+      waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+      if selected == "exhaust-close" {
+        XCTAssertFalse(element("Wallet setup was interrupted. The unfinished app draft was discarded. Start setup again.").exists)
+        XCTAssertFalse(element("Vault setup cancelled.").exists)
+      }
+      if selected == "words-home" {
+        XCTAssertTrue(element("Wallet setup was interrupted. The unfinished app draft was discarded. Start setup again.").exists)
+      }
+    }
+    let receipt = try JSONSerialization.data(withJSONObject: [
+      "schema": "seal.ios-r3-created-ui.v1", "case": selected,
+      "expectedSourceRevision": ProcessInfo.processInfo.environment["VAULT_EXPECTED_SOURCE_REVISION"] ?? "",
+      "nativeClosedObserved": true, "syntheticCustodyOnly": true,
+      "systemAuthenticationEstablished": false, "wordExported": false,
+      "explicitScreenshots": 0, "randomWordAccessibilityQueries": 0,
+    ], options: [.sortedKeys])
+    let attachment = XCTAttachment(data: receipt, uniformTypeIdentifier: "public.json")
+    attachment.name = "r3-created-generic-result.json"; attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+
   private var app: XCUIApplication!
   private var nativeProducerLaunchAuthorized = false
   private var isCurrentSharedPairingTest: Bool {
@@ -510,6 +651,7 @@ final class AppFlowUITests: XCTestCase {
     continueAfterFailure = false
     app = XCUIApplication(bundleIdentifier: "com.chainapsis.seal.e2e")
     app.launchArguments = ["--seal-app-e2e"]
+    try prepareR3CreatedSelection()
     if name.contains("testSharedSpendV2SigningFlow") ||
         name.contains("testSharedSpendPartialCancelRescan") {
       app.launchArguments += ["--seal-ordinary-viewing-e2e"]
