@@ -3495,6 +3495,10 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("keepScreenOn", mainValue { activity.window.attributes.flags and
                 android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 })
             .put("generatedCreates", activity.walkthroughGeneratedCreates())
+        if (phase == "round_background_stopped" || phase == "round_background_return") {
+            entry.put("activityLifecycleState", mainValue { activity.lifecycle.currentState.name })
+                .put("activityWindowFocus", mainValue { activity.hasWindowFocus() })
+        }
         if (phase == "synthetic_save_auth_retry") {
             runCatching { mainValue { activity.walkthroughRecoveryDiagnostic() } }
                 .onSuccess { entry.put("nativeRecoveryStateBeforeRetry", it) }
@@ -3672,11 +3676,18 @@ class RecoveryInstrumentation : Instrumentation() {
         check(E2EVaultKeys.protectedReads.get() == readsBeforeSign + 1)
         walkthroughCheckpoint("round_zero_response_before_background")
         check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
-        await { !activity.hasWindowFocus() && !activity.nativeVault.isBusy &&
+        // A lost window focus is only inactive. Wait for actual onStop before
+        // returning, so this exercises background retirement rather than a
+        // transient Home/foreground race that never reaches Flutter paused.
+        await { mainValue { activity.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.CREATED } &&
+            !activity.hasWindowFocus() && !activity.nativeVault.isBusy &&
             !activity.signingRoundRuntimeDiagnostic().getBoolean("ownerPresent") }
+        walkthroughCheckpoint("round_background_stopped")
         targetContext.startActivity(Intent(targetContext, E2EMainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
             .putExtra("vaultWalkthroughR3", true))
+        await { mainValue { activity.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED &&
+            activity.hasWindowFocus() } }
         walkthroughCheckpoint("round_background_return")
         walkthroughAwaitHome(activity, normalUnlock = true)
         awaitFlutter("The remaining requests were cancelled when Vizor Vault left the screen. Check your wallet app before continuing.")
