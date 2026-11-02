@@ -55,6 +55,7 @@ internal class AndroidRecoveryOverlay(
     private val session: AndroidRecoverySession,
     private val profile: AndroidVaultProfile,
     private val coordinator: AndroidVaultCoordinator,
+    private val idle: AndroidIdlePreferenceController? = null,
     private var completion: ((Result<Unit>) -> Unit)?,
 ) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
     private enum class DiceMessage { TOO_FEW, BIASED, RESTART }
@@ -77,7 +78,7 @@ internal class AndroidRecoveryOverlay(
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private var closeControl: View? = null
     private var closed = false
-    private val submission = AndroidRecoverySubmission(session, profile, coordinator)
+    private val submission = AndroidRecoverySubmission(session, profile, coordinator, ::authenticationRetry)
     private var inputTitle: TextView? = null
     private var inputError: View? = null
     private var prefixView: View? = null
@@ -89,6 +90,8 @@ internal class AndroidRecoveryOverlay(
     private var suggestionBar: HorizontalScrollView? = null
     private var primary: Button? = null
     private var keepCurrent: Button? = null
+    private var authenticationRetryAction: (() -> Boolean)? = null
+    private var authenticationRetryReason: VaultFailureCode? = null
     private var restoreError = false
     private var diceMessage: DiceMessage? = null
     private var diceCountView: TextView? = null
@@ -99,6 +102,7 @@ internal class AndroidRecoveryOverlay(
     private var diceFinishControl: Button? = null
     private var revealHeading: TextView? = null
     private var revealRange: TextView? = null
+    private val wakeOwner = Any()
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private val wordPrivacyNotice = NativeWordPrivacyNotice()
 
@@ -140,6 +144,7 @@ internal class AndroidRecoveryOverlay(
         }
         wordPrivacyNotice.beforeReveal(parent)
         parent.addView(this, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        updateKeepAwake()
         NativeEntryMotion.showContent(this)
         requestApplyInsets()
         requestFocus()
@@ -152,6 +157,18 @@ internal class AndroidRecoveryOverlay(
     override fun close() = finish(failure(if (session.phase == AndroidRecoverySession.Phase.EXHAUSTED)
         VaultFailureCode.BACKUP_EXHAUSTED else VaultFailureCode.CANCELLED))
 
+    fun interrupt() = finish(failure(if (session.phase == AndroidRecoverySession.Phase.COMMITTING)
+        VaultFailureCode.INACTIVE else VaultFailureCode.RECOVERY_INTERRUPTED))
+
+    private fun updateKeepAwake() {
+        val secretVisible = !closed && parent != null && session.phase in setOf(
+            AndroidRecoverySession.Phase.DICE_BASE, AndroidRecoverySession.Phase.DICE_ENTRY,
+            AndroidRecoverySession.Phase.ENTERING, AndroidRecoverySession.Phase.REVEALING,
+            AndroidRecoverySession.Phase.CONFIRMING, AndroidRecoverySession.Phase.READY_TO_PROTECT,
+        )
+        if (secretVisible) idle?.beginSecret(wakeOwner) else idle?.endSecret(wakeOwner)
+    }
+
     override fun onDetachedFromWindow() {
         if (!closed) close()
         super.onDetachedFromWindow()
@@ -159,6 +176,21 @@ internal class AndroidRecoveryOverlay(
 
     private fun render() {
         clearColumn()
+        updateKeepAwake()
+        authenticationRetryReason?.let { code ->
+            renderStatus(resources.getString(R.string.native_recovery_auth_retry_title),
+                resources.getString(VaultAuthPrompt.retryMessage(code)), NativeVizorGlyph.LOCK, heading)
+            pinPrimary(button(resources.getString(R.string.native_passphrase_unlock_retry), true) {
+                val action = authenticationRetryAction
+                if (action != null && !closed) mutate {
+                    authenticationRetryAction = null
+                    authenticationRetryReason = null
+                    primary?.isEnabled = false
+                    if (action() && !closed) render()
+                }
+            }.apply { id = R.id.vault_native_recovery_primary })
+            return
+        }
         when (session.phase) {
             AndroidRecoverySession.Phase.DICE_BASE -> renderDiceBase()
             AndroidRecoverySession.Phase.DICE_ENTRY -> renderDiceEntry()
@@ -711,6 +743,13 @@ internal class AndroidRecoveryOverlay(
         }
     }
 
+    private fun authenticationRetry(code: VaultFailureCode, action: () -> Boolean) {
+        if (closed) return
+        authenticationRetryReason = code
+        authenticationRetryAction = action
+        render()
+    }
+
     private fun protectVault() {
         submission.submit { finish(it) }
         if (!closed) render()
@@ -746,9 +785,12 @@ internal class AndroidRecoveryOverlay(
         closed = true
         val callback = completion
         completion = null
+        authenticationRetryAction = null
+        authenticationRetryReason = null
         // Hide secret views immediately, but retain the modal and its owner
         // until native abort and prepared-key cleanup have both completed.
         clearColumn()
+        updateKeepAwake()
         submission.cancel { cleanup ->
             val returnCover = NativeEntryMotion.installFlutterReturnCover(this)
             (parent as? ViewGroup)?.removeView(this)

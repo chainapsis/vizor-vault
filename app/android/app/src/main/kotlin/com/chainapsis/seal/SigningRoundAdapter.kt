@@ -454,14 +454,18 @@ internal class AndroidSigningRoundAdapter(
                 }
                 if (replied.isFailure) {
                     val code = (replied.exceptionOrNull() as? VaultFailure)?.code
-                    if (code == VaultFailureCode.AUTHENTICATION_CANCELLED) {
+                    if (code?.isRecoverableAuthenticationOutcome() == true && live(current, review.lifetime)) {
                         current.lease?.fill(0)
                         current.lease = null
                         current.phase = Phase.REVIEW
                         arm(current)
                         completion(replied)
                     }
-                    else terminate(id) { completion(replied) }
+                    else {
+                        val terminal: Result<Map<String, Any?>> = if (code?.isRecoverableAuthenticationOutcome() == true)
+                            failure(if (!foreground()) VaultFailureCode.INACTIVE else VaultFailureCode.EXPIRED) else replied
+                        terminate(id) { completion(terminal) }
+                    }
                 } else {
                     protected.cancel { cleanup ->
                         if (cleanup.isFailure) { fault = true; terminate(id) { completion(failure(VaultFailureCode.STORAGE)) } }

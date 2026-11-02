@@ -758,32 +758,36 @@ class SharedSpendCoordinatorTest {
     }
 
     @Test fun authenticationCancellationRestoresExactReviewForFreshApproval() {
-        val f = Fixture()
-        f.coordinator.start(f.id).getOrThrow()
-        f.coordinator.scanFrame(f.handle, byteArrayOf(1)).getOrThrow()
-        assertTrue(f.coordinator.cameraStopped(f.handle))
-        assertTrue(f.coordinator.acknowledgeCaptureHidden(f.id))
-        @Suppress("UNCHECKED_CAST")
-        val binding = (f.events.last()["result"] as Map<String, Any?>)["binding"] as Map<String, String>
-        f.protected.finishResult = Result.failure(VaultFailure(VaultFailureCode.AUTHENTICATION_CANCELLED))
+        for (code in listOf(VaultFailureCode.AUTHENTICATION_CANCELLED, VaultFailureCode.AUTHENTICATION_FAILED,
+            VaultFailureCode.AUTHENTICATION_LOCKED, VaultFailureCode.AUTHENTICATION_TIMEOUT,
+            VaultFailureCode.AUTHENTICATION_UNAVAILABLE)) {
+            val f = Fixture()
+            f.coordinator.start(f.id).getOrThrow()
+            f.coordinator.scanFrame(f.handle, byteArrayOf(1)).getOrThrow()
+            assertTrue(f.coordinator.cameraStopped(f.handle))
+            assertTrue(f.coordinator.acknowledgeCaptureHidden(f.id))
+            @Suppress("UNCHECKED_CAST")
+            val binding = (f.events.last()["result"] as Map<String, Any?>)["binding"] as Map<String, String>
+            f.protected.finishResult = Result.failure(VaultFailure(code))
 
-        var cancelled: Result<SharedSpendResponse>? = null
-        f.coordinator.finish(f.id, binding) { cancelled = it }
+            var cancelled: Result<SharedSpendResponse>? = null
+            f.coordinator.finish(f.id, binding) { cancelled = it }
 
-        assertEquals(
-            VaultFailureCode.AUTHENTICATION_CANCELLED,
-            (cancelled!!.exceptionOrNull() as VaultFailure).code,
-        )
-        assertTrue(f.coordinator.hasOwner)
-        assertEquals(1, f.protected.finishes)
+            assertEquals(
+                code,
+                (cancelled!!.exceptionOrNull() as VaultFailure).code,
+            )
+            assertTrue(f.coordinator.hasOwner)
+            assertEquals(1, f.protected.finishes)
 
-        f.protected.finishResult = Result.success(byteArrayOf(7, 8, 9))
-        var retried: Result<SharedSpendResponse>? = null
-        f.coordinator.finish(f.id, binding) { retried = it }
+            f.protected.finishResult = Result.success(byteArrayOf(7, 8, 9))
+            var retried: Result<SharedSpendResponse>? = null
+            f.coordinator.finish(f.id, binding) { retried = it }
 
-        assertNotNull(retried!!.getOrThrow().displayId)
-        assertEquals(2, f.protected.finishes)
-        assertTrue(f.coordinator.hasOwner)
+            assertNotNull(retried!!.getOrThrow().displayId)
+            assertEquals(2, f.protected.finishes)
+            assertTrue(f.coordinator.hasOwner)
+        }
     }
 
     @Test fun transparentOperationRecipientMemoContractIsStrict() {

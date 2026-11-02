@@ -826,18 +826,22 @@ class SigningRoundAdapterTest {
     }
 
     @Test fun `same review is retained after explicit authentication cancellation`() {
-        val f = Fixture()
-        val review = f.reviewed()
-        f.protected.failure = VaultFailureCode.AUTHENTICATION_CANCELLED
-        var first: Result<Map<String, Any?>>? = null
-        f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { first = it }
-        assertEquals(VaultFailureCode.AUTHENTICATION_CANCELLED, (first!!.exceptionOrNull() as VaultFailure).code)
-        f.protected.failure = null
-        var second: Result<Map<String, Any?>>? = null
-        f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { second = it }
-        assertTrue(second!!.isSuccess)
-        assertEquals(2, f.protected.reads)
-        assertEquals(2, f.native.approvals)
+        for (code in listOf(VaultFailureCode.AUTHENTICATION_CANCELLED, VaultFailureCode.AUTHENTICATION_FAILED,
+            VaultFailureCode.AUTHENTICATION_LOCKED, VaultFailureCode.AUTHENTICATION_TIMEOUT,
+            VaultFailureCode.AUTHENTICATION_UNAVAILABLE)) {
+            val f = Fixture()
+            val review = f.reviewed()
+            f.protected.failure = code
+            var first: Result<Map<String, Any?>>? = null
+            f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { first = it }
+            assertEquals(code, (first!!.exceptionOrNull() as VaultFailure).code)
+            f.protected.failure = null
+            var second: Result<Map<String, Any?>>? = null
+            f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { second = it }
+            assertTrue(second!!.isSuccess)
+            assertEquals(2, f.protected.reads)
+            assertEquals(2, f.native.approvals)
+        }
     }
 
     @Test fun `expanded round receive progress remains distinct from generic scans`() {

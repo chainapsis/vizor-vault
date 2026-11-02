@@ -247,12 +247,13 @@ open class MainActivity : FlutterActivity() {
     private fun screenIsInteractive(): Boolean =
         (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive == true
     private fun cancelCredentialForScreenOff() {
+        isForeground = false
         frozenPreview.clearAll()
         // Every native credential intent is revoked, even without a QR-setting request.
         credentialHandoff.screenLocked()
         nativeVault.retireForInactivity()
-        recoveryOverlay?.close()
-        phraseOverlay?.close()
+        recoveryOverlay?.interrupt()
+        phraseOverlay?.interrupt()
         passphraseOverlay?.close()
         if (qrPreferenceRequestId != null) {
             qrPreferenceEpoch += 1
@@ -347,8 +348,8 @@ open class MainActivity : FlutterActivity() {
                 qrAutoClose.cancelAll()
                 qrPreferenceTicket = null
                 nativeVault.retireForInactivity()
-                recoveryOverlay?.close()
-                phraseOverlay?.close()
+                recoveryOverlay?.interrupt()
+                phraseOverlay?.interrupt()
                 passphraseOverlay?.close()
                 retirementFlow?.cancel {}
                 interruptScanOwners()
@@ -1142,7 +1143,7 @@ open class MainActivity : FlutterActivity() {
             }
             session = AndroidRecoverySession(recoveryNative, android.os.SystemClock::elapsedRealtime, mode)
             lateinit var overlay: AndroidRecoveryOverlay
-            overlay = AndroidRecoveryOverlay(this, session!!, profile, nativeVault) { result ->
+            overlay = AndroidRecoveryOverlay(this, session!!, profile, nativeVault, idle = idlePreferences) { result ->
                 if (recoveryOverlay === overlay) recoveryOverlay = null
                 recoveryBack?.close()
                 recoveryBack = null
@@ -1185,7 +1186,7 @@ open class MainActivity : FlutterActivity() {
         try {
             scope.committed = true
             lateinit var overlay: AndroidPhraseOverlay
-            overlay = AndroidPhraseOverlay(this, id, nativeVault, { isForeground }) { result ->
+            overlay = AndroidPhraseOverlay(this, id, nativeVault, { isForeground }, idle = idlePreferences) { result ->
                 if (phraseOverlay === overlay) phraseOverlay = null
                 phraseBack?.close()
                 phraseBack = null
@@ -1956,20 +1957,34 @@ open class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (call.method != "permission") {
                     result.notImplemented()
-                } else if (call.arguments != null || !isForeground) {
-                    result.success(false)
+                } else if (call.arguments != null) {
+                    result.error("invalid_argument", "permission takes no arguments.", null)
+                } else if (!isForeground) {
+                    result.error("camera_inactive", "Camera request is not active.", null)
                 } else if (
                     ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
                     PackageManager.PERMISSION_GRANTED
                 ) {
                     result.success(true)
                 } else if (custodyBusy) {
-                    result.success(false)
+                    result.error("camera_resource_limit", "Camera request is busy.", null)
                 } else {
-                    val ticket = try { cameraPermission.reserve { result.success(it) } }
-                        catch (_: Exception) { result.success(false); return@setMethodCallHandler }
+                    val ticket = try { cameraPermission.reserve { outcome ->
+                        outcome.fold({ result.success(it) }, { error ->
+                            val code = if ((error as? VaultFailure)?.code == VaultFailureCode.INACTIVE)
+                                "camera_inactive" else "camera_unavailable"
+                            result.error(code, "Camera request did not complete.", null)
+                        })
+                    } } catch (error: Exception) {
+                        val code = if ((error as? VaultFailure)?.code == VaultFailureCode.BUSY)
+                            "camera_resource_limit" else "camera_unavailable"
+                        result.error(code, "Camera request could not start.", null)
+                        return@setMethodCallHandler
+                    }
                     try { requestPermissions(arrayOf(Manifest.permission.CAMERA), ticket.requestCode) }
-                    catch (_: Exception) { cameraPermission.complete(ticket.requestCode, false) }
+                    catch (_: Exception) {
+                        cameraPermission.fail(ticket.requestCode)
+                    }
                 }
             }
         flutterEngine.platformViewsController.registry.registerViewFactory(
@@ -2120,8 +2135,8 @@ open class MainActivity : FlutterActivity() {
             coverAccountDisplay()
             accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to id))
         }
-        if (!credentialTransition || !credentialHandoff.preservesRecoveryOverlay) recoveryOverlay?.close()
-        if (!credentialTransition || !credentialHandoff.preservesPhraseOverlay) phraseOverlay?.close()
+        if (!credentialTransition || !credentialHandoff.preservesRecoveryOverlay) recoveryOverlay?.interrupt()
+        if (!credentialTransition || !credentialHandoff.preservesPhraseOverlay) phraseOverlay?.interrupt()
         if (!credentialTransition || !credentialHandoff.preservesPassphraseOverlay) passphraseOverlay?.close()
         if (!credentialTransition || !credentialHandoff.preservesNativeVault) nativeVault.pause()
         cameraAdmissions.invalidate()?.invoke()
@@ -2140,8 +2155,8 @@ open class MainActivity : FlutterActivity() {
         reviewScans.interrupt()
         interruptScanOwners(credentialTransition && credentialHandoff.preservesSharedSpend)
         if (accountDisplayId != null) coverAccountDisplay()
-        if (!credentialTransition || !credentialHandoff.preservesRecoveryOverlay) recoveryOverlay?.close()
-        if (!credentialTransition || !credentialHandoff.preservesPhraseOverlay) phraseOverlay?.close()
+        if (!credentialTransition || !credentialHandoff.preservesRecoveryOverlay) recoveryOverlay?.interrupt()
+        if (!credentialTransition || !credentialHandoff.preservesPhraseOverlay) phraseOverlay?.interrupt()
         if (!credentialTransition || !credentialHandoff.preservesPassphraseOverlay) passphraseOverlay?.close()
         if (!credentialTransition || !credentialHandoff.preservesNativeVault) nativeVault.stop()
         cameraPermission.background()
@@ -2162,6 +2177,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        isForeground = false
         frozenPreview.clearAll()
         if (screenOffReceiverRegistered) {
             unregisterReceiver(screenOffReceiver)
@@ -2174,8 +2190,8 @@ open class MainActivity : FlutterActivity() {
         retirementFlow?.cancel {}
         accountExpiry?.let(accountHandler::removeCallbacks)
         accountExpiry = null
-        recoveryOverlay?.close()
-        phraseOverlay?.close()
+        recoveryOverlay?.interrupt()
+        phraseOverlay?.interrupt()
         passphraseOverlay?.close()
         reviewScans.interrupt()
         interruptScanOwners()

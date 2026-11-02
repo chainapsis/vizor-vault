@@ -12,15 +12,17 @@ class CameraPermissionTest {
     @Test fun backgroundReportsOnceButDuplicateRequestsCannotReleaseTheSystemPrompt() {
         val storage = AndroidVaultStorageGate()
         val permission = AndroidCameraPermissionGate(storage)
-        val replies = mutableListOf<Boolean>()
+        val replies = mutableListOf<Result<Boolean>>()
         val ticket = permission.reserve(replies::add)
         permission.background(); permission.background()
-        assertEquals(listOf(false), replies)
+        assertEquals(1, replies.size)
+        assertEquals(VaultFailureCode.INACTIVE, (replies.single().exceptionOrNull() as VaultFailure).code)
         busy { permission.reserve { fail("A second request must not be admitted") } }
         busy { storage.reserveRemoval() }
         busy { storage.reserveOwner() }
         assertTrue(permission.complete(ticket.requestCode, true))
-        assertEquals(listOf(false), replies)
+        assertEquals(1, replies.size)
+        assertEquals(VaultFailureCode.INACTIVE, (replies.single().exceptionOrNull() as VaultFailure).code)
         storage.reserveRemoval().close()
         assertFalse(storage.hasCleanupFault)
     }
@@ -28,7 +30,7 @@ class CameraPermissionTest {
     @Test fun staleAndDuplicateCallbacksPreserveAReplacementPrompt() {
         val storage = AndroidVaultStorageGate()
         val permission = AndroidCameraPermissionGate(storage)
-        val replies = mutableListOf<Boolean>()
+        val replies = mutableListOf<Result<Boolean>>()
         val old = permission.reserve(replies::add)
         assertTrue(permission.complete(old.requestCode, false))
         val current = permission.reserve(replies::add)
@@ -37,7 +39,7 @@ class CameraPermissionTest {
         busy { storage.reserveRemoval() }
         assertTrue(permission.complete(current.requestCode, true))
         assertFalse(permission.complete(current.requestCode, false))
-        assertEquals(listOf(false, true), replies)
+        assertEquals(listOf(false, true), replies.map { it.getOrThrow() })
         storage.reserveRemoval().close()
     }
 
@@ -59,15 +61,31 @@ class CameraPermissionTest {
     @Test fun destructionClosesOnlyItsOwnReservationAndNeverRepliesTwice() {
         val storage = AndroidVaultStorageGate()
         val oldActivity = AndroidCameraPermissionGate(storage)
-        val replies = mutableListOf<Boolean>()
+        val replies = mutableListOf<Result<Boolean>>()
         val old = oldActivity.reserve(replies::add)
         oldActivity.background(); oldActivity.destroy(); oldActivity.destroy()
         val replacement = storage.reserveOwner()
         assertFalse(oldActivity.complete(old.requestCode, true))
         assertTrue(replacement.isCurrent)
-        assertEquals(listOf(false), replies)
+        assertEquals(1, replies.size)
+        assertEquals(VaultFailureCode.INACTIVE, (replies.single().exceptionOrNull() as VaultFailure).code)
         assertFalse(storage.hasCleanupFault)
         replacement.close()
+    }
+
+    @Test fun launchFailureIsNotPermissionDenialAndRetiresOnlyItsExactReservation() {
+        val storage = AndroidVaultStorageGate()
+        val permission = AndroidCameraPermissionGate(storage)
+        val replies = mutableListOf<Result<Boolean>>()
+        val ticket = permission.reserve(replies::add)
+        assertTrue(permission.fail(ticket.requestCode))
+        assertEquals(VaultFailureCode.UNAVAILABLE, (replies.single().exceptionOrNull() as VaultFailure).code)
+        val current = permission.reserve(replies::add)
+        assertFalse(permission.fail(ticket.requestCode))
+        busy { storage.reserveRemoval() }
+        permission.complete(current.requestCode, false)
+        assertEquals(false, replies.last().getOrThrow())
+        storage.reserveOwner().close()
     }
 
     @Test fun aForeignActivityCannotReplaceOrCancelThePendingPermissionOwner() {

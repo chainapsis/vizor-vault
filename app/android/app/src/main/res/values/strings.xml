@@ -14,6 +14,13 @@
     <string name="native_auth_sign_transaction">Sign the reviewed transaction.</string>
     <string name="native_auth_sign_transactions">Sign the reviewed transactions.</string>
     <string name="native_auth_vault_title">Unlock Vizor Vault</string>
+    <!-- Draft authentication retry copy: pending walkthrough review. -->
+    <string name="native_recovery_auth_retry_title">Unlock to save your wallet</string>
+    <string name="native_auth_cancelled">Device unlock was cancelled. Try again when you are ready.</string>
+    <string name="native_auth_failed">Device unlock failed. Try again.</string>
+    <string name="native_auth_locked">Device unlock is locked. Unlock your phone, then try again.</string>
+    <string name="native_auth_timeout">Device unlock timed out. Try again.</string>
+    <string name="native_auth_unavailable">Device unlock is unavailable. Check your device lock, then try again.</string>
     <string name="native_auth_view_recovery_words">Authenticate to view your recovery words.</string>
     <string name="native_auth_viewing_install">Unlock Vizor Vault.</string>
     <string name="native_cancel">Cancel</string>

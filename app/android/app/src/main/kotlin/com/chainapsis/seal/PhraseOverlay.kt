@@ -25,6 +25,7 @@ internal class AndroidPhraseOverlay(
     val id: String,
     private val coordinator: AndroidVaultCoordinator,
     private val foreground: () -> Boolean,
+    private val idle: AndroidIdlePreferenceController? = null,
     private var completion: ((Result<Unit>) -> Unit)?,
 ) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
     private val dictionary = consumeRecoveryDictionary(NativeBridge.vaultDictionary())
@@ -49,6 +50,7 @@ internal class AndroidPhraseOverlay(
     private val scroll = NativeEdgeFadeScrollView(context, ground)
     private var words: AndroidPhraseWords? = null
     private var phraseHeading: TextView? = null
+    private val wakeOwner = Any()
     private var closing = false
     private var finished: Result<Unit>? = null
     private val closeWaiters = mutableListOf<(Result<Unit>) -> Unit>()
@@ -105,7 +107,11 @@ internal class AndroidPhraseOverlay(
         NativeEntryMotion.showContent(this)
         requestApplyInsets()
         requestFocus()
-        coordinator.revealPhrase(id, SystemClock.elapsedRealtime() + 120_000, { code -> finish(Result.failure(VaultFailure(code))) }) { result ->
+        coordinator.revealPhrase(id, SystemClock.elapsedRealtime() + 120_000, { code ->
+            val reason = if (!foreground() && code in setOf(VaultFailureCode.CANCELLED, VaultFailureCode.INACTIVE))
+                VaultFailureCode.PHRASE_INTERRUPTED else code
+            finish(Result.failure(VaultFailure(reason)))
+        }) { result ->
             if (closing) { result.getOrNull()?.fill(0); return@revealPhrase }
             val error = result.exceptionOrNull()
             if (error != null) { finish(Result.failure(error)); return@revealPhrase }
@@ -128,6 +134,8 @@ internal class AndroidPhraseOverlay(
         finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
     }
 
+    fun interrupt() = finish(Result.failure(VaultFailure(VaultFailureCode.PHRASE_INTERRUPTED)))
+
     override fun onDetachedFromWindow() {
         if (!closing) close()
         super.onDetachedFromWindow()
@@ -138,6 +146,7 @@ internal class AndroidPhraseOverlay(
         if (!foreground()) {
             finish(Result.failure(VaultFailure(VaultFailureCode.EXPIRED))); return
         }
+        if (parent != null) idle?.beginSecret(wakeOwner)
         NativeEntryMotion.cancel(this)
         column.removeAllViews()
         header.removeAllViews()
@@ -181,6 +190,7 @@ internal class AndroidPhraseOverlay(
         dock.removeAllViews()
         words?.close()
         words = null
+        idle?.endSecret(wakeOwner)
         coordinator.closePhrase(id) { cleanup ->
             val outcome = if (cleanup.isFailure) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else result
             finished = cleanup

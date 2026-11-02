@@ -25,6 +25,13 @@ internal enum class VaultAuthReason(val resourceId: Int) {
 
 internal object VaultAuthPrompt {
     val titleResource = R.string.native_auth_vault_title
+    fun retryMessage(code: VaultFailureCode): Int = when (code.authenticationOutcome()) {
+        VaultFailureCode.AUTHENTICATION_CANCELLED -> R.string.native_auth_cancelled
+        VaultFailureCode.AUTHENTICATION_FAILED -> R.string.native_auth_failed
+        VaultFailureCode.AUTHENTICATION_LOCKED -> R.string.native_auth_locked
+        VaultFailureCode.AUTHENTICATION_TIMEOUT -> R.string.native_auth_timeout
+        else -> R.string.native_auth_unavailable
+    }
 }
 
 internal interface VaultAuthenticator {
@@ -32,6 +39,20 @@ internal interface VaultAuthenticator {
         cipher: Cipher, reason: VaultAuthReason,
         success: (Cipher?) -> Unit, failure: (VaultFailureCode) -> Unit,
     ): AutoCloseable
+}
+
+internal fun vaultAuthenticationError(code: Int): VaultFailureCode = when (code) {
+    BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED -> VaultFailureCode.CANCELLED
+    BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT -> VaultFailureCode.AUTHENTICATION_TIMEOUT
+    BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
+    BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> VaultFailureCode.AUTHENTICATION_LOCKED
+    BiometricPrompt.BIOMETRIC_ERROR_CANCELED,
+    BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT,
+    BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS,
+    BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL,
+    BiometricPrompt.BIOMETRIC_ERROR_SECURITY_UPDATE_REQUIRED,
+    BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE -> VaultFailureCode.AUTHENTICATION_UNAVAILABLE
+    else -> VaultFailureCode.AUTHENTICATION_FAILED
 }
 
 private class SystemVaultAuthenticator(private val activity: Activity) : VaultAuthenticator {
@@ -53,15 +74,7 @@ private class SystemVaultAuthenticator(private val activity: Activity) : VaultAu
                 }
                 override fun onAuthenticationError(code: Int, message: CharSequence) {
                     // The framework message is intentionally not forwarded/logged.
-                    failure(when (code) {
-                        BiometricPrompt.BIOMETRIC_ERROR_CANCELED,
-                        BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED -> VaultFailureCode.CANCELLED
-                        BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT,
-                        BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS,
-                        BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL,
-                        BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE -> VaultFailureCode.UNAVAILABLE
-                        else -> VaultFailureCode.DENIED
-                    })
+                    failure(vaultAuthenticationError(code))
                 }
                 // onAuthenticationFailed is a failed attempt, not completion.
             })
@@ -451,6 +464,7 @@ internal class AndroidVaultCoordinator(
         PREPARING,
         READY_TO_AUTHENTICATE,
         AUTHENTICATING,
+        AUTH_RETRY_READY,
         RUNNING,
         RESPONDED,
         RENDERING,
@@ -464,6 +478,7 @@ internal class AndroidVaultCoordinator(
             val answers: ByteArray,
             val restored: Boolean,
             val viewing: AndroidViewingInstallOwner,
+            val authenticationRetry: (VaultFailureCode, () -> Boolean) -> Unit,
         ) : Intent
         class ViewingInstall(val viewing: AndroidViewingInstallOwner) : Intent
         class NetworkEntry(val token: ByteArray) : Intent
@@ -530,6 +545,7 @@ internal class AndroidVaultCoordinator(
         var timer: AutoCloseable? = null
         var prompt: AutoCloseable? = null
         var handoff: CredentialHandoffTicket? = null
+        var authenticationAttempt = 0L
         // The native display borrows this exact array. Discard/inactivity also
         // erases bytes already delivered to its completion callback.
         var response: ByteArray? = null
@@ -764,6 +780,7 @@ internal class AndroidVaultCoordinator(
 
     fun createConfirmedDraft(
         profile: AndroidVaultProfile, token: ByteArray, answers: ByteArray, deadline: Long,
+        authenticationRetry: (VaultFailureCode, () -> Boolean) -> Unit,
         completion: (Result<ByteArray?>) -> Unit,
     ): Boolean {
         scheduler.requireMain()
@@ -780,12 +797,13 @@ internal class AndroidVaultCoordinator(
             completion(Result.failure(stableFailure(failure)))
             return false
         }
-        val intent = Intent.Create(profile, token.copyOf(), answers.copyOf(), false, viewing)
+        val intent = Intent.Create(profile, token.copyOf(), answers.copyOf(), false, viewing, authenticationRetry)
         return start(intent, completion, deadline = deadline)
     }
 
     fun completeRestoredDraft(
         profile: AndroidVaultProfile, token: ByteArray, deadline: Long,
+        authenticationRetry: (VaultFailureCode, () -> Boolean) -> Unit,
         completion: (Result<ByteArray?>) -> Unit,
     ): Boolean {
         scheduler.requireMain()
@@ -802,7 +820,7 @@ internal class AndroidVaultCoordinator(
             completion(Result.failure(stableFailure(failure)))
             return false
         }
-        return start(Intent.Create(profile, token.copyOf(), ByteArray(0), true, viewing),
+        return start(Intent.Create(profile, token.copyOf(), ByteArray(0), true, viewing, authenticationRetry),
             completion, deadline = deadline)
     }
 
@@ -1279,6 +1297,35 @@ internal class AndroidVaultCoordinator(
         }
     }
 
+    private fun creationAuthenticationRetry(current: Operation, failure: VaultFailureCode) {
+        val intent = current.intent as? Intent.Create ?: return
+        if (operation !== current || current.phase != Phase.AUTHENTICATING) return
+        activeFailure(current.ticket)?.let { retire(current, it); return }
+        // Keep the exact pre-auth draft, cipher, reservation and original timer.
+        // No confirmed payload exists and no native confirm has run yet.
+        current.phase = Phase.AUTH_RETRY_READY
+        val retryAttempt = current.authenticationAttempt
+        val prompt = current.prompt
+        current.prompt = null
+        try { prompt?.close() } catch (_: Exception) {
+            cleanupFault = true
+            retire(current, VaultFailure(VaultFailureCode.STORAGE))
+            return
+        }
+        val retry = retry@{
+            scheduler.requireMain()
+            if (operation !== current || current.phase != Phase.AUTH_RETRY_READY ||
+                current.authenticationAttempt != retryAttempt) return@retry false
+            activeFailure(current.ticket)?.let { retire(current, it); return@retry false }
+            if (cipher(current) == null) { retire(current, VaultFailure(VaultFailureCode.NATIVE)); return@retry false }
+            current.phase = Phase.READY_TO_AUTHENTICATE
+            authenticate(current)
+            operation === current
+        }
+        try { intent.authenticationRetry(failure.authenticationOutcome(), retry) }
+        catch (error: Exception) { retire(current, stableFailure(error)) }
+    }
+
     private fun publishPhraseDisplay(current: Operation, packet: ByteArray) {
         if (operation !== current) { packet.fill(0); return }
         current.response = packet
@@ -1716,6 +1763,7 @@ internal class AndroidVaultCoordinator(
         }
         val cipher = cipher(current) ?: run { retire(current, VaultFailure(VaultFailureCode.NATIVE)); return }
         current.phase = Phase.AUTHENTICATING
+        val attempt = ++current.authenticationAttempt
         val handoffPurpose = when (current.intent) {
             is Intent.ViewingInstall, is Intent.NetworkEntry -> "entry"
             is Intent.SharedSpendSign, is Intent.RoundSign -> "signing"
@@ -1738,18 +1786,18 @@ internal class AndroidVaultCoordinator(
             val remaining = (current.ticket.deadline - scheduler.now()).coerceIn(1, 120_000).toInt()
             val accepted: (Result<CredentialHandoffTicket>) -> Unit = accepted@{ result ->
                 scheduler.requireMain()
-                if (operation !== current || current.phase != Phase.AUTHENTICATING) return@accepted
+                if (operation !== current || current.phase != Phase.AUTHENTICATING || current.authenticationAttempt != attempt) return@accepted
                 val ticket = result.getOrNull()
-                if (ticket == null) retire(current, VaultFailure(VaultFailureCode.CANCELLED))
+                if (ticket == null) retire(current, VaultFailure(VaultFailureCode.UNAVAILABLE))
                 else {
                     val failure = activeFailure(current.ticket)
                     if (failure != null || cipher(current) !== cipher) {
                         credentialHandoff.revoke(ticket)
-                        retire(current, failure ?: VaultFailure(VaultFailureCode.CANCELLED))
+                        retire(current, failure ?: VaultFailure(VaultFailureCode.NATIVE))
                         return@accepted
                     }
                     current.handoff = ticket
-                    launchAuthentication(current, cipher)
+                    launchAuthentication(current, cipher, attempt)
                 }
             }
             if (handoffPurpose != null) credentialHandoff.begin(handoffPurpose, id, remaining, accepted)
@@ -1758,23 +1806,23 @@ internal class AndroidVaultCoordinator(
         }
     }
 
-    private fun launchAuthentication(current: Operation, cipher: Cipher) {
+    private fun launchAuthentication(current: Operation, cipher: Cipher, attempt: Long) {
         activeFailure(current.ticket)?.let { retire(current, it); return }
-        if (operation !== current || current.phase != Phase.AUTHENTICATING || cipher(current) !== cipher) {
-            retire(current, VaultFailure(VaultFailureCode.CANCELLED))
+        if (operation !== current || current.phase != Phase.AUTHENTICATING || current.authenticationAttempt != attempt || cipher(current) !== cipher) {
+            retire(current, VaultFailure(VaultFailureCode.UNAVAILABLE))
             return
         }
         try {
             val prompt = authenticator.authenticate(cipher, reason(current.intent), success@{ authenticated ->
                 scheduler.requireMain()
-                if (operation !== current || current.phase != Phase.AUTHENTICATING) return@success
+                if (operation !== current || current.phase != Phase.AUTHENTICATING || current.authenticationAttempt != attempt) return@success
                 if (authenticated !== cipher) {
                     retire(current, VaultFailure(VaultFailureCode.DENIED))
                     return@success
                 }
                 activeFailure(current.ticket)?.let { retire(current, it); return@success }
                 val deliver = {
-                    if (operation === current && current.phase == Phase.AUTHENTICATING) {
+                    if (operation === current && current.phase == Phase.AUTHENTICATING && current.authenticationAttempt == attempt) {
                         current.handoff = null
                         current.phase = Phase.RUNNING
                         current.prompt?.close()
@@ -1785,29 +1833,27 @@ internal class AndroidVaultCoordinator(
                 current.handoff?.let { credentialHandoff.complete(it, deliver) } ?: deliver()
             }, { failure ->
                 scheduler.requireMain()
-                if (operation === current && current.phase == Phase.AUTHENTICATING) {
+                if (operation === current && current.phase == Phase.AUTHENTICATING && current.authenticationAttempt == attempt) {
                     val deliver = {
-                        if (operation === current && current.phase == Phase.AUTHENTICATING) {
+                        if (operation === current && current.phase == Phase.AUTHENTICATING && current.authenticationAttempt == attempt) {
                             current.handoff = null
-                            current.prompt?.close()
-                            current.prompt = null
-                            val passphrase = current.intent as? Intent.PassphraseOpen
-                            if (passphrase != null && failure in setOf(
-                                    VaultFailureCode.CANCELLED,
-                                    VaultFailureCode.DENIED,
-                                )) {
-                                passphraseAuthenticationRetry(current, failure)
-                            } else retire(current, VaultFailure(failure), authorizationRollback = true)
+                            when {
+                                current.intent is Intent.Create && failure.isAuthenticationRetryable() ->
+                                    creationAuthenticationRetry(current, failure)
+                                current.intent is Intent.PassphraseOpen && failure.isAuthenticationRetryable() ->
+                                    passphraseAuthenticationRetry(current, failure)
+                                else -> retire(current, VaultFailure(failure), authorizationRollback = true)
+                            }
                         }
                     }
                     current.handoff?.let { credentialHandoff.complete(it, deliver) } ?: deliver()
                 }
             })
-            if (operation === current && current.phase == Phase.AUTHENTICATING) {
+            if (operation === current && current.phase == Phase.AUTHENTICATING && current.authenticationAttempt == attempt) {
                 current.prompt = prompt
                 val ticket = current.handoff
                 if (ticket == null || !credentialHandoff.launched(ticket)) {
-                    retire(current, VaultFailure(VaultFailureCode.CANCELLED))
+                    retire(current, VaultFailure(VaultFailureCode.UNAVAILABLE))
                 }
             } else prompt.close()
         } catch (failure: Exception) { retire(current, stableFailure(failure)) }
@@ -2053,8 +2099,13 @@ internal class AndroidVaultCoordinator(
         val rollbackAuthentication = authorizationRollback &&
             current.phase == Phase.AUTHENTICATING &&
             activeFailure(current.ticket) == null &&
-            failure?.code in setOf(VaultFailureCode.CANCELLED, VaultFailureCode.DENIED) &&
+            failure?.code?.isAuthenticationRetryable() == true &&
             (current.intent is Intent.SharedSpendSign || current.intent is Intent.RoundSign)
+        val terminalFailure = if (authorizationRollback && !rollbackAuthentication &&
+            failure?.code?.isAuthenticationRetryable() == true &&
+            (current.intent is Intent.SharedSpendSign || current.intent is Intent.RoundSign)) {
+            activeFailure(current.ticket) ?: VaultFailure(VaultFailureCode.NATIVE)
+        } else failure
         current.passphrase?.let { parent ->
             if (passphraseOwner === parent) {
                 parent.phase = PassphrasePhase.CLOSING
@@ -2124,8 +2175,8 @@ internal class AndroidVaultCoordinator(
                 notifyCleanupWaiters()
                 if (failure != null) callback?.invoke(Result.failure(
                     if (cleaned.isFailure) VaultFailure(VaultFailureCode.STORAGE, failure.diagnostic)
-                    else if (rollbackAuthentication) VaultFailure(VaultFailureCode.AUTHENTICATION_CANCELLED)
-                    else failure,
+                    else if (rollbackAuthentication) VaultFailure(failure.code.authenticationOutcome())
+                    else checkNotNull(terminalFailure),
                 ))
             }
         } } catch (_: Exception) {

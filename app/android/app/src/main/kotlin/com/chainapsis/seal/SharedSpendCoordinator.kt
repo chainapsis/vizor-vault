@@ -707,6 +707,7 @@ internal class AndroidSharedSpendCoordinator(
             return
         }
         active(current)?.let { retire(current, it); completion(Result.failure(VaultFailure(it))); return }
+        val reviewLifetime = current.lifetime
         val profile = current.profile
         if (profile == null || held.profile != profile) {
             completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
@@ -763,10 +764,13 @@ internal class AndroidSharedSpendCoordinator(
                     completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
                     return@synchronized
                 }
-                val failure = active(current) ?: result.exceptionOrNull()?.let(::failureCode)
+                val reported = active(current) ?: result.exceptionOrNull()?.let(::failureCode)
+                val failure = if (reported?.isRecoverableAuthenticationOutcome() == true)
+                    reviewLifetime.failure(scheduler.now()) ?: reported else reported
                 if (failure != null) {
                     result.getOrNull()?.fill(0)
-                    if (failure == VaultFailureCode.AUTHENTICATION_CANCELLED) {
+                    if (failure.isRecoverableAuthenticationOutcome() && reviewLifetime.failure(scheduler.now()) == null) {
+                        current.lifetime = reviewLifetime
                         current.lease?.fill(0)
                         current.lease = null
                         current.phase = Phase.REVIEW

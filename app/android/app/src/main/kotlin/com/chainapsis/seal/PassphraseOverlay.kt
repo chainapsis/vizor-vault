@@ -257,11 +257,11 @@ internal class AndroidPassphraseOverlay(
         authenticationRetryReady = true
         updateSubmitEnabled()
         setFieldsVisible(false)
-        showStatus(if (code == VaultFailureCode.DENIED) {
-            resources.getString(R.string.native_passphrase_unlock_denied)
-        } else {
-            resources.getString(R.string.native_passphrase_unlock_cancelled)
-        })
+        showStatus(resources.getString(when (code) {
+            VaultFailureCode.DENIED -> R.string.native_passphrase_unlock_denied
+            VaultFailureCode.CANCELLED -> R.string.native_passphrase_unlock_cancelled
+            else -> VaultAuthPrompt.retryMessage(code)
+        }))
         submit.visibility = View.VISIBLE
         submit.setText(R.string.native_passphrase_unlock_retry)
         submit.setOnClickListener {

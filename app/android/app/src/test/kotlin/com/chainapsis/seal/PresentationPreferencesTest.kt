@@ -396,6 +396,56 @@ class PresentationPreferencesTest {
         assertFalse(awake)
     }
 
+    @Test fun untimedSecretOwnerOutlivesExpiredQrWithoutRefillingItsLease() {
+        var awake = false
+        val clock = IdleScheduler()
+        val idle = AndroidIdlePreferenceController({ awake }, { awake = it }, clock)
+        val secret = Any()
+        idle.begin("qr")
+        clock.advance(119_000)
+        idle.beginSecret(secret)
+        clock.advance(901_000)
+        assertTrue(awake)
+        assertTrue(idle.endSecret(secret))
+        assertFalse(awake)
+        assertTrue(idle.end("qr"))
+        assertFalse(awake)
+    }
+
+    @Test fun endingSecretOwnerPreservesOnlyTheRemainingTimedOwnerBudget() {
+        var awake = false
+        val clock = IdleScheduler()
+        val idle = AndroidIdlePreferenceController({ awake }, { awake = it }, clock)
+        val secret = Any()
+        idle.beginSecret(secret)
+        clock.advance(10_000)
+        idle.begin("request")
+        clock.advance(10_000)
+        idle.endSecret(secret)
+        assertTrue(awake)
+        clock.advance(99_999)
+        assertTrue(awake)
+        clock.advance(1)
+        assertFalse(awake)
+    }
+
+    @Test fun lateSecretReleaseCannotEndAReplacementOrChangeTheCapturedPriorValue() {
+        for (prior in listOf(false, true)) {
+            var awake = prior
+            val clock = IdleScheduler()
+            val idle = AndroidIdlePreferenceController({ awake }, { awake = it }, clock)
+            val old = Any(); val current = Any()
+            idle.beginSecret(old)
+            idle.beginSecret(current)
+            assertTrue(idle.endSecret(old))
+            clock.advance(901_000)
+            assertFalse(idle.endSecret(old))
+            assertTrue(awake)
+            idle.endSecret(current)
+            assertEquals(prior, awake)
+        }
+    }
+
     @Test fun nativeAccountRoleCannotElevateBrightnessButResponseStillCan() {
         val effects = FakeEffects()
         val qr = QrPresentationController(effects)

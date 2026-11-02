@@ -6,6 +6,7 @@ internal class AndroidRecoverySubmission(
     private val session: AndroidRecoverySession,
     private val profile: AndroidVaultProfile,
     private val coordinator: AndroidVaultCoordinator,
+    private val authenticationRetry: (VaultFailureCode, () -> Boolean) -> Unit,
 ) {
     private var ownsCustody = false
     private var closing = false
@@ -27,10 +28,15 @@ internal class AndroidRecoverySubmission(
         fun callback(result: Result<ByteArray?>) {
             if (admissionKnown) deliver(result) else early = result
         }
+        val retry: (VaultFailureCode, () -> Boolean) -> Unit = { code, action ->
+            if (!closing && !delivered) authenticationRetry(code) {
+                if (closing || delivered || !ownsCustody) false else action()
+            }
+        }
         val accepted = session.commit({ token, answers ->
-            coordinator.createConfirmedDraft(profile, token, answers, checkNotNull(session.workDeadline), ::callback)
+            coordinator.createConfirmedDraft(profile, token, answers, checkNotNull(session.workDeadline), retry, ::callback)
         }, { token ->
-            coordinator.completeRestoredDraft(profile, token, checkNotNull(session.workDeadline), ::callback)
+            coordinator.completeRestoredDraft(profile, token, checkNotNull(session.workDeadline), retry, ::callback)
         })
         ownsCustody = accepted
         admissionKnown = true

@@ -1,9 +1,10 @@
 package com.chainapsis.seal
 
 internal enum class VaultFailureCode {
-    BACKUP_EXHAUSTED,
+    BACKUP_EXHAUSTED, RECOVERY_INTERRUPTED, PHRASE_INTERRUPTED,
     INACTIVE, BUSY, CANCELLED, EXPIRED, DENIED, UNAVAILABLE,
     AUTHENTICATION_REQUIRED, AUTHENTICATION_CANCELLED,
+    AUTHENTICATION_FAILED, AUTHENTICATION_LOCKED, AUTHENTICATION_TIMEOUT, AUTHENTICATION_UNAVAILABLE,
     ALREADY_EXISTS, MISSING, CORRUPT, CUSTODY_MISSING, CUSTODY_CORRUPT, STORAGE, NATIVE,
     RESOURCE_LIMIT, UNSUPPORTED_ADDRESS, CONSENSUS_BRANCH_EXPIRY,
     UNSUPPORTED_REQUEST, UNSUPPORTED_VERSION, SCAN_PURPOSE_REQUEST_NOT_ALLOWED,
@@ -13,6 +14,25 @@ internal enum class VaultFailureCode {
     INVALID_INPUT,
     BINDING_MISMATCH,
     SIGNING_FAILED,
+}
+
+internal fun VaultFailureCode.isAuthenticationRetryable(): Boolean = this in setOf(
+    VaultFailureCode.CANCELLED, VaultFailureCode.DENIED,
+    VaultFailureCode.AUTHENTICATION_CANCELLED, VaultFailureCode.AUTHENTICATION_FAILED,
+    VaultFailureCode.AUTHENTICATION_LOCKED, VaultFailureCode.AUTHENTICATION_TIMEOUT,
+    VaultFailureCode.AUTHENTICATION_UNAVAILABLE,
+)
+
+internal fun VaultFailureCode.isRecoverableAuthenticationOutcome(): Boolean = this in setOf(
+    VaultFailureCode.AUTHENTICATION_CANCELLED, VaultFailureCode.AUTHENTICATION_FAILED,
+    VaultFailureCode.AUTHENTICATION_LOCKED, VaultFailureCode.AUTHENTICATION_TIMEOUT,
+    VaultFailureCode.AUTHENTICATION_UNAVAILABLE,
+)
+
+internal fun VaultFailureCode.authenticationOutcome(): VaultFailureCode = when (this) {
+    VaultFailureCode.CANCELLED -> VaultFailureCode.AUTHENTICATION_CANCELLED
+    VaultFailureCode.DENIED -> VaultFailureCode.AUTHENTICATION_FAILED
+    else -> this
 }
 
 // Stable codes only: provider exception messages can contain private metadata.

@@ -7,11 +7,11 @@ import java.util.concurrent.atomic.AtomicInteger
 internal class AndroidCameraPermissionGate(private val gate: AndroidVaultStorageGate) {
     class Ticket internal constructor(val requestCode: Int)
     private class Pending(val ticket: Ticket, val owner: AndroidVaultStorageGate.Owner,
-        var reply: ((Boolean) -> Unit)?)
+        var reply: ((Result<Boolean>) -> Unit)?)
     private val lock = Any()
     private var pending: Pending? = null
 
-    fun reserve(reply: (Boolean) -> Unit): Ticket = synchronized(lock) {
+    fun reserve(reply: (Result<Boolean>) -> Unit): Ticket = synchronized(lock) {
         if (pending != null) throw VaultFailure(VaultFailureCode.BUSY)
         val owner = gate.reserveOwner()
         try {
@@ -23,21 +23,27 @@ internal class AndroidCameraPermissionGate(private val gate: AndroidVaultStorage
 
     fun background() {
         val reply = synchronized(lock) { pending?.let { it.reply.also { _ -> it.reply = null } } }
-        runCatching { reply?.invoke(false) }
+        runCatching { reply?.invoke(Result.failure(VaultFailure(VaultFailureCode.INACTIVE))) }
     }
 
-    fun complete(requestCode: Int, granted: Boolean): Boolean {
+    fun complete(requestCode: Int, granted: Boolean): Boolean =
+        finish(requestCode, Result.success(granted))
+
+    fun fail(requestCode: Int): Boolean =
+        finish(requestCode, Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE)))
+
+    private fun finish(requestCode: Int, outcome: Result<Boolean>): Boolean {
         val current = synchronized(lock) {
             pending?.takeIf { it.ticket.requestCode == requestCode }?.also { pending = null }
         } ?: return false
-        try { runCatching { current.reply?.invoke(granted) } }
+        try { runCatching { current.reply?.invoke(outcome) } }
         finally { current.reply = null; current.owner.close() }
         return true
     }
 
     fun destroy() {
         val current = synchronized(lock) { pending.also { pending = null } } ?: return
-        try { runCatching { current.reply?.invoke(false) } }
+        try { runCatching { current.reply?.invoke(Result.failure(VaultFailure(VaultFailureCode.INACTIVE))) } }
         finally { current.reply = null; current.owner.close() }
     }
 

@@ -94,7 +94,9 @@ class MainActivitySecretLockTest {
         val session = AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE)
         var completions = 0
         val overlay = AndroidRecoveryOverlay(f.activity, session, AndroidVaultProfile.TEE, f.coordinator) {
-            assertTrue(f.revoked); completions++
+            assertTrue(f.revoked)
+            assertEquals(VaultFailureCode.RECOVERY_INTERRUPTED, (it.exceptionOrNull() as VaultFailure).code)
+            completions++
         }
         overlay.present(f.parent)
         set(f.activity, "recoveryOverlay", overlay)

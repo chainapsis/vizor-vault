@@ -757,7 +757,7 @@ class RecoveryInputPresentationTest {
         } finally { controller.pause().stop().destroy() }
     }
 
-    @Test fun creationHasNoInputTimerAndKeepsSecurityWarnings() =
+    @Test fun creationHasNoInputTimerAndKeepsSecurityWarningsWithOwnedWakeGrant() =
         checkWordScreen(AndroidRecoverySession.Mode.CREATE)
 
     @Test fun diceBaseHasPlainHeadingWithoutInputTimer() =
@@ -778,8 +778,17 @@ class RecoveryInputPresentationTest {
     @Test fun exhaustedDiceBackupActionStartsANewBaseWithoutClosingTheOverlay() =
         checkWordScreen(AndroidRecoverySession.Mode.CREATE_DICE, confirmed = true, backupFailure = 25)
 
+    @Test fun recoveryAuthenticationFailureOffersOneExplicitRetryWithoutRecreatingWords() {
+        for (code in listOf(VaultFailureCode.AUTHENTICATION_CANCELLED, VaultFailureCode.AUTHENTICATION_FAILED,
+            VaultFailureCode.AUTHENTICATION_LOCKED, VaultFailureCode.AUTHENTICATION_TIMEOUT,
+            VaultFailureCode.AUTHENTICATION_UNAVAILABLE)) {
+            checkWordScreen(AndroidRecoverySession.Mode.CREATE, confirmed = true, authenticationFailure = code)
+        }
+    }
+
     private fun checkWordScreen(mode: AndroidRecoverySession.Mode, confirmed: Boolean = false,
-                                keepAwake: Boolean = false, backupFailure: Int? = null) {
+                                keepAwake: Boolean = false, backupFailure: Int? = null,
+                                authenticationFailure: VaultFailureCode? = null) {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
         val fonts = repositoryFontAssets()
@@ -810,7 +819,11 @@ class RecoveryInputPresentationTest {
                 arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
             { error("No custody owner") }, {})
         val completions = mutableListOf<Result<Unit>>()
-        val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator) {
+        val idle = AndroidIdlePreferenceController(
+            { activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 },
+            { if (it) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }, RoundScheduler())
+        val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator, idle = idle) {
             completions.add(it)
         }
         if (keepAwake) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -838,13 +851,33 @@ class RecoveryInputPresentationTest {
             assertFalse(descendants(overlay).filterIsInstance<TextView>().any {
                 it.text.toString() == activity.getString(R.string.native_phrase_talkback_warning)
             })
-            assertEquals(keepAwake, activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
+            assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
             if (confirmed) {
                 val confirm = overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
                 assertEquals("Confirm backup", confirm.text.toString())
                 assertTrue(confirm.isEnabled)
                 assertFalse(descendants(overlay).filterIsInstance<TextView>().any { it.text == "Backup confirmed" })
                 confirm.performClick()
+            }
+            if (authenticationFailure != null) {
+                // Public view-only fixture; coordinator tests exercise real ownership.
+                assertTrue(session.commit({ _, _ -> true }, { false }))
+                var retries = 0
+                val action: () -> Boolean = { retries++; true }
+                AndroidRecoveryOverlay::class.java.declaredMethods.single { it.name == "authenticationRetry" }
+                    .apply { isAccessible = true }.invoke(overlay, authenticationFailure, action)
+                val labels = descendants(overlay).filterIsInstance<TextView>().map { it.text.toString() }
+                assertTrue("Unlock to save your wallet" in labels)
+                assertTrue(activity.getString(VaultAuthPrompt.retryMessage(authenticationFailure)) in labels)
+                assertTrue(descendants(overlay).none { it is NativeSecretWordCell || it is EditText })
+                assertFalse(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
+                val retry = overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
+                assertEquals("Try unlocking again", retry.text.toString())
+                retry.performClick(); retry.performClick()
+                assertEquals(1, retries)
+                assertEquals(1, native.creates)
+                assertTrue(completions.isEmpty())
+                return
             }
             val labels = descendants(overlay).filterIsInstance<TextView>().map { it.text.toString() }
             if (backupFailure != null) {

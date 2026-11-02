@@ -713,6 +713,7 @@ internal class AndroidIdlePreferenceController(
 ) {
     private var prior: Boolean? = null
     private val owners = mutableSetOf<String>()
+    private val secretOwners = mutableSetOf<Any>()
     private var lastActivity = scheduler.now()
     private var timer: AutoCloseable? = null
     private var timerGeneration = 0L
@@ -729,9 +730,27 @@ internal class AndroidIdlePreferenceController(
         scheduler.requireMain()
         if (owner in owners) return true
         owners += owner
-        if (!granted) grantIfCurrent()
+        cancelTimer()
+        grantIfCurrent()
         return true
     }
+
+    @Synchronized fun beginSecret(owner: Any) {
+        scheduler.requireMain()
+        secretOwners += owner
+        ensureGrant()
+    }
+
+    @Synchronized fun endSecret(owner: Any): Boolean {
+        scheduler.requireMain()
+        if (!secretOwners.remove(owner)) return false
+        if (secretOwners.isEmpty()) {
+            cancelTimer()
+            if (owners.isEmpty()) restorePrior() else grantIfCurrent()
+        }
+        return true
+    }
+
     @Synchronized fun end(owner: String): Boolean {
         scheduler.requireMain()
         if (!owners.remove(owner)) return false
@@ -745,9 +764,7 @@ internal class AndroidIdlePreferenceController(
     private fun grantIfCurrent() {
         val remaining = IDLE_GRANT_MS - (scheduler.now() - lastActivity).coerceAtLeast(0)
         if (remaining <= 0) { restorePrior(); return }
-        if (!granted) prior = read()
-        if (!read()) write(true)
-        granted = true
+        ensureGrant()
         val generation = ++timerGeneration
         timer = scheduler.timeout(remaining) {
             synchronized(this) {
@@ -763,7 +780,14 @@ internal class AndroidIdlePreferenceController(
         }
     }
 
+    private fun ensureGrant() {
+        if (!granted) prior = read()
+        if (!read()) write(true)
+        granted = true
+    }
+
     private fun restorePrior() {
+        if (secretOwners.isNotEmpty()) { ensureGrant(); return }
         val captured = prior
         prior = null
         granted = false
