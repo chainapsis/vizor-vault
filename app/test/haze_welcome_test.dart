@@ -1,10 +1,13 @@
 import 'dart:ui' show SemanticsAction;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/signer_network.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/app_copy.dart';
 import 'package:vault/ui/copy/app_messages.dart';
+import 'package:vault/ui/copy/model_copy.dart';
 import 'package:vault/ui/welcome_screen.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
@@ -35,6 +38,18 @@ void main() {
         final noticeRect = tester.getRect(find.text(notice));
         final create = find.byKey(const ValueKey('welcome-create'));
         final restore = find.byKey(const ValueKey('welcome-restore'));
+        final horizontalCenter = viewport.size.width / 2;
+        for (final surface in [
+          find.text('Vizor Vault'),
+          find.text('Your Zcash, under seal.'),
+          create,
+          restore,
+        ]) {
+          expect(
+            tester.getRect(surface).center.dx,
+            closeTo(horizontalCenter, 1),
+          );
+        }
         expect(noticeRect.bottom, lessThan(tester.getRect(create).top));
         for (final (button, label) in [
           (create, 'Create wallet'),
@@ -60,6 +75,60 @@ void main() {
       },
     );
   }
+
+  testWidgets('welcome testnet label shares the centered title axis', (
+    tester,
+  ) async {
+    var network = 2;
+    var epoch = 1000;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('com.chainapsis.seal/native'),
+      (call) async {
+        expect(call.method, 'networkState');
+        return {'version': 1, 'network': network, 'epoch': epoch};
+      },
+    );
+    addTearDown(() async {
+      network = 1;
+      epoch++;
+      await verifyNativeSignerNetwork();
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('com.chainapsis.seal/native'),
+        null,
+      );
+    });
+    await verifyNativeSignerNetwork();
+
+    const viewport = (
+      name: '390-testnet-light',
+      size: Size(390, 844),
+      textScale: 1.0,
+      brightness: Brightness.light,
+    );
+    configureCaptureViewport(tester, viewport);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: WelcomeScreen(onCreate: () {}, onRestore: () {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final horizontalCenter = viewport.size.width / 2;
+    for (final surface in [
+      find.text('Vizor Vault'),
+      find.text('Your Zcash, under seal.'),
+      find.text(signerNetworkState.signerNetworkLabel),
+      find.byKey(const ValueKey('welcome-create')),
+      find.byKey(const ValueKey('welcome-restore')),
+    ]) {
+      expect(tester.getRect(surface).center.dx, closeTo(horizontalCenter, 1));
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   for (final viewport in [
     ...captureViewports,
     (

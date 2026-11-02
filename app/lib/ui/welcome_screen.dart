@@ -237,6 +237,7 @@ class _WelcomeTitleBackdrop extends StatelessWidget {
   final Widget child;
   @override
   Widget build(BuildContext context) => Stack(
+    alignment: Alignment.topCenter,
     clipBehavior: Clip.none,
     children: [
       Positioned(
