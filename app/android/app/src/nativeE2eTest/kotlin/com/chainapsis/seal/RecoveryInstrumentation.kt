@@ -8176,7 +8176,7 @@ class RecoveryInstrumentation : Instrumentation() {
             FlutterControlId.PHRASE_APPROVE -> Regex("^Slide to view words$")
             FlutterControlId.RETIREMENT_APPROVE -> Regex("^Slide to remove$")
             FlutterControlId.REVIEW_APPROVE -> Regex(
-                "^Slide to (send [0-9]+(?:\\.[0-9]{1,8})? ${fixtureAmountUnit()}|shield|move funds|delegate|keep in wallet)$",
+                "^Slide to (send|protect|move|delegate) [0-9]+(?:\\.[0-9]{1,8})? ${fixtureAmountUnit()}$",
             )
             else -> error("No approval-copy contract for ${id.value}")
         }

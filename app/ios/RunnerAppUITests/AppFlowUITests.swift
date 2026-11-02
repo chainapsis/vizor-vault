@@ -1249,7 +1249,7 @@ final class AppFlowUITests: XCTestCase {
   private func currentSharedSigningAction() -> String {
     let action = element(identifier: "vault.review.approve")
     let expression = try! NSRegularExpression(
-      pattern: #"^Slide to (send [0-9]+(?:\.[0-9]{1,8})? \#(fixtureCurrencyUnit)|shield|move funds|delegate|keep in wallet)$"#
+      pattern: #"^Slide to (send|protect|move|delegate) [0-9]+(?:\.[0-9]{1,8})? \#(fixtureCurrencyUnit)$"#
     )
     let label = action.label
     let range = NSRange(label.startIndex..<label.endIndex, in: label)
