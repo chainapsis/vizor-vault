@@ -7902,11 +7902,14 @@ class RecoveryInstrumentation : Instrumentation() {
                         .put("protected_commit_completed", false)
                         .put("public_display_adapter", "existing_words_only_override_no_generated_words_captured")
                     closeRecovery()
-                    awaitFlutter("Vault setup cancelled.")
                     awaitFlutterActions(FlutterControlId.SETUP_CREATE)
                     mainNow {
                         check(session.phase == AndroidRecoverySession.Phase.CLOSED)
                         check(activity.testAuth.dialog == null)
+                        check(activity.lastInventoryState == VaultInventoryState.EMPTY)
+                        check(!activity.nativeVault.isBusy)
+                        check(!AndroidVaultStorageGate.process.hasForeignOwner(null))
+                        check(!AndroidVaultStorageGate.process.removalPending)
                     }
                     metrics.getJSONObject(metrics.length() - 1).put("cancelled_cleanup_passed", true)
                     java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
