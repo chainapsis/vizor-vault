@@ -1018,11 +1018,10 @@ void main() {
 
     for (final viewport in [..._phoneViewports, ..._denseViewports]) {
       await _selectCatalogNetwork(1);
-      await capture(
-        '2084-opaque-zero-details',
-        viewport,
-        (boundary) async => _opaqueZeroDetailsFrame(viewport, boundary),
-      );
+      await capture('2084-opaque-zero-details', viewport, (boundary) async {
+        await _selectCatalogNetwork(2);
+        return _opaqueZeroDetailsFrame(viewport, boundary);
+      }, afterUnmount: () => _selectCatalogNetwork(1));
       await capture('storage-opening', viewport, (boundary) async {
         final signer = VaultController(CustodyObservationNative());
         final app = AppController(

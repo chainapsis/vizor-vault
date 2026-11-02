@@ -732,6 +732,15 @@ class RecoveryInstrumentation : Instrumentation() {
     private var fixtureNetworkReport: Bundle? = null
     private var fixtureNetworkSelectionRunning = false
 
+    private fun fixtureAmountUnit(): String {
+        check(NativeBridge.signerNetwork() == fixtureNetworkTarget)
+        return when (fixtureNetworkTarget) {
+            1 -> "ZEC"
+            2 -> "TAZ"
+            else -> error("Unknown fixture network")
+        }
+    }
+
     private fun selectFixtureNetworkThroughSettings(report: Bundle) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
         check(NativeBridge.signerNetwork() == 1) { "A cold process must start Mainnet" }
@@ -2533,7 +2542,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(expected.getString("sourceIndexSha256") ==
             "c899dbddac2427987a1c685bdb646b7f5c344a575ed2c3fca95961687c9711b0")
         check(expected.getLong("feeZat") == 0L && expected.getLong("totalLeavingZat") == 0L)
-        revealFlutter("Voting power ${formatZat(expected.getLong("delegatedAmountZat"))} ZEC")
+        revealFlutter("Voting power ${formatZat(expected.getLong("delegatedAmountZat"))} ${fixtureAmountUnit()}")
         revealFlutter(fullAddressLabel(expected.getString("hotkeyAddress")))
         revealFlutter("No funds are sent")
         revealFlutter("Voting round\n${expected.getString("roundName")}")
@@ -2541,12 +2550,12 @@ class RecoveryInstrumentation : Instrumentation() {
         revealFlutter("Account 0")
         revealFlutter("Zcash testnet")
         revealFlutter("Amount before rounding")
-        revealFlutter("${formatZat(expected.getLong("rawAmountZat"))} ZEC")
+        revealFlutter("${formatZat(expected.getLong("rawAmountZat"))} ${fixtureAmountUnit()}")
         val members = expected.getJSONArray("memberDelegatedAmountsZat")
         check(members.length() == expected.getInt("memberCount"))
         if (members.length() > 1) repeat(members.length()) { index ->
             revealFlutter("Part ${index + 1} of ${members.length()}")
-            revealFlutter("${formatZat(members.getLong(index))} ZEC")
+            revealFlutter("${formatZat(members.getLong(index))} ${fixtureAmountUnit()}")
         }
         revealFlutter("Snapshot height")
         revealFlutter(expected.getInt("snapshotHeight").toString())
@@ -8167,7 +8176,7 @@ class RecoveryInstrumentation : Instrumentation() {
             FlutterControlId.PHRASE_APPROVE -> Regex("^Slide to view words$")
             FlutterControlId.RETIREMENT_APPROVE -> Regex("^Slide to remove$")
             FlutterControlId.REVIEW_APPROVE -> Regex(
-                "^Slide to (send [0-9]+(?:\\.[0-9]{1,8})? ZEC|shield|move funds|delegate|keep in wallet)$",
+                "^Slide to (send [0-9]+(?:\\.[0-9]{1,8})? ${fixtureAmountUnit()}|shield|move funds|delegate|keep in wallet)$",
             )
             else -> error("No approval-copy contract for ${id.value}")
         }
