@@ -199,7 +199,17 @@ class SharedScanViewport extends StatelessWidget {
       ScreenCopy.scanKeepCameraGuidance,
       width,
     );
-    final statusHeight = _lineHeight(context, statusStyle) * 2;
+    final minimumStatusHeight = _lineHeight(context, statusStyle) * 2;
+    final measuredStatusHeight = _textHeight(
+      context,
+      statusStyle,
+      message,
+      width,
+    );
+    final statusHeight =
+        displayPercent == null && measuredStatusHeight > minimumStatusHeight
+        ? measuredStatusHeight
+        : minimumStatusHeight;
     final percentHeight = _textHeight(context, percentStyle, '100%', width);
     final receivingLabelHeight =
         [

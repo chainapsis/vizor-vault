@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/app_theme.dart';
@@ -145,6 +146,76 @@ void main() {
         message: 'Point camera',
       );
       expect(next.semanticsMessage, 'Point camera');
+    },
+  );
+
+  testWidgets(
+    'long payment-link status paints fully above guidance at 320/200',
+    (tester) async {
+      const viewport = (
+        name: '320-200-light',
+        size: Size(320, 568),
+        textScale: 2.0,
+        brightness: Brightness.light,
+      );
+      configureCaptureViewport(tester, viewport, safeArea: true);
+      final message = controllerMessageText(
+        UnifiedScanController.paymentLinkMessage,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: SharedScanPresentation(
+            camera: const ColoredBox(color: Colors.black),
+            message: message,
+            onCancel: () async {},
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final messageText = find.byKey(
+        const ValueKey('shared-scan-message-slot'),
+      );
+      final statusBox = find.byWidgetPredicate(
+        (widget) =>
+            widget is SizedBox &&
+            widget.child is Text &&
+            (widget.child! as Text).key ==
+                const ValueKey('shared-scan-message-slot'),
+      );
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: messageText, matching: find.byType(RichText)),
+      );
+      const lastSentence = 'Show the plain address QR in your wallet app.';
+      final sentenceStart = message.indexOf(lastSentence);
+      expect(sentenceStart, greaterThanOrEqualTo(0));
+      final sentenceBoxes = paragraph.getBoxesForSelection(
+        TextSelection(
+          baseOffset: sentenceStart,
+          extentOffset: sentenceStart + lastSentence.length,
+        ),
+      );
+      final statusRect = tester.getRect(statusBox);
+      final messageRect = tester.getRect(messageText);
+      final guidanceRect = tester.getRect(
+        find.text(ScreenCopy.scanKeepCameraGuidance),
+      );
+
+      expect(sentenceBoxes, isNotEmpty);
+      expect(
+        sentenceBoxes.every(
+          (box) =>
+              box.top >= 0 && box.bottom <= tester.getSize(statusBox).height,
+        ),
+        isTrue,
+      );
+      expect(messageRect.top, greaterThanOrEqualTo(statusRect.top));
+      expect(messageRect.bottom, lessThanOrEqualTo(statusRect.bottom));
+      expect(statusRect.bottom, lessThan(guidanceRect.top));
+      expect(find.text(message), findsOneWidget);
+      expect(tester.takeException(), isNull);
     },
   );
 

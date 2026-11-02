@@ -1065,6 +1065,81 @@ void main() {
     );
   }
 
+  testWidgets(
+    'multi-member transaction count keeps its longest word intact at 320/200',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        const viewport = (
+          name: '320-200-light',
+          size: Size(320, 740),
+          textScale: 2.0,
+          brightness: Brightness.light,
+        );
+        configureCaptureViewport(tester, viewport);
+        final service = RecordingSharedSpendService(canonicalRound: true);
+        addTearDown(service.dispose);
+        final source = shieldingRoundMembersForDisplay(
+          service.defaultRoundReview('ab' * 32),
+          count: 3,
+        );
+        final round = NativeSigningRoundReview.fromNative(
+          source,
+          expectedBinding: source['review_binding'] as String,
+        );
+        final label = ScreenCopy.transactionCount(round.members.length);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: SigningIntentReview(
+                  amountZat: round.shieldedValueIncreaseZat,
+                  action: ScreenCopy.youShield,
+                  roundReview: round,
+                  accountName: AccountDisplayName.defaultAccount0,
+                  detailsContent: const SizedBox.shrink(),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final countText = find.text(label);
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(of: countText, matching: find.byType(RichText)),
+        );
+        final plainText = paragraph.text.toPlainText();
+        final wordStart = plainText.indexOf('transactions');
+        expect(wordStart, greaterThanOrEqualTo(0));
+        final wordBoxes = paragraph.getBoxesForSelection(
+          TextSelection(
+            baseOffset: wordStart,
+            extentOffset: wordStart + 'transactions'.length,
+          ),
+        );
+
+        expect(wordBoxes, hasLength(1));
+        expect(wordBoxes.single.left, greaterThanOrEqualTo(0));
+        // Glyph bounds can extend by a subpixel after the paragraph width rounds.
+        expect(
+          wordBoxes.single.right,
+          lessThanOrEqualTo(paragraph.size.width + .1),
+        );
+        expect(MediaQuery.textScalerOf(tester.element(countText)).scale(1), 2);
+        // The source card merges its text into one accessibility node.
+        expect(
+          tester.getSemantics(countText).label,
+          contains(RegExp('${round.members.length}\\s+transactions')),
+        );
+        expect(tester.takeException(), isNull);
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+
   testWidgets('zero-value external round remains an external send', (
     tester,
   ) async {

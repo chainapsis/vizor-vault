@@ -6,6 +6,7 @@ import '../data/review.dart';
 import '../data/review_memo.dart';
 import '../data/spend_review.dart';
 import 'app_theme.dart';
+import 'balanced_title.dart';
 import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
@@ -223,11 +224,41 @@ class SigningIntentReview extends StatelessWidget {
                                 round!.members.length > 1 &&
                                 !round.hasExternalPayment) ...[
                               Text(action, style: text.bodySmall),
-                              Text(
-                                ScreenCopy.transactionCount(
-                                  round.members.length,
-                                ),
-                                style: HazeType.amount,
+                              LayoutBuilder(
+                                builder: (context, titleBounds) {
+                                  final title = ScreenCopy.transactionCount(
+                                    round.members.length,
+                                  );
+                                  final direction = Directionality.of(context);
+                                  final scaler = MediaQuery.textScalerOf(
+                                    context,
+                                  );
+                                  final layout = balancedTitleLayout(
+                                    title: title,
+                                    style: DefaultTextStyle.of(context).style
+                                        .merge(HazeType.amount),
+                                    scaler: scaler,
+                                    direction: direction,
+                                    locale: Localizations.maybeLocaleOf(
+                                      context,
+                                    ),
+                                    maxWidth: titleBounds.maxWidth,
+                                    bold: MediaQuery.boldTextOf(context),
+                                  );
+                                  return Align(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: SizedBox(
+                                      width: layout.width,
+                                      child: Text(
+                                        title,
+                                        style: layout.style,
+                                        textAlign: TextAlign.start,
+                                        textDirection: direction,
+                                        textScaler: scaler,
+                                      ),
+                                    ),
+                                  );
+                                },
                               ),
                             ] else
                               ReviewActionAmount(
