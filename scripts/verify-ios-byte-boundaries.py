@@ -21,9 +21,9 @@ OWNED_SIMULATOR = "53B16394-4442-496F-9589-E6FF31BACCA8"
 TEST = "AppFlowUITests/testIOSByteBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSByteBoundaryRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
-MANIFEST_SHA256 = "518ff7fdfa799990b056f7b08faf49dd4ad06f9ccccc6397eed4ba16592552d3"
-BOUNDARY_REVIEW_SHA256 = "2847f3df39cc0634550f4e196c436737d5c22f12d4fbc01a8997585ecfc3e2e3"
-RECOVERY_REVIEW_SHA256 = "0882cdeee5d63bec03f6ea014bd428791d6585ecf14a06bfc98d34b0d25bbd23"
+MANIFEST_SHA256 = "5a6786be464edb3db30790ec6397441390effb6ea90b4d7f9a71e48cd37860f8"
+BOUNDARY_REVIEW_SHA256 = "07f19032eaa12c50b00ab847f1e262d6c65641c288e843aa1a518ffb5c799f94"
+RECOVERY_REVIEW_SHA256 = "e5c8d3639bd6329b475a5769a15e008ab0d9e424575cb32863d8cb287f942292"
 REVIEW_BINDING_FIELDS = COMMON["REVIEW_BINDING_FIELDS"]
 RECORD_KEYS = {
     "acceptedAttempts", "acceptedCumulativeBytes", "canonicalProtocolMessage",
@@ -42,7 +42,7 @@ CASES = (
         "payloadBytes": 65652, "payloadSha256": "1d0c3acd5b3572a5418c787288d1746dce68c1ef7aef0f06dbe34b047c3127a8",
         "urPayloadBytes": 65652, "urPayloadSha256": "1d0c3acd5b3572a5418c787288d1746dce68c1ef7aef0f06dbe34b047c3127a8",
         "pcztBytes": 65536, "category": "review", "terminal": "preflightComplete",
-        "protocolTerminal": None, "reviewSha256": "2847f3df39cc0634550f4e196c436737d5c22f12d4fbc01a8997585ecfc3e2e3",
+        "protocolTerminal": None, "reviewSha256": "07f19032eaa12c50b00ab847f1e262d6c65641c288e843aa1a518ffb5c799f94",
         "sourceRelation": "metadata-only mutation of test-immediate-17",
     },
     {
@@ -87,7 +87,7 @@ RECOVERY = {
     "payloadBytes": 20788, "payloadSha256": "871632cd3da8b40565c97aea3d50c850369896605118d4f9d1abce0ac65898a3",
     "urPayloadBytes": 20788, "urPayloadSha256": "871632cd3da8b40565c97aea3d50c850369896605118d4f9d1abce0ac65898a3",
     "pcztBytes": 20674, "category": "review", "terminal": "preflightComplete",
-    "protocolTerminal": None, "reviewSha256": "0882cdeee5d63bec03f6ea014bd428791d6585ecf14a06bfc98d34b0d25bbd23",
+    "protocolTerminal": None, "reviewSha256": "e5c8d3639bd6329b475a5769a15e008ab0d9e424575cb32863d8cb287f942292",
     "sourceRelation": "exact unchanged test-immediate-17 producer request",
 }
 
@@ -160,7 +160,7 @@ def _validate_record(root, record, spec):
     review = None
     if spec["reviewSha256"]:
         review_data = regular_bytes(root / record["expectedReview"], 16 * 1024)
-        if len(review_data) != 7_757 or sha256(review_data) != spec["reviewSha256"]:
+        if len(review_data) != 8_344 or sha256(review_data) != spec["reviewSha256"]:
             raise RuntimeError(f"Byte-boundary review changed for {spec['id']}")
         review = json.loads(review_data)
         if (not isinstance(review, dict) or review.get("network") != "testnet"
