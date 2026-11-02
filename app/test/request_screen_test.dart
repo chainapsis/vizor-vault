@@ -285,11 +285,17 @@ void main() {
           find.text('Response shown. Finish in your wallet app.'),
           findsNothing,
         );
+        // The unavailable connection observation takes precedence on Home;
+        // the ordinary Done reminder remains recorded without hiding it.
+        expect(
+          find.byKey(const ValueKey('home-guidance-connection')),
+          findsOneWidget,
+        );
         expect(
           find.text(
             'The response is hidden. Check your wallet app before signing again.',
           ),
-          findsOneWidget,
+          findsNothing,
         );
         expect(service.cancellations, isEmpty);
         expect(service.acknowledgements, isEmpty);
