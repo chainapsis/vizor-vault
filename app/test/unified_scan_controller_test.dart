@@ -483,6 +483,21 @@ void main() {
     },
   );
 
+  test('closing on Settings return cancels the queued camera retry', () async {
+    final value = rig();
+    value.camera.allowed = false;
+    await value.controller.start();
+    await value.controller.openApplicationSettings(() async {});
+    value.camera.allowed = true;
+    value.controller.onLifecycle(AppLifecycleState.paused);
+    value.controller.onLifecycle(AppLifecycleState.resumed);
+    await value.controller.close();
+    await Future<void>.delayed(Duration.zero);
+    expect(value.camera.requests, 1);
+    expect(value.service.starts, isEmpty);
+    expect(value.controller.phase, UnifiedScanPhase.idle);
+  });
+
   test(
     'closing the Settings route fence prevents a later resume retry',
     () async {

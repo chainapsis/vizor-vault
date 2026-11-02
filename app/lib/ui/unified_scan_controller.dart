@@ -292,9 +292,16 @@ final class UnifiedScanController extends ChangeNotifier {
         !_active) {
       return;
     }
-    _applicationSettingsReturn = null;
     if (!_settingsReturnIsCurrent(pending)) return;
     scheduleMicrotask(() {
+      // Closing the scan can happen after resume, before this queued retry.
+      // The exact settings intent must still own the public scan surface.
+      if (!identical(_applicationSettingsReturn, pending) ||
+          !_active ||
+          !_settingsReturnIsCurrent(pending)) {
+        return;
+      }
+      _applicationSettingsReturn = null;
       if (canStart) unawaited(start());
     });
   }
