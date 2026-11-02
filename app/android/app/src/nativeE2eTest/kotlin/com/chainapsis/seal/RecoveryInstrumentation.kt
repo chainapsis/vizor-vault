@@ -36,6 +36,25 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private var requestedFixtureNetwork: String? = null
     private var realKeystoreProbe = false
+    private var walkthroughCase: String? = null
+    private var walkthroughRun = ""
+    private lateinit var walkthroughDirectory: java.io.File
+    private var walkthroughSensitive = false
+    private var walkthroughPublicFixture = false
+    private var walkthroughCleanupUncertain = false
+    private var walkthroughPhase = "startup"
+    private var walkthroughCheckpointCount = 0
+    private val walkthroughCheckpoints = JSONArray()
+    private val walkthroughCases = setOf(
+        "backup-retry-save", "backup-exhaust-restart", "backup-exhaust-close", "backup-exhaust-back",
+        "backup-show-again", "words-home", "words-screen-off", "save-auth-retry",
+        "rounds-background", "response-back", "permission-settings",
+        "kill-words", "kill-review", "kill-response", "cold-observe",
+    )
+    private enum class WalkthroughControl(override val value: String) : FlutterControlRole {
+        OPEN_SETTINGS("vault.action.open_settings"),
+        CONNECTION_SETTINGS("vault.connection_settings.open"),
+    }
     private var polishProfile: String? = null
     private var polishCredential = false
     private var polishNativeEntryOnly = false
@@ -98,6 +117,13 @@ class RecoveryInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         val lane = arguments?.getString("lane")
+        if (lane == "walkthrough-r3") {
+            walkthroughCase = arguments.getString("walkthroughCase")
+            check(walkthroughCase in walkthroughCases)
+            walkthroughRun = checkNotNull(arguments.getString("walkthroughRun"))
+            check(walkthroughRun.matches(Regex("[a-z0-9-]{1,64}")))
+        } else check(arguments?.containsKey("walkthroughCase") != true &&
+            arguments?.containsKey("walkthroughRun") != true)
         if (lane == "polish-catalog" || lane == "polish-credential") {
             polishCredential = lane == "polish-credential"
             polishNativeEntryOnly = arguments.getString("polishNativeEntryOnly") == "true"
@@ -266,6 +292,19 @@ class RecoveryInstrumentation : Instrumentation() {
 
     override fun onStart() {
         val report = Bundle()
+        if (walkthroughCase != null) {
+            // This lane must never fall through to the legacy AX/screenshot error handler.
+            try { runWalkthroughR3(report) }
+            catch (error: Throwable) {
+                walkthroughSensitive = true
+                runCatching { currentActivity?.let(::walkthroughRetireRecovery) }
+                    .onFailure { walkthroughCleanupUncertain = true }
+                report.putString("walkthroughR3Evidence", walkthroughResult("failed")
+                    .put("failureType", error.javaClass.simpleName).toString())
+                finish(Activity.RESULT_CANCELED, report)
+            }
+            return
+        }
         try {
             polishProfile?.let {
                 if (polishCredential) runPolishCredentialCatalog(it, report) else runPolishCatalog(it, report)
@@ -3220,6 +3259,421 @@ class RecoveryInstrumentation : Instrumentation() {
         )
         activity.twoAppRequestFrames = null
         finish(Activity.RESULT_OK, report)
+    }
+
+    /** Explicit runtime scenarios; never used by the existing signing acceptance lanes. */
+    private fun runWalkthroughR3(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val scenario = checkNotNull(walkthroughCase)
+        walkthroughDirectory = java.io.File(targetContext.filesDir, "walkthrough-r3/$walkthroughRun").apply {
+            check(!exists()); check(mkdirs())
+        }
+        var failureType: String? = null
+        try {
+            selectFixtureNetworkThroughSettings(report)
+            val activity = startActivitySync(Intent(targetContext, E2EMainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("vaultWalkthroughR3", true)
+                .putExtra("vaultCameraPath", scenario == "permission-settings")) as E2EMainActivity
+            currentActivity = activity
+            check(activity.walkthroughR3 && !activity.creationMode && !activity.directDiceLane)
+            check(activity.recoveryNativeOverride == null)
+            if (scenario == "cold-observe") walkthroughColdObserve(activity)
+            else {
+                check(!Files.exists(activity.testRoot.resolve("vault/vault.bin")))
+                if (scenario.startsWith("backup-") || scenario in setOf("words-home", "words-screen-off",
+                        "save-auth-retry", "kill-words")) walkthroughRecovery(activity, scenario)
+                else {
+                    walkthroughRestorePublic(activity)
+                    when (scenario) {
+                        "rounds-background" -> walkthroughRounds(activity)
+                        "response-back" -> walkthroughResponse(activity)
+                        "permission-settings" -> walkthroughPermission(activity)
+                        "kill-review", "kill-response" -> walkthroughKillRequest(activity, scenario)
+                        else -> error("Unknown closed runtime scenario")
+                    }
+                }
+            }
+            walkthroughCheckpoint("complete")
+        } catch (error: Throwable) {
+            // No exception message, generic legacy dump or AX traversal in a random-word interval.
+            failureType = error.javaClass.simpleName
+        } finally {
+            // Cleanup failure must not escape to the legacy screenshot/AX catch.
+            runCatching {
+                currentActivity?.let(::walkthroughRetireRecovery)
+            }.onFailure {
+                walkthroughSensitive = true
+                walkthroughCleanupUncertain = true
+                if (failureType == null) failureType = it.javaClass.simpleName
+            }
+        }
+        val evidence = walkthroughResult(if (failureType == null) "passed" else "failed")
+        if (failureType != null) {
+            evidence.put("failureType", failureType)
+            if (!walkthroughSensitive && walkthroughPublicFixture) runCatching {
+                evidence.put("observedState", walkthroughPublicState())
+                walkthroughSavePublicScreen("failure-public.png")
+            }.onFailure { evidence.put("observationFailed", true) }
+        }
+        runCatching { java.io.File(walkthroughDirectory, "result.json").writeText(evidence.toString(2)) }
+            .onFailure { failureType = "EvidenceWriteFailure"; evidence.put("status", "failed").put("evidenceWriteFailed", true) }
+        report.putString("walkthroughR3Evidence", evidence.toString())
+        finish(if (failureType == null) Activity.RESULT_OK else Activity.RESULT_CANCELED, report)
+    }
+
+    private fun walkthroughRetireRecovery(activity: E2EMainActivity) {
+        try {
+            val requiresRecoveryRelease = !walkthroughPublicFixture || mainValue {
+                descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay }
+            }
+            mainNow {
+                // Existing interrupt conceals words before native draft/prepared-key cleanup.
+                descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>()
+                    .toList().forEach { it.interrupt() }
+            }
+            await { descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } &&
+                !activity.nativeVault.isBusy && (!requiresRecoveryRelease ||
+                AndroidVaultStorageGate.process.observationTicket() != null) }
+            mainNow {
+                check(!activity.nativeVault.hasCleanupFault && !AndroidVaultStorageGate.process.hasCleanupFault)
+                check(descendants(activity.window.decorView).none { it is NativeSecretWordCell })
+            }
+        } finally {
+            mainNow { activity.clearDirectDiceWords() }
+        }
+    }
+
+    private fun walkthroughResult(status: String) = JSONObject()
+        .put("schema", "vizor.android-walkthrough-r3.v1").put("scenario", walkthroughCase)
+        .put("status", status).put("phase", walkthroughPhase).put("processId", android.os.Process.myPid())
+        .put("checkpoints", walkthroughCheckpoints).put("syntheticCustody", true)
+        .put("syntheticAuthentication", true).put("realOsVaultAuthentication", false)
+        .put("decodedRequestInputSynthetic", walkthroughCase in setOf(
+            "rounds-background", "response-back", "kill-review", "kill-response"))
+        .put("randomWordEvidenceRetained", false)
+        .put("recoveryCleanupUncertain", walkthroughCleanupUncertain)
+        .put("hostStopOnly", walkthroughCleanupUncertain)
+
+    private fun walkthroughPublicState(): JSONObject {
+        check(!walkthroughSensitive && walkthroughPublicFixture)
+        val activity = checkNotNull(currentActivity)
+        val keyguard = activity.getSystemService(android.app.KeyguardManager::class.java)
+        val state = JSONObject().put("keyguardLocked", keyguard.isKeyguardLocked)
+            .put("deviceLocked", keyguard.isDeviceLocked).put("windowFocus", activity.hasWindowFocus())
+            .put("activityDestroyed", activity.isDestroyed).put("activityFinishing", activity.isFinishing)
+            .put("inventoryStatus", activity.lastInventoryState?.name ?: "not_observed")
+            .put("nativeBusy", activity.nativeVault.isBusy).put("cleanupFault", activity.nativeVault.hasCleanupFault)
+            .put("syntheticAuthDialog", activity.testAuth.dialog?.isShowing == true)
+        val activePackage = uiAutomation.rootInActiveWindow?.packageName?.toString() ?: "none"
+        state.put("activePackage", activePackage)
+        val screens = JSONObject()
+        if (activePackage == targetContext.packageName) {
+            FlutterScreenId.entries.forEach { screens.put(it.name, flutterScreenNode(it)?.isVisibleToUser == true) }
+        }
+        state.put("screenRolesObserved", activePackage == targetContext.packageName)
+        return state.put("screens", screens)
+    }
+
+    private fun walkthroughCheckpoint(phase: String, waitForHost: Boolean = false) {
+        walkthroughPhase = phase
+        val activity = checkNotNull(currentActivity)
+        val index = ++walkthroughCheckpointCount
+        val entry = JSONObject().put("phase", phase).put("index", index)
+            .put("processId", android.os.Process.myPid()).put("sensitive", walkthroughSensitive)
+            .put("publicFixture", walkthroughPublicFixture)
+            .put("screenshotAllowed", !walkthroughSensitive && walkthroughPublicFixture)
+            .put("keepScreenOn", mainValue { activity.window.attributes.flags and
+                android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 })
+            .put("generatedCreates", activity.walkthroughGeneratedCreates())
+        walkthroughCheckpoints.put(entry)
+        java.io.File(walkthroughDirectory, "checkpoint.json").writeText(entry.toString(2))
+        sendStatus(2, Bundle().apply { putString("walkthroughCheckpoint", entry.toString()) })
+        if (waitForHost) {
+            val resume = java.io.File(walkthroughDirectory, "resume-$index")
+            val deadline = SystemClock.elapsedRealtime() + 60_000
+            while (!resume.exists() && SystemClock.elapsedRealtime() < deadline) Thread.sleep(50)
+            check(resume.isFile)
+            check(resume.delete())
+        }
+    }
+
+    private fun walkthroughAwaitHome(activity: E2EMainActivity, normalUnlock: Boolean = false) {
+        var unlockAttempted = false
+        repeat(300) {
+            // Wait for our foreground window, without querying another app's roles.
+            if (uiAutomation.rootInActiveWindow?.packageName?.toString() == targetContext.packageName) {
+                if (mainValue { activity.testAuth.dialog?.isShowing == true }) {
+                    check(normalUnlock && !unlockAttempted)
+                    unlockAttempted = true
+                    walkthroughCheckpoint("synthetic_entry_prompt_presented")
+                    allow(activity) // Existing prompt, never a real OS-authentication claim.
+                } else {
+                    if (flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true) return
+                    if (normalUnlock && !unlockAttempted &&
+                        flutterNode(FlutterControlId.ACTION_AUTHENTICATE_ENTRY, action = true) != null) {
+                        walkthroughCheckpoint("explicit_unlock_offered")
+                        clickFlutter(FlutterControlId.ACTION_AUTHENTICATE_ENTRY)
+                        unlockAttempted = true
+                        allow(activity)
+                    }
+                }
+            }
+            Thread.sleep(50)
+        }
+        error("Typed Home not reached")
+    }
+
+    private fun walkthroughRestorePublic(activity: E2EMainActivity) {
+        walkthroughPhase = "public_restore_entry"
+        clickFlutter(FlutterControlId.SETUP_RESTORE)
+        await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+        enterAndRestore(activity)
+        allow(activity)
+        walkthroughPublicFixture = true // Only the fixed23 abandon + art path above; no create call.
+        walkthroughAwaitHome(activity, normalUnlock = true)
+        check(activity.walkthroughGeneratedCreates() == 0)
+        selectFixtureNetworkAfterWalletReady()
+        walkthroughCheckpoint("public_restored_home")
+    }
+
+    private fun walkthroughAnswer(activity: E2EMainActivity, wrong: Boolean) {
+        repeat(3) {
+            mainNow {
+                activity.answerWalkthroughConfirmation(wrong) { word ->
+                    val input = recoveryWordInput(activity.window.decorView)
+                    check(input.isEnabled)
+                    input.setText(word)
+                    input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
+                }
+            }
+            waitForIdleSync()
+        }
+        click(activity, R.id.vault_native_recovery_primary)
+    }
+
+    private fun walkthroughChecks(activity: E2EMainActivity, expected: List<Pair<Int, Int>>) {
+        check(mainValue { activity.walkthroughBackupChecks() } == expected)
+        java.io.File(walkthroughDirectory, "backup-checks.json").writeText(JSONArray(expected.map {
+            JSONObject().put("status", it.first).put("remaining", it.second)
+        }).toString(2))
+    }
+
+    private fun walkthroughRecovery(activity: E2EMainActivity, scenario: String) {
+        walkthroughSensitive = true
+        walkthroughPhase = "actual_created_words"
+        launchFlutterCreation(activity) // Real Created entropy; no public restore replacement.
+        await { activity.walkthroughGeneratedCreates() == 1 && activity.hasDirectDiceWords() }
+        if (scenario in setOf("words-home", "words-screen-off", "kill-words")) {
+            check(mainValue { activity.window.attributes.flags and
+                android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 })
+            if (scenario == "kill-words") { walkthroughKillCheckpoint(activity, "words"); return }
+            walkthroughCheckpoint(scenario, waitForHost = true) // Host records dumpsys and actual Home/Power.
+            await { descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
+            check(!activity.hasDirectDiceWords())
+            walkthroughSensitive = false
+            awaitFlutterScreen(FlutterScreenId.WELCOME)
+            awaitFlutter("Wallet setup was interrupted. The unfinished app draft was discarded. Start setup again.")
+            check(mainValue { activity.window.attributes.flags and
+                android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON == 0 })
+            return
+        }
+        click(activity, R.id.vault_native_recovery_primary)
+        if (scenario.startsWith("backup-exhaust-")) {
+            repeat(3) { walkthroughAnswer(activity, wrong = true) }
+            walkthroughChecks(activity, listOf(24 to 2, 24 to 1, 25 to 0))
+            check(!activity.hasDirectDiceWords())
+            check(mainValue { descendants(activity.window.decorView).none { it is NativeSecretWordCell } })
+            if (scenario == "backup-exhaust-restart") {
+                click(activity, R.id.vault_native_recovery_primary)
+                check(activity.walkthroughGeneratedCreates() == 2 && activity.hasDirectDiceWords())
+                click(activity, R.id.vault_native_recovery_close)
+            } else {
+                if (scenario == "backup-exhaust-back") {
+                    check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+                } else click(activity, R.id.vault_native_recovery_close)
+            }
+            await { descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
+            check(!activity.hasDirectDiceWords())
+            walkthroughSensitive = false
+            if (scenario != "backup-exhaust-restart") {
+                awaitFlutterScreen(FlutterScreenId.WELCOME)
+                check(flutterNode("Vault setup cancelled.") == null)
+                check(flutterNode("Wallet setup was interrupted. The unfinished app draft was discarded. Start setup again.") == null)
+                check(!Files.exists(activity.testRoot.resolve("vault/vault.bin")))
+            }
+            return
+        }
+        if (scenario in setOf("backup-retry-save", "backup-show-again")) {
+            walkthroughAnswer(activity, wrong = true)
+            walkthroughChecks(activity, listOf(24 to 2))
+            if (scenario == "backup-show-again") {
+                mainNow {
+                    val overlay = currentNativeOverlay(activity)
+                    val control = descendants(overlay).filterIsInstance<Button>().single {
+                        it.text.toString() == activity.getString(R.string.native_recovery_show_words_again)
+                    }
+                    check(control.isEnabled && control.performClick())
+                }
+                click(activity, R.id.vault_native_recovery_primary)
+                walkthroughAnswer(activity, wrong = true)
+                walkthroughChecks(activity, listOf(24 to 2, 24 to 1))
+            }
+        }
+        walkthroughAnswer(activity, wrong = false)
+        val expected = when (scenario) {
+            "backup-retry-save" -> listOf(24 to 2, 0 to 1)
+            "backup-show-again" -> listOf(24 to 2, 24 to 1, 0 to 0)
+            else -> listOf(0 to 2)
+        }
+        walkthroughChecks(activity, expected)
+        click(activity, R.id.vault_native_recovery_primary)
+        if (scenario == "save-auth-retry") {
+            await { activity.testAuth.dialog?.isShowing == true }
+            mainNow { activity.testAuth.dialog!!.cancel() } // Synthetic DENIED, not system CANCELED5.
+            await { descendants(activity.window.decorView).filterIsInstance<TextView>().any {
+                it.text.toString() == activity.getString(R.string.native_passphrase_unlock_retry)
+            } }
+            check(activity.walkthroughGeneratedCreates() == 1)
+            walkthroughCheckpoint("synthetic_save_auth_retry")
+            click(activity, R.id.vault_native_recovery_primary)
+        }
+        allow(activity)
+        await { descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
+        check(!activity.hasDirectDiceWords())
+        walkthroughSensitive = false
+        walkthroughAwaitHome(activity)
+        check(Files.exists(activity.testRoot.resolve("vault/vault.bin")))
+        check(activity.walkthroughGeneratedCreates() == 1)
+    }
+
+    private fun walkthroughRounds(activity: E2EMainActivity) {
+        val readsBeforeSign = E2EVaultKeys.protectedReads.get()
+        presentSigningRound(activity, signingRoundAsset("base-owned-transparent-two-round", 0),
+            replay = false, completeResponse = false)
+        check(E2EVaultKeys.protectedReads.get() == readsBeforeSign + 1)
+        walkthroughCheckpoint("round_zero_response_before_background")
+        check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
+        await { !activity.hasWindowFocus() && !activity.nativeVault.isBusy &&
+            !activity.signingRoundRuntimeDiagnostic().getBoolean("ownerPresent") }
+        targetContext.startActivity(Intent(targetContext, E2EMainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            .putExtra("vaultWalkthroughR3", true))
+        walkthroughCheckpoint("round_background_return")
+        walkthroughAwaitHome(activity, normalUnlock = true)
+        awaitFlutter("The remaining requests were cancelled when Vizor Vault left the screen. Check your wallet app before continuing.")
+        val readsBeforeRejectedContinuation = E2EVaultKeys.protectedReads.get()
+        activity.twoAppRequestFrames = signingRoundAsset("base-owned-transparent-two-round", 1).frames
+        clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
+        awaitFlutter("Request unavailable")
+        check(E2EVaultKeys.protectedReads.get() == readsBeforeRejectedContinuation)
+        walkthroughCheckpoint("closed_round_continuation_rejected")
+    }
+
+    private fun walkthroughResponse(activity: E2EMainActivity) {
+        presentSigningRound(activity, signingRoundAsset("base-ordinary-ironwood", 0),
+            replay = false, completeResponse = false)
+        walkthroughCheckpoint("response_before_android_back")
+        check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+        awaitFlutterScreen(FlutterScreenId.RESPONSE)
+        check(activity.signingRoundRuntimeDiagnostic().getBoolean("responsePresent"))
+        clickFlutter(FlutterControlId.RESPONSE_DONE)
+        walkthroughAwaitHome(activity)
+        walkthroughCheckpoint("response_done_home")
+        // Preserve the actual guidance surface for human ordering review while the runner is alive.
+        walkthroughSavePublicScreen("done-home-public.png")
+        check(flutterNode(WalkthroughControl.CONNECTION_SETTINGS, action = true) != null ||
+            flutterNode("Connect Vizor Vault in your wallet app. If this account is already connected, scan a request right away.") != null)
+        check(flutterNode("The response is hidden. Check your wallet app before signing again.") == null)
+    }
+
+    private fun walkthroughPermission(activity: E2EMainActivity) {
+        check(targetContext.checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+        clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
+        val denied = denyRealCameraPermission()
+        java.io.File(walkthroughDirectory, "camera-permission-denied.json").writeText(denied.toString(2))
+        awaitFlutter("Camera permission is required. Allow it in settings and retry.")
+        walkthroughCheckpoint("permission_denied")
+        clickFlutter(WalkthroughControl.OPEN_SETTINGS)
+        walkthroughSystemTap("Permissions")
+        walkthroughSystemTap("Camera")
+        walkthroughSystemTap("Allow only while using the app")
+        repeat(3) { check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)); Thread.sleep(250) }
+        await { activity.hasWindowFocus() }
+        await { targetContext.checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED }
+        await { activity.productionCameraFactorySelected.get() && activity.productionCameraViewCount.get() > 0 }
+        await {
+            val observation = activity.cameraRuntimeObservation()
+            observation != null && !observation.closed &&
+                observation.runtime.getBoolean("admissionActive") &&
+                observation.runtime.getBoolean("previewBound") &&
+                observation.runtime.getBoolean("analysisBound") &&
+                observation.runtime.getString("cameraState") == "OPEN" &&
+                observation.runtime.getString("streamState") == "STREAMING"
+        }
+        val runtime = mainValue { checkNotNull(activity.cameraRuntimeObservation()).runtime }
+        java.io.File(walkthroughDirectory, "camera-runtime.json").writeText(runtime.toString(2))
+        walkthroughCheckpoint("permission_settings_return_camera_streaming")
+        walkthroughSavePublicScreen("permission-return-public.png")
+    }
+
+    private fun walkthroughSystemTap(label: String) {
+        repeat(200) {
+            val root = uiAutomation.rootInActiveWindow
+            if (root != null && root.packageName?.toString() in setOf(
+                    "com.android.settings", "com.google.android.permissioncontroller", "com.android.permissioncontroller")) {
+                val nodes = root.findAccessibilityNodeInfosByText(label).filter { it.text?.toString() == label }
+                if (nodes.size == 1) {
+                    var node: AccessibilityNodeInfo? = nodes.single()
+                    while (node != null && !node.isClickable) node = node.parent
+                    if (node != null) { check(node.performAction(AccessibilityNodeInfo.ACTION_CLICK)); return }
+                }
+            }
+            Thread.sleep(50)
+        }
+        error("Expected system Settings control not reached")
+    }
+
+    private fun walkthroughSavePublicScreen(name: String) {
+        check(walkthroughPublicFixture && !walkthroughSensitive)
+        val bitmap = checkNotNull(uiAutomation.takeScreenshot())
+        try { java.io.FileOutputStream(java.io.File(walkthroughDirectory, name)).use {
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+        } } finally { bitmap.recycle() }
+    }
+
+    private fun walkthroughKillRequest(activity: E2EMainActivity, scenario: String) {
+        val fixture = signingRoundAsset("base-ordinary-ironwood", 0)
+        if (scenario == "kill-response") presentSigningRound(activity, fixture, replay = false, completeResponse = false)
+        else {
+            activity.twoAppRequestFrames = fixture.frames
+            clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
+            awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review payment")
+        }
+        walkthroughKillCheckpoint(activity, if (scenario == "kill-response") "response" else "review")
+    }
+
+    private fun walkthroughKillCheckpoint(activity: E2EMainActivity, phase: String) {
+        val pending = JSONObject().put("phase", phase).put("processId", android.os.Process.myPid())
+            .put("publicFixture", walkthroughPublicFixture)
+            .put("storePresent", Files.exists(activity.testRoot.resolve("vault/vault.bin")))
+        java.io.File(targetContext.filesDir, "walkthrough-r3/pending-kill.json").writeText(pending.toString())
+        walkthroughCheckpoint("host_kill_$phase", waitForHost = true)
+        error("Expected external process kill; a resume acknowledgement cannot pass this scenario")
+    }
+
+    private fun walkthroughColdObserve(activity: E2EMainActivity) {
+        val pending = JSONObject(java.io.File(targetContext.filesDir, "walkthrough-r3/pending-kill.json").readText())
+        check(pending.getString("phase") in setOf("words", "review", "response"))
+        check(pending.getInt("processId") != android.os.Process.myPid())
+        walkthroughPublicFixture = pending.getBoolean("publicFixture")
+        check(NativeBridge.signerNetwork() == 1) // Actual cold process; do not replay Testnet selection.
+        walkthroughCheckpoint("cold_process_started")
+        if (pending.getBoolean("storePresent")) walkthroughAwaitHome(activity, normalUnlock = true)
+        else awaitFlutterScreen(FlutterScreenId.WELCOME)
+        check(!activity.signingRoundRuntimeDiagnostic().getBoolean("ownerPresent"))
+        check(!activity.signingRoundRuntimeDiagnostic().getBoolean("responsePresent"))
+        check(activity.walkthroughGeneratedCreates() == 0 && activity.twoAppRequestFrames == null)
+        walkthroughCheckpoint("cold_process_no_request_replay")
     }
 
     private fun runSigningRoundLifetimePath(report: Bundle) {

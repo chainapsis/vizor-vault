@@ -22,7 +22,8 @@ import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
 // This entire source set is excluded from production Release. It implements no
-// Keystore/hardware authentication claim and accepts only public test fixtures.
+// Keystore/hardware authentication claim. R3 also permits native-only ephemeral
+// Created drafts; their randomly generated words must never leave native memory.
 internal data class E2ECameraRuntimeObservation(
     val lastFragment: String?,
     val closed: Boolean,
@@ -457,9 +458,28 @@ internal class E2EDirectDiceWordRelay {
         private set
     var matchingRestores = 0
         private set
+    var generatedCreates = 0
+        private set
+    val backupChecks = mutableListOf<Pair<Int, Int>>()
 
-    fun wrap(direct: RecoveryNative): RecoveryNative = object : RecoveryNative by direct {
+    fun wrap(direct: RecoveryNative, observeBackup: Boolean = false): RecoveryNative = object : RecoveryNative by direct {
         override fun dictionary(): ByteArray = direct.dictionary().also(::captureDictionary)
+
+        override fun create(): ByteArray {
+            if (observeBackup) clear()
+            return direct.create().also { packet ->
+                if (observeBackup && isSuccessPacket(packet, 32)) generatedCreates++
+            }
+        }
+
+        override fun checkConfirmation(token: ByteArray, answers: ByteArray): Long =
+            direct.checkConfirmation(token, answers).also { result ->
+                if (observeBackup) {
+                    val status = (result ushr 32).toInt()
+                    backupChecks.add(status to (result and 0xffffffffL).toInt())
+                    if (status == 25) clear()
+                }
+            }
 
         override fun createDice(): ByteArray = direct.createDice().also { packet ->
             if (isSuccessPacket(packet, 32)) nativeDiceCreates++
@@ -474,22 +494,36 @@ internal class E2EDirectDiceWordRelay {
         }
 
         override fun restore(indices: ByteArray): ByteArray {
+            if (observeBackup) {
+                clear()
+                return direct.restore(indices)
+            }
             val retained = words ?: error("Dice recovery words are unavailable")
             check(indices.contentEquals(retained))
             return direct.restore(indices).also { packet ->
                 if (isSuccessPacket(packet, 32)) matchingRestores++
             }
         }
+
+        override fun abort(token: ByteArray): Int = try { direct.abort(token) }
+            finally { if (observeBackup) clear() }
+
+        override fun reset(): Boolean = try { direct.reset() }
+            finally { if (observeBackup) clear() }
     }
 
     fun withWordAt(position: Int, action: (String) -> Unit) {
+        withWordAt(position, false, action)
+    }
+
+    fun withWordAt(position: Int, wrong: Boolean, action: (String) -> Unit) {
         val retained = words ?: error("Dice recovery words are unavailable")
         val publicDictionary = dictionary ?: error("Dictionary is unavailable")
         check(position in 0 until 24 && retained.size == 48)
         val offset = position * 2
         val index = ((retained[offset].toInt() and 255) shl 8) or (retained[offset + 1].toInt() and 255)
         check(index in publicDictionary.indices)
-        action(publicDictionary[index])
+        action(publicDictionary[if (wrong) (index + 1) % 2048 else index])
     }
 
     fun hasWords(): Boolean = words?.size == 48
@@ -514,6 +548,7 @@ internal class E2EDirectDiceWordRelay {
 class E2EMainActivity : MainActivity() {
     internal val creationMode by lazy { intent.getBooleanExtra("vaultCreationMode", false) }
     internal val directDiceLane by lazy { intent.getBooleanExtra("vaultDirectDiceLane", false) }
+    internal val walkthroughR3 by lazy { intent.getBooleanExtra("vaultWalkthroughR3", false) }
     private val directDiceRelay = E2EDirectDiceWordRelay()
     internal val creationModeLaunches = AtomicInteger()
     internal val nativePublicDraftRestores = AtomicInteger()
@@ -579,9 +614,16 @@ class E2EMainActivity : MainActivity() {
         super.onDestroy()
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (walkthroughR3) directDiceRelay.clear()
+    }
+
     internal override fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative {
+        if (walkthroughR3) check(recoveryNativeOverride == null && !creationMode && !directDiceLane)
         recoveryNativeOverride?.let { return it }
         val direct = DirectRecoveryNative(resetIfOwned)
+        if (walkthroughR3) return directDiceRelay.wrap(direct, observeBackup = true)
         if (directDiceLane) return directDiceRelay.wrap(direct)
         if (!creationMode) return direct
         return object : RecoveryNative by direct {
@@ -623,6 +665,18 @@ class E2EMainActivity : MainActivity() {
         directDiceRelay.nativeWordPackets,
         directDiceRelay.matchingRestores,
     )
+
+    // The callback stays in this native test process. Never serialize its word.
+    internal fun answerWalkthroughConfirmation(wrong: Boolean, enter: (String) -> Unit) {
+        check(walkthroughR3 && directDiceRelay.hasWords())
+        val title = e2eViews(window.decorView).filterIsInstance<android.widget.TextView>()
+            .single { it.id == R.id.vault_native_recovery_title }.text.toString()
+        check(title.matches(Regex("Enter word [0-9]+")))
+        directDiceRelay.withWordAt(title.substringAfterLast(' ').toInt() - 1, wrong, enter)
+    }
+
+    internal fun walkthroughBackupChecks(): List<Pair<Int, Int>> = directDiceRelay.backupChecks.toList()
+    internal fun walkthroughGeneratedCreates(): Int = directDiceRelay.generatedCreates
 
     private fun enterDirectDiceWord(word: String) {
         check(word.isNotEmpty() && word.all { it in 'a'..'z' })
@@ -1307,8 +1361,12 @@ class E2EMainActivity : MainActivity() {
         handoff: CredentialHandoff): AndroidVaultCoordinator {
         val exactOwner = { componentOwner ?: owner() }
         val native = object : VaultNativeAccess {
-            override fun confirm(token: ByteArray, answers: ByteArray) = NativeBridge.vaultConfirm(token, answers)
-            override fun completeRestore(token: ByteArray) = NativeBridge.vaultCompleteRestore(token)
+            override fun confirm(token: ByteArray, answers: ByteArray) = NativeBridge.vaultConfirm(token, answers).also {
+                if (walkthroughR3 && it.size >= 4 && ByteBuffer.wrap(it).int == 0) directDiceRelay.clear()
+            }
+            override fun completeRestore(token: ByteArray) = NativeBridge.vaultCompleteRestore(token).also {
+                if (walkthroughR3 && it.size >= 4 && ByteBuffer.wrap(it).int == 0) directDiceRelay.clear()
+            }
             override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
             override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
             override fun networkPrepare(token: ByteArray, payload: ByteArray) = NativeBridge.networkSwitchPrepare(token, payload)
