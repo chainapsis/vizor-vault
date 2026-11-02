@@ -7,6 +7,7 @@ import 'package:vault/ui/copy/model_copy.dart';
 import 'dart:async';
 import 'dart:ui' show SemanticsAction;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
@@ -15,6 +16,7 @@ import 'package:vault/data/native_service.dart';
 import 'package:vault/data/connection_state_service.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/signer_network.dart';
+import 'package:vault/data/unified_scan_service.dart' show UnifiedScanPurpose;
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/main.dart';
 import 'package:vault/ui/app_controller.dart';
@@ -1026,6 +1028,48 @@ void main() {
         )
         .position;
 
+    testWidgets('iOS edge back returns Settings to Home after threshold', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        await pumpLockedHome(tester);
+        final app = tester
+            .widget<ProductShell>(find.byType(ProductShell))
+            .controller;
+        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pumpAndSettle();
+        expect(app.section, AppSection.settings);
+
+        await tester.dragFrom(const Offset(10, 300), const Offset(150, 0));
+        await tester.pumpAndSettle();
+        expect(app.section, AppSection.home);
+        expect(find.byType(HomeScreen), findsOneWidget);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    testWidgets('iOS edge back leaves X-only account QR open', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        await pumpLockedHome(tester);
+        final app = tester
+            .widget<ProductShell>(find.byType(ProductShell))
+            .controller;
+        await tester.tap(vaultControl(VaultSemanticIds.homeConnectWallet));
+        await tester.pumpAndSettle();
+        expect(app.stage, AppStage.accountReveal);
+
+        await tester.dragFrom(const Offset(10, 300), const Offset(180, 0));
+        await tester.pumpAndSettle();
+        expect(app.stage, AppStage.accountReveal);
+        expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
     for (final brightness in Brightness.values) {
       for (final compact in [false, true]) {
         for (final origin in VaultSetupOrigin.values) {
@@ -1203,8 +1247,19 @@ void main() {
         final scan = tester.widget<HomeScanPictureButton>(
           find.byType(HomeScanPictureButton),
         );
-        expect(receive.onTap, app.openUnifiedScan);
-        expect(scan.onTap, app.openUnifiedScan);
+        expect(receive.onTap, isNotNull);
+        receive.onTap!();
+        await tester.pump();
+        expect(app.stage, AppStage.unifiedScan);
+        expect(app.unified.purpose, UnifiedScanPurpose.address);
+        await app.closeUnifiedScan();
+        await tester.pumpAndSettle();
+
+        expect(scan.onTap, isNotNull);
+        scan.onTap!();
+        await tester.pump();
+        expect(app.stage, AppStage.unifiedScan);
+        expect(app.unified.purpose, UnifiedScanPurpose.any);
         final home = tester.widget<HomeScreen>(find.byType(HomeScreen));
         expect(home.preview, isFalse);
         expect(tester.takeException(), isNull);

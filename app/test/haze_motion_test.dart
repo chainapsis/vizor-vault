@@ -4,6 +4,143 @@ import 'package:vault/ui/haze_motion.dart';
 
 void main() {
   _homeEntryMotionTests();
+  group('iOS edge back', () {
+    Future<void> pump(
+      WidgetTester t, {
+      TargetPlatform platform = TargetPlatform.iOS,
+      bool enabled = true,
+      required VoidCallback onBack,
+      Widget child = const ColoredBox(color: Colors.white),
+    }) => t.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: platform),
+        home: HazeIosEdgeBack(
+          key: ValueKey(platform),
+          enabled: enabled,
+          onBack: onBack,
+          child: child,
+        ),
+      ),
+    );
+
+    testWidgets('commits at one third width or sufficient right velocity', (
+      t,
+    ) async {
+      var backs = 0;
+      await pump(t, onBack: () => backs++);
+      final slow = await t.startGesture(const Offset(10, 200));
+      await slow.moveBy(
+        const Offset(280, 0),
+        timeStamp: const Duration(seconds: 1),
+      );
+      await slow.up(timeStamp: const Duration(seconds: 2));
+      expect(backs, 1);
+
+      await t.flingFrom(const Offset(10, 300), const Offset(70, 0), 1200);
+      expect(backs, 2);
+    });
+
+    testWidgets('uses exact release displacement at the slow one-third edge', (
+      t,
+    ) async {
+      t.view.physicalSize = const Size(390, 844);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      var backs = 0;
+      await pump(t, onBack: () => backs++);
+
+      Future<void> slowDrag(double dx) async {
+        final gesture = await t.startGesture(const Offset(10, 200));
+        for (var step = 0; step < 10; step++) {
+          await gesture.moveBy(Offset(dx / 10, 0));
+          await t.pump(const Duration(milliseconds: 100));
+        }
+        await gesture.up();
+      }
+
+      await slowDrag(129);
+      expect(backs, 0);
+      await slowDrag(131);
+      expect(backs, 1);
+
+      final returning = await t.startGesture(const Offset(10, 300));
+      await returning.moveBy(const Offset(-8, 0));
+      await t.pump(const Duration(milliseconds: 500));
+      await returning.moveBy(const Offset(137, 0));
+      await t.pump(const Duration(milliseconds: 500));
+      await returning.up();
+      expect(backs, 1, reason: 'release displacement is 129, not 137');
+    });
+
+    testWidgets('rejects short, outside-edge and vertical drags', (t) async {
+      var backs = 0;
+      await pump(t, onBack: () => backs++);
+      final short = await t.startGesture(const Offset(10, 200));
+      await short.moveBy(const Offset(20, 0));
+      await t.pump(const Duration(milliseconds: 500));
+      await short.moveBy(const Offset(60, 0));
+      await t.pump(const Duration(milliseconds: 500));
+      await short.up();
+      await t.dragFrom(const Offset(40, 200), const Offset(320, 0));
+      expect(backs, 0);
+
+      await pump(
+        t,
+        onBack: () => backs++,
+        child: ListView(children: const [SizedBox(height: 1200)]),
+      );
+      await t.dragFrom(const Offset(10, 200), const Offset(20, 300));
+      expect(backs, 0);
+    });
+
+    testWidgets('does not install edge back behavior on Android', (t) async {
+      var backs = 0;
+      await pump(t, platform: TargetPlatform.android, onBack: () => backs++);
+      await t.dragFrom(const Offset(10, 200), const Offset(320, 0));
+      expect(backs, 0);
+    });
+
+    testWidgets('outside-edge controls keep horizontal drag ownership', (
+      t,
+    ) async {
+      var backs = 0, controlUpdates = 0;
+      await pump(
+        t,
+        onBack: () => backs++,
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onHorizontalDragUpdate: (_) => controlUpdates++,
+            child: const SizedBox(width: 200, height: 200),
+          ),
+        ),
+      );
+      await t.dragFrom(const Offset(700, 300), const Offset(-120, 0));
+      expect(controlUpdates, greaterThan(0));
+      expect(backs, 0);
+    });
+
+    testWidgets('focused text input blocks edge-back admission', (t) async {
+      var backs = 0;
+      await pump(
+        t,
+        onBack: () => backs++,
+        child: const Material(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: TextField(autofocus: true),
+          ),
+        ),
+      );
+      await t.pump();
+      expect(FocusManager.instance.primaryFocus, isNotNull);
+      await t.dragFrom(const Offset(10, 300), const Offset(320, 0));
+      expect(backs, 0);
+    });
+  });
+
   testWidgets('body changes keep the header dock and current scroll offset', (
     t,
   ) async {

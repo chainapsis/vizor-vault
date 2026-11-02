@@ -285,6 +285,17 @@ class _ProductShellState extends State<ProductShell> {
     AppStage.storageBlocked,
   }.contains(controller.stage);
 
+  bool get _allowsIosEdgeBack =>
+      !controller.busy &&
+      !controller.accountNames.busy &&
+      switch (controller.stage) {
+        AppStage.checklist ||
+        AppStage.protection ||
+        AppStage.recoveryGuide => true,
+        AppStage.shell => controller.section == AppSection.settings,
+        _ => false,
+      };
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
@@ -293,96 +304,101 @@ class _ProductShellState extends State<ProductShell> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_goBack());
       },
-      child: HazePageTransition(
-        identity: _pageIdentity,
-        retainOutgoing: _ordinaryPage,
-        animate: _ordinaryPage && _entrySerial == 0,
-        animateFrom:
-            _entrySerial == 0 &&
-                (controller.stage == AppStage.accountReveal ||
-                    _pageIdentity == 'shared-scan')
-            ? AppStage.shell
-            : null,
-        entryOffset: controller.stage == AppStage.accountReveal
-            ? Offset.zero
-            : _pageIdentity == 'shared-scan'
-            ? const Offset(0, 24)
-            : null,
-        reverse:
-            controller.stage == AppStage.shell ||
-            controller.stage == AppStage.welcome,
-        child: switch (controller.stage) {
-          AppStage.loading ||
-          AppStage.storageBlocked => StorageScreen(controller: controller),
-          AppStage.welcome => WelcomeScreen(
-            onCreate: () => _begin(RecoveryMode.create),
-            onRestore: () => _begin(RecoveryMode.restore),
-            notice: controller.retirementMessage == null
-                ? null
-                : AppCopy.message(controller.retirementMessage!),
-          ),
-          AppStage.checklist => PreparationScreen(
-            controller: controller,
-            connectionState: widget.connectionState,
-          ),
-          AppStage.protection => ProtectionScreen(
-            controller: controller,
-            setupMode: _setupMode,
-          ),
-          AppStage.accountReveal => AccountScreen(controller: controller),
-          AppStage.phraseView => PhraseScreen(
-            controller: controller,
-            accountName: controller.accountDisplayName,
-          ),
-          AppStage.recoveryGuide => RecoveryGuide(controller: controller),
-          AppStage.retirement => RetirementScreen(
-            controller: controller,
-            accountName: controller.accountDisplayName,
-          ),
-          AppStage.shell => VaultEntryTransition(
-            completionSerial: _entrySerial,
-            child: MainShell(
+      child: HazeIosEdgeBack(
+        enabled: _allowsIosEdgeBack,
+        onBack: () => unawaited(_goBack()),
+        child: HazePageTransition(
+          identity: _pageIdentity,
+          retainOutgoing: _ordinaryPage,
+          animate: _ordinaryPage && _entrySerial == 0,
+          animateFrom:
+              _entrySerial == 0 &&
+                  (controller.stage == AppStage.accountReveal ||
+                      _pageIdentity == 'shared-scan')
+              ? AppStage.shell
+              : null,
+          entryOffset: controller.stage == AppStage.accountReveal
+              ? Offset.zero
+              : _pageIdentity == 'shared-scan'
+              ? const Offset(0, 24)
+              : null,
+          reverse:
+              controller.stage == AppStage.shell ||
+              controller.stage == AppStage.welcome,
+          child: switch (controller.stage) {
+            AppStage.loading ||
+            AppStage.storageBlocked => StorageScreen(controller: controller),
+            AppStage.welcome => WelcomeScreen(
+              onCreate: () => _begin(RecoveryMode.create),
+              onRestore: () => _begin(RecoveryMode.restore),
+              notice: controller.retirementMessage == null
+                  ? null
+                  : AppCopy.message(controller.retirementMessage!),
+            ),
+            AppStage.checklist => PreparationScreen(
               controller: controller,
               connectionState: widget.connectionState,
             ),
-          ),
-          AppStage.unifiedScan => UnifiedScanScreen(
-            controller: controller.unified,
-            cameraBuilder: widget.cameraBuilder,
-            onExit: controller.closeUnifiedScan,
-          ),
-          AppStage.requestReview
-              when controller.requests.showsUnifiedScanPresentation =>
-            UnifiedScanScreen(
+            AppStage.protection => ProtectionScreen(
+              controller: controller,
+              setupMode: _setupMode,
+            ),
+            AppStage.accountReveal => AccountScreen(controller: controller),
+            AppStage.phraseView => PhraseScreen(
+              controller: controller,
+              accountName: controller.accountDisplayName,
+            ),
+            AppStage.recoveryGuide => RecoveryGuide(controller: controller),
+            AppStage.retirement => RetirementScreen(
+              controller: controller,
+              accountName: controller.accountDisplayName,
+            ),
+            AppStage.shell => VaultEntryTransition(
+              completionSerial: _entrySerial,
+              child: MainShell(
+                controller: controller,
+                connectionState: widget.connectionState,
+              ),
+            ),
+            AppStage.unifiedScan => UnifiedScanScreen(
               controller: controller.unified,
-              selectedController: controller.requests,
+              cameraBuilder: widget.cameraBuilder,
+              onExit: controller.closeUnifiedScan,
+            ),
+            AppStage.requestReview
+                when controller.requests.showsUnifiedScanPresentation =>
+              UnifiedScanScreen(
+                controller: controller.unified,
+                selectedController: controller.requests,
+                cameraBuilder: widget.cameraBuilder,
+                onExit: () =>
+                    _requestRequestExit(controller.closeRequestReview),
+                trailing: controller.requests.remainingRoundExitFence == null
+                    ? null
+                    : HazeCloseButton(
+                        label: ScreenCopy.cancelScan,
+                        identifier: VaultSemanticIds.actionClose,
+                        onPressed: () =>
+                            _requestRequestExit(controller.closeRequestReview),
+                      ),
+              ),
+            AppStage.requestReview => SharedRequestScreen(
+              controller: controller.requests,
+              accountName: controller.accountDisplayName,
+              isPassphraseWallet: controller.hasPassphraseWallet,
               cameraBuilder: widget.cameraBuilder,
               onExit: () => _requestRequestExit(controller.closeRequestReview),
-              trailing: controller.requests.remainingRoundExitFence == null
-                  ? null
-                  : HazeCloseButton(
-                      label: ScreenCopy.cancelScan,
-                      identifier: VaultSemanticIds.actionClose,
-                      onPressed: () =>
-                          _requestRequestExit(controller.closeRequestReview),
-                    ),
+              onResponseDone: controller.completeRequestResponse,
+              onOpenVaultSettings: _openRequestVaultSettings,
+              onOpenApplicationSettings: _openRequestApplicationSettings,
             ),
-          AppStage.requestReview => SharedRequestScreen(
-            controller: controller.requests,
-            accountName: controller.accountDisplayName,
-            isPassphraseWallet: controller.hasPassphraseWallet,
-            cameraBuilder: widget.cameraBuilder,
-            onExit: () => _requestRequestExit(controller.closeRequestReview),
-            onResponseDone: controller.completeRequestResponse,
-            onOpenVaultSettings: _openRequestVaultSettings,
-            onOpenApplicationSettings: _openRequestApplicationSettings,
-          ),
-          AppStage.addressCheck => AddressScreen(
-            controller: controller.addresses,
-            accountName: controller.accountDisplayName,
-            onExit: controller.closeAddressCheck,
-          ),
-        },
+            AppStage.addressCheck => AddressScreen(
+              controller: controller.addresses,
+              accountName: controller.accountDisplayName,
+              onExit: controller.closeAddressCheck,
+            ),
+          },
+        ),
       ),
     ),
   );

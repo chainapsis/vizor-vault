@@ -1,9 +1,112 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'design_tokens.dart';
 import 'vault_icon.dart';
+
+const double _iosBackEdgeWidth = 20;
+const double _iosBackVelocity = 700;
+
+/// Adds iOS-style edge-back admission to state-based pages.
+///
+/// The recognizer joins the arena only for pointers inside the leading 20 px,
+/// so controls and horizontal drags elsewhere keep their normal ownership.
+/// The state-based pager has no interactive previous-route surface. Committing
+/// on release reuses its transition without retaining an extra subtree.
+class HazeIosEdgeBack extends StatefulWidget {
+  const HazeIosEdgeBack({
+    super.key,
+    required this.enabled,
+    required this.onBack,
+    required this.child,
+  });
+
+  final bool enabled;
+  final VoidCallback onBack;
+  final Widget child;
+
+  @override
+  State<HazeIosEdgeBack> createState() => _HazeIosEdgeBackState();
+}
+
+class _HazeIosEdgeBackState extends State<HazeIosEdgeBack> {
+  double _distance = 0;
+  double _width = 0;
+
+  bool _canStart() {
+    if (!widget.enabled || Theme.of(context).platform != TargetPlatform.iOS) {
+      return false;
+    }
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return false;
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    return focusContext == null ||
+        (focusContext.widget is! EditableText &&
+            focusContext.findAncestorWidgetOfExactType<EditableText>() == null);
+  }
+
+  void _start(DragStartDetails _) => _distance = 0;
+
+  void _update(DragUpdateDetails details) {
+    _distance += details.primaryDelta ?? 0;
+  }
+
+  void _end(DragEndDetails details) {
+    final commit =
+        _distance >= _width / 3 ||
+        (details.primaryVelocity ?? 0) >= _iosBackVelocity;
+    _distance = 0;
+    if (commit && _canStart()) widget.onBack();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      _width = constraints.maxWidth;
+      return RawGestureDetector(
+        behavior: HitTestBehavior.translucent,
+        gestures: {
+          _EdgeHorizontalDragGestureRecognizer:
+              GestureRecognizerFactoryWithHandlers<
+                _EdgeHorizontalDragGestureRecognizer
+              >(
+                () => _EdgeHorizontalDragGestureRecognizer(
+                  debugOwner: this,
+                  canStart: _canStart,
+                ),
+                (recognizer) => recognizer
+                  ..canStart = _canStart
+                  ..onStart = _start
+                  ..onUpdate = _update
+                  ..onEnd = _end
+                  ..onCancel = () => _distance = 0,
+              ),
+        },
+        child: widget.child,
+      );
+    },
+  );
+}
+
+class _EdgeHorizontalDragGestureRecognizer
+    extends HorizontalDragGestureRecognizer {
+  _EdgeHorizontalDragGestureRecognizer({
+    required this.canStart,
+    super.debugOwner,
+  }) {
+    dragStartBehavior = DragStartBehavior.down;
+  }
+
+  bool Function() canStart;
+
+  @override
+  bool isPointerAllowed(PointerEvent event) =>
+      event.localPosition.dx <= _iosBackEdgeWidth &&
+      canStart() &&
+      super.isPointerAllowed(event);
+}
 
 /// Only ordinary pages may survive as a disabled, fading outgoing subtree.
 /// Private pages and cameras keep no outgoing copy or raster snapshot.
