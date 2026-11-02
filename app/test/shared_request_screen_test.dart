@@ -268,6 +268,7 @@ final class _ScreenRig {
     this.finishReply,
     this.hiddenFrameGate,
     this.cancelFirstAuthentication = false,
+    this.firstAuthenticationFailureCode,
     this.failResponseFrame = false,
     this.responseFrameFailure,
     this.accountName = AccountDisplayName.defaultAccount0,
@@ -291,6 +292,7 @@ final class _ScreenRig {
   final Completer<Map<String, dynamic>>? finishReply;
   final Completer<void>? hiddenFrameGate;
   final bool cancelFirstAuthentication;
+  final String? firstAuthenticationFailureCode;
   final bool failResponseFrame;
   final Object? responseFrameFailure;
   final AccountDisplayName accountName;
@@ -317,6 +319,9 @@ final class _ScreenRig {
     finishCalls++;
     if (cancelFirstAuthentication && finishCalls == 1) {
       throw PlatformException(code: 'vault_authentication_cancelled');
+    }
+    if (firstAuthenticationFailureCode case final code? when finishCalls == 1) {
+      throw PlatformException(code: 'vault_$code');
     }
     return finishReply?.future ??
         {
@@ -827,6 +832,7 @@ void main() {
     Completer<Map<String, dynamic>>? finishReply,
     Completer<void>? hiddenFrameGate,
     bool cancelFirstAuthentication = false,
+    String? firstAuthenticationFailureCode,
     bool failResponseFrame = false,
     Object? responseFrameFailure,
     AccountDisplayName accountName = AccountDisplayName.defaultAccount0,
@@ -839,6 +845,7 @@ void main() {
       finishReply: finishReply,
       hiddenFrameGate: hiddenFrameGate,
       cancelFirstAuthentication: cancelFirstAuthentication,
+      firstAuthenticationFailureCode: firstAuthenticationFailureCode,
       failResponseFrame: failResponseFrame,
       responseFrameFailure: responseFrameFailure,
       accountName: accountName,
@@ -2319,6 +2326,38 @@ void main() {
   );
 
   testWidgets(
+    'authentication failure keeps the review and shows retry guidance',
+    (tester) async {
+      final value = rig(
+        firstAuthenticationFailureCode: 'authentication_failed',
+      );
+      await _reachReview(tester, value);
+      final review = value.controller.review;
+
+      await _completeApprovalSlide(tester, pointer: 43);
+
+      expect(value.controller.phase, RequestPhase.reviewing);
+      expect(value.controller.review, same(review));
+      expect(value.controller.canApprove, isTrue);
+      expect(value.finishCalls, 1);
+      expect(
+        find.text(
+          'Device authentication failed. Try again to approve this request.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
+
+      await _completeApprovalSlide(tester, pointer: 44);
+      expect(value.finishCalls, 2);
+      expect(value.controller.phase, RequestPhase.responded);
+      final closing = value.controller.close(terminal: true);
+      await _pumpFrames(tester);
+      await closing;
+    },
+  );
+
+  testWidgets(
     'last-minute review announcement is not delayed until foreground',
     (tester) async {
       var now = Duration.zero;
@@ -2406,7 +2445,7 @@ void main() {
       await _pumpFrames(tester, count: 12);
 
       expect(value.controller.phase, RequestPhase.idle);
-      expect(find.text('Signed response unavailable'), findsOneWidget);
+      expect(find.text(ScreenCopy.signedResponseUnavailable), findsOneWidget);
       expect(
         find.text(
           'Check your wallet app before signing this transaction again.',
@@ -2739,7 +2778,7 @@ void main() {
       await value.flush();
       await _pumpFrames(tester, count: 6);
 
-      expect(find.text('Signed response unavailable'), findsOneWidget);
+      expect(find.text(ScreenCopy.requestSigningFailed), findsOneWidget);
       expect(find.text('Details for support'), findsOneWidget);
       expect(find.text('Signing phase: signing-round-finish'), findsNothing);
       expect(find.text('Native status: 8'), findsNothing);

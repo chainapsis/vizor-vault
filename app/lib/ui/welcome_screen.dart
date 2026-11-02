@@ -19,10 +19,12 @@ class WelcomeScreen extends StatelessWidget {
     required this.onCreate,
     required this.onRestore,
     this.notice,
+    this.onReviewExposure,
     super.key,
   });
   final VoidCallback onCreate, onRestore;
   final String? notice;
+  final VoidCallback? onReviewExposure;
 
   @override
   Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
@@ -137,9 +139,22 @@ class WelcomeScreen extends StatelessWidget {
                                   children: [
                                     if (notice case final message?) ...[
                                       HazeSurface(
-                                        child: Semantics(
-                                          liveRegion: true,
-                                          child: Text(message),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Semantics(
+                                              liveRegion: true,
+                                              child: Text(message),
+                                            ),
+                                            if (onReviewExposure != null)
+                                              TextButton(
+                                                onPressed: onReviewExposure,
+                                                child: const Text(
+                                                  ScreenCopy
+                                                      .recoveryWordsMayBeExposed,
+                                                ),
+                                              ),
+                                          ],
                                         ),
                                       ),
                                       const SizedBox(height: 16),

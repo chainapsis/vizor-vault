@@ -10,6 +10,7 @@ import 'app_controller.dart';
 import 'action_dock.dart';
 import 'app_theme.dart';
 import 'copy/app_copy.dart';
+import 'copy/app_messages.dart';
 import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'haze_components.dart';
@@ -119,6 +120,12 @@ class AccountScreen extends StatelessWidget {
                               service:
                                   presentationService ?? _platformPresentation,
                               id: displayId,
+                              onAvailable: () {
+                                controller.accountPresentationShown(
+                                  displayId,
+                                  display,
+                                );
+                              },
                               preparing: QrFramePlayer(
                                 key: const ValueKey('account-qr-preparing'),
                                 frames: display.frames,
@@ -138,7 +145,12 @@ class AccountScreen extends StatelessWidget {
                                       controller.accountDisplay,
                                       display,
                                     )) {
-                                  unawaited(controller.closeAccountReveal());
+                                  unawaited(
+                                    controller.closeAccountReveal(
+                                      message: AppMessage
+                                          .accountQrPresentationFailed,
+                                    ),
+                                  );
                                 }
                               },
                               child: QrFramePlayer(

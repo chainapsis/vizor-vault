@@ -16,6 +16,14 @@ String controllerMessageText(
     'The address could not be checked. Retry while this app is active.',
   ControllerMessageCode.authenticationCancelled =>
     'Authentication was cancelled. Start a new scan when you are ready.',
+  ControllerMessageCode.authenticationDenied => 'Authentication was not approved. Unlock your phone and try the address check again.',
+  ControllerMessageCode.signingAuthenticationFailed =>
+    'Device authentication failed. Try again to approve this request.',
+  ControllerMessageCode.signingAuthenticationLocked =>
+    'Device authentication is locked. Unlock your phone, then try again.',
+  ControllerMessageCode.signingAuthenticationTimeout =>
+    'Device authentication timed out. Try again to approve this request.',
+  ControllerMessageCode.signingAuthenticationUnavailable => 'Device authentication is unavailable. Check your device lock, then try again.',
   ControllerMessageCode.cameraPermissionRequired =>
     'Camera permission is required. Allow it in settings and retry.',
   ControllerMessageCode.cameraAccessReturnAndRetry =>
@@ -113,6 +121,7 @@ String controllerMessageText(
   ControllerMessageCode.oneTimeAddressVerificationDisabled =>
     'Enable one-time address verification in Settings to use this request.',
   ControllerMessageCode.connectionSettingsOpenFailed => 'Connection settings could not be opened. Open system settings manually and check again.',
+  ControllerMessageCode.applicationSettingsOpenFailed => "App settings could not be opened. Open this app's settings manually, then retry.",
 };
 
 String _networkText(ControllerNetworkLabel? network) => switch (network) {

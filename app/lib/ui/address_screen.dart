@@ -351,38 +351,42 @@ class _AddressVerdictHeading extends StatelessWidget {
 }
 
 String _verdictTitle(AddressVerification result, String account) =>
-    switch (result.verdict) {
-      AddressVerdict.ownedReceive => ScreenCopy.receiveAddressVerified,
-      AddressVerdict.ownedChange => ScreenCopy.changeAddress,
-      AddressVerdict.ownedMixed => ScreenCopy.checkReceivingAddress,
-      AddressVerdict.foreign => ScreenCopy.addressNotFrom(account),
-      AddressVerdict.inconclusive => ScreenCopy.addressNotConfirmed,
-      AddressVerdict.partial => ScreenCopy.addressPartlyChecked,
-      AddressVerdict.mixedMismatch => ScreenCopy.addressDoesNotFullyMatch,
-      AddressVerdict.unsupported => ScreenCopy.addressTypeUnsupported,
-      AddressVerdict.wrongNetwork => ScreenCopy.differentNetwork,
-      AddressVerdict.unavailableNetwork => ScreenCopy.networkUnsupported,
-    };
+    _shieldedOwnershipUnconfirmed(result)
+    ? ScreenCopy.addressNotConfirmed
+    : switch (result.verdict) {
+        AddressVerdict.ownedReceive => ScreenCopy.receiveAddressVerified,
+        AddressVerdict.ownedChange => ScreenCopy.changeAddress,
+        AddressVerdict.ownedMixed => ScreenCopy.checkReceivingAddress,
+        AddressVerdict.foreign => ScreenCopy.addressNotFrom(account),
+        AddressVerdict.inconclusive => ScreenCopy.addressNotConfirmed,
+        AddressVerdict.partial => ScreenCopy.addressPartlyChecked,
+        AddressVerdict.mixedMismatch => ScreenCopy.addressDoesNotFullyMatch,
+        AddressVerdict.unsupported => ScreenCopy.addressTypeUnsupported,
+        AddressVerdict.wrongNetwork => ScreenCopy.differentNetwork,
+        AddressVerdict.unavailableNetwork => ScreenCopy.networkUnsupported,
+      };
 
 String? _verdictBody(AddressVerification result, String account) =>
-    switch (result.verdict) {
-      AddressVerdict.ownedReceive => null,
-      AddressVerdict.ownedChange => ScreenCopy.useReceivingAddressInstead,
-      AddressVerdict.ownedMixed => ScreenCopy.addressOwnedMixedBody,
-      AddressVerdict.foreign => ScreenCopy.checkSelectedAccount,
-      AddressVerdict.inconclusive when result.unsupportedMask != 0 =>
-        ScreenCopy.addressInconclusiveWithUnsupportedBody,
-      AddressVerdict.inconclusive => ScreenCopy.addressInconclusiveBody,
-      AddressVerdict.partial => ScreenCopy.addressPartialBody,
-      AddressVerdict.mixedMismatch => ScreenCopy.addressMixedMismatchBody(
-        account,
-      ),
-      AddressVerdict.unsupported => ScreenCopy.addressUnsupportedBody,
-      AddressVerdict.wrongNetwork => ScreenCopy.wrongAddressNetworkBody(
-        _networkLabel(result.detectedNetwork),
-      ),
-      AddressVerdict.unavailableNetwork => ScreenCopy.addressRegtestBody,
-    };
+    _shieldedOwnershipUnconfirmed(result)
+    ? ScreenCopy.addressShieldedOwnershipUnconfirmedBody(account)
+    : switch (result.verdict) {
+        AddressVerdict.ownedReceive => null,
+        AddressVerdict.ownedChange => ScreenCopy.useReceivingAddressInstead,
+        AddressVerdict.ownedMixed => ScreenCopy.addressOwnedMixedBody,
+        AddressVerdict.foreign => ScreenCopy.checkSelectedAccount,
+        AddressVerdict.inconclusive when result.unsupportedMask != 0 =>
+          ScreenCopy.addressInconclusiveWithUnsupportedBody,
+        AddressVerdict.inconclusive => ScreenCopy.addressInconclusiveBody,
+        AddressVerdict.partial => ScreenCopy.addressPartialBody,
+        AddressVerdict.mixedMismatch => ScreenCopy.addressMixedMismatchBody(
+          account,
+        ),
+        AddressVerdict.unsupported => ScreenCopy.addressUnsupportedBody,
+        AddressVerdict.wrongNetwork => ScreenCopy.wrongAddressNetworkBody(
+          _networkLabel(result.detectedNetwork),
+        ),
+        AddressVerdict.unavailableNetwork => ScreenCopy.addressRegtestBody,
+      };
 
 List<String> _componentLines(AddressVerification result) {
   if (!const {
@@ -396,7 +400,9 @@ List<String> _componentLines(AddressVerification result) {
   String state(AddressComponentState value) => switch (value) {
     AddressComponentState.ownedReceive => ScreenCopy.matchesThisAccount,
     AddressComponentState.ownedChange => ScreenCopy.changeAddressComponent,
-    AddressComponentState.foreign => ScreenCopy.doesNotMatchThisAccount,
+    // Existing Orchard checks cannot distinguish a foreign receiver from a
+    // one-time address without the purpose/index metadata the scan omits.
+    AddressComponentState.foreign => ScreenCopy.notConfirmed,
     AddressComponentState.notFoundInWindow => ScreenCopy.notConfirmed,
     _ => ScreenCopy.notChecked,
   };
@@ -408,6 +414,10 @@ List<String> _componentLines(AddressVerification result) {
     if (result.unsupportedMask != 0) ScreenCopy.otherOptionsNotChecked,
   ];
 }
+
+bool _shieldedOwnershipUnconfirmed(AddressVerification result) =>
+    result.receiverMask & 1 != 0 &&
+    result.orchardState == AddressComponentState.foreign;
 
 String _details(AddressVerification result) {
   final base =
@@ -426,8 +436,7 @@ String _details(AddressVerification result) {
 
 String _addressKindLabel(AddressKind kind) => switch (kind) {
   AddressKind.ua => ScreenCopy.unifiedAddress,
-  AddressKind.p2pkh ||
-  AddressKind.p2sh ||
+  AddressKind.p2pkh || AddressKind.p2sh => ScreenCopy.transparentAddress,
   AddressKind.tex => ScreenCopy.texAddress,
   AddressKind.sapling || AddressKind.sprout => ScreenCopy.shieldedAddress,
 };

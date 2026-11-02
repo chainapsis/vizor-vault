@@ -3,15 +3,19 @@ import '../data/unified_scan_service.dart' show UnifiedScanPurpose;
 import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
+import 'action_dock.dart';
 
 import 'copy/controller_copy.dart';
+import 'copy/controller_messages.dart';
 import 'copy/screen_copy.dart';
 import 'haze_motion.dart';
 import 'qr_camera.dart';
 import 'request_controller.dart';
 import 'shared_scan_layout.dart';
 import 'shared_request_controller.dart';
+import 'task_components.dart';
 import 'unified_scan_controller.dart';
+import 'vault_semantic_ids.dart';
 
 final class UnifiedScanScreen extends StatelessWidget {
   const UnifiedScanScreen({
@@ -21,6 +25,7 @@ final class UnifiedScanScreen extends StatelessWidget {
     this.cameraBuilder,
     this.selectedController,
     this.trailing,
+    this.onOpenApplicationSettings,
   });
 
   final UnifiedScanController controller;
@@ -28,6 +33,7 @@ final class UnifiedScanScreen extends StatelessWidget {
   final CameraBuilder? cameraBuilder;
   final SharedRequestController? selectedController;
   final Widget? trailing;
+  final Future<void> Function()? onOpenApplicationSettings;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -54,6 +60,15 @@ final class UnifiedScanScreen extends StatelessWidget {
                 ? ScreenCopy.checkReceivingAddress
                 : controllerMessageText(UnifiedScanController.guidance)
           : controllerMessageText(controller.message!);
+      final permissionDenied =
+          controller.message?.code ==
+          ControllerMessageCode.cameraPermissionRequired;
+      final cameraRetry =
+          permissionDenied ||
+          controller.message?.code ==
+              ControllerMessageCode.cameraAccessReturnAndRetry ||
+          controller.message?.code ==
+              ControllerMessageCode.applicationSettingsOpenFailed;
       return SharedScanPresentation(
         camera: scanning
             ? _EntryCamera(
@@ -68,6 +83,37 @@ final class UnifiedScanScreen extends StatelessWidget {
         trailing: trailing,
         onCancel: onExit,
         cancelEnabled: controller.phase != UnifiedScanPhase.closing,
+        bottomNavigationBar: cameraRetry
+            ? HazeActionDock(
+                child: Column(
+                  spacing: 8,
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (permissionDenied && onOpenApplicationSettings != null)
+                      HazeButton(
+                        label: ScreenCopy.openSettings,
+                        semanticsIdentifier:
+                            VaultSemanticIds.actionOpenSettings,
+                        onPressed: () => controller.openApplicationSettings(
+                          onOpenApplicationSettings!,
+                        ),
+                      ),
+                    HazeButton(
+                      label: ScreenCopy.tryAgain,
+                      semanticsIdentifier: VaultSemanticIds.actionRetry,
+                      onPressed: controller.canStart ? controller.start : null,
+                    ),
+                    HazeButton(
+                      label: ScreenCopy.close,
+                      semanticsIdentifier: VaultSemanticIds.actionClose,
+                      kind: HazeButtonKind.secondary,
+                      onPressed: onExit,
+                    ),
+                  ],
+                ),
+              )
+            : null,
       );
     },
   );

@@ -6,6 +6,7 @@ import 'package:vault/data/native_service.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/copy/app_messages.dart';
 import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
@@ -382,7 +383,7 @@ void main() {
     },
   );
 
-  test('Back terminally retires a canonical response before Home', () async {
+  test('Back preserves a canonical response until explicit Done', () async {
     await rig.dispose();
     rig = _LifecycleRig(canonicalRound: true);
     await rig.app.refreshInventory();
@@ -396,14 +397,23 @@ void main() {
 
     await rig.app.goBack();
 
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.requests.phase, RequestPhase.responded);
+    expect(rig.app.requests.hasOwner, isTrue);
+    expect(rig.app.requests.hasUnconfirmedResponse, isFalse);
+    expect(rig.request.concealedResponses, isEmpty);
+    expect(rig.request.terminated, isEmpty);
+
+    await rig.app.completeRequestResponse();
+
     expect(rig.app.stage, AppStage.shell);
     expect(rig.app.requests.phase, RequestPhase.idle);
     expect(rig.app.requests.hasOwner, isFalse);
-    expect(rig.app.requests.hasUnconfirmedResponse, isTrue);
     expect(rig.request.concealedResponses, [
       (id: id, displayId: sharedSpendFixtureDisplayId),
     ]);
     expect(rig.request.terminated, [id]);
+    expect(rig.app.recoveryMessage, AppMessage.responseHiddenCheckWallet);
     expect(rig.app.hasLockedVault, isTrue);
     expect(rig.app.hasViewingContext, isTrue);
     expect(rig.app.canSwitchNetwork, isTrue);

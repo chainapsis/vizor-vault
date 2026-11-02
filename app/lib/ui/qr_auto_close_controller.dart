@@ -20,7 +20,9 @@ final class QrAutoCloseController extends ChangeNotifier {
   final QrAutoCloseService _service;
   QrAutoClosePreference? preference;
   ControllerMessage? message;
-  bool get enabled => preference?.enabled ?? true;
+  // Unknown native state must never be painted as enabled. The adjacent
+  // unchecked message and retry action remain the authority until a read.
+  bool get enabled => preference?.enabled ?? false;
   bool get available => preference != null;
   bool get retryRequired => preference?.retryRequired ?? true;
   bool get busy => _loading || _closing || _id != null;

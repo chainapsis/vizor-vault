@@ -15,6 +15,7 @@ class QrPresentationSurface extends StatefulWidget {
     required this.id,
     required this.child,
     required this.onUnavailable,
+    this.onAvailable,
     this.preparing,
     this.boostBrightness = true,
   });
@@ -24,6 +25,7 @@ class QrPresentationSurface extends StatefulWidget {
   final String id;
   final Widget child;
   final void Function(NativeFailure failure) onUnavailable;
+  final VoidCallback? onAvailable;
   final Widget? preparing;
 
   @override
@@ -38,6 +40,8 @@ class _QrPresentationSurfaceState extends State<QrPresentationSurface>
   _PresentationIntent? _visible;
   final Set<int> _failedIntents = {};
   final Set<int> _reportedIntents = {};
+  final Set<int> _availableIntents = {};
+  final Set<int> _pendingAvailableIntents = {};
   var _nextIntent = 0;
   var _attached = true;
   var _draining = false;
@@ -111,6 +115,7 @@ class _QrPresentationSurfaceState extends State<QrPresentationSurface>
             boostBrightness: widget.boostBrightness,
             id: widget.id,
             serial: ++_nextIntent,
+            onAvailable: widget.onAvailable,
           )
         : null;
     final hidContent = _visible != null;
@@ -213,9 +218,25 @@ class _QrPresentationSurfaceState extends State<QrPresentationSurface>
         _eligible &&
         !_failedIntents.contains(desired.serial)) {
       setState(() => _visible = desired);
+      _reportAvailableAfterPaint(desired);
     } else {
       _needsDrain = true;
     }
+  }
+
+  void _reportAvailableAfterPaint(_PresentationIntent intent) {
+    if (!_pendingAvailableIntents.add(intent.serial)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pendingAvailableIntents.remove(intent.serial);
+      if (!mounted ||
+          !_eligible ||
+          !identical(_desired, intent) ||
+          !identical(_visible, intent) ||
+          _failedIntents.contains(intent.serial)) {
+        return;
+      }
+      if (_availableIntents.add(intent.serial)) intent.onAvailable?.call();
+    });
   }
 
   NativeFailure _boundedFailure(Object error) => error is NativeFailure
@@ -260,10 +281,12 @@ final class _PresentationIntent {
     required this.id,
     required this.serial,
     required this.boostBrightness,
+    required this.onAvailable,
   });
 
   final QrPresentationService service;
   final bool boostBrightness;
   final String id;
   final int serial;
+  final VoidCallback? onAvailable;
 }

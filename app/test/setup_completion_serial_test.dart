@@ -8,6 +8,7 @@ import 'package:vault/data/native_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_problem.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -86,6 +87,95 @@ void main() {
     );
   }
 
+  for (final mode in RecoveryMode.values) {
+    test(
+      '${mode.name} exposure advice returns to the exact setup source',
+      () async {
+        recovery.onLaunch = () async =>
+            throw const NativeFailure('vault_recovery_screenshot_exposure');
+        if (mode == RecoveryMode.restore) {
+          await app.refreshInventory();
+          await app.beginRestore();
+        } else {
+          await prepareSetup();
+          await app.launchRecovery(mode);
+        }
+        final origin = mode == RecoveryMode.restore
+            ? AppStage.welcome
+            : AppStage.protection;
+        expect(app.stage, origin);
+        expect(app.recoveryMessage, AppMessage.recoveryScreenshotExposure);
+        expect(app.setupCompletionSerial, 0);
+        expect(
+          AppCopy.message(app.recoveryMessage!),
+          isNot(contains('new words')),
+        );
+        await app.reviewRecoveryWordExposure();
+        expect(app.stage, AppStage.recoveryGuide);
+        expect(app.recoveryTopic, RecoveryTopic.phraseExposure);
+        await app.closeRecoveryGuide();
+        expect(app.stage, origin);
+        expect(app.setupCompletionSerial, 0);
+      },
+    );
+  }
+
+  test(
+    'phrase screenshot links exposure guidance after exact phrase close',
+    () async {
+      vault
+        ..state = VaultState.locked
+        ..profile = RecoveryProfile.androidStrongBox.wireId;
+      await app.refreshInventory();
+      phrase.onLaunch = () async =>
+          throw const NativeFailure('vault_recovery_screenshot_exposure');
+      app.openPhraseView();
+      app.acknowledgePhrase(true);
+      await app.launchPhraseView();
+      expect(app.phraseMessage, AppMessage.phraseScreenshotExposure);
+      await app.reviewRecoveryWordExposure();
+      expect(app.stage, AppStage.recoveryGuide);
+      expect(app.recoveryTopic, RecoveryTopic.phraseExposure);
+      await app.closeRecoveryGuide();
+      expect(app.stage, AppStage.shell);
+    },
+  );
+
+  test('ordinary empty setup cannot open a recovery guide', () async {
+    await prepareSetup();
+    expect(app.canOpenRecoveryGuide, isFalse);
+    app.openRecoveryGuide(topic: RecoveryTopic.phraseExposure);
+    expect(app.stage, AppStage.protection);
+  });
+
+  for (final (code, message) in [
+    ('vault_recovery_interrupted', AppMessage.recoveryInterrupted),
+    ('vault_screen_capture_active', AppMessage.recoveryScreenCaptureActive),
+  ]) {
+    test(
+      'Welcome restore preserves the factual presentation reason $code',
+      () async {
+        await app.refreshInventory();
+        recovery.onLaunch = () async => throw NativeFailure(code);
+        await app.beginRestore();
+        expect(app.stage, AppStage.welcome);
+        expect(app.recoveryMessage, message);
+        expect(app.setupCompletionSerial, 0);
+        expect(AppCopy.message(message), isNot(contains('Restore using')));
+      },
+    );
+  }
+
+  test('setup completion notice is dismissible without clearing connection guidance', () async {
+    await completeSetup();
+    expect(app.connectionIntroductionPending, isTrue);
+
+    app.dismissRecoveryMessage();
+
+    expect(app.recoveryMessage, isNull);
+    expect(app.connectionIntroductionPending, isTrue);
+  });
+
   test('bootstrap and later inventory checks do not emit completion', () async {
     vault
       ..state = VaultState.locked
@@ -119,6 +209,22 @@ void main() {
     await app.launchRecovery(RecoveryMode.create);
     expect(app.setupCompletionSerial, 0);
   });
+
+  test(
+    'checking protection restores the preferred profile after reset',
+    () async {
+      await app.refreshInventory();
+      app.begin();
+      await app.runCapabilityProbe();
+      app.selectedProfile = null;
+
+      app.inspectProtection();
+
+      expect(app.stage, AppStage.protection);
+      expect(app.selectedProfile, RecoveryProfile.androidStrongBox);
+      expect(app.canAttemptRecovery, isTrue);
+    },
+  );
 
   for (final mode in RecoveryMode.values) {
     test(

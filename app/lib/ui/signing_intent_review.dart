@@ -153,14 +153,11 @@ class SigningIntentReview extends StatelessWidget {
     final internalOnly =
         batch == null &&
         voting == null &&
-        ((round?.isPayment == true && round!.externalOutgoingZat == 0) ||
-            (review != null &&
-                review!.outputs
-                    .where((output) => output.amountZat > 0)
-                    .every(
-                      (output) =>
-                          output.role != SpendOutputRole.externalPayment,
-                    )));
+        ((round?.isPayment == true &&
+                round!.members.every(
+                  (member) => member.review.review.payments.isEmpty,
+                )) ||
+            (review != null && review!.payments.isEmpty));
     final privacy = voting != null
         ? ScreenCopy.noFundsSent
         : publicRecipient

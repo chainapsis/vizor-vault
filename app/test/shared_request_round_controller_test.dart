@@ -431,6 +431,46 @@ void main() {
     },
   );
 
+  test(
+    'failed successor keeps its round position and exit confirmation',
+    () async {
+      late final RecordingSharedSpendService service;
+      service = RecordingSharedSpendService(
+        canonicalRound: true,
+        roundReviewBuilder: (id) => {
+          ...service.defaultRoundReview(id),
+          'roundCount': 3,
+          'final_round': false,
+        },
+      )..installChannel();
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: _AllowedCamera(),
+      );
+      addTearDown(() async {
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+
+      await controller.start();
+      final id = controller.operationId!;
+      service.emitScanReady(id);
+      await _flush();
+      await controller.approve();
+      await controller.hideResponse(completedNormally: true);
+      await controller.start();
+      service.emitError(id, 'native');
+      await _flush();
+
+      expect(controller.phase, RequestPhase.idle);
+      expect(controller.visibleRoundIndex, 1);
+      expect(controller.visibleRoundCount, 3);
+      expect(controller.remainingRoundExitFence, isNotNull);
+    },
+  );
+
   testWidgets('same-owner replay restores the signed response presentation', (
     tester,
   ) async {

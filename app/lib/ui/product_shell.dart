@@ -2,6 +2,7 @@ import '../data/unified_scan_service.dart' show UnifiedScanPurpose;
 import 'copy/screen_copy.dart';
 import 'copy/shell_copy.dart';
 import 'copy/app_copy.dart';
+import 'copy/app_messages.dart';
 import 'copy/controller_copy.dart';
 import 'copy/controller_messages.dart';
 import 'copy/model_copy.dart';
@@ -34,6 +35,7 @@ import 'home_art_controller.dart';
 import 'home_image_picker.dart';
 import 'home_presentation.dart';
 import 'qr_camera.dart';
+import 'request_controller.dart';
 import 'shared_request_controller.dart';
 import 'shared_request_screen.dart';
 import 'unified_scan_screen.dart';
@@ -177,6 +179,10 @@ class _ProductShellState extends State<ProductShell> {
       return;
     }
     if (controller.stage == AppStage.requestReview) {
+      if (controller.requests.phase == RequestPhase.responded &&
+          controller.requests.response != null) {
+        return;
+      }
       await _requestRequestExit(controller.goBack);
       return;
     }
@@ -268,6 +274,15 @@ class _ProductShellState extends State<ProductShell> {
     }
   }
 
+  Future<void> _openUnifiedApplicationSettings() async {
+    if (controller.stage != AppStage.unifiedScan) return;
+    try {
+      await widget.applicationSettingsService.open();
+    } on NativeFailure {
+      controller.unified.reportApplicationSettingsFailure();
+    }
+  }
+
   Object get _pageIdentity => switch (controller.stage) {
     AppStage.unifiedScan => 'shared-scan',
     AppStage.requestReview
@@ -331,9 +346,15 @@ class _ProductShellState extends State<ProductShell> {
             AppStage.welcome => WelcomeScreen(
               onCreate: () => _begin(RecoveryMode.create),
               onRestore: () => _begin(RecoveryMode.restore),
-              notice: controller.retirementMessage == null
-                  ? null
-                  : AppCopy.message(controller.retirementMessage!),
+              notice: AppCopy.optional(
+                controller.recoveryMessage ?? controller.retirementMessage,
+              ),
+              onReviewExposure:
+                  controller.recoveryMessage ==
+                          AppMessage.recoveryScreenshotExposure &&
+                      controller.canOpenRecoveryGuide
+                  ? () => unawaited(controller.reviewRecoveryWordExposure())
+                  : null,
             ),
             AppStage.checklist => PreparationScreen(
               controller: controller,
@@ -364,6 +385,7 @@ class _ProductShellState extends State<ProductShell> {
               controller: controller.unified,
               cameraBuilder: widget.cameraBuilder,
               onExit: controller.closeUnifiedScan,
+              onOpenApplicationSettings: _openUnifiedApplicationSettings,
             ),
             AppStage.requestReview
                 when controller.requests.showsUnifiedScanPresentation =>
@@ -436,24 +458,16 @@ class StorageScreen extends StatelessWidget {
                     ),
                   )
                 : const SizedBox.shrink(),
-            supplement: loading
+            supplement:
+                loading ||
+                    (controller.inventory?.recoveryEligible != true &&
+                        !problem.canInspect)
                 ? null
                 : HazeSurface(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Column(
                       children: [
-                        HazeSettingsRow(
-                          label: ShellCopy.settings,
-                          semanticsIdentifier: VaultSemanticIds.settingsEntry,
-                          showChevron: !controller.busy,
-                          onTap: controller.busy
-                              ? null
-                              : () => controller.selectSection(
-                                  AppSection.settings,
-                                ),
-                        ),
                         if (controller.inventory?.recoveryEligible == true) ...[
-                          const Divider(height: 1),
                           HazeSettingsRow(
                             label: ShellCopy.viewRecoveryWords,
                             semanticsIdentifier: VaultSemanticIds.phraseEntry,
@@ -1188,6 +1202,13 @@ class ProtectionScreen extends StatelessWidget {
                     liveRegion: true,
                     child: Text(AppCopy.message(message)),
                   ),
+                  if (message == AppMessage.recoveryScreenshotExposure)
+                    TextButton(
+                      onPressed: controller.canOpenRecoveryGuide
+                          ? controller.reviewRecoveryWordExposure
+                          : null,
+                      child: const Text(ScreenCopy.recoveryWordsMayBeExposed),
+                    ),
                 ],
               ],
             ),
@@ -1492,7 +1513,7 @@ class HomeScreen extends StatelessWidget {
     }
     final notice = ShellCopy.homeNotice(
       controller.unifiedScanFailureNotice?.message,
-      controller.recoveryMessage,
+      null,
     );
     if (notice != null) {
       return HomeGuidanceCard(
@@ -1511,6 +1532,27 @@ class HomeScreen extends StatelessWidget {
                 context,
                 title: ShellCopy.detailsForSupport,
                 child: Text(ShellCopy.supportCode(failure.supportCode)),
+              ),
+            ),
+        ],
+      );
+    }
+    if (controller.recoveryMessage == AppMessage.accountQrPresentationFailed ||
+        controller.recoveryMessage == AppMessage.remainingRequestsCancelled ||
+        controller.recoveryMessage == AppMessage.responseHiddenCheckWallet ||
+        controller.recoveryMessage == AppMessage.phraseScreenshotExposure) {
+      return HomeGuidanceCard(
+        kind: 'notice',
+        icon: VaultGlyph.info,
+        message: AppCopy.message(controller.recoveryMessage!),
+        onClose: controller.dismissRecoveryMessage,
+        actions: [
+          if (controller.recoveryMessage == AppMessage.phraseScreenshotExposure)
+            _HomeGuidanceAction(
+              label: ScreenCopy.recoveryWordsMayBeExposed,
+              identifier: VaultSemanticIds.recoveryExposure,
+              onTap: () => controller.openRecoveryGuide(
+                topic: RecoveryTopic.phraseExposure,
               ),
             ),
         ],
@@ -1560,6 +1602,20 @@ class HomeScreen extends StatelessWidget {
         message: controller.setupMetadata?.origin == VaultSetupOrigin.restored
             ? ShellCopy.connectVizorVaultInYourWalletAppIfThisAccount
             : ShellCopy.chooseToConnectVizorVaultInYourWalletAppThen,
+      );
+    }
+    final recoveryNotice = ShellCopy.homeNotice(
+      null,
+      controller.recoveryMessage,
+    );
+    if (recoveryNotice != null) {
+      return HomeGuidanceCard(
+        kind: 'notice',
+        icon: VaultGlyph.info,
+        message: recoveryNotice,
+        onClose: controller.recoveryMessageDismissible
+            ? controller.dismissRecoveryMessage
+            : null,
       );
     }
     return null;

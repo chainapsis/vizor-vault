@@ -455,6 +455,79 @@ void main() {
     );
   }
   testWidgets(
+    'zero-value external round recipient is visible and is not called internal',
+    (tester) async {
+      final service = RecordingSharedSpendService(canonicalRound: true);
+      addTearDown(service.dispose);
+      final source = service.roundReview('ab' * 32);
+      final content = source['content'] as Map<String, dynamic>;
+      final member =
+          (content['members'] as List).single as Map<String, dynamic>;
+      final review = member['review'] as Map<String, dynamic>;
+      final outputs = (review['outputs'] as List).cast<Map<String, dynamic>>();
+      final external = outputs.singleWhere(
+        (output) => output['role'] == 'external_payment',
+      );
+      final retained = outputs.singleWhere(
+        (output) => output['role'] == 'owned_internal',
+      );
+      final originalAmount = external['amount_zat'] as int;
+      final externalAddress = external['address'] as String;
+      external['amount_zat'] = 0;
+      retained['amount_zat'] = (retained['amount_zat'] as int) + originalAmount;
+      review['external_payment_zat'] = 0;
+      review['external_debit_zat'] = review['fee_zat'];
+      final aggregate = (content['pools'] as List)
+          .cast<Map<String, dynamic>>()
+          .singleWhere((pool) => pool['pool'] == external['pool']);
+      aggregate['external_output_zat'] = 0;
+      aggregate['owned_output_zat'] =
+          (aggregate['owned_output_zat'] as int) + originalAmount;
+      aggregate['net_zat'] = review['fee_zat'].toString();
+      content['total_leaving_zat'] = review['fee_zat'];
+      final round = NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: sharedSpendFixtureHandle,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: SigningIntentReview(
+                amountZat: round.externalOutgoingZat,
+                action: ScreenCopy.youSend,
+                roundReview: round,
+                accountName: AccountDisplayName.defaultAccount0,
+                detailsContent: const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(round.members.single.review.review.payments.single.amountZat, 0);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is HazeChunkedValue && widget.value == externalAddress,
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is ReviewActionAmount && widget.amountZat == 0,
+        ),
+        findsOneWidget,
+      );
+      expect(find.text(ScreenCopy.privateIntent), findsOneWidget);
+      expect(find.text(ScreenCopy.staysInWallet), findsNothing);
+      expect(find.text(ScreenCopy.movedWithinWallet), findsNothing);
+    },
+  );
+
+  testWidgets(
     'linked review shows final recipients and the native aggregate debit',
     (tester) async {
       final source = jsonDecode(

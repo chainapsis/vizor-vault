@@ -42,6 +42,17 @@ import 'shared_request_controller.dart';
 import 'address_controller.dart';
 import 'unified_scan_controller.dart';
 
+const _recoveryPresentationFailureCodes = {
+  'vault_recovery_interrupted',
+  'vault_screen_capture_active',
+  'vault_recovery_screenshot_exposure',
+};
+const _phrasePresentationFailureCodes = {
+  'vault_phrase_interrupted',
+  'vault_screen_capture_active',
+  'vault_recovery_screenshot_exposure',
+};
+
 final class _PreparedAppUnifiedSelection implements PreparedUnifiedSelection {
   const _PreparedAppUnifiedSelection({
     required this.selectedHandle,
@@ -1002,6 +1013,8 @@ class AppController extends ChangeNotifier {
       !_privateWork &&
       (stage == AppStage.storageBlocked ||
           stage == AppStage.shell ||
+          ((stage == AppStage.welcome || stage == AppStage.protection) &&
+              recoveryMessage == AppMessage.recoveryScreenshotExposure) ||
           (stage == AppStage.retirement && canLaunchRetirement) ||
           stage == AppStage.recoveryGuide);
   bool get guideFromStorage => _guideOrigin == AppStage.storageBlocked;
@@ -1915,6 +1928,7 @@ class AppController extends ChangeNotifier {
     recoveryMessage = null;
     notifyListeners();
     RecoveryOutcome? outcome;
+    NativeFailure? presentationFailure;
     try {
       if (_disposed || !_active) return;
       outcome = await _recovery.launch(mode, profile);
@@ -1928,12 +1942,20 @@ class AppController extends ChangeNotifier {
         recoveryMessage = AppMessage.setupCancelled;
       }
     } on NativeFailure catch (failure) {
+      if (_recoveryPresentationFailureCodes.contains(failure.code)) {
+        presentationFailure = failure;
+      }
       if (failure.code == 'vault_storage') _setupCleanupFault = true;
       if (!_disposed) {
         recoveryMessage = switch (failure.code) {
           'vault_expired' => AppMessage.setupExpired,
           'vault_denied' => AppMessage.setupDenied,
           'vault_inactive' => AppMessage.setupInterrupted,
+          'vault_recovery_interrupted' => AppMessage.recoveryInterrupted,
+          'vault_screen_capture_active' =>
+            AppMessage.recoveryScreenCaptureActive,
+          'vault_recovery_screenshot_exposure' =>
+            AppMessage.recoveryScreenshotExposure,
           'vault_storage' => AppMessage.setupCleanupUncertain,
           _ => AppMessage.setupIncomplete,
         };
@@ -1962,14 +1984,15 @@ class AppController extends ChangeNotifier {
       }
       if (!_disposed) {
         if (returnsToWelcomeOnCancel &&
-            outcome == RecoveryOutcome.cancelled &&
+            (outcome == RecoveryOutcome.cancelled ||
+                presentationFailure != null) &&
             attemptEpoch == _navigationEpoch) {
           if (!_setupCleanupFault &&
               custodyFault == null &&
               _inventoryFailure == null &&
               inventory?.state == VaultState.empty) {
             selectedProfile = null;
-            recoveryMessage = null;
+            if (outcome == RecoveryOutcome.cancelled) recoveryMessage = null;
             _dispatch(AppEvent.setupCancelled);
           } else {
             _dispatch(AppEvent.storageFault);
@@ -2056,6 +2079,7 @@ class AppController extends ChangeNotifier {
       if (failure is CustodyFault) _ownCustodyFault ??= failure;
       if (failure.code == 'vault_storage') _setupCleanupFault = true;
       if (!NativeFailureInfo(failure).terminalFor(NativeOperation.phrase) &&
+          !_phrasePresentationFailureCodes.contains(failure.code) &&
           failure.code != 'phrase_not_supported') {
         var uncertain = false;
         try {
@@ -2072,10 +2096,19 @@ class AppController extends ChangeNotifier {
               'vault_cancelled' => AppMessage.phraseCancelled,
               'vault_denied' => AppMessage.phraseDenied,
               'vault_expired' => AppMessage.phraseExpired,
+              'vault_phrase_interrupted' => AppMessage.phraseInterrupted,
+              'vault_screen_capture_active' =>
+                AppMessage.recoveryScreenCaptureActive,
+              'vault_recovery_screenshot_exposure' =>
+                AppMessage.phraseScreenshotExposure,
               'vault_unavailable' ||
               'phrase_not_supported' => AppMessage.phraseUnavailable,
               _ => AppMessage.phraseIncompleteActive,
             };
+      if (!_setupCleanupFault &&
+          failure.code == 'vault_recovery_screenshot_exposure') {
+        recoveryMessage = AppMessage.phraseScreenshotExposure;
+      }
     } catch (_) {
       var uncertain = false;
       try {
@@ -2188,6 +2221,14 @@ class AppController extends ChangeNotifier {
   }
 
   void onLifecycle(AppLifecycleState state) {
+    final hadRemainingRoundBeforeBackground =
+        const {
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+          AppLifecycleState.detached,
+        }.contains(state) &&
+        stage == AppStage.requestReview &&
+        requests.remainingRoundExitFence != null;
     qrAutoClose.onLifecycle(state);
     unified.onLifecycle(state);
     requests.onLifecycle(state);
@@ -2239,6 +2280,9 @@ class AppController extends ChangeNotifier {
       );
       if (actualBackground) {
         _retireCredentialContext();
+        if (hadRemainingRoundBeforeBackground) {
+          recoveryMessage = AppMessage.remainingRequestsCancelled;
+        }
         if (stage == AppStage.accountReveal) unawaited(closeAccountReveal());
         if (stage == AppStage.requestReview) unawaited(closeRequestReview());
       }
@@ -2457,6 +2501,11 @@ class AppController extends ChangeNotifier {
   Future<void> completeRequestResponse() async {
     if (!requests.responseHasNextRound) {
       await hideRequestResponse();
+      if (!_disposed && stage == AppStage.shell) {
+        // Done conceals the QR but cannot prove the wallet app accepted it.
+        recoveryMessage = AppMessage.responseHiddenCheckWallet;
+        notifyListeners();
+      }
       return;
     }
     if (_disposed || stage != AppStage.requestReview) return;
@@ -2633,7 +2682,6 @@ class AppController extends ChangeNotifier {
       }
       accountDisplay = display;
       _accountDisplayDeadline = deadline;
-      connectionIntroductionPending = false;
     } on NativeFailure catch (failure) {
       if (!_disposed && epoch == _accountEpoch) {
         if (NativeFailureInfo(failure).deferred) {
@@ -2723,6 +2771,9 @@ class AppController extends ChangeNotifier {
       _settleOperation(lease, PrivateCloseOutcome.released);
       if (!_disposed && epoch == _accountEpoch) {
         if (_accountReturnHomeAfterCleanup) {
+          if (accountMessage == AppMessage.accountQrPresentationFailed) {
+            recoveryMessage = accountMessage;
+          }
           _dispatch(AppEvent.closeAccount, from: route);
         }
         _blockAfterCleanup();
@@ -2734,6 +2785,18 @@ class AppController extends ChangeNotifier {
       done.complete();
     }());
     return done.future;
+  }
+
+  void accountPresentationShown(String id, AccountDisplay display) {
+    if (_disposed ||
+        stage != AppStage.accountReveal ||
+        _accountId != id ||
+        !identical(accountDisplay, display) ||
+        !connectionIntroductionPending) {
+      return;
+    }
+    connectionIntroductionPending = false;
+    notifyListeners();
   }
 
   bool get _retirementCleanupSafe =>
@@ -3033,8 +3096,26 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<void> reviewRecoveryWordExposure() async {
+    if (recoveryMessage != AppMessage.recoveryScreenshotExposure &&
+        recoveryMessage != AppMessage.phraseScreenshotExposure &&
+        phraseMessage != AppMessage.phraseScreenshotExposure) {
+      return;
+    }
+    if (stage == AppStage.phraseView) {
+      final navigation = _navigationEpoch;
+      await closePhraseView();
+      if (_disposed || navigation != _navigationEpoch) return;
+    }
+    openRecoveryGuide(topic: RecoveryTopic.phraseExposure);
+  }
+
   void openRecoveryGuide({RecoveryTopic topic = RecoveryTopic.deviceFault}) {
     if (!canOpenRecoveryGuide) return;
+    if ((stage == AppStage.welcome || stage == AppStage.protection) &&
+        topic != RecoveryTopic.phraseExposure) {
+      return;
+    }
     if (topic == RecoveryTopic.unlockHelp &&
         (stage != AppStage.storageBlocked ||
             storageProblem.kind != VaultProblemKind.authenticationRequired)) {
@@ -3113,11 +3194,12 @@ class AppController extends ChangeNotifier {
       _dispatch(AppEvent.storageFault);
       notifyListeners();
     } else {
-      _dispatch(
-        _guideOrigin == AppStage.retirement
-            ? AppEvent.closeRemovalGuide
-            : AppEvent.closeRecoveryGuide,
-      );
+      _dispatch(switch (_guideOrigin) {
+        AppStage.welcome => AppEvent.backToWelcome,
+        AppStage.protection => AppEvent.backToProtection,
+        AppStage.retirement => AppEvent.closeRemovalGuide,
+        _ => AppEvent.closeRecoveryGuide,
+      });
       _blockAfterCleanup();
       notifyListeners();
     }
@@ -3158,6 +3240,7 @@ class AppController extends ChangeNotifier {
 
   void inspectProtection() {
     if (busy || stage == AppStage.storageBlocked) return;
+    selectedProfile = signer.capability?.preferredRecoveryProfile;
     _dispatch(AppEvent.inspectProtection);
     notifyListeners();
   }
@@ -3181,6 +3264,20 @@ class AppController extends ChangeNotifier {
     recoveryMessage = applicationSettingsFailureMessage;
     notifyListeners();
   }
+
+  void dismissRecoveryMessage() {
+    if (!recoveryMessageDismissible) return;
+    recoveryMessage = null;
+    notifyListeners();
+  }
+
+  bool get recoveryMessageDismissible =>
+      recoveryMessage == AppMessage.setupCompleted ||
+      recoveryMessage == AppMessage.appSettingsUnavailable ||
+      recoveryMessage == AppMessage.accountQrPresentationFailed ||
+      recoveryMessage == AppMessage.remainingRequestsCancelled ||
+      recoveryMessage == AppMessage.responseHiddenCheckWallet ||
+      recoveryMessage == AppMessage.phraseScreenshotExposure;
 
   Future<void> setQrAutoClose(bool value) async {
     if (busy || section != AppSection.settings || stage != AppStage.shell) {
@@ -3242,7 +3339,8 @@ class AppController extends ChangeNotifier {
     if (stage == AppStage.requestReview) {
       if (requests.phase == RequestPhase.responded &&
           requests.response != null) {
-        await hideRequestResponse(completedNormally: false);
+        // Match iOS: system Back cannot silently retire a response QR.
+        return;
       } else {
         await closeRequestReview();
       }

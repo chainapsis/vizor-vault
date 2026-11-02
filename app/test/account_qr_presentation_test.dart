@@ -272,6 +272,7 @@ void main() {
   testWidgets(
     'account QR uses its exact revealed id only after the display lease is acquired',
     (tester) async {
+      rig.app.connectionIntroductionPending = true;
       rig.app.setupMetadata = const VaultSetupMetadata(
         origin: VaultSetupOrigin.created,
         month: '2026-10',
@@ -309,6 +310,7 @@ void main() {
       expect(rig.app.accountDisplayId, id);
       expect(rig.presentation.begins, [id]);
       expect(rig.presentation.brightness, [false]);
+      expect(rig.app.connectionIntroductionPending, isTrue);
       expect(find.text('Preparing QR…'), findsOneWidget);
       expect(
         find.byWidgetPredicate(
@@ -321,6 +323,7 @@ void main() {
 
       begin.complete();
       await _pump(tester);
+      expect(rig.app.connectionIntroductionPending, isFalse);
       expect(find.byType(QrFramePlayer), findsOneWidget);
       expect(tester.getRect(find.byType(HazeQrPlate)), preparingRect);
       await tester.scrollUntilVisible(
@@ -344,6 +347,77 @@ void main() {
       expect(rig.account.cancellations, [id]);
       expect(find.byType(QrFramePlayer), findsNothing);
       expect(find.byType(HomeScreen), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'presentation failure returns Home with its cause and preserves connection guidance',
+    (tester) async {
+      rig.app.connectionIntroductionPending = true;
+      rig.presentation.onBegin = (_) async =>
+          throw const NativeFailure('qr_presentation_unconfirmed');
+      await tester.pumpWidget(_host(rig));
+
+      await rig.reveal();
+      await tester.pumpAndSettle();
+
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.accountDisplay, isNull);
+      expect(rig.app.connectionIntroductionPending, isTrue);
+      expect(
+        find.text(
+          'The account QR could not be displayed. Try showing it again.',
+        ),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'close before the first presented frame preserves connection guidance',
+    (tester) async {
+      final begin = Completer<void>();
+      rig.app.connectionIntroductionPending = true;
+      rig.presentation.onBegin = (_) => begin.future;
+      await tester.pumpWidget(_host(rig));
+      await rig.reveal();
+      await _pump(tester);
+
+      await tester.runAsync(() async {
+        begin.complete();
+        await Future<void>.delayed(Duration.zero);
+      });
+      final closing = rig.app.closeAccountReveal();
+      await _pump(tester);
+      await closing;
+
+      expect(rig.app.connectionIntroductionPending, isTrue);
+      expect(rig.app.stage, AppStage.shell);
+      expect(find.byType(QrFramePlayer), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'background before the first presented frame preserves connection guidance',
+    (tester) async {
+      final begin = Completer<void>();
+      rig.app.connectionIntroductionPending = true;
+      rig.presentation.onBegin = (_) => begin.future;
+      await tester.pumpWidget(_host(rig));
+      await rig.reveal();
+      await _pump(tester);
+
+      await tester.runAsync(() async {
+        begin.complete();
+        await Future<void>.delayed(Duration.zero);
+      });
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      await _pump(tester);
+
+      expect(rig.app.connectionIntroductionPending, isTrue);
+      expect(rig.app.stage, AppStage.shell);
+      expect(find.byType(QrFramePlayer), findsNothing);
     },
   );
 

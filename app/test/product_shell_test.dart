@@ -2,6 +2,7 @@ import 'package:vault/ui/settings_toggle.dart';
 import 'package:vault/ui/haze_motion.dart';
 import 'package:vault/ui/unified_scan_screen.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
+import 'package:vault/ui/copy/app_messages.dart';
 import 'package:vault/ui/copy/model_copy.dart';
 
 import 'dart:async';
@@ -1146,6 +1147,46 @@ void main() {
         }
       }
     }
+
+    testWidgets(
+      'connection introduction precedes the dismissible setup notice',
+      (tester) async {
+        await pumpLockedHome(tester);
+        final app = tester
+            .widget<ProductShell>(find.byType(ProductShell))
+            .controller;
+        app
+          ..connectionIntroductionPending = true
+          ..recoveryMessage = AppMessage.setupCompleted
+          ..notifyListeners();
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('home-guidance-introduction')),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Vault setup completed. Keep your recovery backup safe.'),
+          findsNothing,
+        );
+
+        app
+          ..connectionIntroductionPending = false
+          ..notifyListeners();
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Vault setup completed. Keep your recovery backup safe.'),
+          findsOneWidget,
+        );
+
+        app.dismissRecoveryMessage();
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Vault setup completed. Keep your recovery backup safe.'),
+          findsNothing,
+        );
+      },
+    );
 
     testWidgets('presents the actual account above its signing hero', (
       tester,

@@ -493,7 +493,7 @@ void main() {
         expect(controller.phase, AddressPhase.idle);
         expect(
           controllerMessageText(controller.message!),
-          'Authentication was cancelled. Start a new scan when you are ready.',
+          'Authentication was not approved. Unlock your phone and try the address check again.',
         );
         expect(service.acknowledgements, [id]);
         expect(controller.verification, isNull);

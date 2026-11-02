@@ -52,8 +52,13 @@ abstract final class AppCopy {
       'Wallet setup did not finish. Check this wallet before trying again.',
     AppMessage.setupInterrupted =>
       'Wallet setup did not finish. Start again when you’re ready.',
+    AppMessage.recoveryInterrupted => 'Wallet setup was interrupted. The unfinished app draft was discarded. Start setup again.',
+    AppMessage.recoveryScreenCaptureActive => 'Recovery words were hidden because screen recording or mirroring is active. Turn it off, then try again.',
+    AppMessage.recoveryScreenshotExposure => 'A screenshot may contain your recovery words. Delete it from Photos and Recently Deleted, then review recovery-word exposure.',
     AppMessage.phraseHidden => 'Recovery words hidden.',
     AppMessage.phraseCancelled => 'Recovery word viewing cancelled.',
+    AppMessage.phraseInterrupted => 'Recovery words were hidden because the screen locked or Vizor Vault left the foreground. Try viewing them again in a private space.',
+    AppMessage.phraseScreenshotExposure => 'A screenshot may contain your recovery words. Delete it from Photos and Recently Deleted, then review recovery-word exposure.',
     AppMessage.custodyCleanupUncertain => 'This step could not be closed safely. Close and reopen the app before continuing.',
     AppMessage.phraseDenied =>
       'Device authentication was denied. Your recovery words were not shown.',
@@ -65,6 +70,8 @@ abstract final class AppCopy {
       'Recovery words could not be shown. Check this wallet before continuing.',
     AppMessage.accountQrCancelled =>
       'Account QR was cancelled. Slide again when you are ready.',
+    AppMessage.accountQrPresentationFailed =>
+      'The account QR could not be displayed. Try showing it again.',
     AppMessage.accountRevealStorage => 'Account details could not be shown. Keep your recovery words and check this wallet before trying again.',
     AppMessage.accountRevealActive =>
       'The account could not be revealed. Try again while this app is active.',
@@ -77,6 +84,9 @@ abstract final class AppCopy {
     AppMessage.notUnlocked => 'Not unlocked. You can try again.',
     AppMessage.unifiedScanCleanup => 'Vizor Vault could not finish closing this scan. Close and reopen the app.',
     AppMessage.sharedRequestCleanup => 'Vizor Vault could not finish closing this step. Close and reopen the app.',
+    AppMessage.remainingRequestsCancelled => 'The remaining requests were cancelled when Vizor Vault left the screen. Check your wallet app before continuing.',
+    AppMessage.responseHiddenCheckWallet =>
+      'The response is hidden. Check your wallet app before signing again.',
     AppMessage.addressCleanup => 'Private address cleanup could not be confirmed. Close and reopen the app before continuing.',
   };
 }

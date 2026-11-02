@@ -65,6 +65,12 @@ void main() {
   });
   tearDown(() => controller.dispose());
 
+  test('unknown preference is not painted as enabled', () {
+    expect(controller.available, isFalse);
+    expect(controller.enabled, isFalse);
+    expect(controller.retryRequired, isTrue);
+  });
+
   test(
     'verified absence is off and loading never changes the preference',
     () async {

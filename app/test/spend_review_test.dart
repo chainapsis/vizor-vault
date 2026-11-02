@@ -177,6 +177,76 @@ Map<String, dynamic> _reviewWithOpaqueZero() {
   return value;
 }
 
+Map<String, dynamic> _shieldingReview() {
+  final value = _review();
+  value['schema_version'] = 3;
+  value['transparent_inputs'] = [
+    {
+      'action_index': 0,
+      'prevout_txid': _bytes(70),
+      'prevout_index': 0,
+      'value_zat': 100000,
+      'pubkey': _bytes(71, 33),
+      'scope': 'external',
+      'child_index': 0,
+      'sighash_type': 1,
+      'sighash': _bytes(72),
+    },
+  ];
+  value['inputs'] = [
+    _input(
+      pool: 'ironwood',
+      index: 0,
+      value: 0,
+      marker: 73,
+      authorization: 'preauthorized_dummy',
+    ),
+  ];
+  value['outputs'] = [
+    _output(
+      pool: 'ironwood',
+      index: 0,
+      role: 'owned_internal',
+      amount: 99000,
+      marker: 74,
+    ),
+  ];
+  value['pool_balances'] = [
+    {
+      'pool': 'transparent',
+      'input_zat': 100000,
+      'output_zat': 0,
+      'net_zat': 100000,
+    },
+    {'pool': 'orchard', 'input_zat': 0, 'output_zat': 0, 'net_zat': 0},
+    {
+      'pool': 'ironwood',
+      'input_zat': 0,
+      'output_zat': 99000,
+      'net_zat': -99000,
+    },
+  ];
+  value['fee_zat'] = 1000;
+  value['conventional_fee_zat'] = 1000;
+  value['external_payment_zat'] = 0;
+  value['external_debit_zat'] = 1000;
+  value['required_signatures'] = [
+    {'pool': 'transparent', 'action_index': 0},
+  ];
+  value['action_counts'] = [
+    {'pool': 'transparent', 'actions': 1},
+    {'pool': 'orchard', 'actions': 0},
+    {'pool': 'ironwood', 'actions': 1},
+  ];
+  value['resource_usage'] = {
+    'signer_pczt_bytes': 2048,
+    'total_actions': 2,
+    'required_signatures': 1,
+    'review_cbor_bytes': 1024,
+  };
+  return value;
+}
+
 Map<String, dynamic> _copy(Map<String, dynamic> value) =>
     jsonDecode(jsonEncode(value)) as Map<String, dynamic>;
 
@@ -285,6 +355,18 @@ void main() {
     expect(
       () => review.outputs.first.memo?.bytes[0] = 0,
       throwsUnsupportedError,
+    );
+  });
+
+  test('shielded increase excludes shielded inputs and clamps decreases', () {
+    expect(
+      SpendReview.fromVerifiedFacts(_shieldingReview())
+          .shieldedValueIncreaseZat,
+      99000,
+    );
+    expect(
+      SpendReview.fromVerifiedFacts(_review()).shieldedValueIncreaseZat,
+      0,
     );
   });
 
@@ -463,7 +545,7 @@ void main() {
     }
   });
 
-  testWidgets('complete zero output stays in details without changing intent', (
+  testWidgets('zero external output stays in the first review and details', (
     tester,
   ) async {
     final value = _review();
@@ -482,8 +564,15 @@ void main() {
       AccountDisplayName.defaultAccount0,
     );
 
-    expect(review.payments, hasLength(1));
-    expect(review.payments.single.amountZat, 700);
+    expect(review.payments, hasLength(2));
+    final zeroPayment = review.payments.singleWhere(
+      (output) => output.amountZat == 0,
+    );
+    final positivePayment = review.payments.singleWhere(
+      (output) => output.amountZat == 700,
+    );
+    expect(zeroPayment.role, SpendOutputRole.externalPayment);
+    expect(zeroPayment.memo?.displayText, 'hello');
     expect(
       review.outputs.where((output) => output.amountZat == 0),
       hasLength(1),
@@ -512,11 +601,36 @@ void main() {
     expect(
       find.byWidgetPredicate(
         (widget) =>
-            widget is HazeChunkedValue &&
-            widget.value == review.payments.single.address,
+            widget is HazeChunkedValue && widget.value == zeroPayment.address,
       ),
       findsOneWidget,
     );
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is HazeChunkedValue &&
+            widget.value == positivePayment.address,
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('verified-recipient-card-0')),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is HazeAmountText && widget.amount == 0,
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('verified-recipient-card-0')),
+        matching: find.text('hello'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text(ScreenCopy.staysInWallet), findsNothing);
+    expect(find.text(ScreenCopy.movedWithinWallet), findsNothing);
     expect(
       find.byWidgetPredicate(
         (widget) => widget is ReviewActionAmount && widget.amountZat == 700,

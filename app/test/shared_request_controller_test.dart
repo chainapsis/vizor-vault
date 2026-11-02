@@ -1952,7 +1952,7 @@ void main() {
       await approval;
       expect(
         controllerMessageText(value.controller.message!),
-        contains('Check your wallet app before signing again'),
+        contains('Return to your wallet app to prepare a new request'),
       );
       expect(
         value.controller.message,
@@ -2341,7 +2341,7 @@ void main() {
 
     expect(
       controllerMessageText(signingController.message!),
-      'Signed response unavailable. Check your wallet app before signing again.',
+      "This request couldn't be signed. Return to your wallet app to prepare a new request.",
     );
     expect(signingController.supportDiagnostic, isNull);
   });
@@ -2370,7 +2370,7 @@ void main() {
 
       expect(
         controllerMessageText(controller.message!),
-        'Signed response unavailable. Check your wallet app before signing again.',
+        "This request couldn't be signed. Return to your wallet app to prepare a new request.",
       );
       expect(controller.supportDiagnostic?.phase, 'signing-round-finish');
       expect(controller.supportDiagnostic?.reason, 'native');
@@ -2441,6 +2441,87 @@ void main() {
     expect(controller.phase, RequestPhase.responded);
     expect(controller.response, isNotNull);
   });
+
+  for (final (code, expectedMessage) in const [
+    (
+      'authentication_failed',
+      SharedRequestController.authenticationFailedMessage,
+    ),
+    (
+      'authentication_locked',
+      SharedRequestController.authenticationLockedMessage,
+    ),
+    (
+      'authentication_timeout',
+      SharedRequestController.authenticationTimeoutMessage,
+    ),
+    (
+      'authentication_unavailable',
+      SharedRequestController.authenticationUnavailableMessage,
+    ),
+  ]) {
+    test(
+      '$code restores the exact review with visible retry guidance',
+      () async {
+        final clock = _Clock();
+        final (service, controller) = fixtureController(now: clock.call);
+        var finishes = 0;
+        service.onFinish = (id, binding) async {
+          if (++finishes == 1) throw NativeFailure(code);
+          return service.response(id, binding);
+        };
+
+        await controller.start();
+        final id = controller.operationId!;
+        service.emitScanReady(id);
+        await flush();
+        service.emitReview(id, remainingMs: 1500);
+        final review = controller.review;
+        clock.advance(const Duration(milliseconds: 400));
+
+        await controller.approve();
+
+        expect(controller.phase, RequestPhase.reviewing);
+        expect(controller.review, same(review));
+        expect(controller.message, expectedMessage);
+        expect(controller.remainingMs, 1100);
+        expect(controller.canApprove, isTrue);
+        expect(controller.hasOwner, isTrue);
+        expect(service.acknowledgements, isEmpty);
+
+        await controller.approve();
+        expect(finishes, 2);
+        expect(controller.phase, RequestPhase.responded);
+        expect(controller.response, isNotNull);
+      },
+    );
+  }
+
+  test(
+    'authentication timeout after the review deadline reports expiry',
+    () async {
+      final clock = _Clock();
+      final (service, controller) = fixtureController(now: clock.call);
+      service.onFinish = (_, _) async {
+        clock.advance(const Duration(milliseconds: 1200));
+        throw const NativeFailure('authentication_timeout');
+      };
+
+      await controller.start();
+      final id = controller.operationId!;
+      service.emitScanReady(id);
+      await flush();
+      service.emitReview(id, remainingMs: 1000);
+
+      await controller.approve();
+      await flush();
+
+      expect(controller.phase, RequestPhase.idle);
+      expect(controller.review, isNull);
+      expect(controller.message, SharedRequestController.expiredMessage);
+      expect(controller.hasOwner, isFalse);
+    },
+  );
 
   test(
     'response failure visibility fences identity and bounds support fields',

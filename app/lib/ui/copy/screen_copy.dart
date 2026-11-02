@@ -177,6 +177,8 @@ abstract final class ScreenCopy {
   static const checkReceivingAddress = 'Check this receiving address';
   static String addressNotFrom(String account) => 'Not from $account';
   static const addressNotConfirmed = 'Address not confirmed';
+  static String addressShieldedOwnershipUnconfirmedBody(String account) =>
+      "This phone couldn't confirm that this shielded address belongs to $account. This check doesn't verify one-time addresses.";
   static const addressPartlyChecked = 'Address only partly checked';
   static const addressDoesNotFullyMatch = "Address doesn't fully match";
   static const addressTypeUnsupported = 'Address type not supported';

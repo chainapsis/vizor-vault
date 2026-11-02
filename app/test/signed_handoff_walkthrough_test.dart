@@ -196,6 +196,12 @@ void main() {
           find.text('Response shown. Finish in your wallet app.'),
           findsNothing,
         );
+        expect(
+          find.text(
+            'The response is hidden. Check your wallet app before signing again.',
+          ),
+          findsOneWidget,
+        );
         expect(service.cancellations, isEmpty);
         expect(service.acknowledgements, isEmpty);
         expect(service.terminated, [firstId]);

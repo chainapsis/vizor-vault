@@ -444,6 +444,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           batchReview?.totalRecipientZat ??
           (singleRoundReview == null
               ? null
+              : roundShielding
+              ? singleRoundReview.shieldedValueIncreaseZat
               : singleRoundReview.payments.isEmpty
               ? singleRoundReview.internalOutputs.fold<int>(
                   0,
@@ -738,6 +740,18 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                             ),
                                           ),
                                         ] else if (showingReview) ...[
+                                          if (_authenticationRecoveryMessage(
+                                                controller.message,
+                                              )
+                                              case final authenticationMessage?) ...[
+                                            HazeNotice(
+                                              tone: HazeNoticeTone.caution,
+                                              title: controllerMessageText(
+                                                authenticationMessage,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 16),
+                                          ],
                                           if (roundLabel != null ||
                                               (roundReview?.isPayment == true &&
                                                   roundReview!
@@ -1046,17 +1060,28 @@ Widget? _supportDetails(SharedRequestController controller) {
   );
 }
 
-bool _needsNewPreparation(SharedRequestController controller) => {
-  SharedRequestController.wrongNetworkMessage,
-  SharedRequestController.bindingMismatchMessage,
-  SharedRequestController.signingFailedMessage,
-  SharedRequestController.resourceLimitMessage,
-  SharedRequestController.unsupportedAddressMessage,
-  SharedRequestController.oneTimeAddressVerificationDisabledMessage,
-  SharedRequestController.consensusBranchExpiryMessage,
-  const ControllerMessage(ControllerMessageCode.unsupportedRequest),
-  const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
-}.contains(controller.message);
+bool _needsNewPreparation(SharedRequestController controller) =>
+    {
+      SharedRequestController.wrongNetworkMessage,
+      SharedRequestController.bindingMismatchMessage,
+      SharedRequestController.signingFailedMessage,
+      SharedRequestController.resourceLimitMessage,
+      SharedRequestController.unsupportedAddressMessage,
+      SharedRequestController.oneTimeAddressVerificationDisabledMessage,
+      SharedRequestController.consensusBranchExpiryMessage,
+      const ControllerMessage(ControllerMessageCode.unsupportedRequest),
+      const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
+    }.contains(controller.message) ||
+    controller.signedResponseExpired;
+
+ControllerMessage? _authenticationRecoveryMessage(ControllerMessage? message) =>
+    switch (message?.code) {
+      ControllerMessageCode.signingAuthenticationFailed ||
+      ControllerMessageCode.signingAuthenticationLocked ||
+      ControllerMessageCode.signingAuthenticationTimeout ||
+      ControllerMessageCode.signingAuthenticationUnavailable => message,
+      _ => null,
+    };
 
 ({VaultGlyph icon, String title}) _requestStatusPresentation(
   SharedRequestController controller, {

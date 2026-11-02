@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/native_service.dart';
 import 'package:vault/data/qr_auto_close_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/settings_toggle.dart';
@@ -9,6 +10,7 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
@@ -63,6 +65,22 @@ final class _Preference implements QrAutoCloseService {
     revision++;
     return QrAutoCloseResult(await read(), outcome);
   }
+
+  @override
+  Future<void> cancel(String id) async {}
+}
+
+final class _UnavailablePreference implements QrAutoCloseService {
+  @override
+  Future<QrAutoClosePreference> read() async =>
+      throw const NativeFailure('qr_preference_unavailable');
+
+  @override
+  Future<QrAutoCloseResult> set(
+    String id, {
+    required bool enabled,
+    required int expectedRevision,
+  }) async => throw const NativeFailure('qr_preference_unavailable');
 
   @override
   Future<void> cancel(String id) async {}
@@ -207,6 +225,51 @@ void main() {
       });
     }
   }
+
+  testWidgets(
+    'unknown automatic-closing state is disabled with unchecked guidance',
+    (tester) async {
+      final signer = VaultController(CustodyObservationNative());
+      final app = AppController(
+        signer,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        ),
+        networkService: RemovalNetworkService(),
+        passphraseService: PassphraseFake(),
+        qrAutoCloseService: _UnavailablePreference(),
+        accountDisplayNameStore: _Names(),
+      );
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await app.refreshInventory();
+      await app.qrAutoClose.load();
+      app.selectSection(AppSection.settings);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
+      );
+
+      final control = find.byKey(const ValueKey('qr-auto-close-switch'));
+      await tester.scrollUntilVisible(control, 180);
+      final tile = tester.widget<HazeSettingsToggleTile>(control);
+      expect(tile.value, isFalse);
+      expect(tile.onChanged, isNull);
+      expect(
+        find.text('The setting could not be checked. Try again.'),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsIdentifier(VaultSemanticIds.settingsRecheck),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets('denied automatic closing uses screen-lock language', (
     tester,

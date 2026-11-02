@@ -129,6 +129,8 @@ final class AppState {
             AppStage.retirement,
             AppStage.shell,
             AppStage.storageBlocked,
+            AppStage.welcome,
+            AppStage.protection,
           }.contains(_stage) =>
         AppStage.recoveryGuide,
       AppEvent.closeRecoveryGuide when _stage == AppStage.recoveryGuide =>
@@ -152,11 +154,14 @@ final class AppState {
         AppStage.recoveryGuide,
       AppEvent.retirementVerified when _stage == AppStage.retirement =>
         AppStage.welcome,
-      AppEvent.backToWelcome when _stage == AppStage.checklist =>
+      AppEvent.backToWelcome
+          when _stage == AppStage.checklist ||
+              _stage == AppStage.recoveryGuide =>
         AppStage.welcome,
       AppEvent.backToChecklist when _stage == AppStage.protection =>
         AppStage.checklist,
-      AppEvent.backToProtection when _stage == AppStage.shell =>
+      AppEvent.backToProtection
+          when _stage == AppStage.shell || _stage == AppStage.recoveryGuide =>
         AppStage.protection,
       _ => null,
     };

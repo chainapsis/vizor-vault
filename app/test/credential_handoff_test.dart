@@ -15,6 +15,7 @@ import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -22,6 +23,7 @@ import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/vault_semantic_finders.dart';
 
 const _token =
     'abababababababababababababababababababababababababababababababab';
@@ -334,6 +336,11 @@ void main() {
 
     expect(find.byType(StorageScreen), findsOneWidget);
     expect(find.byType(SettingsScreen), findsNothing);
+    expect(
+      vaultControl(VaultSemanticIds.settingsEntry),
+      findsNothing,
+      reason: 'The blocked-storage Settings row had no reachable destination.',
+    );
     expect(find.text('Wallet records do not match'), findsOneWidget);
   });
 

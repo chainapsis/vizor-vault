@@ -4,6 +4,7 @@ import '../data/account_display_name.dart';
 import '../data/signer_network.dart';
 import 'app_controller.dart';
 import 'copy/app_copy.dart';
+import 'copy/app_messages.dart';
 import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'reveal_consent.dart';
@@ -63,9 +64,22 @@ class PhraseScreen extends StatelessWidget {
             ),
           ),
     status: controller.phraseMessage != null
-        ? Semantics(
-            liveRegion: true,
-            child: Text(AppCopy.message(controller.phraseMessage!)),
+        ? Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                liveRegion: true,
+                child: Text(AppCopy.message(controller.phraseMessage!)),
+              ),
+              if (controller.phraseMessage ==
+                  AppMessage.phraseScreenshotExposure)
+                TextButton(
+                  onPressed: controller.busy
+                      ? null
+                      : controller.reviewRecoveryWordExposure,
+                  child: const Text(ScreenCopy.recoveryWordsMayBeExposed),
+                ),
+            ],
           )
         : controller.phraseBusy
         ? const Text(ScreenCopy.finishPhraseViewing)

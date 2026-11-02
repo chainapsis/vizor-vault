@@ -436,9 +436,12 @@ class AddressController extends ChangeNotifier {
   }
 
   ControllerMessage _failureMessage(Object failure) => switch (failure) {
-    NativeFailure(code: 'vault_expired') => expiredMessage,
-    NativeFailure(code: 'vault_denied' || 'vault_cancelled') =>
+    NativeFailure(code: 'vault_expired' || 'expired') => expiredMessage,
+    NativeFailure(code: 'vault_cancelled' || 'cancelled') =>
       const ControllerMessage(ControllerMessageCode.authenticationCancelled),
+    NativeFailure(code: 'vault_denied' || 'denied') => const ControllerMessage(
+      ControllerMessageCode.authenticationDenied,
+    ),
     CustodyFault() => const ControllerMessage(
       ControllerMessageCode.protectedVaultAccessFailed,
     ),

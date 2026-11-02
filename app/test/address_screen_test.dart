@@ -38,6 +38,78 @@ Finder _chunkedAddress(String address) => find.byWidgetPredicate(
   (widget) => widget is HazeChunkedValue && widget.value == address,
 );
 
+AddressVerification _verification(
+  String id,
+  String handle, {
+  String verdict = 'ownedReceive',
+  String addressKind = 'UA',
+  int receiverMask = 1,
+  String orchardState = 'ownedReceive',
+  String transparentState = 'absent',
+  int unsupportedMask = 0,
+  int searchLimit = 0,
+  String? detectedNetwork,
+}) => AddressVerification.fromReply(
+  {
+    'version': 2,
+    'id': id,
+    'verification': {
+      'handle': handle,
+      'accountIndex': 0,
+      'verdict': verdict,
+      'addressKind': addressKind,
+      'activeNetwork': kSignerNetwork,
+      'detectedNetwork': detectedNetwork ?? kSignerNetwork,
+      'receiverMask': receiverMask,
+      'orchardState': orchardState,
+      'transparentState': transparentState,
+      'unsupportedMask': unsupportedMask,
+      'searchLimit': searchLimit,
+      'address': addressFields()['address'],
+    },
+  },
+  id: id,
+  handle: handle,
+);
+
+Future<AddressController> _showVerification(
+  WidgetTester tester, {
+  required AddressVerification Function(String id, String handle) result,
+  AccountDisplayName accountName = AccountDisplayName.defaultAccount0,
+}) async {
+  final service = RecordingAddressService()
+    ..onVerify = (id, handle) async => result(id, handle);
+  final controller = AddressController(
+    service,
+    camera: RequestCamera(),
+    waitForHiddenFrame: Future<void>.value,
+  );
+  addTearDown(() async {
+    await controller.close();
+    controller.dispose();
+    await service.privacy.close();
+  });
+  await controller.start();
+  final handle = controller.scanHandle!;
+  controller.acceptCameraResult(controller.operationId!, handle, {
+    'ok': true,
+    'handle': handle,
+    'status': 'addressAccepted',
+  });
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: buildAppTheme(Brightness.light),
+      home: AddressScreen(
+        controller: controller,
+        accountName: accountName,
+        onExit: controller.close,
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return controller;
+}
+
 Future<AddressController> _externalResult(
   WidgetTester tester, {
   required Size size,
@@ -282,7 +354,7 @@ void main() {
     for (final (name, title) in [
       ('rotated_external', _externalTitle),
       ('internal_change', 'This is a change address'),
-      ('other_account', 'Not from Account 0'),
+      ('other_account', ScreenCopy.addressNotConfirmed),
     ]) {
       for (final scale in [1.0, 2.0]) {
         testWidgets('$name result in ${theme.name} at text scale $scale', (
@@ -352,6 +424,20 @@ void main() {
           if (name != 'rotated_external') {
             expect(find.text(_externalTitle), findsNothing);
           }
+          if (name == 'other_account') {
+            expect(
+              find.text(
+                ScreenCopy.addressShieldedOwnershipUnconfirmedBody(
+                  ModelCopy.account0,
+                ),
+              ),
+              findsOneWidget,
+            );
+            expect(
+              find.text(ScreenCopy.addressNotFrom(ModelCopy.account0)),
+              findsNothing,
+            );
+          }
           expect(tester.takeException(), isNull);
           final dock = find.byKey(
             const ValueKey('address-result-decision-dock'),
@@ -418,6 +504,81 @@ void main() {
         });
       }
     }
+  }
+
+  testWidgets(
+    'Orchard no-match stays unconfirmed when a unified address has other receivers',
+    (tester) async {
+      final controller = await _showVerification(
+        tester,
+        result: (id, handle) => _verification(
+          id,
+          handle,
+          verdict: 'mixedMismatch',
+          receiverMask: 3,
+          orchardState: 'foreign',
+          transparentState: 'ownedReceive',
+          searchLimit: 256,
+        ),
+        accountName: AccountDisplayName.fromLocalInput('Travel vault'),
+      );
+
+      expect(find.text(ScreenCopy.addressNotConfirmed), findsOneWidget);
+      expect(
+        find.text(
+          ScreenCopy.addressShieldedOwnershipUnconfirmedBody('Travel vault'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(ScreenCopy.shieldedOption(ScreenCopy.notConfirmed)),
+        findsOneWidget,
+      );
+      expect(
+        find.text(ScreenCopy.publicOption(ScreenCopy.matchesThisAccount)),
+        findsOneWidget,
+      );
+      expect(find.text(ScreenCopy.addressDoesNotFullyMatch), findsNothing);
+      expect(find.text(ScreenCopy.doesNotMatchThisAccount), findsNothing);
+      await controller.close();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final kind in ['P2PKH', 'P2SH']) {
+    testWidgets('$kind is labelled as a transparent address, not TEX', (
+      tester,
+    ) async {
+      final controller = await _showVerification(
+        tester,
+        result: (id, handle) => kind == 'P2PKH'
+            ? _verification(
+                id,
+                handle,
+                verdict: 'inconclusive',
+                addressKind: kind,
+                receiverMask: 2,
+                orchardState: 'absent',
+                transparentState: 'notFoundInWindow',
+                searchLimit: 256,
+              )
+            : _verification(
+                id,
+                handle,
+                verdict: 'unsupported',
+                addressKind: kind,
+                receiverMask: 8,
+                orchardState: 'absent',
+                transparentState: 'absent',
+                unsupportedMask: 8,
+              ),
+      );
+
+      expect(find.text(ScreenCopy.transparentAddress), findsOneWidget);
+      expect(find.text(ScreenCopy.texAddress), findsNothing);
+      await controller.close();
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
   }
 
   testWidgets(

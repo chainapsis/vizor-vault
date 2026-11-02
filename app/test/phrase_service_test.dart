@@ -107,6 +107,23 @@ void main() {
   );
 
   test(
+    'phrase viewing preserves the stable interruption and capture reasons',
+    () async {
+      for (final code in const [
+        'vault_phrase_interrupted',
+        'vault_screen_capture_active',
+        'vault_recovery_screenshot_exposure',
+      ]) {
+        messenger.setMockMethodCallHandler(
+          channel,
+          (_) async => throw PlatformException(code: code),
+        );
+        await expectLater(PlatformPhraseService().launch(id), fails(code));
+      }
+    },
+  );
+
+  test(
     'fixed diagnostics stay attached to normalized phrase failures',
     () async {
       for (final entry in {

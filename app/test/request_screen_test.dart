@@ -7,6 +7,9 @@ import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/main.dart';
 import 'package:vault/ui/lazy_qr_frame_player.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
+import 'package:vault/ui/copy/app_messages.dart';
+import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/qr_camera.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
@@ -239,7 +242,7 @@ void main() {
           findsNothing,
         );
         expect(find.text('Review payment'), findsOneWidget);
-        const approvalIntent = 'Slide to send 0.002 ZEC';
+        final approvalIntent = 'Slide to send 0.002 ${ScreenCopy.amountUnit}';
         final approvalLabel = find.byKey(
           const ValueKey('slide-to-approve-label'),
         );
@@ -271,11 +274,22 @@ void main() {
 
         await tester.tap(vaultControl(VaultSemanticIds.responseDone));
         await _pumpSharedRoute(tester);
+        final app = tester
+            .widget<ProductShell>(find.byType(ProductShell))
+            .controller;
+        expect(app.recoveryMessage, AppMessage.responseHiddenCheckWallet);
+        await tester.pumpAndSettle();
         expect(find.text('Account 0'), findsOneWidget);
         expect(find.text('Show response again'), findsNothing);
         expect(
           find.text('Response shown. Finish in your wallet app.'),
           findsNothing,
+        );
+        expect(
+          find.text(
+            'The response is hidden. Check your wallet app before signing again.',
+          ),
+          findsOneWidget,
         );
         expect(service.cancellations, isEmpty);
         expect(service.acknowledgements, isEmpty);

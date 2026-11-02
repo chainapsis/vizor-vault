@@ -224,6 +224,18 @@ final class SharedRequestController extends ChangeNotifier {
   static const cameraUnavailableMessage = ControllerMessage(
     ControllerMessageCode.cameraAccessRetry,
   );
+  static const authenticationFailedMessage = ControllerMessage(
+    ControllerMessageCode.signingAuthenticationFailed,
+  );
+  static const authenticationLockedMessage = ControllerMessage(
+    ControllerMessageCode.signingAuthenticationLocked,
+  );
+  static const authenticationTimeoutMessage = ControllerMessage(
+    ControllerMessageCode.signingAuthenticationTimeout,
+  );
+  static const authenticationUnavailableMessage = ControllerMessage(
+    ControllerMessageCode.signingAuthenticationUnavailable,
+  );
   static const _nativeCameraResultCodes = {
     'camera_inactive',
     'camera_invalid_frame',
@@ -333,6 +345,7 @@ final class SharedRequestController extends ChangeNotifier {
       RequestPhase.authenticating => previousHasMore && retainedLive,
       RequestPhase.scanning ||
       RequestPhase.verifying => previousHasMore && (activeLive || retainedLive),
+      RequestPhase.idle => previousHasMore && retainedLive && message != null,
       RequestPhase.reviewing => _review is SharedRoundReviewReady && activeLive,
       RequestPhase.authorizing => _review is SharedRoundReviewReady,
       _ => false,
@@ -441,16 +454,19 @@ final class SharedRequestController extends ChangeNotifier {
       return visible.review.roundIndex;
     }
     final previous = current.responseReview;
-    if (current.retainedOwner &&
-        previous is SharedRoundReviewReady &&
-        !previous.review.finalRound &&
-        previous.review.roundCount > 1 &&
+    final retainedRoundIsVisible =
         const {
           RequestPhase.permission,
           RequestPhase.authenticating,
           RequestPhase.scanning,
           RequestPhase.verifying,
-        }.contains(phase)) {
+        }.contains(phase) ||
+        (phase == RequestPhase.idle && message != null);
+    if (current.retainedOwner &&
+        previous is SharedRoundReviewReady &&
+        !previous.review.finalRound &&
+        previous.review.roundCount > 1 &&
+        retainedRoundIsVisible) {
       return previous.review.roundIndex + 1;
     }
     return null;
@@ -1493,8 +1509,14 @@ final class SharedRequestController extends ChangeNotifier {
         return;
       }
       if (identical(_operation, current)) {
-        if (failure is NativeFailure &&
-            failure.code == 'authentication_cancelled' &&
+        final authenticationMessage = failure is NativeFailure
+            ? _authenticationRecoveryMessage(failure.code)
+            : null;
+        final authenticationOutcome =
+            failure is NativeFailure &&
+            (failure.code == 'authentication_cancelled' ||
+                authenticationMessage != null);
+        if (authenticationOutcome &&
             identical(_review, frozen) &&
             current.cleanup == null) {
           final restored = switch (reviewLifetime) {
@@ -1507,11 +1529,13 @@ final class SharedRequestController extends ChangeNotifier {
           if (restored != null) {
             _approvalAttempt++;
             phase = RequestPhase.reviewing;
-            message = null;
+            message = authenticationMessage;
             _setPhaseBudget(restored, visibleCountdown: true);
             _notify();
             return;
           }
+          await close(message: expiredMessage);
+          return;
         }
         _recordFailure(failure);
         await close(message: _failureMessage(failure, signing: true));
@@ -1978,13 +2002,20 @@ final class SharedRequestController extends ChangeNotifier {
     CustodyFault() => walletAccessMessage,
     _ =>
       signing
-          ? const ControllerMessage(
-              ControllerMessageCode.signedResponseUnavailable,
-            )
+          ? signingFailedMessage
           : const ControllerMessage(
               ControllerMessageCode.requestVerificationRetry,
             ),
   };
+
+  ControllerMessage? _authenticationRecoveryMessage(String code) =>
+      switch (code) {
+        'authentication_failed' => authenticationFailedMessage,
+        'authentication_locked' => authenticationLockedMessage,
+        'authentication_timeout' => authenticationTimeoutMessage,
+        'authentication_unavailable' => authenticationUnavailableMessage,
+        _ => null,
+      };
 
   void _observeLifetime(
     _SharedRequestOperation operation,

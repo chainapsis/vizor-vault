@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/native_service.dart';
@@ -12,6 +12,7 @@ import 'package:vault/ui/copy/controller_messages.dart';
 import 'package:vault/ui/private_operation.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/unified_scan_controller.dart';
+import 'package:vault/ui/unified_scan_screen.dart';
 
 const _neutral =
     '2222222222222222222222222222222222222222222222222222222222222222';
@@ -417,6 +418,87 @@ void main() {
       await value.controller.start(purpose: UnifiedScanPurpose.any);
       expect(value.service.purposes.last, UnifiedScanPurpose.any);
       expect(value.prepared, isEmpty);
+    },
+  );
+
+  test('permission denial and settings failure remain retryable', () async {
+    final value = rig();
+    value.camera.allowed = false;
+
+    await value.controller.start();
+    expect(
+      value.controller.message?.code,
+      ControllerMessageCode.cameraPermissionRequired,
+    );
+    expect(value.controller.canStart, isTrue);
+
+    await value.controller.openApplicationSettings(
+      () => Future<void>.error(const NativeFailure('settings_unavailable')),
+    );
+    expect(
+      value.controller.message?.code,
+      ControllerMessageCode.applicationSettingsOpenFailed,
+    );
+    value.camera.allowed = true;
+    await value.controller.start();
+    expect(value.camera.requests, 2);
+    expect(value.controller.phase, UnifiedScanPhase.scanning);
+  });
+
+  testWidgets(
+    'permission denial retries once after the requested Settings return',
+    (tester) async {
+      final value = rig();
+      value.camera.allowed = false;
+      await value.controller.start();
+      var settingsCalls = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: UnifiedScanScreen(
+            controller: value.controller,
+            onExit: () async {},
+            onOpenApplicationSettings: () async => settingsCalls++,
+          ),
+        ),
+      );
+
+      expect(find.text('Open Settings'), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
+      await tester.tap(find.text('Open Settings'));
+      await tester.pump();
+      expect(settingsCalls, 1);
+      value.controller.onLifecycle(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(value.camera.requests, 1);
+
+      value.camera.allowed = true;
+      value.controller.onLifecycle(AppLifecycleState.paused);
+      value.controller.onLifecycle(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump();
+      expect(value.camera.requests, 2);
+      expect(value.controller.phase, UnifiedScanPhase.scanning);
+      await value.controller.close();
+      await tester.pump();
+    },
+  );
+
+  test(
+    'closing the Settings route fence prevents a later resume retry',
+    () async {
+      final value = rig();
+      value.camera.allowed = false;
+      await value.controller.start();
+      await value.controller.openApplicationSettings(() async {});
+      value.controller.onLifecycle(AppLifecycleState.paused);
+
+      await value.controller.close();
+      value.camera.allowed = true;
+      value.controller.onLifecycle(AppLifecycleState.resumed);
+      await _flush();
+
+      expect(value.camera.requests, 1);
+      expect(value.controller.phase, UnifiedScanPhase.idle);
     },
   );
 

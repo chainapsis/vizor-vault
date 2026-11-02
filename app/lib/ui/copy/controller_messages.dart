@@ -6,6 +6,11 @@ enum ControllerMessageCode {
   addressNetworkOrFormatMismatch,
   addressCheckFailed,
   authenticationCancelled,
+  authenticationDenied,
+  signingAuthenticationFailed,
+  signingAuthenticationLocked,
+  signingAuthenticationTimeout,
+  signingAuthenticationUnavailable,
   cameraPermissionRequired,
   cameraAccessReturnAndRetry,
   protectedVaultAccessFailed,
@@ -64,6 +69,7 @@ enum ControllerMessageCode {
   experimentalSettingSaveFailed,
   oneTimeAddressVerificationDisabled,
   connectionSettingsOpenFailed,
+  applicationSettingsOpenFailed,
 }
 
 enum ControllerNetworkLabel { mainnet, testnet, unknown }

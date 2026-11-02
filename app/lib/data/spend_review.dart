@@ -388,9 +388,8 @@ final class SpendReview {
         payments: List<SpendOutput>.unmodifiable(
           frozenOutputs.where(
             (output) =>
-                output.amountZat > 0 &&
-                (output.role == SpendOutputRole.externalPayment ||
-                    output.role == SpendOutputRole.ownedExternalPayment),
+                output.role == SpendOutputRole.externalPayment ||
+                output.role == SpendOutputRole.ownedExternalPayment,
           ),
         ),
         internalOutputs: List<SpendOutput>.unmodifiable(
@@ -497,6 +496,25 @@ final class SpendReview {
   final SpendResourceUsage resourceUsage;
   final List<SpendOutput> payments;
   final List<SpendOutput> internalOutputs;
+
+  /// The verified net value added across the supported shielded pools.
+  ///
+  /// Pool transfers and shielded change cancel before the presentation clamps
+  /// a net decrease to zero. This is presentation data only; it does not alter
+  /// transaction admission or signing.
+  int get shieldedValueIncreaseZat {
+    final increase = poolBalances
+        .where(
+          (balance) =>
+              balance.pool == SpendPool.orchard ||
+              balance.pool == SpendPool.ironwood,
+        )
+        .fold<int>(
+          0,
+          (sum, balance) => sum + balance.outputZat - balance.inputZat,
+        );
+    return increase > 0 ? increase : 0;
+  }
 
   /// The sole destination of a locally verified Orchard-to-Ironwood move.
   ///

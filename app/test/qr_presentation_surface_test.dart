@@ -77,6 +77,79 @@ void main() {
     expect(service.endIds, isEmpty);
   });
 
+  testWidgets('reports availability only after native begin succeeds', (
+    tester,
+  ) async {
+    final service = _RecordingQrPresentationService();
+    final begin = Completer<void>();
+    var available = 0;
+    service.onBegin = (_, _) => begin.future;
+
+    await tester.pumpWidget(
+      _app(service: service, onAvailable: () => available++),
+    );
+    await tester.pump();
+    expect(available, 0);
+
+    begin.complete();
+    await tester.pumpAndSettle();
+    expect(available, 1);
+  });
+
+  testWidgets(
+    'does not report availability when background wins before the first paint',
+    (tester) async {
+      final service = _RecordingQrPresentationService();
+      final begin = Completer<void>();
+      var available = 0;
+      service.onBegin = (_, _) => begin.future;
+
+      await tester.pumpWidget(
+        _app(service: service, onAvailable: () => available++),
+      );
+      await tester.runAsync(() async {
+        begin.complete();
+        await Future<void>.delayed(Duration.zero);
+      });
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+
+      expect(available, 0);
+      expect(find.byKey(const ValueKey('private-qr')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'reports only the exact current intent after its first painted frame',
+    (tester) async {
+      final service = _RecordingQrPresentationService();
+      final beginA = Completer<void>();
+      var availableA = 0;
+      var availableB = 0;
+      service.onBegin = (id, _) =>
+          id == 'qr-a' ? beginA.future : Future<void>.value();
+
+      await tester.pumpWidget(
+        _app(service: service, onAvailable: () => availableA++),
+      );
+      await tester.runAsync(() async {
+        beginA.complete();
+        await Future<void>.delayed(Duration.zero);
+      });
+
+      await tester.pumpWidget(
+        _app(service: service, id: 'qr-b', onAvailable: () => availableB++),
+      );
+      await tester.pumpAndSettle();
+
+      expect(availableA, 0);
+      expect(availableB, 1);
+      expect(service.beginIds, ['qr-a', 'qr-b']);
+      expect(service.endIds, ['qr-a']);
+    },
+  );
+
   testWidgets('late begin after background stays hidden and ends exact lease', (
     tester,
   ) async {
@@ -348,9 +421,15 @@ Widget _app({
   required QrPresentationService service,
   String id = 'qr-a',
   void Function(NativeFailure failure)? onUnavailable,
+  VoidCallback? onAvailable,
 }) => MaterialApp(
   home: Scaffold(
-    body: _surface(service: service, id: id, onUnavailable: onUnavailable),
+    body: _surface(
+      service: service,
+      id: id,
+      onUnavailable: onUnavailable,
+      onAvailable: onAvailable,
+    ),
   ),
 );
 
@@ -358,10 +437,12 @@ Widget _surface({
   required QrPresentationService service,
   String id = 'qr-a',
   void Function(NativeFailure failure)? onUnavailable,
+  VoidCallback? onAvailable,
 }) => QrPresentationSurface(
   service: service,
   id: id,
   onUnavailable: onUnavailable ?? (_) {},
+  onAvailable: onAvailable,
   child: const ColoredBox(key: ValueKey('private-qr'), color: Colors.black),
 );
 

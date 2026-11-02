@@ -74,6 +74,14 @@ final class _SelectedReconciliation {
   Timer? periodic;
 }
 
+final class _ApplicationSettingsReturn {
+  _ApplicationSettingsReturn(this.generation);
+
+  final int generation;
+  bool leftForeground = false;
+  bool requestCompleted = false;
+}
+
 Duration Function() _unifiedClock() {
   final watch = Stopwatch()..start();
   return () => watch.elapsed;
@@ -199,6 +207,7 @@ final class UnifiedScanController extends ChangeNotifier {
   UnifiedScanEvent? _inactiveEvent;
   bool _inactiveCandidateObserved = false;
   _SelectedReconciliation? _selectedReconciliation;
+  _ApplicationSettingsReturn? _applicationSettingsReturn;
 
   UnifiedScanPhase phase = UnifiedScanPhase.idle;
   ControllerMessage? message;
@@ -233,6 +242,63 @@ final class UnifiedScanController extends ChangeNotifier {
       phase == UnifiedScanPhase.idle &&
       _operation == null;
 
+  void reportApplicationSettingsFailure() {
+    if (_disposed || phase != UnifiedScanPhase.idle || _operation != null) {
+      return;
+    }
+    _applicationSettingsReturn = null;
+    message = const ControllerMessage(
+      ControllerMessageCode.applicationSettingsOpenFailed,
+    );
+    _notify();
+  }
+
+  Future<void> openApplicationSettings(Future<void> Function() open) async {
+    if (_disposed ||
+        !_active ||
+        phase != UnifiedScanPhase.idle ||
+        _operation != null ||
+        message?.code != ControllerMessageCode.cameraPermissionRequired) {
+      return;
+    }
+    final pending = _ApplicationSettingsReturn(_generation);
+    _applicationSettingsReturn = pending;
+    try {
+      await open();
+    } catch (_) {
+      if (identical(_applicationSettingsReturn, pending)) {
+        reportApplicationSettingsFailure();
+      }
+      return;
+    }
+    if (!identical(_applicationSettingsReturn, pending)) return;
+    pending.requestCompleted = true;
+    _retryAfterApplicationSettingsReturn(pending);
+  }
+
+  bool _settingsReturnIsCurrent(_ApplicationSettingsReturn pending) =>
+      !_disposed &&
+      pending.generation == _generation &&
+      phase == UnifiedScanPhase.idle &&
+      _operation == null &&
+      message?.code == ControllerMessageCode.cameraPermissionRequired;
+
+  void _retryAfterApplicationSettingsReturn(
+    _ApplicationSettingsReturn pending,
+  ) {
+    if (!identical(_applicationSettingsReturn, pending) ||
+        !pending.requestCompleted ||
+        !pending.leftForeground ||
+        !_active) {
+      return;
+    }
+    _applicationSettingsReturn = null;
+    if (!_settingsReturnIsCurrent(pending)) return;
+    scheduleMicrotask(() {
+      if (canStart) unawaited(start());
+    });
+  }
+
   void _notify() {
     if (!_disposed) notifyListeners();
   }
@@ -259,6 +325,7 @@ final class UnifiedScanController extends ChangeNotifier {
 
   Future<void> start({UnifiedScanPurpose? purpose}) async {
     if (!canStart) return;
+    _applicationSettingsReturn = null;
     if (purpose != null) _purpose = purpose;
     final scanPurpose = _purpose;
     _settledOutcome = null;
@@ -777,6 +844,7 @@ final class UnifiedScanController extends ChangeNotifier {
   Future<void> close() => _close();
 
   Future<void> _close({ControllerMessage? message}) {
+    _applicationSettingsReturn = null;
     final current = _operation;
     if (current?.cleanup case final pending?) return pending;
     if (current != null || phase == UnifiedScanPhase.permission) ++_generation;
@@ -988,6 +1056,14 @@ final class UnifiedScanController extends ChangeNotifier {
   void clearTerminalFailure() => _terminalFailure = null;
 
   void onLifecycle(AppLifecycleState state) {
+    final settingsReturn = _applicationSettingsReturn;
+    if (settingsReturn != null && state != AppLifecycleState.resumed) {
+      if (_settingsReturnIsCurrent(settingsReturn)) {
+        settingsReturn.leftForeground = true;
+      } else {
+        _applicationSettingsReturn = null;
+      }
+    }
     _active = state == AppLifecycleState.resumed;
     if (_active) {
       _wake();
@@ -1015,6 +1091,9 @@ final class UnifiedScanController extends ChangeNotifier {
       } else {
         _notify();
       }
+      if (settingsReturn != null) {
+        _retryAfterApplicationSettingsReturn(settingsReturn);
+      }
     } else if (state == AppLifecycleState.inactive) {
       _notify();
     } else if (state != AppLifecycleState.inactive &&
@@ -1030,6 +1109,7 @@ final class UnifiedScanController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _applicationSettingsReturn = null;
     _timeout?.cancel();
     unawaited(_events.cancel());
     unawaited(_selectedHints.cancel());

@@ -61,6 +61,9 @@ class PlatformRecoveryService implements RecoveryService {
         'vault_storage',
         'vault_native',
         'vault_not_empty',
+        'vault_recovery_interrupted',
+        'vault_screen_capture_active',
+        'vault_recovery_screenshot_exposure',
       };
       throw NativeFailure(
         allowed.contains(error.code) ? error.code : 'recovery_unavailable',

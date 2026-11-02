@@ -53,6 +53,14 @@ class PlatformPhraseService implements PhraseService {
       // An unimplemented handler did not admit a native viewing operation.
       throw const NativeFailure('phrase_not_supported');
     } on PlatformException catch (error) {
+      const presentationReasons = {
+        'vault_phrase_interrupted',
+        'vault_screen_capture_active',
+        'vault_recovery_screenshot_exposure',
+      };
+      if (presentationReasons.contains(error.code)) {
+        throw NativeFailure(error.code);
+      }
       throw NativeFailureInfo.fromPlatform(error, NativeOperation.phrase);
     } catch (_) {
       throw const NativeFailure('phrase_unavailable');

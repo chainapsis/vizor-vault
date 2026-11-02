@@ -90,4 +90,27 @@ void main() {
       );
     }
   });
+
+  test(
+    'recovery preserves the stable interruption and capture reasons',
+    () async {
+      for (final code in const [
+        'vault_recovery_interrupted',
+        'vault_screen_capture_active',
+        'vault_recovery_screenshot_exposure',
+      ]) {
+        messenger.setMockMethodCallHandler(
+          channel,
+          (_) async => throw PlatformException(code: code),
+        );
+        await expectLater(
+          PlatformRecoveryService().launch(
+            RecoveryMode.restore,
+            RecoveryProfile.iosKeychain,
+          ),
+          fails(code),
+        );
+      }
+    },
+  );
 }

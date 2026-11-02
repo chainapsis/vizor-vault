@@ -29,6 +29,7 @@ class SharedScanPresentation extends StatelessWidget {
     this.completionVisual,
     this.trailing,
     this.cancelEnabled = true,
+    this.bottomNavigationBar,
   });
 
   final Widget camera;
@@ -43,6 +44,7 @@ class SharedScanPresentation extends StatelessWidget {
   final ScanCompletionVisual? completionVisual;
   final Widget? trailing;
   final bool cancelEnabled;
+  final Widget? bottomNavigationBar;
 
   @override
   Widget build(BuildContext context) {
@@ -95,6 +97,7 @@ class SharedScanPresentation extends StatelessWidget {
             ),
           ),
         ),
+        bottomNavigationBar: bottomNavigationBar,
       ),
     );
   }
