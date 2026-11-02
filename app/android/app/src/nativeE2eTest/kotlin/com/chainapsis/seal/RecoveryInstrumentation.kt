@@ -3679,15 +3679,15 @@ class RecoveryInstrumentation : Instrumentation() {
         // A lost window focus is only inactive. Wait for actual onStop before
         // returning, so this exercises background retirement rather than a
         // transient Home/foreground race that never reaches Flutter paused.
-        await { mainValue { activity.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.CREATED } &&
+        await { activity.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.CREATED &&
             !activity.hasWindowFocus() && !activity.nativeVault.isBusy &&
             !activity.signingRoundRuntimeDiagnostic().getBoolean("ownerPresent") }
         walkthroughCheckpoint("round_background_stopped")
         targetContext.startActivity(Intent(targetContext, E2EMainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
             .putExtra("vaultWalkthroughR3", true))
-        await { mainValue { activity.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED &&
-            activity.hasWindowFocus() } }
+        await { activity.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED &&
+            activity.hasWindowFocus() }
         walkthroughCheckpoint("round_background_return")
         walkthroughAwaitHome(activity, normalUnlock = true)
         awaitFlutter("The remaining requests were cancelled when Vizor Vault left the screen. Check your wallet app before continuing.")
