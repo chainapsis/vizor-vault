@@ -13,18 +13,32 @@ enum NativePolishCapture {
     let style: UIUserInterfaceStyle
     let category: UIContentSizeCategory
   }
-  static let profiles = [
+  static var canvas390: Bool {
+    guard let value = ProcessInfo.processInfo.environment["VAULT_NATIVE_CANVAS_390"] else { return false }
+    precondition(value == "1", "Invalid native canvas profile option")
+    return true
+  }
+  private static let canvasProfiles = [
+    Profile(name: "light", width: 390, height: 844, style: .light, category: .large),
+    Profile(name: "dark", width: 390, height: 844, style: .dark, category: .large),
+  ]
+  private static let defaultProfiles = [
     Profile(name: "light", width: 375, height: 812, style: .light, category: .large),
     Profile(name: "dark", width: 375, height: 812, style: .dark, category: .large),
     Profile(name: "dense-light", width: 320, height: 568, style: .light, category: .accessibilityLarge),
     Profile(name: "dense-dark", width: 320, height: 568, style: .dark, category: .accessibilityLarge),
   ]
-  static let n1Profiles = [
+  static var profiles: [Profile] { canvas390 ? canvasProfiles : defaultProfiles }
+  private static let defaultN1Profiles = [
     Profile(name: "light", width: 390, height: 844, style: .light, category: .large),
     Profile(name: "dark", width: 390, height: 844, style: .dark, category: .large),
     Profile(name: "compact-light", width: 320, height: 740, style: .light, category: .accessibilityLarge),
     Profile(name: "compact-dark", width: 320, height: 740, style: .dark, category: .accessibilityLarge),
   ]
+  static var n1Profiles: [Profile] { canvas390 ? canvasProfiles : defaultN1Profiles }
+  static var supplementaryN1Profiles: [Profile] {
+    canvas390 ? n1Profiles : Array(n1Profiles.dropFirst())
+  }
   static func apply(_ profile: Profile, to controller: UIViewController, setAppearance: Bool = true) {
     if setAppearance { controller.overrideUserInterfaceStyle = profile.style }
     if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
@@ -1099,7 +1113,7 @@ final class RecoveryTests: XCTestCase {
   }
 
   func testSharedFidelityDiceAndRestoreRepresentatives() throws {
-    for profile in NativePolishCapture.n1Profiles.dropFirst() {
+    for profile in NativePolishCapture.supplementaryN1Profiles {
       for mode in [IOSRecoverySession.Mode.restore, .createDice] {
         let shown = expectation(description: "public shared fidelity shown")
         let done = expectation(description: "public shared fidelity closed")

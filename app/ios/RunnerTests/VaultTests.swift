@@ -916,7 +916,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testN1PassphraseEntryEndpoints() throws {
-    for profile in NativePolishCapture.n1Profiles.dropFirst() {
+    for profile in NativePolishCapture.supplementaryN1Profiles {
       let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
         testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
       onMain { coordinator.didBecomeActive() }; create(coordinator)
@@ -953,7 +953,7 @@ final class VaultTests: XCTestCase {
 
   func testPolishRoundFiveNativeThemePresentation() throws {
     for mode in IOSAppAppearance.allCases {
-      for dense in [false, true] {
+      for dense in (NativePolishCapture.canvas390 ? [false] : [false, true]) {
         let suite = "public-theme-capture-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }

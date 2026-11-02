@@ -7961,8 +7961,26 @@ class RecoveryInstrumentation : Instrumentation() {
             record("restore-keep-current-suggestions")
             click(activity, R.id.vault_native_recovery_keep_word)
         }
+        stage = "native catalog $profile restore submit"
         click(activity, R.id.vault_native_recovery_primary); record("restore-protecting")
-        allow(activity)
+        stage = "native catalog $profile restore authorization"
+        try {
+            allow(activity)
+        } catch (failure: Throwable) {
+            runCatching {
+                val original = activity.recoveryResult?.exceptionOrNull()
+                report.putString("catalogRestoreFailure", JSONObject()
+                    .put("schema", "vizor.native-catalog-public-restore-diagnostic.v1")
+                    .put("authorizationDialogShowing", activity.testAuth.dialog?.isShowing == true)
+                    .put("vaultBusy", activity.nativeVault.isBusy)
+                    .put("completionCode", (original as? VaultFailure)?.code?.name)
+                    .put("completionOrigin", JSONArray(original?.stackTrace?.take(8)?.map {
+                        "${it.className}.${it.methodName}:${it.lineNumber}"
+                    } ?: emptyList<String>()))
+                    .put("publicFixtureOnly", true).toString())
+            }
+            throw failure
+        }
         await { activity.recoveryResult != null && recovery() == null && !activity.nativeVault.isBusy }
         activity.recoveryResult!!.getOrThrow()
         if (!polishNativeEntryOnly && polishCaptureIds != setOf("passphrase-space")) {
