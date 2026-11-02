@@ -212,7 +212,7 @@ void main() {
           expect(app.stage, AppStage.shell);
         } else {
           expect(find.text('Protected storage is missing'), findsOneWidget);
-          expect(vaultControl(VaultSemanticIds.settingsEntry), findsOneWidget);
+          expect(vaultControl(VaultSemanticIds.settingsEntry), findsNothing);
         }
         expect(tester.takeException(), isNull);
       },

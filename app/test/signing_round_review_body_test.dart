@@ -478,28 +478,66 @@ void main() {
       final template = (content['members'] as List).single['review'];
       final members = <Map<String, dynamic>>[];
       var recipients = 0;
+      var retained = 0;
+      var funding = 0;
+      String hexBytes(Object? value) => (value as List)
+          .cast<int>()
+          .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+          .join();
+      void applyProducerOutput(
+        Map<String, dynamic> output,
+        Map<String, dynamic> producer,
+      ) {
+        output['action_index'] = producer['action_index'];
+        output['amount_zat'] = producer['amount_zat'];
+        output['address'] = producer['address'];
+        output['receiver_hex'] = hexBytes(producer['receiver']);
+        output['memo_hex'] = hexBytes(producer['memo']);
+        output['memo_kind'] = producer['memo_kind'];
+      }
+
       for (final (index, item) in items.indexed) {
         final native = item['review'] as Map<String, dynamic>;
         final payment = native['external'] as Map<String, dynamic>;
+        final change = native['change'] as Map<String, dynamic>;
+        final producerInput = (native['inputs'] as List).single as Map;
         final review = jsonDecode(jsonEncode(template)) as Map<String, dynamic>;
         final amount = payment['amount_zat'] as int;
+        final changeAmount = change['amount_zat'] as int;
+        final inputAmount = producerInput['value_zat'] as int;
         recipients += amount;
-        final output = (review['outputs'] as List).first;
-        output['amount_zat'] = amount;
-        output['address'] = payment['address'];
-        output['memo_hex'] = (payment['memo'] as List)
-            .cast<int>()
-            .map((b) => b.toRadixString(16).padLeft(2, '0'))
-            .join();
-        output['memo_kind'] = payment['memo_kind'];
-        (review['inputs'] as List).first['value_zat'] = amount + 800000;
+        retained += changeAmount;
+        funding += inputAmount;
+        final outputs = (review['outputs'] as List)
+            .cast<Map<String, dynamic>>();
+        final output = outputs.singleWhere(
+          (value) => value['role'] == 'external_payment',
+        );
+        final retainedOutput = outputs.singleWhere(
+          (value) => value['role'] == 'owned_internal',
+        );
+        applyProducerOutput(output, payment);
+        applyProducerOutput(retainedOutput, change);
+        final inputs = (review['inputs'] as List).cast<Map<String, dynamic>>();
+        final requiredInput = inputs.singleWhere(
+          (value) => value['authorization'] == 'required',
+        );
+        final dummyInput = inputs.singleWhere(
+          (value) => value['authorization'] == 'preauthorized_dummy',
+        );
+        final inputIndex = producerInput['action_index'] as int;
+        requiredInput['action_index'] = inputIndex;
+        requiredInput['value_zat'] = inputAmount;
+        dummyInput['action_index'] = inputIndex == 0 ? 1 : 0;
+        (review['required_signatures'] as List).single['action_index'] =
+            inputIndex;
         review['external_payment_zat'] = amount;
         review['external_debit_zat'] = amount + 10000;
         final balance = (review['pool_balances'] as List).singleWhere(
           (p) => p['pool'] == 'ironwood',
         );
-        balance['input_zat'] = amount + 800000;
-        balance['output_zat'] = amount + 790000;
+        balance['input_zat'] = inputAmount;
+        balance['output_zat'] = amount + changeAmount;
         for (final key in [
           'request_id',
           'request_digest',
@@ -509,7 +547,11 @@ void main() {
         ]) {
           review[key] = (index + 20).toRadixString(16).padLeft(2, '0') * 32;
         }
-        members.add({'global_ordinal': index, 'review': review});
+        members.add({
+          'global_ordinal': index,
+          'change_index_unusual': review['change_index_unusual'],
+          'review': review,
+        });
       }
       source['end_ordinal'] = members.length;
       content['members'] = members;
@@ -518,8 +560,8 @@ void main() {
       final pool = (content['pools'] as List).singleWhere(
         (p) => p['pool'] == 'ironwood',
       );
-      pool['input_zat'] = recipients + members.length * 800000;
-      pool['owned_output_zat'] = members.length * 790000;
+      pool['input_zat'] = funding;
+      pool['owned_output_zat'] = retained;
       pool['external_output_zat'] = recipients;
       pool['net_zat'] = (content['total_leaving_zat'] as int).toString();
       final review = NativeSigningRoundReview.fromNative(

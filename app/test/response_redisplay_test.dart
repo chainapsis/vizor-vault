@@ -718,6 +718,9 @@ void main() {
         expect(find.text(recovery.action), findsOneWidget);
         expect(app.requests.hasOwner, isTrue);
         final terminate = Completer<void>();
+        addTearDown(() {
+          if (!terminate.isCompleted) terminate.complete();
+        });
         service.onTerminate = (_) => terminate.future;
         await tester.tap(
           vaultControl(
@@ -726,6 +729,13 @@ void main() {
                 : VaultSemanticIds.actionOpenSettings,
           ),
         );
+        await tester.pumpAndSettle();
+        expect(find.text('Cancel remaining requests?'), findsOneWidget);
+        expect(service.terminated, isEmpty);
+        expect(app.stage, AppStage.requestReview);
+        expect(app.section, AppSection.home);
+        expect(applicationSettings.calls, 0);
+        await tester.tap(vaultControl(VaultSemanticIds.requestCancelRemaining));
         await tester.pump();
 
         expect(app.stage, AppStage.requestReview);

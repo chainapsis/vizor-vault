@@ -599,6 +599,6 @@ void main() {
     await app.refreshInventory();
     expect(app.stage, AppStage.storageBlocked);
     expect(app.canAttemptRecovery, isFalse);
-    expect(AppCopy.optional(app.recoveryMessage), contains('cleanup'));
+    expect(app.recoveryMessage, AppMessage.setupCleanupUncertain);
   });
 }

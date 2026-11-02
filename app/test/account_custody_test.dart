@@ -176,6 +176,8 @@ void main() {
     app.connectionIntroductionPending = true;
     await app.revealAccount();
     expect(app.accountDisplay, isNotNull);
+    expect(app.connectionIntroductionPending, isTrue);
+    app.accountPresentationShown(app.accountDisplayId!, app.accountDisplay!);
     expect(app.connectionIntroductionPending, isFalse);
     await app.closeAccountReveal();
 

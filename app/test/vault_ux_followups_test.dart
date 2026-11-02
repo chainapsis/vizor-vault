@@ -97,7 +97,9 @@ final class _CaptureNetwork implements NetworkService {
 
 Map<String, dynamic> _migrationReview() {
   Object? nativeValue(Object? value) {
-    if (value is List && value.every((item) => item is int)) {
+    if (value is List &&
+        value.isNotEmpty &&
+        value.every((item) => item is int)) {
       return value
           .cast<int>()
           .map((byte) => byte.toRadixString(16).padLeft(2, '0'))

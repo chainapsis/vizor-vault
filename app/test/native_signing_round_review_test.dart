@@ -34,9 +34,12 @@ void _prepareRoundSession(RecordingSharedSpendService service) {
   );
 }
 
-// Historical native snapshots retain their original provenance. Verify the
-// current Rust JSON projection with the existing project host Python tool.
-Map<String, dynamic> _expectRustProjection(String path) {
+// Historical native snapshots retain their original provenance. Verify both
+// the exact pre-display-field projection and the current Rust JSON bytes.
+Map<String, dynamic> _expectRustProjection(
+  String path, {
+  required String expectedProjectionSha256,
+}) {
   final metadata = jsonDecode(
     File('test/fixtures/fee-warning-projection-provenance.json')
         .readAsStringSync(),
@@ -45,13 +48,38 @@ Map<String, dynamic> _expectRustProjection(String path) {
     (row) => row['target'] == 'app/$path',
   ) as Map<String, dynamic>;
   expect(projection['all_original_values_and_array_order_preserved'], isTrue);
+  final previousProjectionChecksum = Process.runSync('python3', [
+    '-c',
+    '''
+import hashlib, json, pathlib, sys
+value = json.loads(pathlib.Path(sys.argv[1]).read_text())
+content = value["content"]
+content.pop("change_index_unusual")
+for member in content["members"]:
+    member.pop("change_index_unusual")
+    member["review"].pop("change_index_unusual")
+    member["review"].pop("opaque_zero_outputs")
+encoded = json.dumps(value, separators=(",", ":")).encode()
+print(hashlib.sha256(encoded).hexdigest())
+''',
+    path,
+  ]);
+  expect(
+    previousProjectionChecksum.exitCode,
+    0,
+    reason: previousProjectionChecksum.stderr.toString(),
+  );
+  expect(
+    (previousProjectionChecksum.stdout as String).trim(),
+    projection['projection_sha256'],
+  );
   final checksum = Process.runSync('python3', [
     '-c',
     'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())',
     path,
   ]);
   expect(checksum.exitCode, 0, reason: checksum.stderr.toString());
-  expect((checksum.stdout as String).trim(), projection['projection_sha256']);
+  expect((checksum.stdout as String).trim(), expectedProjectionSha256);
   return projection;
 }
 
@@ -70,6 +98,8 @@ void main() {
       ) as Map<String, dynamic>;
       final projection = _expectRustProjection(
         'test/fixtures/signing_round_one_time_mixed_review.json',
+        expectedProjectionSha256:
+            '57184a9d9922173457bf8c8c794af825d7c34022ee3690edc2a3356334db1e02',
       );
       expect(projection['source_sha256'], provenance['sha256']);
       expect(
@@ -167,6 +197,8 @@ void main() {
       ) as Map<String, dynamic>;
       final projection = _expectRustProjection(
         'test/fixtures/signing_round_schema2_review.json',
+        expectedProjectionSha256:
+            '4f756a0ffb7c73be6c12fb5afdae1ee2f2fb3ab8d245d73c16d226b0f575bd54',
       );
       expect(projection['source_sha256'], provenance['sha256']);
       final source = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
@@ -657,6 +689,8 @@ void main() {
   test('decodes the canonical owned-transparent continuation review', () {
     _expectRustProjection(
       'test/fixtures/signing_round_owned_transparent_review.json',
+      expectedProjectionSha256:
+          '1c8aceff0fe36345b92f4b67f4786e98783af6a4b02170bcbb885fb5f57411bc',
     );
     final review = _ownedTransparentReview();
 
