@@ -985,6 +985,7 @@ final class VaultTests: XCTestCase {
           presenter.present(controller, animated: false) { shown.fulfill() }
         }
         wait(for: [shown], timeout: 8)
+        NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
         try polishOnMain {
           XCTAssertEqual(window.overrideUserInterfaceStyle, mode.style)
           XCTAssertTrue(controller.testFirstField.text?.isEmpty != false)
@@ -1056,6 +1057,7 @@ final class VaultTests: XCTestCase {
           presenter.present(controller, animated: false) { shown.fulfill() }
         }
         wait(for: [shown], timeout: 8)
+        NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
         try polishOnMain {
           controller.testFirstField.text = String(repeating: "a", count: 1025)
           controller.testConfirmationField.text = String(repeating: "a", count: 1025)
@@ -1259,6 +1261,7 @@ final class VaultTests: XCTestCase {
         presenter.present(passphrase, animated: false) { passShown.fulfill() }
       }
       wait(for: [passShown], timeout: 8)
+      NativePolishCapture.awaitEntryEndpoint(controller: passphrase, test: self)
       try polishOnMain {
         try NativePolishCapture.record("passphrase-entry", profile: profile, controller: passphrase, test: self)
         XCTAssertTrue(passphrase.testFirstField.isSecureTextEntry)
@@ -1300,6 +1303,7 @@ final class VaultTests: XCTestCase {
         presenter.present(removal, animated: false) { removalReady.fulfill() }
       }
       wait(for: [removalReady], timeout: 8)
+      NativePolishCapture.awaitEntryEndpoint(controller: removal, test: self)
       try polishOnMain {
         try NativePolishCapture.record("remove-native-confirm", profile: profile, controller: removal, test: self)
         let acknowledgment = try XCTUnwrap(NativeRecoveryTestUI.descendants(removal.view).compactMap { $0 as? UIButton }

@@ -1188,6 +1188,7 @@ final class RecoveryTests: XCTestCase {
           ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
         }
         wait(for: [shown], timeout: 8)
+        NativePolishCapture.awaitEntryEndpoint(controller: ui.controller, test: self)
         try onMain {
           NativePolishCapture.apply(profile, to: ui.controller)
           try assertNoInputTimer(ui.controller.view)
@@ -1249,6 +1250,7 @@ final class RecoveryTests: XCTestCase {
         ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
       }
       wait(for: [shown], timeout: 8)
+      NativePolishCapture.awaitEntryEndpoint(controller: ui.controller, test: self)
       try onMain {
         NativePolishCapture.apply(profile, to: ui.controller)
         let nodes = NativeRecoveryTestUI.descendants(ui.controller.view)
@@ -1389,6 +1391,7 @@ final class RecoveryTests: XCTestCase {
           ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
         }
         wait(for: [shown], timeout: 8)
+        NativePolishCapture.awaitEntryEndpoint(controller: ui.controller, test: self)
         try onMain {
           func record(_ id: String) throws { try NativePolishCapture.record(id, profile: profile, controller: ui.controller, test: self) }
           if mode == .restore {
