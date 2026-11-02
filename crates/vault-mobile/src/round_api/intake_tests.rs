@@ -431,13 +431,17 @@ fn wrong_network_request_reports_its_cause_and_drains_before_a_fresh_scan() {
         .join("base-ordinary-ironwood/rounds/000-request.cbor");
     let request = SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap();
     let begun = scan_begin(SpendPolicyV2::provisional(selected), limits()).unwrap();
-    for frame in fragments_with_size(&request, 200) {
-        scan_frame(begun.scan, &frame).unwrap();
+    let frames = fragments_with_size(&request, 200);
+    for frame in &frames[..frames.len() - 1] {
+        scan_frame(begun.scan, frame).unwrap();
     }
-    let hidden = camera_stopped(begun.scan).unwrap();
     assert_eq!(
-        acknowledge_hidden(hidden.hidden).err(),
+        scan_frame(begun.scan, frames.last().unwrap()).err(),
         Some(VaultNativeStatus::NetworkMismatch)
+    );
+    assert_eq!(
+        scan_status(begun.scan).err(),
+        Some(VaultNativeStatus::InvalidHandle)
     );
     {
         let viewing = viewing_api::owner().lock().unwrap();

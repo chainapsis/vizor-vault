@@ -8,6 +8,7 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from unittest import mock
 import warnings
 import zipfile
 
@@ -135,6 +136,27 @@ class CapturePacketTests(unittest.TestCase):
 class ArtifactBoundaryTests(unittest.TestCase):
     def test_expected_source_boundary_is_present(self):
         lane["verify_source_boundary"]()
+
+    def test_creation_factory_still_rejects_production_seed_creation(self):
+        original_root = lane["verify_source_boundary"].__globals__["ROOT"]
+        with tempfile.TemporaryDirectory() as directory:
+            fixture_root = Path(directory)
+            paths = [lane["MAIN_SOURCE"], lane["E2E_SOURCE"], lane["INSTRUMENTATION_SOURCE"],
+                     "app/android/app/build.gradle.kts"]
+            for name in paths:
+                destination = fixture_root / name
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_text((original_root / name).read_text())
+            adapter = fixture_root / lane["E2E_SOURCE"]
+            source = adapter.read_text()
+            # Retain the required restoration/wipe statements, so only the
+            # forbidden creation inside the actual creation factory can reject.
+            source = source.replace("direct.restore(publicMnemonicIndices)",
+                                    "direct.create(); direct.restore(publicMnemonicIndices)", 1)
+            adapter.write_text(source)
+            with mock.patch.dict(lane["verify_source_boundary"].__globals__, ROOT=fixture_root):
+                with self.assertRaisesRegex(RuntimeError, "calls production seed creation"):
+                    lane["verify_source_boundary"]()
 
     def test_test_symbols_are_confined_to_excluded_artifacts(self):
         lane["verify_apk_bytes"](

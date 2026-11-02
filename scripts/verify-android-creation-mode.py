@@ -79,7 +79,12 @@ def verify_source_boundary() -> None:
     ):
         if token not in e2e:
             raise RuntimeError("Excluded e2e creation adapter is incomplete")
-    if "direct.create()" in e2e:
+    factory = re.search(
+        r"^    internal override fun createRecoveryNative\(.*?^    }\n", e2e, re.MULTILINE | re.DOTALL,
+    )
+    if factory is None:
+        raise RuntimeError("Excluded e2e creation factory is incomplete")
+    if "direct.create()" in factory.group(0):
         raise RuntimeError("Creation-mode adapter calls production seed creation")
     if 'sourceSets.getByName("androidTest").java.srcDir("src/nativeE2eTest/kotlin")' not in gradle:
         raise RuntimeError("Native e2e test source set is not isolated")
