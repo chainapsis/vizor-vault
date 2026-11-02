@@ -648,7 +648,8 @@ internal class AndroidSigningRoundAdapter(
                     terminalCallbacks.forEach { it(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(true)) }
                     callbacks.forEach { it(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(true)) }
                     scheduler.main { event(mapOf("version" to 1, "kind" to "sharedSpend", "id" to id,
-                        "phase" to "revoked", "result" to mapOf("code" to if (fault) "storage" else "cancelled"))) }
+                        "phase" to if (fault) "error" else "revoked",
+                        "result" to if (fault) mapOf("code" to "storage") else emptyMap<String, Any?>())) }
                 }
             } }
         }

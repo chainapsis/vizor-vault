@@ -131,6 +131,43 @@ class MainActivityUnifiedClosureTest {
         f.call("handleScanPresentationCall", "acknowledgeScanPresentation", f.presentationArgs())
         assertFalse(f.owner.isCurrent); assertEquals(1, f.viewReleases)
     }
+
+    @Test fun lateTerminalCloseWithoutAnyOwnerRemainsRecognizedAndIdempotent() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val method = MainActivity::class.java.getDeclaredMethod("handleRoundCall", MethodCall::class.java,
+            MethodChannel.Result::class.java).apply { isAccessible = true }
+        val args = mapOf("version" to 1, "id" to "ab".repeat(32))
+        repeat(2) {
+            val reply = Reply()
+            assertEquals(true, method.invoke(activity, MethodCall("terminateSigningOperation", args), reply))
+            assertNull(reply.error)
+            assertEquals(args + ("status" to "absent"), reply.value)
+        }
+    }
+
+    @Test fun lateTerminalCloseStillRejectsMalformedArguments() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val method = MainActivity::class.java.getDeclaredMethod("handleRoundCall", MethodCall::class.java,
+            MethodChannel.Result::class.java).apply { isAccessible = true }
+        val args = mapOf("version" to 1, "id" to "ab".repeat(32))
+        for (invalid in listOf(args + ("version" to 2), args + ("extra" to true), args - "id")) {
+            val reply = Reply()
+            assertEquals(true, method.invoke(activity, MethodCall("terminateSigningOperation", invalid), reply))
+            assertEquals("invalid_argument", reply.error)
+            assertNull(reply.value)
+        }
+    }
+
+    @Test fun lateTerminalCloseDoesNotRetireADifferentLiveRound() {
+        val f = Fixture(withSdk = true)
+        val otherId = "fe".repeat(32)
+        val reply = f.call("handleRoundCall", "terminateSigningOperation", mapOf("version" to 1, "id" to otherId))
+        assertNull(reply.error)
+        assertEquals("absent", (reply.value as Map<*, *>)["status"])
+        assertTrue(f.rounds!!.hasOwner)
+        assertTrue(f.owner.isCurrent)
+        assertTrue(f.cameras.hasOwner)
+    }
     @Test fun readyAdoptionStoppedTransitionInvalidatesPriorNativeAdmissionTickets() {
         val f = Fixture(withSdk = true)
         f.record.close {}; f.stopped()

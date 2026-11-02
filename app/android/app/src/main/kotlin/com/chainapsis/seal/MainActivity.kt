@@ -798,7 +798,9 @@ open class MainActivity : FlutterActivity() {
                 capturedRound
             "concealSharedSpendResponse", "redisplaySharedSpendResponse",
             "cancelSharedSpendReview" -> round
-            "terminateSigningOperation" -> round || capturedRound
+            // Terminal cleanup remains a recognized, exact-id operation after
+            // onPause has already retired the native owner and capture.
+            "terminateSigningOperation" -> true
             "finishSharedSpend" -> round
             "cancelSigningScan" -> round ||
                 (id != null && handle != null && sharedSpends.ownsUnifiedRound(id, handle)) ||

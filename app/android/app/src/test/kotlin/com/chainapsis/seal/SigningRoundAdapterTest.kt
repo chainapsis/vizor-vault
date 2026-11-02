@@ -420,6 +420,34 @@ class SigningRoundAdapterTest {
         assertFalse(f.coordinator.hasOwner)
     }
 
+    @Test fun backgroundResponsePublishesTheExactEmptyRevocationContract() {
+        val f = Fixture()
+        f.response(); f.events.clear(); f.foreground = false
+        f.coordinator.interrupt()
+        f.scheduler.drain()
+        assertFalse(f.coordinator.hasOwner)
+        assertFalse(f.coordinator.hasCleanupFault)
+        val event = f.events.single()
+        assertEquals(setOf("version", "kind", "id", "phase", "result"), event.keys)
+        assertEquals(1, event["version"])
+        assertEquals("sharedSpend", event["kind"])
+        assertEquals(f.id, event["id"])
+        assertEquals("revoked", event["phase"])
+        assertEquals(emptyMap<String, Any?>(), event["result"])
+    }
+
+    @Test fun failedBackgroundCleanupPublishesAStorageErrorInsteadOfRevocation() {
+        val f = Fixture()
+        f.response(); f.events.clear(); f.native.terminalStatus = 1
+        f.coordinator.interrupt()
+        f.scheduler.drain()
+        assertEquals(1, f.native.terminals)
+        assertTrue(f.coordinator.hasCleanupFault)
+        val event = f.events.single()
+        assertEquals("error", event["phase"])
+        assertEquals(mapOf("code" to "storage"), event["result"])
+    }
+
     @Test fun `native progress and physical stop publish the events that advance Flutter`() {
         val f = Fixture()
         val alias = f.coordinator.start(f.id).getOrThrow().handle
