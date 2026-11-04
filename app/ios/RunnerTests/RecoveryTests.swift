@@ -635,6 +635,7 @@ final class RecoveryTests: XCTestCase {
       for closeWithButton in [false, true] {
         let shown = expectation(description: "setup close state shown")
         let done = expectation(description: "setup close result after dismissal")
+        let dismissed = closeWithButton ? nil : expectation(description: "UIKit dismissal completed")
         let native = RecoveryFaultNative(); native.publicDisplay = true
         native.confirmationResults = [
           VaultBackupCheckResult(status: 24, attempts_remaining: 2),
@@ -653,6 +654,12 @@ final class RecoveryTests: XCTestCase {
           }, shown: { shown.fulfill() })
         }
         wait(for: [shown], timeout: 8)
+        let assertConcealed = {
+          let state = "exhausted=\(exhausted), closeWithButton=\(closeWithButton)"
+          XCTAssertTrue(ui.controller.testShieldVisible, state)
+          XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
+            .compactMap { $0 as? IOSSecretWordCell }.allSatisfy { $0.accessibilityValue == nil }, state)
+        }
         try onMain {
           if exhausted {
             try ui.click(IOSNativeCopy.wroteAllRecoveryWords)
@@ -671,15 +678,16 @@ final class RecoveryTests: XCTestCase {
                 $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryCancel
               })
             close.sendActions(for: .touchUpInside)
+            assertConcealed()
           } else {
-            ui.presenter.dismiss(animated: false)
+            ui.presenter.dismiss(animated: false) {
+              assertConcealed()
+              dismissed?.fulfill()
+            }
           }
-          XCTAssertTrue(ui.controller.testShieldVisible)
-          XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
-            .compactMap { $0 as? IOSSecretWordCell }.allSatisfy { $0.accessibilityValue == nil })
           XCTAssertNil(committer.token)
         }
-        wait(for: [done], timeout: 8)
+        wait(for: [done] + (dismissed.map { [$0] } ?? []), timeout: 8)
         onMain {
           ui.controller.close()
           XCTAssertEqual(completions, 1)
