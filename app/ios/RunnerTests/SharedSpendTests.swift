@@ -3119,6 +3119,7 @@ final class SharedSpendTests: XCTestCase {
       var terminalCount = 0
       var now: TimeInterval = 100
       var finishDeadlines: [TimeInterval] = []
+      var redisplayRoundIndex = 0
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
       let coordinator = IOSSigningRoundCoordinator(
@@ -3128,7 +3129,7 @@ final class SharedSpendTests: XCTestCase {
           finishDeadlines.append(deadline); finishCompletion = completion
         },
         redisplay: { _, _, _, _, completion in
-          completion(.success((self.roundFrames(), self.roundLifetime(now: now))))
+          completion(.success((self.roundFrames(roundIndex: redisplayRoundIndex), self.roundLifetime(now: now))))
         },
         frame: { _, _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 },
         concealRequest: { _ in requestRetireCount += 1; return 0 },
@@ -3197,11 +3198,18 @@ final class SharedSpendTests: XCTestCase {
       coordinator.redisplayResponse(id: id) { redisplayFailure = $0.failure }
       XCTAssertEqual(redisplayFailure, .cancelled)
       finishFailure = nil
+      var retriedResponse: [String: Any]?
       coordinator.finish(id: id, reviewId: reviewed!["reviewId"] as! String,
-        binding: reviewed!["binding"] as! String) { finishFailure = $0.failure }
+        binding: reviewed!["binding"] as! String) {
+          finishFailure = $0.failure
+          retriedResponse = try? $0.get()
+        }
       XCTAssertNil(finishFailure, "A fresh approval must reach its native finish callback")
       XCTAssertEqual(finishDeadlines, [136, 136, 136], "Authentication retry retains the original absolute review bound")
+      redisplayRoundIndex = 1
       finishCompletion?(.success((roundReplay(42).response, roundLifetime(now: now))))
+      XCTAssertNil(finishFailure)
+      XCTAssertEqual(retriedResponse?["phase"] as? String, "response")
       XCTAssertEqual(terminalCount, 0)
       }
     }
