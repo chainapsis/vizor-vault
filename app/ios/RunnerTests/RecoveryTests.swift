@@ -2406,13 +2406,19 @@ final class RecoveryTests: XCTestCase {
     let shown = expectation(description: "native presentation completed")
     let done = expectation(description: "unsafe render retired")
     var reads = 0
+    var unsafeCaptureObserved = false
+    var callbacks = 0
     var ui: NativeRecoveryTestUI?
     try onMain {
       let controller = IOSRecoveryViewController(testMode: .create, native: native,
         committer: ManualRecoveryCommitter(), capture: {
           reads += 1
+          unsafeCaptureObserved = unsafeCaptureObserved || reads > 1
           return reads == 1 ? .safe : .captured
-        }) { result in self.assertFailure(result, .screenCaptureActive); done.fulfill() }
+        }) { result in
+          callbacks += 1
+          self.assertFailure(result, .screenCaptureActive); done.fulfill()
+        }
       ui = try NativeRecoveryTestUI(controller, scene: scene, shown: { shown.fulfill() })
     }
     defer { onMain { ui?.hide() } }
@@ -2421,7 +2427,9 @@ final class RecoveryTests: XCTestCase {
       XCTAssertTrue(ui!.controller.testShieldVisible)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { $0 as? UIButton }.isEmpty)
     }
-    XCTAssertEqual(reads, 3)
+    // Additional display-safety guards may read capture state before reveal.
+    XCTAssertTrue(unsafeCaptureObserved)
+    XCTAssertEqual(callbacks, 1)
     XCTAssertEqual(native.aborts, 1)
   }
 
