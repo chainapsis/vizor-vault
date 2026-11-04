@@ -3170,7 +3170,12 @@ extension RecoveryTests {
     wait(for: [shown], timeout: 8)
     try onMain {
       try ui.click(IOSNativeCopy.wroteAllStartingWords)
-      try ui.click(IOSNativeCopy.diceFace(2))
+      let face = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? UIButton }
+        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryDiceFace(2) })
+      XCTAssertEqual(face.accessibilityLabel, IOSNativeCopy.diceFace(2))
+      XCTAssertTrue(face.isEnabled)
+      face.sendActions(for: .touchUpInside)
       let labelsBefore = NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { ($0 as? UILabel)?.text }
       ui.controller.testScreenshotTaken()
       XCTAssertFalse(ui.controller.testShieldVisible)
