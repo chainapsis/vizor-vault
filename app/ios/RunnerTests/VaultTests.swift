@@ -5128,7 +5128,7 @@ final class VaultTests: XCTestCase {
       window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
       controller = IOSPhraseViewController(id: "phrase-focus", coordinator: coordinator,
         storageOwner: try! coordinator.storageGate.reserveOwner()) { result in
-          XCTAssertEqual(result.failure, .cancelled)
+          XCTAssertEqual(result.failure, .phraseInterrupted)
           done.fulfill()
         }
       controller.setTestCapture {
