@@ -728,7 +728,7 @@ final class RecoveryTests: XCTestCase {
         try fillPublicConfirmation(ui)
         try ui.click(IOSNativeCopy.confirmBackupAction)
       }
-      try NativePolishCapture.captureState("backup-confirmation-mismatch", profile: profile, controller: ui.controller, test: self, keyboard: true)
+      try NativePolishCapture.captureState("backup-confirmation-mismatch", profile: profile, controller: ui.controller, test: self)
       try onMain {
         for _ in 0..<2 { try fillPublicConfirmation(ui); try ui.click(IOSNativeCopy.confirmBackupAction) }
         XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { ($0 as? UILabel)?.text }.contains(IOSNativeCopy.confirmationExhausted))
