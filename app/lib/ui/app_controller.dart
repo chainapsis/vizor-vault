@@ -1951,7 +1951,15 @@ class AppController extends ChangeNotifier {
     try {
       if (_disposed || !_active) return;
       outcome = await _recovery.launch(mode, profile);
-      if (_disposed || !_credentialOperationIsCurrent(lease)) {
+      final closedWithoutSaving =
+          outcome == RecoveryOutcome.cancelled ||
+          outcome == RecoveryOutcome.cancelledAfterBackupExhaustion;
+      // A full-screen native presenter can hide the Flutter host while owning
+      // its foreground checks. Preserve its exact, drained no-save result;
+      // a retired credential context still cannot publish setup completion.
+      if (_disposed ||
+          !_privateOwner.owns(lease) ||
+          (!closedWithoutSaving && !_credentialOperationIsCurrent(lease))) {
         outcome = null;
         return;
       }

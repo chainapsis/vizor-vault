@@ -242,6 +242,83 @@ void main() {
     expect(app.recoveryMessage, AppMessage.setupCancelled);
   });
 
+  for (final outcome in [
+    RecoveryOutcome.cancelled,
+    RecoveryOutcome.cancelledAfterBackupExhaustion,
+  ]) {
+    test(
+      'native host concealment preserves the exact unsaved $outcome result',
+      () async {
+        await prepareSetup();
+        final closed = Completer<RecoveryOutcome>();
+        recovery.onLaunch = () => closed.future;
+        final launch = app.launchRecovery(RecoveryMode.create);
+        while (recovery.calls.isEmpty) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        app.onLifecycle(AppLifecycleState.inactive);
+        app.onLifecycle(AppLifecycleState.hidden);
+        app.onLifecycle(AppLifecycleState.resumed);
+        closed.complete(outcome);
+        await launch;
+
+        expect(app.inventory?.state, VaultState.empty);
+        expect(app.setupCompletionSerial, 0);
+        expect(
+          app.stage,
+          outcome == RecoveryOutcome.cancelled
+              ? AppStage.protection
+              : AppStage.welcome,
+        );
+        expect(
+          app.recoveryMessage,
+          outcome == RecoveryOutcome.cancelled
+              ? AppMessage.setupCancelled
+              : null,
+        );
+      },
+    );
+  }
+
+  test('retired credentials still cannot publish setup completion', () async {
+    await prepareSetup();
+    final closed = Completer<RecoveryOutcome>();
+    recovery.onLaunch = () => closed.future;
+    final launch = app.launchRecovery(RecoveryMode.create);
+    while (recovery.calls.isEmpty) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    app.onLifecycle(AppLifecycleState.inactive);
+    app.onLifecycle(AppLifecycleState.hidden);
+    app.onLifecycle(AppLifecycleState.resumed);
+    vault
+      ..state = VaultState.locked
+      ..profile = RecoveryProfile.androidStrongBox.wireId;
+    closed.complete(RecoveryOutcome.completed);
+    await launch;
+
+    expect(app.setupCompletionSerial, 0);
+    expect(app.recoveryMessage, isNot(AppMessage.setupCompleted));
+  });
+
+  test('unsaved exhaustion still requires fresh empty inventory', () async {
+    await prepareSetup();
+    recovery.onLaunch = () async {
+      app.onLifecycle(AppLifecycleState.inactive);
+      app.onLifecycle(AppLifecycleState.hidden);
+      app.onLifecycle(AppLifecycleState.resumed);
+      vault
+        ..state = VaultState.locked
+        ..profile = RecoveryProfile.androidStrongBox.wireId;
+      return RecoveryOutcome.cancelledAfterBackupExhaustion;
+    };
+    await app.launchRecovery(RecoveryMode.create);
+
+    expect(app.stage, AppStage.storageBlocked);
+    expect(app.setupCompletionSerial, 0);
+    expect(app.inventory?.state, VaultState.locked);
+  });
+
   for (final mode in [RecoveryMode.create, RecoveryMode.createDice]) {
     test(
       '${mode.name} interruption returns to Welcome after resumed fresh empty inventory',
