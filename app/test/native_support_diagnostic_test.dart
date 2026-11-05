@@ -40,6 +40,29 @@ void main() {
     }
   });
 
+  test('preserves the fixed phrase screenshot exposure diagnostic', () {
+    final diagnostic = NativeSupportDiagnostic.fromNative({
+      'version': 1,
+      'phase': 'phrase-presentation',
+      'reason': 'recovery-screenshot-exposure',
+    });
+    expect(diagnostic.reason, 'recovery-screenshot-exposure');
+    for (final invalid in [
+      {
+        'version': 1,
+        'phase': 'phrase-presentation',
+        'reason': 'untrusted-provider-text',
+      },
+      {
+        'version': 1,
+        'phase': 'signing-admission',
+        'reason': 'recovery-screenshot-exposure',
+      },
+    ]) {
+      expect(NativeSupportDiagnostic.tryParse(invalid), isNull);
+    }
+  });
+
   test('rejects unknown expanded and mistyped diagnostics', () {
     for (final source in <Object?>[
       null,

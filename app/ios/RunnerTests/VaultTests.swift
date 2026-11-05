@@ -5235,6 +5235,20 @@ final class VaultTests: XCTestCase {
       ["version": 1, "phase": "protected-read", "reason": "IOS-A03"] as NSDictionary)
   }
 
+  func testPhraseScreenshotDiagnosticPreservesOnlyTheFixedExposureReason() {
+    let diagnostics = IOSPhraseDiagnosticTrace()
+    diagnostics.mark("phrase-presentation")
+    diagnostics.fail(IOSVaultFailure.recoveryScreenshotExposure.diagnosticReason)
+    diagnostics.fail("cancelled")
+    XCTAssertEqual(diagnostics.wire as NSDictionary?, [
+      "version": 1, "phase": "phrase-presentation", "reason": "recovery-screenshot-exposure",
+    ] as NSDictionary)
+
+    let unknown = IOSPhraseDiagnosticTrace()
+    unknown.fail("untrusted-provider-text")
+    XCTAssertEqual(unknown.wire?["reason"] as? String, "native")
+  }
+
   func testAddressCheckUsesProcessViewAndVerifiesAllSixOriginalVaultCases() {
     for entry in receiveCases() {
       let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()

@@ -18,6 +18,7 @@ final class IOSPhraseDiagnosticTrace {
     "missing-entitlement", "invalid-parameter", "unexpected-keychain",
     "capture-unsafe", "view-detached", "viewing-absent", "viewing-pending", "viewing-internal",
     "capture-unknown", "capture-detected", "app-inactive", "scene-inactive", "handoff-missing",
+    "recovery-screenshot-exposure",
     "IOS-A00", "IOS-A01", "IOS-A02", "IOS-A03", "IOS-A04", "IOS-A05", "IOS-A06", "IOS-A07",
   ]
   private static let signingPhases: Set<String> = [

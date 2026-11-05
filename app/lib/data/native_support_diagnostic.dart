@@ -147,6 +147,7 @@ final class NativeSupportDiagnostic {
     'capture-unsafe',
     'capture-unknown',
     'capture-detected',
+    'recovery-screenshot-exposure',
     'app-inactive',
     'scene-inactive',
     'handoff-missing',
