@@ -44,6 +44,10 @@ class RecoveryInstrumentation : Instrumentation() {
     private var walkthroughCleanupUncertain = false
     private var walkthroughPhase = "startup"
     private var walkthroughCheckpointCount = 0
+    private val walkthroughLifecycleLock = Any()
+    private val walkthroughLifecycleEvents = JSONArray()
+    private var walkthroughLifecycleTruncated = false
+    private var walkthroughLifecycleCollectionFailed = false
     private val walkthroughCheckpoints = JSONArray()
     private val walkthroughCaptures = JSONArray()
     private var walkthroughResponseObservation: JSONObject? = null
@@ -759,6 +763,49 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
+    private fun recordWalkthroughLifecycle(activity: Activity, event: String) {
+        if (walkthroughCase == null || activity !is E2EMainActivity) return
+        // Test-only lifecycle metadata; never inspect views, words or exception messages.
+        val entry = runCatching {
+            JSONObject().put("event", event)
+                .put("activityIdentity", System.identityHashCode(activity))
+                .put("taskId", activity.taskId)
+                .put("elapsedRealtimeMillis", SystemClock.elapsedRealtime())
+        }.getOrNull()
+        synchronized(walkthroughLifecycleLock) {
+            if (entry == null) walkthroughLifecycleCollectionFailed = true
+            else if (walkthroughLifecycleEvents.length() < 32) walkthroughLifecycleEvents.put(entry)
+            else walkthroughLifecycleTruncated = true
+        }
+    }
+
+    private fun walkthroughLifecycleEvidence(): JSONObject = synchronized(walkthroughLifecycleLock) {
+        JSONObject().put("limit", 32)
+            .put("events", JSONArray(walkthroughLifecycleEvents.toString()))
+            .put("truncated", walkthroughLifecycleTruncated)
+            .put("collectionFailed", walkthroughLifecycleCollectionFailed)
+    }
+
+    override fun callActivityOnResume(activity: Activity) {
+        super.callActivityOnResume(activity)
+        recordWalkthroughLifecycle(activity, "onResume")
+    }
+
+    override fun callActivityOnPause(activity: Activity) {
+        super.callActivityOnPause(activity)
+        recordWalkthroughLifecycle(activity, "onPause")
+    }
+
+    override fun callActivityOnUserLeaving(activity: Activity) {
+        super.callActivityOnUserLeaving(activity)
+        recordWalkthroughLifecycle(activity, "onUserLeaving")
+    }
+
+    override fun callActivityOnDestroy(activity: Activity) {
+        super.callActivityOnDestroy(activity)
+        recordWalkthroughLifecycle(activity, "onDestroy")
+    }
+
     override fun callActivityOnStop(activity: Activity) {
         super.callActivityOnStop(activity)
         if (signingFaultsPath && activity === currentActivity &&
@@ -767,6 +814,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.signingFaultControl.record("backgroundActivityStopped")
             signingFaultStoppedActivity.set(activity)
         }
+        recordWalkthroughLifecycle(activity, "onStop")
     }
 
     private var fixtureNetworkTarget = 1
@@ -3333,7 +3381,10 @@ class RecoveryInstrumentation : Instrumentation() {
             })).put("vaultFailureCode", (error as? VaultFailure)?.code?.name ?: JSONObject.NULL)
             runCatching {
                 currentActivity?.let { activity -> mainValue {
-                    failureDiagnostic!!.put("generatedCreateCount", activity.walkthroughGeneratedCreates())
+                    failureDiagnostic!!.put("currentActivityIdentity", System.identityHashCode(activity))
+                        .put("currentActivityTaskId", activity.taskId)
+                        .put("failureElapsedRealtimeMillis", SystemClock.elapsedRealtime())
+                        .put("generatedCreateCount", activity.walkthroughGeneratedCreates())
                         .put("backupCheckCount", activity.walkthroughBackupChecks().size)
                     runCatching { activity.walkthroughRecoveryDiagnostic() }
                         .onSuccess { failureDiagnostic!!.put("nativeRecoveryStateAtFailure", it) }
@@ -3397,6 +3448,7 @@ class RecoveryInstrumentation : Instrumentation() {
         .put("schema", "vizor.android-walkthrough-r3.v1").put("scenario", walkthroughCase)
         .put("status", status).put("phase", walkthroughPhase).put("processId", android.os.Process.myPid())
         .put("checkpoints", walkthroughCheckpoints).put("syntheticCustody", true)
+        .put("activityLifecycle", walkthroughLifecycleEvidence())
         .put("optionalCaptures", walkthroughCaptures)
         .put("responseObservation", walkthroughResponseObservation ?: JSONObject.NULL)
         .put("syntheticAuthentication", true).put("realOsVaultAuthentication", false)
