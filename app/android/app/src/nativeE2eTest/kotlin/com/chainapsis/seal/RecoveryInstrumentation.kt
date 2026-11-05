@@ -44,6 +44,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var walkthroughCleanupUncertain = false
     private var walkthroughPhase = "startup"
     private var walkthroughCheckpointCount = 0
+    @Volatile private var walkthroughResumedActivity: E2EMainActivity? = null
     private val walkthroughLifecycleLock = Any()
     private val walkthroughLifecycleEvents = JSONArray()
     private var walkthroughLifecycleTruncated = false
@@ -765,6 +766,9 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun recordWalkthroughLifecycle(activity: Activity, event: String) {
         if (walkthroughCase == null || activity !is E2EMainActivity) return
+        if (event == "onResume") walkthroughResumedActivity = activity
+        else if (event in setOf("onPause", "onStop", "onDestroy", "onUserLeaving") &&
+            walkthroughResumedActivity === activity) walkthroughResumedActivity = null
         // Test-only lifecycle metadata; never inspect views, words or exception messages.
         val entry = runCatching {
             JSONObject().put("event", event)
@@ -3541,6 +3545,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val activity = checkNotNull(currentActivity)
         val index = ++walkthroughCheckpointCount
         val entry = JSONObject().put("phase", phase).put("index", index)
+            .put("activityIdentity", System.identityHashCode(activity)).put("taskId", activity.taskId)
             .put("processId", android.os.Process.myPid()).put("sensitive", walkthroughSensitive)
             .put("publicFixture", walkthroughPublicFixture)
             .put("screenshotAllowed", !walkthroughSensitive && walkthroughPublicFixture)
@@ -3630,10 +3635,10 @@ class RecoveryInstrumentation : Instrumentation() {
         }).toString(2))
     }
 
-    private fun walkthroughRecovery(activity: E2EMainActivity, scenario: String) {
+    private fun walkthroughRecovery(initialActivity: E2EMainActivity, scenario: String) {
         walkthroughSensitive = true
         walkthroughPhase = "created_setup_entry"
-        launchFlutterCreation(activity) // Real Created entropy; no public restore replacement.
+        val activity = launchFlutterCreation(initialActivity) // Real Created entropy; no public restore replacement.
         walkthroughPhase = "actual_created_words"
         await { activity.walkthroughGeneratedCreates() == 1 && activity.hasDirectDiceWords() }
         if (scenario in setOf("words-home", "words-screen-off", "kill-words")) {
@@ -6313,14 +6318,35 @@ class RecoveryInstrumentation : Instrumentation() {
         return activity
     }
 
-    private fun launchFlutterCreation(activity: E2EMainActivity) {
+    private fun launchFlutterCreation(activity: E2EMainActivity): E2EMainActivity {
         stage = "Flutter bootstrap and preparation"
         clickFlutter(FlutterControlId.SETUP_CREATE)
         clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
         clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
+        var owner = activity
+        if (walkthroughCase != null) {
+            // Public bootstrap can replace the Activity returned by startActivitySync.
+            // Bind once before native words exist, then keep that exact owner through cleanup.
+            awaitFlutterActions(FlutterControlId.SETUP_CREATE)
+            await {
+                val resumed = walkthroughResumedActivity
+                if (resumed == null || resumed.taskId != activity.taskId ||
+                    resumed.isFinishing || resumed.isDestroyed || !resumed.hasWindowFocus()) false
+                else { owner = resumed; true }
+            }
+            mainNow {
+                check(owner.walkthroughR3)
+                check(owner.walkthroughGeneratedCreates() == 0 && !owner.hasDirectDiceWords())
+                check(!owner.nativeVault.isBusy && !owner.nativeVault.hasCleanupFault)
+                check(AndroidVaultStorageGate.process.observationTicket() != null)
+            }
+            currentActivity = owner
+            walkthroughCheckpoint("created_owner_bound_before_native")
+        }
         stage = "Flutter creation launch"
         clickFlutter(FlutterControlId.SETUP_CREATE)
-        await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+        await { descendants(owner.window.decorView).any { it is AndroidRecoveryOverlay } }
+        return owner
     }
 
     private fun launchFlutterRestorationFromPreparation(activity: E2EMainActivity) {
