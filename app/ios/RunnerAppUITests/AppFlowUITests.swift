@@ -196,6 +196,15 @@ final class AppFlowUITests: XCTestCase {
     // All app assertions below occur after concealment and exact native cleanup.
     if selected == "mismatch-save" {
       waitForLockedHome()
+    } else if selected == "exhaust-restart" || selected == "show-again" {
+      // Cancelling a fresh, unexhausted draft is ordinary setup cancellation.
+      // Only closing the exhausted draft itself returns silently to Welcome.
+      wait("Device protection")
+      wait("This phone can protect your wallet")
+      wait("Vault setup cancelled.")
+      let create = uniqueAction(identifier: "vault.setup.create")
+      XCTAssertEqual(create?.label, "Create wallet")
+      XCTAssertTrue(create?.isEnabled == true && create?.isHittable == true)
     } else {
       waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
       if selected == "exhaust-close" {
