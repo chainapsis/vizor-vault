@@ -92,8 +92,7 @@ abstract final class AppCopy {
     AppMessage.unifiedScanCleanup => 'Vizor Vault could not finish closing this scan. Close and reopen the app.',
     AppMessage.sharedRequestCleanup => 'Vizor Vault could not finish closing this step. Close and reopen the app.',
     AppMessage.remainingRequestsCancelled => 'The remaining requests were cancelled when Vizor Vault left the screen. Check your wallet app before continuing.',
-    AppMessage.responseHiddenCheckWallet =>
-      'The response QR was closed. Check your wallet app before signing this request again.',
+    AppMessage.responseHiddenCheckWallet => 'The response QR was closed. Check your wallet app before signing this request again.',
     AppMessage.addressCleanup => 'Private address cleanup could not be confirmed. Close and reopen the app before continuing.',
   };
 }

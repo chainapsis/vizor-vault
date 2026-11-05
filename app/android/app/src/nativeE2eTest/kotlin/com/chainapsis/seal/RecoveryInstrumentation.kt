@@ -3593,7 +3593,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!activity.hasDirectDiceWords())
             walkthroughSensitive = false
             awaitFlutterScreen(FlutterScreenId.WELCOME)
-            awaitFlutter("Wallet setup was interrupted. The unfinished app draft was discarded. Start setup again.")
+            awaitFlutter("Wallet setup stopped when Vizor Vault left the screen. Nothing was saved. Start setup again.")
             check(mainValue { activity.window.attributes.flags and
                 android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON == 0 })
             return
@@ -3618,10 +3618,20 @@ class RecoveryInstrumentation : Instrumentation() {
             walkthroughSensitive = false
             if (scenario != "backup-exhaust-restart") {
                 awaitFlutterScreen(FlutterScreenId.WELCOME)
+                awaitFlutterActions(FlutterControlId.SETUP_CREATE)
                 check(flutterNode("Vault setup cancelled.") == null)
-                check(flutterNode("Wallet setup was interrupted. The unfinished app draft was discarded. Start setup again.") == null)
-                check(!Files.exists(activity.testRoot.resolve("vault/vault.bin")))
+            } else {
+                // A fresh, unexhausted draft uses ordinary cancellation. Observe
+                // Flutter publication before instrumentation can close the app.
+                awaitFlutter("Device protection")
+                revealFlutter("Vault setup cancelled.")
+                awaitFlutterActions(FlutterControlId.SETUP_CREATE)
+                check(flutterScreenNode(FlutterScreenId.WELCOME) == null)
             }
+            check(flutterNode("Wallet setup stopped when Vizor Vault left the screen. Nothing was saved. Start setup again.") == null)
+            check(!Files.exists(activity.testRoot.resolve("vault/vault.bin")))
+            walkthroughCheckpoint("backup_final_flutter_" +
+                if (scenario == "backup-exhaust-restart") "protection_cancelled" else "welcome_silent")
             return
         }
         if (scenario in setOf("backup-retry-save", "backup-show-again")) {

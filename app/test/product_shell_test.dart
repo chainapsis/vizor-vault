@@ -1188,41 +1188,42 @@ void main() {
       },
     );
 
-    testWidgets('connection introduction precedes the hidden-response reminder', (
-      tester,
-    ) async {
-      await pumpLockedHome(tester);
-      final app = tester
-          .widget<ProductShell>(find.byType(ProductShell))
-          .controller;
-      app
-        ..connectionIntroductionPending = true
-        ..recoveryMessage = AppMessage.responseHiddenCheckWallet
-        ..notifyListeners();
-      await tester.pumpAndSettle();
+    testWidgets(
+      'connection introduction precedes the hidden-response reminder',
+      (tester) async {
+        await pumpLockedHome(tester);
+        final app = tester
+            .widget<ProductShell>(find.byType(ProductShell))
+            .controller;
+        app
+          ..connectionIntroductionPending = true
+          ..recoveryMessage = AppMessage.responseHiddenCheckWallet
+          ..notifyListeners();
+        await tester.pumpAndSettle();
 
-      expect(
-        find.byKey(const ValueKey('home-guidance-introduction')),
-        findsOneWidget,
-      );
-      expect(
-        find.text(
-          'The response QR was closed. Check your wallet app before signing this request again.',
-        ),
-        findsNothing,
-      );
+        expect(
+          find.byKey(const ValueKey('home-guidance-introduction')),
+          findsOneWidget,
+        );
+        expect(
+          find.text(
+            'The response QR was closed. Check your wallet app before signing this request again.',
+          ),
+          findsNothing,
+        );
 
-      app
-        ..connectionIntroductionPending = false
-        ..notifyListeners();
-      await tester.pumpAndSettle();
-      expect(
-        find.text(
-          'The response QR was closed. Check your wallet app before signing this request again.',
-        ),
-        findsOneWidget,
-      );
-    });
+        app
+          ..connectionIntroductionPending = false
+          ..notifyListeners();
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            'The response QR was closed. Check your wallet app before signing this request again.',
+          ),
+          findsOneWidget,
+        );
+      },
+    );
 
     testWidgets('presents the actual account above its signing hero', (
       tester,
