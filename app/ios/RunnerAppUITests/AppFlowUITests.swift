@@ -5033,9 +5033,34 @@ final class AppFlowUITests: XCTestCase {
           }
       }
     }
+    var publicWelcomeFacts = ""
+    if active.count != 1, identifier == "vault.screen.welcome", r3CreatedCase != nil {
+      // This runs only before the first Create tap or after the native CLOSED
+      // barrier. Query fixed public roles, never a hierarchy or word contents.
+      func geometry(_ candidate: XCUIElement) -> [String: Any] {
+        guard candidate.exists else { return ["exists": false] }
+        let frame = candidate.frame
+        return ["exists": true, "type": candidate.elementType.rawValue,
+          "enabled": candidate.isEnabled, "hittable": candidate.isHittable,
+          "frame": [frame.minX, frame.minY, frame.width, frame.height]]
+      }
+      let facts: [String: Any] = [
+        "screen": geometry(screen),
+        "title": app.descendants(matching: .any).matching(
+          NSPredicate(format: "label == %@", "Vizor Vault"))
+          .allElementsBoundByIndex.prefix(4).map(geometry),
+        "createRole": geometry(element(identifier: "vault.setup.create")),
+        "createButtons": app.buttons.matching(
+          NSPredicate(format: "label == %@", "Create wallet"))
+          .allElementsBoundByIndex.prefix(4).map(geometry),
+        "app": geometry(app),
+      ]
+      if let data = try? JSONSerialization.data(withJSONObject: facts, options: [.sortedKeys]),
+         let text = String(data: data, encoding: .utf8) { publicWelcomeFacts = " Public geometry: " + text }
+    }
     XCTAssertEqual(
       active.count, 1,
-      "Active screen \(identifier) must contain one hittable copy witness: \(expectedText)"
+      "Active screen \(identifier) must contain one hittable copy witness: \(expectedText)" + publicWelcomeFacts
     )
   }
   @discardableResult
