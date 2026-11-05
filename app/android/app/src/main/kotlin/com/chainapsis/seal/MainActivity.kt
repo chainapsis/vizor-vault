@@ -121,8 +121,29 @@ open class MainActivity : FlutterActivity() {
     override fun shouldHandleDeeplinking(): Boolean = false
     override fun shouldDestroyEngineWithHost(): Boolean = true
     override fun shouldRestoreAndSaveState(): Boolean = true
+    private var pendingSetupInterruption: RecoverySetupInterruption? = null
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onRetainNonConfigurationInstance(): Any? = pendingSetupInterruption
+
     override fun onNewIntent(intent: Intent) {
+        pendingSetupInterruption = null
         super.onNewIntent(vaultLauncherIntent(componentName))
+    }
+
+    internal fun acknowledgeSetupInterruption(arguments: Any?): Map<String, Any>? {
+        val request = arguments as? Map<*, *> ?: return null
+        if (request.keys != setOf("version", "code") || request["version"] !is Int || request["version"] != 1 ||
+            request["code"] != RecoverySetupInterruption.INTERRUPTED.wireCode) return null
+        val pending = pendingSetupInterruption != null
+        pendingSetupInterruption = null
+        return mapOf("version" to 1, "status" to if (pending) "acknowledged" else "absent")
+    }
+
+    internal fun inventoryWithSetupInterruption(inventory: AndroidVaultInventory): Map<String, Any> {
+        if (inventory.state != VaultInventoryState.EMPTY) pendingSetupInterruption = null
+        val code = pendingSetupInterruption?.wireCode
+        return if (code == null) inventory.wire() else inventory.wire() + ("setupInterruption" to code)
     }
     override fun onUserInteraction() {
         super.onUserInteraction()
@@ -138,6 +159,7 @@ open class MainActivity : FlutterActivity() {
     @Volatile private var nativeScope: NativeScope? = null
     private fun reserveScope(kind: ScopeKind, id: String): NativeScope {
         if (nativeScope != null) throw VaultFailure(VaultFailureCode.BUSY)
+        pendingSetupInterruption = null
         val generation = ScanCaptureRootGeneration.next()
         return NativeScope(kind, id, AndroidVaultStorageGate.process.reserveOwner(), generation).also { nativeScope = it }
     }
@@ -1130,7 +1152,9 @@ open class MainActivity : FlutterActivity() {
             if (!reported) {
                 reported = true
                 val outcome = presentationFailure ?: result
-                finishScope(scope, (outcome.exceptionOrNull() as? VaultFailure)?.code != VaultFailureCode.STORAGE && !nativeVault.hasCleanupFault) { completion(outcome) }
+                val verified = (outcome.exceptionOrNull() as? VaultFailure)?.code != VaultFailureCode.STORAGE && !nativeVault.hasCleanupFault
+                finishScope(scope, verified) { completion(outcome) }
+                pendingSetupInterruption = RecoverySetupInterruption.confirmed(mode, outcome, verified && nativeScope == null)
             }
         }
         try {
@@ -1249,7 +1273,9 @@ open class MainActivity : FlutterActivity() {
         AppAppearance.applyWindowBackground(this)
     }
 
+    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
+        pendingSetupInterruption = lastNonConfigurationInstance as? RecoverySetupInterruption
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= 31) {
             window.setHideOverlayWindows(true)
@@ -1907,6 +1933,11 @@ open class MainActivity : FlutterActivity() {
                         if (id == null) result.error("invalid_argument", "Invalid QR presentation closure.", null)
                         else result.success(mapOf("version" to 1, "id" to id, "status" to if (qrPresentation.end(id)) "ended" else "absent"))
                     }
+                    "acknowledgeSetupInterruption" -> {
+                        val response = acknowledgeSetupInterruption(call.arguments)
+                        if (response == null) result.error("invalid_argument", "Invalid setup interruption acknowledgement.", null)
+                        else result.success(response)
+                    }
                     "vaultInventory" -> {
                         if (call.arguments != null) result.error("invalid_argument", "Vault inventory takes no arguments.", null)
                         else if (custodyFault) result.error("vault_storage", "Custody cleanup was not confirmed.", null)
@@ -1923,9 +1954,10 @@ open class MainActivity : FlutterActivity() {
                                         result.error("vault_inactive", "Vault inventory was interrupted.", null)
                                     else if (inventory.state == VaultInventoryState.LOCKED) {
                                         val failure = nativeVault.viewingInventoryFailure()
+                                        pendingSetupInterruption = null
                                         if (failure == null) result.success(inventory.wire())
                                         else result.error(vaultChannelCode(failure), "Vault access is unavailable.", null)
-                                    } else result.success(inventory.wire())
+                                    } else result.success(inventoryWithSetupInterruption(inventory))
                                 }
                             }
                         }
@@ -2193,6 +2225,7 @@ open class MainActivity : FlutterActivity() {
         accountExpiry?.let(accountHandler::removeCallbacks)
         accountExpiry = null
         recoveryOverlay?.interrupt()
+        if (!isChangingConfigurations) pendingSetupInterruption = null
         phraseOverlay?.interrupt()
         passphraseOverlay?.close()
         reviewScans.interrupt()

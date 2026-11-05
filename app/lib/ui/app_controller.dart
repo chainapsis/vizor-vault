@@ -819,6 +819,36 @@ class AppController extends ChangeNotifier {
   bool _networkVerified = false;
   RecoveryProfile? selectedProfile;
   AppMessage? recoveryMessage;
+  Object? _setupInterruptionReceipt;
+  bool _setupInterruptionAckInFlight = false;
+
+  Object? get setupInterruptionReceipt =>
+      stage == AppStage.welcome &&
+          recoveryMessage == AppMessage.recoveryInterrupted
+      ? _setupInterruptionReceipt
+      : null;
+
+  Future<void> acknowledgeSetupInterruption() async {
+    if (_disposed ||
+        !_active ||
+        setupInterruptionReceipt == null ||
+        _setupInterruptionAckInFlight) {
+      return;
+    }
+    final navigation = _navigationEpoch;
+    _setupInterruptionAckInFlight = true;
+    try {
+      await _vault.acknowledgeSetupInterruption();
+      if (!_disposed && navigation == _navigationEpoch) {
+        _setupInterruptionReceipt = null;
+      }
+    } on NativeFailure {
+      // A later inventory observation may offer the unconsumed result again.
+    } finally {
+      _setupInterruptionAckInFlight = false;
+    }
+  }
+
   UnifiedScanFailureNotice? _unifiedScanFailureNotice;
   UnifiedScanFailureNotice? get unifiedScanFailureNotice =>
       _unifiedScanFailureNotice;
@@ -1633,6 +1663,12 @@ class AppController extends ChangeNotifier {
       } else {
         _failHomePresentationRefresh();
       }
+    }
+    if (observed?.setupInterrupted == true &&
+        (stage == AppStage.welcome ||
+            recoveryMessage == AppMessage.recoveryInterrupted)) {
+      recoveryMessage = AppMessage.recoveryInterrupted;
+      _setupInterruptionReceipt = Object();
     }
     ++_completedInventorySerial;
     notifyListeners();

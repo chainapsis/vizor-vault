@@ -39,6 +39,16 @@ class MemoryVaultService implements VaultService {
   bool? recoveryEligible;
   Future<VaultInventory> Function()? onInventory;
   Future<VaultInventory> Function()? onInspect;
+  bool setupInterrupted = false;
+  int setupInterruptionAcknowledgements = 0;
+  Future<void> Function()? onAcknowledgeSetupInterruption;
+  @override
+  Future<void> acknowledgeSetupInterruption() async {
+    await onAcknowledgeSetupInterruption?.call();
+    setupInterruptionAcknowledgements++;
+    setupInterrupted = false;
+  }
+
   int inspections = 0;
   int authenticatedInspections = 0;
   Future<void> Function()? onVerifyNetwork;
@@ -59,6 +69,7 @@ class MemoryVaultService implements VaultService {
       'state': state.name,
       if (profile != null) 'profile': profile,
       'recoveryEligible': recoveryEligible ?? state == VaultState.locked,
+      if (setupInterrupted) 'setupInterruption': 'vault_recovery_interrupted',
     });
   }
 }

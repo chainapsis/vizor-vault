@@ -2,21 +2,25 @@ import 'package:vault/ui/copy/vault_copy.dart';
 
 import 'dart:async';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
 
 import 'support/custody_fakes.dart';
+import 'support/design_capture.dart' show loadCaptureFonts;
 import 'support/address_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/passphrase_fakes.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadCaptureFonts);
   late CustodyObservationNative native;
   late VaultController signer;
   late MemoryVaultService vault;
@@ -631,4 +635,83 @@ void main() {
     expect(app.canAttemptRecovery, isFalse);
     expect(app.recoveryMessage, AppMessage.setupCleanupUncertain);
   });
+  test('restored interruption waits for consumption and coalesces acknowledgements', () async {
+    vault.setupInterrupted = true;
+    await app.refreshInventory();
+    expect(app.stage, AppStage.welcome);
+    expect(app.recoveryMessage, AppMessage.recoveryInterrupted);
+    expect(app.setupInterruptionReceipt, isNotNull);
+    expect(vault.setupInterruptionAcknowledgements, 0);
+    final firstReceipt = app.setupInterruptionReceipt;
+    await app.refreshInventory();
+    expect(app.setupInterruptionReceipt, isNot(same(firstReceipt)));
+    final gate = Completer<void>();
+    var attempts = 0;
+    vault.onAcknowledgeSetupInterruption = () {
+      attempts++;
+      return gate.future;
+    };
+    final first = app.acknowledgeSetupInterruption();
+    final duplicate = app.acknowledgeSetupInterruption();
+    expect(attempts, 1);
+    gate.complete();
+    await Future.wait([first, duplicate]);
+    expect(vault.setupInterruptionAcknowledgements, 1);
+    expect(app.setupInterruptionReceipt, isNull);
+    await app.refreshInventory();
+    expect(app.setupInterruptionReceipt, isNull);
+    expect(app.recoveryMessage, AppMessage.recoveryInterrupted);
+  });
+
+  test(
+    'failed notice ACK remains available for a later fresh observation',
+    () async {
+      vault.setupInterrupted = true;
+      await app.refreshInventory();
+      vault.onAcknowledgeSetupInterruption = () =>
+          Future.error(const NativeFailure('vault_inactive'));
+      await app.acknowledgeSetupInterruption();
+      expect(app.setupInterruptionReceipt, isNotNull);
+      expect(vault.setupInterruptionAcknowledgements, 0);
+      vault.onAcknowledgeSetupInterruption = null;
+      await app.refreshInventory();
+      await app.acknowledgeSetupInterruption();
+      expect(vault.setupInterruptionAcknowledgements, 1);
+      expect(app.setupInterruptionReceipt, isNull);
+    },
+  );
+
+  test('leaving Welcome cannot acknowledge an undisplayed notice', () async {
+    vault.setupInterrupted = true;
+    await app.refreshInventory();
+    app.begin();
+    await app.acknowledgeSetupInterruption();
+    expect(app.setupInterruptionReceipt, isNull);
+    expect(vault.setupInterruptionAcknowledgements, 0);
+  });
+
+  testWidgets(
+    'Welcome renders the approved interruption notice before consuming it',
+    (tester) async {
+      vault.setupInterrupted = true;
+      await app.refreshInventory();
+      expect(vault.setupInterruptionAcknowledgements, 0);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Wallet setup stopped when Vizor Vault left the screen. Nothing was saved. Start setup again.',
+        ),
+        findsOneWidget,
+      );
+      expect(vault.setupInterruptionAcknowledgements, 1);
+      expect(app.setupInterruptionReceipt, isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }

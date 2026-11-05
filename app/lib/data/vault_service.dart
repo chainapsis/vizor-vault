@@ -78,6 +78,7 @@ class VaultInventory {
     this.profile,
     this.inspectionCode,
     this.recoveryEligible,
+    this.setupInterrupted,
   );
 
   factory VaultInventory.fromNative(Map<String, dynamic> source) {
@@ -87,6 +88,7 @@ class VaultInventory {
       'profile',
       'inspectionCode',
       'recoveryEligible',
+      'setupInterruption',
     };
     if (source['version'] is! int ||
         source['version'] != 1 ||
@@ -126,15 +128,23 @@ class VaultInventory {
     if (inspectionCode != null && inspectionCode.state != state) {
       throw const NativeFailure('invalid_vault_inventory');
     }
+    final setupInterrupted = source.containsKey('setupInterruption');
+    if (setupInterrupted &&
+        (source['setupInterruption'] != 'vault_recovery_interrupted' ||
+            state != VaultState.empty)) {
+      throw const NativeFailure('invalid_vault_inventory');
+    }
     return VaultInventory._(
       state,
       profile as String?,
       inspectionCode,
       recoveryEligible,
+      setupInterrupted,
     );
   }
 
   final VaultState state;
+  final bool setupInterrupted;
   final String? profile;
   final VaultInspectionCode? inspectionCode;
 
@@ -147,6 +157,7 @@ abstract interface class VaultService {
   Future<void> verifyNetwork();
   Future<VaultInventory> inventory();
   Future<VaultInventory> inspect();
+  Future<void> acknowledgeSetupInterruption();
 }
 
 class PlatformVaultService implements VaultService {
@@ -160,6 +171,27 @@ class PlatformVaultService implements VaultService {
 
   @override
   Future<VaultInventory> inspect() => _observe('vaultInspect');
+
+  @override
+  Future<void> acknowledgeSetupInterruption() async {
+    try {
+      final response = await _channel.invokeMapMethod<String, dynamic>(
+        'acknowledgeSetupInterruption',
+        {'version': 1, 'code': 'vault_recovery_interrupted'},
+      );
+      if (response == null ||
+          response.length != 2 ||
+          response['version'] is! int ||
+          response['version'] != 1 ||
+          !const {'acknowledged', 'absent'}.contains(response['status'])) {
+        throw const NativeFailure('invalid_setup_interruption_ack');
+      }
+    } on NativeFailure {
+      rethrow;
+    } catch (_) {
+      throw const NativeFailure('setup_interruption_ack_unavailable');
+    }
+  }
 
   Future<VaultInventory> _observe(String method) async {
     try {

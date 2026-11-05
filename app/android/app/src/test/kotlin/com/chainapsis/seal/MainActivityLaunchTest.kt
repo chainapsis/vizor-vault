@@ -12,6 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.util.ReflectionHelpers
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -62,4 +63,51 @@ class MainActivityLaunchTest {
         assertNull(forwarded.clipData)
         assertEquals(0, forwarded.flags)
     }
+    @Test fun configurationNoticeIsRepeatedUntilExactAckThenAbsentFromRetention() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val empty = AndroidVaultInventory(VaultInventoryState.EMPTY)
+        assertNull(activity.onRetainNonConfigurationInstance())
+        ReflectionHelpers.setField(activity, "pendingSetupInterruption", RecoverySetupInterruption.INTERRUPTED)
+        assertSame(RecoverySetupInterruption.INTERRUPTED, activity.onRetainNonConfigurationInstance())
+        repeat(2) {
+            assertEquals("vault_recovery_interrupted", activity.inventoryWithSetupInterruption(empty)["setupInterruption"])
+        }
+        val ack = mapOf("version" to 1, "code" to "vault_recovery_interrupted")
+        for (invalid in listOf(null, emptyMap<String, Any>(), ack + ("version" to 1.0),
+            ack + ("version" to 2), ack + ("code" to "vault_native"), ack + ("extra" to true))) {
+            assertNull(activity.acknowledgeSetupInterruption(invalid))
+            assertSame(RecoverySetupInterruption.INTERRUPTED, activity.onRetainNonConfigurationInstance())
+        }
+        assertEquals(mapOf("version" to 1, "status" to "acknowledged"), activity.acknowledgeSetupInterruption(ack))
+        assertNull(activity.onRetainNonConfigurationInstance())
+        assertFalse(activity.inventoryWithSetupInterruption(empty).containsKey("setupInterruption"))
+        assertEquals(mapOf("version" to 1, "status" to "absent"), activity.acknowledgeSetupInterruption(ack))
+        assertNull(Robolectric.buildActivity(MainActivity::class.java).get().onRetainNonConfigurationInstance())
+    }
+
+    @Test fun nonemptyInventoryDiscardsTheOldSetupNotice() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        for (state in VaultInventoryState.entries.filter { it != VaultInventoryState.EMPTY }) {
+            ReflectionHelpers.setField(activity, "pendingSetupInterruption", RecoverySetupInterruption.INTERRUPTED)
+            assertFalse(activity.inventoryWithSetupInterruption(AndroidVaultInventory(state)).containsKey("setupInterruption"))
+            assertNull(activity.onRetainNonConfigurationInstance())
+        }
+    }
+
+    @Test fun anotherNativeOperationDropsThePendingSetupNotice() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        ReflectionHelpers.setField(activity, "pendingSetupInterruption", RecoverySetupInterruption.INTERRUPTED)
+        val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
+        val network = kind.enumConstants!!.single { (it as Enum<*>).name == "NETWORK" }
+        val reserve = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java).apply { isAccessible = true }
+        val scope = reserve.invoke(activity, network, "public-test-operation")
+        try {
+            assertNull(activity.onRetainNonConfigurationInstance())
+        } finally {
+            val owner = scope.javaClass.getDeclaredField("owner").apply { isAccessible = true }.get(scope) as AndroidVaultStorageGate.Owner
+            owner.close()
+            ReflectionHelpers.setField(activity, "nativeScope", null)
+        }
+    }
+
 }

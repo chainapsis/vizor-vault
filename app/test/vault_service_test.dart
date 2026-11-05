@@ -362,4 +362,66 @@ void main() {
       expect(VaultInspectionCode.fromFailure(entry.key).wireId, entry.value);
     }
   });
+  test(
+    'setup interruption metadata admits only the fixed empty-wallet code',
+    () {
+      final empty = inventoryFor(VaultState.empty);
+      expect(VaultInventory.fromNative(empty).setupInterrupted, isFalse);
+      expect(
+        VaultInventory.fromNative({
+          ...empty,
+          'setupInterruption': 'vault_recovery_interrupted',
+        }).setupInterrupted,
+        isTrue,
+      );
+      for (final code in [null, true, 1, 'vault_native']) {
+        expect(
+          () =>
+              VaultInventory.fromNative({...empty, 'setupInterruption': code}),
+          fails('invalid_vault_inventory'),
+        );
+      }
+      for (final state in VaultState.values.where(
+        (state) => state != VaultState.empty,
+      )) {
+        expect(
+          () => VaultInventory.fromNative({
+            ...inventoryFor(state),
+            'setupInterruption': 'vault_recovery_interrupted',
+          }),
+          fails('invalid_vault_inventory'),
+        );
+      }
+    },
+  );
+
+  test(
+    'rendered setup interruption acknowledgement uses the exact bounded map',
+    () async {
+      for (final status in ['acknowledged', 'absent']) {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'acknowledgeSetupInterruption');
+          expect(call.arguments, {
+            'version': 1,
+            'code': 'vault_recovery_interrupted',
+          });
+          return {'version': 1, 'status': status};
+        });
+        await PlatformVaultService().acknowledgeSetupInterruption();
+      }
+      for (final response in [
+        null,
+        {'version': 1.0, 'status': 'acknowledged'},
+        {'version': 2, 'status': 'acknowledged'},
+        {'version': 1, 'status': 'unknown'},
+        {'version': 1, 'status': 'acknowledged', 'extra': true},
+      ]) {
+        messenger.setMockMethodCallHandler(channel, (_) async => response);
+        await expectLater(
+          PlatformVaultService().acknowledgeSetupInterruption(),
+          fails('invalid_setup_interruption_ack'),
+        );
+      }
+    },
+  );
 }

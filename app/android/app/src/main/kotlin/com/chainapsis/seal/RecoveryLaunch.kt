@@ -29,3 +29,15 @@ internal data class RecoveryLaunch(
         }
     }
 }
+
+/** Only a drained, unsaved creation outcome can cross Activity configuration recreation. */
+internal enum class RecoverySetupInterruption(val wireCode: String) {
+    INTERRUPTED("vault_recovery_interrupted");
+
+    companion object {
+        fun confirmed(mode: AndroidRecoverySession.Mode, outcome: Result<Unit>, released: Boolean): RecoverySetupInterruption? =
+            if (released && RecoveryLaunch.isCreation(mode) &&
+                (outcome.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.RECOVERY_INTERRUPTED) INTERRUPTED
+            else null
+    }
+}

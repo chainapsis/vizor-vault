@@ -36,6 +36,7 @@ import 'home_image_picker.dart';
 import 'home_presentation.dart';
 import 'qr_camera.dart';
 import 'request_controller.dart';
+import 'scan_presentation_commit.dart';
 import 'shared_request_controller.dart';
 import 'shared_request_screen.dart';
 import 'unified_scan_screen.dart';
@@ -343,18 +344,22 @@ class _ProductShellState extends State<ProductShell> {
           child: switch (controller.stage) {
             AppStage.loading ||
             AppStage.storageBlocked => StorageScreen(controller: controller),
-            AppStage.welcome => WelcomeScreen(
-              onCreate: () => _begin(RecoveryMode.create),
-              onRestore: () => _begin(RecoveryMode.restore),
-              notice: AppCopy.optional(
-                controller.recoveryMessage ?? controller.retirementMessage,
+            AppStage.welcome => ScanPresentationCommit(
+              binding: controller.setupInterruptionReceipt,
+              onRendered: controller.acknowledgeSetupInterruption,
+              child: WelcomeScreen(
+                onCreate: () => _begin(RecoveryMode.create),
+                onRestore: () => _begin(RecoveryMode.restore),
+                notice: AppCopy.optional(
+                  controller.recoveryMessage ?? controller.retirementMessage,
+                ),
+                onReviewExposure:
+                    controller.recoveryMessage ==
+                            AppMessage.recoveryScreenshotExposure &&
+                        controller.canOpenRecoveryGuide
+                    ? () => unawaited(controller.reviewRecoveryWordExposure())
+                    : null,
               ),
-              onReviewExposure:
-                  controller.recoveryMessage ==
-                          AppMessage.recoveryScreenshotExposure &&
-                      controller.canOpenRecoveryGuide
-                  ? () => unawaited(controller.reviewRecoveryWordExposure())
-                  : null,
             ),
             AppStage.checklist => PreparationScreen(
               controller: controller,

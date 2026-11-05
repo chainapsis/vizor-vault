@@ -29,4 +29,16 @@ class RecoveryLaunchTest {
         }
         assertNull(RecoveryLaunch.completed(Result.failure(IllegalStateException("private context"))))
     }
+    @Test fun onlyDrainedUnsavedCreationInterruptionCanBeRetained() {
+        for (mode in AndroidRecoverySession.Mode.entries) {
+            for (code in VaultFailureCode.entries) for (released in listOf(false, true)) {
+                val actual = RecoverySetupInterruption.confirmed(mode, Result.failure(VaultFailure(code)), released)
+                val eligible = released && RecoveryLaunch.isCreation(mode) && code == VaultFailureCode.RECOVERY_INTERRUPTED
+                assertEquals(if (eligible) RecoverySetupInterruption.INTERRUPTED else null, actual)
+            }
+            assertNull(RecoverySetupInterruption.confirmed(mode, Result.success(Unit), true))
+            assertNull(RecoverySetupInterruption.confirmed(mode, Result.failure(IllegalStateException()), true))
+        }
+    }
+
 }
