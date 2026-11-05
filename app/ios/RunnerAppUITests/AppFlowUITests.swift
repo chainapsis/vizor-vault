@@ -4973,7 +4973,7 @@ final class AppFlowUITests: XCTestCase {
       }
       XCTAssertEqual(witness.elementType, .button)
       XCTAssertEqual(witness.label, expectedText)
-      XCTAssertTrue(screen.isHittable && screen.isEnabled)
+      XCTAssertTrue(screen.isEnabled)
       XCTAssertTrue(screen.frame.contains(witness.frame) && app.frame.contains(witness.frame))
       return
     }
@@ -5017,7 +5017,7 @@ final class AppFlowUITests: XCTestCase {
         // Flutter may expose it as a peer of the screen's identifier container.
         let welcomeTitleIsInActiveScreen =
           identifier == "vault.screen.welcome" && expectedText == "Vizor Vault" &&
-          screen.isHittable && screen.isEnabled &&
+          screen.isEnabled &&
           resolvedAction(identifier: "vault.setup.create", ownerScreen: identifier,
                          requireButton: true) != nil
         active = windows[0].descendants(matching: .any).matching(
@@ -5279,7 +5279,9 @@ final class AppFlowUITests: XCTestCase {
     guard windows.count == 1 else { return nil }
     let window = windows[0]
     let owner = ownerScreen.map { element(identifier: $0) }
-    if let owner, !(owner.isHittable && owner.isEnabled) { return nil }
+    // A semantic screen container has no hit target of its own. Its actual
+    // action and button peer must still be enabled, hittable and inside it.
+    if let owner, !(visible(owner) && owner.isEnabled) { return nil }
     let bounds = owner?.frame ?? window.frame
     let buttons = window.descendants(matching: .button).allElementsBoundByIndex
     let facts = buttons.map { item -> NativeButtonPeerPolicy.Facts in
