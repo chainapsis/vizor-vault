@@ -9,6 +9,7 @@ import 'address_controller.dart';
 import 'scan_presentation_commit.dart';
 import 'action_dock.dart';
 import 'app_theme.dart';
+import 'balanced_title.dart';
 import 'copy/controller_copy.dart';
 import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
@@ -327,10 +328,39 @@ class _AddressVerdictHeading extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    _verdictTitle(result, account),
-                    style: Theme.of(context).textTheme.headlineMedium
-                        ?.copyWith(height: 30 / 24),
+                  LayoutBuilder(
+                    builder: (context, bounds) {
+                      final title = _verdictTitle(result, account);
+                      final direction = Directionality.of(context);
+                      final scaler = MediaQuery.textScalerOf(context);
+                      final locale = Localizations.maybeLocaleOf(context);
+                      final layout = balancedTitleLayout(
+                        title: title,
+                        style: DefaultTextStyle.of(context).style.merge(
+                          Theme.of(context).textTheme.headlineMedium
+                              ?.copyWith(height: 30 / 24),
+                        ),
+                        scaler: scaler,
+                        direction: direction,
+                        locale: locale,
+                        maxWidth: bounds.maxWidth,
+                        bold: MediaQuery.boldTextOf(context),
+                      );
+                      return Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: SizedBox(
+                          width: layout.width,
+                          child: Text(
+                            title,
+                            style: layout.style,
+                            textAlign: TextAlign.start,
+                            textDirection: direction,
+                            textScaler: scaler,
+                            locale: locale,
+                          ),
+                        ),
+                      );
+                    },
                   ),
                   if (body != null) ...[
                     const SizedBox(height: HazeSpacing.xxs),

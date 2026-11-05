@@ -76,6 +76,7 @@ Future<AddressController> _showVerification(
   WidgetTester tester, {
   required AddressVerification Function(String id, String handle) result,
   AccountDisplayName accountName = AccountDisplayName.defaultAccount0,
+  Brightness brightness = Brightness.light,
 }) async {
   final service = RecordingAddressService()
     ..onVerify = (id, handle) async => result(id, handle);
@@ -98,7 +99,7 @@ Future<AddressController> _showVerification(
   });
   await tester.pumpWidget(
     MaterialApp(
-      theme: buildAppTheme(Brightness.light),
+      theme: buildAppTheme(brightness),
       home: AddressScreen(
         controller: controller,
         accountName: accountName,
@@ -162,6 +163,8 @@ void main() {
         ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf')),
       FontLoader('Geist Mono')
         ..addFont(rootBundle.load('assets/fonts/GeistMono-Regular.ttf')),
+      FontLoader('Young Serif')
+        ..addFont(rootBundle.load('assets/fonts/YoungSerif-Regular.ttf')),
       FontLoader('MaterialIcons')
         ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf')),
     ];
@@ -503,6 +506,71 @@ void main() {
           expect(tester.takeException(), isNull);
         });
       }
+    }
+  }
+
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'address verdict keeps whole words and body scale at $scale ${brightness.name}',
+        (tester) async {
+          tester.view
+            ..physicalSize = Size(scale == 2 ? 320 : 390, 740)
+            ..devicePixelRatio = 1;
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          final controller = await _showVerification(
+            tester,
+            brightness: brightness,
+            result: (id, handle) => _verification(
+              id,
+              handle,
+              verdict: 'foreign',
+              orchardState: 'foreign',
+            ),
+          );
+
+          final title = find.text(ScreenCopy.addressNotConfirmed);
+          final titleParagraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: title, matching: find.byType(RichText)),
+          );
+          for (final word in ['Address', 'not', 'confirmed']) {
+            final start = ScreenCopy.addressNotConfirmed.indexOf(word);
+            final boxes = titleParagraph.getBoxesForSelection(
+              TextSelection(
+                baseOffset: start,
+                extentOffset: start + word.length,
+              ),
+            );
+            expect(boxes, hasLength(1), reason: '$word must stay on one line');
+          }
+          final body = find.text(
+            ScreenCopy.addressShieldedOwnershipUnconfirmedBody('Account 0'),
+          );
+          final bodyParagraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: body, matching: find.byType(RichText)),
+          );
+          final theme = Theme.of(tester.element(body));
+          expect(
+            bodyParagraph.text.style!.fontSize,
+            theme.textTheme.bodyMedium!.fontSize,
+          );
+          expect(bodyParagraph.textScaler.scale(1), scale);
+          expect(titleParagraph.textScaler.scale(1), scale);
+          expect(titleParagraph.text.style!.fontSize, greaterThanOrEqualTo(16));
+          if (scale == 1) {
+            expect(
+              titleParagraph.text.style!.fontSize,
+              theme.textTheme.headlineMedium!.fontSize,
+            );
+          }
+          expect(tester.takeException(), isNull);
+          await controller.close();
+          await tester.pumpWidget(const SizedBox.shrink());
+        },
+      );
     }
   }
 
