@@ -4964,7 +4964,9 @@ final class AppFlowUITests: XCTestCase {
       let field = element(identifier: identifier)
       if field.exists {
         let frame = field.frame
-        if !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.intersects(frame) {
+        let inViewport = identifier.hasPrefix("vault.screen.")
+          ? app.frame.contains(frame) : app.frame.intersects(frame)
+        if !frame.isEmpty && !frame.isNull && !frame.isInfinite && inViewport {
           return
         }
       }
