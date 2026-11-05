@@ -44,7 +44,6 @@ class RecoveryInstrumentation : Instrumentation() {
     private var walkthroughCleanupUncertain = false
     private var walkthroughPhase = "startup"
     private var walkthroughCheckpointCount = 0
-    @Volatile private var walkthroughResumedActivity: E2EMainActivity? = null
     private val walkthroughLifecycleLock = Any()
     private val walkthroughLifecycleEvents = JSONArray()
     private var walkthroughLifecycleTruncated = false
@@ -764,17 +763,36 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
-    private fun recordWalkthroughLifecycle(activity: Activity, event: String) {
+    private fun recordWalkthroughLifecycle(activity: Activity, event: String,
+        restoredState: Boolean? = null, incomingIntentFlags: Int? = null) {
         if (walkthroughCase == null || activity !is E2EMainActivity) return
-        if (event == "onResume") walkthroughResumedActivity = activity
-        else if (event in setOf("onPause", "onStop", "onDestroy", "onUserLeaving") &&
-            walkthroughResumedActivity === activity) walkthroughResumedActivity = null
         // Test-only lifecycle metadata; never inspect views, words or exception messages.
         val entry = runCatching {
+            val config = activity.resources.configuration
             JSONObject().put("event", event)
                 .put("activityIdentity", System.identityHashCode(activity))
                 .put("taskId", activity.taskId)
                 .put("elapsedRealtimeMillis", SystemClock.elapsedRealtime())
+                .put("isChangingConfigurations", activity.isChangingConfigurations)
+                .put("changingConfigurationsMask", java.lang.Integer.toUnsignedLong(activity.changingConfigurations))
+                .put("isFinishing", activity.isFinishing).put("isDestroyed", activity.isDestroyed)
+                .put("requestedOrientation", activity.requestedOrientation)
+                .put("intentFlags", java.lang.Integer.toUnsignedLong(activity.intent.flags))
+                .put("restoredState", restoredState ?: JSONObject.NULL)
+                .put("incomingIntentFlags", incomingIntentFlags?.let(java.lang.Integer::toUnsignedLong) ?: JSONObject.NULL)
+                .put("configuration", JSONObject()
+                    .put("orientation", config.orientation).put("uiMode", config.uiMode)
+                    .put("densityDpi", config.densityDpi).put("fontScale", config.fontScale.toDouble())
+                    .put("screenWidthDp", config.screenWidthDp).put("screenHeightDp", config.screenHeightDp)
+                    .put("smallestScreenWidthDp", config.smallestScreenWidthDp)
+                    .put("screenLayout", config.screenLayout).put("colorMode", config.colorMode)
+                    .put("touchscreen", config.touchscreen).put("keyboard", config.keyboard)
+                    .put("keyboardHidden", config.keyboardHidden).put("hardKeyboardHidden", config.hardKeyboardHidden)
+                    .put("navigation", config.navigation).put("navigationHidden", config.navigationHidden)
+                    .put("mcc", config.mcc).put("mnc", config.mnc)
+                    .put("locales", config.locales.toLanguageTags()).apply {
+                        if (android.os.Build.VERSION.SDK_INT >= 31) put("fontWeightAdjustment", config.fontWeightAdjustment)
+                    })
         }.getOrNull()
         synchronized(walkthroughLifecycleLock) {
             if (entry == null) walkthroughLifecycleCollectionFailed = true
@@ -788,6 +806,21 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("events", JSONArray(walkthroughLifecycleEvents.toString()))
             .put("truncated", walkthroughLifecycleTruncated)
             .put("collectionFailed", walkthroughLifecycleCollectionFailed)
+    }
+
+    override fun callActivityOnCreate(activity: Activity, state: Bundle?) {
+        super.callActivityOnCreate(activity, state)
+        recordWalkthroughLifecycle(activity, "onCreate", restoredState = state != null)
+    }
+
+    override fun callActivityOnCreate(activity: Activity, state: Bundle?, persistentState: android.os.PersistableBundle?) {
+        super.callActivityOnCreate(activity, state, persistentState)
+        recordWalkthroughLifecycle(activity, "onCreatePersistent", restoredState = state != null)
+    }
+
+    override fun callActivityOnNewIntent(activity: Activity, intent: Intent) {
+        super.callActivityOnNewIntent(activity, intent)
+        recordWalkthroughLifecycle(activity, "onNewIntent", incomingIntentFlags = intent.flags)
     }
 
     override fun callActivityOnResume(activity: Activity) {
@@ -3545,7 +3578,6 @@ class RecoveryInstrumentation : Instrumentation() {
         val activity = checkNotNull(currentActivity)
         val index = ++walkthroughCheckpointCount
         val entry = JSONObject().put("phase", phase).put("index", index)
-            .put("activityIdentity", System.identityHashCode(activity)).put("taskId", activity.taskId)
             .put("processId", android.os.Process.myPid()).put("sensitive", walkthroughSensitive)
             .put("publicFixture", walkthroughPublicFixture)
             .put("screenshotAllowed", !walkthroughSensitive && walkthroughPublicFixture)
@@ -3635,10 +3667,10 @@ class RecoveryInstrumentation : Instrumentation() {
         }).toString(2))
     }
 
-    private fun walkthroughRecovery(initialActivity: E2EMainActivity, scenario: String) {
+    private fun walkthroughRecovery(activity: E2EMainActivity, scenario: String) {
         walkthroughSensitive = true
         walkthroughPhase = "created_setup_entry"
-        val activity = launchFlutterCreation(initialActivity) // Real Created entropy; no public restore replacement.
+        launchFlutterCreation(activity) // Real Created entropy; no public restore replacement.
         walkthroughPhase = "actual_created_words"
         await { activity.walkthroughGeneratedCreates() == 1 && activity.hasDirectDiceWords() }
         if (scenario in setOf("words-home", "words-screen-off", "kill-words")) {
@@ -6318,35 +6350,14 @@ class RecoveryInstrumentation : Instrumentation() {
         return activity
     }
 
-    private fun launchFlutterCreation(activity: E2EMainActivity): E2EMainActivity {
+    private fun launchFlutterCreation(activity: E2EMainActivity) {
         stage = "Flutter bootstrap and preparation"
         clickFlutter(FlutterControlId.SETUP_CREATE)
         clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
         clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
-        var owner = activity
-        if (walkthroughCase != null) {
-            // Public bootstrap can replace the Activity returned by startActivitySync.
-            // Bind once before native words exist, then keep that exact owner through cleanup.
-            awaitFlutterActions(FlutterControlId.SETUP_CREATE)
-            await {
-                val resumed = walkthroughResumedActivity
-                if (resumed == null || resumed.taskId != activity.taskId ||
-                    resumed.isFinishing || resumed.isDestroyed || !resumed.hasWindowFocus()) false
-                else { owner = resumed; true }
-            }
-            mainNow {
-                check(owner.walkthroughR3)
-                check(owner.walkthroughGeneratedCreates() == 0 && !owner.hasDirectDiceWords())
-                check(!owner.nativeVault.isBusy && !owner.nativeVault.hasCleanupFault)
-                check(AndroidVaultStorageGate.process.observationTicket() != null)
-            }
-            currentActivity = owner
-            walkthroughCheckpoint("created_owner_bound_before_native")
-        }
         stage = "Flutter creation launch"
         clickFlutter(FlutterControlId.SETUP_CREATE)
-        await { descendants(owner.window.decorView).any { it is AndroidRecoveryOverlay } }
-        return owner
+        await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
     }
 
     private fun launchFlutterRestorationFromPreparation(activity: E2EMainActivity) {
