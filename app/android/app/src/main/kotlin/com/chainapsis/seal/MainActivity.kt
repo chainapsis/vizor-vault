@@ -157,9 +157,9 @@ open class MainActivity : FlutterActivity() {
         var pendingFinish: Boolean? = null
     }
     @Volatile private var nativeScope: NativeScope? = null
-    private fun reserveScope(kind: ScopeKind, id: String): NativeScope {
+    private fun reserveScope(kind: ScopeKind, id: String, preserveSetupInterruption: Boolean = false): NativeScope {
         if (nativeScope != null) throw VaultFailure(VaultFailureCode.BUSY)
-        pendingSetupInterruption = null
+        if (!preserveSetupInterruption) pendingSetupInterruption = null
         val generation = ScanCaptureRootGeneration.next()
         return NativeScope(kind, id, AndroidVaultStorageGate.process.reserveOwner(), generation).also { nativeScope = it }
     }
@@ -2741,7 +2741,7 @@ open class MainActivity : FlutterActivity() {
         if (custodyFault || AndroidVaultStorageGate.process.removalPending) return
         val existing = nativeScope
         if (existing != null && existing.kind != ScopeKind.GENERIC) return
-        val scope = existing ?: try { reserveScope(ScopeKind.GENERIC, java.util.UUID.randomUUID().toString()) }
+        val scope = existing ?: try { reserveScope(ScopeKind.GENERIC, java.util.UUID.randomUUID().toString(), preserveSetupInterruption = true) }
             catch (_: Exception) { return }
         val reset = runCatching {
             scope.owner.acquireUse().use {

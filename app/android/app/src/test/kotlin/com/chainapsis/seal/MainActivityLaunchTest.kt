@@ -99,10 +99,26 @@ class MainActivityLaunchTest {
         ReflectionHelpers.setField(activity, "pendingSetupInterruption", RecoverySetupInterruption.INTERRUPTED)
         val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
         val network = kind.enumConstants!!.single { (it as Enum<*>).name == "NETWORK" }
-        val reserve = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java).apply { isAccessible = true }
-        val scope = reserve.invoke(activity, network, "public-test-operation")
+        val reserve = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        val scope = reserve.invoke(activity, network, "public-test-operation", false)
         try {
             assertNull(activity.onRetainNonConfigurationInstance())
+        } finally {
+            val owner = scope.javaClass.getDeclaredField("owner").apply { isAccessible = true }.get(scope) as AndroidVaultStorageGate.Owner
+            owner.close()
+            ReflectionHelpers.setField(activity, "nativeScope", null)
+        }
+    }
+
+    @Test fun automaticResumeHousekeepingPreservesTheUnconsumedNotice() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        ReflectionHelpers.setField(activity, "pendingSetupInterruption", RecoverySetupInterruption.INTERRUPTED)
+        val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
+        val generic = kind.enumConstants!!.single { (it as Enum<*>).name == "GENERIC" }
+        val reserve = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        val scope = reserve.invoke(activity, generic, "automatic-resume-reset", true)
+        try {
+            assertSame(RecoverySetupInterruption.INTERRUPTED, activity.onRetainNonConfigurationInstance())
         } finally {
             val owner = scope.javaClass.getDeclaredField("owner").apply { isAccessible = true }.get(scope) as AndroidVaultStorageGate.Owner
             owner.close()
