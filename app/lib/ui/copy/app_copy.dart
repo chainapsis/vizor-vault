@@ -32,7 +32,7 @@ abstract final class AppCopy {
       'The network could not be changed. Try again.',
     AppMessage.authenticationFailed => 'Device unlock failed. Try again.',
     AppMessage.authenticationLocked =>
-      'Device unlock is locked. Unlock your phone, then try again.',
+      'Too many unlock attempts. Unlock your phone, then try again.',
     AppMessage.authenticationTimeout => 'Device unlock timed out. Try again.',
     AppMessage.authenticationUnavailable =>
       'Device unlock is unavailable. Check your device lock, then try again.',
@@ -58,13 +58,13 @@ abstract final class AppCopy {
       'Wallet setup did not finish. Check this wallet before trying again.',
     AppMessage.setupInterrupted =>
       'Wallet setup did not finish. Start again when you’re ready.',
-    AppMessage.recoveryInterrupted => 'Wallet setup was interrupted. The unfinished app draft was discarded. Start setup again.',
+    AppMessage.recoveryInterrupted => 'Wallet setup stopped when Vizor Vault left the screen. Nothing was saved. Start setup again.',
     AppMessage.recoveryScreenCaptureActive => 'Recovery words were hidden because screen recording or mirroring is active. Turn it off, then try again.',
     AppMessage.recoveryScreenshotDiscarded => 'Setup stopped because a screenshot was taken. Nothing was saved, so those words won\'t be used. Delete the screenshot, then start setup again.',
     AppMessage.recoveryScreenshotExposure => 'A screenshot may contain your recovery words. Delete it from Photos and Recently Deleted, then review recovery-word exposure.',
     AppMessage.phraseHidden => 'Recovery words hidden.',
     AppMessage.phraseCancelled => 'Recovery word viewing cancelled.',
-    AppMessage.phraseInterrupted => 'Recovery words were hidden because the screen locked or Vizor Vault left the foreground. Try viewing them again in a private space.',
+    AppMessage.phraseInterrupted => 'Recovery words were hidden because the screen locked or you left Vizor Vault. View them again in a private place.',
     AppMessage.phraseScreenshotExposure => 'A screenshot may contain your recovery words. Delete it from Photos and Recently Deleted, then review recovery-word exposure.',
     AppMessage.custodyCleanupUncertain => 'This step could not be closed safely. Close and reopen the app before continuing.',
     AppMessage.phraseDenied =>
@@ -93,7 +93,7 @@ abstract final class AppCopy {
     AppMessage.sharedRequestCleanup => 'Vizor Vault could not finish closing this step. Close and reopen the app.',
     AppMessage.remainingRequestsCancelled => 'The remaining requests were cancelled when Vizor Vault left the screen. Check your wallet app before continuing.',
     AppMessage.responseHiddenCheckWallet =>
-      'The response is hidden. Check your wallet app before signing again.',
+      'The response QR was closed. Check your wallet app before signing this request again.',
     AppMessage.addressCleanup => 'Private address cleanup could not be confirmed. Close and reopen the app before continuing.',
   };
 }

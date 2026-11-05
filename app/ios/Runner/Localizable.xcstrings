@@ -606,6 +606,17 @@
         }
       }
     },
+    "native_recovery_backup_not_confirmed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backup not confirmed"
+          }
+        }
+      }
+    },
     "native_recovery_confirm_backup": {
       "extractionState": "manual",
       "localizations": {

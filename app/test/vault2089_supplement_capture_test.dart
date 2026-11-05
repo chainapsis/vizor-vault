@@ -39,7 +39,7 @@ import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/unified_scan_fakes.dart';
 
-const _draftStatus = 'DRAFT - user approval pending';
+const _approvalStatus = 'APPROVED - 2026-11-04 D1';
 const _nativeChannel = MethodChannel('com.chainapsis.seal/native');
 const _exposureAction = 'Recovery words may be exposed';
 
@@ -48,87 +48,87 @@ typedef _Scenario = ({String id, String caption, List<String> controls});
 const _scenarios = <_Scenario>[
   (
     id: 'v1-setup-interrupted',
-    caption: 'DRAFT V1 setup interruption at its actual setup origin.',
+    caption: 'V1 setup interruption at its actual setup origin.',
     controls: ['Create wallet'],
   ),
   (
     id: 'v1-phrase-interrupted',
-    caption: 'DRAFT V1 phrase-view interruption on the phrase route.',
+    caption: 'V1 phrase-view interruption on the phrase route.',
     controls: ['Close recovery word viewing'],
   ),
   (
     id: 'v7-recording-mirroring',
-    caption: 'DRAFT V7 recording or mirroring interruption.',
+    caption: 'V7 recording or mirroring interruption.',
     controls: ['Close recovery word viewing'],
   ),
   (
     id: 'v8-screenshot-create',
-    caption: 'DRAFT V8 create screenshot; unfinished words are discarded.',
+    caption: 'V8 create screenshot; unfinished words are discarded.',
     controls: ['Create wallet'],
   ),
   (
     id: 'v8-screenshot-restore',
-    caption: 'DRAFT V8 restore screenshot with exposure guidance.',
+    caption: 'V8 restore screenshot with exposure guidance.',
     controls: ['Recovery words may be exposed'],
   ),
   (
     id: 'v8-screenshot-phrase-home',
-    caption: 'DRAFT V8 phrase screenshot guidance after returning Home.',
+    caption: 'V8 phrase screenshot guidance after returning Home.',
     controls: ['Recovery words may be exposed', 'Dismiss'],
   ),
   (
     id: 'v6-account-qr-presentation-failed',
-    caption: 'DRAFT V6 account QR presentation failure on Home.',
+    caption: 'V6 account QR presentation failure on Home.',
     controls: ['Dismiss'],
   ),
   (
     id: 'v11-remaining-requests-cancelled',
-    caption: 'DRAFT V11 remaining requests cancelled on background.',
+    caption: 'V11 remaining requests cancelled on background.',
     controls: ['Dismiss'],
   ),
   (
     id: 'v12-authentication-failed',
-    caption: 'DRAFT V12 authentication failed above the retained review.',
+    caption: 'V12 authentication failed above the retained review.',
     controls: ['Slide to send'],
   ),
   (
     id: 'v12-authentication-locked',
-    caption: 'DRAFT V12 authentication locked above the retained review.',
+    caption: 'V12 authentication locked above the retained review.',
     controls: ['Slide to send'],
   ),
   (
     id: 'v12-authentication-timeout',
-    caption: 'DRAFT V12 authentication timeout above the retained review.',
+    caption: 'V12 authentication timeout above the retained review.',
     controls: ['Slide to send'],
   ),
   (
     id: 'v12-authentication-unavailable',
-    caption: 'DRAFT V12 authentication unavailable above the retained review.',
+    caption: 'V12 authentication unavailable above the retained review.',
     controls: ['Slide to send'],
   ),
   (
     id: 'v10-camera-permission-denied',
-    caption: 'DRAFT V10 unified camera permission denied.',
+    caption: 'V10 unified camera permission denied.',
     controls: ['Open settings', 'Try again', 'Close'],
   ),
   (
     id: 'v10-app-settings-launch-failed',
-    caption: 'DRAFT V10 app Settings launch failure.',
+    caption: 'V10 app Settings launch failure.',
     controls: ['Try again', 'Close'],
   ),
   (
     id: 'address-authentication-denied',
-    caption: 'DRAFT address-check authentication denial.',
+    caption: 'address-check authentication denial.',
     controls: ['Close'],
   ),
   (
     id: 'signed-response-expired-actions',
-    caption: 'DRAFT signed-response expiry and its available action.',
+    caption: 'signed-response expiry and its available action.',
     controls: ['Close request'],
   ),
   (
     id: 'qr-auto-close-unknown',
-    caption: 'DRAFT unknown QR auto-close state with a disabled toggle.',
+    caption: 'unknown QR auto-close state with a disabled toggle.',
     controls: ['Check again'],
   ),
 ];
@@ -231,7 +231,7 @@ Future<void> _captureFullRange(
       evidence: {
         'logicalScene': scenario.id,
         'caption': scenario.caption,
-        'copyStatus': _draftStatus,
+        'copyStatus': _approvalStatus,
         'renderPath': renderPath,
         'fixturePolicy':
             'public synthetic fixtures and production controller events only',

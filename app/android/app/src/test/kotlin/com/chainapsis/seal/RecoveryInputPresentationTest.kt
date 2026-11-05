@@ -692,6 +692,8 @@ class RecoveryInputPresentationTest {
         try {
             val activity = controller.get()
             assertEquals("Unlock Vizor Vault", activity.getString(VaultAuthPrompt.titleResource))
+            assertEquals("Too many unlock attempts. Unlock your phone, then try again.",
+                activity.getString(R.string.native_auth_locked))
             val expected = mapOf(
                 VaultAuthReason.CREATE to
                     "Use your screen lock to protect this wallet on this phone.",
@@ -916,6 +918,7 @@ class RecoveryInputPresentationTest {
                     assertTrue(completions.isEmpty())
                 } else {
                     assertEquals(AndroidRecoverySession.Phase.EXHAUSTED, session.phase)
+                    assertTrue("Backup not confirmed" in labels)
                     assertTrue(activity.getString(R.string.native_recovery_confirmation_exhausted) in labels)
                     assertEquals("Create a new wallet", primary.text.toString())
                     assertTrue(primary.isEnabled)

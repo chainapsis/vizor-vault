@@ -293,7 +293,7 @@ void main() {
         );
         expect(
           find.text(
-            'The response is hidden. Check your wallet app before signing again.',
+            'The response QR was closed. Check your wallet app before signing this request again.',
           ),
           findsNothing,
         );

@@ -14,11 +14,11 @@
     <string name="native_auth_sign_transaction">Sign the reviewed transaction.</string>
     <string name="native_auth_sign_transactions">Sign the reviewed transactions.</string>
     <string name="native_auth_vault_title">Unlock Vizor Vault</string>
-    <!-- Draft authentication retry copy: pending walkthrough review. -->
+    <!-- Native authentication retry copy. -->
     <string name="native_recovery_auth_retry_title">Unlock to save your wallet</string>
     <string name="native_auth_cancelled">Device unlock was cancelled. Try again when you are ready.</string>
     <string name="native_auth_failed">Device unlock failed. Try again.</string>
-    <string name="native_auth_locked">Device unlock is locked. Unlock your phone, then try again.</string>
+    <string name="native_auth_locked">Too many unlock attempts. Unlock your phone, then try again.</string>
     <string name="native_auth_timeout">Device unlock timed out. Try again.</string>
     <string name="native_auth_unavailable">Device unlock is unavailable. Check your device lock, then try again.</string>
     <string name="native_auth_view_recovery_words">Authenticate to view your recovery words.</string>
@@ -57,6 +57,7 @@
     <string name="native_recovery_all_words_entered">All 24 words entered</string>
     <string name="native_recovery_backup_confirmed">Backup confirmed</string>
     <string name="native_recovery_backup_confirmed_body">Protect your vault on this device to finish setup. Keep your written backup somewhere safe.</string>
+    <string name="native_recovery_backup_not_confirmed">Backup not confirmed</string>
     <string name="native_recovery_confirm_backup">Confirm backup</string>
     <string name="native_recovery_confirm_body">Use your written backup to confirm the three requested words.</string>
     <string name="native_recovery_confirm_title">Confirm your backup</string>

@@ -8125,6 +8125,9 @@ class RecoveryInstrumentation : Instrumentation() {
         val backupFailureCapture = polishCaptureIds?.singleOrNull()?.takeIf {
             it in setOf("create-confirm-mismatch", "create-confirm-exhausted", "create-confirm-fresh-start")
         }
+        val authenticationLockedCapture = polishCaptureIds == setOf("create-authentication-locked")
+        check(!authenticationLockedCapture || (polishReleased2075 && polishNativeFollowup &&
+            polishAppearance == null && !polishNativeEntryOnly))
         var creationFromFlutter = false
         var catalogSettingsOpen = false
         val serif = activity.assets.open("flutter_assets/assets/fonts/YoungSerif-Regular.ttf").use { it.readBytes() }
@@ -8433,6 +8436,11 @@ class RecoveryInstrumentation : Instrumentation() {
                     override fun words(token: ByteArray) = ByteArray(52).also { it[51] = 102 }
                     private var checks = 0
                     override fun checkConfirmation(token: ByteArray, answers: ByteArray): Long {
+                        if (authenticationLockedCapture) {
+                            // Public visual fixture only; no Rust confirmation acceptance evidence.
+                            check(answers.size == 6)
+                            return 0L
+                        }
                         if (backupFailureCapture == null) return direct.checkConfirmation(token, answers)
                         // Display-only public fixture, not a cryptographic check PASS.
                         // Real mismatch/budget/zeroization are covered by Rust/ABI tests.
@@ -8503,6 +8511,52 @@ class RecoveryInstrumentation : Instrumentation() {
                     report.putString("polishCatalogDirectory", directory.absolutePath)
                     report.putBoolean("publicFixtureOnly", true)
                     report.putBoolean("osAuthenticationEstablished", false)
+                    finish(Activity.RESULT_OK, report)
+                    return
+                }
+                if (authenticationLockedCapture) {
+                    mainNow {
+                        val overlay = checkNotNull(recovery())
+                        val session = AndroidRecoveryOverlay::class.java.getDeclaredField("session")
+                            .apply { isAccessible = true }.get(overlay) as AndroidRecoverySession
+                        check(!activity.nativeVault.isBusy && activity.testAuth.snapshot().length() == 0)
+                        check(session.checkConfirmation() == AndroidRecoverySession.BackupCheck.MATCHED)
+                        // Reuse the view-only authenticationFailure fixture from
+                        // RecoveryInputPresentationTest. No coordinator admission:
+                        // erase the real ephemeral draft before clearing its local token.
+                        check(session.commit({ token, _ ->
+                            check(checkNotNull(activity.recoveryNativeOverride).abort(token) == 0)
+                            true
+                        }, { false }))
+                        val retry: () -> Boolean = { false }
+                        AndroidRecoveryOverlay::class.java.declaredMethods
+                            .single { it.name == "authenticationRetry" }.apply { isAccessible = true }
+                            .invoke(overlay, VaultFailureCode.AUTHENTICATION_LOCKED, retry)
+                        check(session.phase == AndroidRecoverySession.Phase.COMMITTING)
+                        check(descendants(overlay).none { it is NativeSecretWordCell || it is android.widget.EditText })
+                        check(descendants(overlay).filterIsInstance<TextView>().any {
+                            it.text.toString() == activity.getString(R.string.native_auth_locked)
+                        })
+                        check(!activity.nativeVault.isBusy && activity.testAuth.snapshot().length() == 0)
+                        check(activity.testAuth.dialog?.isShowing != true)
+                    }
+                    record("create-authentication-locked")
+                    check(metrics.length() == 1)
+                    metrics.getJSONObject(0)
+                        .put("authentication_result_source", "capture_only_public_fixture_mock")
+                        .put("authentication_failure", "AUTHENTICATION_LOCKED")
+                        .put("real_rust_confirmation_established", false)
+                        .put("os_lockout_established", false)
+                        .put("os_authentication_exercised", false)
+                        .put("protected_custody_exercised", false)
+                        .put("ephemeral_native_draft_aborted", true)
+                    closeRecovery()
+                    awaitFlutterActions(FlutterControlId.SETUP_CREATE)
+                    java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
+                    report.putString("polishCatalogDirectory", directory.absolutePath)
+                    report.putBoolean("publicFixtureOnly", true)
+                    report.putBoolean("osAuthenticationEstablished", false)
+                    report.putBoolean("osLockoutEstablished", false)
                     finish(Activity.RESULT_OK, report)
                     return
                 }

@@ -208,11 +208,11 @@ final class AppFlowUITests: XCTestCase {
     } else {
       waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
       if selected == "exhaust-close" {
-        XCTAssertFalse(element("Wallet setup was interrupted. The unfinished app draft was discarded. Start setup again.").exists)
+        XCTAssertFalse(element("Wallet setup stopped when Vizor Vault left the screen. Nothing was saved. Start setup again.").exists)
         XCTAssertFalse(element("Vault setup cancelled.").exists)
       }
       if selected == "words-home" {
-        XCTAssertTrue(element("Wallet setup was interrupted. The unfinished app draft was discarded. Start setup again.").exists)
+        XCTAssertTrue(element("Wallet setup stopped when Vizor Vault left the screen. Nothing was saved. Start setup again.").exists)
       }
     }
     let receipt = try JSONSerialization.data(withJSONObject: [

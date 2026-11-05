@@ -178,7 +178,7 @@ abstract final class ScreenCopy {
   static String addressNotFrom(String account) => 'Not from $account';
   static const addressNotConfirmed = 'Address not confirmed';
   static String addressShieldedOwnershipUnconfirmedBody(String account) =>
-      "This phone couldn't confirm that this shielded address belongs to $account. This check doesn't verify one-time addresses.";
+      "This phone couldn't confirm that this shielded address belongs to $account. This check doesn't verify one-time addresses. If you expected an address from $account, check the account selected in your wallet app.";
   static const addressPartlyChecked = 'Address only partly checked';
   static const addressDoesNotFullyMatch = "Address doesn't fully match";
   static const addressTypeUnsupported = 'Address type not supported';

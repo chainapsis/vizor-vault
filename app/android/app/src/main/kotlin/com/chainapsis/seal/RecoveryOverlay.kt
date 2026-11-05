@@ -756,7 +756,7 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun renderExhaustedBackup() {
-        renderStatus(resources.getString(R.string.native_recovery_confirm_backup),
+        renderStatus(resources.getString(R.string.native_recovery_backup_not_confirmed),
             resources.getString(R.string.native_recovery_confirmation_exhausted), NativeVizorGlyph.WARNING, errorInk)
         pinPrimary(button(resources.getString(R.string.native_recovery_create_new_wallet), true) {
             if (session.phase == AndroidRecoverySession.Phase.EXHAUSTED) mutate {

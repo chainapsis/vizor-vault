@@ -366,7 +366,7 @@ final class IOSRecoveryViewController: UIViewController {
       save.accessibilityIdentifier = IOSNativeAccessibilityID.recoverySave
       addShowWordsAgain(session)
     case .confirmationExhausted:
-      focusTarget = addCenteredStatus(IOSNativeCopy.confirmBackup, body: IOSNativeCopy.confirmationExhausted, icon: .warning)
+      focusTarget = addCenteredStatus(IOSNativeCopy.backupNotConfirmed, body: IOSNativeCopy.confirmationExhausted, icon: .warning)
       centeredStatus?.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryConfirmationExhausted
       let restart = addPinnedPrimary(IOSNativeCopy.createNewWallet) { self.createNewWalletAfterExhaustion() }
       restart.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryCreateNewWallet
@@ -1499,7 +1499,8 @@ final class IOSNativeStatusContent: UIView {
     badge.widthAnchor.constraint(equalToConstant: 64).isActive = true
     badge.heightAnchor.constraint(equalToConstant: 64).isActive = true
     let iconView = UIImageView(image: icon.image)
-    iconView.tintColor = icon == .check ? IOSRecoveryStyle.success : IOSRecoveryStyle.heading
+    iconView.tintColor = icon == .check ? IOSRecoveryStyle.success
+      : icon == .warning ? IOSRecoveryStyle.error : IOSRecoveryStyle.heading
     iconView.contentMode = .scaleAspectFit
     iconView.translatesAutoresizingMaskIntoConstraints = false
     badge.addSubview(iconView)

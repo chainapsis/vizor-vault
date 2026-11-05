@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('the five existing native catalogue values agree across platforms', () {
+  test('native catalogue values agree across platforms', () {
     final ios = jsonDecode(
       File('ios/Runner/Localizable.xcstrings').readAsStringSync(),
     ) as Map<String, dynamic>;
@@ -16,6 +16,8 @@ void main() {
       'native_passphrase_mismatch',
       'native_passphrase_too_long',
       'native_auth_sign_transaction',
+      'native_recovery_backup_not_confirmed',
+      'native_recovery_confirmation_exhausted',
     ];
     for (final key in keys) {
       final value =
@@ -24,6 +26,9 @@ void main() {
           .firstMatch(android);
       expect(match, isNotNull, reason: key);
       expect(value, match!.group(1), reason: key);
+      if (key == 'native_recovery_backup_not_confirmed') {
+        expect(value, 'Backup not confirmed');
+      }
     }
   });
 }

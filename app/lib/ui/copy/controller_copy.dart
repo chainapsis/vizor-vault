@@ -74,7 +74,7 @@ String controllerMessageText(
   ControllerMessageCode.signedResponseUnavailable =>
     'Signed response unavailable. Check your wallet app before signing again.',
   ControllerMessageCode.responseHidden =>
-    'The response is hidden. Check your wallet app before signing again.',
+    'The response QR was closed. Check your wallet app before signing this request again.',
   ControllerMessageCode.unifiedScanGuidance =>
     'Show a signing request or receiving address from your wallet app.',
   ControllerMessageCode.unifiedScanSigningRequest =>

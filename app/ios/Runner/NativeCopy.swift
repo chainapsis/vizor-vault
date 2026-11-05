@@ -113,6 +113,7 @@ enum IOSNativeCopy {
   }
   static var confirmationMismatch: String { text("native_recovery_confirmation_mismatch") }
   static var confirmationExhausted: String { text("native_recovery_confirmation_exhausted") }
+  static var backupNotConfirmed: String { text("native_recovery_backup_not_confirmed") }
   static var createNewWallet: String { text("native_recovery_create_new_wallet") }
   static var backupConfirmed: String { text("native_recovery_backup_confirmed") }
   static var backupConfirmedDetail: String {
