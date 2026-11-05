@@ -5013,6 +5013,13 @@ final class AppFlowUITests: XCTestCase {
           !element(identifier: "vault.native.recovery.screen").exists &&
           resolvedAction(identifier: "vault.request.cancel", ownerScreen: identifier,
                          requireButton: true) != nil
+        // Welcome's public heading is in its body, rather than an AppBar.
+        // Flutter may expose it as a peer of the screen's identifier container.
+        let welcomeTitleIsInActiveScreen =
+          identifier == "vault.screen.welcome" && expectedText == "Vizor Vault" &&
+          screen.isHittable && screen.isEnabled &&
+          resolvedAction(identifier: "vault.setup.create", ownerScreen: identifier,
+                         requireButton: true) != nil
         active = windows[0].descendants(matching: .any).matching(
           NSPredicate(format: "label == %@", expectedText)).allElementsBoundByIndex.filter { candidate in
             guard candidate.exists, candidate.isEnabled, candidate.isHittable,
@@ -5020,7 +5027,8 @@ final class AppFlowUITests: XCTestCase {
             let frame = candidate.frame
             return !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
               (frame.maxY <= screen.frame.minY ||
-                (partialStatusIsInActiveScan && screen.frame.contains(frame))) &&
+                ((partialStatusIsInActiveScan || welcomeTitleIsInActiveScreen) &&
+                  screen.frame.contains(frame))) &&
               windows[0].frame.contains(frame) && app.frame.contains(frame)
           }
       }
