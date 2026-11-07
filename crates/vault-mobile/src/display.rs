@@ -603,7 +603,10 @@ mod tests {
                 total_module_bytes += first.modules.len();
                 assert!(first.modules.iter().all(|byte| matches!(byte, b'0' | b'1')));
             }
-            assert_eq!(geometry.qr_payload_bytes, total_module_bytes);
+            assert_eq!(
+                geometry.qr_payload_bytes,
+                total_module_bytes + geometry.fragment_count * std::mem::size_of::<QrFrame>()
+            );
         }
     }
 
