@@ -445,7 +445,7 @@ def packaged_voting_reviews(app: Path) -> str:
         if (not isinstance(value, dict)
                 or value.get("schema") != "seal.recoverable-voting-app-review.v1"
                 or value.get("sourceIndexSha256")
-                != "c899dbddac2427987a1c685bdb646b7f5c344a575ed2c3fca95961687c9711b0"):
+                != "c2099215641e838230dec500f1053e1c414647cb376720ba109d276105cc2b1b"):
             raise AdapterError("packaged voting review differs from the approved fixture helper")
         reviews[case] = value
     return json.dumps(reviews, sort_keys=True, separators=(",", ":"))
