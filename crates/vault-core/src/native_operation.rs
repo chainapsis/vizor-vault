@@ -708,26 +708,15 @@ impl NativeSigningRoundOperation {
         items
             .try_reserve_exact(fresh.len())
             .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
-        for ((ordinal, expected), member) in expected.into_iter().zip(fresh) {
+        for ((_ordinal, expected), member) in expected.into_iter().zip(fresh) {
             let signed = member.sign(&signing_keys).map_err(|error| {
                 map_member_finish_error(error, SigningRoundFinishError::Signing)
             })?;
-            items.push(SigningRoundResponseItem::new(
-                ordinal,
-                SigningResponse {
-                    request_id: signed.request_id,
-                    account_commitment: signed.account_commitment,
-                    request_digest: signed.request_digest,
-                    review_hash: signed.review_hash,
-                    signatures: signed.signatures,
-                    software_version: Some(vault_protocol::current_software_version()),
-                },
-            ));
-            let actual = &items
+            items.push(SigningRoundResponseItem::new(signed.signatures));
+            let actual = items
                 .last()
                 .expect("just pushed response item")
-                .response()
-                .signatures;
+                .signatures();
             if actual.len() != expected.len()
                 || actual
                     .iter()

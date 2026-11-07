@@ -14,14 +14,13 @@ pub(crate) enum Schema {
     BatchItem,
     BatchResponseItem,
     RoundChild,
-    RoundResponseChild,
 }
 impl Schema {
     fn last_key(self) -> u8 {
         match self {
             Self::Account | Self::SignRequest | Self::SignResponse | Self::BatchResponseItem => 6,
             Self::BatchRequest | Self::BatchItem => 9,
-            Self::BatchResponse | Self::RoundResponseChild => 5,
+            Self::BatchResponse => 5,
             Self::RoundRequest | Self::RoundResponse => 10,
             Self::RoundChild => 4,
         }
@@ -31,7 +30,6 @@ impl Schema {
             (Self::BatchRequest, 5) => Some(Self::BatchItem),
             (Self::BatchResponse, 5) => Some(Self::BatchResponseItem),
             (Self::RoundRequest, 9) => Some(Self::RoundChild),
-            (Self::RoundResponse, 10) => Some(Self::RoundResponseChild),
             _ => None,
         }
     }
@@ -56,34 +54,6 @@ pub(crate) fn fields(bytes: &[u8], schema: Schema) -> Result<Fields<'_>, Error> 
         return Err(Error::TrailingCbor);
     }
     Ok(result)
-}
-
-/// Read the version before its schema. Unsupported versions still require
-/// canonical, globally bounded original CBOR, without assuming v1 child fields.
-/// Supported versions must continue through `fields`, including its early caps.
-pub(crate) fn check_message_version(bytes: &[u8], expected: u8) -> Result<(), Error> {
-    let mut reader = Reader { bytes, at: 0 };
-    let (major, len, _) = reader.head()?;
-    if major != 5 || len == 0 {
-        return Err(Error::CborShape);
-    }
-    Reader::count(len)?;
-    let (major, key, _) = reader.head()?;
-    let version = if major == 0 && key == 1 {
-        let (major, value, _) = reader.head()?;
-        (major == 0).then(|| u8::try_from(value).ok()).flatten()
-    } else {
-        None
-    };
-    if version == Some(expected) {
-        return Ok(());
-    }
-    let mut reader = Reader { bytes, at: 0 };
-    reader.value(1, false)?;
-    if reader.at != bytes.len() {
-        return Err(Error::TrailingCbor);
-    }
-    Err(version.map_or(Error::CborShape, Error::UnsupportedVersion))
 }
 
 struct Reader<'a> {
@@ -152,7 +122,29 @@ impl<'a> Reader<'a> {
                 return Err(Error::NonCanonicalCbor);
             }
             previous = Some(key);
-            if key == 0 || key >= 64 || (key > schema.last_key() && key < 20) {
+            if key == 0
+                || key >= 64
+                || (key > schema.last_key() && key < 20)
+                || (key == 1
+                    && matches!(
+                        schema,
+                        Schema::Account
+                            | Schema::SignRequest
+                            | Schema::SignResponse
+                            | Schema::BatchRequest
+                            | Schema::BatchResponse
+                            | Schema::RoundRequest
+                            | Schema::RoundResponse
+                    ))
+                || (key == 20
+                    && matches!(
+                        schema,
+                        Schema::Account
+                            | Schema::SignResponse
+                            | Schema::BatchResponse
+                            | Schema::RoundResponse
+                    ))
+            {
                 return Err(Error::CborShape);
             }
             let start = self.at;
@@ -169,9 +161,7 @@ impl<'a> Reader<'a> {
                     Schema::BatchItem | Schema::BatchResponseItem => {
                         crate::MAX_INDEPENDENT_BATCH_ITEMS
                     }
-                    Schema::RoundChild | Schema::RoundResponseChild => {
-                        crate::MAX_SIGNING_ROUND_MEMBERS
-                    }
+                    Schema::RoundChild => crate::MAX_SIGNING_ROUND_MEMBERS,
                     _ => return Err(Error::CborShape),
                 };
                 if count > limit {

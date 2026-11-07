@@ -216,8 +216,7 @@ impl GovernanceContext {
         let mut e = Encoder::new(ContextWriter(Zeroizing::new(Vec::with_capacity(
             MAX_CONTEXT_BYTES,
         ))));
-        e.array(7)
-            .and_then(|e| e.u8(1))
+        e.array(6)
             .and_then(|e| e.bytes(&self.round_id))
             .and_then(|e| e.str(&self.round_name))
             .and_then(|e| e.u32(self.snapshot_height))
@@ -264,10 +263,7 @@ impl GovernanceContext {
             van_blinding: [0; 32],
         };
         let mut d = Decoder::new(bytes);
-        array(&mut d, 7)?;
-        if d.u8().map_err(|_| GovernanceError::Encoding)? != 1 {
-            return Err(GovernanceError::Encoding);
-        }
+        array(&mut d, 6)?;
         result.round_id = fixed(&mut d)?;
         let round_name = d.str().map_err(|_| GovernanceError::Encoding)?;
         if round_name.len() > MAX_ROUND_NAME_BYTES {

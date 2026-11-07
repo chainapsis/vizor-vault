@@ -4,7 +4,6 @@
 
 use vault_protocol::{
     AccountCommitment, ActionSignature, NetworkId, PoolId, RequestId, ReviewHash, SigningRequest,
-    SigningResponse,
     logical_manifest::{LogicalManifestDigest, LogicalOperationId},
     signing_round::{
         AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
@@ -72,7 +71,7 @@ pub fn signing_round_capacity_fixture(
     let items = requests
         .iter()
         .enumerate()
-        .map(|(ordinal, request)| {
+        .map(|(ordinal, _request)| {
             let count = SIGNATURES / MEMBERS + usize::from(ordinal < SIGNATURES % MEMBERS);
             let signatures = (0..count)
                 .map(|local| {
@@ -91,19 +90,7 @@ pub fn signing_round_capacity_fixture(
                     }
                 })
                 .collect();
-            let marker = u8::try_from(ordinal).expect("capacity ordinal") + 1;
-            let response = SigningResponse::new(
-                request.request_id,
-                account,
-                request.request_digest,
-                ReviewHash::new([marker.wrapping_add(0x40); 32]),
-                signatures,
-            )
-            .expect("capacity child response");
-            SigningRoundResponseItem::new(
-                u32::try_from(ordinal).expect("capacity ordinal"),
-                response,
-            )
+            SigningRoundResponseItem::new(signatures)
         })
         .collect();
     let response = SigningRoundResponse::new(
@@ -130,15 +117,15 @@ mod tests {
                 .response
                 .children()
                 .iter()
-                .map(|child| child.response().signatures.len())
+                .map(|child| child.signatures().len())
                 .sum::<usize>(),
             96
         );
         let mut ids = fixture
-            .response
+            .request
             .children()
             .iter()
-            .map(|child| *child.response().request_id.as_bytes())
+            .map(|child| *child.request().request_id.as_bytes())
             .collect::<Vec<_>>();
         ids.sort_unstable();
         ids.dedup();

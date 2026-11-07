@@ -1,6 +1,6 @@
 //! Canonical wire messages and bounded UR transport for Vizor Vault.
 //!
-//! Each message family has a typed UR and its own version. Bodies are
+//! Each message family has a distinct typed UR. Bodies are
 //! deterministic CBOR maps; semantic binding hashes have separate preimages.
 
 use crc::{CRC_32_ISO_HDLC, Crc};
@@ -19,9 +19,8 @@ mod sensitive;
 pub mod signing_round;
 mod wire;
 pub use wire::{
-    ACCOUNT_VERSION, BATCH_REQUEST_VERSION, BATCH_RESPONSE_VERSION, MAX_UR_TYPE_HEADER_BYTES,
-    PROTOCOL_NAMESPACE, ROUND_REQUEST_VERSION, ROUND_RESPONSE_VERSION, SIGN_REQUEST_VERSION,
-    SIGN_RESPONSE_VERSION, UrMessageType, governance_key, one_time_ivk_key, reserved_pczt_prefix,
+    MAX_UR_TYPE_HEADER_BYTES, PROTOCOL_NAMESPACE, UrMessageType, governance_key,
+    is_protocol_ur_type, is_protocol_ur_type_bytes, one_time_ivk_key, reserved_pczt_prefix,
     ur_message_type, ur_message_type_bytes,
 };
 
@@ -139,17 +138,6 @@ macro_rules! digest_type {
     };
 }
 
-/// Current Vault SDK package version for non-authority diagnostics only.
-/// Release packaging keeps the app and workspace package versions aligned.
-pub fn current_software_version() -> [u16; 3] {
-    [
-        env!("CARGO_PKG_VERSION_MAJOR"),
-        env!("CARGO_PKG_VERSION_MINOR"),
-        env!("CARGO_PKG_VERSION_PATCH"),
-    ]
-    .map(|value| value.parse().expect("package version component fits u16"))
-}
-
 digest_type!(RequestId);
 digest_type!(AccountCommitment);
 digest_type!(RequestDigest);
@@ -166,7 +154,6 @@ pub struct AccountExport {
     pub seed_fingerprint: SeedFingerprint,
     pub canonical_ufvk: String,
     pub account_commitment: AccountCommitment,
-    pub software_version: Option<[u16; 3]>,
     pub display_name: Option<String>,
 }
 
@@ -210,13 +197,9 @@ impl AccountExport {
             seed_fingerprint,
             canonical_ufvk: std::mem::take(&mut *canonical_ufvk),
             account_commitment,
-            software_version: None,
+
             display_name: None,
         })
-    }
-    pub fn with_software_version(mut self, version: Option<[u16; 3]>) -> Self {
-        self.software_version = version;
-        self
     }
     pub fn with_display_name(mut self, name: Option<String>) -> Result<Self, Error> {
         if name.as_ref().is_some_and(|name| name.len() > 64) {
@@ -413,8 +396,6 @@ pub struct SigningResponse {
     pub request_digest: RequestDigest,
     pub review_hash: ReviewHash,
     pub signatures: Vec<ActionSignature>,
-    /// Diagnostic only; excluded from semantic equality and all bindings.
-    pub software_version: Option<[u16; 3]>,
 }
 
 impl PartialEq for SigningResponse {
@@ -429,11 +410,6 @@ impl PartialEq for SigningResponse {
 impl Eq for SigningResponse {}
 
 impl SigningResponse {
-    pub fn with_software_version(mut self, version: Option<[u16; 3]>) -> Self {
-        self.software_version = version;
-        self
-    }
-
     pub fn new(
         request_id: RequestId,
         account_commitment: AccountCommitment,
@@ -459,7 +435,6 @@ impl SigningResponse {
             request_digest,
             review_hash,
             signatures,
-            software_version: Some(current_software_version()),
         })
     }
 
@@ -601,8 +576,6 @@ pub struct IndependentBatchResponse {
     pub account_commitment: AccountCommitment,
     pub batch_digest: BatchDigest,
     pub items: Vec<IndependentBatchResponseItem>,
-    /// Diagnostic only; excluded from semantic equality and all bindings.
-    pub software_version: Option<[u16; 3]>,
 }
 
 impl PartialEq for IndependentBatchResponse {
@@ -616,11 +589,6 @@ impl PartialEq for IndependentBatchResponse {
 impl Eq for IndependentBatchResponse {}
 
 impl IndependentBatchResponse {
-    pub fn with_software_version(mut self, version: Option<[u16; 3]>) -> Self {
-        self.software_version = version;
-        self
-    }
-
     pub fn new(
         request: &IndependentBatchRequest,
         items: Vec<IndependentBatchResponseItem>,
@@ -630,7 +598,6 @@ impl IndependentBatchResponse {
             account_commitment: request.account_commitment,
             batch_digest: request.batch_digest,
             items,
-            software_version: Some(current_software_version()),
         };
         validate_batch_response_structure(&response)?;
         response.verify_binding(request)?;
@@ -681,17 +648,6 @@ pub enum Message {
 }
 
 impl Message {
-    /// Optional diagnostic metadata, never signing or adoption authority.
-    pub fn software_version(&self) -> Option<[u16; 3]> {
-        match self {
-            Self::AccountExport(value) => value.software_version,
-            Self::SigningResponse(value) => value.software_version,
-            Self::IndependentBatchResponse(value) => value.software_version,
-            Self::SigningRoundResponse(value) => value.software_version,
-            _ => None,
-        }
-    }
-
     pub fn message_type(&self) -> UrMessageType {
         match self {
             Self::AccountExport(_) => UrMessageType::Account,
@@ -777,9 +733,7 @@ pub(crate) fn encode_signing_response<W: minicbor::encode::Write>(
     value: &SigningResponse,
 ) -> Result<(), Error> {
     encoder
-        .map(6 + u64::from(value.software_version.is_some()))
-        .and_then(|e| e.u8(1))
-        .and_then(|e| e.u8(SIGN_RESPONSE_VERSION))
+        .map(5)
         .and_then(|e| e.u8(2))
         .and_then(|e| e.bytes(value.request_id.as_bytes()))
         .and_then(|e| e.u8(3))
@@ -791,7 +745,7 @@ pub(crate) fn encode_signing_response<W: minicbor::encode::Write>(
         .and_then(|e| e.u8(6))
         .map_err(|_| Error::CborEncode)?;
     map_codec::signatures(encoder, &value.signatures)?;
-    map_codec::encode_software_version(encoder, value.software_version)
+    Ok(())
 }
 
 fn encode_batch_request_item<W: minicbor::encode::Write>(
@@ -962,9 +916,7 @@ fn encode_independent_batch_digest_preimage<W: minicbor::encode::Write>(
     total_debit_zat: u64,
 ) -> Result<(), Error> {
     encoder
-        .array(8)
-        .map_err(|_| Error::CborEncode)?
-        .u8(BATCH_REQUEST_VERSION)
+        .array(7)
         .map_err(|_| Error::CborEncode)?
         .bytes(batch_id.as_bytes())
         .map_err(|_| Error::CborEncode)?
@@ -1081,9 +1033,7 @@ pub fn compute_request_digest(
     let mut preimage = Zeroizing::new(Vec::with_capacity(capacity));
     let mut encoder = minicbor::Encoder::new(&mut *preimage);
     encoder
-        .array(5)
-        .map_err(|_| Error::CborEncode)?
-        .u8(SIGN_REQUEST_VERSION)
+        .array(4)
         .map_err(|_| Error::CborEncode)?
         .bytes(request_id.as_bytes())
         .map_err(|_| Error::CborEncode)?

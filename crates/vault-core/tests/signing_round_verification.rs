@@ -489,8 +489,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
     ))
     .unwrap();
     let mut items = clone_response_items(&response);
-    items[0].response_mut().signatures[0].signature =
-        other.children()[0].response().signatures[0].signature;
+    items[0].response_mut().signatures[0].signature = other.children()[0].signatures()[0].signature;
     let wrong_sighash_signature = SigningRoundResponse::new(
         &request,
         expected_review,
@@ -519,7 +518,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
     .unwrap();
     let mut items = clone_response_items(&response);
     items[0].response_mut().signatures[0].signature =
-        foreign_key_and_sighash.children()[0].response().signatures[0].signature;
+        foreign_key_and_sighash.children()[0].signatures()[0].signature;
     let foreign_key_and_sighash_signature = SigningRoundResponse::new(
         &request,
         expected_review,
@@ -1071,7 +1070,7 @@ fn clone_response_items(response: &SigningRoundResponse) -> Vec<MutableResponseI
 fn into_items(items: Vec<MutableResponseItem>) -> Vec<SigningRoundResponseItem> {
     items
         .into_iter()
-        .map(|item| SigningRoundResponseItem::new(item.ordinal, item.response))
+        .map(|item| SigningRoundResponseItem::new((item.response).signatures))
         .collect()
 }
 

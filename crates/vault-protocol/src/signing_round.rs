@@ -7,8 +7,9 @@
 
 use std::{collections::HashSet, time::Duration};
 
+use crate::ActionSignature;
 #[cfg(test)]
-use crate::{ActionSignature, MAX_ACTION_SIGNATURES, RequestId};
+use crate::{MAX_ACTION_SIGNATURES, RequestId, SigningResponse};
 #[cfg(test)]
 use minicbor::Decoder;
 use minicbor::Encoder;
@@ -18,8 +19,8 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::{
     AccountCommitment, BoundedReceiveStatus, BoundedUrReassembler, Error, MAX_ENVELOPE_BYTES,
     MAX_PCZT_BYTES, MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, MAX_SIGNING_ROUND_MEMBERS, NetworkId,
-    PoolId, ROUND_REQUEST_VERSION, ReviewHash, SIGNING_ROUND_REQUEST_UR_ADMISSION,
-    STANDARD_UR_ADMISSION, SigningRequest, SigningResponse, encode_internal_signing_request,
+    PoolId, ReviewHash, SIGNING_ROUND_REQUEST_UR_ADMISSION, STANDARD_UR_ADMISSION, SigningRequest,
+    encode_internal_signing_request,
     logical_manifest::{LogicalManifestDigest, LogicalOperationId, LogicalSigningManifest},
     sensitive::{CountingWriter, SensitiveWriter},
     validate_action_signatures,
@@ -543,30 +544,22 @@ impl<'a> From<&'a SigningRoundRequest> for RequestParts<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SigningRoundResponseItem {
-    pub(crate) global_ordinal: u32,
-    pub(crate) response: SigningResponse,
+    pub(crate) signatures: Vec<ActionSignature>,
 }
 
 impl SigningRoundResponseItem {
-    pub const fn new(global_ordinal: u32, response: SigningResponse) -> Self {
-        Self {
-            global_ordinal,
-            response,
-        }
+    pub const fn new(signatures: Vec<ActionSignature>) -> Self {
+        Self { signatures }
     }
 
-    pub const fn global_ordinal(&self) -> u32 {
-        self.global_ordinal
-    }
-
-    pub const fn response(&self) -> &SigningResponse {
-        &self.response
+    pub fn signatures(&self) -> &[ActionSignature] {
+        &self.signatures
     }
 }
 
 impl Drop for SigningRoundResponseItem {
     fn drop(&mut self) {
-        for signature in &mut self.response.signatures {
+        for signature in &mut self.signatures {
             signature.signature.zeroize();
         }
         #[cfg(test)]
@@ -585,8 +578,6 @@ pub struct SigningRoundResponse {
     pub(crate) aggregate_review_hash: ReviewHash,
     pub(crate) accepted_prefix_digest: AcceptedPrefixDigest,
     pub(crate) children: Vec<SigningRoundResponseItem>,
-    /// Diagnostic only; excluded from semantic equality and all bindings.
-    pub software_version: Option<[u16; 3]>,
 }
 
 impl PartialEq for SigningRoundResponse {
@@ -605,11 +596,6 @@ impl PartialEq for SigningRoundResponse {
 impl Eq for SigningRoundResponse {}
 
 impl SigningRoundResponse {
-    pub fn with_software_version(mut self, version: Option<[u16; 3]>) -> Self {
-        self.software_version = version;
-        self
-    }
-
     pub fn new(
         request: &SigningRoundRequest,
         aggregate_review_hash: ReviewHash,
@@ -626,7 +612,6 @@ impl SigningRoundResponse {
             aggregate_review_hash,
             accepted_prefix_digest,
             children,
-            software_version: Some(crate::current_software_version()),
         };
         validate_response_shape(&value)?;
         value.validate_request_metadata(request)?;
@@ -665,20 +650,12 @@ impl SigningRoundResponse {
         request: &SigningRoundRequest,
         expected_aggregate_review_hash: ReviewHash,
         expected_accepted_prefix_digest: AcceptedPrefixDigest,
-        expected_child_review_hashes: &[(u32, ReviewHash)],
     ) -> Result<(), Error> {
         self.validate_request_metadata(request)?;
         if self.aggregate_review_hash != expected_aggregate_review_hash
             || self.accepted_prefix_digest != expected_accepted_prefix_digest
-            || expected_child_review_hashes.len() != self.children.len()
         {
             return Err(invalid("review binding"));
-        }
-        for ((ordinal, expected), child) in expected_child_review_hashes.iter().zip(&self.children)
-        {
-            if *ordinal != child.global_ordinal || *expected != child.response.review_hash {
-                return Err(invalid("child review binding"));
-            }
         }
         Ok(())
     }
@@ -693,15 +670,6 @@ impl SigningRoundResponse {
             || self.children.len() != request.children.len()
         {
             return Err(invalid("response binding"));
-        }
-        for (response, request) in self.children.iter().zip(&request.children) {
-            if response.global_ordinal != request.global_ordinal
-                || response.response.request_id != request.request.request_id
-                || response.response.account_commitment != request.request.account_commitment
-                || response.response.request_digest != request.request.request_digest
-            {
-                return Err(invalid("child response binding"));
-            }
         }
         Ok(())
     }
@@ -808,24 +776,10 @@ pub(crate) fn validate_response_shape(value: &SigningRoundResponse) -> Result<()
     if value.children.len() > MAX_SIGNING_ROUND_MEMBERS {
         return Err(invalid("too many round members"));
     }
-    let first = value.children[0].global_ordinal;
     let mut signature_count = 0usize;
-    let mut request_ids = HashSet::with_capacity(value.children.len());
-    let mut request_digests = HashSet::with_capacity(value.children.len());
-    for (index, child) in value.children.iter().enumerate() {
-        let expected = u32::try_from(index)
-            .ok()
-            .and_then(|offset| first.checked_add(offset))
-            .ok_or(invalid("child ordinal overflow"))?;
-        if child.global_ordinal != expected {
-            return Err(invalid("child order"));
-        }
-        if child.response.account_commitment != value.account_commitment {
-            return Err(invalid("child response binding"));
-        }
-        validate_action_signatures(&child.response.signatures)?;
+    for child in &value.children {
+        validate_action_signatures(&child.signatures)?;
         if child
-            .response
             .signatures
             .iter()
             .any(|signature| signature.pool == PoolId::Sapling)
@@ -833,15 +787,10 @@ pub(crate) fn validate_response_shape(value: &SigningRoundResponse) -> Result<()
             return Err(invalid("Sapling signature"));
         }
         signature_count = signature_count
-            .checked_add(child.response.signatures.len())
+            .checked_add(child.signatures.len())
             .ok_or(Error::ActionSignatureCount(usize::MAX))?;
         if signature_count > MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES {
             return Err(Error::ActionSignatureCount(signature_count));
-        }
-        if !request_ids.insert(child.response.request_id)
-            || !request_digests.insert(child.response.request_digest)
-        {
-            return Err(invalid("duplicate child response"));
         }
     }
     Ok(())
@@ -870,8 +819,7 @@ fn encode_request_prefix<W: minicbor::encode::Write>(
     e: &mut Encoder<W>,
     p: RequestParts<'_>,
 ) -> Result<(), Error> {
-    e.array(9)
-        .and_then(|e| e.u8(ROUND_REQUEST_VERSION))
+    e.array(8)
         .and_then(|e| e.bytes(p.operation_id.as_bytes()))
         .and_then(|e| e.u8(p.network as u8))
         .and_then(|e| e.bytes(p.account_commitment.as_bytes()))
@@ -912,9 +860,7 @@ fn encode_request_body<W: minicbor::encode::Write>(
     p: RequestParts<'_>,
 ) -> Result<(), Error> {
     let digest = compute_round_digest(p)?;
-    e.map(8 + u64::from(p.manifest.is_some()) + u64::from(p.expected_prefix_digest.is_some()))
-        .and_then(|e| e.u8(1))
-        .and_then(|e| e.u8(ROUND_REQUEST_VERSION))
+    e.map(7 + u64::from(p.manifest.is_some()) + u64::from(p.expected_prefix_digest.is_some()))
         .and_then(|e| e.u8(2))
         .and_then(|e| e.bytes(p.operation_id.as_bytes()))
         .and_then(|e| e.u8(3))
@@ -1007,9 +953,7 @@ pub(crate) fn encode_response_parts<W: minicbor::encode::Write>(
     e: &mut Encoder<W>,
     r: &SigningRoundResponse,
 ) -> Result<(), Error> {
-    e.map(10 + u64::from(r.software_version.is_some()))
-        .and_then(|e| e.u8(1))
-        .and_then(|e| e.u8(crate::ROUND_RESPONSE_VERSION))
+    e.map(9)
         .and_then(|e| e.u8(2))
         .and_then(|e| e.bytes(r.operation_id.as_bytes()))
         .and_then(|e| e.u8(3))
@@ -1030,20 +974,9 @@ pub(crate) fn encode_response_parts<W: minicbor::encode::Write>(
         .and_then(|e| e.array(r.children.len() as u64))
         .map_err(|_| Error::CborEncode)?;
     for child in &r.children {
-        e.map(5)
-            .and_then(|e| e.u8(1))
-            .and_then(|e| e.u32(child.global_ordinal))
-            .and_then(|e| e.u8(2))
-            .and_then(|e| e.bytes(child.response.request_id.as_bytes()))
-            .and_then(|e| e.u8(3))
-            .and_then(|e| e.bytes(child.response.request_digest.as_bytes()))
-            .and_then(|e| e.u8(4))
-            .and_then(|e| e.bytes(child.response.review_hash.as_bytes()))
-            .and_then(|e| e.u8(5))
-            .map_err(|_| Error::CborEncode)?;
-        crate::map_codec::signatures(e, &child.response.signatures)?;
+        crate::map_codec::signatures(e, &child.signatures)?;
     }
-    crate::map_codec::encode_software_version(e, r.software_version)
+    Ok(())
 }
 
 fn check_input_envelope(bytes: &[u8]) -> Result<(), Error> {
@@ -1071,7 +1004,7 @@ std::thread_local! {
 mod tests {
     use super::*;
     use crate::{
-        Message, ROUND_RESPONSE_VERSION, SIGN_REQUEST_VERSION, decode_internal_signing_request,
+        Message, decode_internal_signing_request,
         logical_manifest::{LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound},
     };
 
@@ -1244,10 +1177,11 @@ mod tests {
         );
 
         let mut wrong_version = bytes;
-        wrong_version[2] = SIGN_REQUEST_VERSION + 1;
+        wrong_version[0] += 1;
+        wrong_version.splice(1..1, [1, 1]);
         assert_eq!(
             decode_internal_signing_request(&wrong_version),
-            Err(Error::UnsupportedVersion(SIGN_REQUEST_VERSION + 1))
+            Err(Error::CborShape)
         );
 
         let outer = round_zero(&[request], &[(0, 1)]).encode().unwrap();
@@ -1298,10 +1232,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(index, request)| {
-                SigningRoundResponseItem::new(
-                    (index + 1) as u32,
-                    response(request, index as u8 + 1, 3),
-                )
+                SigningRoundResponseItem::new((response(request, index as u8 + 1, 3)).signatures)
             })
             .collect();
         let response = SigningRoundResponse::new(
@@ -1327,7 +1258,6 @@ mod tests {
                 &later,
                 ReviewHash([8; 32]),
                 AcceptedPrefixDigest::new([6; 32]),
-                &[(1, ReviewHash([1; 32])), (2, ReviewHash([2; 32]))],
             )
             .unwrap();
         assert_eq!(
@@ -1512,8 +1442,8 @@ mod tests {
         let request = round_zero(&requests, &[(0, 2)]);
         let valid = || {
             vec![
-                SigningRoundResponseItem::new(0, response(&requests[0], 1, 1)),
-                SigningRoundResponseItem::new(1, response(&requests[1], 2, 1)),
+                SigningRoundResponseItem::new((response(&requests[0], 1, 1)).signatures),
+                SigningRoundResponseItem::new((response(&requests[1], 2, 1)).signatures),
             ]
         };
         let round_response = SigningRoundResponse::new(
@@ -1528,8 +1458,7 @@ mod tests {
                 .verify_binding(
                     &request,
                     ReviewHash([6; 32]),
-                    AcceptedPrefixDigest::new([8; 32]),
-                    &[(0, ReviewHash([1; 32])), (1, ReviewHash([2; 32]))]
+                    AcceptedPrefixDigest::new([8; 32])
                 )
                 .is_err()
         );
@@ -1538,8 +1467,7 @@ mod tests {
                 .verify_binding(
                     &request,
                     ReviewHash([7; 32]),
-                    AcceptedPrefixDigest::new([9; 32]),
-                    &[(0, ReviewHash([1; 32])), (1, ReviewHash([2; 32]))]
+                    AcceptedPrefixDigest::new([9; 32])
                 )
                 .is_err()
         );
@@ -1548,8 +1476,7 @@ mod tests {
                 .verify_binding(
                     &request,
                     ReviewHash([7; 32]),
-                    AcceptedPrefixDigest::new([8; 32]),
-                    &[(0, ReviewHash([1; 32])), (1, ReviewHash([3; 32]))]
+                    AcceptedPrefixDigest::new([8; 32])
                 )
                 .is_err()
         );
@@ -1584,8 +1511,8 @@ mod tests {
                 ReviewHash([7; 32]),
                 AcceptedPrefixDigest::new([8; 32]),
                 vec![
-                    SigningRoundResponseItem::new(0, sapling),
-                    SigningRoundResponseItem::new(1, response(&requests[1], 2, 1))
+                    SigningRoundResponseItem::new((sapling).signatures),
+                    SigningRoundResponseItem::new((response(&requests[1], 2, 1)).signatures)
                 ]
             )
             .is_err()
@@ -1602,8 +1529,8 @@ mod tests {
                 ReviewHash([7; 32]),
                 AcceptedPrefixDigest::new([8; 32]),
                 vec![
-                    SigningRoundResponseItem::new(0, response(&requests[0], 1, 48)),
-                    SigningRoundResponseItem::new(1, response(&requests[1], 2, 48)),
+                    SigningRoundResponseItem::new((response(&requests[0], 1, 48)).signatures),
+                    SigningRoundResponseItem::new((response(&requests[1], 2, 48)).signatures),
                 ]
             )
             .is_ok()
@@ -1614,8 +1541,8 @@ mod tests {
                 ReviewHash([7; 32]),
                 AcceptedPrefixDigest::new([8; 32]),
                 vec![
-                    SigningRoundResponseItem::new(0, response(&requests[0], 1, 49)),
-                    SigningRoundResponseItem::new(1, response(&requests[1], 2, 48)),
+                    SigningRoundResponseItem::new((response(&requests[0], 1, 49)).signatures),
+                    SigningRoundResponseItem::new((response(&requests[1], 2, 48)).signatures),
                 ]
             ),
             Err(Error::ActionSignatureCount(97))
@@ -1682,8 +1609,8 @@ mod tests {
         let allowed_items = requests[..MAX_SIGNING_ROUND_MEMBERS]
             .iter()
             .enumerate()
-            .map(|(index, request)| {
-                SigningRoundResponseItem::new(index as u32, response(request, 1, 2))
+            .map(|(_index, request)| {
+                SigningRoundResponseItem::new((response(request, 1, 2)).signatures)
             })
             .collect::<Vec<_>>();
         let allowed_response = SigningRoundResponse::new(
@@ -1698,8 +1625,8 @@ mod tests {
         let oversized_items = requests
             .iter()
             .enumerate()
-            .map(|(index, request)| {
-                SigningRoundResponseItem::new(index as u32, response(request, 1, 1))
+            .map(|(_index, request)| {
+                SigningRoundResponseItem::new((response(request, 1, 1)).signatures)
             })
             .collect();
         assert_eq!(
@@ -1769,8 +1696,8 @@ mod tests {
         ));
 
         let mut nonminimal = bytes.clone();
-        let version = map_field_offset(&nonminimal, 1);
-        nonminimal.splice(version..version + 1, [0x18, ROUND_REQUEST_VERSION]);
+        let version = map_field_offset(&nonminimal, 3);
+        nonminimal.splice(version..version + 1, [0x18, NetworkId::Testnet as u8]);
         assert_eq!(
             SigningRoundRequest::decode(&nonminimal),
             Err(Error::NonCanonicalCbor)
@@ -1790,8 +1717,7 @@ mod tests {
             ReviewHash([7; 32]),
             AcceptedPrefixDigest::new([8; 32]),
             vec![SigningRoundResponseItem::new(
-                0,
-                response(&requests[0], 1, 1),
+                (response(&requests[0], 1, 1)).signatures,
             )],
         )
         .unwrap();
@@ -1810,8 +1736,8 @@ mod tests {
             Err(Error::IndefiniteCbor) | Err(Error::CborShape)
         ));
         let mut nonminimal = bytes;
-        let version = map_field_offset(&nonminimal, 1);
-        nonminimal.splice(version..version + 1, [0x18, ROUND_RESPONSE_VERSION]);
+        let version = map_field_offset(&nonminimal, 3);
+        nonminimal.splice(version..version + 1, [0x18, NetworkId::Testnet as u8]);
         assert_eq!(
             SigningRoundResponse::decode(&nonminimal),
             Err(Error::NonCanonicalCbor)
@@ -1824,8 +1750,8 @@ mod tests {
         let requests = vec![request(1, 3), request(2, 4)];
         let request = round_zero(&requests, &[(0, 2)]);
         let items = vec![
-            SigningRoundResponseItem::new(0, response(&requests[0], 1, 1)),
-            SigningRoundResponseItem::new(0, response(&requests[1], 2, 1)),
+            SigningRoundResponseItem::new((response(&requests[0], 1, 1)).signatures),
+            SigningRoundResponseItem::new((response(&requests[1], 2, 1)).signatures),
         ];
         assert!(
             SigningRoundResponse::new(
@@ -1839,7 +1765,7 @@ mod tests {
         RESPONSE_ITEM_DROPS.with(|count| assert_eq!(count.get(), 2));
     }
     #[test]
-    fn round_metadata_is_diagnostic_and_both_encoders_keep_it() {
+    fn round_encoders_match_and_reject_removed_metadata() {
         let requests = vec![request(1, 32)];
         let request = round_zero(&requests, &[(0, 1)]);
         let response = SigningRoundResponse::new(
@@ -1847,22 +1773,22 @@ mod tests {
             ReviewHash([4; 32]),
             AcceptedPrefixDigest::new([5; 32]),
             vec![SigningRoundResponseItem::new(
-                0,
-                response(&requests[0], 6, 1),
+                (response(&requests[0], 6, 1)).signatures,
             )],
         )
         .unwrap();
-        let annotated = response.clone().with_software_version(Some([9, 8, 7]));
-        assert_eq!(response, annotated);
-        annotated.validate_request_metadata(&request).unwrap();
-        let message = Message::SigningRoundResponse(Box::new(annotated.clone()));
-        assert_eq!(message.encode().unwrap(), annotated.encode().unwrap());
-        let decoded =
-            Message::decode_for_ur_type(message.ur_type(), &message.encode().unwrap()).unwrap();
-        assert_eq!(decoded.software_version(), Some([9, 8, 7]));
-        let absent = annotated.with_software_version(None);
-        let decoded = SigningRoundResponse::decode(&absent.encode().unwrap()).unwrap();
-        assert_eq!(decoded.software_version, None);
-        assert_eq!(decoded, response);
+        let message = Message::SigningRoundResponse(Box::new(response.clone()));
+        assert_eq!(message.encode().unwrap(), response.encode().unwrap());
+        assert_eq!(
+            SigningRoundResponse::decode(&response.encode().unwrap()).unwrap(),
+            response
+        );
+        let mut removed_metadata = response.encode().unwrap();
+        removed_metadata[0] += 1;
+        removed_metadata.extend_from_slice(&[20, 0x83, 9, 8, 7]);
+        assert_eq!(
+            SigningRoundResponse::decode(&removed_metadata),
+            Err(Error::CborShape)
+        );
     }
 }

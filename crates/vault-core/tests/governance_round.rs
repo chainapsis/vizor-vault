@@ -107,8 +107,7 @@ fn response(
             .map(|(child, (ordinal, review_hash))| {
                 let r = child.request();
                 SigningRoundResponseItem::new(
-                    ordinal,
-                    SigningResponse {
+                    (SigningResponse {
                         request_id: r.request_id,
                         account_commitment: r.account_commitment,
                         request_digest: r.request_digest,
@@ -119,7 +118,8 @@ fn response(
                             action_index: 0,
                             signature: f.signatures[ordinal as usize].try_into().unwrap(),
                         }],
-                    },
+                    })
+                    .signatures,
                 )
             })
             .collect(),

@@ -2237,8 +2237,7 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
 
     let mut e = minicbor::Encoder::new(Vec::new());
     let result: Result<(), CborError> = (|| {
-        e.array(if review.schema_version == 3 { 23 } else { 22 })?
-            .u8(review.schema_version)?
+        e.array(if review.schema_version == 3 { 22 } else { 21 })?
             .bytes(&review.request_id)?
             .bytes(&review.request_digest)?
             .u8(network(review.network))?

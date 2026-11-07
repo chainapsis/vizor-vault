@@ -5,6 +5,7 @@
 //! application, producer-completion, or publication authority.
 
 use std::sync::Arc;
+use zeroize::Zeroize;
 
 use vault_protocol::{
     ActionSignature, MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, PoolId, ReviewHash, SigningResponse,
@@ -14,6 +15,15 @@ use vault_protocol::{
         AcceptedPrefixDigest, SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem,
     },
 };
+
+struct BoundMemberResponse(SigningResponse);
+impl Drop for BoundMemberResponse {
+    fn drop(&mut self) {
+        for signature in &mut self.0.signatures {
+            signature.signature.zeroize();
+        }
+    }
+}
 
 pub use crate::signing_member::{SigningMemberReview, SigningPurpose};
 use crate::{
@@ -568,7 +578,7 @@ impl PreparedRoundState {
         items
             .try_reserve_exact(self.members.len())
             .map_err(|_| SigningRoundProjectionError::ResourceLimit)?;
-        for (member, child) in self.members.iter().zip(self.request.children()) {
+        for member in &self.members {
             let mut signatures = Vec::new();
             signatures
                 .try_reserve_exact(member.required_signatures().len())
@@ -581,18 +591,7 @@ impl PreparedRoundState {
                     signature: [0; 64],
                 });
             }
-            let request = child.request();
-            items.push(SigningRoundResponseItem::new(
-                child.global_ordinal(),
-                SigningResponse {
-                    request_id: request.request_id,
-                    account_commitment: request.account_commitment,
-                    request_digest: request.request_digest,
-                    review_hash: *member.review_hash(),
-                    signatures,
-                    software_version: Some(vault_protocol::current_software_version()),
-                },
-            ));
+            items.push(SigningRoundResponseItem::new(signatures));
         }
         let response = SigningRoundResponse::new(
             &self.request,
@@ -619,26 +618,34 @@ impl PreparedRoundState {
     ) -> Result<VerifiedCustodyFreeRound, SigningRoundVerificationError> {
         let response = SigningRoundResponse::decode(canonical_response)
             .map_err(|_| SigningRoundVerificationError::Protocol)?;
-        let mut review_hashes = Vec::new();
-        review_hashes
-            .try_reserve_exact(self.members.len())
-            .map_err(|_| SigningRoundVerificationError::ResourceLimit)?;
-        for (member, child) in self.members.iter().zip(self.request.children()) {
-            review_hashes.push((child.global_ordinal(), *member.review_hash()));
-        }
         response
             .verify_binding(
                 &self.request,
                 ReviewHash::new(*self.review.binding.as_bytes()),
                 AcceptedPrefixDigest::new(self.candidate.digest()),
-                &review_hashes,
             )
             .map_err(|_| SigningRoundVerificationError::Binding)?;
         if response.children().len() != self.members.len() {
             return Err(SigningRoundVerificationError::Coordinates);
         }
-        for (item, member) in response.children().iter().zip(&self.members) {
-            member.verify_response(item.response()).map_err(|error| match error {
+        for ((item, member), child) in response
+            .children()
+            .iter()
+            .zip(&self.members)
+            .zip(self.request.children())
+        {
+            let request = child.request();
+            let member_response = BoundMemberResponse(
+                SigningResponse::new(
+                    request.request_id,
+                    request.account_commitment,
+                    request.request_digest,
+                    *member.review_hash(),
+                    item.signatures().to_vec(),
+                )
+                .map_err(|_| SigningRoundVerificationError::Coordinates)?,
+            );
+            member.verify_response(&member_response.0).map_err(|error| match error {
                 MemberError::Spend(SpendError::ReviewBinding | SpendError::MissingSignature { .. })
                 | MemberError::Voting(crate::governance::GovernanceValidationError::Request) => SigningRoundVerificationError::Coordinates,
                 MemberError::Spend(SpendError::Overflow) => SigningRoundVerificationError::ResourceLimit,

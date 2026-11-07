@@ -35,11 +35,11 @@ fn current_protocol_has_exactly_seven_distinct_typed_families() {
 fn removed_and_generic_ur_families_are_unsupported_requests() {
     let removed = [
         "ur:bytes/deadbeef",
-        "ur:zos-linked-tex-request/deadbeef",
-        "ur:zos-linked-tex-response/deadbeef",
-        "ur:zos-transparent-operation-request/deadbeef",
-        "ur:zos-transparent-operation-response/deadbeef",
-        "ur:zos-account-pairing/deadbeef",
+        "ur:vv-linked-tex-request/deadbeef",
+        "ur:vv-linked-tex-response/deadbeef",
+        "ur:vv-transparent-operation-request/deadbeef",
+        "ur:vv-transparent-operation-response/deadbeef",
+        "ur:vv-account-pairing/deadbeef",
     ];
     for fragment in removed {
         assert_eq!(ur_message_type(fragment), UrMessageType::Unknown);

@@ -17,15 +17,15 @@ pub(crate) struct InputHint {
 
 impl InputHint {
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self, SpendError> {
-        if bytes.len() != 10 || bytes[0] != 1 {
+        if bytes.len() != 9 {
             return Err(SpendError::UnsupportedShape("one-time input metadata"));
         }
-        let (purpose, source) = match bytes[1] {
+        let (purpose, source) = match bytes[0] {
             0 => (Purpose::Refund, AddressSourceV2::Refund),
             1 => (Purpose::Receive, AddressSourceV2::OneTime),
             _ => return Err(SpendError::UnsupportedShape("one-time input purpose")),
         };
-        let index = u64::from_le_bytes(bytes[2..].try_into().expect("exact descriptor length"));
+        let index = u64::from_le_bytes(bytes[1..].try_into().expect("exact descriptor length"));
         Ok(Self {
             key: KeyId::new(purpose, index),
             source,
@@ -881,13 +881,7 @@ mod tests {
                 material.finish_signing_round_authorized(operation, &lease, &identity)
             }
             .unwrap();
-            assert_eq!(
-                completed.response().children()[0]
-                    .response()
-                    .signatures
-                    .len(),
-                3
-            );
+            assert_eq!(completed.response().children()[0].signatures().len(), 3);
             peer.verify_response(completed.canonical_response())
                 .unwrap();
             if !hidden && let Some(path) = std::env::var_os("VAULT_OTIVK_REQUEST_EXPORT_PATH") {

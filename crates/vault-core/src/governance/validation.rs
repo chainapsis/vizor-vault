@@ -549,8 +549,7 @@ fn encode_review_into<W: CborWrite>(
     e: &mut Encoder<W>,
     r: &GovernanceReview,
 ) -> Result<(), GovernanceValidationError> {
-    e.array(21)
-        .and_then(|e| e.u8(2))
+    e.array(20)
         .and_then(|e| e.str("voting_delegation"))
         .and_then(|e| e.bytes(&r.request_id))
         .and_then(|e| e.bytes(&r.request_digest))

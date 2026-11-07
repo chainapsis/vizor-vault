@@ -1,7 +1,7 @@
 //! Current typed message maps. Security hashes use separate semantic preimages.
 use super::*;
 use crate::logical_manifest::{LogicalManifestDigest, LogicalOperationId, LogicalSigningManifest};
-use crate::map_cbor::{Fields, Schema, check_message_version, fields};
+use crate::map_cbor::{Fields, Schema, fields};
 use crate::signing_round::{
     AcceptedPrefixDigest, SigningRoundDigest, SigningRoundRequest, SigningRoundRequestChild,
     SigningRoundResponse, SigningRoundResponseItem,
@@ -26,10 +26,11 @@ fn uint<W: Write>(e: &mut Encoder<W>, k: u8, v: u64) -> Result<(), Error> {
     enc!(e.u64(v));
     Ok(())
 }
-fn start<W: Write>(e: &mut Encoder<W>, count: u64, version: u8) -> Result<(), Error> {
+fn start<W: Write>(e: &mut Encoder<W>, count: u64) -> Result<(), Error> {
     enc!(e.map(count));
-    uint(e, 1, version.into())
+    Ok(())
 }
+
 fn fixed<const N: usize>(f: &Fields<'_>, k: u8) -> Result<[u8; N], Error> {
     Decoder::new(f.require(k)?)
         .bytes()
@@ -107,62 +108,23 @@ fn read_signatures(bytes: &[u8]) -> Result<Vec<ActionSignature>, Error> {
     validate_action_signatures(&result.0)?;
     Ok(std::mem::take(&mut result.0))
 }
-pub(crate) fn encode_software_version<W: Write>(
-    e: &mut Encoder<W>,
-    version: Option<[u16; 3]>,
-) -> Result<(), Error> {
-    if let Some(version) = version {
-        key(e, 20)?;
-        enc!(e.array(3));
-        for part in version {
-            enc!(e.u16(part));
-        }
-    }
-    Ok(())
-}
-fn metadata_version(fields: &Fields<'_>) -> Result<Option<[u16; 3]>, Error> {
-    fields.get(20).map(software).transpose()
-}
-fn software(bytes: &[u8]) -> Result<[u16; 3], Error> {
-    let mut d = Decoder::new(bytes);
-    if d.array().map_err(|_| Error::CborDecode)? != Some(3) {
-        return Err(Error::CborShape);
-    }
-    Ok([
-        d.u16().map_err(|_| Error::CborDecode)?,
-        d.u16().map_err(|_| Error::CborDecode)?,
-        d.u16().map_err(|_| Error::CborDecode)?,
-    ])
-}
-
 pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<(), Error> {
     match message {
         Message::AccountExport(a) => {
-            start(
-                e,
-                6 + u64::from(a.software_version.is_some()) + u64::from(a.display_name.is_some()),
-                ACCOUNT_VERSION,
-            )?;
+            start(e, 5 + u64::from(a.display_name.is_some()))?;
             uint(e, 2, a.network as u64)?;
             uint(e, 3, a.account_index.into())?;
             digest(e, 4, a.seed_fingerprint.as_bytes())?;
             key(e, 5)?;
             enc!(e.str(&a.canonical_ufvk));
             digest(e, 6, a.account_commitment.as_bytes())?;
-            if let Some(v) = a.software_version {
-                key(e, 20)?;
-                enc!(e.array(3));
-                for part in v {
-                    enc!(e.u16(part));
-                }
-            }
             if let Some(name) = &a.display_name {
                 key(e, 21)?;
                 enc!(e.str(name));
             }
         }
         Message::SigningRequest(r) => {
-            start(e, 6, SIGN_REQUEST_VERSION)?;
+            start(e, 5)?;
             digest(e, 2, r.request_id.as_bytes())?;
             uint(e, 3, r.network as u64)?;
             digest(e, 4, r.account_commitment.as_bytes())?;
@@ -171,7 +133,7 @@ pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<
         }
         Message::SigningResponse(r) => encode_signing_response(e, r)?,
         Message::IndependentBatchRequest(r) => {
-            start(e, 9, BATCH_REQUEST_VERSION)?;
+            start(e, 8)?;
             digest(e, 2, r.batch_id.as_bytes())?;
             uint(e, 3, r.network as u64)?;
             digest(e, 4, r.account_commitment.as_bytes())?;
@@ -195,11 +157,7 @@ pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<
             digest(e, 9, r.batch_digest.as_bytes())?;
         }
         Message::IndependentBatchResponse(r) => {
-            start(
-                e,
-                5 + u64::from(r.software_version.is_some()),
-                BATCH_RESPONSE_VERSION,
-            )?;
+            start(e, 4)?;
             digest(e, 2, r.batch_id.as_bytes())?;
             digest(e, 3, r.account_commitment.as_bytes())?;
             digest(e, 4, r.batch_digest.as_bytes())?;
@@ -215,13 +173,11 @@ pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<
                 key(e, 6)?;
                 signatures(e, &item.response.signatures)?;
             }
-            encode_software_version(e, r.software_version)?;
         }
         Message::SigningRoundRequest(r) => {
             start(
                 e,
-                8 + u64::from(r.manifest.is_some()) + u64::from(r.expected_prefix_digest.is_some()),
-                ROUND_REQUEST_VERSION,
+                7 + u64::from(r.manifest.is_some()) + u64::from(r.expected_prefix_digest.is_some()),
             )?;
             digest(e, 2, r.operation_id.as_bytes())?;
             uint(e, 3, r.network as u64)?;
@@ -254,17 +210,16 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
     if body.is_empty() || body.len() > MAX_ENVELOPE_BYTES {
         return Err(Error::EnvelopeTooLarge(body.len()));
     }
-    let (schema, expected_version) = match kind {
-        UrMessageType::Account => (Schema::Account, ACCOUNT_VERSION),
-        UrMessageType::SignRequest => (Schema::SignRequest, SIGN_REQUEST_VERSION),
-        UrMessageType::SignResponse => (Schema::SignResponse, SIGN_RESPONSE_VERSION),
-        UrMessageType::BatchRequest => (Schema::BatchRequest, BATCH_REQUEST_VERSION),
-        UrMessageType::BatchResponse => (Schema::BatchResponse, BATCH_RESPONSE_VERSION),
-        UrMessageType::RoundRequest => (Schema::RoundRequest, ROUND_REQUEST_VERSION),
-        UrMessageType::RoundResponse => (Schema::RoundResponse, ROUND_RESPONSE_VERSION),
+    let schema = match kind {
+        UrMessageType::Account => Schema::Account,
+        UrMessageType::SignRequest => Schema::SignRequest,
+        UrMessageType::SignResponse => Schema::SignResponse,
+        UrMessageType::BatchRequest => Schema::BatchRequest,
+        UrMessageType::BatchResponse => Schema::BatchResponse,
+        UrMessageType::RoundRequest => Schema::RoundRequest,
+        UrMessageType::RoundResponse => Schema::RoundResponse,
         UrMessageType::Unknown => return Err(Error::UnsupportedRequest),
     };
-    check_message_version(body, expected_version)?;
     let f = fields(body, schema)?;
     match kind {
         UrMessageType::Account => {
@@ -283,9 +238,6 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
             let checked = (|| {
                 if a.account_commitment.0 != fixed(&f, 6)? {
                     return Err(Error::AccountCommitmentMismatch);
-                }
-                if let Some(value) = f.get(20) {
-                    a.software_version = Some(software(value)?);
                 }
                 if let Some(value) = f.get(21) {
                     let name = Decoder::new(value).str().map_err(|_| Error::CborDecode)?;
@@ -316,16 +268,13 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
             }
             Ok(Message::SigningRequest(r))
         }
-        UrMessageType::SignResponse => Ok(Message::SigningResponse(
-            SigningResponse::new(
-                RequestId(fixed(&f, 2)?),
-                AccountCommitment(fixed(&f, 3)?),
-                RequestDigest(fixed(&f, 4)?),
-                ReviewHash(fixed(&f, 5)?),
-                read_signatures(f.require(6)?)?,
-            )?
-            .with_software_version(metadata_version(&f)?),
-        )),
+        UrMessageType::SignResponse => Ok(Message::SigningResponse(SigningResponse::new(
+            RequestId(fixed(&f, 2)?),
+            AccountCommitment(fixed(&f, 3)?),
+            RequestDigest(fixed(&f, 4)?),
+            ReviewHash(fixed(&f, 5)?),
+            read_signatures(f.require(6)?)?,
+        )?)),
         UrMessageType::BatchRequest => {
             let network = NetworkId::try_from(small(&f, 3)?)?;
             let account = AccountCommitment(fixed(&f, 4)?);
@@ -384,7 +333,6 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
                 account_commitment: account,
                 batch_digest: BatchDigest(fixed(&f, 4)?),
                 items,
-                software_version: metadata_version(&f)?,
             };
             validate_batch_response_structure(&value)?;
             Ok(Message::IndependentBatchResponse(value))
@@ -448,17 +396,7 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
             let account = AccountCommitment(fixed(&f, 4)?);
             let mut children = Vec::new();
             for raw in array_values(f.require(10)?, MAX_SIGNING_ROUND_MEMBERS)? {
-                let item = fields(raw, Schema::RoundResponseChild)?;
-                children.push(SigningRoundResponseItem::new(
-                    index(&item, 1)?,
-                    SigningResponse::new(
-                        RequestId(fixed(&item, 2)?),
-                        account,
-                        RequestDigest(fixed(&item, 3)?),
-                        ReviewHash(fixed(&item, 4)?),
-                        read_signatures(item.require(5)?)?,
-                    )?,
-                ));
+                children.push(SigningRoundResponseItem::new(read_signatures(raw)?));
             }
             let value = SigningRoundResponse {
                 operation_id: LogicalOperationId::new(fixed(&f, 2)?),
@@ -470,7 +408,6 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
                 aggregate_review_hash: ReviewHash(fixed(&f, 8)?),
                 accepted_prefix_digest: AcceptedPrefixDigest::new(fixed(&f, 9)?),
                 children,
-                software_version: metadata_version(&f)?,
             };
             crate::signing_round::validate_response_shape(&value)?;
             Ok(Message::SigningRoundResponse(Box::new(value)))

@@ -255,22 +255,19 @@ fn assert_complete_response(
             &request,
             aggregate_review,
             AcceptedPrefixDigest::new(completed.candidate().digest()),
-            &child_reviews,
         )
         .unwrap();
     assert_eq!(decoded.children().len(), expected_locations.len());
     for (child, expected) in decoded.children().iter().zip(expected_locations) {
         let actual = child
-            .response()
-            .signatures
+            .signatures()
             .iter()
             .map(|signature| (signature.pool, signature.action_index))
             .collect::<Vec<_>>();
         assert_eq!(actual, expected);
         assert!(
             child
-                .response()
-                .signatures
+                .signatures()
                 .iter()
                 .all(|signature| signature.signature != [0; 64])
         );

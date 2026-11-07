@@ -1150,8 +1150,7 @@ fn transaction_effect_hash(pczt: Pczt) -> Result<[u8; 32], Error> {
 
 fn hash_review(review: &Review) -> Result<[u8; 32], Error> {
     let mut e = minicbor::Encoder::new(Vec::new());
-    e.array(13)
-        .and_then(|e| e.u8(1))
+    e.array(12)
         .and_then(|e| {
             e.u8(match review.network {
                 ReviewNetwork::Mainnet => 1,

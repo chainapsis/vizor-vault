@@ -28,7 +28,6 @@ use super::{
     RetainedTransparentOutput, check_verified_round, pool_id,
 };
 
-const PREFIX_VERSION: u8 = 1;
 const PREFIX_DOMAIN: &[u8] = b"zcash-offline-signer/unified-spend-prefix/v1\0";
 #[cfg(test)]
 const MEASUREMENT_ENCODING_BOUND: usize = 8 * 1024 * 1024;
@@ -342,9 +341,7 @@ fn encode_prefix<W: Write>(
     prefix: &ComputedNativePrefix,
 ) -> Result<(), PrefixError> {
     encoder
-        .array(13)
-        .map_err(|_| PrefixError::Encoding)?
-        .u8(PREFIX_VERSION)
+        .array(12)
         .map_err(|_| PrefixError::Encoding)?
         .bytes(prefix.graph.operation_id.as_bytes())
         .map_err(|_| PrefixError::Encoding)?
@@ -1115,8 +1112,7 @@ mod tests {
         let refs = fixture.validated.iter().collect::<Vec<_>>();
         let mut prefix = compute_all(&manifest, &refs);
         let mut decoder = Decoder::new(&prefix.canonical_cbor);
-        assert_eq!(decoder.array().unwrap(), Some(13));
-        assert_eq!(decoder.u8().unwrap(), PREFIX_VERSION);
+        assert_eq!(decoder.array().unwrap(), Some(12));
         assert_eq!(decoder.bytes().unwrap(), manifest.operation_id().as_bytes());
         assert_eq!(decoder.bytes().unwrap(), prefix.manifest_canonical);
         assert_eq!(prefix.members.len(), 3);

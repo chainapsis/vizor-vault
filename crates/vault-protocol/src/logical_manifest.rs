@@ -14,7 +14,6 @@ use crate::{
     read_fixed,
 };
 
-const MANIFEST_VERSION: u8 = 1;
 const MANIFEST_DOMAIN: &[u8] = b"zcash-offline-signer/logical-spend-manifest/v1\0";
 const CHILD_MIN_ENCODED_BYTES: usize = 70;
 const ROUND_MIN_ENCODED_BYTES: usize = 4;
@@ -209,12 +208,8 @@ impl LogicalSigningManifest {
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
         check_envelope(bytes)?;
         let mut decoder = Decoder::new(bytes);
-        if decoder.array().map_err(|_| Error::CborDecode)? != Some(7) {
+        if decoder.array().map_err(|_| Error::CborDecode)? != Some(6) {
             return Err(Error::CborShape);
-        }
-        let version = decoder.u8().map_err(|_| Error::CborDecode)?;
-        if version != MANIFEST_VERSION {
-            return Err(Error::UnsupportedVersion(version));
         }
         let operation_id = LogicalOperationId(read_fixed::<32>(&mut decoder)?);
         let network = NetworkId::try_from(decoder.u8().map_err(|_| Error::CborDecode)?)?;
@@ -481,8 +476,7 @@ fn encode_fields_into<W: Write>(
     edges: &[LogicalManifestEdge],
 ) -> Result<(), Error> {
     encoder
-        .array(7)
-        .and_then(|value| value.u8(MANIFEST_VERSION))
+        .array(6)
         .and_then(|value| value.bytes(operation_id.as_bytes()))
         .and_then(|value| value.u8(network as u8))
         .and_then(|value| value.bytes(account_commitment.as_bytes()))
@@ -880,10 +874,11 @@ mod tests {
         );
 
         let mut unknown_version = bytes.clone();
-        unknown_version[1] = 2;
+        unknown_version[0] = 0x87;
+        unknown_version.insert(1, 1);
         assert_eq!(
             LogicalSigningManifest::decode(&unknown_version),
-            Err(Error::UnsupportedVersion(2))
+            Err(Error::CborShape)
         );
 
         let mut unknown_network = bytes.clone();
@@ -903,9 +898,7 @@ mod tests {
     fn rejects_count_before_allocation() {
         let mut encoder = Encoder::new(Vec::new());
         encoder
-            .array(7)
-            .unwrap()
-            .u8(MANIFEST_VERSION)
+            .array(6)
             .unwrap()
             .bytes(&[1; 32])
             .unwrap()
@@ -927,9 +920,7 @@ mod tests {
     fn encode_with_invalid_edge_integer(pool_overflow: bool) -> Vec<u8> {
         let mut encoder = Encoder::new(Vec::new());
         encoder
-            .array(7)
-            .unwrap()
-            .u8(MANIFEST_VERSION)
+            .array(6)
             .unwrap()
             .bytes(&[1; 32])
             .unwrap()

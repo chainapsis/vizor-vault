@@ -290,8 +290,7 @@ fn encode<W: Write>(
     prior: &[RetainedVotingMember],
     current: &[(u32, &ValidatedVotingDelegation)],
 ) -> Result<(), Error> {
-    e.array(10)
-        .and_then(|e| e.u8(1))
+    e.array(9)
         .and_then(|e| e.str("voting_delegation"))
         .and_then(|e| e.bytes(manifest))
         .and_then(|e| e.u32(round.round_index()))

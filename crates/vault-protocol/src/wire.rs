@@ -1,17 +1,10 @@
-//! Product-neutral names and independent versions for the current wire families.
+//! Product-neutral names for the current wire families.
 
 use std::sync::LazyLock;
 
-pub const PROTOCOL_NAMESPACE: &str = "zos";
+pub const PROTOCOL_NAMESPACE: &str = "vv";
 /// Maximum bytes inspected for the type header, including `ur:` and `/`.
 pub const MAX_UR_TYPE_HEADER_BYTES: usize = 32;
-pub const ACCOUNT_VERSION: u8 = 1;
-pub const SIGN_REQUEST_VERSION: u8 = 1;
-pub const SIGN_RESPONSE_VERSION: u8 = 1;
-pub const ROUND_REQUEST_VERSION: u8 = 1;
-pub const ROUND_RESPONSE_VERSION: u8 = 1;
-pub const BATCH_REQUEST_VERSION: u8 = 1;
-pub const BATCH_RESPONSE_VERSION: u8 = 1;
 
 /// Type-only classification is not message validation or a signing grant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -98,6 +91,33 @@ pub fn ur_message_type_bytes(fragment: &[u8]) -> UrMessageType {
     UrMessageType::from_ur_type(name)
 }
 
+/// Recognizes only the bounded vendor type header, including unknown families.
+/// This does not validate a payload or authorize an operation.
+pub fn is_protocol_ur_type_bytes(fragment: &[u8]) -> bool {
+    let header = &fragment[..fragment.len().min(MAX_UR_TYPE_HEADER_BYTES)];
+    let Some(rest) = header.strip_prefix(b"ur:") else {
+        return false;
+    };
+    let Some(end) = rest.iter().position(|byte| *byte == b'/') else {
+        return false;
+    };
+    let name = &rest[..end];
+    let Some(suffix) = name
+        .strip_prefix(PROTOCOL_NAMESPACE.as_bytes())
+        .and_then(|value| value.strip_prefix(b"-"))
+    else {
+        return false;
+    };
+    !suffix.is_empty()
+        && suffix
+            .iter()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-')
+}
+
+pub fn is_protocol_ur_type(fragment: &str) -> bool {
+    is_protocol_ur_type_bytes(fragment.as_bytes())
+}
+
 pub fn reserved_pczt_prefix() -> &'static str {
     &PCZT_PREFIX
 }
@@ -111,6 +131,29 @@ pub fn governance_key() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn vendor_header_recognizes_unknown_families_without_granting_a_kind() {
+        for kind in UrMessageType::ALL {
+            assert!(is_protocol_ur_type(&format!("ur:{}/a", kind.as_str())));
+        }
+        assert!(is_protocol_ur_type("ur:vv-future/a"));
+        assert_eq!(ur_message_type("ur:vv-future/a"), UrMessageType::Unknown);
+        for value in [
+            "ur:zos-sign-request/a",
+            "ur:other-account/a",
+            "ur:vv-/a",
+            "ur:vv-FUTURE/a",
+            "ur:vv-future",
+            "ur:vv-future!a/a",
+        ] {
+            assert!(!is_protocol_ur_type(value), "{value}");
+        }
+        assert!(!is_protocol_ur_type(&format!(
+            "ur:vv-{}/a",
+            "a".repeat(MAX_UR_TYPE_HEADER_BYTES)
+        )));
+    }
+
     #[test]
     fn oversized_known_headers_preserve_receiver_resource_errors() {
         for kind in UrMessageType::ALL {

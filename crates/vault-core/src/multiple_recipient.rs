@@ -484,8 +484,7 @@ fn analyze_multiple_recipient(
 fn hash_multiple_recipient_review(review: &MultipleRecipientReview) -> Result<[u8; 32], Error> {
     let mut encoder = minicbor::Encoder::new(Vec::new());
     encoder
-        .array(15)
-        .and_then(|e| e.u8(1))
+        .array(14)
         .and_then(|e| {
             e.u8(match review.network {
                 ReviewNetwork::Mainnet => 1,

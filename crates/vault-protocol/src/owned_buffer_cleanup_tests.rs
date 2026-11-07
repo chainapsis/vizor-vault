@@ -275,8 +275,7 @@ fn late_noncanonical_signature_order_clears_every_decoded_signature() {
 fn signing_round_parent_cleanup_keeps_signature_leaf_cleanup() {
     reset(&ACTION_SIGNATURE_DROPS);
     drop(crate::signing_round::SigningRoundResponseItem::new(
-        0,
-        signing_response(vec![signature(0, 0x81)]),
+        (signing_response(vec![signature(0, 0x81)])).signatures,
     ));
     assert_eq!(
         stats(&ACTION_SIGNATURE_DROPS),
@@ -385,7 +384,6 @@ fn current_message_encoding_matches_bounded_and_public_writers() {
         "uviewtest1synthetic".to_owned(),
     )
     .unwrap()
-    .with_software_version(Some([1, 2, 3]))
     .with_display_name(Some("Vault".to_owned()))
     .unwrap();
     let account_message = Message::AccountExport(account);
@@ -394,7 +392,6 @@ fn current_message_encoding_matches_bounded_and_public_writers() {
     else {
         panic!("typed account decode")
     };
-    assert_eq!(decoded_account.software_version, Some([1, 2, 3]));
     assert_eq!(decoded_account.display_name.as_deref(), Some("Vault"));
     let messages = vec![
         account_message,
@@ -442,7 +439,7 @@ fn current_message_encoding_matches_bounded_and_public_writers() {
 }
 
 #[test]
-fn diagnostic_versions_preserve_response_binding_and_optional_absence() {
+fn responses_reject_removed_software_metadata() {
     let request = batch_request();
     let items = request
         .items
@@ -461,21 +458,18 @@ fn diagnostic_versions_preserve_response_binding_and_optional_absence() {
         })
         .collect();
     let batch = IndependentBatchResponse::new(&request, items).unwrap();
-    let annotated = batch.clone().with_software_version(Some([9, 8, 7]));
-    assert_eq!(batch, annotated);
-    annotated.verify_binding(&request).unwrap();
+    batch.verify_binding(&request).unwrap();
     for message in [
-        Message::IndependentBatchResponse(annotated),
-        Message::SigningResponse(
-            signing_response(vec![signature(0, 7)]).with_software_version(Some([9, 8, 7])),
-        ),
+        Message::IndependentBatchResponse(batch),
+        Message::SigningResponse(signing_response(vec![signature(0, 7)])),
     ] {
-        let decoded = decode(message.message_type(), &message.encode().unwrap()).unwrap();
-        assert_eq!(decoded.software_version(), Some([9, 8, 7]));
-        assert_eq!(decoded, message);
+        let mut bytes = message.encode().unwrap();
+        assert_eq!(decode(message.message_type(), &bytes).unwrap(), message);
+        bytes[0] += 1;
+        bytes.extend_from_slice(&[20, 0x83, 9, 8, 7]);
+        assert!(matches!(
+            decode(message.message_type(), &bytes),
+            Err(Error::CborShape)
+        ));
     }
-    let absent = Message::IndependentBatchResponse(batch.with_software_version(None));
-    let decoded = decode(absent.message_type(), &absent.encode().unwrap()).unwrap();
-    assert_eq!(decoded.software_version(), None);
-    assert_eq!(decoded, absent);
 }

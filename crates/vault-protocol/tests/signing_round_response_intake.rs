@@ -102,25 +102,18 @@ fn round_response_decoder_is_typed_and_does_not_fall_back_to_sign_response() {
 #[test]
 fn fixture_responses_verify_all_request_review_and_prefix_bindings() {
     for (request, response) in fixture_rounds() {
-        let child_reviews = response
-            .children()
-            .iter()
-            .map(|child| (child.global_ordinal(), child.response().review_hash))
-            .collect::<Vec<_>>();
         response
             .verify_binding(
                 &request,
                 response.aggregate_review_hash(),
                 response.accepted_prefix_digest(),
-                &child_reviews,
             )
             .unwrap();
         assert_eq!(
             response.verify_binding(
                 &request,
                 ReviewHash([0xff; 32]),
-                response.accepted_prefix_digest(),
-                &child_reviews,
+                response.accepted_prefix_digest()
             ),
             Err(Error::InvalidSigningRound("review binding")),
         );
@@ -193,11 +186,6 @@ fn structural_completion_does_not_claim_signature_or_binding_verification() {
     let (request, response) = fixture_rounds().remove(0);
     let expected_aggregate = response.aggregate_review_hash();
     let expected_prefix = response.accepted_prefix_digest();
-    let expected_children = response
-        .children()
-        .iter()
-        .map(|child| (child.global_ordinal(), child.response().review_hash))
-        .collect::<Vec<_>>();
 
     let mut changed_signature = Message::SigningRoundResponse(Box::new(response.clone()))
         .encode()
@@ -216,12 +204,7 @@ fn structural_completion_does_not_claim_signature_or_binding_verification() {
         changed_signature,
     );
     decoded
-        .verify_binding(
-            &request,
-            expected_aggregate,
-            expected_prefix,
-            &expected_children,
-        )
+        .verify_binding(&request, expected_aggregate, expected_prefix)
         .unwrap();
 
     let mut changed_binding = Message::SigningRoundResponse(Box::new(response))
@@ -240,12 +223,7 @@ fn structural_completion_does_not_claim_signature_or_binding_verification() {
     };
     assert!(
         decoded
-            .verify_binding(
-                &request,
-                expected_aggregate,
-                expected_prefix,
-                &expected_children,
-            )
+            .verify_binding(&request, expected_aggregate, expected_prefix)
             .is_err()
     );
 }

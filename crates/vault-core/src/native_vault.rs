@@ -1188,7 +1188,6 @@ mod tests {
         let export = material.account_export().unwrap();
         let annotated = export
             .clone()
-            .with_software_version(Some([1, 2, 3]))
             .with_display_name(Some("Vault test build".to_owned()))
             .unwrap();
         let context = SigningAccountContext::from_account_export(&annotated).unwrap();

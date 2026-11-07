@@ -110,7 +110,7 @@ fn restored_fresh_material_signs_every_actual_producer_bundle_and_original_pczt(
             .unwrap();
         let manifest: Value = serde_json::from_str(f.manifest).unwrap();
         for (index, child) in completed.response().children().iter().enumerate() {
-            assert_eq!(child.response().signatures.len(), 1);
+            assert_eq!(child.signatures().len(), 1);
             let mut original =
                 pczt::roles::signer::Signer::new(pczt::Pczt::parse(f.pczts[index]).unwrap())
                     .unwrap();
@@ -119,7 +119,7 @@ fn restored_fresh_material_signs_every_actual_producer_bundle_and_original_pczt(
                     &pczt::roles::signer::SpendAuthSignature::from_parts(
                         orchard::ValuePool::Ironwood,
                         0,
-                        child.response().signatures[0].signature,
+                        child.signatures()[0].signature,
                     ),
                 )
                 .unwrap();
