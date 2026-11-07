@@ -19,11 +19,7 @@ fn encode_request_with_information(
 ) -> Vec<u8> {
     let mut encoder = Encoder::new(Vec::new());
     encoder
-        .map(7)
-        .unwrap()
-        .u8(1)
-        .unwrap()
-        .u8(1)
+        .map(6)
         .unwrap()
         .u8(2)
         .unwrap()
@@ -107,20 +103,20 @@ fn protocol_map_count_and_shape_are_bounded_before_field_decoding() {
     assert_eq!(decode(&[0x80]), Err(Error::CborShape));
 
     let mut reserved = Message::SigningRequest(request()).encode().unwrap();
-    reserved[0] = 0xa7;
+    reserved[0] += 1;
     reserved.extend_from_slice(&[0x07, 0x00]);
     assert_eq!(decode(&reserved), Err(Error::CborShape));
 }
 
 #[test]
 fn protocol_keys_must_be_minimal_strictly_increasing_and_unique() {
-    let duplicate = [0xa2, 0x01, 0x01, 0x01, 0x01];
+    let duplicate = [0xa2, 0x02, 0x01, 0x02, 0x01];
     assert_eq!(decode(&duplicate), Err(Error::NonCanonicalCbor));
 
-    let descending = [0xa2, 0x02, 0x40, 0x01, 0x01];
+    let descending = [0xa2, 0x03, 0x40, 0x02, 0x01];
     assert_eq!(decode(&descending), Err(Error::NonCanonicalCbor));
 
-    let nonminimal = [0xa1, 0x18, 0x01, 0x01];
+    let nonminimal = [0xa1, 0x18, 0x02, 0x01];
     assert_eq!(decode(&nonminimal), Err(Error::NonCanonicalCbor));
 }
 

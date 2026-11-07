@@ -1,5 +1,8 @@
 #![cfg(feature = "native-vault")]
 
+#[path = "support/public_fixture_publication.rs"]
+mod publication;
+
 use std::{fs, path::Path};
 
 use orchard::primitives::redpallas::{Signature, SpendAuth, VerificationKey};
@@ -39,9 +42,9 @@ fn restore(f: &fixtures::Fixture) -> VaultMaterial {
 fn recoverable_source_inventory_and_pairing_are_exact_and_distinct_from_raw_seed_vectors() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/governance-bip39-v1");
     let index_bytes = fs::read(root.join("SOURCE_INDEX.json")).unwrap();
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&index_bytes)),
-        "c899dbddac2427987a1c685bdb646b7f5c344a575ed2c3fca95961687c9711b0"
+    publication::assert_published(
+        "crates/vault-core/tests/fixtures/governance-bip39-v1/SOURCE_INDEX.json",
+        &index_bytes,
     );
     let index: Value = serde_json::from_slice(&index_bytes).unwrap();
     assert_eq!(index["file_count"], 52);

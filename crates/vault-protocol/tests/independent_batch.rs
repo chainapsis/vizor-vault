@@ -1,3 +1,6 @@
+#[path = "../../test-support/wire_binding_vectors.rs"]
+mod wire_binding_vectors;
+
 use std::time::Duration;
 use vault_protocol::*;
 
@@ -81,14 +84,12 @@ fn canonical_batch_messages_round_trip_with_frozen_bindings() {
     );
     response.verify_binding(&request).unwrap();
 
-    assert_eq!(
+    wire_binding_vectors::assert_vector(
+        "independent-batch-digest",
         request.batch_digest.as_bytes(),
-        &[
-            0x30, 0x93, 0x86, 0x2d, 0x10, 0x4b, 0x2e, 0x69, 0x43, 0x8d, 0x57, 0x9f, 0xa7, 0x26,
-            0xe0, 0xe9, 0xb8, 0xed, 0x4c, 0x28, 0x98, 0x68, 0x9a, 0xe1, 0xc2, 0x84, 0xd8, 0xea,
-            0x28, 0x1e, 0x56, 0x4d,
-        ]
     );
+    wire_binding_vectors::assert_vector("independent-batch-request", &request_wire);
+    wire_binding_vectors::assert_vector("independent-batch-response", &response_wire);
 }
 
 #[test]

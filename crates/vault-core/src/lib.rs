@@ -4,6 +4,14 @@
 //! Explicit closed modules add separately authorized profiles without widening that default.
 //! The crate has no database, network, proving, finalization, or broadcast dependency.
 
+#[cfg(test)]
+#[path = "../../test-support/wire_binding_vectors.rs"]
+mod wire_binding_vectors;
+
+#[cfg(test)]
+#[path = "../tests/support/public_fixture_publication.rs"]
+mod public_fixture_publication;
+
 pub mod address_check;
 mod bounded;
 mod consensus_branch;
@@ -1472,12 +1480,9 @@ mod tests {
 
     #[test]
     fn review_hash_schema_has_a_golden_value() {
-        assert_eq!(
-            hash_review(&sample_review()).unwrap(),
-            [
-                152, 140, 117, 125, 35, 192, 125, 32, 183, 191, 11, 210, 16, 25, 127, 91, 190, 38,
-                8, 250, 45, 235, 31, 210, 173, 220, 81, 42, 185, 218, 122, 57,
-            ]
+        crate::wire_binding_vectors::assert_vector(
+            "ordinary-review-hash",
+            &hash_review(&sample_review()).unwrap(),
         );
     }
 

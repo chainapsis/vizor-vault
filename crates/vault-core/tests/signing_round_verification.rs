@@ -51,9 +51,9 @@ const CASES: [&str; 8] = [
 #[test]
 fn canonical_capacity_responses_cover_current_action_index_widths() {
     for (shape, canonical_bytes, fragments) in [
-        (SigningRoundCapacityShape::LowIndices, 11_265, 29),
-        (SigningRoundCapacityShape::HighIndices, 11_361, 29),
-        (SigningRoundCapacityShape::WiderIndices, 11_649, 30),
+        (SigningRoundCapacityShape::LowIndices, 6_882, 18),
+        (SigningRoundCapacityShape::HighIndices, 6_978, 18),
+        (SigningRoundCapacityShape::WiderIndices, 7_266, 19),
     ] {
         let fixture = signing_round_capacity_fixture(shape);
         assert_eq!(fixture.response.encode().unwrap().len(), canonical_bytes);

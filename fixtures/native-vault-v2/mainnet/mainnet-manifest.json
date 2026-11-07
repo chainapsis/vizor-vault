@@ -6,19 +6,19 @@
   "entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
   "files": {
     "mainnet-account-export.cbor": {
-      "bytes": 383,
+      "bytes": 381,
       "path": "mainnet-account-export.cbor",
-      "sha256": "c1ce496b0cbe804bc55fd5f23321ffd58a0abc0e8a791c726ad4b0dfa8369491"
+      "sha256": "e37864ca37a364cde6f93a31db8f7feac24960302f4f7a891793fb2b48ccc112"
     },
     "mainnet-base.pczt": {
       "bytes": 4756,
       "path": "mainnet-base.pczt",
-      "sha256": "989a27d03f43810e29db69fa0ba64d5adc65567f72bf22e116179e223d7e43ed"
+      "sha256": "e9453d874b9014b13770d25d67c5b42d6cf55398969274f69176e5cf16a003cf"
     },
     "mainnet-proven.pczt": {
       "bytes": 12022,
       "path": "mainnet-proven.pczt",
-      "sha256": "ad2904085e927e42e744a03ea98b766c8e4a4e5a6baf54e3d8ca11efda3af4cd"
+      "sha256": "a3490a9d89485949098517fd4ba33ab62388302bdb44240709e6d0b36dde728c"
     },
     "mainnet-receive-addresses.json": {
       "bytes": 1454,
@@ -26,19 +26,19 @@
       "sha256": "842e1879333a20ea20a721d2979f14f0d33664dcb3e8b8f63d3feeb9d7baa495"
     },
     "mainnet-request-frames.json": {
-      "bytes": 3480,
+      "bytes": 3474,
       "path": "mainnet-request-frames.json",
-      "sha256": "016e79101cd7cdbdedfae2b50b378abbeab26fda5fd961bd2c5cfeaee3d1aaa9"
+      "sha256": "2af7d81cb1a32f16a7c380f7a449ed670a3d70518482c600efdfb09f705dd807"
     },
     "mainnet-request.cbor": {
-      "bytes": 1457,
+      "bytes": 1455,
       "path": "mainnet-request.cbor",
-      "sha256": "070c3f336824121f32b6763921b0f4801b28313f6ed04c83366a4072bb697e8e"
+      "sha256": "803100b8352bd7f5f21e980309575152270b18c0ccfdbd293b6cf788a23c7ceb"
     },
     "mainnet-response.cbor": {
-      "bytes": 219,
+      "bytes": 212,
       "path": "mainnet-response.cbor",
-      "sha256": "94a02479117b6d70d02da45321124f6687fb399d66e2afe7ba23bc01a2950ba4"
+      "sha256": "9b128cebfa09a3bdcc7479541d65f0a325fbeb4e2b2be718f991884f8faee4f5"
     },
     "mainnet-review.json": {
       "bytes": 12138,
@@ -48,35 +48,35 @@
     "mainnet-transaction.bin": {
       "bytes": 9166,
       "path": "mainnet-transaction.bin",
-      "sha256": "71e695806be8394c3ed2700591980e2ba1734ef1e8bde63f66191389069e0a6b"
+      "sha256": "741ea874e790b017dd3dd3e13b479337ca982abf9010f7998e946f03a49a50dd"
     }
   },
   "generator_sources": {
     "Cargo.lock": {
-      "bytes": 81654,
-      "sha256": "ab41800375a34cc59c8e4fad39e2f872750c17e9ee0cee6e7db0b4a3ce59850a"
+      "bytes": 74418,
+      "sha256": "37156ba8d0b4a108c742a498dcf568d1a0d4bc5f829e4d58e6e19f08da53dd08"
     },
     "fixture.rs": {
-      "bytes": 58960,
-      "sha256": "b51cbf20b512c0c1963e953920d0f54b4ef63ce904928c494b74d3598d0d8c64"
+      "bytes": 60842,
+      "sha256": "21b5fb0a25f73dd943873fe7abcf040f76d64b091ff4d8faaf67081efcbb6ac6"
     },
     "receive_fixture.rs": {
-      "bytes": 4395,
-      "sha256": "69b1a2fe8ef45f3adadca8a6e09fad4caf60f46ec5e0b4cbaa908b6e3b1e5cff"
+      "bytes": 4422,
+      "sha256": "c8d7bf3f12d8f4f2738d9d16d22238291f90a51a6e1e50f2eeb78c1f7c2752b3"
     },
     "signed_fixture.rs": {
       "bytes": 3802,
       "sha256": "bd074fd071ed6b1b08e95e5ed0963f6ebc740348f838df936c6b956c05606e83"
     },
     "vault_fixture.rs": {
-      "bytes": 11486,
-      "sha256": "d552a64cec8216ae7d53a521671e3141eb1bd68938eb0ff5b173d056f66ac037"
+      "bytes": 11626,
+      "sha256": "1d64abababd26c86d192cb2223282470e426642e73a0a7b15fed94de7bb372ed"
     }
   },
   "network": "mainnet",
   "recovery_profile": "bip39-english-24-empty-passphrase",
-  "request_digest": "87aecef0e8812f41601585853a3587b83ce5faa821b73140d7632ee929859df3",
-  "review_hash": "2ae113babbf2071562bc470bb72b55e76a59bfba222a6ae99bdbaece4dc9f8d2",
+  "request_digest": "7d16e55804cd956459e12f8bfa874b47c439ee70117f4bf8ade010c1eead66e6",
+  "review_hash": "08442e8f4e7047208bf298e4ade7cda546cf4772cebb29f9cc383f4356891b1f",
   "schema": "seal.native-vault-network-fixture.v2",
   "seed_fingerprint": "e62855dc1419972e2d8fd349b740de6a67d8cf6feaafe90cf2f37a2344566ccc",
   "synthetic_only": true

@@ -1,6 +1,6 @@
 {
-  "coordinatedManifestSha256": "6f93495bae8ef6f1ad33085b337625260f215770bb99b29accccabfa610937b7",
-  "coordinatedOutputFiles": 1945,
+  "coordinatedManifestSha256": "b437ce1c64e6833f387684ab992d0a364edc06b1dc2aff931084354e1ce25fb8",
+  "coordinatedOutputFiles": 1974,
   "generator": "generate_protocol_v1_fixtures",
   "installedFiles": [
     {
@@ -471,7 +471,7 @@
     {
       "bytes": 13926,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/SHA256SUMS",
-      "sha256": "7ebf855bf4910b0589cca8d1d221a70573a998ec6bbda6acac938ba7f16d52c5"
+      "sha256": "da9b0256c852ecd4bfe05288ff255f4f02974f9552d8df2488a583e0ab1b2d7f"
     },
     {
       "bytes": 381,
@@ -481,32 +481,32 @@
     {
       "bytes": 2393,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/case.json",
-      "sha256": "b055d2321a872a62eea3de590f7225675a95278ae95714ca262925a9783dcf3d"
+      "sha256": "24b393f6ae34748dbc303bc0cb90699b8a9f1eaa3cfafc53b71b274ba9f01d39"
     },
     {
       "bytes": 221,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/manifest.cbor",
-      "sha256": "879b665e3c5d03da528ba1a3d370df5115a070050c33fa540b71fb25200df43b"
+      "sha256": "d7c4aab4262dc857a530707fd447e552df7e720f2501df05c3e3f18f531e4e8d"
     },
     {
       "bytes": 4756,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/members/000-original.pczt",
-      "sha256": "f4197397c3b5246942c7ff90579314cad25b7b4b242018f6dbfa06efa9418c2e"
+      "sha256": "76f0c90a14218d7221806a15825700178a2635b354655dfc33a6322f27beba1c"
     },
     {
       "bytes": 1333,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/members/000-signer.pczt",
-      "sha256": "669979550e6018d30b6fb8bb44ea9db04e7c2bafc7feb58e8b83909d167421b8"
+      "sha256": "cbbd64136f3be511d00cc532c9806912e5bc8fa5d2c6c1e8d67d3ac9c45cab7b"
     },
     {
       "bytes": 4756,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/members/001-original.pczt",
-      "sha256": "c47f84318d846d0ff52cdf7babc58a46472ac7fbb6b27abadf791fda50625fc8"
+      "sha256": "146b10a65ec2cd7c612cfeda6eb356dbbc140c9116f3182b5a6a53116102b142"
     },
     {
       "bytes": 1333,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/members/001-signer.pczt",
-      "sha256": "c196943c7b23e81face12c52c43e5a866243a36a8f208c232c7609c3fa9a18f5"
+      "sha256": "9a5dd24c75d295230fe7e15fe923f1a578f40d6db447e79b25956d6dc67f0c6b"
     },
     {
       "bytes": 201,
@@ -516,17 +516,17 @@
     {
       "bytes": 1781,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/000-request.cbor",
-      "sha256": "815643f914c09210078e89f458c797019e5dd3ff6bea18ce912d320cd2e76f99"
+      "sha256": "fd3bd5f2f1dfcfc0b1e58b0d51c062b8d1445acd6db8d501420df4219354886b"
     },
     {
       "bytes": 287,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/000-response.cbor",
-      "sha256": "39d1d82b6693d2a7e1a18133da4db604bf72075194527dc2c35e762d538d65c6"
+      "sha256": "621465ef2fe6a452f30d3b31650da6fca1a5876e36646c6c1b98a988aa548145"
     },
     {
       "bytes": 1586,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/000-review.json",
-      "sha256": "9621661c5371a9d214b5f8875908b35230ee35f298141fbf975ce9dd7cf87082"
+      "sha256": "eaf0f4c695d99d508c1691ab91271c90cf657345fef86bae8f118b943592724b"
     },
     {
       "bytes": 201,
@@ -536,17 +536,17 @@
     {
       "bytes": 1592,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/001-request.cbor",
-      "sha256": "e21e472157f663f43e6bcb9fd86fb4fb710bd45a820a802045e85e8b1996d3da"
+      "sha256": "6290843ce3a0adcf23933eb32df908795544299fc87ba84d8f0bcd64a22323ed"
     },
     {
       "bytes": 287,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/001-response.cbor",
-      "sha256": "b7b9f812d1f0faba3ea4bcf8b8e18764c9b314be3d76779d8635d36070d52f1f"
+      "sha256": "5f095d578c60845436c806a725e585168459446831bd2069d21170cd02630e16"
     },
     {
       "bytes": 1585,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/001-review.json",
-      "sha256": "cf8e9860ab754dc695b97b6e5f29b535e1fc98e88e0a0a4c06a98f93afd0f224"
+      "sha256": "d9c1bb7030fdba39db1babd3f30c6f2e7a9abddfa2bf35b01d2338a6ad9f6f50"
     },
     {
       "bytes": 381,
@@ -556,22 +556,22 @@
     {
       "bytes": 1606,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/case.json",
-      "sha256": "7608e15cc53f2696b4bedd952424df29e9278eca8dfc8d0b3e1b96d259099c40"
+      "sha256": "b2605fc4113ea5504dd7fc9d08fa276c3ff65ae92f5c51fa0af6e379f863bec2"
     },
     {
       "bytes": 147,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/manifest.cbor",
-      "sha256": "41511e9dcd16a95b3c3d452a36eb24ffe55eacd5b79743cf8b419341a5d49f06"
+      "sha256": "943ed17f86c2955c2e855479f3dc438e45e5c56f2e2509d9dc37f36c18c5ba8b"
     },
     {
       "bytes": 4756,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/members/000-original.pczt",
-      "sha256": "2282da8ff513b64115ad5631c9af363afb1ca348226f6de21b833c5f15a4fa3e"
+      "sha256": "931e670f8ff90369792caf05cd4610f299eeb6d6cc516cf6051617eef13365d2"
     },
     {
       "bytes": 1333,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/members/000-signer.pczt",
-      "sha256": "e121bf54f8299edff6a4643ae30f3eddd31711d25499b545dd0c8f8b5ab7178b"
+      "sha256": "00d0fdfcecb348b185d853ec18b5f889a8a5ea1b46f7bd2d116ca6e9c13eec9f"
     },
     {
       "bytes": 201,
@@ -581,17 +581,17 @@
     {
       "bytes": 1707,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/rounds/000-request.cbor",
-      "sha256": "dc4eeae2670b9c4237882df0c4ec6dcaa6d3c6bc9d276538dc4b6cd74ab22a0e"
+      "sha256": "66937a63bad3df2986cf3bbaf760330eb0e769b14ec83320ed84be7d33f6f673"
     },
     {
       "bytes": 287,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/rounds/000-response.cbor",
-      "sha256": "25f741777223e41b19550a8d94400a4e395c6f7b93e7b21ca329c35b4f9333b4"
+      "sha256": "b44c06ec207bcb2be2d27cb6bfc4962c572d112cf0d0be652b368dca603bb9db"
     },
     {
       "bytes": 1585,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/rounds/000-review.json",
-      "sha256": "633d83ffeca25ef318f541675d7242d71b3dbab24e93b27b9446f644c93f987f"
+      "sha256": "3f7a2f7a686343e1eb7b9cd6a4cc377815bb6e627b5fd6eb5d1f56a946bdd17e"
     },
     {
       "bytes": 381,
@@ -601,32 +601,32 @@
     {
       "bytes": 2600,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/case.json",
-      "sha256": "f18e3905850599947325f9858b36446ce77de538815335b707d84a297d27ebb5"
+      "sha256": "3e7c09883e89dc3f319d291e1b28b27bc99f2a1dce4d24981c77fa7278c30c9d"
     },
     {
       "bytes": 228,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/manifest.cbor",
-      "sha256": "eeac827f8da8644462dfa881dcde0ec15e3c35e41f21a9b73f6b4af0f108e81a"
+      "sha256": "ee6635622694129d3eb4dde8ba7cbead79b99e4564b559f48168912e358f3c0f"
     },
     {
       "bytes": 4905,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/members/000-original.pczt",
-      "sha256": "4e3b99392c28ebc1d5d5a9320db01234bb9705c780ef02982cf73cf62545278d"
+      "sha256": "ed5c0fdbdd77acb74446609da913dc14133a771578b45f13b3eb4dcd81361d1f"
     },
     {
       "bytes": 1354,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/members/000-signer.pczt",
-      "sha256": "863a6caefedf27927b23057c06d8d3ccd1563f586e71bef2781ea668c545288b"
+      "sha256": "9fa5790746ec62c34135dfc7a632246b3ca6082e1e434cbeff6c1c5e951cb882"
     },
     {
       "bytes": 395,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/members/001-original.pczt",
-      "sha256": "0dbb182e1c6b8b540c41fd5421dca62a637d36516a0205643fffaa4d5f7e16f8"
+      "sha256": "253b446d41aa5dd1a88e6eb06b1ad65e717fa5db79a9d98e781eef74dd5faa7e"
     },
     {
       "bytes": 268,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/members/001-signer.pczt",
-      "sha256": "4199bdbdfdf17bdbaa09b3037b9ca4a57ae94b6deb179ab4a3eda03755048279"
+      "sha256": "b19a2bc218215562c0d2d91ca086130e8eb76691c0d272f998e990556bb96cb8"
     },
     {
       "bytes": 201,
@@ -636,17 +636,17 @@
     {
       "bytes": 1809,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/000-request.cbor",
-      "sha256": "d323856904077fc8ada15e9ae2f041793063db597b9cef6dd601a126f6e7baa7"
+      "sha256": "e0f5071f460ed239121416022fe654d8111aa85b92fe198e49668a8fd9ea01e9"
     },
     {
       "bytes": 287,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/000-response.cbor",
-      "sha256": "5f5ba63a7700817b35bfa2017f793c74e0bc3895fd3c7c959a622d1ca79cb8ae"
+      "sha256": "e2a737112a571a1c8531d6c3e4807bfc60556d2c0d54526916dca1d65ef30919"
     },
     {
       "bytes": 1583,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/000-review.json",
-      "sha256": "9d4100f5e084123d57a64be3fc16bf6b6720416bf017512c5c6f32fad4f320b8"
+      "sha256": "54071f9657cc0a28f2e0e6a8e77f94c0b40a9d0087dc761d84c72f9e5fe84e66"
     },
     {
       "bytes": 201,
@@ -656,17 +656,17 @@
     {
       "bytes": 527,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/001-request.cbor",
-      "sha256": "c2a71a41ba28e71a28a7bc3cbcb9ae8a4fc44bb47b50c046d72781bc56934613"
+      "sha256": "76290426b93eaf6c802973a664a98eda8d6da377e706a70feb6c4f4ff419db92"
     },
     {
       "bytes": 287,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/001-response.cbor",
-      "sha256": "9479f4ddeb52697527fff153c9b7749aa352640aa8731f02fce462405f6c891f"
+      "sha256": "c1d9c498af5a5a361793b9adc3d6513d03356ebdb3985dc0cd9e95360b97c1c1"
     },
     {
       "bytes": 1694,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/001-review.json",
-      "sha256": "9d63829ed259e6d5e0b447f63a55a76d85338d3830f2562171d7b77359a9164e"
+      "sha256": "aaf0462c46829cd58dcce2b065e00d4eb45219f626f1bb2cc75d7c9eeaed1a1f"
     },
     {
       "bytes": 381,
@@ -676,32 +676,32 @@
     {
       "bytes": 2614,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/case.json",
-      "sha256": "5fa00c031be584b82c9f176c731d5e4d03e4535209f7a1055a6f8e3692957935"
+      "sha256": "a24e95d7b643bdd9f9519d337fea4a060a33117c789a200fe5df7e7e7ca1c6a6"
     },
     {
       "bytes": 228,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/manifest.cbor",
-      "sha256": "e90abac68755fc918024d6e18fb9765928c1074c6042d2414b4945d582fb5dae"
+      "sha256": "a3e2abd54497900074e6ca0ec2406d8f8086afe37bdc82e5025d125a80a7b44b"
     },
     {
       "bytes": 4905,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/members/000-original.pczt",
-      "sha256": "30fdb213cf31b21e8c3222450fc1e3e7a98b05c8e7e74d84fa7ff78aadc41235"
+      "sha256": "4fad42d0458a214035d56e83a4e1164606e720e657b86f280a9ec7816af0cd1d"
     },
     {
       "bytes": 1354,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/members/000-signer.pczt",
-      "sha256": "1cf929472a1910b88c352a448a831fec9cb75c5c6d3b4d6eb3f921dc9eda42ab"
+      "sha256": "b9dc3b70a7354ae1274682c7530487c85131bac733ffaac3beb17b215190fc2d"
     },
     {
       "bytes": 395,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/members/001-original.pczt",
-      "sha256": "f26d92a7a10e52144bdaaf66e34ebdbb813854198f64fe0e970a913ed68158fb"
+      "sha256": "8330f79df8f8aec9ec76c459c6521bcf89200d20a7b14efad917b94a222d7adf"
     },
     {
       "bytes": 268,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/members/001-signer.pczt",
-      "sha256": "127fb01f323bdabb1c2a6efeadec006a5c068a9aa2838696fdfd55829ab676ce"
+      "sha256": "45a2ab37b4bac0861cadb9f2c331dafcd0fb1cb98f808a371aef27ebe2009d03"
     },
     {
       "bytes": 201,
@@ -711,17 +711,17 @@
     {
       "bytes": 1809,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/000-request.cbor",
-      "sha256": "e753812ee71801faafa93b7fc308eea3ab342cdd8a2fb6550ddb3efb7925878f"
+      "sha256": "3ca581892e89cf516d341d2f1aa448666ec465df63fd15a2dcf0aef22c6c427f"
     },
     {
       "bytes": 287,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/000-response.cbor",
-      "sha256": "223a15a6a22909cf2d771d4a1f3754882e2bb251215c396f4d675d65352ff839"
+      "sha256": "fd1ae2eced8e36d733aa6326bc5f4f9ecb3c90b04323751179feb9b8a9ce2dbc"
     },
     {
       "bytes": 1583,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/000-review.json",
-      "sha256": "f780f42dab89ea687875d7fcc00a591eb4195a4f875b1212d9ee3e745635af57"
+      "sha256": "c48422c01d1e13f5000565b067c5c8d98369f2850c3b91fbda7806f97241334a"
     },
     {
       "bytes": 201,
@@ -731,22 +731,22 @@
     {
       "bytes": 527,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/001-request.cbor",
-      "sha256": "af28867dd7c843d411001e9be7e11f5c53615beaf19133ece30a4d82bec25bb6"
+      "sha256": "d4649fd40c2d313354729a6d8681d4ebf2145acbf306f287ec75959db384b846"
     },
     {
       "bytes": 287,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/001-response.cbor",
-      "sha256": "8058f72c090cc73c656f247a40a8549ac2a0d2fad8bed7ae903e01db21591d92"
+      "sha256": "5dc7db86f2ede373eabdaf980efe0f7c3e7dd79cedfe2566482f5883698c9bef"
     },
     {
       "bytes": 1694,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/001-review.json",
-      "sha256": "79fc23bc56a0c0622d758102d9a9c0bcf71ab4b1e34fd5330d99d0f71de96256"
+      "sha256": "10b96423311e64a0c5d8091ffbe484593b2c1e688c59ab0b3aa142182f2683e7"
     },
     {
-      "bytes": 113851,
+      "bytes": 33845,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/provenance.json",
-      "sha256": "f88162cd6839dc04a3055136c83eab08ed938808f907d1f3f2c21522deb8c08a"
+      "sha256": "20c487f7edc0b9fd55b1d30b6ac4502f2af32e0637bd8f79fba3ed7fc33c0358"
     },
     {
       "bytes": 385,
@@ -756,32 +756,32 @@
     {
       "bytes": 2393,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/case.json",
-      "sha256": "7be456f268ac512a29ae265e92fe9f5e4441e7dd760b640ce508ad0a73bd221e"
+      "sha256": "d092e4e923fd61247056b5e64268b9f31682264ec69a94a5d592f1f2eb244541"
     },
     {
       "bytes": 221,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/manifest.cbor",
-      "sha256": "3889faf69490030556e959a3d2e9491d9463136ca0590b5fadc15899a5d3164c"
+      "sha256": "30fc05c936b04f02b7661d3acd43a91a375a0a5cc1f4165cf5cffec72380fee7"
     },
     {
       "bytes": 4759,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/members/000-original.pczt",
-      "sha256": "b78102c59a0a6b48102d6043f93a37f0b94d8d72ca5ab555f78517f12d813100"
+      "sha256": "a63c49082fa2a4907d765a8be59a097034b189e56696657a1cd310ea2c96d8c2"
     },
     {
       "bytes": 1336,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/members/000-signer.pczt",
-      "sha256": "ac37d613320cdd7d9053f7f076ecbfdfb1027a228b1081481703e7891db41413"
+      "sha256": "f482d4d9c92f3ce07387a93399c8e7ffc8b243ced6d1ea84c8dec41eef093729"
     },
     {
       "bytes": 4759,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/members/001-original.pczt",
-      "sha256": "9e04399c98c95cc0780396b0ad76f2b9817b4407161657fc792e4a205e8479f4"
+      "sha256": "899d5b50dac2bf028cd78c27c52107fc4a832aa24f8d2f633982ecece8f0b31d"
     },
     {
       "bytes": 1336,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/members/001-signer.pczt",
-      "sha256": "596adca23a946a95deef2da99c24ff0634a1e3b0820b3fc111b2e04aadc6fc23"
+      "sha256": "43e46cfe119b797af593cc2d853f7b58fdd9504cfb34574c6e60508165a8656b"
     },
     {
       "bytes": 201,
@@ -791,17 +791,17 @@
     {
       "bytes": 1784,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/000-request.cbor",
-      "sha256": "5e9f11ef14d584dd10e3950785d2c31c1574d6cd15e45c0c4a8b95baf0e4d6c3"
+      "sha256": "a37a2d258529c18a62c041774ae1e31f71573afea60139383009a7b0e349a569"
     },
     {
       "bytes": 287,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/000-response.cbor",
-      "sha256": "83079fe7026bac09ff0571c8105fe1f319728fb5b67d129a287c8b7281183c77"
+      "sha256": "5adcc373ed496ccfaf0fa92961239ec64f5ca8fe68a7f6388e0b89e10feee16f"
     },
     {
       "bytes": 1586,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/000-review.json",
-      "sha256": "cdb82b6ab919e5308f2172e42630a5bfd686ad210e7849be3c735fc3894c276d"
+      "sha256": "b7aee75bb0d4939faf907dcd1d012d4bcd35348af427912a58b0e61845a73e36"
     },
     {
       "bytes": 201,
@@ -811,17 +811,17 @@
     {
       "bytes": 1595,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/001-request.cbor",
-      "sha256": "5005f5c3bf5ddb89f9fe746d554a6745d97efa1768744f86b6a8233a39b28f93"
+      "sha256": "12e0786549fff2b555477a8099d2b0fe723c81172971796f41aa7d48d92e57ed"
     },
     {
       "bytes": 287,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/001-response.cbor",
-      "sha256": "0a3ecd3188cf878cf29c679eaa84bf807c9e870b5757861f1e73c2e23010cda3"
+      "sha256": "e9c160b80532f0159e21697b4d77c80c4adf135e7cde80fc6e70cb383cf30c9e"
     },
     {
       "bytes": 1585,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/001-review.json",
-      "sha256": "639d9af297c55b209aee4e9c639608b934aa11edf159964fb515f9b4ced64617"
+      "sha256": "a4de16fb7bd0b4b2c93da675f751d980e181f1d8cd15169b1739d70c72b46f75"
     },
     {
       "bytes": 385,
@@ -831,22 +831,22 @@
     {
       "bytes": 1606,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/case.json",
-      "sha256": "872db6a0579bbeaa716ffbdd4fae806bd2177629509f024ece7de0c9036dbc34"
+      "sha256": "e931d1d4cf1b964b8537c7a682252b6e09f4491695324a1745814e4e4ed73e72"
     },
     {
       "bytes": 147,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/manifest.cbor",
-      "sha256": "e25e62825449cdec4bca0c82f243255e17fc57ffa56ea3d305ff57694cf91249"
+      "sha256": "da8bfbda0fc022a3e2f003699f634f7728a6ad6e69a91a2f133140e5024985b0"
     },
     {
       "bytes": 4759,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/members/000-original.pczt",
-      "sha256": "36b1af01b535739d35e786816a1300347489db793e8f5a978e3d20b917a128af"
+      "sha256": "c85207f8454bcffed99c307b344a7876170bed382ed805117b57a0f12fd8845d"
     },
     {
       "bytes": 1336,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/members/000-signer.pczt",
-      "sha256": "583ec5f6586ddfa90adb5e1c9908d6b9a17089ef56a1ee64e11ccf083d05de30"
+      "sha256": "cb4731e80d6ce27947727ca8af93bf924c4869f557aabdd2d24555b909840b2c"
     },
     {
       "bytes": 201,
@@ -856,17 +856,17 @@
     {
       "bytes": 1710,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor",
-      "sha256": "095c1db182338616b4ba1b611ee9b3548cc17901b43e0c0c23dc1bb1f524128f"
+      "sha256": "5431a6d922ea680eb95b387794af0e20661d1e4b46b72c1da2df615b2c822256"
     },
     {
       "bytes": 287,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-response.cbor",
-      "sha256": "bac24b611dedbf49ae7f54c663c4d099ee7d782a4e50b496daad63ee8f45da61"
+      "sha256": "c08fe6a631d16812ce554c6381eb1bc67a128414d4d7978f9d853f6cf7043c5b"
     },
     {
       "bytes": 1585,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-review.json",
-      "sha256": "5eb90ea192ee57711431df2a3533cbf31a96a0df357690e4be7303854c9b889e"
+      "sha256": "a0ac3004d2699e9f53c29f7a66c3cb2ef84a86fab45df86051504aa77959584c"
     },
     {
       "bytes": 385,
@@ -876,32 +876,32 @@
     {
       "bytes": 2600,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/case.json",
-      "sha256": "722a3c85459d521cee637b5bf07e3a3f16ed41ac125c2b74e2b65c408544bb78"
+      "sha256": "b25b6cfffa33f3b04a707c91942b405e75c5e2573b386c60ac43c4d9c1bc8f1a"
     },
     {
       "bytes": 228,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/manifest.cbor",
-      "sha256": "748ca92ff8f13cbec9855569f7e757d258db1a7a528dca6aa9d2430d39564795"
+      "sha256": "c51d430a9ec8b9a83d684dce01f233498d71352aeef1db3f7c3e81ae5de9743e"
     },
     {
       "bytes": 4904,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/members/000-original.pczt",
-      "sha256": "b0008ab7659976182457c11bee45e9ae36a01eb1a11137e9d887391f27df217c"
+      "sha256": "05a925e1a5f64740c4087cbac147529066200b54f00ccdd5a46295a3c684aae1"
     },
     {
       "bytes": 1353,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/members/000-signer.pczt",
-      "sha256": "b0b2f22219a0c5aca7694fce26fe85c1174f2269dd303017cd007f11b2c434a8"
+      "sha256": "010ae1c555751dec102f58b1af445eb1aa384c19fc23084350b6c994eb581db6"
     },
     {
       "bytes": 398,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/members/001-original.pczt",
-      "sha256": "b1cf0c140256c28b2e3731728e30d039e3ed04e9ef68e58872569b1fd18d8497"
+      "sha256": "7b05c14c6e96250605b7dc772c6e5341fef7a5565123cba58b57353ecf184d54"
     },
     {
       "bytes": 271,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/members/001-signer.pczt",
-      "sha256": "dff5b79b8d6d60bb12f87b709b7764c33fff886a445b764e249f1d4e97e3cf7a"
+      "sha256": "c1909451602370d36073730dbc8a9cd698707a7bf2897a3a64d32f6f4f510b5d"
     },
     {
       "bytes": 201,
@@ -911,17 +911,17 @@
     {
       "bytes": 1808,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/000-request.cbor",
-      "sha256": "63cffd2e5102f0b43ea93d951ae52465e1cb24f416939e9ca5f5fa6a35203387"
+      "sha256": "cb6d827d0df5c823f82cdd624578bcea03dfb5759fa26110954a6f6d5635b5c6"
     },
     {
       "bytes": 287,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/000-response.cbor",
-      "sha256": "3db2712344166f008d3544a2a0825510f009725f27343ec08cd3f3a00e098f73"
+      "sha256": "325f498842a2b09c0814f44d10f204ecd49b4d519ccb9079abac5e6d60280e12"
     },
     {
       "bytes": 1583,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/000-review.json",
-      "sha256": "c45c74e29f8e1159adcd2346cd833cbcebb44eb91f2dbeb8b0702ab19a95075d"
+      "sha256": "d63bf2a8fcfc3aa5d034db1ed56f2028e9e71cfe58942e8d2534e669ce6e6e1a"
     },
     {
       "bytes": 201,
@@ -931,17 +931,17 @@
     {
       "bytes": 530,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/001-request.cbor",
-      "sha256": "664317377a7252814335c05ee0fa8f64aa39dc3b5d351fce04cc4580d2dcfe6f"
+      "sha256": "2df10467a5a3e66ad43e2e0969de4c2f528868192a9e1f7df62956c2f68ac591"
     },
     {
       "bytes": 287,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/001-response.cbor",
-      "sha256": "b67eb01b506e3c2f1794d79c3e9d929690f26001d98afb2a6b153264370221b4"
+      "sha256": "73e7926374c07021ad839b7e16eb453b5e96b575e55927571a43351224199d3c"
     },
     {
       "bytes": 1694,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/001-review.json",
-      "sha256": "2a0b269f15bca0289181053793c6398547af2644f8a09fd0cf2fce841603064a"
+      "sha256": "d862af9094a2bc3f0e9f479d23fbcef734720d3c7615a847a8f22cb78072b257"
     },
     {
       "bytes": 385,
@@ -951,32 +951,32 @@
     {
       "bytes": 2614,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/case.json",
-      "sha256": "cb3d35553fa7c5f0dab497ab28c9dfac942c728e1ea25baa4b1beee1c996ebc6"
+      "sha256": "c4353358b6e62c037245bb3022cc52649edff4a663429af49199ebe76283d414"
     },
     {
       "bytes": 228,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/manifest.cbor",
-      "sha256": "1e9ee1f02bf3dd051a7d5b2ab89178c62f51fa5ad7a2be94f5c7f609f6195133"
+      "sha256": "c92814df254ad51be5eb549cc3be09bfbcb3968071ecba3f779c91a07b69dd57"
     },
     {
       "bytes": 4904,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/members/000-original.pczt",
-      "sha256": "7918186c441b1a71d2d30d7058839899c4931c39b7495c41865e822edddc6294"
+      "sha256": "2d971e14c660cbf794022b22cde952db574603979032feefcb0d49bea0d707a4"
     },
     {
       "bytes": 1353,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/members/000-signer.pczt",
-      "sha256": "47c9f1caac1f3168eb38205f20804309fe523aee167753c34f28a3d913f84e9f"
+      "sha256": "72e6f4c23e22464197a954abc37fe20582dbb8c7655598c1dfb4efe373abe856"
     },
     {
       "bytes": 398,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/members/001-original.pczt",
-      "sha256": "89a0ea46b27cade11e3dafa6bb46610ca9308ddf98fb8ba776e1e5101dc7a7a9"
+      "sha256": "0df2671533e9493fc8c55a62b1f3036814488359ced60a2b6c566bd7c9cea904"
     },
     {
       "bytes": 271,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/members/001-signer.pczt",
-      "sha256": "02cec2634dc61b02d1b3b1ec39ec7955d432d9d28430e28228df6c9ae773ad82"
+      "sha256": "f5afe62f8f384f25e375d2c4aeb66349d643d6fef3afd3426ac5803792755de5"
     },
     {
       "bytes": 201,
@@ -986,17 +986,17 @@
     {
       "bytes": 1808,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/000-request.cbor",
-      "sha256": "710e2c0c59a96a26af02a9243c035898fcf53de99a007aa7dbe96ee7b69a4f73"
+      "sha256": "a2e9e1753b7bc84f22ad55415818abc336cac54f1438e1892f60b006ccfe1953"
     },
     {
       "bytes": 287,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/000-response.cbor",
-      "sha256": "6afa11d19efe605e05041c7d3b1499010e26fb3308c329d6743dfb7f909f183a"
+      "sha256": "c6ddd902798df63d8e5aecdd1db1fc28370927b6a3ae6e9cf7e5780728737054"
     },
     {
       "bytes": 1583,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/000-review.json",
-      "sha256": "b94513d5bf30245c587b3f851d91639007c8288d06f54d16e023e34bcba5b45f"
+      "sha256": "1978032489dd1b110c8c7014af7eca5fcea490aeea6fec1a7277b84ff9bbd1ee"
     },
     {
       "bytes": 201,
@@ -1006,17 +1006,17 @@
     {
       "bytes": 530,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/001-request.cbor",
-      "sha256": "f3adc2b4fb032d178060d13e92064a7386d42eca7aef355de85fcb05ebb701b6"
+      "sha256": "cc98ff5113cd61969e8b1f13f8ef5c81a6e30dadee11e1416d71cf129bd75a1f"
     },
     {
       "bytes": 287,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/001-response.cbor",
-      "sha256": "fef469451390e1e51e735969718ab586ca165cc97b153a56ce790c3268d7a7b4"
+      "sha256": "7d3f27db6bade25caa112a17bc1351ecf64bfa0f6896f0e60be71a56e84ed1db"
     },
     {
       "bytes": 1694,
       "path": "crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/001-review.json",
-      "sha256": "238799dae0b7dbc348c699ae17b9d9765e45d3c5b15df5f7577012ab36cbcf1d"
+      "sha256": "8b507b22b77671323c9c189445ca2d5269cf42425f7dccf5e061b094944e5ce3"
     },
     {
       "bytes": 385,
@@ -1026,87 +1026,87 @@
     {
       "bytes": 4759,
       "path": "crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-0-base.pczt",
-      "sha256": "f31242e64f540a09a029d535b9780f3eb0097d10179e48c6f70c0aba26ac20fd"
+      "sha256": "0af57dc6c6a18a2cb1dfe0f1cf3350d51866d06b5d627203579f187e2968ed07"
     },
     {
       "bytes": 9166,
       "path": "crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-0-final.tx",
-      "sha256": "0606f9511f6e50d862399bdae89274033aab67a4ece1160a6c88902d537ac110"
+      "sha256": "c1c8202613cc64251704aa7bc6f3384a7a9e2601d868221746e837a6e8e7d309"
     },
     {
       "bytes": 12025,
       "path": "crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-0-proven.pczt",
-      "sha256": "3da6dc7dc8440b0fdd8993fbcb3f766fa6b41a3cee3bf7a6ae778259c3239ec8"
+      "sha256": "a4aa1ef2da72d281afc40858ce3510edb0cc49d8dfbc77d6a31840884c0c7950"
     },
     {
       "bytes": 1336,
       "path": "crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-0-signer.pczt",
-      "sha256": "c76313116311cf7f31adba1b588e97058324ebc012b1ba738f4d7e0d59f9f3f6"
+      "sha256": "6986dbb5a7c3d4039846306ea1a8fd9990fa629f7d9f6226836eee5a95868f2a"
     },
     {
       "bytes": 4759,
       "path": "crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-1-base.pczt",
-      "sha256": "9084bdde0999967f7d4c82fa7a5b700bca070d160583c9f5e197c8561b5df411"
+      "sha256": "78380db5b2bb57b0b6f5910ab325190deb716fc65c36e8f4709cd5e66c02f41e"
     },
     {
       "bytes": 9166,
       "path": "crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-1-final.tx",
-      "sha256": "3a69d3d4a3fd58c1ea8ef843875036c299c6cd48949581dfa00914bcbba9cb72"
+      "sha256": "9040b2258449c0e0a9eb767e1f09be31f14b83cd0a86276d32bd566e1f01ec79"
     },
     {
       "bytes": 12025,
       "path": "crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-1-proven.pczt",
-      "sha256": "3394ae723e49517dcfecc07a4f52ac437d9fa4a12107ade977ae7658b18863b0"
+      "sha256": "8d16cee9a5912b86a77d6dd6af2b0be1beaceccdc8973f3898ed3dfa72bd3550"
     },
     {
       "bytes": 1336,
       "path": "crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-1-signer.pczt",
-      "sha256": "ec43dc61039744a76438cfff6e65c077c069e20d817e4f397d31ab768a01a64d"
+      "sha256": "6513a2266c34db8a7468bd1eb9defe4bc76cd25fda04c2b918e272a869bdb029"
     },
     {
       "bytes": 4759,
       "path": "crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-2-base.pczt",
-      "sha256": "08824811a2e923e5789a5e220fde4fc42806b45581a454c56e7fd3ef5ab0a78e"
+      "sha256": "0213d2ff4b8671e7b5205f5e1e610af5220a6ba03ae8057a25c5f4a6fad3ea09"
     },
     {
       "bytes": 9166,
       "path": "crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-2-final.tx",
-      "sha256": "4da57c64f938c66aa9b15c81596d422268f53f55e06718e093313de7d8410fb9"
+      "sha256": "c85ce4c04fe5096502d74de5e06728ca9445c547a6dc5808836e3f2ba4d902b5"
     },
     {
       "bytes": 12025,
       "path": "crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-2-proven.pczt",
-      "sha256": "860c48e99241619c4a470ff75ec971e71ab82eb987dbef6804a532f0a2457cdd"
+      "sha256": "ce86828ebdd488dc4b69e906b1709b5fba2a9b5ab9c4d32d0176516ed7d86e70"
     },
     {
       "bytes": 1336,
       "path": "crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-2-signer.pczt",
-      "sha256": "7b54e017e29d71fedb81adce3f6e6361a608efd3bc94780dbe7fdcaa02acda56"
+      "sha256": "4518304dfa89b89321f563cd953a4f80cd9fefbf805e703a39a014504283e049"
     },
     {
       "bytes": 3166,
       "path": "crates/vault-mobile/test-fixtures/independent-batch-native-vault/manifest.json",
-      "sha256": "2e0a0b7f5b6b81a7148e6bedd225785ef0a2bf5fcbf4373bd19a3be174a65037"
+      "sha256": "804b54a76cc4c5020251e90044635fa650693a434f5fcd3be389846a6a0efafb"
     },
     {
       "bytes": 10732,
       "path": "crates/vault-mobile/test-fixtures/independent-batch-native-vault/request-frames.json",
-      "sha256": "56bb433e7d2297b343b1d327f8330f28fa9c132aa3e9f299ec232307d1e49002"
+      "sha256": "d2c34747052b00398f891c49a921c4d863695477471967dfee9fd27d11641756"
     },
     {
       "bytes": 4623,
       "path": "crates/vault-mobile/test-fixtures/independent-batch-native-vault/request.cbor",
-      "sha256": "968507a3ab35560f6acdaac5d5cac824d9f52ab7d0ef4a619497691605785275"
+      "sha256": "3ff937ec22d9a3ddb681ffaa28e3ab239be6f101e1f51b5b3998aa237bea96a2"
     },
     {
       "bytes": 750,
       "path": "crates/vault-mobile/test-fixtures/independent-batch-native-vault/response.cbor",
-      "sha256": "c0092b4d70bb7288eb60de215f06c14251c5a7f68aeb8bf7619f37e771f70ae6"
+      "sha256": "fd6f4c80a095398bd62770da57d1bca2fc2bcaa6b07588e29be89f17536529b2"
     },
     {
-      "bytes": 65272,
+      "bytes": 65273,
       "path": "crates/vault-mobile/test-fixtures/independent-batch-native-vault/review.json",
-      "sha256": "dfb83724942ce5da91c482e58858c225089c36a0d3a6eee2f04d46f484c0a9ad"
+      "sha256": "3f539888ea8313b2f1a981299fc54e1b4c8c19f881f86c1a5035b411324ffb31"
     },
     {
       "bytes": 385,
@@ -1116,42 +1116,42 @@
     {
       "bytes": 11951,
       "path": "crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/base.pczt",
-      "sha256": "8f5321abe9f543426303b7d49e5385bfcff851c599fae0bd8331d6c063043fe5"
+      "sha256": "7375a3a7f576751691c1bcc7a701d56dea3fc043ba42088c0abb33487b3b8269"
     },
     {
       "bytes": 18634,
       "path": "crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/final.tx",
-      "sha256": "ee0efe1ce9f950413fb49926ceaaaee4fce7f17604ec259d4d9fdea992ab98e9"
+      "sha256": "8b3dd4d91b213b1c973c09b5b4fb2fbdbe3691e106b3bac27b8fcc4555a7f3e9"
     },
     {
       "bytes": 2444,
       "path": "crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/manifest.json",
-      "sha256": "3ab62407cda873ba064e31979074e3f9bc0155fd040a2447ef9e638a32acb789"
+      "sha256": "950fe50d10a8384a485390e7aa2173a4eb57d28437705b38f645feeaa6c5c5d3"
     },
     {
       "bytes": 8484,
       "path": "crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/multiple-recipient-request-frames.json",
-      "sha256": "38edb31aaf44ebe3bb05e636daf524caf44794be4792e3cd464e673548de21f0"
+      "sha256": "0c701a04a8da17bf2e132ff54c4a9db0c6cda4f99187957a394925769fdd6827"
     },
     {
       "bytes": 26033,
       "path": "crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/proven.pczt",
-      "sha256": "2bad4b29c882fd6f67207a26a4af2528262e4063be1eb345b49c8e0ae55fcec2"
+      "sha256": "89a5ee31d765129945069fb36b6d9a39ab9434e89dab7edd2d4e95b84b691d9c"
     },
     {
       "bytes": 8484,
       "path": "crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/request-frames.json",
-      "sha256": "38edb31aaf44ebe3bb05e636daf524caf44794be4792e3cd464e673548de21f0"
+      "sha256": "0c701a04a8da17bf2e132ff54c4a9db0c6cda4f99187957a394925769fdd6827"
     },
     {
       "bytes": 3648,
       "path": "crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/request.cbor",
-      "sha256": "4c8e8a9187ea38d4cf9154bae7412ea6f23d2ca375af8c40927a9222421f0c5a"
+      "sha256": "1e795052724ea630858e1a9ab5358b62480ffda8b6dabd6179fbb377c65e8264"
     },
     {
       "bytes": 212,
       "path": "crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/response.cbor",
-      "sha256": "b2a1039564cac17a599f754323f16a72fe4321ac0d5c4fa8acf91af2081c2685"
+      "sha256": "11bd8953b77a3dde02ab3f861dc36647eb5d043a3efc186f2113f58e669c9c6d"
     },
     {
       "bytes": 32741,
@@ -1161,7 +1161,7 @@
     {
       "bytes": 3536,
       "path": "crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/signer-view.pczt",
-      "sha256": "11c9df7856799d87d22e369d67e71078112507d91d748498aa67477636c0c329"
+      "sha256": "2fe8247d3207f7cf259ef3aaf2894572b7b80cfd8c1994446258b9cab29c031a"
     },
     {
       "bytes": 2110,
@@ -2846,17 +2846,17 @@
     {
       "bytes": 4759,
       "path": "fixtures/independent-batch/item-0-base.pczt",
-      "sha256": "8928a7ff58eb456212382c579c6415a2197c56d3dcfc4919fe87591315b35fb4"
+      "sha256": "4cdec6060ee89bd9eb1fccf04c1b14f528bd9e5bde1901265035184e2b9a44bc"
     },
     {
       "bytes": 9166,
       "path": "fixtures/independent-batch/item-0-final.tx",
-      "sha256": "2133c2c929b7e73a260bebc4347e0e14f903faeee2cb3b1bb726fe008bda8129"
+      "sha256": "7df7a8e8c7f81d8ef12abd80626d46333db2581033147e0637cd732e60dc89aa"
     },
     {
       "bytes": 12025,
       "path": "fixtures/independent-batch/item-0-proven.pczt",
-      "sha256": "22becda4db6ac64cc9cf5a6c4e2f7dff1ddfbc6515473c10c0202b0e92259edc"
+      "sha256": "27d2d08e270c038ab1932b0039a28a2c7a8521bb5feef41e428a23ebdfc120f6"
     },
     {
       "bytes": 12130,
@@ -2866,22 +2866,22 @@
     {
       "bytes": 1336,
       "path": "fixtures/independent-batch/item-0-signer.pczt",
-      "sha256": "97d270f4de99a28ca59f79880000c7afe2c0e88ff417607d981ab12405307275"
+      "sha256": "c61bb244aa9b746b4d16f272f59f41bdf6758a8c5436d1f7b378d94f77c7ea0e"
     },
     {
       "bytes": 4759,
       "path": "fixtures/independent-batch/item-1-base.pczt",
-      "sha256": "87e8763b0c3203482ad8d004a0f0fc90635f0ac4fc5b14f775d209300990c05e"
+      "sha256": "e9cfe11630f8927663e9a8c0a8f51cf0cac8b51953d491ae7f2e8f401eaeaede"
     },
     {
       "bytes": 9166,
       "path": "fixtures/independent-batch/item-1-final.tx",
-      "sha256": "1fc1a64aaef2a0ca2e3c08ddbcc7fdbd1627678b7a8498947c116ff816f8f823"
+      "sha256": "9c5f9d0fe12c30f848f8c49380e8651f823a0c7e7f788ba0e600eeb3feb04445"
     },
     {
       "bytes": 12025,
       "path": "fixtures/independent-batch/item-1-proven.pczt",
-      "sha256": "f25ea65cf516059978e7e4fa66256c93d0e7ed0156e84713b8f97b7cfa7efdbf"
+      "sha256": "72f915c688d04262fa1b48f29f606929bd472827aa1111d430f184f5e1c521b1"
     },
     {
       "bytes": 12126,
@@ -2891,22 +2891,22 @@
     {
       "bytes": 1336,
       "path": "fixtures/independent-batch/item-1-signer.pczt",
-      "sha256": "f5920549593391f65e643dc19ffd4fa26eec9b3333de5dfa87f2f4b1c4004f51"
+      "sha256": "f3e69fbe9826187f5b567bc8609268f5a30350fa696c07ad190bb997d35e8a67"
     },
     {
       "bytes": 4759,
       "path": "fixtures/independent-batch/item-2-base.pczt",
-      "sha256": "72942f3e41afd60a8c2390783cad1ed8936dbedabe86dedcd6dc2bdd85b23182"
+      "sha256": "4825172b725409ca915fa29f7cc2702c147eb192f4066ed63231c8a2fbd8ccca"
     },
     {
       "bytes": 9166,
       "path": "fixtures/independent-batch/item-2-final.tx",
-      "sha256": "4b17a5afa51a13202c778ab505717b16a43a441d71c3a0f89c56f0872ca2b54e"
+      "sha256": "a4e01542ac096d52b29a8743f5f915335fc556ae17174a034d82230e9ddb8379"
     },
     {
       "bytes": 12025,
       "path": "fixtures/independent-batch/item-2-proven.pczt",
-      "sha256": "85136cba2ee4ef0cf54fdb50d978b8585a8b1f8ee7d65334193f89b298b74c48"
+      "sha256": "f8276d7eb111f522e14546d3717e7c129792db14046ca02d0b53c7ac06754e25"
     },
     {
       "bytes": 12131,
@@ -2916,17 +2916,17 @@
     {
       "bytes": 1336,
       "path": "fixtures/independent-batch/item-2-signer.pczt",
-      "sha256": "ed5594f19b24a132bd9cb87d575928189695e1a6ae33f4ff1192dfa00df78c19"
+      "sha256": "6f8be4669b31c0ab34252b895d4ba5f4c5128f68595f3de2576f694c0ed2086b"
     },
     {
       "bytes": 5630,
       "path": "fixtures/independent-batch/manifest.json",
-      "sha256": "cf29c119eeab9e99de6074b58b373ce3be67f33653ea006bcf0754afd5b7e4ff"
+      "sha256": "b99e09e24200749aa79e47e388b328a971d3847453dd90b070ecf1418c52e3c8"
     },
     {
       "bytes": 3124,
       "path": "fixtures/independent-batch/negative/conflicting-input-request.cbor",
-      "sha256": "a8ffc220642ba5487603dcaea027d01311b61124f42ee609a8747806fd6bc0c5"
+      "sha256": "5c474d366ca95f5a41d8c9a730345f9789805c2ae5b5eb783ace60565897114d"
     },
     {
       "bytes": 313,
@@ -2936,7 +2936,7 @@
     {
       "bytes": 750,
       "path": "fixtures/independent-batch/negative/foreign-item-response.cbor",
-      "sha256": "dc00b5f42aa30bd27bb2d6d39ac155e253912acccc3846ac9b01ee21f1e7624f"
+      "sha256": "2dfed26adef4cb80816be7ac2fb88ecc4ddf7a7fb65ed26c2b0c51828a3c0109"
     },
     {
       "bytes": 262,
@@ -2946,7 +2946,7 @@
     {
       "bytes": 536,
       "path": "fixtures/independent-batch/negative/partial-response.cbor",
-      "sha256": "89cd07c5fe97d5aa5c10bbaf58f7dda5e83c8e07a10d2f8fc969c67b13f82ba5"
+      "sha256": "adebec2198bb338df40eba5e9b26b2c71e3fc9053ef7024277793ab77caee999"
     },
     {
       "bytes": 249,
@@ -2956,12 +2956,12 @@
     {
       "bytes": 4623,
       "path": "fixtures/independent-batch/request.cbor",
-      "sha256": "23cd844d09d268c189e49845abe45941df79553ea715a14166f5aa48bcd7a3db"
+      "sha256": "99d6217222d113bda13c6856e190f46062a231656bd6d92b75ce27180eaf0b1f"
     },
     {
       "bytes": 750,
       "path": "fixtures/independent-batch/response.cbor",
-      "sha256": "10c586766c3c368503ebdf6af1d7a1233d63e80c629e602d6868b973188d7f0b"
+      "sha256": "222d5a62c02b36c063cfbc9152be1681eb87df990f8c8133b2b12ea796ffec07"
     },
     {
       "bytes": 385,
@@ -3439,6 +3439,56 @@
       "sha256": "6959e967ba2591b4e6878f70cb69bd0a490ac820518f3b375496f50fe8b3cd30"
     },
     {
+      "bytes": 381,
+      "path": "fixtures/native-vault-v2/mainnet/mainnet-account-export.cbor",
+      "sha256": "e37864ca37a364cde6f93a31db8f7feac24960302f4f7a891793fb2b48ccc112"
+    },
+    {
+      "bytes": 4756,
+      "path": "fixtures/native-vault-v2/mainnet/mainnet-base.pczt",
+      "sha256": "e9453d874b9014b13770d25d67c5b42d6cf55398969274f69176e5cf16a003cf"
+    },
+    {
+      "bytes": 3163,
+      "path": "fixtures/native-vault-v2/mainnet/mainnet-manifest.json",
+      "sha256": "991ca6715d8f5ce30c996cb5fc3af72db98b5d25081491575f22f9e9e2a31885"
+    },
+    {
+      "bytes": 12022,
+      "path": "fixtures/native-vault-v2/mainnet/mainnet-proven.pczt",
+      "sha256": "a3490a9d89485949098517fd4ba33ab62388302bdb44240709e6d0b36dde728c"
+    },
+    {
+      "bytes": 1454,
+      "path": "fixtures/native-vault-v2/mainnet/mainnet-receive-addresses.json",
+      "sha256": "842e1879333a20ea20a721d2979f14f0d33664dcb3e8b8f63d3feeb9d7baa495"
+    },
+    {
+      "bytes": 3474,
+      "path": "fixtures/native-vault-v2/mainnet/mainnet-request-frames.json",
+      "sha256": "2af7d81cb1a32f16a7c380f7a449ed670a3d70518482c600efdfb09f705dd807"
+    },
+    {
+      "bytes": 1455,
+      "path": "fixtures/native-vault-v2/mainnet/mainnet-request.cbor",
+      "sha256": "803100b8352bd7f5f21e980309575152270b18c0ccfdbd293b6cf788a23c7ceb"
+    },
+    {
+      "bytes": 212,
+      "path": "fixtures/native-vault-v2/mainnet/mainnet-response.cbor",
+      "sha256": "9b128cebfa09a3bdcc7479541d65f0a325fbeb4e2b2be718f991884f8faee4f5"
+    },
+    {
+      "bytes": 12138,
+      "path": "fixtures/native-vault-v2/mainnet/mainnet-review.json",
+      "sha256": "259f9175a71da03ffa1254f57a51f26dd922331b63e771f75d93e0166e1078a8"
+    },
+    {
+      "bytes": 9166,
+      "path": "fixtures/native-vault-v2/mainnet/mainnet-transaction.bin",
+      "sha256": "741ea874e790b017dd3dd3e13b479337ca982abf9010f7998e946f03a49a50dd"
+    },
+    {
       "bytes": 385,
       "path": "fixtures/native-vault/account-export.cbor",
       "sha256": "88865b90cba121464e44a12a854c75b1df67003e7b396ec9eebb64afec9737e7"
@@ -3446,27 +3496,27 @@
     {
       "bytes": 4759,
       "path": "fixtures/native-vault/base.pczt",
-      "sha256": "02366bf490eb2fd240c7c743698fd82ae9df4e8f4ae00bacb6d0b50f8c7e7d4c"
+      "sha256": "452d546ca02e7550b656322c3b012dab98d72cef5b82b91283b0ec4631e671a5"
     },
     {
       "bytes": 1320,
       "path": "fixtures/native-vault/manifest.json",
-      "sha256": "0faa9a17a41510291f72dd1204314fd688d01463b6522b7aa51f691151d5e1fa"
+      "sha256": "22df2e7b26881247b6b326cea3671678e28a3e850be675af2a90dfc99de52f06"
     },
     {
       "bytes": 12025,
       "path": "fixtures/native-vault/proven.pczt",
-      "sha256": "92a764e02f8b276a57507eb015789161309407ddc989d69328911b979f07f1d2"
+      "sha256": "250e3fd712de83679f906e07b4ecf7cef7b86952525eaabfdb5df4c3b00c0959"
     },
     {
       "bytes": 1458,
       "path": "fixtures/native-vault/request.cbor",
-      "sha256": "96268fef267280cdd8708562534fcf89e915740ffdc884c4f124dc56eec12dd3"
+      "sha256": "67cf0e2470f399a8c4a9dca62c93eadd528b36a9672a946279e7da8d39484a55"
     },
     {
       "bytes": 212,
       "path": "fixtures/native-vault/response.cbor",
-      "sha256": "30e6b36e398363252a7b7921ea44803969fb51ec0f789c41650fd81effde800f"
+      "sha256": "df368cb5049f787dced6c3b01e44d2de1ca4b9049cf8549811d4fd27d80209dc"
     },
     {
       "bytes": 12157,
@@ -3476,7 +3526,7 @@
     {
       "bytes": 9166,
       "path": "fixtures/native-vault/transaction.bin",
-      "sha256": "f7c972dc02f8c3cec948407510d9a91886b51ebc0238010e6ab1bb19dbbf2522"
+      "sha256": "0f542edd3013a2a2590f243f211151723b688def067cc0a7a5abac737a85e425"
     },
     {
       "bytes": 385,
@@ -3501,7 +3551,7 @@
     {
       "bytes": 31937,
       "path": "fixtures/ordinary-send/manifest.json",
-      "sha256": "2d6fe4c7d4ad5621107bd60a56e06b369a52429af19a5088055e9ffa0c481b6d"
+      "sha256": "e4be930a654a281a5be5e35af961a3342160dba65d45d46aa5fa466938632dab"
     },
     {
       "bytes": 12176,
@@ -3511,7 +3561,7 @@
     {
       "bytes": 212,
       "path": "fixtures/ordinary-send/negative/corrupt-signature-response.cbor",
-      "sha256": "cafa9c63c8cca77f06b11aa2f7b9e6498b9cee9e004ee3f7d23a6fd94209b0ab"
+      "sha256": "0a3e51cf339b531506ae3a0cf4bc2cd0f4401329f4f6483501bcf8e1ed972151"
     },
     {
       "bytes": 467,
@@ -3521,7 +3571,7 @@
     {
       "bytes": 212,
       "path": "fixtures/ordinary-send/negative/foreign-request-signature-response.cbor",
-      "sha256": "9b820952b5e0fe3fc1b47ba246be4d2412dc092baa649012a6bc6568e5234513"
+      "sha256": "3ee4bd8b200bc8f7993c064b3a5243eaa2f9beedcd28c1073d0431fddd255c9f"
     },
     {
       "bytes": 852,
@@ -3586,7 +3636,7 @@
     {
       "bytes": 1458,
       "path": "fixtures/ordinary-send/negative/incorrect-request-digest.cbor",
-      "sha256": "ea9cd2308a77db202b387ee56b9c4cae3ae4826f1d2757cc78687e2f54bce980"
+      "sha256": "6c0a3546d1e30dd8e4c518ad9cc886f9c7ee833dfb6c22519bb4a6b222a920f0"
     },
     {
       "bytes": 537,
@@ -3676,7 +3726,7 @@
     {
       "bytes": 212,
       "path": "fixtures/ordinary-send/negative/unexpected-index-response.cbor",
-      "sha256": "d2ef6d07935e18c47a39c3e057a36f62debf261d081447ad19ba523e7d9752b4"
+      "sha256": "a8c2ae81df40228e877a86cc2fab542c4db171b13a7756ea00280ef8a6d92997"
     },
     {
       "bytes": 554,
@@ -3781,7 +3831,7 @@
     {
       "bytes": 212,
       "path": "fixtures/ordinary-send/negative/wrong-digest-response.cbor",
-      "sha256": "2f5c9302a1bcc8b2d60e1bc805f832cc374e9613c51d9b95e80bb9d66ad676d7"
+      "sha256": "54ad118726739c5b24faa145c521d0abbcb80b0c66b9eeed66490ff00db8de91"
     },
     {
       "bytes": 1458,
@@ -3801,7 +3851,7 @@
     {
       "bytes": 212,
       "path": "fixtures/ordinary-send/negative/wrong-request-response.cbor",
-      "sha256": "882fb487b438b6556daa5df050a6ea16143e0f70101ea3ddc24f65ed43afffaf"
+      "sha256": "55002db51980356ae1cbb065859b5dd9c40fd458b74e32aa817c458ca813922d"
     },
     {
       "bytes": 212,
@@ -4837,6 +4887,96 @@
       "bytes": 18036,
       "path": "fixtures/transparent-tex-operations/summary.json",
       "sha256": "7e0620b8f77c35b5dde09ef3936228264eddec4d1ad82c58d73f500c45adaef6"
+    },
+    {
+      "bytes": 32,
+      "path": "fixtures/wire-binding-vectors/approved-consolidation-digest.bin",
+      "sha256": "c25651ee14a84b907334ded11d1627a0373bf64f6962494bfc03a5971a407639"
+    },
+    {
+      "bytes": 32,
+      "path": "fixtures/wire-binding-vectors/approved-direct-canonical-digest.bin",
+      "sha256": "f9dd7a661e84a6620dc1dbf8764016caf6b237e24f2dff5599507b24015a4069"
+    },
+    {
+      "bytes": 32,
+      "path": "fixtures/wire-binding-vectors/approved-fanout-digest.bin",
+      "sha256": "1a9125a33db8af5e884416f8aeb7e814e4d35d475e585c34cbace270d494550f"
+    },
+    {
+      "bytes": 32,
+      "path": "fixtures/wire-binding-vectors/approved-manifest-consolidation-digest.bin",
+      "sha256": "8da5c3ed6154fe498c39e3aa906853abe8f7485903c84bc41ed0f2e7d4cd9a6f"
+    },
+    {
+      "bytes": 32,
+      "path": "fixtures/wire-binding-vectors/approved-manifest-direct-canonical-digest.bin",
+      "sha256": "c88aea14561282f9a3fdad9847ad63c64be656261028ed81211244ca0e0afe2a"
+    },
+    {
+      "bytes": 32,
+      "path": "fixtures/wire-binding-vectors/approved-manifest-fanout-digest.bin",
+      "sha256": "0ee80f47bd23915b0f2cee07c80f06a5b09c3f532c2b6b8f7f93d3caad3178c2"
+    },
+    {
+      "bytes": 32,
+      "path": "fixtures/wire-binding-vectors/approved-manifest-multi-stage-digest.bin",
+      "sha256": "c8104e34b48251fbf01a8bc9a6669ad56b3596339116a0783745bbfc21f54fdf"
+    },
+    {
+      "bytes": 32,
+      "path": "fixtures/wire-binding-vectors/approved-multi-stage-digest.bin",
+      "sha256": "b8b24a59299950dc949392e87299f9921fb8c67523ba0b84cbd0f8622e9d39a0"
+    },
+    {
+      "bytes": 32,
+      "path": "fixtures/wire-binding-vectors/independent-batch-digest.bin",
+      "sha256": "bd8dee8ce8a02ce04e836cde2aefcfe51275aabf2bbaa5b547753e9b7271ae93"
+    },
+    {
+      "bytes": 726,
+      "path": "fixtures/wire-binding-vectors/independent-batch-request.bin",
+      "sha256": "1b412c453bf4bc8a99ad48de23244c64c025272d510bb62170bd64d3a759c885"
+    },
+    {
+      "bytes": 750,
+      "path": "fixtures/wire-binding-vectors/independent-batch-response.bin",
+      "sha256": "b462b42eee39c45bf9f51b795d8019d46e78fd0b243a16a856ac374f9afbd396"
+    },
+    {
+      "bytes": 32,
+      "path": "fixtures/wire-binding-vectors/ordinary-review-hash.bin",
+      "sha256": "ffd084e5a64ab0a839f6acd75a09247aeb9ee903f80dae5bea497d0226522413"
+    },
+    {
+      "bytes": 32,
+      "path": "fixtures/wire-binding-vectors/shielded-prefix-digest.bin",
+      "sha256": "35b3a1befd96efa08b6f3d7e0c275602eaded272c8044b17d1c447980d4a82a4"
+    },
+    {
+      "bytes": 32,
+      "path": "fixtures/wire-binding-vectors/spend-review-cbor-sha256.bin",
+      "sha256": "d90328ec6e1e42bf807e0a6d9192b431ef80158d5fbe50bae5c977eb367e70df"
+    },
+    {
+      "bytes": 1765,
+      "path": "fixtures/wire-binding-vectors/spend-review-cbor.bin",
+      "sha256": "5b856c15a7138521653def460476e5da396956b51343674ff85679e7d116510a"
+    },
+    {
+      "bytes": 32,
+      "path": "fixtures/wire-binding-vectors/spend-review-hash.bin",
+      "sha256": "c8db3a87e3a51b4043589dc61e145079bc59910d77e18fb9a658dd3688d0b792"
+    },
+    {
+      "bytes": 32,
+      "path": "fixtures/wire-binding-vectors/transparent-prefix-digest.bin",
+      "sha256": "1e84ebd827e22f34921065ea0d97094fa68eb348de67b81a477304b715d59ca0"
+    },
+    {
+      "bytes": 32,
+      "path": "fixtures/wire-binding-vectors/zero-output-aggregate-binding.bin",
+      "sha256": "989284a6a54c40d8ab7043a71b87e62953d87df4ff0d3d006e287bbd32997f92"
     }
   ],
   "protocolNamespace": "vv",

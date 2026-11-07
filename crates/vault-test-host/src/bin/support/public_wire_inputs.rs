@@ -10,10 +10,116 @@ use std::{
     path::{Path, PathBuf},
 };
 use vault_protocol::{
-    AccountCommitment, NetworkId, RequestId, SigningRequest,
+    AccountCommitment, Message, NetworkId, RequestDigest, RequestId, ReviewHash, SigningRequest,
+    UrMessageType,
     logical_manifest::LogicalSigningManifest,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
+
+/// Reapplies the recorded adversarial mutations to current positive wires.
+/// Rebinding a malformed request must not silently repair its intended defect.
+pub fn stage_ordinary_negative_vectors(root: &Path) -> Result<Vec<String>> {
+    let directory = root.join("fixtures/ordinary-send");
+    let Message::SigningRequest(request) = Message::decode_for_ur_type(
+        UrMessageType::SignRequest.as_str(),
+        &fs::read(directory.join("request.cbor"))?,
+    )?
+    else {
+        bail!("ordinary positive request kind")
+    };
+    let Message::SigningResponse(response) = Message::decode_for_ur_type(
+        UrMessageType::SignResponse.as_str(),
+        &fs::read(directory.join("response.cbor"))?,
+    )?
+    else {
+        bail!("ordinary positive response kind")
+    };
+    let proven = fs::read(directory.join("proven.pczt"))?;
+    let manifest_path = directory.join("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&manifest_path)?)?;
+    let vectors = manifest["negative_vectors"]
+        .as_array()
+        .context("ordinary negative vectors")?;
+    let mut generated = Vec::new();
+    for vector in vectors {
+        let name = vector["name"].as_str().context("ordinary negative name")?;
+        let (relative, bytes) = if name == "incorrect-request-digest" {
+            let mut value = Cbor::parse(&Message::SigningRequest(request.clone()).encode()?)?;
+            let Cbor::M(fields) = &mut value else {
+                bail!("ordinary current request map")
+            };
+            let Cbor::B(digest) = fields.get_mut(&6).context("ordinary digest field")? else {
+                bail!("ordinary digest bytes")
+            };
+            digest[0] ^= 1;
+            let bytes = value.encode()?;
+            let error = Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), &bytes)
+                .expect_err("malformed request digest must be rejected");
+            ensure!(
+                format!("{error:?}") == vector["expected_protocol_decode_error"],
+                "ordinary negative request changed verification stage"
+            );
+            (
+                vector["malformed_request_artifact"]
+                    .as_str()
+                    .context("malformed request path")?,
+                bytes,
+            )
+        } else if let Some(relative) = vector["wire_artifact"].as_str() {
+            let mut changed = response.clone();
+            match name {
+                "wrong-request-response" => changed.request_id = RequestId::new([0x52; 32]),
+                "wrong-digest-response" => changed.request_digest = RequestDigest::new([0x53; 32]),
+                "wrong-review-response" => changed.review_hash = ReviewHash::new([0x54; 32]),
+                "unexpected-index-response" => changed.signatures[0].action_index ^= 1,
+                "corrupt-signature-response" => changed.signatures[0].signature[0] ^= 1,
+                "foreign-request-signature-response" => {
+                    let Message::SigningResponse(foreign) = Message::decode_for_ur_type(
+                        UrMessageType::SignResponse.as_str(),
+                        &fs::read(directory.join(relative))?,
+                    )?
+                    else {
+                        bail!("ordinary foreign signature response kind")
+                    };
+                    changed.signatures = foreign.signatures;
+                }
+                _ => bail!("unrecognized ordinary negative response mutation"),
+            }
+            let error = vault_test_host::finalization::verify_and_finalize(
+                &proven,
+                &request,
+                response.review_hash,
+                &changed,
+            )
+            .expect_err("adversarial response must fail");
+            ensure!(
+                format!("{error:?}") == vector["expected_host_error"],
+                "ordinary negative {name} changed verification stage: {error:?}"
+            );
+            (relative, Message::SigningResponse(changed).encode()?)
+        } else {
+            continue;
+        };
+        generated.push((relative.to_owned(), bytes));
+    }
+    let mut changed_paths = Vec::new();
+    for (relative, bytes) in generated {
+        let path = directory.join(&relative);
+        if fs::read(&path)? != bytes {
+            fs::write(&path, &bytes)?;
+            changed_paths.push(format!("fixtures/ordinary-send/{relative}"));
+        }
+        manifest["artifacts"][&relative] = serde_json::json!({
+            "bytes":bytes.len(), "sha256":hex::encode(Sha256::digest(&bytes))
+        });
+    }
+    let bytes = serde_json::to_vec_pretty(&manifest)?;
+    if fs::read(&manifest_path)? != bytes {
+        fs::write(manifest_path, bytes)?;
+        changed_paths.push("fixtures/ordinary-send/manifest.json".to_owned());
+    }
+    Ok(changed_paths)
+}
 
 #[derive(Clone, Debug)]
 enum Cbor {

@@ -96,8 +96,9 @@ fn typed_body_cannot_be_reinterpreted_as_another_family() {
 #[test]
 fn each_typed_family_rejects_an_independent_version_change() {
     let mut body = signing_request().encode().unwrap();
-    assert_eq!(&body[..3], &[0xa6, 0x01, 0x01]);
-    body[2] = 2;
+    assert_eq!(body[1], 2);
+    body[0] += 1;
+    body.splice(1..1, [1, 2]);
     assert_eq!(
         Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), &body),
         Err(Error::CborShape),

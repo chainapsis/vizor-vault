@@ -6,31 +6,31 @@
     },
     "base.pczt": {
       "bytes": 11951,
-      "sha256": "8f5321abe9f543426303b7d49e5385bfcff851c599fae0bd8331d6c063043fe5"
+      "sha256": "7375a3a7f576751691c1bcc7a701d56dea3fc043ba42088c0abb33487b3b8269"
     },
     "final.tx": {
       "bytes": 18634,
-      "sha256": "ee0efe1ce9f950413fb49926ceaaaee4fce7f17604ec259d4d9fdea992ab98e9"
+      "sha256": "8b3dd4d91b213b1c973c09b5b4fb2fbdbe3691e106b3bac27b8fcc4555a7f3e9"
     },
     "multiple-recipient-request-frames.json": {
       "bytes": 8484,
-      "sha256": "38edb31aaf44ebe3bb05e636daf524caf44794be4792e3cd464e673548de21f0"
+      "sha256": "0c701a04a8da17bf2e132ff54c4a9db0c6cda4f99187957a394925769fdd6827"
     },
     "proven.pczt": {
       "bytes": 26033,
-      "sha256": "2bad4b29c882fd6f67207a26a4af2528262e4063be1eb345b49c8e0ae55fcec2"
+      "sha256": "89a5ee31d765129945069fb36b6d9a39ab9434e89dab7edd2d4e95b84b691d9c"
     },
     "request-frames.json": {
       "bytes": 8484,
-      "sha256": "38edb31aaf44ebe3bb05e636daf524caf44794be4792e3cd464e673548de21f0"
+      "sha256": "0c701a04a8da17bf2e132ff54c4a9db0c6cda4f99187957a394925769fdd6827"
     },
     "request.cbor": {
       "bytes": 3648,
-      "sha256": "4c8e8a9187ea38d4cf9154bae7412ea6f23d2ca375af8c40927a9222421f0c5a"
+      "sha256": "1e795052724ea630858e1a9ab5358b62480ffda8b6dabd6179fbb377c65e8264"
     },
     "response.cbor": {
       "bytes": 212,
-      "sha256": "b2a1039564cac17a599f754323f16a72fe4321ac0d5c4fa8acf91af2081c2685"
+      "sha256": "11bd8953b77a3dde02ab3f861dc36647eb5d043a3efc186f2113f58e669c9c6d"
     },
     "review.json": {
       "bytes": 32741,
@@ -38,14 +38,14 @@
     },
     "signer-view.pczt": {
       "bytes": 3536,
-      "sha256": "11c9df7856799d87d22e369d67e71078112507d91d748498aa67477636c0c329"
+      "sha256": "2fe8247d3207f7cf259ef3aaf2894572b7b80cfd8c1994446258b9cab29c031a"
     }
   },
   "bindings": {
     "account_commitment": "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80",
     "effect_hash": "b4e18aa58bbf3edd80c69afeb4e757d8ba7fb05821de6fd5163107cc1bdc9cde",
     "final_txid": "b4e18aa58bbf3edd80c69afeb4e757d8ba7fb05821de6fd5163107cc1bdc9cde",
-    "request_digest": "47dd1259bcbab0c74f288807fd36e0ac6356b8f6ed06fbf609c6d7bf4dd0bfc8",
+    "request_digest": "76a5569337e60d667c22bb51cf933482be3e3c9e6b5dfc0bd8c67f2e9a7e1c59",
     "review_hash": "c06d2487cf4ae5056c1b9eba184e82361ca8d2e45fdddfb361e9cf14754ee266"
   },
   "physical_acceptance": "pending",

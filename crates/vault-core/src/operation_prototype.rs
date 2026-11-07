@@ -2193,50 +2193,12 @@ fn canonical_order_is_depth_then_identity_and_roots_follow_plan_order() {
 #[test]
 fn validates_all_actual_approved_schedules_under_the_paired_seed() {
     let cases = [
-        (
-            "direct-canonical",
-            1usize,
-            1usize,
-            2_452usize,
-            [
-                207, 225, 9, 244, 23, 228, 221, 241, 43, 119, 9, 92, 207, 239, 212, 115, 24, 100,
-                124, 139, 47, 190, 129, 34, 38, 141, 169, 173, 253, 100, 84, 13,
-            ],
-        ),
-        (
-            "consolidation",
-            3,
-            1,
-            29_927,
-            [
-                218, 122, 183, 93, 81, 183, 60, 139, 169, 145, 247, 247, 66, 144, 254, 186, 71, 37,
-                250, 48, 110, 157, 92, 182, 250, 196, 198, 130, 159, 161, 178, 43,
-            ],
-        ),
-        (
-            "fanout",
-            15,
-            14,
-            36_369,
-            [
-                29, 163, 6, 31, 69, 201, 245, 211, 73, 138, 42, 143, 102, 228, 36, 79, 232, 8, 167,
-                87, 83, 44, 155, 160, 171, 118, 67, 143, 190, 182, 13, 130,
-            ],
-        ),
-        (
-            "multi-stage",
-            61,
-            56,
-            153_513,
-            [
-                193, 40, 80, 223, 153, 15, 101, 125, 177, 26, 34, 247, 171, 225, 222, 246, 169,
-                165, 132, 46, 170, 44, 240, 56, 132, 219, 82, 131, 172, 230, 119, 200,
-            ],
-        ),
+        ("direct-canonical", 1usize, 1usize, 2_452usize),
+        ("consolidation", 3, 1, 29_927),
+        ("fanout", 15, 14, 36_369),
+        ("multi-stage", 61, 56, 153_513),
     ];
-    for (fixture, expected_nodes, expected_children, expected_pczt_bytes, expected_approval) in
-        cases
-    {
+    for (fixture, expected_nodes, expected_children, expected_pczt_bytes) in cases {
         let projection = project_approved_fixture(fixture)
             .unwrap_or_else(|error| panic!("{fixture}: {error:?}"));
         assert_eq!(projection.graph.nodes.len(), expected_nodes, "{fixture}");
@@ -2253,7 +2215,10 @@ fn validates_all_actual_approved_schedules_under_the_paired_seed() {
             projection.resources.aggregate_node_bytes as usize, expected_pczt_bytes,
             "{fixture}"
         );
-        assert_eq!(projection.approval_digest, expected_approval, "{fixture}");
+        crate::wire_binding_vectors::assert_vector(
+            &format!("approved-{fixture}-digest"),
+            &projection.approval_digest,
+        );
         assert_ne!(projection.keyless_candidate_digest, [0; 32], "{fixture}");
         assert!(projection.schedule.windows(2).all(|entries| {
             entries[0].block_offset <= entries[1].block_offset

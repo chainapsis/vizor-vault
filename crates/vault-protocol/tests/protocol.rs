@@ -105,18 +105,18 @@ fn message_version_precedes_v1_defined_keys_for_every_ur_family() {
 
 #[test]
 fn future_version_does_not_use_v1_child_schemas_but_requires_canonical_bounded_cbor() {
-    // Key 9 is a child array in v1; a future version must not interpret it as v1.
+    // Removed key 1 is refused before any unsupported body interpretation.
     let future = [0xa3, 1, 2, 9, 0, 11, 0];
     assert_eq!(
         vault_protocol::signing_round::SigningRoundRequest::decode(&future),
         Err(Error::CborShape),
     );
     for (body, expected) in [
-        (&[0xa2, 1, 2, 11, 0, 0][..], Error::TrailingCbor),
-        (&[0xb8, 2, 1, 2, 11, 0][..], Error::NonCanonicalCbor),
-        (&[0xa3, 1, 2, 11, 0, 11, 0][..], Error::NonCanonicalCbor),
-        (&[0xa2, 1, 2, 11, 0x9f, 0xff][..], Error::IndefiniteCbor),
-        (&[0xa2, 1, 2, 11, 0x98, 65][..], Error::ResourceLimit),
+        (&[0xa2, 2, 0, 22, 0, 0][..], Error::TrailingCbor),
+        (&[0xb8, 2, 2, 0, 22, 0][..], Error::NonCanonicalCbor),
+        (&[0xa3, 2, 0, 22, 0, 22, 0][..], Error::NonCanonicalCbor),
+        (&[0xa2, 2, 0, 22, 0x9f, 0xff][..], Error::IndefiniteCbor),
+        (&[0xa2, 2, 0, 22, 0x98, 65][..], Error::ResourceLimit),
     ] {
         assert_eq!(
             Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), body),

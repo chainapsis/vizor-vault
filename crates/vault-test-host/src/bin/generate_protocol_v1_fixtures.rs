@@ -60,9 +60,21 @@ fn main() -> Result<()> {
     let destination = absolute(PathBuf::from(args.next().context(
         "usage: generate_protocol_v1_fixtures <workspace-source> <fresh-destination>",
     )?))?;
+    let binding_base = match args.next() {
+        None => None,
+        Some(flag) => {
+            ensure!(
+                flag == "--binding-vectors-from",
+                "unknown fixture generation option"
+            );
+            Some(existing_absolute(PathBuf::from(
+                args.next().context("existing verified fixture corpus")?,
+            ))?)
+        }
+    };
     ensure!(
         args.next().is_none(),
-        "usage: generate_protocol_v1_fixtures <workspace-source> <fresh-destination>"
+        "unexpected fixture generation argument"
     );
     ensure!(
         source_root.join("Cargo.toml").is_file()
@@ -80,10 +92,17 @@ fn main() -> Result<()> {
     ensure!(!stage.exists(), "fixture staging path already exists");
 
     let result = (|| {
+        if let Some(base) = binding_base.as_ref() {
+            extend_binding_vectors(&source_root, base, &stage)?;
+            write_root_manifest(&stage)?;
+            return publish_without_replacement(&stage, &destination);
+        }
         let inputs = parent.join(format!(".protocol-public-inputs-{}", std::process::id()));
         public_wire_inputs::stage(&source_root, &inputs)?;
         stage_existing_public_families(&source_root, &inputs, &stage)?;
+        public_wire_inputs::stage_ordinary_negative_vectors(&stage)?;
         stage_generated_families(&source_root, &stage)?;
+        stage_binding_vectors(&source_root, &stage)?;
         stage_one_time_requests(&source_root, &stage)?;
         stage_retained_transparent_rounds(&source_root, &inputs, &stage)?;
         run_host_producer(
@@ -128,6 +147,11 @@ fn stage_existing_public_families(source_root: &Path, inputs: &Path, stage: &Pat
 fn stage_generated_families(source_root: &Path, stage: &Path) -> Result<()> {
     vault_test_host::vault_fixture::write_fixture(&stage.join(NATIVE_VAULT))
         .context("generate native Vault fixture")?;
+    vault_test_host::vault_fixture::write_network_fixture(
+        &stage.join("fixtures/native-vault-v2/mainnet"),
+        vault_protocol::NetworkId::Mainnet,
+    )
+    .context("generate native Mainnet Vault fixture")?;
     generate_to_absent_destination(
         &stage.join(FIXTURE_RELATIVE_DESTINATION),
         InjectedFailure::None,
@@ -163,6 +187,149 @@ fn stage_generated_families(source_root: &Path, stage: &Path) -> Result<()> {
         source_root == workspace_root()?,
         "generator source root changed"
     );
+    Ok(())
+}
+
+/// Extends test vectors and restores recorded adversarial mutations, preserving
+/// all captured positive QR/PCZT bytes.
+fn extend_binding_vectors(source: &Path, base: &Path, stage: &Path) -> Result<()> {
+    use std::path::Component;
+    let manifest_bytes = fs::read(base.join("protocol-v1-manifest.json"))?;
+    let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes)?;
+    ensure!(
+        manifest["protocolNamespace"] == vault_protocol::PROTOCOL_NAMESPACE,
+        "current corpus namespace required"
+    );
+    let files = manifest["files"]
+        .as_array()
+        .context("existing corpus inventory")?;
+    fs::create_dir(stage)?;
+    for entry in files {
+        let relative = entry["path"].as_str().context("existing corpus path")?;
+        ensure!(
+            Path::new(relative)
+                .components()
+                .all(|v| matches!(v, Component::Normal(_))),
+            "plain existing corpus path"
+        );
+        let path = base.join(relative);
+        ensure!(
+            path.is_file() && !path.is_symlink(),
+            "regular existing corpus file"
+        );
+        let bytes = fs::read(path)?;
+        ensure!(
+            bytes.len() as u64 == entry["bytes"].as_u64().context("existing corpus size")?,
+            "existing corpus size mismatch"
+        );
+        ensure!(
+            hex::encode(Sha256::digest(&bytes))
+                == entry["sha256"].as_str().context("existing corpus hash")?,
+            "existing corpus hash mismatch"
+        );
+        let target = stage.join(relative);
+        fs::create_dir_all(target.parent().context("existing corpus parent")?)?;
+        fs::write(target, bytes)?;
+    }
+    stage_binding_vectors(source, stage)?;
+    let mainnet = stage.join("fixtures/native-vault-v2/mainnet");
+    let generated_mainnet = !mainnet.exists();
+    if generated_mainnet {
+        vault_test_host::vault_fixture::write_network_fixture(
+            &mainnet,
+            vault_protocol::NetworkId::Mainnet,
+        )
+        .context("generate missing public Mainnet family")?;
+    }
+    for entry in files {
+        let path = stage.join(entry["path"].as_str().unwrap());
+        let bytes = fs::read(path)?;
+        ensure!(
+            hex::encode(Sha256::digest(&bytes)) == entry["sha256"].as_str().unwrap(),
+            "binding extension changed captured input bytes"
+        );
+    }
+    let repaired_negative_paths = public_wire_inputs::stage_ordinary_negative_vectors(stage)?;
+    fs::write(
+        stage.join("binding-vector-extension.json"),
+        serde_json::to_vec_pretty(&json!({
+            "schema":"vizor.binding-vector-extension.v1", "baseManifestSha256":hex::encode(Sha256::digest(&manifest_bytes)),
+            "baseFiles":files.len(),
+            "allBaseEntriesByteIdenticalBeforeNegativeRepair":true,
+            "repairedNegativePaths":repaired_negative_paths,
+            "positiveQrAndPcztBytesPreserved":true,
+            "generatedMissingMainnetFamily":generated_mainnet,
+            "nativeRuntimeAndPreviousBindingVectorsRegenerated":false,
+            "producer":"generate_protocol_v1_fixtures --binding-vectors-from"
+        }))?,
+    )?;
+    Ok(())
+}
+
+fn stage_binding_vectors(source_root: &Path, stage: &Path) -> Result<()> {
+    let output = stage.join("fixtures/wire-binding-vectors");
+    for (package, target, test) in [
+        (
+            "vault-protocol",
+            "independent_batch",
+            "canonical_batch_messages_round_trip_with_frozen_bindings",
+        ),
+        (
+            "vault-core",
+            "lib",
+            "tests::review_hash_schema_has_a_golden_value",
+        ),
+        (
+            "vault-core",
+            "lib",
+            "spend_v2::tests::schema_two_review_hash_has_a_golden_value",
+        ),
+        (
+            "vault-core",
+            "lib",
+            "native_operation::round_fixture_tests::shielded_complete_zero_display_fact_preserves_legacy_round_binding",
+        ),
+        (
+            "vault-core",
+            "lib",
+            "verified_graph::prefix::tests::current_manifest_binding_vectors_cover_every_captured_shape",
+        ),
+        (
+            "vault-core",
+            "lib",
+            "verified_graph::prefix::tests::canonical_prefix_binds_complete_manifest_members_and_facts",
+        ),
+        (
+            "vault-core",
+            "lib",
+            "verified_graph::prefix::tests::actual_transparent_facts_are_included_in_canonical_prefix",
+        ),
+        (
+            "vault-core",
+            "lib",
+            "operation_prototype::validates_all_actual_approved_schedules_under_the_paired_seed",
+        ),
+    ] {
+        let mut command = Command::new("cargo");
+        command
+            .current_dir(source_root)
+            .env("VAULT_BINDING_VECTOR_EXPORT_DIR", &output)
+            .args(["test", "--locked", "--offline", "-p", package]);
+        if target == "lib" {
+            command.args(["--lib", "--features", "native-vault"]);
+        } else {
+            command.args(["--test", target]);
+        }
+        let status = command
+            .args([test, "--", "--exact", "--test-threads=1"])
+            .stdin(Stdio::null())
+            .status()
+            .context("generate shared wire binding vectors")?;
+        ensure!(
+            status.success(),
+            "public binding vector producer failed: {test}"
+        );
+    }
     Ok(())
 }
 

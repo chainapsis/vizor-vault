@@ -1,28 +1,28 @@
 {
-  "aggregateReviewBinding": "745dd62999dc7e7061a8ae13590eea5e72ab4a411956a0b04dccff6aefd3ee6d",
+  "aggregateReviewBinding": "5da40ee279646e2d80623320b19dce479578bb93ddee901970a39f068623a0ca",
   "feeZat": 15000,
   "finalRound": false,
   "memberReviewHashes": [
     {
       "ordinal": 0,
-      "reviewHash": "b31883e72f127c5b472532167fb28d0b6659334cdfc704e5d7f5296dbd8d5dce"
+      "reviewHash": "6a3f47d93af015124a9281cde27c8f260a3f232cf9f645a3391e1b5f2470f61a"
     }
   ],
   "members": [
     {
-      "effectHash": "08962709c10e567d6849724b33ab2b5275297bfca0041f5d3e4bf0643b1fbc05",
+      "effectHash": "d78266ed3ded8e6570b5d09ff01596b20d177c8e4a16af862bfd53c40efc0987",
       "ordinal": 0,
       "originalBytes": 4904,
-      "originalSha256": "b0008ab7659976182457c11bee45e9ae36a01eb1a11137e9d887391f27df217c",
+      "originalSha256": "05a925e1a5f64740c4087cbac147529066200b54f00ccdd5a46295a3c684aae1",
       "requiredSignatures": [
         {
           "actionIndex": 1,
           "pool": "ironwood"
         }
       ],
-      "shieldedSighash": "08962709c10e567d6849724b33ab2b5275297bfca0041f5d3e4bf0643b1fbc05",
+      "shieldedSighash": "d78266ed3ded8e6570b5d09ff01596b20d177c8e4a16af862bfd53c40efc0987",
       "signerBytes": 1353,
-      "signerSha256": "b0b2f22219a0c5aca7694fce26fe85c1174f2269dd303017cd007f11b2c434a8"
+      "signerSha256": "010ae1c555751dec102f58b1af445eb1aa384c19fc23084350b6c994eb581db6"
     }
   ],
   "pools": [
@@ -48,8 +48,8 @@
       "pool": "ironwood"
     }
   ],
-  "projectedPrefixDigest": "c227f5d2e00dbc4744e3cae9f78adff5cec14574eed68d7278e17bf3ad527b4b",
-  "roundDigest": "4e7cf8a2074cced2be36cb9484ff9562d273b51cb7b849f3f2033794cdf8ab01",
+  "projectedPrefixDigest": "0c70ef8a55d9128e6cd25165dca67a064ada07f92ec56e4081c68fb21e4a5773",
+  "roundDigest": "a7bb1b20bbebc614419dca7cfde03f67e27231324ee3b05f458bd00dcac99abc",
   "roundIndex": 0,
   "totalLeavingZat": 15000,
   "verifiedIntermediates": []

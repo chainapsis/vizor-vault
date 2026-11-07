@@ -3,10 +3,10 @@
   "actualInvocation": [
     "target/debug/generate_protocol_v1_fixtures",
     "/Users/rowan/keplr-workspace/.worktrees/vault-wire-v1-compaction-20261107",
-    "/Users/rowan/keplr-workspace/.worktrees/vault-wire-v1-compaction-20261107/artifacts/wire-v1-compaction/generated-final"
+    "/Users/rowan/keplr-workspace/.worktrees/vault-wire-v1-compaction-20261107/artifacts/wire-v1-compaction/generated-with-bindings"
   ],
-  "captureHeadAfterCasesBeforeProvenancePublication": "66b48522cff78e960691c84424a10c964cce2f3f",
-  "captureHeadBeforeCases": "66b48522cff78e960691c84424a10c964cce2f3f",
+  "captureHeadAfterCasesBeforeProvenancePublication": "4f1060bc2c573c1a760d85a2fc2afeec12952bd4",
+  "captureHeadBeforeCases": "4f1060bc2c573c1a760d85a2fc2afeec12952bd4",
   "cargo": "cargo 1.97.1 (c980f4866 2026-06-30)",
   "cargoLockSha256": "37156ba8d0b4a108c742a498dcf568d1a0d4bc5f829e4d58e6e19f08da53dd08",
   "cases": [
@@ -114,37 +114,37 @@
       "bytes": 2393,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-independent-two-round/case.json",
-      "sha256": "b055d2321a872a62eea3de590f7225675a95278ae95714ca262925a9783dcf3d"
+      "sha256": "24b393f6ae34748dbc303bc0cb90699b8a9f1eaa3cfafc53b71b274ba9f01d39"
     },
     {
       "bytes": 221,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-independent-two-round/manifest.cbor",
-      "sha256": "879b665e3c5d03da528ba1a3d370df5115a070050c33fa540b71fb25200df43b"
+      "sha256": "d7c4aab4262dc857a530707fd447e552df7e720f2501df05c3e3f18f531e4e8d"
     },
     {
       "bytes": 4756,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-independent-two-round/members/000-original.pczt",
-      "sha256": "f4197397c3b5246942c7ff90579314cad25b7b4b242018f6dbfa06efa9418c2e"
+      "sha256": "76f0c90a14218d7221806a15825700178a2635b354655dfc33a6322f27beba1c"
     },
     {
       "bytes": 1333,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-independent-two-round/members/000-signer.pczt",
-      "sha256": "669979550e6018d30b6fb8bb44ea9db04e7c2bafc7feb58e8b83909d167421b8"
+      "sha256": "cbbd64136f3be511d00cc532c9806912e5bc8fa5d2c6c1e8d67d3ac9c45cab7b"
     },
     {
       "bytes": 4756,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-independent-two-round/members/001-original.pczt",
-      "sha256": "c47f84318d846d0ff52cdf7babc58a46472ac7fbb6b27abadf791fda50625fc8"
+      "sha256": "146b10a65ec2cd7c612cfeda6eb356dbbc140c9116f3182b5a6a53116102b142"
     },
     {
       "bytes": 1333,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-independent-two-round/members/001-signer.pczt",
-      "sha256": "c196943c7b23e81face12c52c43e5a866243a36a8f208c232c7609c3fa9a18f5"
+      "sha256": "9a5dd24c75d295230fe7e15fe923f1a578f40d6db447e79b25956d6dc67f0c6b"
     },
     {
       "bytes": 201,
@@ -156,19 +156,19 @@
       "bytes": 1781,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-independent-two-round/rounds/000-request.cbor",
-      "sha256": "815643f914c09210078e89f458c797019e5dd3ff6bea18ce912d320cd2e76f99"
+      "sha256": "fd3bd5f2f1dfcfc0b1e58b0d51c062b8d1445acd6db8d501420df4219354886b"
     },
     {
       "bytes": 287,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-independent-two-round/rounds/000-response.cbor",
-      "sha256": "39d1d82b6693d2a7e1a18133da4db604bf72075194527dc2c35e762d538d65c6"
+      "sha256": "621465ef2fe6a452f30d3b31650da6fca1a5876e36646c6c1b98a988aa548145"
     },
     {
       "bytes": 1586,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-independent-two-round/rounds/000-review.json",
-      "sha256": "9621661c5371a9d214b5f8875908b35230ee35f298141fbf975ce9dd7cf87082"
+      "sha256": "eaf0f4c695d99d508c1691ab91271c90cf657345fef86bae8f118b943592724b"
     },
     {
       "bytes": 201,
@@ -180,19 +180,19 @@
       "bytes": 1592,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-independent-two-round/rounds/001-request.cbor",
-      "sha256": "e21e472157f663f43e6bcb9fd86fb4fb710bd45a820a802045e85e8b1996d3da"
+      "sha256": "6290843ce3a0adcf23933eb32df908795544299fc87ba84d8f0bcd64a22323ed"
     },
     {
       "bytes": 287,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-independent-two-round/rounds/001-response.cbor",
-      "sha256": "b7b9f812d1f0faba3ea4bcf8b8e18764c9b314be3d76779d8635d36070d52f1f"
+      "sha256": "5f095d578c60845436c806a725e585168459446831bd2069d21170cd02630e16"
     },
     {
       "bytes": 1585,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-independent-two-round/rounds/001-review.json",
-      "sha256": "cf8e9860ab754dc695b97b6e5f29b535e1fc98e88e0a0a4c06a98f93afd0f224"
+      "sha256": "d9c1bb7030fdba39db1babd3f30c6f2e7a9abddfa2bf35b01d2338a6ad9f6f50"
     },
     {
       "bytes": 381,
@@ -204,25 +204,25 @@
       "bytes": 1606,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-ordinary-ironwood/case.json",
-      "sha256": "7608e15cc53f2696b4bedd952424df29e9278eca8dfc8d0b3e1b96d259099c40"
+      "sha256": "b2605fc4113ea5504dd7fc9d08fa276c3ff65ae92f5c51fa0af6e379f863bec2"
     },
     {
       "bytes": 147,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-ordinary-ironwood/manifest.cbor",
-      "sha256": "41511e9dcd16a95b3c3d452a36eb24ffe55eacd5b79743cf8b419341a5d49f06"
+      "sha256": "943ed17f86c2955c2e855479f3dc438e45e5c56f2e2509d9dc37f36c18c5ba8b"
     },
     {
       "bytes": 4756,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-ordinary-ironwood/members/000-original.pczt",
-      "sha256": "2282da8ff513b64115ad5631c9af363afb1ca348226f6de21b833c5f15a4fa3e"
+      "sha256": "931e670f8ff90369792caf05cd4610f299eeb6d6cc516cf6051617eef13365d2"
     },
     {
       "bytes": 1333,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-ordinary-ironwood/members/000-signer.pczt",
-      "sha256": "e121bf54f8299edff6a4643ae30f3eddd31711d25499b545dd0c8f8b5ab7178b"
+      "sha256": "00d0fdfcecb348b185d853ec18b5f889a8a5ea1b46f7bd2d116ca6e9c13eec9f"
     },
     {
       "bytes": 201,
@@ -234,19 +234,19 @@
       "bytes": 1707,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-ordinary-ironwood/rounds/000-request.cbor",
-      "sha256": "dc4eeae2670b9c4237882df0c4ec6dcaa6d3c6bc9d276538dc4b6cd74ab22a0e"
+      "sha256": "66937a63bad3df2986cf3bbaf760330eb0e769b14ec83320ed84be7d33f6f673"
     },
     {
       "bytes": 287,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-ordinary-ironwood/rounds/000-response.cbor",
-      "sha256": "25f741777223e41b19550a8d94400a4e395c6f7b93e7b21ca329c35b4f9333b4"
+      "sha256": "b44c06ec207bcb2be2d27cb6bfc4962c572d112cf0d0be652b368dca603bb9db"
     },
     {
       "bytes": 1585,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-ordinary-ironwood/rounds/000-review.json",
-      "sha256": "633d83ffeca25ef318f541675d7242d71b3dbab24e93b27b9446f644c93f987f"
+      "sha256": "3f7a2f7a686343e1eb7b9cd6a4cc377815bb6e627b5fd6eb5d1f56a946bdd17e"
     },
     {
       "bytes": 381,
@@ -258,37 +258,37 @@
       "bytes": 2600,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-owned-transparent-two-round/case.json",
-      "sha256": "f18e3905850599947325f9858b36446ce77de538815335b707d84a297d27ebb5"
+      "sha256": "3e7c09883e89dc3f319d291e1b28b27bc99f2a1dce4d24981c77fa7278c30c9d"
     },
     {
       "bytes": 228,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-owned-transparent-two-round/manifest.cbor",
-      "sha256": "eeac827f8da8644462dfa881dcde0ec15e3c35e41f21a9b73f6b4af0f108e81a"
+      "sha256": "ee6635622694129d3eb4dde8ba7cbead79b99e4564b559f48168912e358f3c0f"
     },
     {
       "bytes": 4905,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-owned-transparent-two-round/members/000-original.pczt",
-      "sha256": "4e3b99392c28ebc1d5d5a9320db01234bb9705c780ef02982cf73cf62545278d"
+      "sha256": "ed5c0fdbdd77acb74446609da913dc14133a771578b45f13b3eb4dcd81361d1f"
     },
     {
       "bytes": 1354,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-owned-transparent-two-round/members/000-signer.pczt",
-      "sha256": "863a6caefedf27927b23057c06d8d3ccd1563f586e71bef2781ea668c545288b"
+      "sha256": "9fa5790746ec62c34135dfc7a632246b3ca6082e1e434cbeff6c1c5e951cb882"
     },
     {
       "bytes": 395,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-owned-transparent-two-round/members/001-original.pczt",
-      "sha256": "0dbb182e1c6b8b540c41fd5421dca62a637d36516a0205643fffaa4d5f7e16f8"
+      "sha256": "253b446d41aa5dd1a88e6eb06b1ad65e717fa5db79a9d98e781eef74dd5faa7e"
     },
     {
       "bytes": 268,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-owned-transparent-two-round/members/001-signer.pczt",
-      "sha256": "4199bdbdfdf17bdbaa09b3037b9ca4a57ae94b6deb179ab4a3eda03755048279"
+      "sha256": "b19a2bc218215562c0d2d91ca086130e8eb76691c0d272f998e990556bb96cb8"
     },
     {
       "bytes": 201,
@@ -300,19 +300,19 @@
       "bytes": 1809,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-owned-transparent-two-round/rounds/000-request.cbor",
-      "sha256": "d323856904077fc8ada15e9ae2f041793063db597b9cef6dd601a126f6e7baa7"
+      "sha256": "e0f5071f460ed239121416022fe654d8111aa85b92fe198e49668a8fd9ea01e9"
     },
     {
       "bytes": 287,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-owned-transparent-two-round/rounds/000-response.cbor",
-      "sha256": "5f5ba63a7700817b35bfa2017f793c74e0bc3895fd3c7c959a622d1ca79cb8ae"
+      "sha256": "e2a737112a571a1c8531d6c3e4807bfc60556d2c0d54526916dca1d65ef30919"
     },
     {
       "bytes": 1583,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-owned-transparent-two-round/rounds/000-review.json",
-      "sha256": "9d4100f5e084123d57a64be3fc16bf6b6720416bf017512c5c6f32fad4f320b8"
+      "sha256": "54071f9657cc0a28f2e0e6a8e77f94c0b40a9d0087dc761d84c72f9e5fe84e66"
     },
     {
       "bytes": 201,
@@ -324,19 +324,19 @@
       "bytes": 527,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-owned-transparent-two-round/rounds/001-request.cbor",
-      "sha256": "c2a71a41ba28e71a28a7bc3cbcb9ae8a4fc44bb47b50c046d72781bc56934613"
+      "sha256": "76290426b93eaf6c802973a664a98eda8d6da377e706a70feb6c4f4ff419db92"
     },
     {
       "bytes": 287,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-owned-transparent-two-round/rounds/001-response.cbor",
-      "sha256": "9479f4ddeb52697527fff153c9b7749aa352640aa8731f02fce462405f6c891f"
+      "sha256": "c1d9c498af5a5a361793b9adc3d6513d03356ebdb3985dc0cd9e95360b97c1c1"
     },
     {
       "bytes": 1694,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/base-owned-transparent-two-round/rounds/001-review.json",
-      "sha256": "9d63829ed259e6d5e0b447f63a55a76d85338d3830f2562171d7b77359a9164e"
+      "sha256": "aaf0462c46829cd58dcce2b065e00d4eb45219f626f1bb2cc75d7c9eeaed1a1f"
     },
     {
       "bytes": 381,
@@ -348,37 +348,37 @@
       "bytes": 2614,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/nfkd-hidden-owned-transparent-two-round/case.json",
-      "sha256": "5fa00c031be584b82c9f176c731d5e4d03e4535209f7a1055a6f8e3692957935"
+      "sha256": "a24e95d7b643bdd9f9519d337fea4a060a33117c789a200fe5df7e7e7ca1c6a6"
     },
     {
       "bytes": 228,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/nfkd-hidden-owned-transparent-two-round/manifest.cbor",
-      "sha256": "e90abac68755fc918024d6e18fb9765928c1074c6042d2414b4945d582fb5dae"
+      "sha256": "a3e2abd54497900074e6ca0ec2406d8f8086afe37bdc82e5025d125a80a7b44b"
     },
     {
       "bytes": 4905,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/nfkd-hidden-owned-transparent-two-round/members/000-original.pczt",
-      "sha256": "30fdb213cf31b21e8c3222450fc1e3e7a98b05c8e7e74d84fa7ff78aadc41235"
+      "sha256": "4fad42d0458a214035d56e83a4e1164606e720e657b86f280a9ec7816af0cd1d"
     },
     {
       "bytes": 1354,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/nfkd-hidden-owned-transparent-two-round/members/000-signer.pczt",
-      "sha256": "1cf929472a1910b88c352a448a831fec9cb75c5c6d3b4d6eb3f921dc9eda42ab"
+      "sha256": "b9dc3b70a7354ae1274682c7530487c85131bac733ffaac3beb17b215190fc2d"
     },
     {
       "bytes": 395,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/nfkd-hidden-owned-transparent-two-round/members/001-original.pczt",
-      "sha256": "f26d92a7a10e52144bdaaf66e34ebdbb813854198f64fe0e970a913ed68158fb"
+      "sha256": "8330f79df8f8aec9ec76c459c6521bcf89200d20a7b14efad917b94a222d7adf"
     },
     {
       "bytes": 268,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/nfkd-hidden-owned-transparent-two-round/members/001-signer.pczt",
-      "sha256": "127fb01f323bdabb1c2a6efeadec006a5c068a9aa2838696fdfd55829ab676ce"
+      "sha256": "45a2ab37b4bac0861cadb9f2c331dafcd0fb1cb98f808a371aef27ebe2009d03"
     },
     {
       "bytes": 201,
@@ -390,19 +390,19 @@
       "bytes": 1809,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/nfkd-hidden-owned-transparent-two-round/rounds/000-request.cbor",
-      "sha256": "e753812ee71801faafa93b7fc308eea3ab342cdd8a2fb6550ddb3efb7925878f"
+      "sha256": "3ca581892e89cf516d341d2f1aa448666ec465df63fd15a2dcf0aef22c6c427f"
     },
     {
       "bytes": 287,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/nfkd-hidden-owned-transparent-two-round/rounds/000-response.cbor",
-      "sha256": "223a15a6a22909cf2d771d4a1f3754882e2bb251215c396f4d675d65352ff839"
+      "sha256": "fd1ae2eced8e36d733aa6326bc5f4f9ecb3c90b04323751179feb9b8a9ce2dbc"
     },
     {
       "bytes": 1583,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/nfkd-hidden-owned-transparent-two-round/rounds/000-review.json",
-      "sha256": "f780f42dab89ea687875d7fcc00a591eb4195a4f875b1212d9ee3e745635af57"
+      "sha256": "c48422c01d1e13f5000565b067c5c8d98369f2850c3b91fbda7806f97241334a"
     },
     {
       "bytes": 201,
@@ -414,19 +414,19 @@
       "bytes": 527,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/nfkd-hidden-owned-transparent-two-round/rounds/001-request.cbor",
-      "sha256": "af28867dd7c843d411001e9be7e11f5c53615beaf19133ece30a4d82bec25bb6"
+      "sha256": "d4649fd40c2d313354729a6d8681d4ebf2145acbf306f287ec75959db384b846"
     },
     {
       "bytes": 287,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/nfkd-hidden-owned-transparent-two-round/rounds/001-response.cbor",
-      "sha256": "8058f72c090cc73c656f247a40a8549ac2a0d2fad8bed7ae903e01db21591d92"
+      "sha256": "5dc7db86f2ede373eabdaf980efe0f7c3e7dd79cedfe2566482f5883698c9bef"
     },
     {
       "bytes": 1694,
       "comparison": "randomized_bound_and_verified",
       "path": "mainnet/nfkd-hidden-owned-transparent-two-round/rounds/001-review.json",
-      "sha256": "79fc23bc56a0c0622d758102d9a9c0bcf71ab4b1e34fd5330d99d0f71de96256"
+      "sha256": "10b96423311e64a0c5d8091ffbe484593b2c1e688c59ab0b3aa142182f2683e7"
     },
     {
       "bytes": 385,
@@ -438,37 +438,37 @@
       "bytes": 2393,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-independent-two-round/case.json",
-      "sha256": "7be456f268ac512a29ae265e92fe9f5e4441e7dd760b640ce508ad0a73bd221e"
+      "sha256": "d092e4e923fd61247056b5e64268b9f31682264ec69a94a5d592f1f2eb244541"
     },
     {
       "bytes": 221,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-independent-two-round/manifest.cbor",
-      "sha256": "3889faf69490030556e959a3d2e9491d9463136ca0590b5fadc15899a5d3164c"
+      "sha256": "30fc05c936b04f02b7661d3acd43a91a375a0a5cc1f4165cf5cffec72380fee7"
     },
     {
       "bytes": 4759,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-independent-two-round/members/000-original.pczt",
-      "sha256": "b78102c59a0a6b48102d6043f93a37f0b94d8d72ca5ab555f78517f12d813100"
+      "sha256": "a63c49082fa2a4907d765a8be59a097034b189e56696657a1cd310ea2c96d8c2"
     },
     {
       "bytes": 1336,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-independent-two-round/members/000-signer.pczt",
-      "sha256": "ac37d613320cdd7d9053f7f076ecbfdfb1027a228b1081481703e7891db41413"
+      "sha256": "f482d4d9c92f3ce07387a93399c8e7ffc8b243ced6d1ea84c8dec41eef093729"
     },
     {
       "bytes": 4759,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-independent-two-round/members/001-original.pczt",
-      "sha256": "9e04399c98c95cc0780396b0ad76f2b9817b4407161657fc792e4a205e8479f4"
+      "sha256": "899d5b50dac2bf028cd78c27c52107fc4a832aa24f8d2f633982ecece8f0b31d"
     },
     {
       "bytes": 1336,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-independent-two-round/members/001-signer.pczt",
-      "sha256": "596adca23a946a95deef2da99c24ff0634a1e3b0820b3fc111b2e04aadc6fc23"
+      "sha256": "43e46cfe119b797af593cc2d853f7b58fdd9504cfb34574c6e60508165a8656b"
     },
     {
       "bytes": 201,
@@ -480,19 +480,19 @@
       "bytes": 1784,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-independent-two-round/rounds/000-request.cbor",
-      "sha256": "5e9f11ef14d584dd10e3950785d2c31c1574d6cd15e45c0c4a8b95baf0e4d6c3"
+      "sha256": "a37a2d258529c18a62c041774ae1e31f71573afea60139383009a7b0e349a569"
     },
     {
       "bytes": 287,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-independent-two-round/rounds/000-response.cbor",
-      "sha256": "83079fe7026bac09ff0571c8105fe1f319728fb5b67d129a287c8b7281183c77"
+      "sha256": "5adcc373ed496ccfaf0fa92961239ec64f5ca8fe68a7f6388e0b89e10feee16f"
     },
     {
       "bytes": 1586,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-independent-two-round/rounds/000-review.json",
-      "sha256": "cdb82b6ab919e5308f2172e42630a5bfd686ad210e7849be3c735fc3894c276d"
+      "sha256": "b7aee75bb0d4939faf907dcd1d012d4bcd35348af427912a58b0e61845a73e36"
     },
     {
       "bytes": 201,
@@ -504,19 +504,19 @@
       "bytes": 1595,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-independent-two-round/rounds/001-request.cbor",
-      "sha256": "5005f5c3bf5ddb89f9fe746d554a6745d97efa1768744f86b6a8233a39b28f93"
+      "sha256": "12e0786549fff2b555477a8099d2b0fe723c81172971796f41aa7d48d92e57ed"
     },
     {
       "bytes": 287,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-independent-two-round/rounds/001-response.cbor",
-      "sha256": "0a3ecd3188cf878cf29c679eaa84bf807c9e870b5757861f1e73c2e23010cda3"
+      "sha256": "e9c160b80532f0159e21697b4d77c80c4adf135e7cde80fc6e70cb383cf30c9e"
     },
     {
       "bytes": 1585,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-independent-two-round/rounds/001-review.json",
-      "sha256": "639d9af297c55b209aee4e9c639608b934aa11edf159964fb515f9b4ced64617"
+      "sha256": "a4de16fb7bd0b4b2c93da675f751d980e181f1d8cd15169b1739d70c72b46f75"
     },
     {
       "bytes": 385,
@@ -528,25 +528,25 @@
       "bytes": 1606,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-ordinary-ironwood/case.json",
-      "sha256": "872db6a0579bbeaa716ffbdd4fae806bd2177629509f024ece7de0c9036dbc34"
+      "sha256": "e931d1d4cf1b964b8537c7a682252b6e09f4491695324a1745814e4e4ed73e72"
     },
     {
       "bytes": 147,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-ordinary-ironwood/manifest.cbor",
-      "sha256": "e25e62825449cdec4bca0c82f243255e17fc57ffa56ea3d305ff57694cf91249"
+      "sha256": "da8bfbda0fc022a3e2f003699f634f7728a6ad6e69a91a2f133140e5024985b0"
     },
     {
       "bytes": 4759,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-ordinary-ironwood/members/000-original.pczt",
-      "sha256": "36b1af01b535739d35e786816a1300347489db793e8f5a978e3d20b917a128af"
+      "sha256": "c85207f8454bcffed99c307b344a7876170bed382ed805117b57a0f12fd8845d"
     },
     {
       "bytes": 1336,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-ordinary-ironwood/members/000-signer.pczt",
-      "sha256": "583ec5f6586ddfa90adb5e1c9908d6b9a17089ef56a1ee64e11ccf083d05de30"
+      "sha256": "cb4731e80d6ce27947727ca8af93bf924c4869f557aabdd2d24555b909840b2c"
     },
     {
       "bytes": 201,
@@ -558,19 +558,19 @@
       "bytes": 1710,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-ordinary-ironwood/rounds/000-request.cbor",
-      "sha256": "095c1db182338616b4ba1b611ee9b3548cc17901b43e0c0c23dc1bb1f524128f"
+      "sha256": "5431a6d922ea680eb95b387794af0e20661d1e4b46b72c1da2df615b2c822256"
     },
     {
       "bytes": 287,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-ordinary-ironwood/rounds/000-response.cbor",
-      "sha256": "bac24b611dedbf49ae7f54c663c4d099ee7d782a4e50b496daad63ee8f45da61"
+      "sha256": "c08fe6a631d16812ce554c6381eb1bc67a128414d4d7978f9d853f6cf7043c5b"
     },
     {
       "bytes": 1585,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-ordinary-ironwood/rounds/000-review.json",
-      "sha256": "5eb90ea192ee57711431df2a3533cbf31a96a0df357690e4be7303854c9b889e"
+      "sha256": "a0ac3004d2699e9f53c29f7a66c3cb2ef84a86fab45df86051504aa77959584c"
     },
     {
       "bytes": 385,
@@ -582,37 +582,37 @@
       "bytes": 2600,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-owned-transparent-two-round/case.json",
-      "sha256": "722a3c85459d521cee637b5bf07e3a3f16ed41ac125c2b74e2b65c408544bb78"
+      "sha256": "b25b6cfffa33f3b04a707c91942b405e75c5e2573b386c60ac43c4d9c1bc8f1a"
     },
     {
       "bytes": 228,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-owned-transparent-two-round/manifest.cbor",
-      "sha256": "748ca92ff8f13cbec9855569f7e757d258db1a7a528dca6aa9d2430d39564795"
+      "sha256": "c51d430a9ec8b9a83d684dce01f233498d71352aeef1db3f7c3e81ae5de9743e"
     },
     {
       "bytes": 4904,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-owned-transparent-two-round/members/000-original.pczt",
-      "sha256": "b0008ab7659976182457c11bee45e9ae36a01eb1a11137e9d887391f27df217c"
+      "sha256": "05a925e1a5f64740c4087cbac147529066200b54f00ccdd5a46295a3c684aae1"
     },
     {
       "bytes": 1353,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-owned-transparent-two-round/members/000-signer.pczt",
-      "sha256": "b0b2f22219a0c5aca7694fce26fe85c1174f2269dd303017cd007f11b2c434a8"
+      "sha256": "010ae1c555751dec102f58b1af445eb1aa384c19fc23084350b6c994eb581db6"
     },
     {
       "bytes": 398,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-owned-transparent-two-round/members/001-original.pczt",
-      "sha256": "b1cf0c140256c28b2e3731728e30d039e3ed04e9ef68e58872569b1fd18d8497"
+      "sha256": "7b05c14c6e96250605b7dc772c6e5341fef7a5565123cba58b57353ecf184d54"
     },
     {
       "bytes": 271,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-owned-transparent-two-round/members/001-signer.pczt",
-      "sha256": "dff5b79b8d6d60bb12f87b709b7764c33fff886a445b764e249f1d4e97e3cf7a"
+      "sha256": "c1909451602370d36073730dbc8a9cd698707a7bf2897a3a64d32f6f4f510b5d"
     },
     {
       "bytes": 201,
@@ -624,19 +624,19 @@
       "bytes": 1808,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-owned-transparent-two-round/rounds/000-request.cbor",
-      "sha256": "63cffd2e5102f0b43ea93d951ae52465e1cb24f416939e9ca5f5fa6a35203387"
+      "sha256": "cb6d827d0df5c823f82cdd624578bcea03dfb5759fa26110954a6f6d5635b5c6"
     },
     {
       "bytes": 287,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-owned-transparent-two-round/rounds/000-response.cbor",
-      "sha256": "3db2712344166f008d3544a2a0825510f009725f27343ec08cd3f3a00e098f73"
+      "sha256": "325f498842a2b09c0814f44d10f204ecd49b4d519ccb9079abac5e6d60280e12"
     },
     {
       "bytes": 1583,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-owned-transparent-two-round/rounds/000-review.json",
-      "sha256": "c45c74e29f8e1159adcd2346cd833cbcebb44eb91f2dbeb8b0702ab19a95075d"
+      "sha256": "d63bf2a8fcfc3aa5d034db1ed56f2028e9e71cfe58942e8d2534e669ce6e6e1a"
     },
     {
       "bytes": 201,
@@ -648,19 +648,19 @@
       "bytes": 530,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-owned-transparent-two-round/rounds/001-request.cbor",
-      "sha256": "664317377a7252814335c05ee0fa8f64aa39dc3b5d351fce04cc4580d2dcfe6f"
+      "sha256": "2df10467a5a3e66ad43e2e0969de4c2f528868192a9e1f7df62956c2f68ac591"
     },
     {
       "bytes": 287,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-owned-transparent-two-round/rounds/001-response.cbor",
-      "sha256": "b67eb01b506e3c2f1794d79c3e9d929690f26001d98afb2a6b153264370221b4"
+      "sha256": "73e7926374c07021ad839b7e16eb453b5e96b575e55927571a43351224199d3c"
     },
     {
       "bytes": 1694,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/base-owned-transparent-two-round/rounds/001-review.json",
-      "sha256": "2a0b269f15bca0289181053793c6398547af2644f8a09fd0cf2fce841603064a"
+      "sha256": "d862af9094a2bc3f0e9f479d23fbcef734720d3c7615a847a8f22cb78072b257"
     },
     {
       "bytes": 385,
@@ -672,37 +672,37 @@
       "bytes": 2614,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/nfkd-hidden-owned-transparent-two-round/case.json",
-      "sha256": "cb3d35553fa7c5f0dab497ab28c9dfac942c728e1ea25baa4b1beee1c996ebc6"
+      "sha256": "c4353358b6e62c037245bb3022cc52649edff4a663429af49199ebe76283d414"
     },
     {
       "bytes": 228,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/nfkd-hidden-owned-transparent-two-round/manifest.cbor",
-      "sha256": "1e9ee1f02bf3dd051a7d5b2ab89178c62f51fa5ad7a2be94f5c7f609f6195133"
+      "sha256": "c92814df254ad51be5eb549cc3be09bfbcb3968071ecba3f779c91a07b69dd57"
     },
     {
       "bytes": 4904,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/nfkd-hidden-owned-transparent-two-round/members/000-original.pczt",
-      "sha256": "7918186c441b1a71d2d30d7058839899c4931c39b7495c41865e822edddc6294"
+      "sha256": "2d971e14c660cbf794022b22cde952db574603979032feefcb0d49bea0d707a4"
     },
     {
       "bytes": 1353,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/nfkd-hidden-owned-transparent-two-round/members/000-signer.pczt",
-      "sha256": "47c9f1caac1f3168eb38205f20804309fe523aee167753c34f28a3d913f84e9f"
+      "sha256": "72e6f4c23e22464197a954abc37fe20582dbb8c7655598c1dfb4efe373abe856"
     },
     {
       "bytes": 398,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/nfkd-hidden-owned-transparent-two-round/members/001-original.pczt",
-      "sha256": "89a0ea46b27cade11e3dafa6bb46610ca9308ddf98fb8ba776e1e5101dc7a7a9"
+      "sha256": "0df2671533e9493fc8c55a62b1f3036814488359ced60a2b6c566bd7c9cea904"
     },
     {
       "bytes": 271,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/nfkd-hidden-owned-transparent-two-round/members/001-signer.pczt",
-      "sha256": "02cec2634dc61b02d1b3b1ec39ec7955d432d9d28430e28228df6c9ae773ad82"
+      "sha256": "f5afe62f8f384f25e375d2c4aeb66349d643d6fef3afd3426ac5803792755de5"
     },
     {
       "bytes": 201,
@@ -714,19 +714,19 @@
       "bytes": 1808,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/nfkd-hidden-owned-transparent-two-round/rounds/000-request.cbor",
-      "sha256": "710e2c0c59a96a26af02a9243c035898fcf53de99a007aa7dbe96ee7b69a4f73"
+      "sha256": "a2e9e1753b7bc84f22ad55415818abc336cac54f1438e1892f60b006ccfe1953"
     },
     {
       "bytes": 287,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/nfkd-hidden-owned-transparent-two-round/rounds/000-response.cbor",
-      "sha256": "6afa11d19efe605e05041c7d3b1499010e26fb3308c329d6743dfb7f909f183a"
+      "sha256": "c6ddd902798df63d8e5aecdd1db1fc28370927b6a3ae6e9cf7e5780728737054"
     },
     {
       "bytes": 1583,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/nfkd-hidden-owned-transparent-two-round/rounds/000-review.json",
-      "sha256": "b94513d5bf30245c587b3f851d91639007c8288d06f54d16e023e34bcba5b45f"
+      "sha256": "1978032489dd1b110c8c7014af7eca5fcea490aeea6fec1a7277b84ff9bbd1ee"
     },
     {
       "bytes": 201,
@@ -738,19 +738,19 @@
       "bytes": 530,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/nfkd-hidden-owned-transparent-two-round/rounds/001-request.cbor",
-      "sha256": "f3adc2b4fb032d178060d13e92064a7386d42eca7aef355de85fcb05ebb701b6"
+      "sha256": "cc98ff5113cd61969e8b1f13f8ef5c81a6e30dadee11e1416d71cf129bd75a1f"
     },
     {
       "bytes": 287,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/nfkd-hidden-owned-transparent-two-round/rounds/001-response.cbor",
-      "sha256": "fef469451390e1e51e735969718ab586ca165cc97b153a56ce790c3268d7a7b4"
+      "sha256": "7d3f27db6bade25caa112a17bc1351ecf64bfa0f6896f0e60be71a56e84ed1db"
     },
     {
       "bytes": 1694,
       "comparison": "randomized_bound_and_verified",
       "path": "testnet/nfkd-hidden-owned-transparent-two-round/rounds/001-review.json",
-      "sha256": "238799dae0b7dbc348c699ae17b9d9765e45d3c5b15df5f7577012ab36cbcf1d"
+      "sha256": "8b507b22b77671323c9c189445ca2d5269cf42425f7dccf5e061b094944e5ce3"
     }
   ],
   "intendedReleaseCommand": "cargo run --locked --offline -p vault-test-host --bin generate_signing_round_verification_fixture",
@@ -796,6 +796,6 @@
       "sha256": "00fe4b8825eeb8ab5a64793ee220ae3a298d0a5334b073bc486fa61187093ad1"
     }
   ],
-  "statusAfterCasesBeforeProvenancePublication": " M Cargo.lock\n M crates/vault-core/src/one_time_spend.rs\n M crates/vault-core/tests/fixtures/governance-bip39-v1/SOURCE_INDEX.json\n M crates/vault-core/tests/fixtures/governance-bip39-v1/mainnet-1-notes/account-export.cbor\n M crates/vault-core/tests/fixtures/governance-bip39-v1/mainnet-1-notes/manifest.json\n M crates/vault-core/tests/fixtures/governance-bip39-v1/mainnet-10-notes/account-export.cbor\n M crates/vault-core/tests/fixtures/governance-bip39-v1/mainnet-10-notes/manifest.json\n M crates/vault-core/tests/fixtures/governance-bip39-v1/mainnet-5-notes/account-export.cbor\n M crates/vault-core/tests/fixtures/governance-bip39-v1/mainnet-5-notes/manifest.json\n M crates/vault-core/tests/fixtures/governance-bip39-v1/mainnet-6-notes/account-export.cbor\n M crates/vault-core/tests/fixtures/governance-bip39-v1/mainnet-6-notes/manifest.json\n M crates/vault-core/tests/fixtures/governance-bip39-v1/testnet-1-notes/account-export.cbor\n M crates/vault-core/tests/fixtures/governance-bip39-v1/testnet-1-notes/manifest.json\n M crates/vault-core/tests/fixtures/governance-bip39-v1/testnet-10-notes/account-export.cbor\n M crates/vault-core/tests/fixtures/governance-bip39-v1/testnet-10-notes/manifest.json\n M crates/vault-core/tests/fixtures/governance-bip39-v1/testnet-5-notes/account-export.cbor\n M crates/vault-core/tests/fixtures/governance-bip39-v1/testnet-5-notes/manifest.json\n M crates/vault-core/tests/fixtures/governance-bip39-v1/testnet-6-notes/account-export.cbor\n M crates/vault-core/tests/fixtures/governance-bip39-v1/testnet-6-notes/manifest.json\n M crates/vault-core/tests/fixtures/governance-v3/mainnet-1-account-export.cbor\n M crates/vault-core/tests/fixtures/governance-v3/mainnet-10-account-export.cbor\n M crates/vault-core/tests/fixtures/governance-v3/mainnet-5-account-export.cbor\n M crates/vault-core/tests/fixtures/governance-v3/mainnet-6-account-export.cbor\n M crates/vault-core/tests/fixtures/governance-v3/testnet-1-account-export.cbor\n M crates/vault-core/tests/fixtures/governance-v3/testnet-10-account-export.cbor\n M crates/vault-core/tests/fixtures/governance-v3/testnet-5-account-export.cbor\n M crates/vault-core/tests/fixtures/governance-v3/testnet-6-account-export.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/SHA256SUMS\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/account-export.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/case.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/manifest.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/members/000-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/members/000-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/members/001-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/members/001-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/000-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/000-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/000-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/000-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/001-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/001-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/001-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/001-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/account-export.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/case.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/manifest.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/members/000-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/members/000-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/rounds/000-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/rounds/000-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/rounds/000-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/rounds/000-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/account-export.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/case.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/manifest.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/members/000-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/members/000-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/members/001-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/members/001-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/000-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/000-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/000-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/000-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/001-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/001-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/001-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/001-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/account-export.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/case.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/manifest.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/members/000-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/members/000-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/members/001-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/members/001-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/000-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/000-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/000-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/000-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/001-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/001-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/001-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/001-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/provenance.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/account-export.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/case.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/manifest.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/members/000-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/members/000-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/members/001-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/members/001-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/000-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/000-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/000-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/000-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/001-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/001-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/001-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/001-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/account-export.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/case.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/manifest.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/members/000-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/members/000-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-export.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/case.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/manifest.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/members/000-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/members/000-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/members/001-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/members/001-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/000-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/000-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/000-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/000-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/001-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/001-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/001-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/001-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/account-export.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/case.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/manifest.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/members/000-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/members/000-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/members/001-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/members/001-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/000-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/000-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/000-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/000-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/001-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/001-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/001-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/001-review.json\n M crates/vault-core/tests/governance_round.rs\n M crates/vault-core/tests/signing_round_verification.rs\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/account-export.cbor\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-0-base.pczt\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-0-final.tx\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-0-proven.pczt\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-0-signer.pczt\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-1-base.pczt\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-1-final.tx\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-1-proven.pczt\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-1-signer.pczt\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-2-base.pczt\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-2-final.tx\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-2-proven.pczt\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-2-signer.pczt\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/manifest.json\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/request-frames.json\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/request.cbor\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/response.cbor\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/review.json\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/account-export.cbor\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/base.pczt\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/final.tx\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/manifest.json\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/multiple-recipient-request-frames.json\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/proven.pczt\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/request-frames.json\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/request.cbor\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/response.cbor\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/signer-view.pczt\n M crates/vault-mobile/test-fixtures/one-time-mixed-request.cbor\n M crates/vault-mobile/test-fixtures/one-time-mixed-request.json\n M crates/vault-mobile/test-fixtures/one-time-mixed-request.receive.cbor\n M crates/vault-mobile/test-fixtures/one-time-mixed-request.refund.cbor\n M crates/vault-protocol/README.md\n M crates/vault-protocol/src/lib.rs\n M crates/vault-protocol/tests/linked_tex.rs\n M crates/vault-protocol/tests/protocol.rs\n M crates/vault-test-host/Cargo.toml\n M crates/vault-test-host/src/app_fault_fixture.rs\n M crates/vault-test-host/src/bin/generate_protocol_v1_fixtures.rs\n M crates/vault-test-host/src/bin/measure_producer_resources.rs\n M crates/vault-test-host/src/bin/package_signing_round_app_e2e.rs\n M crates/vault-test-host/src/bin/stage_protocol_v1_transparent_rounds.rs\n M crates/vault-test-host/src/byte_boundary_fixture.rs\n M crates/vault-test-host/src/dynamic_voting_response.rs\n M crates/vault-test-host/src/governance_app_fixture.rs\n M crates/vault-test-host/src/main.rs\n M crates/vault-test-host/src/qr_fixture.rs\n M crates/vault-test-host/src/signing_round_verification_fixture.rs\n M crates/vault-test-host/src/ufvk_round_measurement.rs\n M crates/vault-test-host/tests/native_vault_multiple_recipient_fixture.rs\n M crates/vault-test-host/tests/signing_round_verification_fixture.rs\n M fixtures/approved-schedule-producer/INDEX.json\n M fixtures/approved-schedule-producer/consolidation/account-export.cbor\n M fixtures/approved-schedule-producer/consolidation/manifest.json\n M fixtures/approved-schedule-producer/consolidation/nodes/000/single-request.cbor\n M fixtures/approved-schedule-producer/consolidation/nodes/001/single-request.cbor\n M fixtures/approved-schedule-producer/consolidation/nodes/002/single-request.cbor\n M fixtures/approved-schedule-producer/direct-canonical/account-export.cbor\n M fixtures/approved-schedule-producer/direct-canonical/manifest.json\n M fixtures/approved-schedule-producer/direct-canonical/nodes/000/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/account-export.cbor\n M fixtures/approved-schedule-producer/fanout/manifest.json\n M fixtures/approved-schedule-producer/fanout/nodes/000/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/001/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/002/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/003/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/004/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/005/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/006/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/007/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/008/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/009/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/010/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/011/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/012/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/013/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/014/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/account-export.cbor\n M fixtures/approved-schedule-producer/multi-stage/manifest.json\n M fixtures/approved-schedule-producer/multi-stage/nodes/000/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/001/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/002/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/003/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/004/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/005/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/006/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/007/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/008/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/009/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/010/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/011/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/012/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/013/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/014/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/015/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/016/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/017/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/018/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/019/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/020/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/021/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/022/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/023/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/024/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/025/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/026/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/027/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/028/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/029/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/030/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/031/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/032/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/033/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/034/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/035/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/036/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/037/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/038/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/039/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/040/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/041/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/042/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/043/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/044/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/045/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/046/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/047/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/048/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/049/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/050/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/051/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/052/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/053/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/054/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/055/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/056/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/057/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/058/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/059/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/060/single-request.cbor\n M fixtures/companion-account/vectors.json\n M fixtures/independent-batch/account-export.cbor\n M fixtures/independent-batch/item-0-base.pczt\n M fixtures/independent-batch/item-0-final.tx\n M fixtures/independent-batch/item-0-proven.pczt\n M fixtures/independent-batch/item-0-signer.pczt\n M fixtures/independent-batch/item-1-base.pczt\n M fixtures/independent-batch/item-1-final.tx\n M fixtures/independent-batch/item-1-proven.pczt\n M fixtures/independent-batch/item-1-signer.pczt\n M fixtures/independent-batch/item-2-base.pczt\n M fixtures/independent-batch/item-2-final.tx\n M fixtures/independent-batch/item-2-proven.pczt\n M fixtures/independent-batch/item-2-signer.pczt\n M fixtures/independent-batch/manifest.json\n M fixtures/independent-batch/negative/conflicting-input-request.cbor\n M fixtures/independent-batch/negative/foreign-item-response.cbor\n M fixtures/independent-batch/negative/partial-response.cbor\n M fixtures/independent-batch/request.cbor\n M fixtures/independent-batch/response.cbor\n M fixtures/multiple-recipient/account-export.cbor\n M fixtures/multiple-recipient/manifest.json\n M fixtures/multiple-recipient/request.cbor\n M fixtures/multiple-recipient/response.cbor\n M fixtures/native-immediate-producer/INDEX.json\n M fixtures/native-immediate-producer/cases.json\n M fixtures/native-immediate-producer/main-immediate-17/request.cbor\n M fixtures/native-immediate-producer/main-immediate-17/response.cbor\n M fixtures/native-immediate-producer/main-immediate-3/request.cbor\n M fixtures/native-immediate-producer/main-immediate-3/response.cbor\n M fixtures/native-immediate-producer/test-immediate-17/request.cbor\n M fixtures/native-immediate-producer/test-immediate-17/response.cbor\n M fixtures/native-immediate-producer/test-immediate-3/request.cbor\n M fixtures/native-immediate-producer/test-immediate-3/response.cbor\n M fixtures/native-producer-roundtrip/INDEX.json\n M fixtures/native-producer-roundtrip/mainnet-maximum-no-change/account-export.cbor\n M fixtures/native-producer-roundtrip/mainnet-maximum-no-change/manifest.json\n M fixtures/native-producer-roundtrip/mainnet-maximum-no-change/request.cbor\n M fixtures/native-producer-roundtrip/mainnet-maximum-no-change/response.cbor\n M fixtures/native-producer-roundtrip/mainnet-ordinary/account-export.cbor\n M fixtures/native-producer-roundtrip/mainnet-ordinary/manifest.json\n M fixtures/native-producer-roundtrip/mainnet-ordinary/request.cbor\n M fixtures/native-producer-roundtrip/mainnet-ordinary/response.cbor\n M fixtures/native-producer-roundtrip/mainnet-self-payment/account-export.cbor\n M fixtures/native-producer-roundtrip/mainnet-self-payment/manifest.json\n M fixtures/native-producer-roundtrip/mainnet-self-payment/request.cbor\n M fixtures/native-producer-roundtrip/mainnet-self-payment/response.cbor\n M fixtures/native-producer-roundtrip/testnet-maximum-no-change/account-export.cbor\n M fixtures/native-producer-roundtrip/testnet-maximum-no-change/manifest.json\n M fixtures/native-producer-roundtrip/testnet-maximum-no-change/request.cbor\n M fixtures/native-producer-roundtrip/testnet-maximum-no-change/response.cbor\n M fixtures/native-producer-roundtrip/testnet-ordinary/account-export.cbor\n M fixtures/native-producer-roundtrip/testnet-ordinary/manifest.json\n M fixtures/native-producer-roundtrip/testnet-ordinary/request.cbor\n M fixtures/native-producer-roundtrip/testnet-ordinary/response.cbor\n M fixtures/native-producer-roundtrip/testnet-self-payment/account-export.cbor\n M fixtures/native-producer-roundtrip/testnet-self-payment/manifest.json\n M fixtures/native-producer-roundtrip/testnet-self-payment/request.cbor\n M fixtures/native-producer-roundtrip/testnet-self-payment/response.cbor\n M fixtures/native-vault/account-export.cbor\n M fixtures/native-vault/base.pczt\n M fixtures/native-vault/manifest.json\n M fixtures/native-vault/proven.pczt\n M fixtures/native-vault/request.cbor\n M fixtures/native-vault/response.cbor\n M fixtures/native-vault/transaction.bin\n M fixtures/ordinary-send/account-export.cbor\n M fixtures/ordinary-send/manifest.json\n M fixtures/ordinary-send/negative/corrupt-signature-response.cbor\n M fixtures/ordinary-send/negative/foreign-request-signature-response.cbor\n M fixtures/ordinary-send/negative/foreign-request-signature-response.json\n M fixtures/ordinary-send/negative/foreign-request-signature-source-request.cbor\n M fixtures/ordinary-send/negative/incorrect-note-commitment-request.cbor\n M fixtures/ordinary-send/negative/incorrect-note-commitment.json\n M fixtures/ordinary-send/negative/incorrect-nullifier-request.cbor\n M fixtures/ordinary-send/negative/incorrect-nullifier.json\n M fixtures/ordinary-send/negative/incorrect-randomized-key-request.cbor\n M fixtures/ordinary-send/negative/incorrect-randomized-key.json\n M fixtures/ordinary-send/negative/incorrect-request-digest.cbor\n M fixtures/ordinary-send/negative/nonowned-change-request.cbor\n M fixtures/ordinary-send/negative/nonowned-change.json\n M fixtures/ordinary-send/negative/nonowned-input-request.cbor\n M fixtures/ordinary-send/negative/nonowned-input.json\n M fixtures/ordinary-send/negative/provided-dummy-action-dummy-sk-request.cbor\n M fixtures/ordinary-send/negative/provided-dummy-action-dummy-sk.json\n M fixtures/ordinary-send/negative/provided-real-action-dummy-sk-request.cbor\n M fixtures/ordinary-send/negative/provided-real-action-dummy-sk.json\n M fixtures/ordinary-send/negative/reserved-tx-modifiable-bit-request.cbor\n M fixtures/ordinary-send/negative/reserved-tx-modifiable-bit.json\n M fixtures/ordinary-send/negative/unexpected-index-response.cbor\n M fixtures/ordinary-send/negative/unsupported-consensus-branch-request.cbor\n M fixtures/ordinary-send/negative/unsupported-consensus-branch.json\n M fixtures/ordinary-send/negative/unsupported-orchard-pool-request.cbor\n M fixtures/ordinary-send/negative/unsupported-orchard-pool.json\n M fixtures/ordinary-send/negative/unsupported-transaction-version-request.cbor\n M fixtures/ordinary-send/negative/unsupported-transaction-version.json\n M fixtures/ordinary-send/negative/value-sum-negative-request.cbor\n M fixtures/ordinary-send/negative/value-sum-negative.json\n M fixtures/ordinary-send/negative/value-sum-positive-mismatch-request.cbor\n M fixtures/ordinary-send/negative/value-sum-positive-mismatch.json\n M fixtures/ordinary-send/negative/wrong-account-request.cbor\n M fixtures/ordinary-send/negative/wrong-account.json\n M fixtures/ordinary-send/negative/wrong-digest-response.cbor\n M fixtures/ordinary-send/negative/wrong-network-request.cbor\n M fixtures/ordinary-send/negative/wrong-network.json\n M fixtures/ordinary-send/negative/wrong-request-response.cbor\n M fixtures/ordinary-send/negative/wrong-review-response.cbor\n M fixtures/ordinary-send/positive/bounded-unknown-proprietary-metadata-request.cbor\n M fixtures/ordinary-send/positive/bounded-unknown-proprietary-metadata.json\n M fixtures/ordinary-send/request.cbor\n M fixtures/ordinary-send/response.cbor\n M fixtures/transparent-operations/linked-ordinary-shielded-parent-testnet/account.cbor\n M fixtures/transparent-operations/linked-ordinary-shielded-parent-testnet/manifest.json\n M fixtures/transparent-operations/linked-ordinary-shielded-parent-testnet/request-frames.json\n M fixtures/transparent-operations/linked-ordinary-shielded-parent-testnet/request.cbor\n M fixtures/transparent-operations/linked-ordinary-shielded-parent-testnet/response.cbor\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-mainnet/account.cbor\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-mainnet/manifest.json\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-mainnet/request-frames.json\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-mainnet/request.cbor\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-mainnet/response.cbor\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-testnet/account.cbor\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-testnet/manifest.json\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-testnet/request-frames.json\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-testnet/request.cbor\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-testnet/response.cbor\n M fixtures/transparent-operations/ordinary-transparent-external-mainnet/account.cbor\n M fixtures/transparent-operations/ordinary-transparent-external-mainnet/manifest.json\n M fixtures/transparent-operations/ordinary-transparent-external-mainnet/request-frames.json\n M fixtures/transparent-operations/ordinary-transparent-external-mainnet/request.cbor\n M fixtures/transparent-operations/ordinary-transparent-external-mainnet/response.cbor\n M fixtures/transparent-operations/ordinary-transparent-external-testnet/account.cbor\n M fixtures/transparent-operations/ordinary-transparent-external-testnet/manifest.json\n M fixtures/transparent-operations/ordinary-transparent-external-testnet/request-frames.json\n M fixtures/transparent-operations/ordinary-transparent-external-testnet/request.cbor\n M fixtures/transparent-operations/ordinary-transparent-external-testnet/response.cbor\n M fixtures/transparent-operations/shield-ephemeral-mainnet/account.cbor\n M fixtures/transparent-operations/shield-ephemeral-mainnet/manifest.json\n M fixtures/transparent-operations/shield-ephemeral-mainnet/request-frames.json\n M fixtures/transparent-operations/shield-ephemeral-mainnet/request.cbor\n M fixtures/transparent-operations/shield-ephemeral-mainnet/response.cbor\n M fixtures/transparent-operations/shield-ephemeral-testnet/account.cbor\n M fixtures/transparent-operations/shield-ephemeral-testnet/manifest.json\n M fixtures/transparent-operations/shield-ephemeral-testnet/request-frames.json\n M fixtures/transparent-operations/shield-ephemeral-testnet/request.cbor\n M fixtures/transparent-operations/shield-ephemeral-testnet/response.cbor\n M fixtures/transparent-operations/shield-external-mainnet/account.cbor\n M fixtures/transparent-operations/shield-external-mainnet/manifest.json\n M fixtures/transparent-operations/shield-external-mainnet/request-frames.json\n M fixtures/transparent-operations/shield-external-mainnet/request.cbor\n M fixtures/transparent-operations/shield-external-mainnet/response.cbor\n M fixtures/transparent-operations/shield-external-testnet/account.cbor\n M fixtures/transparent-operations/shield-external-testnet/manifest.json\n M fixtures/transparent-operations/shield-external-testnet/request-frames.json\n M fixtures/transparent-operations/shield-external-testnet/request.cbor\n M fixtures/transparent-operations/shield-external-testnet/response.cbor\n M fixtures/transparent-operations/shield-internal-mainnet/account.cbor\n M fixtures/transparent-operations/shield-internal-mainnet/manifest.json\n M fixtures/transparent-operations/shield-internal-mainnet/request-frames.json\n M fixtures/transparent-operations/shield-internal-mainnet/request.cbor\n M fixtures/transparent-operations/shield-internal-mainnet/response.cbor\n M fixtures/transparent-operations/shield-internal-testnet/account.cbor\n M fixtures/transparent-operations/shield-internal-testnet/manifest.json\n M fixtures/transparent-operations/shield-internal-testnet/request-frames.json\n M fixtures/transparent-operations/shield-internal-testnet/request.cbor\n M fixtures/transparent-operations/shield-internal-testnet/response.cbor\n M fixtures/transparent-operations/summary.json\n M fixtures/transparent-operations/transparent-input-shielded-memo-testnet/account.cbor\n M fixtures/transparent-operations/transparent-input-shielded-memo-testnet/manifest.json\n M fixtures/transparent-operations/transparent-input-shielded-memo-testnet/request-frames.json\n M fixtures/transparent-operations/transparent-input-shielded-memo-testnet/request.cbor\n M fixtures/transparent-operations/transparent-input-shielded-memo-testnet/response.cbor\n M fixtures/transparent-tex-operations/linked-ordinary-shielded-parent-testnet/account.cbor\n M fixtures/transparent-tex-operations/linked-ordinary-shielded-parent-testnet/manifest.json\n M fixtures/transparent-tex-operations/linked-ordinary-shielded-parent-testnet/request-frames.json\n M fixtures/transparent-tex-operations/linked-ordinary-shielded-parent-testnet/request.cbor\n M fixtures/transparent-tex-operations/linked-ordinary-shielded-parent-testnet/response.cbor\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-mainnet/account.cbor\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-mainnet/manifest.json\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-mainnet/request-frames.json\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-mainnet/request.cbor\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-mainnet/response.cbor\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-testnet/account.cbor\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-testnet/manifest.json\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-testnet/request-frames.json\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-testnet/request.cbor\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-testnet/response.cbor\n M fixtures/transparent-tex-operations/ordinary-transparent-external-mainnet/account.cbor\n M fixtures/transparent-tex-operations/ordinary-transparent-external-mainnet/manifest.json\n M fixtures/transparent-tex-operations/ordinary-transparent-external-mainnet/request-frames.json\n M fixtures/transparent-tex-operations/ordinary-transparent-external-mainnet/request.cbor\n M fixtures/transparent-tex-operations/ordinary-transparent-external-mainnet/response.cbor\n M fixtures/transparent-tex-operations/ordinary-transparent-external-testnet/account.cbor\n M fixtures/transparent-tex-operations/ordinary-transparent-external-testnet/manifest.json\n M fixtures/transparent-tex-operations/ordinary-transparent-external-testnet/request-frames.json\n M fixtures/transparent-tex-operations/ordinary-transparent-external-testnet/request.cbor\n M fixtures/transparent-tex-operations/ordinary-transparent-external-testnet/response.cbor\n M fixtures/transparent-tex-operations/summary.json\n M scripts/check-mobile-abi.py\n?? crates/vault-test-host/src/bin/measure_vv_wire_compaction.rs\n?? crates/vault-test-host/src/bin/publish_protocol_v1_fixtures.rs\n?? crates/vault-test-host/src/bin/support/\n?? fixtures/protocol-v1-publication.json\n",
-  "statusBeforeCases": " M Cargo.lock\n M crates/vault-core/src/one_time_spend.rs\n M crates/vault-core/tests/fixtures/governance-bip39-v1/SOURCE_INDEX.json\n M crates/vault-core/tests/fixtures/governance-bip39-v1/mainnet-1-notes/account-export.cbor\n M crates/vault-core/tests/fixtures/governance-bip39-v1/mainnet-1-notes/manifest.json\n M crates/vault-core/tests/fixtures/governance-bip39-v1/mainnet-10-notes/account-export.cbor\n M crates/vault-core/tests/fixtures/governance-bip39-v1/mainnet-10-notes/manifest.json\n M crates/vault-core/tests/fixtures/governance-bip39-v1/mainnet-5-notes/account-export.cbor\n M crates/vault-core/tests/fixtures/governance-bip39-v1/mainnet-5-notes/manifest.json\n M crates/vault-core/tests/fixtures/governance-bip39-v1/mainnet-6-notes/account-export.cbor\n M crates/vault-core/tests/fixtures/governance-bip39-v1/mainnet-6-notes/manifest.json\n M crates/vault-core/tests/fixtures/governance-bip39-v1/testnet-1-notes/account-export.cbor\n M crates/vault-core/tests/fixtures/governance-bip39-v1/testnet-1-notes/manifest.json\n M crates/vault-core/tests/fixtures/governance-bip39-v1/testnet-10-notes/account-export.cbor\n M crates/vault-core/tests/fixtures/governance-bip39-v1/testnet-10-notes/manifest.json\n M crates/vault-core/tests/fixtures/governance-bip39-v1/testnet-5-notes/account-export.cbor\n M crates/vault-core/tests/fixtures/governance-bip39-v1/testnet-5-notes/manifest.json\n M crates/vault-core/tests/fixtures/governance-bip39-v1/testnet-6-notes/account-export.cbor\n M crates/vault-core/tests/fixtures/governance-bip39-v1/testnet-6-notes/manifest.json\n M crates/vault-core/tests/fixtures/governance-v3/mainnet-1-account-export.cbor\n M crates/vault-core/tests/fixtures/governance-v3/mainnet-10-account-export.cbor\n M crates/vault-core/tests/fixtures/governance-v3/mainnet-5-account-export.cbor\n M crates/vault-core/tests/fixtures/governance-v3/mainnet-6-account-export.cbor\n M crates/vault-core/tests/fixtures/governance-v3/testnet-1-account-export.cbor\n M crates/vault-core/tests/fixtures/governance-v3/testnet-10-account-export.cbor\n M crates/vault-core/tests/fixtures/governance-v3/testnet-5-account-export.cbor\n M crates/vault-core/tests/fixtures/governance-v3/testnet-6-account-export.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/SHA256SUMS\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/account-export.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/case.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/manifest.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/members/000-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/members/000-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/members/001-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/members/001-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/000-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/000-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/000-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/000-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/001-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/001-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/001-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-independent-two-round/rounds/001-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/account-export.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/case.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/manifest.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/members/000-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/members/000-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/rounds/000-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/rounds/000-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/rounds/000-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/rounds/000-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/account-export.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/case.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/manifest.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/members/000-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/members/000-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/members/001-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/members/001-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/000-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/000-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/000-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/000-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/001-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/001-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/001-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/base-owned-transparent-two-round/rounds/001-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/account-export.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/case.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/manifest.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/members/000-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/members/000-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/members/001-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/members/001-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/000-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/000-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/000-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/000-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/001-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/001-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/001-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/mainnet/nfkd-hidden-owned-transparent-two-round/rounds/001-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/provenance.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/account-export.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/case.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/manifest.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/members/000-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/members/000-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/members/001-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/members/001-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/000-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/000-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/000-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/000-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/001-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/001-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/001-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-independent-two-round/rounds/001-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/account-export.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/case.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/manifest.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/members/000-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/members/000-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-export.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/case.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/manifest.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/members/000-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/members/000-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/members/001-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/members/001-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/000-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/000-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/000-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/000-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/001-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/001-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/001-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/rounds/001-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/account-export.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/case.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/manifest.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/members/000-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/members/000-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/members/001-original.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/members/001-signer.pczt\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/000-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/000-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/000-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/000-review.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/001-projection.json\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/001-request.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/001-response.cbor\n M crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round/rounds/001-review.json\n M crates/vault-core/tests/governance_round.rs\n M crates/vault-core/tests/signing_round_verification.rs\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/account-export.cbor\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-0-base.pczt\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-0-final.tx\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-0-proven.pczt\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-0-signer.pczt\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-1-base.pczt\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-1-final.tx\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-1-proven.pczt\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-1-signer.pczt\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-2-base.pczt\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-2-final.tx\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-2-proven.pczt\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/item-2-signer.pczt\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/manifest.json\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/request-frames.json\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/request.cbor\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/response.cbor\n M crates/vault-mobile/test-fixtures/independent-batch-native-vault/review.json\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/account-export.cbor\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/base.pczt\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/final.tx\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/manifest.json\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/multiple-recipient-request-frames.json\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/proven.pczt\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/request-frames.json\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/request.cbor\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/response.cbor\n M crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/signer-view.pczt\n M crates/vault-mobile/test-fixtures/one-time-mixed-request.cbor\n M crates/vault-mobile/test-fixtures/one-time-mixed-request.json\n M crates/vault-mobile/test-fixtures/one-time-mixed-request.receive.cbor\n M crates/vault-mobile/test-fixtures/one-time-mixed-request.refund.cbor\n M crates/vault-protocol/README.md\n M crates/vault-protocol/src/lib.rs\n M crates/vault-protocol/tests/linked_tex.rs\n M crates/vault-protocol/tests/protocol.rs\n M crates/vault-test-host/Cargo.toml\n M crates/vault-test-host/src/app_fault_fixture.rs\n M crates/vault-test-host/src/bin/generate_protocol_v1_fixtures.rs\n M crates/vault-test-host/src/bin/measure_producer_resources.rs\n M crates/vault-test-host/src/bin/package_signing_round_app_e2e.rs\n M crates/vault-test-host/src/bin/stage_protocol_v1_transparent_rounds.rs\n M crates/vault-test-host/src/byte_boundary_fixture.rs\n M crates/vault-test-host/src/dynamic_voting_response.rs\n M crates/vault-test-host/src/governance_app_fixture.rs\n M crates/vault-test-host/src/main.rs\n M crates/vault-test-host/src/qr_fixture.rs\n M crates/vault-test-host/src/signing_round_verification_fixture.rs\n M crates/vault-test-host/src/ufvk_round_measurement.rs\n M crates/vault-test-host/tests/native_vault_multiple_recipient_fixture.rs\n M crates/vault-test-host/tests/signing_round_verification_fixture.rs\n M fixtures/approved-schedule-producer/INDEX.json\n M fixtures/approved-schedule-producer/consolidation/account-export.cbor\n M fixtures/approved-schedule-producer/consolidation/manifest.json\n M fixtures/approved-schedule-producer/consolidation/nodes/000/single-request.cbor\n M fixtures/approved-schedule-producer/consolidation/nodes/001/single-request.cbor\n M fixtures/approved-schedule-producer/consolidation/nodes/002/single-request.cbor\n M fixtures/approved-schedule-producer/direct-canonical/account-export.cbor\n M fixtures/approved-schedule-producer/direct-canonical/manifest.json\n M fixtures/approved-schedule-producer/direct-canonical/nodes/000/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/account-export.cbor\n M fixtures/approved-schedule-producer/fanout/manifest.json\n M fixtures/approved-schedule-producer/fanout/nodes/000/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/001/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/002/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/003/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/004/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/005/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/006/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/007/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/008/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/009/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/010/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/011/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/012/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/013/single-request.cbor\n M fixtures/approved-schedule-producer/fanout/nodes/014/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/account-export.cbor\n M fixtures/approved-schedule-producer/multi-stage/manifest.json\n M fixtures/approved-schedule-producer/multi-stage/nodes/000/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/001/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/002/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/003/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/004/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/005/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/006/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/007/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/008/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/009/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/010/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/011/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/012/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/013/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/014/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/015/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/016/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/017/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/018/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/019/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/020/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/021/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/022/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/023/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/024/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/025/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/026/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/027/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/028/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/029/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/030/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/031/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/032/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/033/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/034/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/035/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/036/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/037/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/038/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/039/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/040/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/041/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/042/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/043/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/044/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/045/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/046/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/047/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/048/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/049/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/050/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/051/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/052/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/053/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/054/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/055/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/056/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/057/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/058/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/059/single-request.cbor\n M fixtures/approved-schedule-producer/multi-stage/nodes/060/single-request.cbor\n M fixtures/companion-account/vectors.json\n M fixtures/independent-batch/account-export.cbor\n M fixtures/independent-batch/item-0-base.pczt\n M fixtures/independent-batch/item-0-final.tx\n M fixtures/independent-batch/item-0-proven.pczt\n M fixtures/independent-batch/item-0-signer.pczt\n M fixtures/independent-batch/item-1-base.pczt\n M fixtures/independent-batch/item-1-final.tx\n M fixtures/independent-batch/item-1-proven.pczt\n M fixtures/independent-batch/item-1-signer.pczt\n M fixtures/independent-batch/item-2-base.pczt\n M fixtures/independent-batch/item-2-final.tx\n M fixtures/independent-batch/item-2-proven.pczt\n M fixtures/independent-batch/item-2-signer.pczt\n M fixtures/independent-batch/manifest.json\n M fixtures/independent-batch/negative/conflicting-input-request.cbor\n M fixtures/independent-batch/negative/foreign-item-response.cbor\n M fixtures/independent-batch/negative/partial-response.cbor\n M fixtures/independent-batch/request.cbor\n M fixtures/independent-batch/response.cbor\n M fixtures/multiple-recipient/account-export.cbor\n M fixtures/multiple-recipient/manifest.json\n M fixtures/multiple-recipient/request.cbor\n M fixtures/multiple-recipient/response.cbor\n M fixtures/native-immediate-producer/INDEX.json\n M fixtures/native-immediate-producer/cases.json\n M fixtures/native-immediate-producer/main-immediate-17/request.cbor\n M fixtures/native-immediate-producer/main-immediate-17/response.cbor\n M fixtures/native-immediate-producer/main-immediate-3/request.cbor\n M fixtures/native-immediate-producer/main-immediate-3/response.cbor\n M fixtures/native-immediate-producer/test-immediate-17/request.cbor\n M fixtures/native-immediate-producer/test-immediate-17/response.cbor\n M fixtures/native-immediate-producer/test-immediate-3/request.cbor\n M fixtures/native-immediate-producer/test-immediate-3/response.cbor\n M fixtures/native-producer-roundtrip/INDEX.json\n M fixtures/native-producer-roundtrip/mainnet-maximum-no-change/account-export.cbor\n M fixtures/native-producer-roundtrip/mainnet-maximum-no-change/manifest.json\n M fixtures/native-producer-roundtrip/mainnet-maximum-no-change/request.cbor\n M fixtures/native-producer-roundtrip/mainnet-maximum-no-change/response.cbor\n M fixtures/native-producer-roundtrip/mainnet-ordinary/account-export.cbor\n M fixtures/native-producer-roundtrip/mainnet-ordinary/manifest.json\n M fixtures/native-producer-roundtrip/mainnet-ordinary/request.cbor\n M fixtures/native-producer-roundtrip/mainnet-ordinary/response.cbor\n M fixtures/native-producer-roundtrip/mainnet-self-payment/account-export.cbor\n M fixtures/native-producer-roundtrip/mainnet-self-payment/manifest.json\n M fixtures/native-producer-roundtrip/mainnet-self-payment/request.cbor\n M fixtures/native-producer-roundtrip/mainnet-self-payment/response.cbor\n M fixtures/native-producer-roundtrip/testnet-maximum-no-change/account-export.cbor\n M fixtures/native-producer-roundtrip/testnet-maximum-no-change/manifest.json\n M fixtures/native-producer-roundtrip/testnet-maximum-no-change/request.cbor\n M fixtures/native-producer-roundtrip/testnet-maximum-no-change/response.cbor\n M fixtures/native-producer-roundtrip/testnet-ordinary/account-export.cbor\n M fixtures/native-producer-roundtrip/testnet-ordinary/manifest.json\n M fixtures/native-producer-roundtrip/testnet-ordinary/request.cbor\n M fixtures/native-producer-roundtrip/testnet-ordinary/response.cbor\n M fixtures/native-producer-roundtrip/testnet-self-payment/account-export.cbor\n M fixtures/native-producer-roundtrip/testnet-self-payment/manifest.json\n M fixtures/native-producer-roundtrip/testnet-self-payment/request.cbor\n M fixtures/native-producer-roundtrip/testnet-self-payment/response.cbor\n M fixtures/native-vault/account-export.cbor\n M fixtures/native-vault/base.pczt\n M fixtures/native-vault/manifest.json\n M fixtures/native-vault/proven.pczt\n M fixtures/native-vault/request.cbor\n M fixtures/native-vault/response.cbor\n M fixtures/native-vault/transaction.bin\n M fixtures/ordinary-send/account-export.cbor\n M fixtures/ordinary-send/manifest.json\n M fixtures/ordinary-send/negative/corrupt-signature-response.cbor\n M fixtures/ordinary-send/negative/foreign-request-signature-response.cbor\n M fixtures/ordinary-send/negative/foreign-request-signature-response.json\n M fixtures/ordinary-send/negative/foreign-request-signature-source-request.cbor\n M fixtures/ordinary-send/negative/incorrect-note-commitment-request.cbor\n M fixtures/ordinary-send/negative/incorrect-note-commitment.json\n M fixtures/ordinary-send/negative/incorrect-nullifier-request.cbor\n M fixtures/ordinary-send/negative/incorrect-nullifier.json\n M fixtures/ordinary-send/negative/incorrect-randomized-key-request.cbor\n M fixtures/ordinary-send/negative/incorrect-randomized-key.json\n M fixtures/ordinary-send/negative/incorrect-request-digest.cbor\n M fixtures/ordinary-send/negative/nonowned-change-request.cbor\n M fixtures/ordinary-send/negative/nonowned-change.json\n M fixtures/ordinary-send/negative/nonowned-input-request.cbor\n M fixtures/ordinary-send/negative/nonowned-input.json\n M fixtures/ordinary-send/negative/provided-dummy-action-dummy-sk-request.cbor\n M fixtures/ordinary-send/negative/provided-dummy-action-dummy-sk.json\n M fixtures/ordinary-send/negative/provided-real-action-dummy-sk-request.cbor\n M fixtures/ordinary-send/negative/provided-real-action-dummy-sk.json\n M fixtures/ordinary-send/negative/reserved-tx-modifiable-bit-request.cbor\n M fixtures/ordinary-send/negative/reserved-tx-modifiable-bit.json\n M fixtures/ordinary-send/negative/unexpected-index-response.cbor\n M fixtures/ordinary-send/negative/unsupported-consensus-branch-request.cbor\n M fixtures/ordinary-send/negative/unsupported-consensus-branch.json\n M fixtures/ordinary-send/negative/unsupported-orchard-pool-request.cbor\n M fixtures/ordinary-send/negative/unsupported-orchard-pool.json\n M fixtures/ordinary-send/negative/unsupported-transaction-version-request.cbor\n M fixtures/ordinary-send/negative/unsupported-transaction-version.json\n M fixtures/ordinary-send/negative/value-sum-negative-request.cbor\n M fixtures/ordinary-send/negative/value-sum-negative.json\n M fixtures/ordinary-send/negative/value-sum-positive-mismatch-request.cbor\n M fixtures/ordinary-send/negative/value-sum-positive-mismatch.json\n M fixtures/ordinary-send/negative/wrong-account-request.cbor\n M fixtures/ordinary-send/negative/wrong-account.json\n M fixtures/ordinary-send/negative/wrong-digest-response.cbor\n M fixtures/ordinary-send/negative/wrong-network-request.cbor\n M fixtures/ordinary-send/negative/wrong-network.json\n M fixtures/ordinary-send/negative/wrong-request-response.cbor\n M fixtures/ordinary-send/negative/wrong-review-response.cbor\n M fixtures/ordinary-send/positive/bounded-unknown-proprietary-metadata-request.cbor\n M fixtures/ordinary-send/positive/bounded-unknown-proprietary-metadata.json\n M fixtures/ordinary-send/request.cbor\n M fixtures/ordinary-send/response.cbor\n M fixtures/transparent-operations/linked-ordinary-shielded-parent-testnet/account.cbor\n M fixtures/transparent-operations/linked-ordinary-shielded-parent-testnet/manifest.json\n M fixtures/transparent-operations/linked-ordinary-shielded-parent-testnet/request-frames.json\n M fixtures/transparent-operations/linked-ordinary-shielded-parent-testnet/request.cbor\n M fixtures/transparent-operations/linked-ordinary-shielded-parent-testnet/response.cbor\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-mainnet/account.cbor\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-mainnet/manifest.json\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-mainnet/request-frames.json\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-mainnet/request.cbor\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-mainnet/response.cbor\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-testnet/account.cbor\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-testnet/manifest.json\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-testnet/request-frames.json\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-testnet/request.cbor\n M fixtures/transparent-operations/linked-ordinary-transparent-parent-testnet/response.cbor\n M fixtures/transparent-operations/ordinary-transparent-external-mainnet/account.cbor\n M fixtures/transparent-operations/ordinary-transparent-external-mainnet/manifest.json\n M fixtures/transparent-operations/ordinary-transparent-external-mainnet/request-frames.json\n M fixtures/transparent-operations/ordinary-transparent-external-mainnet/request.cbor\n M fixtures/transparent-operations/ordinary-transparent-external-mainnet/response.cbor\n M fixtures/transparent-operations/ordinary-transparent-external-testnet/account.cbor\n M fixtures/transparent-operations/ordinary-transparent-external-testnet/manifest.json\n M fixtures/transparent-operations/ordinary-transparent-external-testnet/request-frames.json\n M fixtures/transparent-operations/ordinary-transparent-external-testnet/request.cbor\n M fixtures/transparent-operations/ordinary-transparent-external-testnet/response.cbor\n M fixtures/transparent-operations/shield-ephemeral-mainnet/account.cbor\n M fixtures/transparent-operations/shield-ephemeral-mainnet/manifest.json\n M fixtures/transparent-operations/shield-ephemeral-mainnet/request-frames.json\n M fixtures/transparent-operations/shield-ephemeral-mainnet/request.cbor\n M fixtures/transparent-operations/shield-ephemeral-mainnet/response.cbor\n M fixtures/transparent-operations/shield-ephemeral-testnet/account.cbor\n M fixtures/transparent-operations/shield-ephemeral-testnet/manifest.json\n M fixtures/transparent-operations/shield-ephemeral-testnet/request-frames.json\n M fixtures/transparent-operations/shield-ephemeral-testnet/request.cbor\n M fixtures/transparent-operations/shield-ephemeral-testnet/response.cbor\n M fixtures/transparent-operations/shield-external-mainnet/account.cbor\n M fixtures/transparent-operations/shield-external-mainnet/manifest.json\n M fixtures/transparent-operations/shield-external-mainnet/request-frames.json\n M fixtures/transparent-operations/shield-external-mainnet/request.cbor\n M fixtures/transparent-operations/shield-external-mainnet/response.cbor\n M fixtures/transparent-operations/shield-external-testnet/account.cbor\n M fixtures/transparent-operations/shield-external-testnet/manifest.json\n M fixtures/transparent-operations/shield-external-testnet/request-frames.json\n M fixtures/transparent-operations/shield-external-testnet/request.cbor\n M fixtures/transparent-operations/shield-external-testnet/response.cbor\n M fixtures/transparent-operations/shield-internal-mainnet/account.cbor\n M fixtures/transparent-operations/shield-internal-mainnet/manifest.json\n M fixtures/transparent-operations/shield-internal-mainnet/request-frames.json\n M fixtures/transparent-operations/shield-internal-mainnet/request.cbor\n M fixtures/transparent-operations/shield-internal-mainnet/response.cbor\n M fixtures/transparent-operations/shield-internal-testnet/account.cbor\n M fixtures/transparent-operations/shield-internal-testnet/manifest.json\n M fixtures/transparent-operations/shield-internal-testnet/request-frames.json\n M fixtures/transparent-operations/shield-internal-testnet/request.cbor\n M fixtures/transparent-operations/shield-internal-testnet/response.cbor\n M fixtures/transparent-operations/summary.json\n M fixtures/transparent-operations/transparent-input-shielded-memo-testnet/account.cbor\n M fixtures/transparent-operations/transparent-input-shielded-memo-testnet/manifest.json\n M fixtures/transparent-operations/transparent-input-shielded-memo-testnet/request-frames.json\n M fixtures/transparent-operations/transparent-input-shielded-memo-testnet/request.cbor\n M fixtures/transparent-operations/transparent-input-shielded-memo-testnet/response.cbor\n M fixtures/transparent-tex-operations/linked-ordinary-shielded-parent-testnet/account.cbor\n M fixtures/transparent-tex-operations/linked-ordinary-shielded-parent-testnet/manifest.json\n M fixtures/transparent-tex-operations/linked-ordinary-shielded-parent-testnet/request-frames.json\n M fixtures/transparent-tex-operations/linked-ordinary-shielded-parent-testnet/request.cbor\n M fixtures/transparent-tex-operations/linked-ordinary-shielded-parent-testnet/response.cbor\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-mainnet/account.cbor\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-mainnet/manifest.json\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-mainnet/request-frames.json\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-mainnet/request.cbor\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-mainnet/response.cbor\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-testnet/account.cbor\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-testnet/manifest.json\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-testnet/request-frames.json\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-testnet/request.cbor\n M fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-testnet/response.cbor\n M fixtures/transparent-tex-operations/ordinary-transparent-external-mainnet/account.cbor\n M fixtures/transparent-tex-operations/ordinary-transparent-external-mainnet/manifest.json\n M fixtures/transparent-tex-operations/ordinary-transparent-external-mainnet/request-frames.json\n M fixtures/transparent-tex-operations/ordinary-transparent-external-mainnet/request.cbor\n M fixtures/transparent-tex-operations/ordinary-transparent-external-mainnet/response.cbor\n M fixtures/transparent-tex-operations/ordinary-transparent-external-testnet/account.cbor\n M fixtures/transparent-tex-operations/ordinary-transparent-external-testnet/manifest.json\n M fixtures/transparent-tex-operations/ordinary-transparent-external-testnet/request-frames.json\n M fixtures/transparent-tex-operations/ordinary-transparent-external-testnet/request.cbor\n M fixtures/transparent-tex-operations/ordinary-transparent-external-testnet/response.cbor\n M fixtures/transparent-tex-operations/summary.json\n M scripts/check-mobile-abi.py\n?? crates/vault-test-host/src/bin/measure_vv_wire_compaction.rs\n?? crates/vault-test-host/src/bin/publish_protocol_v1_fixtures.rs\n?? crates/vault-test-host/src/bin/support/\n?? fixtures/protocol-v1-publication.json\n"
+  "statusAfterCasesBeforeProvenancePublication": " M app/android/app/build.gradle.kts\n M crates/vault-core/src/lib.rs\n M crates/vault-core/src/spend_v2.rs\n M crates/vault-protocol/tests/independent_batch.rs\n M crates/vault-test-host/src/bin/generate_protocol_v1_fixtures.rs\n M scripts/ios_native_corpus.py\n M scripts/ios_native_immediate_corpus.py\n M scripts/prepare-ios-app-e2e.py\n M scripts/signing-ui-android.py\n M scripts/signing-ui-ios.py\n M scripts/verify-ios-byte-boundaries.py\n M scripts/verify-ios-intake-budgets.py\n M scripts/verify-ios-source-parts.py\n M scripts/verify-native-vault-network-fixtures.py\n?? crates/test-support/\n",
+  "statusBeforeCases": " M app/android/app/build.gradle.kts\n M crates/vault-core/src/lib.rs\n M crates/vault-core/src/spend_v2.rs\n M crates/vault-protocol/tests/independent_batch.rs\n M crates/vault-test-host/src/bin/generate_protocol_v1_fixtures.rs\n M scripts/ios_native_corpus.py\n M scripts/ios_native_immediate_corpus.py\n M scripts/prepare-ios-app-e2e.py\n M scripts/signing-ui-android.py\n M scripts/signing-ui-ios.py\n M scripts/verify-ios-byte-boundaries.py\n M scripts/verify-ios-intake-budgets.py\n M scripts/verify-ios-source-parts.py\n M scripts/verify-native-vault-network-fixtures.py\n?? crates/test-support/\n"
 }

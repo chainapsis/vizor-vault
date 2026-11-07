@@ -49,13 +49,9 @@ fn shielded_complete_zero_display_fact_preserves_legacy_round_binding() {
             .iter()
             .any(|output| { output.pool != ReviewPoolV2::Transparent && output.amount_zat == 0 })
     );
-    assert_eq!(
+    crate::wire_binding_vectors::assert_vector(
+        "zero-output-aggregate-binding",
         prepared.review().binding().as_bytes(),
-        &[
-            236, 65, 234, 55, 44, 63, 40, 110, 242, 190, 86, 232, 193, 72, 228, 111, 62, 185, 84,
-            113, 59, 222, 0, 128, 40, 76, 185, 74, 59, 49, 132, 69,
-        ],
-        "display-only shielded zero facts must not change the frozen v1 aggregate binding",
     );
 }
 

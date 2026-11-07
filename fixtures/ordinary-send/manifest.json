@@ -32,7 +32,7 @@
     },
     "negative/corrupt-signature-response.cbor": {
       "bytes": 212,
-      "sha256": "cafa9c63c8cca77f06b11aa2f7b9e6498b9cee9e004ee3f7d23a6fd94209b0ab"
+      "sha256": "0a3e51cf339b531506ae3a0cf4bc2cd0f4401329f4f6483501bcf8e1ed972151"
     },
     "negative/duplicate-signature.json": {
       "bytes": 467,
@@ -40,7 +40,7 @@
     },
     "negative/foreign-request-signature-response.cbor": {
       "bytes": 212,
-      "sha256": "9b820952b5e0fe3fc1b47ba246be4d2412dc092baa649012a6bc6568e5234513"
+      "sha256": "3ee4bd8b200bc8f7993c064b3a5243eaa2f9beedcd28c1073d0431fddd255c9f"
     },
     "negative/foreign-request-signature-response.json": {
       "bytes": 852,
@@ -92,7 +92,7 @@
     },
     "negative/incorrect-request-digest.cbor": {
       "bytes": 1458,
-      "sha256": "ea9cd2308a77db202b387ee56b9c4cae3ae4826f1d2757cc78687e2f54bce980"
+      "sha256": "6c0a3546d1e30dd8e4c518ad9cc886f9c7ee833dfb6c22519bb4a6b222a920f0"
     },
     "negative/incorrect-request-digest.json": {
       "bytes": 537,
@@ -164,7 +164,7 @@
     },
     "negative/unexpected-index-response.cbor": {
       "bytes": 212,
-      "sha256": "d2ef6d07935e18c47a39c3e057a36f62debf261d081447ad19ba523e7d9752b4"
+      "sha256": "a8c2ae81df40228e877a86cc2fab542c4db171b13a7756ea00280ef8a6d92997"
     },
     "negative/unsupported-batch-signer-view.json": {
       "bytes": 554,
@@ -248,7 +248,7 @@
     },
     "negative/wrong-digest-response.cbor": {
       "bytes": 212,
-      "sha256": "2f5c9302a1bcc8b2d60e1bc805f832cc374e9613c51d9b95e80bb9d66ad676d7"
+      "sha256": "54ad118726739c5b24faa145c521d0abbcb80b0c66b9eeed66490ff00db8de91"
     },
     "negative/wrong-network-request.cbor": {
       "bytes": 1458,
@@ -264,7 +264,7 @@
     },
     "negative/wrong-request-response.cbor": {
       "bytes": 212,
-      "sha256": "882fb487b438b6556daa5df050a6ea16143e0f70101ea3ddc24f65ed43afffaf"
+      "sha256": "55002db51980356ae1cbb065859b5dd9c40fd458b74e32aa817c458ca813922d"
     },
     "negative/wrong-review-response.cbor": {
       "bytes": 212,

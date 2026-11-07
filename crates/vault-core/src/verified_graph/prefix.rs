@@ -921,7 +921,6 @@ mod tests {
         name: &'static str,
         nodes: usize,
         edges: usize,
-        manifest_digest: &'static str,
         partitions: &'static [(u32, u32)],
     }
 
@@ -930,28 +929,24 @@ mod tests {
             name: "direct-canonical",
             nodes: 1,
             edges: 0,
-            manifest_digest: "f355257f04294764a57ddd271b705906ec010fb9febf9501a0242ea3d743bf1c",
             partitions: &[(0, 1)],
         },
         C2Shape {
             name: "consolidation",
             nodes: 3,
             edges: 2,
-            manifest_digest: "3dedd5a66d80b9e766e5efbf9ed3dd65ca9f5ce0071aaefbae5271f3bff16977",
             partitions: &[(0, 1), (1, 3)],
         },
         C2Shape {
             name: "fanout",
             nodes: 15,
             edges: 14,
-            manifest_digest: "2fadaabbb875edecfc37fba9b35092183b0cb009a553cf0091269308488ddd63",
             partitions: &[(0, 8), (8, 15)],
         },
         C2Shape {
             name: "multi-stage",
             nodes: 61,
             edges: 60,
-            manifest_digest: "b12c3e777928dd440cd563d7039ad5e9c5e2cffed9f086f44f4638333c1d7370",
             partitions: &[
                 (0, 2),
                 (2, 4),
@@ -1000,8 +995,19 @@ mod tests {
             fixture.manifest.edges().to_vec(),
         )
         .unwrap();
-        assert_eq!(hex(manifest.digest().as_bytes()), shape.manifest_digest);
+        crate::wire_binding_vectors::assert_vector(
+            &format!("approved-manifest-{}-digest", shape.name),
+            manifest.digest().as_bytes(),
+        );
         manifest
+    }
+
+    #[test]
+    fn current_manifest_binding_vectors_cover_every_captured_shape() {
+        for shape in C2_SHAPES {
+            let fixture = load_fixture(shape.name, shape.nodes, shape.edges);
+            c2_manifest(&fixture, shape);
+        }
     }
 
     fn compute_all(
@@ -1120,11 +1126,7 @@ mod tests {
         assert_eq!(prefix.graph.next_ordinal, 3);
         assert_eq!(prefix.digest, digest(&prefix.canonical_cbor));
         let original = prefix.digest;
-        assert_eq!(
-            hex(&original),
-            "c9f14c2bf3b1df777a1f706ba32905af26973dbf3859eb3978a434ae281ff47d",
-            "allocation-free ordering must preserve the stable-sort canonical bytes"
-        );
+        crate::wire_binding_vectors::assert_vector("shielded-prefix-digest", &original);
         prefix.members.reverse();
         prefix.graph.shielded_inputs.reverse();
         prefix.graph.transparent_inputs.reverse();
@@ -1422,11 +1424,7 @@ mod tests {
         assert!(usage.transparent_script_capacity_bytes > 0);
         assert_eq!(prefix.digest, digest(&prefix.canonical_cbor));
         let original = prefix.digest;
-        assert_eq!(
-            hex(&original),
-            "9ed744bd206599927dc05e44d83e8b5ff45ef706097208560ead940f80dffcf0",
-            "allocation-free ordering must preserve transparent canonical bytes"
-        );
+        crate::wire_binding_vectors::assert_vector("transparent-prefix-digest", &original);
         prefix.members.reverse();
         prefix.graph.shielded_inputs.reverse();
         prefix.graph.transparent_inputs.reverse();

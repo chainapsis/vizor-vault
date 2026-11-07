@@ -2769,21 +2769,15 @@ mod tests {
     fn schema_two_review_hash_has_a_golden_value() {
         let review = fixture("ordinary-positive-change");
         let encoded = encode_review_cbor(review.review()).unwrap();
-        assert_eq!(encoded.len(), 1766);
-        assert_eq!(encoded[0], 0x96); // fixed array(22)
-        assert_eq!(
-            <[u8; 32]>::from(Sha256::digest(&encoded)),
-            [
-                88, 120, 135, 7, 106, 130, 83, 213, 122, 223, 77, 245, 237, 213, 84, 144, 103, 24,
-                127, 53, 193, 158, 232, 172, 76, 45, 211, 38, 26, 161, 49, 222,
-            ]
+        assert_eq!(encoded[0], 0x95); // fixed array(21), without a schema-version element
+        crate::wire_binding_vectors::assert_vector("spend-review-cbor", &encoded);
+        crate::wire_binding_vectors::assert_vector(
+            "spend-review-cbor-sha256",
+            &Sha256::digest(&encoded),
         );
-        assert_eq!(
-            *review.review_hash().as_bytes(),
-            [
-                202, 173, 72, 220, 48, 77, 141, 96, 180, 124, 93, 103, 195, 204, 122, 210, 141, 64,
-                206, 76, 40, 125, 123, 50, 63, 183, 209, 117, 241, 181, 76, 95,
-            ]
+        crate::wire_binding_vectors::assert_vector(
+            "spend-review-hash",
+            review.review_hash().as_bytes(),
         );
         let mut enriched = review.review().clone();
         let input = enriched
@@ -2835,7 +2829,7 @@ mod tests {
         );
 
         display_only.schema_version = 3;
-        assert_eq!(encode_review_cbor(&display_only).unwrap()[0], 0x97); // fixed array(23)
+        assert_eq!(encode_review_cbor(&display_only).unwrap()[0], 0x96); // fixed array(22)
     }
 
     #[test]
