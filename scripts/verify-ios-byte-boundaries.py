@@ -21,9 +21,9 @@ OWNED_SIMULATOR = "53B16394-4442-496F-9589-E6FF31BACCA8"
 TEST = "AppFlowUITests/testIOSByteBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSByteBoundaryRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
-MANIFEST_SHA256 = "5a6786be464edb3db30790ec6397441390effb6ea90b4d7f9a71e48cd37860f8"
-BOUNDARY_REVIEW_SHA256 = "07f19032eaa12c50b00ab847f1e262d6c65641c288e843aa1a518ffb5c799f94"
-RECOVERY_REVIEW_SHA256 = "e5c8d3639bd6329b475a5769a15e008ab0d9e424575cb32863d8cb287f942292"
+MANIFEST_SHA256 = 'bcfc7534178fc3131345666936c5a4014ede75f598c3c725d0f575aac3df6094'
+BOUNDARY_REVIEW_SHA256 = '57ee7798a278eb8df77e4f35d8e0ee4d0e14a0e4f334f31a2ffae84acca61d04'
+RECOVERY_REVIEW_SHA256 = 'e3f9d025549ecf95875544cf903e3cebfffd3c548019af8bc54af7895deb0549'
 REVIEW_BINDING_FIELDS = COMMON["REVIEW_BINDING_FIELDS"]
 RECORD_KEYS = {
     "acceptedAttempts", "acceptedCumulativeBytes", "canonicalProtocolMessage",
@@ -33,63 +33,101 @@ RECORD_KEYS = {
     "payload", "payloadBytes", "payloadSha256", "pcztBytes", "protocolTerminal",
     "sourceParts", "sourceRelation", "urPayloadBytes", "urPayloadSha256",
 }
-CASES = (
-    {
-        "id": "pczt-at-limit", "sourceParts": 65, "acceptedAttempts": 65,
-        "deliveredAttempts": 65, "acceptedCumulativeBytes": 135925,
-        "cumulativeFrameBytes": 135925, "maxFrameBytes": 2092,
-        "framesJsonBytes": 136610, "framesSha256": "57f16d86140c289c0ca18089bc500a17be20e22ce58b4a3575036a6d19518cbf",
-        "payloadBytes": 65652, "payloadSha256": "1d0c3acd5b3572a5418c787288d1746dce68c1ef7aef0f06dbe34b047c3127a8",
-        "urPayloadBytes": 65652, "urPayloadSha256": "1d0c3acd5b3572a5418c787288d1746dce68c1ef7aef0f06dbe34b047c3127a8",
-        "pcztBytes": 65536, "category": "review", "terminal": "preflightComplete",
-        "protocolTerminal": None, "reviewSha256": "07f19032eaa12c50b00ab847f1e262d6c65641c288e843aa1a518ffb5c799f94",
-        "sourceRelation": "metadata-only mutation of test-immediate-17",
-    },
-    {
-        "id": "pczt-over-limit", "sourceParts": 65, "acceptedAttempts": 64,
-        "deliveredAttempts": 65, "acceptedCumulativeBytes": 133833,
-        "cumulativeFrameBytes": 135925, "maxFrameBytes": 2092,
-        "framesJsonBytes": 136612, "framesSha256": "b9aef25549e02ffb4f8d61a19368c195203d59a7ad2dd556b9046ec3b4807a8d",
-        "payloadBytes": 65653, "payloadSha256": "d11b3a8b6da750bebe73502534354d7cb09bd2badede18913726ed7c83f36373",
-        "urPayloadBytes": 65653, "urPayloadSha256": "d11b3a8b6da750bebe73502534354d7cb09bd2badede18913726ed7c83f36373",
-        "pcztBytes": 65537, "category": "resource_limit", "terminal": "resource_limit",
-        "protocolTerminal": "PcztTooLarge(65537)", "reviewSha256": None,
-        "sourceRelation": "synthetic one-byte extension of the metadata boundary PCZT",
-    },
-    {
-        "id": "envelope-at-limit", "sourceParts": 70, "acceptedAttempts": 69,
-        "deliveredAttempts": 70, "acceptedCumulativeBytes": 146087,
-        "cumulativeFrameBytes": 148205, "maxFrameBytes": 2118,
-        "framesJsonBytes": 148934, "framesSha256": "78800b50a525f8d612da56c6bbc8fcb2fb0c47aa6b15ff25f8e2afabdcb8b5d1",
-        "payloadBytes": 71680, "payloadSha256": "717b3cd5cbc6cd57192e848420399dcc9e48be6c6bb82522970b244e493f1ffa",
-        "urPayloadBytes": 71680, "urPayloadSha256": "717b3cd5cbc6cd57192e848420399dcc9e48be6c6bb82522970b244e493f1ffa",
-        "pcztBytes": None, "category": "invalid_input", "terminal": "invalid_input",
-        "protocolTerminal": "structural_error", "reviewSha256": None,
-        "sourceRelation": "synthetic version-only sign-request map with trailing bytes",
-    },
-    {
-        "id": "envelope-over-limit", "sourceParts": 71, "acceptedAttempts": 70,
-        "deliveredAttempts": 71, "acceptedCumulativeBytes": 146245,
-        "cumulativeFrameBytes": 148335, "maxFrameBytes": 2090,
-        "framesJsonBytes": 149074, "framesSha256": "2498001e78fab5b90864a50a6a016249f1a4a614e73e25765ca4eb58befb520e",
-        "payloadBytes": 71681, "payloadSha256": "1222b29686c4ad8aae7db8d0a05138a8afeb617b4fbb46e1b23b70202506ed5c",
-        "urPayloadBytes": 71681, "urPayloadSha256": "1222b29686c4ad8aae7db8d0a05138a8afeb617b4fbb46e1b23b70202506ed5c",
-        "pcztBytes": None, "category": "resource_limit", "terminal": "resource_limit",
-        "protocolTerminal": "ClaimedMessageLength(71681)", "reviewSha256": None,
-        "sourceRelation": "synthetic version-only sign-request map one byte above the cap",
-    },
-)
-RECOVERY = {
-    "id": "recovery-request", "sourceParts": 104, "acceptedAttempts": 104,
-    "deliveredAttempts": 104, "acceptedCumulativeBytes": 48310,
-    "cumulativeFrameBytes": 48310, "maxFrameBytes": 466,
-    "framesJsonBytes": 49310, "framesSha256": "790b19cf56e5e977fea07ad8392d7c5fb6cb4ed7eafc9c838ac1e8e3c5ca8303",
-    "payloadBytes": 20788, "payloadSha256": "871632cd3da8b40565c97aea3d50c850369896605118d4f9d1abce0ac65898a3",
-    "urPayloadBytes": 20788, "urPayloadSha256": "871632cd3da8b40565c97aea3d50c850369896605118d4f9d1abce0ac65898a3",
-    "pcztBytes": 20674, "category": "review", "terminal": "preflightComplete",
-    "protocolTerminal": None, "reviewSha256": "e5c8d3639bd6329b475a5769a15e008ab0d9e424575cb32863d8cb287f942292",
-    "sourceRelation": "exact unchanged test-immediate-17 producer request",
-}
+CASES = ({'id': 'pczt-at-limit',
+  'sourceParts': 65,
+  'acceptedAttempts': 65,
+  'deliveredAttempts': 65,
+  'acceptedCumulativeBytes': 135730,
+  'cumulativeFrameBytes': 135730,
+  'maxFrameBytes': 2089,
+  'framesJsonBytes': 136415,
+  'framesSha256': 'a4d69baa749537e981fc6c73116f0aff23cdb13976424d6ca71280c68b5e12ec',
+  'payloadBytes': 65650,
+  'payloadSha256': 'bcce9c6b46f8a175c9c6d831f720a59c2b2a2343f8bbd96bf1c080cc1bafd450',
+  'urPayloadBytes': 65650,
+  'urPayloadSha256': 'bcce9c6b46f8a175c9c6d831f720a59c2b2a2343f8bbd96bf1c080cc1bafd450',
+  'pcztBytes': 65536,
+  'category': 'review',
+  'terminal': 'preflightComplete',
+  'protocolTerminal': None,
+  'reviewSha256': '57ee7798a278eb8df77e4f35d8e0ee4d0e14a0e4f334f31a2ffae84acca61d04',
+  'sourceRelation': 'metadata-only mutation of test-immediate-17'},
+ {'id': 'pczt-over-limit',
+  'sourceParts': 65,
+  'acceptedAttempts': 64,
+  'deliveredAttempts': 65,
+  'acceptedCumulativeBytes': 133769,
+  'cumulativeFrameBytes': 135860,
+  'maxFrameBytes': 2091,
+  'framesJsonBytes': 136547,
+  'framesSha256': '219dd353b9cbedd6c9a1d2c373f190232fbcaa44162b33b9e37dc2d312daf5e1',
+  'payloadBytes': 65651,
+  'payloadSha256': 'd0b8539582f7ac1505682756faf8e63c99cf9a4db4e7d9e93584a743429124f5',
+  'urPayloadBytes': 65651,
+  'urPayloadSha256': 'd0b8539582f7ac1505682756faf8e63c99cf9a4db4e7d9e93584a743429124f5',
+  'pcztBytes': 65537,
+  'category': 'resource_limit',
+  'terminal': 'resource_limit',
+  'protocolTerminal': 'PcztTooLarge(65537)',
+  'reviewSha256': None,
+  'sourceRelation': 'synthetic one-byte extension of the metadata boundary PCZT'},
+ {'id': 'envelope-at-limit',
+  'sourceParts': 70,
+  'acceptedAttempts': 69,
+  'deliveredAttempts': 70,
+  'acceptedCumulativeBytes': 146018,
+  'cumulativeFrameBytes': 148135,
+  'maxFrameBytes': 2117,
+  'framesJsonBytes': 148864,
+  'framesSha256': 'bd6df7a6abba0c98570a1717c49ffdea7e8499063704006b44eaf58b1d877151',
+  'payloadBytes': 71680,
+  'payloadSha256': '127e5cda77d7c7f520b50b1a76964131cfb361b957223ebe70e8b7d23eff73a4',
+  'urPayloadBytes': 71680,
+  'urPayloadSha256': '127e5cda77d7c7f520b50b1a76964131cfb361b957223ebe70e8b7d23eff73a4',
+  'pcztBytes': None,
+  'category': 'invalid_input',
+  'terminal': 'invalid_input',
+  'protocolTerminal': 'structural_error',
+  'reviewSha256': None,
+  'sourceRelation': 'synthetic incomplete sign-request map with trailing bytes'},
+ {'id': 'envelope-over-limit',
+  'sourceParts': 71,
+  'acceptedAttempts': 70,
+  'deliveredAttempts': 71,
+  'acceptedCumulativeBytes': 146175,
+  'cumulativeFrameBytes': 148264,
+  'maxFrameBytes': 2089,
+  'framesJsonBytes': 149003,
+  'framesSha256': 'a6a8fd68a709ccf15046af432ca0f6c3ec659a6143492ec4df1d0dd87337d6b3',
+  'payloadBytes': 71681,
+  'payloadSha256': '23698635e20bc3141fb56bd3817ed0ab513276059dccefd996663755dd596a47',
+  'urPayloadBytes': 71681,
+  'urPayloadSha256': '23698635e20bc3141fb56bd3817ed0ab513276059dccefd996663755dd596a47',
+  'pcztBytes': None,
+  'category': 'resource_limit',
+  'terminal': 'resource_limit',
+  'protocolTerminal': 'ClaimedMessageLength(71681)',
+  'reviewSha256': None,
+  'sourceRelation': 'synthetic incomplete sign-request map one byte above the cap'})
+RECOVERY = {'id': 'recovery-request',
+ 'sourceParts': 104,
+ 'acceptedAttempts': 104,
+ 'deliveredAttempts': 104,
+ 'acceptedCumulativeBytes': 48206,
+ 'cumulativeFrameBytes': 48206,
+ 'maxFrameBytes': 465,
+ 'framesJsonBytes': 49206,
+ 'framesSha256': 'd8af526c9ad65930f885ff4a7095723942af03cfc84f8b1134917ed22caa622d',
+ 'payloadBytes': 20786,
+ 'payloadSha256': '7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500',
+ 'urPayloadBytes': 20786,
+ 'urPayloadSha256': '7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500',
+ 'pcztBytes': 20674,
+ 'category': 'review',
+ 'terminal': 'preflightComplete',
+ 'protocolTerminal': None,
+ 'reviewSha256': 'e3f9d025549ecf95875544cf903e3cebfffd3c548019af8bc54af7895deb0549',
+ 'sourceRelation': 'exact unchanged test-immediate-17 producer request'}
 
 sha256 = COMMON["sha256"]
 is_hex64 = COMMON["is_hex64"]
@@ -160,7 +198,7 @@ def _validate_record(root, record, spec):
     review = None
     if spec["reviewSha256"]:
         review_data = regular_bytes(root / record["expectedReview"], 16 * 1024)
-        if len(review_data) != 8_344 or sha256(review_data) != spec["reviewSha256"]:
+        if len(review_data) != 8344 or sha256(review_data) != spec["reviewSha256"]:
             raise RuntimeError(f"Byte-boundary review changed for {spec['id']}")
         review = json.loads(review_data)
         if (not isinstance(review, dict) or review.get("network") != "testnet"
@@ -181,7 +219,7 @@ def validate_fixture_root(root):
     if inventory != sorted(expected) or any(path.is_symlink() for path in root.rglob("*")):
         raise RuntimeError("Byte-boundary fixture inventory changed")
     manifest_data = regular_bytes(root / "manifest.json", 16 * 1024)
-    if len(manifest_data) != 6_992 or sha256(manifest_data) != MANIFEST_SHA256:
+    if len(manifest_data) != 6988 or sha256(manifest_data) != MANIFEST_SHA256:
         raise RuntimeError("Byte-boundary manifest digest changed")
     manifest = json.loads(manifest_data)
     expected_keys = {"cases", "limits", "metadataMutation", "notEstablished", "recovery", "schema",
@@ -192,9 +230,9 @@ def validate_fixture_root(root):
             or manifest.get("syntheticOnly") is not True
             or manifest.get("sourceCase") != "test-immediate-17"
             or manifest.get("sourceProducerCommit") != "cee14604d3e6ef7855f44a277ce63f9303a1183e"
-            or manifest.get("sourceIndexSha256") != "2677befce68613428646d6a9c74778da7a30e9f8a35b40e273bfd84c37c0fd0c"
-            or manifest.get("sourceRequestBytes") != 20_788
-            or manifest.get("sourceRequestSha256") != "871632cd3da8b40565c97aea3d50c850369896605118d4f9d1abce0ac65898a3"
+            or manifest.get("sourceIndexSha256") != "5c0a3fe3d2af14f9b071b495b3032b5b5ae94cf51dfc5e6c624a163e046a9b26"
+            or manifest.get("sourceRequestBytes") != 20786
+            or manifest.get("sourceRequestSha256") != "7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500"
             or manifest.get("sourcePcztBytes") != 20_674
             or manifest.get("sourcePcztSha256") != "382ec66b1e97706dbff095ae100fc6baf21275ea1b0d57b8990c98b7c5266bf3"
             or manifest.get("limits") != {"pcztBytes": 65_536, "envelopeBytes": 71_680,
@@ -210,11 +248,11 @@ def validate_fixture_root(root):
     reviews = [_validate_record(root, record, spec) for record, spec in zip(records, CASES)]
     recovery_review = _validate_record(root, manifest.get("recovery"), RECOVERY)
     boundary_review = reviews[0]
-    if (boundary_review.get("review_hash") != "cf7a29831e566b346bd2989b4ee464571174947fd99bab85791c7cf82e0ef705"
-            or boundary_review.get("request_digest") != "6c0a1a840968a6deb3808aa8d30716b1524ed17600f4c83fb52b4c8342f5ee90"
+    if (boundary_review.get("review_hash") != "25b9524382d43c2e0e8fb8f48b955f2bb2b3a81614509221c8b7c72ae9c7d9bd"
+            or boundary_review.get("request_digest") != "cbbc4f7155d026b6bb7a06b5c2ad74c450712f05e6363302aec6c902e1e7ab29"
             or boundary_review.get("resource_usage", {}).get("signer_pczt_bytes") != 65_536
-            or recovery_review.get("review_hash") != "9719642f1baf8e6ee6f713ec582925066a380ea26d87893241d2fe3a61787b83"
-            or recovery_review.get("request_digest") != "6af1b652c8bdd83d8b1584e0e0d0cc810a2c3fe0fa9cd09401e964e525d95f9f"
+            or recovery_review.get("review_hash") != "5ab951326a3a61eee5ef8aa4bc1da686008afc685aab69ffdbbab9ee15a08378"
+            or recovery_review.get("request_digest") != "050156d723f8e639b59e980e58e13d4369e458c2a32de20d0156fe5467072100"
             or recovery_review.get("resource_usage", {}).get("signer_pczt_bytes") != 20_674):
         raise RuntimeError("Byte-boundary review identities changed")
     invariant_keys = {"network", "account_commitment", "transaction_version", "consensus_branch_id",

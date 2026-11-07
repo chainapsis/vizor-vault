@@ -92,7 +92,7 @@ def validate_case(index_entry: dict) -> dict:
             or not isinstance(manifest.get("account_export_derivation"), dict)):
         raise ValueError("native producer protocol-v1 identity changed")
     namespace = account_ur_type.removesuffix("-account")
-    if (not 3 <= len(namespace) <= 8
+    if (not 2 <= len(namespace) <= 8
             or any(character not in "abcdefghijklmnopqrstuvwxyz0123456789-"
                    for character in namespace)
             or account_ur_type != f"{namespace}-account"

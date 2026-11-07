@@ -21,22 +21,64 @@ OWNED_SIMULATOR = "53B16394-4442-496F-9589-E6FF31BACCA8"
 TEST = "AppFlowUITests/testIOSIntakeBudgetRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSIntakeBudgetRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
-MANIFEST_SHA256 = "325e942d0a12f567b361df76c2f38f03e06a2edb21ba9762d6690fa7bb964111"
-EXPECTED_REVIEW_SHA256 = "e5c8d3639bd6329b475a5769a15e008ab0d9e424575cb32863d8cb287f942292"
+MANIFEST_SHA256 = 'd22d9c27d2d2edaca0964ca158b2da71c3634ffa9ff511b67abe37a20b48bb2a'
+EXPECTED_REVIEW_SHA256 = 'e3f9d025549ecf95875544cf903e3cebfffd3c548019af8bc54af7895deb0549'
 REVIEW_BINDING_FIELDS = {
     "handle", "requestId", "requestDigest", "accountCommitment",
     "reviewHash", "effectHash", "shieldedSighash",
 }
-CASES = (
-    ("ingest-attempt-limit", "IngestAttemptLimit", 512, 513, 236_544, 462, 2, 104, 200,
-     True, True, 5_048, "2c034ef9016a97e1a8f1aaa441ee634757c4d88b222e07f968a78092e096f0c2"),
-    ("cumulative-byte-limit", "CumulativeByteLimit", 256, 257, 522_496, 2_041, 2, 21, 1024,
-     True, True, 6_416, "5980e8bbf108df5df27ebca1902593c2c4d345aafbbc791d9e25c588966adaaf"),
-    ("unique-fragment-limit", "UniqueFragmentLimit", 256, 257, 119_196, 468, 256, 104, 200,
-     True, True, 124_554, "f01d89155b831572f0926a932051fbb3e4eb4b9a70962ee8b9b375e495adb19e"),
-    ("decoded-ascii-limit", "UrFragmentTooLarge(4097)", 0, 1, 0, 4_097, 0, None, None,
-     False, False, 4_615, "202adf0def4ef3b4daad4d7dad178fd4d91c246bd860ef9dd793bc85125b0967"),
-)
+CASES = (('ingest-attempt-limit',
+  'IngestAttemptLimit',
+  512,
+  513,
+  236032,
+  461,
+  2,
+  104,
+  200,
+  True,
+  True,
+  5046,
+  '263a20819056b18012e32044f31fd9f74b4cc94be4174c215436a09ce258c6f8'),
+ ('cumulative-byte-limit',
+  'CumulativeByteLimit',
+  257,
+  258,
+  524280,
+  2040,
+  2,
+  21,
+  1024,
+  True,
+  True,
+  6421,
+  '7064245f52581be49997111179d3f788cfc1499166ce4b3d3b77baac6c01e6fa'),
+ ('unique-fragment-limit',
+  'UniqueFragmentLimit',
+  256,
+  257,
+  118964,
+  467,
+  256,
+  104,
+  200,
+  True,
+  True,
+  124321,
+  '1c40f1b1e7e37183f3910217466b336b3faf8d9a477855257518fa2b961465ad'),
+ ('decoded-ascii-limit',
+  'UrFragmentTooLarge(4097)',
+  0,
+  1,
+  0,
+  4097,
+  0,
+  None,
+  None,
+  False,
+  False,
+  4615,
+  '2d9a93c213a2bac7f62cde54b5f6f747e3fcb09558a6579f92e77d67c1e5cd7e'))
 
 sha256 = COMMON["sha256"]
 is_hex64 = COMMON["is_hex64"]
@@ -62,7 +104,7 @@ def validate_fixture_root(root):
     if inventory != expected or any(path.is_symlink() for path in root.rglob("*")):
         raise RuntimeError("Intake-budget fixture inventory changed")
     manifest_data = regular_bytes(root / "manifest.json", 8 * 1024)
-    if len(manifest_data) != 3_662 or sha256(manifest_data) != MANIFEST_SHA256:
+    if len(manifest_data) != 3662 or sha256(manifest_data) != MANIFEST_SHA256:
         raise RuntimeError("Intake-budget manifest digest changed")
     manifest = json.loads(manifest_data)
     expected_keys = {
@@ -77,12 +119,12 @@ def validate_fixture_root(root):
             or manifest.get("syntheticOnly") is not True
             or manifest.get("sourceCase") != "test-immediate-17"
             or manifest.get("sourceProducerCommit") != "cee14604d3e6ef7855f44a277ce63f9303a1183e"
-            or manifest.get("sourceIndexSha256") != "2677befce68613428646d6a9c74778da7a30e9f8a35b40e273bfd84c37c0fd0c"
-            or manifest.get("requestBytes") != 20_788
-            or manifest.get("requestSha256") != "871632cd3da8b40565c97aea3d50c850369896605118d4f9d1abce0ac65898a3"
+            or manifest.get("sourceIndexSha256") != "5c0a3fe3d2af14f9b071b495b3032b5b5ae94cf51dfc5e6c624a163e046a9b26"
+            or manifest.get("requestBytes") != 20786
+            or manifest.get("requestSha256") != "7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500"
             or manifest.get("expectedReviewSha256") != EXPECTED_REVIEW_SHA256
             or manifest.get("requiredSignatures") != 17
-            or manifest.get("urBytesPayloadSha256") != "871632cd3da8b40565c97aea3d50c850369896605118d4f9d1abce0ac65898a3"
+            or manifest.get("urBytesPayloadSha256") != "7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500"
             or manifest.get("limits") != {"decodedAsciiBytes": 4096, "uniqueFragments": 256,
                                            "ingestAttempts": 512, "cumulativeUrBytes": 524_288}
             or any(manifest.get(key) is not True for key in (
@@ -133,14 +175,14 @@ def validate_fixture_root(root):
     recovery = manifest.get("recovery")
     expected_recovery = {
         "id": "recovery-request", "frames": "recovery-request/frames.json",
-        "framesSha256": "ce0a87db83057c4fa15ec5996ac1841a15aa0fb25f5a1d2c36f1027913f4e9ce",
+        "framesSha256": "07c531a73e43877848433100dfc1a424c870c4ed1899e0a1aba9dc671b203d9b",
         "freshReassembler": True, "sourceParts": 104, "fragmentDataBytes": 200,
         "producerDerived": True, "qrMRenderable": True, "exactProducerRequest": True,
     }
     if recovery != expected_recovery:
         raise RuntimeError("Recovery manifest record changed")
     recovery_data = regular_bytes(root / "recovery-request/frames.json", 64 * 1024)
-    if len(recovery_data) != 50_211 or sha256(recovery_data) != recovery["framesSha256"]:
+    if len(recovery_data) != 50107 or sha256(recovery_data) != recovery["framesSha256"]:
         raise RuntimeError("Recovery carrier changed")
     recovery_carrier = json.loads(recovery_data)
     if (not isinstance(recovery_carrier, dict) or set(recovery_carrier) != carrier_keys
@@ -153,15 +195,15 @@ def validate_fixture_root(root):
             or recovery_carrier.get("schedule") != list(range(104))):
         raise RuntimeError("Invalid recovery carrier")
     request = regular_bytes(root / "request.cbor", 32 * 1024)
-    if len(request) != 20_788 or sha256(request) != manifest["requestSha256"]:
+    if len(request) != 20786 or sha256(request) != manifest["requestSha256"]:
         raise RuntimeError("Generated request identity changed")
     review_data = regular_bytes(root / "expected-review.json", 16 * 1024)
-    if len(review_data) != 8_344 or sha256(review_data) != EXPECTED_REVIEW_SHA256:
+    if len(review_data) != 8344 or sha256(review_data) != EXPECTED_REVIEW_SHA256:
         raise RuntimeError("Expected review identity changed")
     review = json.loads(review_data)
     if (not isinstance(review, dict) or review.get("network") != "testnet"
             or review.get("schema_version") != 2
-            or review.get("review_hash") != "9719642f1baf8e6ee6f713ec582925066a380ea26d87893241d2fe3a61787b83"
+            or review.get("review_hash") != "5ab951326a3a61eee5ef8aa4bc1da686008afc685aab69ffdbbab9ee15a08378"
             or len(review.get("required_signatures", [])) != 17):
         raise RuntimeError("Invalid expected intake-budget review")
     return manifest, review

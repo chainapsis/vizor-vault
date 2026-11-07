@@ -19,16 +19,29 @@ PACKAGE = "com.chainapsis.seal.e2e"
 TEST = "AppFlowUITests/testIOSSourcePartBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSSourcePartBoundaryRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
-MANIFEST_SHA256 = "edffce8dab8bce123e3158d4e17f6efd0667d4f66aaaa59cd593db4328b002be"
-REVIEW_ORACLE_SHA256 = "20def68c8bef2204a5ebedfbe9912b88156e98889bea7931d0d50dfeb06e40d1"
-CASES = (
-    ("at-source-limit", 180, 385, 152_484,
-     "970329f7bdc8c0e4916f38ae512666acc8ea73cff9cf365267c627477781ecdd", "review", False),
-    ("over-source-limit", 181, 382, 152_607,
-     "1ad2904bcf154c7911cc832717157efdf95097ef1e36a019b79226c3db7793b7", "transport_limit", True),
-    ("recovery-request", 87, 800, 144_977,
-     "666e8ebdfc9746e2700edd02720123a214fd2839bc7671aa49c17fc36c102768", "review", False),
-)
+MANIFEST_SHA256 = '7d501dee7770a9a39e947f03afb57a339883e499564887bb89583af882abbde8'
+REVIEW_ORACLE_SHA256 = '346f0f5ae641bc4af98ad465981286e6c1d0464fe764ba570f740afc9ca3c7c7'
+CASES = (('at-source-limit',
+  180,
+  385,
+  152303,
+  '734d1be90ebf6135b1fd9fa36b10a8ff4baa14618dca9ac174cf647d97bfeee7',
+  'review',
+  False),
+ ('over-source-limit',
+  181,
+  382,
+  152425,
+  'f84ac67de64214ae1762992cd2cc7c06a58631544ccee1a6bd4980631dbcd5f9',
+  'transport_limit',
+  True),
+ ('recovery-request',
+  87,
+  800,
+  144889,
+  '19d9ceba997ef8ae028a8e9cbab7aab1cad0e0b6faccb369b9764c8b8ec07c18',
+  'review',
+  False))
 
 RESOURCE_CLAIMS = runpy.run_path(str(ROOT / "scripts/signing-ui-ios.py"))
 parse_destination = RESOURCE_CLAIMS["parse_destination"]
@@ -75,7 +88,7 @@ def validate_fixture_root(root):
     if inventory != expected_inventory or any(path.is_symlink() for path in root.rglob("*")):
         raise RuntimeError("Source-part fixture inventory changed")
     manifest_data = regular_bytes(root / "manifest.json", 4 * 1024)
-    if len(manifest_data) != 2_089 or sha256(manifest_data) != MANIFEST_SHA256:
+    if len(manifest_data) != 2086 or sha256(manifest_data) != MANIFEST_SHA256:
         raise RuntimeError("Source-part manifest digest changed")
     manifest = json.loads(manifest_data)
     expected_keys = {
@@ -88,14 +101,14 @@ def validate_fixture_root(root):
     if (not isinstance(manifest, dict) or set(manifest) != expected_keys
             or manifest.get("schema") != "seal.source-part-boundary-fixtures.v2"
             or manifest.get("syntheticOnly") is not True or manifest.get("sourcePartLimit") != 180
-            or manifest.get("requestBytes") != 68_928
-            or manifest.get("requestSha256") != "f420df59fd7dddfbdcb1b3aff576ba9d012154eef3f2926c7f39dace08e393e7"
+            or manifest.get("requestBytes") != 68925
+            or manifest.get("requestSha256") != "3bf1b46bdfe737a097e43cc1593c134713dbe1af3622a58dc6567779f68f142e"
             or manifest.get("memberCount") != 39 or manifest.get("requiredSignatures") != 94
             or manifest.get("sameCanonicalRequestForEveryCarrier") is not True
             or manifest.get("sourceBuilder") != "public-testnet-account-export-orchard-transparent-signing-round-v1"
             or manifest.get("referenceWallet") != "testnet-bip39-zero256-empty-passphrase-account-0"
             or manifest.get("sourceAccountExportSha256")
-            != "cc87997665c22b71a4fc139ffb8800997f5a97464ade3cf3a1b86bb99f25142d"
+            != "88865b90cba121464e44a12a854c75b1df67003e7b396ec9eebb64afec9737e7"
             or manifest.get("accountCommitment") != "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80"
             or manifest.get("reviewOracleSha256") != REVIEW_ORACLE_SHA256):
         raise RuntimeError("Invalid source-part manifest")
@@ -104,7 +117,7 @@ def validate_fixture_root(root):
             or not isinstance(ur_types["account"], str)):
         raise RuntimeError("Invalid source-part UR family manifest")
     namespace = ur_types["account"].removesuffix("-account")
-    if (not 3 <= len(namespace) <= 8
+    if (not 2 <= len(namespace) <= 8
             or any(character not in "abcdefghijklmnopqrstuvwxyz0123456789-"
                    for character in namespace)
             or ur_types["account"] != f"{namespace}-account"
@@ -144,13 +157,13 @@ def validate_fixture_root(root):
     if len(request) != manifest["requestBytes"] or sha256(request) != manifest["requestSha256"]:
         raise RuntimeError("Generated request identity changed")
     review_data = regular_bytes(root / "expected-review-oracle.json", 64 * 1024)
-    if len(review_data) != 33_792 or sha256(review_data) != REVIEW_ORACLE_SHA256:
+    if len(review_data) != 33791 or sha256(review_data) != REVIEW_ORACLE_SHA256:
         raise RuntimeError("Expected review identity changed")
     review = json.loads(review_data)
     if (not isinstance(review, dict)
             or review.get("schema") != "seal.signing-round-review-oracle.v1"
             or review.get("profile") != "signing_round_v1" or review.get("purpose") != "payment"
-            or review.get("reviewBinding") != "7e80459e4666a354e12ee7c3163bc5414498ab3cbcbdcbb7872562272f5762f3"
+            or review.get("reviewBinding") != "670bd19da05a560eb0a3242d6c6e8294cf6e32a4c5e73d18b5c5e7ea93d8acef"
             or not isinstance(review.get("members"), list) or len(review["members"]) != 39
             or sum(len(member.get("requiredSignatures", [])) for member in review["members"]) != 94):
         raise RuntimeError("Invalid expected source-part review oracle")

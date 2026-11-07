@@ -258,7 +258,7 @@ def verify_generated_request(case: ImmediateCase, directory: Path) -> tuple[dict
                           "scope": "companion_primary_cycle_configuration", "camera_measurement": False}:
         raise RuntimeError("Generated Immediate request metadata changed")
     namespace = metadata["account_ur_type"].removesuffix("-account")
-    if (not 3 <= len(namespace) <= 8
+    if (not 2 <= len(namespace) <= 8
             or metadata["request_ur_type"] != f"{namespace}-sign-request"
             or metadata["expected_response_ur_type"] != f"{namespace}-sign-response"):
         raise RuntimeError("Generated Immediate UR family identity changed")

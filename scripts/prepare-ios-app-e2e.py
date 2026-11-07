@@ -30,7 +30,7 @@ def _frozen_inputs(root_value):
     ur_types = manifest.get("urTypes") if isinstance(manifest, dict) else None
     namespace = manifest.get("protocolNamespace") if isinstance(manifest, dict) else None
     if (manifest.get("schema") != "vizor.vault-protocol-fixtures.v1"
-            or not isinstance(namespace, str) or not 3 <= len(namespace) <= 8
+            or not isinstance(namespace, str) or not 2 <= len(namespace) <= 8
             or any(character not in "abcdefghijklmnopqrstuvwxyz0123456789-"
                    for character in namespace)
             or not isinstance(runtime, dict)

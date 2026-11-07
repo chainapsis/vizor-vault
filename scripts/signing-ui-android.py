@@ -340,7 +340,7 @@ def apk_fixture_index(app_apk: Path) -> dict[str, dict]:
         if (not isinstance(ur_types, dict)
                 or set(ur_types) != {"account", "roundRequest", "roundResponse"}
                 or not isinstance(ur_types["account"], str)
-                or re.fullmatch(r"[a-z0-9-]{3,8}-account", ur_types["account"]) is None):
+                or re.fullmatch(r"[a-z0-9-]{2,8}-account", ur_types["account"]) is None):
             raise AdapterError("shared signing-round fixture UR family identity changed")
         namespace = ur_types["account"].removesuffix("-account")
         if (ur_types["roundRequest"] != f"{namespace}-round-request"

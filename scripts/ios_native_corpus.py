@@ -197,7 +197,7 @@ def load_corpus(root: Path = CORPUS_ROOT) -> tuple[tuple[CorpusCase, ...], dict[
             raise RuntimeError("Native corpus case identity changed")
         account_type = manifest.get("account_ur_type")
         namespace = account_type.removesuffix("-account") if isinstance(account_type, str) else ""
-        if (not 3 <= len(namespace) <= 8
+        if (not 2 <= len(namespace) <= 8
                 or manifest.get("request_ur_type") != f"{namespace}-sign-request"
                 or manifest.get("response_ur_type") != f"{namespace}-sign-response"):
             raise RuntimeError("Native corpus UR family identity changed")

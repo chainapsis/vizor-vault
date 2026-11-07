@@ -299,7 +299,7 @@ abstract class GenerateE2eAssets : DefaultTask() {
         }
         val requestType = protocol["requestUrType"] as? String ?: error("Missing request UR type")
         val namespace = requestType.removeSuffix("-sign-request")
-        check(namespace.matches(Regex("[a-z0-9-]{3,8}")) && requestType == "$namespace-sign-request")
+        check(namespace.matches(Regex("[a-z0-9-]{2,8}")) && requestType == "$namespace-sign-request")
         check(protocol["responseUrType"] == "$namespace-sign-response")
         check(protocol["maxFragmentCount"] == 128 && protocol["maxUrFragmentBytes"] == 4096)
         project.providers.environmentVariable("VAULT_PROTOCOL_V1_STAGED_ROOT").orNull?.let { staged ->
