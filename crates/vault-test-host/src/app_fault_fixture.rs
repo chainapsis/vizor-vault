@@ -188,7 +188,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         }),
     )?);
 
-    let malformed = vec![0xa1, 0x01, 0x01];
+    let malformed = vec![0xa1, 0x02, 0x00];
     let malformed_frames =
         frames_for_raw_envelope(&malformed, UrMessageType::SignRequest.as_str())?;
     let malformed_error = reassembly_error(&malformed_frames)?;
@@ -210,7 +210,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     )?);
 
     let mut maximum = vec![0_u8; MAX_ENVELOPE_BYTES];
-    maximum[..3].copy_from_slice(&[0xa1, 0x01, 0x01]);
+    maximum[..3].copy_from_slice(&[0xa1, 0x02, 0x00]);
     let maximum_frames = frames_for_raw_envelope(&maximum, UrMessageType::SignRequest.as_str())?;
     let maximum_error = reassembly_error(&maximum_frames)?;
     ensure!(
@@ -236,7 +236,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     )?);
 
     let mut over_maximum = vec![0_u8; MAX_ENVELOPE_BYTES + 1];
-    over_maximum[..3].copy_from_slice(&[0xa1, 0x01, 0x01]);
+    over_maximum[..3].copy_from_slice(&[0xa1, 0x02, 0x00]);
     let over_maximum_frames =
         frames_for_raw_envelope(&over_maximum, UrMessageType::SignRequest.as_str())?;
     let over_maximum_error = reassembly_error(&over_maximum_frames)?;
@@ -1619,7 +1619,7 @@ mod tests {
 
     #[test]
     fn raw_envelope_boundaries_reach_the_intended_terminal_errors() {
-        let malformed = vec![0xa1, 0x01, 0x01];
+        let malformed = vec![0xa1, 0x02, 0x00];
         let malformed_error = reassembly_error(
             &frames_for_raw_envelope(&malformed, UrMessageType::SignRequest.as_str()).unwrap(),
         )
@@ -1630,7 +1630,7 @@ mod tests {
         );
 
         let mut maximum = vec![0_u8; MAX_ENVELOPE_BYTES];
-        maximum[..3].copy_from_slice(&[0xa1, 0x01, 0x01]);
+        maximum[..3].copy_from_slice(&[0xa1, 0x02, 0x00]);
         let maximum_frames =
             frames_for_raw_envelope(&maximum, UrMessageType::SignRequest.as_str()).unwrap();
         let maximum_error = reassembly_error(&maximum_frames).unwrap();
@@ -1646,7 +1646,7 @@ mod tests {
         );
 
         let mut over_maximum = vec![0_u8; MAX_ENVELOPE_BYTES + 1];
-        over_maximum[..3].copy_from_slice(&[0xa1, 0x01, 0x01]);
+        over_maximum[..3].copy_from_slice(&[0xa1, 0x02, 0x00]);
         assert_eq!(
             reassembly_error(
                 &frames_for_raw_envelope(&over_maximum, UrMessageType::SignRequest.as_str(),)

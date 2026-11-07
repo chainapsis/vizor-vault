@@ -6,5 +6,5 @@
   "name": "unsupported-orchard-pool",
   "pczt_artifact": "negative/unsupported-orchard-pool.pczt",
   "request_artifact": "negative/unsupported-orchard-pool-request.cbor",
-  "request_digest": "3ebb45bec4b333fae9de39723b2be1d5e6010968e3c485028e5d3e46e0d709ed"
+  "request_digest": "ad10200e1287e2c120243ea8e37b2d486e65ed39119488f19b581cbe815d5206"
 }

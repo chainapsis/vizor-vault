@@ -5,15 +5,15 @@
     "producer_artifacts": "retained from the original producer source"
   },
   "account_index": 0,
-  "account_ur_type": "zos-account",
+  "account_ur_type": "vv-account",
   "admission": "public O/T producer/response/optional proof evidence only; durable funding/RPC, paired-device and named-chain gates remain separate",
   "base_account_commitment": "2d76d597363efbeff47247e7d3f408fc0036147f031e65cc01f151270b1d4297",
   "compact_source": "exact native signing request payload, with private owner marker absent; wallet-held original owner retained",
   "files": {
     "account": {
-      "bytes": 383,
+      "bytes": 381,
       "path": "account-export.cbor",
-      "sha256": "c1ce496b0cbe804bc55fd5f23321ffd58a0abc0e8a791c726ad4b0dfa8369491"
+      "sha256": "e37864ca37a364cde6f93a31db8f7feac24960302f4f7a891793fb2b48ccc112"
     },
     "compact": {
       "bytes": 3155,
@@ -36,14 +36,14 @@
       "sha256": "92bdfbccd71f5dd1e083fa4d9d604b5e85ebde0a79e8e88045cec7a31c14608d"
     },
     "request": {
-      "bytes": 3269,
+      "bytes": 3267,
       "path": "request.cbor",
-      "sha256": "578939d88e8c14593e0b38d08c5f198cdacea023d2adc6b07c6210821f8c6beb"
+      "sha256": "9cea243801ee1956c0f808cee8c66eb9afceeaa656228f5e56ad33824b07c8be"
     },
     "response": {
-      "bytes": 288,
+      "bytes": 281,
       "path": "response.cbor",
-      "sha256": "3f25e1bbd5335d12f1d395c7be9844d4adfd0ccdab013c4f0b38759b637c769a"
+      "sha256": "ef95f88e33b79c8cfd54a85531ca2c95b04c2dc4eb9ee5c73beab5214e2f3fba"
     },
     "signed": {
       "bytes": 9756,
@@ -96,8 +96,8 @@
   },
   "public_entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
   "public_seed_kind": "BIP39 zero256 entropy,24 words,empty passphrase,64-byte derived seed; actual native network key derivation",
-  "request_ur_type": "zos-sign-request",
-  "response_ur_type": "zos-sign-response",
+  "request_ur_type": "vv-sign-request",
+  "response_ur_type": "vv-sign-response",
   "review": {
     "action_counts": [
       {

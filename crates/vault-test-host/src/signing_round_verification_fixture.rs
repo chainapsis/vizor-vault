@@ -1206,37 +1206,30 @@ fn verify_response(
         request,
         expectations.aggregate,
         AcceptedPrefixDigest::new(expectations.prefix),
-        expectations.review_hashes,
     )?;
-    for (((member, child), (_, review_hash)), (review_ordinal, live_review)) in members
-        .iter()
-        .zip(decoded.children())
-        .zip(expectations.review_hashes)
-        .zip(expectations.member_reviews)
+    for (((member, child), (expected_ordinal, _review_hash)), (review_ordinal, live_review)) in
+        members
+            .iter()
+            .zip(decoded.children())
+            .zip(expectations.review_hashes)
+            .zip(expectations.member_reviews)
     {
-        ensure!(
-            *review_ordinal == child.global_ordinal(),
-            "live review ordinal"
-        );
+        ensure!(*review_ordinal == *expected_ordinal, "live review ordinal");
         if child
-            .response()
-            .signatures
+            .signatures()
             .iter()
             .any(|s| s.pool == PoolId::Transparent)
         {
             verify_transparent_signatures(
                 member,
                 request,
+                *expected_ordinal,
                 child,
                 live_review,
                 expectations.pairing,
             )?;
         } else {
-            ensure!(
-                child.response().review_hash == *review_hash,
-                "shielded review hash"
-            );
-            verify_shielded_signatures(member, request, child, live_review)?;
+            verify_shielded_signatures(member, request, *expected_ordinal, child, live_review)?;
         }
     }
     Ok(())
@@ -1403,7 +1396,7 @@ pub fn verify_captured_signing_round_response_at(
                 signature_count: response
                     .children()
                     .iter()
-                    .map(|child| child.response().signatures.len())
+                    .map(|child| child.signatures().len())
                     .sum(),
             });
             break;
@@ -1442,11 +1435,12 @@ pub fn verify_captured_signing_round_response_at(
 fn verify_transparent_signatures(
     member: &MemberCapture,
     request: &SigningRoundRequest,
+    ordinal: u32,
     child: &vault_protocol::signing_round::SigningRoundResponseItem,
     live_review: &SpendReviewV2,
     pairing: &vault_protocol::AccountExport,
 ) -> Result<()> {
-    let req = child_request(request, child.global_ordinal())?;
+    let req = child_request(request, ordinal)?;
     ensure!(
         signer_view_bytes(&member.original)? == member.signer,
         "original signer view"
@@ -1481,13 +1475,12 @@ fn verify_transparent_signatures(
         })
         .collect::<Vec<_>>();
     let actual = child
-        .response()
-        .signatures
+        .signatures()
         .iter()
         .map(|signature| (signature.pool, signature.action_index))
         .collect::<Vec<_>>();
     ensure!(actual == expected, "transparent signature coordinates");
-    for actual in &child.response().signatures {
+    for actual in child.signatures() {
         ensure!(
             actual.pool == PoolId::Transparent,
             "transparent response pool"
@@ -1542,10 +1535,11 @@ fn verify_transparent_signatures(
 fn verify_shielded_signatures(
     member: &MemberCapture,
     request: &SigningRoundRequest,
+    ordinal: u32,
     child: &vault_protocol::signing_round::SigningRoundResponseItem,
     live_review: &SpendReviewV2,
 ) -> Result<()> {
-    let req = child_request(request, child.global_ordinal())?;
+    let req = child_request(request, ordinal)?;
     ensure!(
         signer_view_bytes(&member.original)? == member.signer,
         "original signer view"
@@ -1570,13 +1564,12 @@ fn verify_shielded_signatures(
         })
         .collect::<Result<BTreeSet<_>>>()?;
     let actual = child
-        .response()
-        .signatures
+        .signatures()
         .iter()
         .map(|signature| (signature.pool as u8, signature.action_index))
         .collect::<BTreeSet<_>>();
     ensure!(
-        actual.len() == child.response().signatures.len() && actual == expected,
+        actual.len() == child.signatures().len() && actual == expected,
         "shielded signature coordinates"
     );
     let baseline = extract_orchard_spend_auth_signatures(&original);
@@ -1596,8 +1589,7 @@ fn verify_shielded_signatures(
         })
         .collect::<BTreeMap<_, _>>();
     let response_map = child
-        .response()
-        .signatures
+        .signatures()
         .iter()
         .map(|signature| {
             (
@@ -1608,7 +1600,7 @@ fn verify_shielded_signatures(
         .collect::<BTreeMap<_, _>>();
     ensure!(
         baseline_map.len() == baseline.len()
-            && response_map.len() == child.response().signatures.len()
+            && response_map.len() == child.signatures().len()
             && baseline_map
                 .keys()
                 .all(|location| !actual.contains(location)),
@@ -1620,7 +1612,7 @@ fn verify_shielded_signatures(
         signer.shielded_sighash() == live_review.shielded_sighash,
         "shielded Compact sighash"
     );
-    for signature in &child.response().signatures {
+    for signature in child.signatures() {
         let pool = match signature.pool {
             PoolId::Orchard => orchard::ValuePool::Orchard,
             PoolId::Ironwood => orchard::ValuePool::Ironwood,
@@ -2175,7 +2167,7 @@ mod tests {
 
         fn signature_start(bytes: &[u8]) -> usize {
             let response = SigningRoundResponse::decode(bytes).unwrap();
-            let signature = &response.children()[0].response().signatures[0].signature;
+            let signature = &response.children()[0].signatures()[0].signature;
             let offsets = bytes
                 .windows(signature.len())
                 .enumerate()

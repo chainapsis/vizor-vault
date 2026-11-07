@@ -6,5 +6,5 @@
   "name": "nonowned-change",
   "pczt_artifact": "negative/nonowned-change.pczt",
   "request_artifact": "negative/nonowned-change-request.cbor",
-  "request_digest": "30e2f653c4afe57b42b250c7e4a62770735f2ab37b9d121bbcbaf459d3909cf3"
+  "request_digest": "38d1f5265e0e6b113b2ff5563bf26b9de58a14afeb08abcbd456378960350236"
 }

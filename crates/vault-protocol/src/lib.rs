@@ -1977,7 +1977,6 @@ pub enum Error {
     InvalidLogicalManifest(&'static str),
     InvalidSigningRound(&'static str),
     InvalidTransparentOperation(&'static str),
-    UnsupportedVersion(u8),
     InvalidAccountIndex(u32),
     UnsupportedRequest,
     ResourceLimit,

@@ -83,7 +83,7 @@ fn message_version_precedes_v1_defined_keys_for_every_ur_family() {
         (UrMessageType::RoundRequest, 11),
         (UrMessageType::RoundResponse, 11),
     ] {
-        for (version, expected) in [(2, Error::UnsupportedVersion(2)), (1, Error::CborShape)] {
+        for (version, expected) in [(2, Error::CborShape), (1, Error::CborShape)] {
             let body = [0xa2, 1, version, new_key, 0];
             assert_eq!(
                 Message::decode_for_ur_type(kind.as_str(), &body),
@@ -109,7 +109,7 @@ fn future_version_does_not_use_v1_child_schemas_but_requires_canonical_bounded_c
     let future = [0xa3, 1, 2, 9, 0, 11, 0];
     assert_eq!(
         vault_protocol::signing_round::SigningRoundRequest::decode(&future),
-        Err(Error::UnsupportedVersion(2)),
+        Err(Error::CborShape),
     );
     for (body, expected) in [
         (&[0xa2, 1, 2, 11, 0, 0][..], Error::TrailingCbor),

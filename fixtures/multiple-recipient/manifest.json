@@ -4,15 +4,15 @@
     "authority": "public raw 32-byte 0x53 seed, account 0",
     "producer_artifacts": "retained from the original producer source"
   },
-  "account_ur_type": "zos-account",
+  "account_ur_type": "vv-account",
   "activation": {
     "companion_mobile": "closed",
     "signer_mobile": "closed"
   },
   "artifacts": {
     "account-export.cbor": {
-      "bytes": 387,
-      "sha256": "9cc37d419bb33f364290b4ae367d65433c810eab51e7a86e2e30acdc404caac0"
+      "bytes": 385,
+      "sha256": "1364cb650e9426a431c1789fac7de7f70c59f418577eabf735a333f0c0c320a6"
     },
     "addresses.json": {
       "bytes": 622,
@@ -31,12 +31,12 @@
       "sha256": "819cae3c919f525f08dffc6dc17cbfc90a767d1cab23dabed2e218e077cf3578"
     },
     "request.cbor": {
-      "bytes": 3650,
-      "sha256": "e9c70eabab70f21a1fc7dea66c8c8d77eda5acdbe07cc731652de48680d01fb6"
+      "bytes": 3648,
+      "sha256": "7e9b342ad54a72bec8ea47c532053033f393f093daaaf4989a2499c228ce80f8"
     },
     "response.cbor": {
-      "bytes": 219,
-      "sha256": "24e976543f48b94fc79a67a2a51fd3c930c6b6eeee24d409093720b262684d25"
+      "bytes": 212,
+      "sha256": "8a0876b57bcf1bf3755ac82408ed271a594c9f161fab6df728e9d12126be0a34"
     },
     "review.json": {
       "bytes": 32729,
@@ -51,8 +51,8 @@
     "account_commitment": "89491aeb2f6e3b65c4a58fc87ed60c8e13ce045f5494d592a76c4763609db9a9",
     "effect_hash": "36c8768a19f7eb3d91986079fe00173f8c294fbfc537e2ae09dfd3bbc7f3e821",
     "final_txid": "36c8768a19f7eb3d91986079fe00173f8c294fbfc537e2ae09dfd3bbc7f3e821",
-    "request_digest": "8d17a4f9b598c87bb15d82862f96f416eab8fa8519eb60da8cecf0b25d08e837",
-    "review_hash": "c642ff6cc58b558faa4a1ca2c1b921c711812fb0bdce07db3931f8f5fc1961bd"
+    "request_digest": "3faaabb1152970e4315d87e010a7d3e28c7147ce0f0a199f7735c913e53102e0",
+    "review_hash": "b7aeedeb6855d1914bb6128426c80d07f5c75e03f580048eaa279b22cfda201a"
   },
   "fixture": {
     "action_count": 5,
@@ -88,8 +88,8 @@
     },
     "transaction_version": 6
   },
-  "request_ur_type": "zos-sign-request",
-  "response_ur_type": "zos-sign-response",
+  "request_ur_type": "vv-sign-request",
+  "response_ur_type": "vv-sign-response",
   "schema": "seal-multiple-recipient-host-vector-v1",
   "synthetic_only": true,
   "synthetic_seed_public": true,

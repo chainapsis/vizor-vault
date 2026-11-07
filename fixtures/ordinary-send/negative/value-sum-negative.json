@@ -6,5 +6,5 @@
   "name": "value-sum-negative",
   "pczt_artifact": "negative/value-sum-negative.pczt",
   "request_artifact": "negative/value-sum-negative-request.cbor",
-  "request_digest": "165d502e78f1621ccc3d63f8db73cffeec0c98879e773fdeaf7a3840560b98f2"
+  "request_digest": "7ec3059d39f502daf10925c38ef9858f9c2cecbd274dba2de68977233b4c5e98"
 }

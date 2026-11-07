@@ -192,12 +192,7 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
         .enumerate()
     {
         let request = request_child.request();
-        let source = source_item.response();
-        ensure!(
-            source_item.global_ordinal() == request_child.global_ordinal()
-                && source.request_id == request.request_id,
-            "{label}: response child identity differs"
-        );
+        let source = source_item.signatures();
         ensure!(
             review_ordinal == u32::try_from(ordinal)?,
             "{label}: validator review ordinal differs"
@@ -207,9 +202,9 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
             account.account_commitment,
             request.request_digest,
             review_hash,
-            source.signatures.clone(),
+            source.to_vec(),
         )?;
-        response_items.push(SigningRoundResponseItem::new(review_ordinal, response));
+        response_items.push(SigningRoundResponseItem::new((response).signatures));
     }
     let response =
         SigningRoundResponse::new(&request, aggregate_review_hash, prefix, response_items)?;

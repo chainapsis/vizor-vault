@@ -1,9 +1,9 @@
 {
-  "account_ur_type": "zos-account",
+  "account_ur_type": "vv-account",
   "files": {
     "account.cbor": {
-      "bytes": 383,
-      "sha256": "c1ce496b0cbe804bc55fd5f23321ffd58a0abc0e8a791c726ad4b0dfa8369491"
+      "bytes": 381,
+      "sha256": "e37864ca37a364cde6f93a31db8f7feac24960302f4f7a891793fb2b48ccc112"
     },
     "base.pczt": {
       "bytes": 4980,
@@ -18,16 +18,16 @@
       "sha256": "32d32032d12f7380a07ff4e4202efc1943ad786919b43dbd21ec580a5da133c8"
     },
     "request-frames.json": {
-      "bytes": 3809,
-      "sha256": "a791d444f1093cad58c5769fa5021af40103e271f3d7403ca9ba5258c89bc086"
+      "bytes": 3800,
+      "sha256": "de88bd28b5d713df1e7dac274923db512224f3dda8cb40767262625208c21e2f"
     },
     "request.cbor": {
-      "bytes": 1803,
-      "sha256": "7519ea6f5cdbdcd0ab4cb15a3c169994760769582f1f525dc1fe0b36766080b3"
+      "bytes": 1800,
+      "sha256": "1878f93708e4831cc3feadfceddf3df4c724ae1fe88f263d05a82a194f323aa4"
     },
     "response.cbor": {
-      "bytes": 403,
-      "sha256": "335a29345fb40aff5627cdbb67dce8b20f98cc12fb5eac2f4ca4c4594dabef8b"
+      "bytes": 287,
+      "sha256": "7eec4f45f4aad57001bde72f1ecd516f4ccb29d8653067ccf4558ca22ea148a9"
     },
     "review.json": {
       "bytes": 834,
@@ -66,8 +66,8 @@
     "response": "retained valid signatures rebound to current validator review and round hashes",
     "source": "removed unreleased kind-15 wrapper"
   },
-  "request_ur_type": "zos-round-request",
-  "response_ur_type": "zos-round-response",
+  "request_ur_type": "vv-round-request",
+  "response_ur_type": "vv-round-response",
   "synthetic_only": true,
   "tex_source_restriction": false
 }

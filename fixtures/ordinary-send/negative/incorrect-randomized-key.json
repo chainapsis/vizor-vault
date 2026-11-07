@@ -6,5 +6,5 @@
   "name": "incorrect-randomized-key",
   "pczt_artifact": "negative/incorrect-randomized-key.pczt",
   "request_artifact": "negative/incorrect-randomized-key-request.cbor",
-  "request_digest": "76e38b62aeae2b5449ae0a6addc8ed917e77b649e05fae600f461a1c3be70201"
+  "request_digest": "7ea357f2f532aaa8366b749bc8e422fcae58c435049ecd13852344761ed0c3f8"
 }

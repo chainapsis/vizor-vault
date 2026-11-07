@@ -157,7 +157,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
             expected_packet_category: "invalid_input",
             protocol_terminal: Some("structural_error".to_owned()),
             expected_review: None,
-            source_relation: "synthetic version-only sign-request map with trailing bytes",
+            source_relation: "synthetic incomplete sign-request map with trailing bytes",
         },
         Carrier {
             id: "envelope-over-limit",
@@ -171,7 +171,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
                 Error::ClaimedMessageLength((MAX_ENVELOPE_BYTES + 1) as u32)
             )),
             expected_review: None,
-            source_relation: "synthetic version-only sign-request map one byte above the cap",
+            source_relation: "synthetic incomplete sign-request map one byte above the cap",
         },
     ];
 
@@ -324,7 +324,7 @@ fn ensure_economic_invariance(source: &SpendReviewV2, boundary: &SpendReviewV2) 
 
 fn raw_sign_request_envelope(source: &SigningRequest, pczt: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(pczt.len() + 128);
-    bytes.extend_from_slice(&[0xa6, 0x01, 0x01, 0x02, 0x58, 0x20]);
+    bytes.extend_from_slice(&[0xa5, 0x02, 0x58, 0x20]);
     bytes.extend_from_slice(source.request_id.as_bytes());
     bytes.extend_from_slice(&[0x03, source.network as u8, 0x04, 0x58, 0x20]);
     bytes.extend_from_slice(source.account_commitment.as_bytes());
@@ -338,7 +338,7 @@ fn raw_sign_request_envelope(source: &SigningRequest, pczt: &[u8]) -> Vec<u8> {
 
 fn raw_structural_envelope(length: usize) -> Vec<u8> {
     let mut bytes = vec![0; length];
-    bytes[..3].copy_from_slice(&[0xa1, 0x01, 0x01]);
+    bytes[..3].copy_from_slice(&[0xa1, 0x02, 0x00]);
     bytes
 }
 

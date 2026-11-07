@@ -112,7 +112,6 @@ fn response(
                         account_commitment: r.account_commitment,
                         request_digest: r.request_digest,
                         review_hash,
-                        software_version: None,
                         signatures: vec![ActionSignature {
                             pool: PoolId::Ironwood,
                             action_index: 0,

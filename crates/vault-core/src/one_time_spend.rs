@@ -100,8 +100,8 @@ mod tests {
     fn descriptor_is_exact_and_keeps_the_full_index() {
         for purpose in [0, 1] {
             for index in [0, 1, u64::MAX - 1, u64::MAX] {
-                let mut bytes = [1, purpose, 0, 0, 0, 0, 0, 0, 0, 0];
-                bytes[2..].copy_from_slice(&index.to_le_bytes());
+                let mut bytes = [purpose, 0, 0, 0, 0, 0, 0, 0, 0];
+                bytes[1..].copy_from_slice(&index.to_le_bytes());
                 let hint = InputHint::decode(&bytes).unwrap();
                 assert_eq!(hint.key.index(), index);
                 assert_eq!(
@@ -112,12 +112,12 @@ mod tests {
                         AddressSourceV2::OneTime
                     }
                 );
-                assert!(InputHint::decode(&bytes[..9]).is_err());
+                assert!(InputHint::decode(&bytes[..8]).is_err());
                 assert!(InputHint::decode(&[bytes.as_slice(), &[0]].concat()).is_err());
             }
         }
-        for (version, purpose) in [(0, 0), (2, 1), (1, 2), (1, 255)] {
-            assert!(InputHint::decode(&[version, purpose, 0, 0, 0, 0, 0, 0, 0, 0]).is_err());
+        for purpose in [2, 255] {
+            assert!(InputHint::decode(&[purpose, 0, 0, 0, 0, 0, 0, 0, 0]).is_err());
         }
     }
     fn account_context() -> AccountContext {
@@ -206,7 +206,7 @@ mod tests {
             spend["recipient"] = serde_json::json!(recipient.to_raw_address_bytes().to_vec());
             spend["fvk"] = serde_json::json!(fvk.to_bytes().to_vec());
             spend["nullifier"] = serde_json::json!(note.nullifier(&fvk).to_bytes());
-            let mut tag = vec![1, purpose];
+            let mut tag = vec![purpose];
             tag.extend_from_slice(&index.to_le_bytes());
             spend["proprietary"][key()] = serde_json::json!(tag);
         }
@@ -534,7 +534,7 @@ mod tests {
     fn dummy_orchard_and_governance_inputs_cannot_use_the_descriptor() {
         use serde_json::json;
         let account = account_context();
-        let tag = json!([1, 1, 9, 0, 0, 0, 0, 0, 0, 0]);
+        let tag = json!([1, 9, 0, 0, 0, 0, 0, 0, 0]);
         for (name, pool, dummy) in [
             ("ordinary-positive-change", "ironwood", true),
             ("v5-orchard-to-transparent", "orchard", false),
@@ -680,7 +680,7 @@ mod tests {
         {
             let (fvk, recipient) = match purposes[i] {
                 Some(purpose) => {
-                    let mut tag = vec![1, purpose];
+                    let mut tag = vec![purpose];
                     tag.extend_from_slice(&(i as u64).to_le_bytes());
                     let hint = InputHint::decode(&tag).unwrap();
                     let derived = hint.derive(&account.orchard_fvk).unwrap();

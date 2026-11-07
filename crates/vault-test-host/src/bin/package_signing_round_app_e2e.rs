@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use vault_protocol::{
-    Message, UrFragmentEncoder, UrMessageType, current_software_version,
+    Message, UrFragmentEncoder, UrMessageType,
     signing_round::{SigningRoundRequest, SigningRoundRequestReassembler},
 };
 
@@ -240,45 +240,17 @@ fn annotate_native_account_exports(
 }
 
 fn annotate_native_account_export(source: &[u8]) -> Result<Vec<u8>> {
-    let Message::AccountExport(original) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), source)
-            .context("decode packaged account export")?
-    else {
-        bail!("packaged account export decoded as another message type")
-    };
+    let message = Message::decode_for_ur_type(UrMessageType::Account.as_str(), source)
+        .context("decode packaged account export")?;
     ensure!(
-        original.software_version.is_none(),
-        "source account export unexpectedly carries software version"
-    );
-
-    let annotated = original
-        .clone()
-        .with_software_version(Some(current_software_version()));
-    ensure!(
-        original == annotated,
-        "account identity changed while annotating"
+        matches!(message, Message::AccountExport(_)),
+        "packaged account type"
     );
     ensure!(
-        original.display_name == annotated.display_name,
-        "account display name changed while annotating"
+        message.encode()? == source,
+        "packaged account bytes changed"
     );
-    let encoded = Message::AccountExport(annotated.clone()).encode()?;
-    let Message::AccountExport(round_trip) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &encoded)?
-    else {
-        bail!("annotated account export decoded as another message type")
-    };
-    ensure!(
-        round_trip == original
-            && round_trip.display_name == original.display_name
-            && round_trip.software_version == Some(current_software_version()),
-        "annotated account export changed semantic identity"
-    );
-    ensure!(
-        Message::AccountExport(round_trip.with_software_version(None)).encode()? == source,
-        "software version was not the only account export change"
-    );
-    Ok(encoded)
+    Ok(source.to_vec())
 }
 
 fn copy_checked(
@@ -321,7 +293,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn packaged_native_accounts_add_only_current_software_version() {
+    fn packaged_native_accounts_preserve_canonical_bytes() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../vault-core/tests/fixtures/signing-round-v1");
         let output = tempfile::tempdir().unwrap();
@@ -347,7 +319,7 @@ mod tests {
             else {
                 panic!("account fixture decoded as another message type")
             };
-            assert_eq!(account.software_version, Some(current_software_version()));
+            assert_eq!(Message::AccountExport(account).encode().unwrap(), bytes);
         }
     }
 }

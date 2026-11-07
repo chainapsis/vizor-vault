@@ -988,6 +988,7 @@ pub fn verify_response_capture(
         limits(),
     )
     .map_err(|error| anyhow::anyhow!("core request admission: {error:?}"))?;
+    let review_hashes = prepared.member_review_hashes().collect::<Vec<_>>();
     let verified = prepared
         .verify_response(&response_bytes)
         .map_err(|error| anyhow::anyhow!("response verification: {error:?}"))?;
@@ -1004,13 +1005,11 @@ pub fn verify_response_capture(
         .enumerate()
     {
         ensure!(
-            request_child.global_ordinal() == index as u32
-                && response_child.global_ordinal() == index as u32
-                && original_metadata.ordinal == index,
+            request_child.global_ordinal() == index as u32 && original_metadata.ordinal == index,
             "response/original order mismatch"
         );
         ensure!(
-            response_child.response().signatures.len() == original_metadata.required_signatures,
+            response_child.signatures().len() == original_metadata.required_signatures,
             "response signature count mismatch"
         );
         ensure!(
@@ -1028,7 +1027,13 @@ pub fn verify_response_capture(
         verify_original_application(
             &original,
             request_child.request(),
-            response_child.response(),
+            &SigningResponse::new(
+                request_child.request().request_id,
+                request_child.request().account_commitment,
+                request_child.request().request_digest,
+                review_hashes[index].1,
+                response_child.signatures().to_vec(),
+            )?,
         )?;
     }
     let measurement: serde_json::Value =
@@ -1039,7 +1044,7 @@ pub fn verify_response_capture(
             == response
                 .children()
                 .iter()
-                .map(|child| child.response().signatures.len())
+                .map(|child| child.signatures().len())
                 .sum::<usize>(),
         "metadata signature count mismatch"
     );
@@ -1195,7 +1200,7 @@ fn build_signed_test_response(
             review_hashes[ordinal].1,
             signatures,
         )?;
-        children.push(SigningRoundResponseItem::new(ordinal as u32, response));
+        children.push(SigningRoundResponseItem::new(signatures));
     }
     Ok(SigningRoundResponse::new(
         &shape.request,
@@ -1450,11 +1455,11 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(index, child)| {
-                let mut response = child.response().clone();
+                let mut signatures = child.signatures().to_vec();
                 if index == 0 {
-                    response.signatures[0].signature[0] ^= 1;
+                    signatures[0].signature[0] ^= 1;
                 }
-                SigningRoundResponseItem::new(child.global_ordinal(), response)
+                SigningRoundResponseItem::new(signatures)
             })
             .collect::<Vec<_>>();
         let wrong = SigningRoundResponse::new(
@@ -1474,9 +1479,7 @@ mod tests {
         let mut reordered = response
             .children()
             .iter()
-            .map(|child| {
-                SigningRoundResponseItem::new(child.global_ordinal(), child.response().clone())
-            })
+            .map(|child| SigningRoundResponseItem::new(child.signatures().to_vec()))
             .collect::<Vec<_>>();
         reordered.swap(0, 1);
         assert!(
@@ -1492,9 +1495,7 @@ mod tests {
             .children()
             .iter()
             .take(response.children().len() - 1)
-            .map(|child| {
-                SigningRoundResponseItem::new(child.global_ordinal(), child.response().clone())
-            })
+            .map(|child| SigningRoundResponseItem::new(child.signatures().to_vec()))
             .collect();
         assert!(
             SigningRoundResponse::new(

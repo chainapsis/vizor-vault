@@ -100,6 +100,6 @@ fn each_typed_family_rejects_an_independent_version_change() {
     body[2] = 2;
     assert_eq!(
         Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), &body),
-        Err(Error::UnsupportedVersion(2)),
+        Err(Error::CborShape),
     );
 }

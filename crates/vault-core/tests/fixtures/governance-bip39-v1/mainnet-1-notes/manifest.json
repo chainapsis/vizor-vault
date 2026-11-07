@@ -1,9 +1,9 @@
 {
   "account_commitment_hex": "2d76d597363efbeff47247e7d3f408fc0036147f031e65cc01f151270b1d4297",
   "account_export": {
-    "bytes": 383,
+    "bytes": 381,
     "path": "account-export.cbor",
-    "sha256": "c1ce496b0cbe804bc55fd5f23321ffd58a0abc0e8a791c726ad4b0dfa8369491"
+    "sha256": "e37864ca37a364cde6f93a31db8f7feac24960302f4f7a891793fb2b48ccc112"
   },
   "account_export_derivation": {
     "account_export": "derived by the current VaultMaterial semantic account export",
@@ -11,7 +11,7 @@
     "producer_artifacts": "retained from the original producer source"
   },
   "account_index": 0,
-  "account_ur_type": "zos-account",
+  "account_ur_type": "vv-account",
   "account_uuid": "c05721c9-2281-486c-9434-35583079a6d0",
   "bundle_policy": {
     "bundle_addition_threshold_zatoshi": null,

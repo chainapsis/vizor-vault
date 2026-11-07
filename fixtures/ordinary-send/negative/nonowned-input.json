@@ -6,5 +6,5 @@
   "name": "nonowned-input",
   "pczt_artifact": "negative/nonowned-input.pczt",
   "request_artifact": "negative/nonowned-input-request.cbor",
-  "request_digest": "db85892eaf3aa8ded1be815dc8af8a7c89be2a1d183c28525be7aeed1a7fea10"
+  "request_digest": "abe67fcf8c5ea4ece24ffe265e2af12f16211000fc4b6886c1b973cef66e7fbd"
 }

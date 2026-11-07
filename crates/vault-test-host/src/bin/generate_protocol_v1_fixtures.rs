@@ -4,6 +4,9 @@
 //! pre-v1 fixture reader in the host-only transition binary and never links it
 //! into the protocol or signer crates.
 
+#[path = "support/public_wire_inputs.rs"]
+mod public_wire_inputs;
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -77,10 +80,18 @@ fn main() -> Result<()> {
     ensure!(!stage.exists(), "fixture staging path already exists");
 
     let result = (|| {
-        stage_existing_public_families(&source_root, &stage)?;
+        let inputs = parent.join(format!(".protocol-public-inputs-{}", std::process::id()));
+        public_wire_inputs::stage(&source_root, &inputs)?;
+        stage_existing_public_families(&source_root, &inputs, &stage)?;
         stage_generated_families(&source_root, &stage)?;
         stage_one_time_requests(&source_root, &stage)?;
-        stage_retained_transparent_rounds(&source_root, &stage)?;
+        stage_retained_transparent_rounds(&source_root, &inputs, &stage)?;
+        run_host_producer(
+            &source_root,
+            "companion-account-vectors",
+            &[],
+            &stage.join("fixtures/companion-account/vectors.json"),
+        )?;
         stage_runtime_inputs(&source_root, &stage)?;
         write_root_manifest(&stage)?;
         publish_without_replacement(&stage, &destination)
@@ -91,7 +102,7 @@ fn main() -> Result<()> {
     result
 }
 
-fn stage_existing_public_families(source_root: &Path, stage: &Path) -> Result<()> {
+fn stage_existing_public_families(source_root: &Path, inputs: &Path, stage: &Path) -> Result<()> {
     let status = Command::new("cargo")
         .current_dir(source_root)
         .env("VAULT_PROTOCOL_V1_STAGED_ROOT", stage)
@@ -105,7 +116,7 @@ fn stage_existing_public_families(source_root: &Path, stage: &Path) -> Result<()
             "stage_protocol_v1_source_fixtures",
             "--",
         ])
-        .arg(source_root)
+        .arg(inputs)
         .arg(stage)
         .stdin(Stdio::null())
         .status()
@@ -206,7 +217,11 @@ fn stage_one_time_requests(source_root: &Path, stage: &Path) -> Result<()> {
     Ok(())
 }
 
-fn stage_retained_transparent_rounds(source_root: &Path, stage: &Path) -> Result<()> {
+fn stage_retained_transparent_rounds(
+    source_root: &Path,
+    inputs: &Path,
+    stage: &Path,
+) -> Result<()> {
     let status = Command::new("cargo")
         .current_dir(source_root)
         .args([
@@ -219,7 +234,7 @@ fn stage_retained_transparent_rounds(source_root: &Path, stage: &Path) -> Result
             "stage_protocol_v1_transparent_rounds",
             "--",
         ])
-        .arg(source_root)
+        .arg(inputs)
         .arg(stage)
         .stdin(Stdio::null())
         .status()

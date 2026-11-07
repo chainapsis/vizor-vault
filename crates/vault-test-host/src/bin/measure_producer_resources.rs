@@ -804,10 +804,7 @@ fn measure_round(
             *node.validated.review_hash(),
             signatures,
         )?;
-        response_items.push(SigningRoundResponseItem::new(
-            (start + offset) as u32,
-            response,
-        ));
+        response_items.push(SigningRoundResponseItem::new((response).signatures));
     }
     let response = SigningRoundResponse::new(
         &request,

@@ -8,33 +8,33 @@
     {
       "fixture": "direct-canonical",
       "manifest": {
-        "bytes": 6387,
+        "bytes": 6385,
         "path": "manifest.json",
-        "sha256": "ed6581b06c2deb26a35b9919c473aa22ececa48d6860341066bc981744553924"
+        "sha256": "b2549aded2222d9c71c7e6d1c94c2094a14cea2c41a8b7891941fff956bcec93"
       }
     },
     {
       "fixture": "consolidation",
       "manifest": {
-        "bytes": 10922,
+        "bytes": 10920,
         "path": "manifest.json",
-        "sha256": "6579f2b95566361cbe74913b7aa2df98bc27f821896c6de13cb434eeae0b11c2"
+        "sha256": "e3ff398ef42e02cfc065f5a39aa65a7e85566a687c48dde0df37db06ee4b2cda"
       }
     },
     {
       "fixture": "fanout",
       "manifest": {
-        "bytes": 30407,
+        "bytes": 30405,
         "path": "manifest.json",
-        "sha256": "cdf4a73cd665e3ae648148439d578431df17062ce9123579ebe29dbf0e935056"
+        "sha256": "ba1b82238e41a626290c0cebe78c74264d38f6c7971b032d1323585bea3b5ec7"
       }
     },
     {
       "fixture": "multi-stage",
       "manifest": {
-        "bytes": 109150,
+        "bytes": 109148,
         "path": "manifest.json",
-        "sha256": "1da9502408bbfb2f966f12adac2a61db09a30c1bd925210a8fcbf8412abed176"
+        "sha256": "d978cc6b2a4ecdadab88988abc89a5bc85be1a3d9b64732a3c23e681fec18345"
       }
     }
   ],

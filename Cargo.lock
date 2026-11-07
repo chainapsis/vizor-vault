@@ -2141,6 +2141,7 @@ dependencies = [
  "incrementalmerkletree",
  "keystone-ur",
  "libc",
+ "minicbor",
  "nonempty",
  "postcard",
  "qrcode",

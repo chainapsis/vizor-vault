@@ -992,7 +992,6 @@ fn generate(destination: PathBuf) -> Result<()> {
         request_digest: signed.response.request_digest,
         review_hash: signed.response.review_hash,
         signatures: foreign_bound_response.signatures,
-        software_version: signed.response.software_version,
     };
     let foreign_error = verify_and_finalize(
         &fixture.proven_pczt,

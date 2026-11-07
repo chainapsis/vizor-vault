@@ -73,14 +73,24 @@ pub fn write_vault_account_context_fixture(destination: &Path) -> Result<()> {
 /// This writes no spending material and does not perform account import.
 pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
     let mut cases = Vec::new();
-    for (name, bytes) in [
+    for (name, relative, frozen) in [
         (
             "ordinary-send",
+            "fixtures/ordinary-send/account-export.cbor",
             include_bytes!("../../../fixtures/ordinary-send/account-export.cbor").as_slice(),
         ),
-        ("native-vault", ACCOUNT),
+        (
+            "native-vault",
+            "fixtures/native-vault/account-export.cbor",
+            ACCOUNT,
+        ),
     ] {
-        let message = Message::decode_for_ur_type(UrMessageType::Account.as_str(), bytes)?;
+        let bytes = if let Some(root) = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
+            fs::read(Path::new(&root).join(relative))?
+        } else {
+            frozen.to_vec()
+        };
+        let message = Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes)?;
         let Message::AccountExport(account) = &message else {
             anyhow::bail!("expected canonical account export");
         };
@@ -96,8 +106,8 @@ pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
         let single_ur = single.next_fragment()?;
         cases.push(json!({
             "name": name,
-            "envelope_hex": hex::encode(bytes),
-            "envelope_sha256": hex::encode(crate::fixture::sha256(bytes)),
+            "envelope_hex": hex::encode(&bytes),
+            "envelope_sha256": hex::encode(crate::fixture::sha256(&bytes)),
             "network_id": account.network as u8,
             "account_index": account.account_index,
             "seed_fingerprint": hex::encode(account.seed_fingerprint.as_bytes()),

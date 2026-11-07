@@ -11,14 +11,14 @@
     "reviewBytes": 8388608,
     "signatures": 64
   },
-  "manifestDigest": "30d510541a9704275f3a4cb21d8a1bd0dd4abdb637fcbe22e60b6cde1ec66dd9",
+  "manifestDigest": "1ad223809cd3cb59430167ccb4cedeec08fc1e04dfd1f075996da6bf7494d434",
   "memberCount": 2,
   "members": [
     {
       "effectHash": "56ab068d82fef271b9a6ab17f2cd68a0779858ca2a2cb2a87a8fdb4cf120ae58",
       "ordinal": 0,
       "originalBytes": 4756,
-      "originalSha256": "60043dd5b6078d5291680f9b2e0ba10ec1f5008a7963e4a67313ebf36b3cc6c0",
+      "originalSha256": "f4197397c3b5246942c7ff90579314cad25b7b4b242018f6dbfa06efa9418c2e",
       "requiredSignatures": [
         {
           "actionIndex": 1,
@@ -27,13 +27,13 @@
       ],
       "shieldedSighash": "56ab068d82fef271b9a6ab17f2cd68a0779858ca2a2cb2a87a8fdb4cf120ae58",
       "signerBytes": 1333,
-      "signerSha256": "47fea7ad06d95dd788d77995715c0b69ea2656d7a9d5809ec79929bec30ed174"
+      "signerSha256": "669979550e6018d30b6fb8bb44ea9db04e7c2bafc7feb58e8b83909d167421b8"
     },
     {
       "effectHash": "2c430c8e61e02c954a075e4bf058749454aed03c263ca2ced3e272186c6dd8a9",
       "ordinal": 1,
       "originalBytes": 4756,
-      "originalSha256": "128ca4fce18c74b4c85566436785f7e0b0fb6448cb8bda8eb076f21744551432",
+      "originalSha256": "c47f84318d846d0ff52cdf7babc58a46472ac7fbb6b27abadf791fda50625fc8",
       "requiredSignatures": [
         {
           "actionIndex": 1,
@@ -42,7 +42,7 @@
       ],
       "shieldedSighash": "2c430c8e61e02c954a075e4bf058749454aed03c263ca2ced3e272186c6dd8a9",
       "signerBytes": 1333,
-      "signerSha256": "0af281602ca92a7948e1b1a48770abeb495022ca92325abc80c7a8cbbfcb6360"
+      "signerSha256": "c196943c7b23e81face12c52c43e5a866243a36a8f208c232c7609c3fa9a18f5"
     }
   ],
   "network": "mainnet",
@@ -52,13 +52,13 @@
   "roundCount": 2,
   "rounds": [
     {
-      "prefixDigest": "5a746018409b6a37bf4c22cdb6e7d35af556d40bc1dfafc889d6f5f92efd1c29",
-      "requestDigest": "eefacee1e2eb694331c2b8c252b3fdf967c6e1f96106a12e2a7f85dc239ec0b8",
+      "prefixDigest": "d41a476a3fec99c6ca7fe4d03e548cafa537b742dfe447a1c23d64364f312ddd",
+      "requestDigest": "32720399acca3deb1ffb0e3d7b797a4400b16c5bdc52b658f6884fa721a80f66",
       "roundIndex": 0
     },
     {
-      "prefixDigest": "819b288309130aec9339f3c821838636bb5eef5abfd3cd31c5230d184de313a8",
-      "requestDigest": "c4f0e646499491fb43d7216ca1c872d018845be5dcb81b6dfda060db5594fddf",
+      "prefixDigest": "041a0f6935245996d01da8e304498f94bfa616f9a2c130f28addbcf0b840c0a2",
+      "requestDigest": "d493c74227d40700de3cf32e25100ae217e1d714f7b251cb642c45cb2651969c",
       "roundIndex": 1
     }
   ],

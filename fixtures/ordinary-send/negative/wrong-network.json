@@ -6,5 +6,5 @@
   "name": "wrong-network",
   "pczt_artifact": "negative/wrong-network.pczt",
   "request_artifact": "negative/wrong-network-request.cbor",
-  "request_digest": "c807dde976217f5a0a23c9859d7f38009684fcf29ceaedf8d653a6af2d90960b"
+  "request_digest": "55291f69542668193209f7313581e6e2d2a0cf23017a986f3e53cba1eca6ed63"
 }

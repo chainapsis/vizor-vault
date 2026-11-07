@@ -6,7 +6,7 @@
     "producer_artifacts": "retained from the original producer source"
   },
   "account_index": 0,
-  "account_ur_type": "zos-account",
+  "account_ur_type": "vv-account",
   "amounts_zat": {
     "change": 790000,
     "external": 200000,
@@ -15,8 +15,8 @@
   },
   "artifacts": {
     "account-export.cbor": {
-      "bytes": 387,
-      "sha256": "9cc37d419bb33f364290b4ae367d65433c810eab51e7a86e2e30acdc404caac0"
+      "bytes": 385,
+      "sha256": "1364cb650e9426a431c1789fac7de7f70c59f418577eabf735a333f0c0c320a6"
     },
     "addresses.json": {
       "bytes": 447,
@@ -31,68 +31,68 @@
       "sha256": "47e982ab34bf8b18467ac11e9135f6904dbc49cb700e3eb880e5822046d15967"
     },
     "negative/corrupt-signature-response.cbor": {
-      "bytes": 219,
-      "sha256": "32812f0beef93c8ccb19c95ea2d728558074746d3dcacd08f18694e40a5c9c4d"
+      "bytes": 212,
+      "sha256": "cafa9c63c8cca77f06b11aa2f7b9e6498b9cee9e004ee3f7d23a6fd94209b0ab"
     },
     "negative/duplicate-signature.json": {
       "bytes": 467,
       "sha256": "e6abf2122a9fa342c28158a3a4e89777c09139b5b639f2ddd964378c6a61c228"
     },
     "negative/foreign-request-signature-response.cbor": {
-      "bytes": 219,
-      "sha256": "e87982ddeaa4478a9e8a270607c91cd5268a309ab0715eea0ee50ceeb8838119"
+      "bytes": 212,
+      "sha256": "9b820952b5e0fe3fc1b47ba246be4d2412dc092baa649012a6bc6568e5234513"
     },
     "negative/foreign-request-signature-response.json": {
       "bytes": 852,
-      "sha256": "86a2c49845416a442f0d9c6571585f872908e72ee1e21cfa0ab89f8ddbfd143f"
+      "sha256": "f568da95b2099d1a7d5a27f60ddb10081b7b13788a827813e3d92dd41fde0fbc"
     },
     "negative/foreign-request-signature-source-request.cbor": {
-      "bytes": 1460,
-      "sha256": "1ea78e377c127890c094de8c43a2f8ac62d1a9d0478c87d146293393060d58c6"
+      "bytes": 1458,
+      "sha256": "21dc5031267e2efa6ee0aee26f6268e2dc5d7a3b218826f3a1a2b94230eadc26"
     },
     "negative/foreign-request-signature-source.pczt": {
       "bytes": 1346,
       "sha256": "e74dcb0b6155c3f8a9a21c0f46c6bbee7fd40ed03f980d5a06b2354e0d89269b"
     },
     "negative/incorrect-note-commitment-request.cbor": {
-      "bytes": 1492,
-      "sha256": "d63b1d86cec18e6e4c1ca66286e2431c6207a9cdbd0440e34978f9fe36b18b39"
+      "bytes": 1490,
+      "sha256": "7fdcc2f23c1d9618e7efe1cdf3bbb69ad6bb838abeac3899cca9dbc7e1e5eb47"
     },
     "negative/incorrect-note-commitment.json": {
       "bytes": 688,
-      "sha256": "b1baef281fe4e492e50b1d947a41c0f702f864d030469a808ffa7f37ae175c45"
+      "sha256": "20e542031ad82f0c142d1ba1f560e6f897d57978e02eca256d4cdf7a22222285"
     },
     "negative/incorrect-note-commitment.pczt": {
       "bytes": 1378,
       "sha256": "f556c10d34a305fd26595a3ef075628eb4be3b1a9cfbaa6a7b37ffb828ad792c"
     },
     "negative/incorrect-nullifier-request.cbor": {
-      "bytes": 1460,
-      "sha256": "a2e2bcc316c0591be809b12eeec153fd8f8a852744f1778a2dec015ead45f2ac"
+      "bytes": 1458,
+      "sha256": "8682bcf878477a19ca1d5c60b73de8d8a142579225ec420ff9d18014ab43a9bb"
     },
     "negative/incorrect-nullifier.json": {
       "bytes": 697,
-      "sha256": "2297579f9d57eb16aee8622ab123ea0a5d8d35fe927caf461faec2405ad72ec7"
+      "sha256": "88a8ffa72d872bace628ca0f10df93a809fcd937388bbd9333933e9795167cf2"
     },
     "negative/incorrect-nullifier.pczt": {
       "bytes": 1346,
       "sha256": "1fb82e3235f71cdf7ae6b53d6547609b5875b4afed58ba39b8a22209aa9c33d5"
     },
     "negative/incorrect-randomized-key-request.cbor": {
-      "bytes": 1460,
-      "sha256": "d2a098e94902f10caeb648ca029c991084246f3ba20928fcaeddbab898f7f0fb"
+      "bytes": 1458,
+      "sha256": "cf034210aa900563c5c9aa49b4ae94775969501097822276a4f0d1ffaade845d"
     },
     "negative/incorrect-randomized-key.json": {
       "bytes": 670,
-      "sha256": "bea5b6e139dd005733ec6f081c1cfa32c303af98c38534b4087fc6e74028d762"
+      "sha256": "571496c48e84e76435e6faf865fb7172dd64bbf650ad5637c22b4ee97de0aeac"
     },
     "negative/incorrect-randomized-key.pczt": {
       "bytes": 1346,
       "sha256": "6b24bef1d884dd0c1910080fb686d675f831e589af7ffde2f078b3202ffa874e"
     },
     "negative/incorrect-request-digest.cbor": {
-      "bytes": 1460,
-      "sha256": "ee5abcb6589f20ec201db06c3c631b811b5665f87c5ddbc301234b74ee050740"
+      "bytes": 1458,
+      "sha256": "ea9cd2308a77db202b387ee56b9c4cae3ae4826f1d2757cc78687e2f54bce980"
     },
     "negative/incorrect-request-digest.json": {
       "bytes": 537,
@@ -103,68 +103,68 @@
       "sha256": "8e853030111f0677591596fc2f3d2f121ab3e6b387b71fde8e2dbded29175614"
     },
     "negative/nonowned-change-request.cbor": {
-      "bytes": 1571,
-      "sha256": "95bb9fbd139d2bff31f12deb2d98c89bed4e73fa9e119997844e67676c706380"
+      "bytes": 1569,
+      "sha256": "38d0a6a4a4472da3d368bd58cbbbb5ce879fae87f4f1710f2127c6fdd48d0534"
     },
     "negative/nonowned-change.json": {
       "bytes": 540,
-      "sha256": "88b6cbb1d775ad13e29480c1c1e4dd125c846442237be78af14b197644c45c11"
+      "sha256": "6fe2592c9a963fdd3979dd85c69d29a58a5f272f9447193d7e998eb66095b332"
     },
     "negative/nonowned-change.pczt": {
       "bytes": 1457,
       "sha256": "d8c2860637a1c57a27a57d37ccfff735c6b1219d835ac15a06a0a35be30bf430"
     },
     "negative/nonowned-input-request.cbor": {
-      "bytes": 1460,
-      "sha256": "295109a69905b9e725332618ba83f506f30a692109e000f14338ae19f09d1d9e"
+      "bytes": 1458,
+      "sha256": "843e996918586e7d781c4219b6fd8b6c7a0670d25614915a2bd8234aabe17124"
     },
     "negative/nonowned-input.json": {
       "bytes": 728,
-      "sha256": "7cf398407c3cd64f23b521e2a324e1e57e9487b6c4f454951ae24a0fbdf7be24"
+      "sha256": "b65d8dbaafbebedcacb0620f7575bb6c3dcd5adea3120737f4990138bee9f128"
     },
     "negative/nonowned-input.pczt": {
       "bytes": 1346,
       "sha256": "854c9bf2b7c67e8dc8c3c2b3c8f6df5a5fd16dc273d474f2b79f488d74ee0e27"
     },
     "negative/provided-dummy-action-dummy-sk-request.cbor": {
-      "bytes": 1492,
-      "sha256": "ded441e5a75b9e4b61c06a4713ecfcac685c0e16b447f2d38613f7a618440071"
+      "bytes": 1490,
+      "sha256": "b93ff594d88139f26f7ffb7f5e9213ef56bd25f4ce7ce20851063a29aadf9f18"
     },
     "negative/provided-dummy-action-dummy-sk.json": {
       "bytes": 633,
-      "sha256": "eef97284c757c4e15a46a194973794d55e33a712678613d96010a21eb19f9e6e"
+      "sha256": "6a85e328ff6885634f8702ed2f01afb44d58505ee6ce91f6f759c00406adfbaf"
     },
     "negative/provided-dummy-action-dummy-sk.pczt": {
       "bytes": 1378,
       "sha256": "8ddea6ebe5ca00878d86766296ee08a313177bfbc59f7f42e66ee7da91955944"
     },
     "negative/provided-real-action-dummy-sk-request.cbor": {
-      "bytes": 1492,
-      "sha256": "76529f29e35d69da2df3af817ed190470fc5fb234216e882f457e61a08ea3f79"
+      "bytes": 1490,
+      "sha256": "8134ee10c4075a06c217912ac4df099ae2116d22c8082397afffb58ad2821c7c"
     },
     "negative/provided-real-action-dummy-sk.json": {
       "bytes": 620,
-      "sha256": "24857f32c81f88455ab9a19e38303531a51d50843ab49c857cde385cbbf5602e"
+      "sha256": "fd8bbd66ea34691a76749701f6be609919a3e173807879d62f229f94dac5db97"
     },
     "negative/provided-real-action-dummy-sk.pczt": {
       "bytes": 1378,
       "sha256": "c83441d7c0af2716f78259dd6ca2db3bd033d937a1fdbe7e2c80805a12b4dc6b"
     },
     "negative/reserved-tx-modifiable-bit-request.cbor": {
-      "bytes": 1460,
-      "sha256": "168b1b48e90799565b5cfd4ae708f5c69ac17bb070f57bdc4b4c3096f2695faa"
+      "bytes": 1458,
+      "sha256": "dbce6d671ebd62733f6c29c4fc60484b7cc9fbb5221d2efa52410da313e38a76"
     },
     "negative/reserved-tx-modifiable-bit.json": {
       "bytes": 494,
-      "sha256": "ac26e64df5f652e4a24d56c6438a20f675562d8e3f05f3fc3078f630ab985581"
+      "sha256": "306f72d6b1c9b3a5f8d881b7a94fb029944e33e58a5ac7e5b79cff2e4dea4bed"
     },
     "negative/reserved-tx-modifiable-bit.pczt": {
       "bytes": 1346,
       "sha256": "7c2fa3d03c7253c12a3a24b726cec61f06ce6b62f5b12d2d7ed51da6b338b6c0"
     },
     "negative/unexpected-index-response.cbor": {
-      "bytes": 219,
-      "sha256": "d3b635b759744fda773c58f62c28528dfb3c394490fab6abb5c6fd2c4677f770"
+      "bytes": 212,
+      "sha256": "d2ef6d07935e18c47a39c3e057a36f62debf261d081447ad19ba523e7d9752b4"
     },
     "negative/unsupported-batch-signer-view.json": {
       "bytes": 554,
@@ -175,108 +175,108 @@
       "sha256": "cfb2b0fb2e797a4695f222d6db1c88603fdc152279f2a579361bd101f0edace1"
     },
     "negative/unsupported-consensus-branch-request.cbor": {
-      "bytes": 1460,
-      "sha256": "3b3b065d14fa4f4b0b84d9677ba35cdc262e7749b18b815fbe6947b2547ddaf3"
+      "bytes": 1458,
+      "sha256": "9f17c67f16c70d0a2d66c0c75a2a2495c39c114ea16b58208fed4310898c0e7a"
     },
     "negative/unsupported-consensus-branch.json": {
       "bytes": 527,
-      "sha256": "abbbe21cfea9944acf10627abc9b435e15b8a5fca779469fea063f9f423cb7c8"
+      "sha256": "dcaaac4c90dd9328374a7cbf5baeb6e7983b0bc28105a2c3d88c579b6070f819"
     },
     "negative/unsupported-consensus-branch.pczt": {
       "bytes": 1346,
       "sha256": "cf4e975451d4f4e247f1c7e9ed65f3ea913ccf456fb49f0129e2feb06dba8d0e"
     },
     "negative/unsupported-orchard-pool-request.cbor": {
-      "bytes": 2774,
-      "sha256": "d1f077f05c88c863a50fbde762cae324e4fb5237ba9e8d8fd470b68bed302b17"
+      "bytes": 2772,
+      "sha256": "b8eae97a7932d5bf68bd9c481400f982320b010d35a50a92a744ca9bb20c1b66"
     },
     "negative/unsupported-orchard-pool.json": {
       "bytes": 531,
-      "sha256": "cf5314da888f309fd37e916caf724ce32eb0ed973012d6bb16a4a22fd944d11c"
+      "sha256": "a031e77f9cb6661606916c8d4af8b14762af763997b25a60ce2ed6cf4f1ce0f0"
     },
     "negative/unsupported-orchard-pool.pczt": {
       "bytes": 2660,
       "sha256": "cd722c86fcde276a8568d5e73ca78e217132b3c845295792fd148e88bb7b2ac1"
     },
     "negative/unsupported-transaction-version-request.cbor": {
-      "bytes": 1460,
-      "sha256": "cf490e98b0125eb14ce3dafd31be0ee37188fa5d76de3c11808dc7703c35ad3c"
+      "bytes": 1458,
+      "sha256": "ecef4c4ea6139645e2e3426a36ee16f44d6aff860f16315848d9ee5c15ecea99"
     },
     "negative/unsupported-transaction-version.json": {
       "bytes": 523,
-      "sha256": "eb5a822ed93bef272ecae0ffef173d9f2f18c401bff25d762dc986ed1795e3fc"
+      "sha256": "016ab94c2d7e8982563a13e5fe6984acaabda7909e1d9b1569e9d8b07b30f550"
     },
     "negative/unsupported-transaction-version.pczt": {
       "bytes": 1346,
       "sha256": "812d851ba57254114030ad6aa54ab8fb65d60a18f8dcceb0f0ee0717e4fb46ab"
     },
     "negative/value-sum-negative-request.cbor": {
-      "bytes": 1460,
-      "sha256": "6d8e30e169e3c0d69e17e6d8a88201231efc05e3ab865549eb20966db57fbaa0"
+      "bytes": 1458,
+      "sha256": "008ad433e0b5e1e273d1beb89f691c387485d10ebbc74d87e97ecdd55cede74f"
     },
     "negative/value-sum-negative.json": {
       "bytes": 503,
-      "sha256": "4230740acb32abbb19c9d076d43cc9a78b4cc33b719d96e33f2b13b9a5489fac"
+      "sha256": "a999c5f141b400a616609490dbbbb1b6b1549a511edf391c2d982f3bc20f1ee4"
     },
     "negative/value-sum-negative.pczt": {
       "bytes": 1346,
       "sha256": "96afe4b9b58e0bc1a97f4f68f09d593ec661093920a549cba25b9c2cd39e5f83"
     },
     "negative/value-sum-positive-mismatch-request.cbor": {
-      "bytes": 1460,
-      "sha256": "c06191c0c717a117023ca4ca3d52dbd7bab7f18dc77ce7cb022c3933e684a1a4"
+      "bytes": 1458,
+      "sha256": "a32a2b3e3c82406892544d56b4b0afc5b947984145c61a38544870cbae04a9af"
     },
     "negative/value-sum-positive-mismatch.json": {
       "bytes": 529,
-      "sha256": "36c13a4a145f84d249855a6616ca53136c835b279402529fccf0c2496b396c09"
+      "sha256": "dd8b2944cdac26488016f14743bcae3f152929b1c31bbc87d41c76b62954f595"
     },
     "negative/value-sum-positive-mismatch.pczt": {
       "bytes": 1346,
       "sha256": "9bf24b066838f30d44947e3399714107a9f64cec8d0ee8fc17c5784d0cb16838"
     },
     "negative/wrong-account-request.cbor": {
-      "bytes": 1460,
-      "sha256": "117010f5a3209364fc38ad9f8077ad1233443429472032675ed7916a1a149622"
+      "bytes": 1458,
+      "sha256": "8682f828fac59d4e3a7e33c839dd7723342b46ce709603b53d34edc7370baf27"
     },
     "negative/wrong-account.json": {
       "bytes": 488,
-      "sha256": "c6caf459f0785d98161b513f805d6365d018f334cd7cfd0470f3721e1ef42afe"
+      "sha256": "5be553f0e58f4aa7490736e98a0e94d5665b4cdca3dc987e06b3a4eeffe7b5bf"
     },
     "negative/wrong-account.pczt": {
       "bytes": 1346,
       "sha256": "70bb3d705e5000a1326478026e14dd482ec39f7e5ad6cb0410a8947bff0c32b8"
     },
     "negative/wrong-digest-response.cbor": {
-      "bytes": 219,
-      "sha256": "251957e3194ff71d65a3bb28bd780b81a6bdca609a0c6b1e2f20fc46d8c21bd4"
+      "bytes": 212,
+      "sha256": "2f5c9302a1bcc8b2d60e1bc805f832cc374e9613c51d9b95e80bb9d66ad676d7"
     },
     "negative/wrong-network-request.cbor": {
-      "bytes": 1460,
-      "sha256": "d62e1d4042d7fe0f1e348b00c0a18d7f0ba2aed22b4b9aea7f647da717fb5079"
+      "bytes": 1458,
+      "sha256": "9c503e615f4773703817973e9e090783ba9d2256138c1dfef8c39180dd18fa46"
     },
     "negative/wrong-network.json": {
       "bytes": 450,
-      "sha256": "606c83631d55433e0a1a3ca9b161f3807095c6150e6036f06407032fadc019f5"
+      "sha256": "c04a003adef99a8088b1e3f51092f81dc30b2c169a8501f493caf084ed927f6f"
     },
     "negative/wrong-network.pczt": {
       "bytes": 1346,
       "sha256": "70bb3d705e5000a1326478026e14dd482ec39f7e5ad6cb0410a8947bff0c32b8"
     },
     "negative/wrong-request-response.cbor": {
-      "bytes": 219,
-      "sha256": "bc866eeedbf56807e2f0d18462024243758d5458e2b119ba1ef62ae311e977e2"
+      "bytes": 212,
+      "sha256": "882fb487b438b6556daa5df050a6ea16143e0f70101ea3ddc24f65ed43afffaf"
     },
     "negative/wrong-review-response.cbor": {
-      "bytes": 219,
-      "sha256": "b749b63df4ebba8e3b2ba446398b0040c38e7b48d05766580d31f090892bafa0"
+      "bytes": 212,
+      "sha256": "d84117d656e6ced9330798f255d3bc7ed1a89473d70d43d6886c9276d81f97fb"
     },
     "positive/bounded-unknown-proprietary-metadata-request.cbor": {
-      "bytes": 1558,
-      "sha256": "ff540031c3a5a93070aaa6a459ae2d23375649da615f663ee5c6ae77d66d67a4"
+      "bytes": 1556,
+      "sha256": "67a994f19a7256f035ed30d818174b0a050ff8a39500545e2ede460c742cc536"
     },
     "positive/bounded-unknown-proprietary-metadata.json": {
       "bytes": 733,
-      "sha256": "69201f1f4a00e6f5cafa136a3eca84ab72126ab4af106142a2948be34edba274"
+      "sha256": "c093485d5dd6c576787cee1e4eaa7f9d176ce63891575ed6dc19f5c037bdf887"
     },
     "positive/bounded-unknown-proprietary-metadata.pczt": {
       "bytes": 1444,
@@ -287,12 +287,12 @@
       "sha256": "d37d02fa8f3ef550258d0f8a871f41a32d2876f2fc207d5ec60aea21d247001a"
     },
     "request.cbor": {
-      "bytes": 1460,
-      "sha256": "f03ba8a86714156cc8f5e0e14dbe33ce27211d4f01c2003d224e5fb079648088"
+      "bytes": 1458,
+      "sha256": "ea9cd2308a77db202b387ee56b9c4cae3ae4826f1d2757cc78687e2f54bce980"
     },
     "response.cbor": {
-      "bytes": 219,
-      "sha256": "c632f60c161d2a877e43101c48aa0eab82ac1275eb5269b6560f23531451cdfa"
+      "bytes": 212,
+      "sha256": "a208fc38144ff17ea364bb27cfe79cc9b3aadb38f691388c23dfbfadfef1f5c9"
     },
     "review.json": {
       "bytes": 12145,
@@ -393,11 +393,11 @@
       "expected_host_error": "InvalidSignature(\"IronwoodSign(InvalidExternalSignature)\")",
       "mutation": "sign a canonical expiry-height + 1 request, then bind that valid signature to the original request and review fields",
       "name": "foreign-request-signature-response",
-      "original_request_digest": "5ba0511349d28eee60c22405243264f6321c8c9a801fb120b72f2f45228d3adb",
+      "original_request_digest": "660f5f9aa5586eb4e58901b7b73b7dd5114d16b8f82c7c862bd1f23e5494ed7e",
       "protocol_decode": "accepted",
       "source_pczt_artifact": "negative/foreign-request-signature-source.pczt",
       "source_request_artifact": "negative/foreign-request-signature-source-request.cbor",
-      "source_request_digest": "88723e0214505a81af28d429a48886d0393a44dca7107343d0bd67c29ebb193d",
+      "source_request_digest": "8c101baf754227c0c41a1fd1e0f374aa40eb7def0a73670f10d3368da8227920",
       "wire_artifact": "negative/foreign-request-signature-response.cbor"
     },
     {
@@ -408,7 +408,7 @@
       "name": "value-sum-positive-mismatch",
       "pczt_artifact": "negative/value-sum-positive-mismatch.pczt",
       "request_artifact": "negative/value-sum-positive-mismatch-request.cbor",
-      "request_digest": "5fe6cc0d00f05aaba6415a90fba5a7ca9995dc0835c438c5a270067a23f55450"
+      "request_digest": "8a8be63c87576a94d9e55f16b4f0355d7a93fe10d137afeeb5155d1f29ca30db"
     },
     {
       "expected_core_display": "invalid transaction balance",
@@ -418,7 +418,7 @@
       "name": "value-sum-negative",
       "pczt_artifact": "negative/value-sum-negative.pczt",
       "request_artifact": "negative/value-sum-negative-request.cbor",
-      "request_digest": "165d502e78f1621ccc3d63f8db73cffeec0c98879e773fdeaf7a3840560b98f2"
+      "request_digest": "7ec3059d39f502daf10925c38ef9858f9c2cecbd274dba2de68977233b4c5e98"
     },
     {
       "expected_core_display": "transaction remains modifiable",
@@ -428,7 +428,7 @@
       "name": "reserved-tx-modifiable-bit",
       "pczt_artifact": "negative/reserved-tx-modifiable-bit.pczt",
       "request_artifact": "negative/reserved-tx-modifiable-bit-request.cbor",
-      "request_digest": "65f565535212e6aba3e8525131234732b2d9f6f512e28bfe9ba8d12bcb357994"
+      "request_digest": "a344c627cdf7dc9837e93758e4da6a8b4e5acb91732b40abb5b2a480a680b724"
     },
     {
       "expected_core_display": "invalid PCZT: Custom(\"action 1: signer view contains dummy spending key\")",
@@ -438,7 +438,7 @@
       "name": "provided-real-action-dummy-sk",
       "pczt_artifact": "negative/provided-real-action-dummy-sk.pczt",
       "request_artifact": "negative/provided-real-action-dummy-sk-request.cbor",
-      "request_digest": "91037c54526d1c0bde2186f79fdd604a4fdc64413c2cbdbc58455b7003562cf8"
+      "request_digest": "f6f9848e3486c366c3a19d725e54fa4acb5e2c9f254b4be7706785dd6287e1f8"
     },
     {
       "expected_core_display": "invalid PCZT: Custom(\"action 0: signer view contains dummy spending key\")",
@@ -448,7 +448,7 @@
       "name": "provided-dummy-action-dummy-sk",
       "pczt_artifact": "negative/provided-dummy-action-dummy-sk.pczt",
       "request_artifact": "negative/provided-dummy-action-dummy-sk-request.cbor",
-      "request_digest": "f6255b338c0303a1bf710e0d58f214115632dd81c7f016585f9ab04d616f9b7a"
+      "request_digest": "2e7bb76571c0fcaf61b5174309aafe1b47b977f8881b1f189b768d149288e171"
     },
     {
       "expected_core_display": "invalid PCZT: Custom(\"action 0: invalid note commitment: output note doesn't match `cmx`\")",
@@ -458,7 +458,7 @@
       "name": "incorrect-note-commitment",
       "pczt_artifact": "negative/incorrect-note-commitment.pczt",
       "request_artifact": "negative/incorrect-note-commitment-request.cbor",
-      "request_digest": "e2d3e733dce1fc979e1ac4573e0653e3999705d320feacc94f71094806ad86e0"
+      "request_digest": "bfc57c3a847f76b6e54284cfc6ec296bf5f71c99abff17c6f8ff0291ed2ef930"
     },
     {
       "expected_core_display": "invalid PCZT: Custom(\"action 1: invalid nullifier/ownership: spent note doesn't match `nullifier`\")",
@@ -468,7 +468,7 @@
       "name": "incorrect-nullifier",
       "pczt_artifact": "negative/incorrect-nullifier.pczt",
       "request_artifact": "negative/incorrect-nullifier-request.cbor",
-      "request_digest": "dbfd98b3a498883f8629c507f74b5f7aa55dc1d64ad554ea9ab98aac5a24896d"
+      "request_digest": "9b9531776cd3302ecf24269d84529ada2b4fe979e4346ad844cede8788ac2eea"
     },
     {
       "expected_core_display": "invalid PCZT: Custom(\"action 1: invalid rk: spend's `fvk` and `alpha` do not match `rk`\")",
@@ -478,7 +478,7 @@
       "name": "incorrect-randomized-key",
       "pczt_artifact": "negative/incorrect-randomized-key.pczt",
       "request_artifact": "negative/incorrect-randomized-key-request.cbor",
-      "request_digest": "76e38b62aeae2b5449ae0a6addc8ed917e77b649e05fae600f461a1c3be70201"
+      "request_digest": "7ea357f2f532aaa8366b749bc8e422fcae58c435049ecd13852344761ed0c3f8"
     },
     {
       "expected_core_display": "unsupported transaction version",
@@ -488,7 +488,7 @@
       "name": "unsupported-transaction-version",
       "pczt_artifact": "negative/unsupported-transaction-version.pczt",
       "request_artifact": "negative/unsupported-transaction-version-request.cbor",
-      "request_digest": "b7b9faf4ba6690a2a18388f3231d61b9904c20f42fa50f4df1f4bac1c8705917"
+      "request_digest": "d4daaa22e9bd6633651c1768d70447d8a9f92ad3134709a76a26af02f81400c9"
     },
     {
       "expected_core_display": "unsupported consensus branch",
@@ -498,7 +498,7 @@
       "name": "unsupported-consensus-branch",
       "pczt_artifact": "negative/unsupported-consensus-branch.pczt",
       "request_artifact": "negative/unsupported-consensus-branch-request.cbor",
-      "request_digest": "3d7ab0a9b01c383c5a15217cac75d656f74ae20e8568e86d6e0bd29ac5fea329"
+      "request_digest": "0d4a91321c266d744c89d80dc15ded79d1db182d3a311f208d8338fdbf47bce4"
     },
     {
       "expected_core_display": "unsupported pool combination",
@@ -508,7 +508,7 @@
       "name": "unsupported-orchard-pool",
       "pczt_artifact": "negative/unsupported-orchard-pool.pczt",
       "request_artifact": "negative/unsupported-orchard-pool-request.cbor",
-      "request_digest": "3ebb45bec4b333fae9de39723b2be1d5e6010968e3c485028e5d3e46e0d709ed"
+      "request_digest": "ad10200e1287e2c120243ea8e37b2d486e65ed39119488f19b581cbe815d5206"
     },
     {
       "expected_core_display": "unsupported transaction shape: external output",
@@ -518,7 +518,7 @@
       "name": "nonowned-change",
       "pczt_artifact": "negative/nonowned-change.pczt",
       "request_artifact": "negative/nonowned-change-request.cbor",
-      "request_digest": "30e2f653c4afe57b42b250c7e4a62770735f2ab37b9d121bbcbaf459d3909cf3"
+      "request_digest": "38d1f5265e0e6b113b2ff5563bf26b9de58a14afeb08abcbd456378960350236"
     },
     {
       "expected_core_display": "invalid PCZT: Custom(\"action 1: invalid nullifier/ownership: Provided full viewing key doesn't match the `fvk` field\")",
@@ -528,7 +528,7 @@
       "name": "nonowned-input",
       "pczt_artifact": "negative/nonowned-input.pczt",
       "request_artifact": "negative/nonowned-input-request.cbor",
-      "request_digest": "db85892eaf3aa8ded1be815dc8af8a7c89be2a1d183c28525be7aeed1a7fea10"
+      "request_digest": "abe67fcf8c5ea4ece24ffe265e2af12f16211000fc4b6886c1b973cef66e7fbd"
     },
     {
       "expected_core_display": "network mismatch",
@@ -538,7 +538,7 @@
       "name": "wrong-network",
       "pczt_artifact": "negative/wrong-network.pczt",
       "request_artifact": "negative/wrong-network-request.cbor",
-      "request_digest": "c807dde976217f5a0a23c9859d7f38009684fcf29ceaedf8d653a6af2d90960b"
+      "request_digest": "55291f69542668193209f7313581e6e2d2a0cf23017a986f3e53cba1eca6ed63"
     },
     {
       "expected_core_display": "account commitment mismatch",
@@ -548,7 +548,7 @@
       "name": "wrong-account",
       "pczt_artifact": "negative/wrong-account.pczt",
       "request_artifact": "negative/wrong-account-request.cbor",
-      "request_digest": "274bea79da815d542602e593640f2d85fa69a6e8abaf48093abd581069f431ae"
+      "request_digest": "e425e07ed74122b591f5fe9b8a1f894a37ed35ed1184b3fea6ffb88f30e94077"
     },
     {
       "base_artifact": "request.cbor",
@@ -580,22 +580,22 @@
       "name": "bounded-unknown-proprietary-metadata",
       "pczt_artifact": "positive/bounded-unknown-proprietary-metadata.pczt",
       "request_artifact": "positive/bounded-unknown-proprietary-metadata-request.cbor",
-      "request_digest": "bd3206ae5c25bdc94d0bcabaf413745eb47e6c0f2b4f925f0ee47bb281a27e1f",
+      "request_digest": "54f7697b8e358b2523e6f26bd6e556315f32da698d62245d5af30261d3a96e9f",
       "review_hash": "2e2f57dcf55c88641cd39688c509b77dc4aa2bacfa490cb4b29c1d7714399be6"
     }
   ],
   "proof": "real randomized PostNu6_3 Ironwood proof",
-  "request_digest": "5ba0511349d28eee60c22405243264f6321c8c9a801fb120b72f2f45228d3adb",
+  "request_digest": "660f5f9aa5586eb4e58901b7b73b7dd5114d16b8f82c7c862bd1f23e5494ed7e",
   "request_id": "5151515151515151515151515151515151515151515151515151515151515151",
-  "request_ur_type": "zos-sign-request",
+  "request_ur_type": "vv-sign-request",
   "required_signatures": [
     {
       "action_index": 1,
       "pool": "ironwood"
     }
   ],
-  "response_ur_type": "zos-sign-response",
-  "review_hash": "f1aa194cc23b76d3d4e21d153b69510a17501b5b1a7593005d8e3fdd4361c813",
+  "response_ur_type": "vv-sign-response",
+  "review_hash": "48c8a1a28e117e8cd6cc984e43f98d5928ba3898eda1b46ed3eed0447ccb0a94",
   "schema": "seal-g1-ordinary-send-fixture-v2",
   "shielded_pool": "ironwood_v3",
   "signer_view": "zakura_client_backend::data_api::wallet::redact_pczt_for_signer(SignerView::Compact)",

@@ -291,11 +291,8 @@ pub fn verify_response(case: &str, response: &[u8]) -> Result<CapturedSigningRou
     .map_err(debug_error)?;
     let verified = prepared.verify_response(response).map_err(debug_error)?;
     for (index, child) in verified.response().children().iter().enumerate() {
-        ensure!(
-            child.global_ordinal() == index as u32 && child.response().signatures.len() == 1,
-            "voting positional response"
-        );
-        let signature = &child.response().signatures[0];
+        ensure!(child.signatures().len() == 1, "voting positional response");
+        let signature = &child.signatures()[0];
         ensure!(
             signature.pool == vault_protocol::PoolId::Ironwood && signature.action_index == 0,
             "voting signature location"
@@ -395,11 +392,11 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(ordinal, child)| {
-                    let mut item = child.response().clone();
+                    let mut item = child.signatures().to_vec();
                     if ordinal == 0 {
-                        item.signatures[0].signature[0] ^= 1;
+                        item[0].signature[0] ^= 1;
                     }
-                    SigningRoundResponseItem::new(child.global_ordinal(), item)
+                    SigningRoundResponseItem::new(item)
                 })
                 .collect();
             let changed = SigningRoundResponse::new(
@@ -417,9 +414,9 @@ mod tests {
                 .children()
                 .iter()
                 .map(|child| {
-                    let mut item = child.response().clone();
-                    item.signatures[0].action_index = 1;
-                    SigningRoundResponseItem::new(child.global_ordinal(), item)
+                    let mut item = child.signatures().to_vec();
+                    item[0].action_index = 1;
+                    SigningRoundResponseItem::new(item)
                 })
                 .collect();
             let misplaced = SigningRoundResponse::new(
@@ -539,14 +536,11 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(index, child)| {
-                    let mut item = child.response().clone();
+                    let mut item = child.signatures().to_vec();
                     if index == 0 {
-                        item.signatures[0].signature[0] ^= 1;
+                        item[0].signature[0] ^= 1;
                     }
-                    vault_protocol::signing_round::SigningRoundResponseItem::new(
-                        child.global_ordinal(),
-                        item,
-                    )
+                    vault_protocol::signing_round::SigningRoundResponseItem::new(item)
                 })
                 .collect();
             let changed = vault_protocol::signing_round::SigningRoundResponse::new(

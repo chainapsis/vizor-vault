@@ -244,7 +244,7 @@ fn corrupt_first_signature(root: &Path) {
     let path = root.join("testnet/base-ordinary-ironwood/rounds/000-response.cbor");
     let mut bytes = fs::read(&path).unwrap();
     let response = vault_protocol::signing_round::SigningRoundResponse::decode(&bytes).unwrap();
-    let signature = response.children()[0].response().signatures[0].signature;
+    let signature = response.children()[0].signatures()[0].signature;
     let offset = bytes
         .windows(signature.len())
         .position(|window| window == signature)

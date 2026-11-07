@@ -6,5 +6,5 @@
   "name": "provided-dummy-action-dummy-sk",
   "pczt_artifact": "negative/provided-dummy-action-dummy-sk.pczt",
   "request_artifact": "negative/provided-dummy-action-dummy-sk-request.cbor",
-  "request_digest": "f6255b338c0303a1bf710e0d58f214115632dd81c7f016585f9ab04d616f9b7a"
+  "request_digest": "2e7bb76571c0fcaf61b5174309aafe1b47b977f8881b1f189b768d149288e171"
 }

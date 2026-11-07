@@ -25,7 +25,7 @@ use vault_core::{
 #[cfg(feature = "test-authorization")]
 use vault_protocol::UrFragmentEncoder;
 use vault_protocol::{
-    AccountExport, Message, RequestId, ReviewHash, SigningRequest, SigningResponse, UrMessageType,
+    AccountExport, Message, RequestId, ReviewHash, SigningRequest, UrMessageType,
     logical_manifest::{
         LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalOperationId,
         LogicalSigningManifest,
@@ -211,7 +211,7 @@ fn captured_rounds_verify_with_default_features() {
 }
 
 #[test]
-fn captured_member_review_hashes_match_bound_response_children() {
+fn captured_member_reviews_follow_request_order_and_verify_compact_responses() {
     verify_inventory();
     for case_name in CASES {
         let case = fixture_root().join(case_name);
@@ -242,37 +242,26 @@ fn captured_member_review_hashes_match_bound_response_children() {
                 .unwrap(),
             };
             let actual = prepared.member_review_hashes().collect::<Vec<_>>();
-            let expected = response
+            let expected_ordinals = request
                 .children()
                 .iter()
-                .map(|child| (child.global_ordinal(), child.response().review_hash))
+                .map(|child| child.global_ordinal())
                 .collect::<Vec<_>>();
-            assert_eq!(actual, expected, "{case_name} round {round}");
-
-            let mut changed_items = clone_response_items(&response);
-            let mut changed_hash = *changed_items[0].response.review_hash.as_bytes();
-            changed_hash[0] ^= 1;
-            changed_items[0].response_mut().review_hash = ReviewHash::new(changed_hash);
-            let changed_child = SigningRoundResponse::new(
-                &request,
-                ReviewHash::new(*prepared.review().binding().as_bytes()),
-                AcceptedPrefixDigest::new(prepared.projected_prefix_digest()),
-                into_items(changed_items),
-            )
-            .unwrap()
-            .encode()
-            .unwrap();
-            assert!(matches!(
-                prepared.verify_response(&changed_child),
-                Err(SigningRoundVerificationError::Binding)
-            ));
-
-            let prepared = match prior.take() {
-                None => prepare_round_zero(&context, policy, request, limits).unwrap(),
-                Some(prior) => {
-                    prepare_round_continuation(&context, policy, request, prior, limits).unwrap()
-                }
-            };
+            assert_eq!(
+                actual
+                    .iter()
+                    .map(|(ordinal, _)| *ordinal)
+                    .collect::<Vec<_>>(),
+                expected_ordinals
+            );
+            assert_eq!(actual.len(), response.children().len());
+            response
+                .verify_binding(
+                    &request,
+                    ReviewHash::new(*prepared.review().binding().as_bytes()),
+                    AcceptedPrefixDigest::new(prepared.projected_prefix_digest()),
+                )
+                .unwrap();
             let verified = prepared.verify_response(&response_bytes).unwrap();
             prior = Some(Arc::new(verified.into_parts().1));
         }
@@ -345,8 +334,50 @@ fn response_mutations_reach_the_intended_verification_layer() {
     let expected_prefix = AcceptedPrefixDigest::new(prepared.projected_prefix_digest());
     let response =
         SigningRoundResponse::decode(&read(case.join("rounds/000-response.cbor"))).unwrap();
+    let mut wrong_pool_items = clone_response_items(&response);
+    wrong_pool_items[0].signatures_mut()[0].pool = vault_protocol::PoolId::Orchard;
+    let wrong_pool = SigningRoundResponse::new(
+        &request,
+        expected_review,
+        expected_prefix,
+        into_items(wrong_pool_items),
+    )
+    .unwrap()
+    .encode()
+    .unwrap();
+    assert!(matches!(
+        prepared.verify_response(&wrong_pool),
+        Err(SigningRoundVerificationError::Coordinates)
+    ));
+    let prepared = prepare_round_zero(
+        &context,
+        SpendPolicyV2::provisional(NetworkId::Testnet),
+        request.clone(),
+        limits(&case),
+    )
+    .unwrap();
+    let wrong_prefix = SigningRoundResponse::new(
+        &request,
+        expected_review,
+        AcceptedPrefixDigest::new([0xff; 32]),
+        into_items(clone_response_items(&response)),
+    )
+    .unwrap()
+    .encode()
+    .unwrap();
+    assert!(matches!(
+        prepared.verify_response(&wrong_prefix),
+        Err(SigningRoundVerificationError::Binding)
+    ));
+    let prepared = prepare_round_zero(
+        &context,
+        SpendPolicyV2::provisional(NetworkId::Testnet),
+        request.clone(),
+        limits(&case),
+    )
+    .unwrap();
     let mut items = clone_response_items(&response);
-    items[0].response_mut().signatures[0].signature[0] ^= 1;
+    items[0].signatures_mut()[0].signature[0] ^= 1;
     let mutated = SigningRoundResponse::new(
         &request,
         expected_review,
@@ -369,7 +400,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
     )
     .unwrap();
     let mut items = clone_response_items(&response);
-    items[0].response_mut().signatures[0].action_index ^= 1;
+    items[0].signatures_mut()[0].action_index ^= 1;
     let wrong_coordinate = SigningRoundResponse::new(
         &request,
         expected_review,
@@ -392,12 +423,11 @@ fn response_mutations_reach_the_intended_verification_layer() {
     )
     .unwrap();
     let mut items = clone_response_items(&response);
-    let mut extra = items[0].response.signatures[0].clone();
+    let mut extra = items[0].signatures[0].clone();
     extra.action_index ^= 1;
-    items[0].response_mut().signatures.push(extra.clone());
+    items[0].signatures_mut().push(extra.clone());
     items[0]
-        .response_mut()
-        .signatures
+        .signatures_mut()
         .sort_by_key(|signature| signature.action_index);
     let extra_coordinate = SigningRoundResponse::new(
         &request,
@@ -414,8 +444,8 @@ fn response_mutations_reach_the_intended_verification_layer() {
     ));
 
     let mut items = clone_response_items(&response);
-    let duplicate = items[0].response.signatures[0].clone();
-    items[0].response_mut().signatures.push(duplicate);
+    let duplicate = items[0].signatures[0].clone();
+    items[0].signatures_mut().push(duplicate);
     assert!(matches!(
         SigningRoundResponse::new(
             &request,
@@ -427,12 +457,11 @@ fn response_mutations_reach_the_intended_verification_layer() {
     ));
 
     let mut items = clone_response_items(&response);
-    items[0].response_mut().signatures.push(extra);
+    items[0].signatures_mut().push(extra);
     items[0]
-        .response_mut()
-        .signatures
+        .signatures_mut()
         .sort_by_key(|signature| signature.action_index);
-    items[0].response_mut().signatures.reverse();
+    items[0].signatures_mut().reverse();
     assert!(matches!(
         SigningRoundResponse::new(
             &request,
@@ -444,7 +473,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
     ));
 
     let mut items = clone_response_items(&response);
-    items[0].response_mut().signatures.clear();
+    items[0].signatures_mut().clear();
     let missing = SigningRoundResponse::new(
         &request,
         expected_review,
@@ -489,7 +518,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
     ))
     .unwrap();
     let mut items = clone_response_items(&response);
-    items[0].response_mut().signatures[0].signature = other.children()[0].signatures()[0].signature;
+    items[0].signatures_mut()[0].signature = other.children()[0].signatures()[0].signature;
     let wrong_sighash_signature = SigningRoundResponse::new(
         &request,
         expected_review,
@@ -517,7 +546,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
     ))
     .unwrap();
     let mut items = clone_response_items(&response);
-    items[0].response_mut().signatures[0].signature =
+    items[0].signatures_mut()[0].signature =
         foreign_key_and_sighash.children()[0].signatures()[0].signature;
     let foreign_key_and_sighash_signature = SigningRoundResponse::new(
         &request,
@@ -594,8 +623,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
     .serialize_compact();
     let mut items = clone_response_items(&stored);
     let transparent_signature = items[0]
-        .response_mut()
-        .signatures
+        .signatures_mut()
         .iter_mut()
         .find(|signature| signature.pool == vault_protocol::PoolId::Transparent)
         .unwrap();
@@ -623,8 +651,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
     .unwrap();
     let mut items = clone_response_items(&stored);
     let transparent_signature = items[0]
-        .response_mut()
-        .signatures
+        .signatures_mut()
         .iter_mut()
         .find(|signature| signature.pool == vault_protocol::PoolId::Transparent)
         .unwrap();
@@ -1046,13 +1073,12 @@ fn request_child_count(case: &Path) -> usize {
 }
 
 struct MutableResponseItem {
-    ordinal: u32,
-    response: SigningResponse,
+    signatures: Vec<vault_protocol::ActionSignature>,
 }
 
 impl MutableResponseItem {
-    fn response_mut(&mut self) -> &mut SigningResponse {
-        &mut self.response
+    fn signatures_mut(&mut self) -> &mut Vec<vault_protocol::ActionSignature> {
+        &mut self.signatures
     }
 }
 
@@ -1061,8 +1087,7 @@ fn clone_response_items(response: &SigningRoundResponse) -> Vec<MutableResponseI
         .children()
         .iter()
         .map(|item| MutableResponseItem {
-            ordinal: item.global_ordinal(),
-            response: item.response().clone(),
+            signatures: item.signatures().to_vec(),
         })
         .collect()
 }
@@ -1070,7 +1095,7 @@ fn clone_response_items(response: &SigningRoundResponse) -> Vec<MutableResponseI
 fn into_items(items: Vec<MutableResponseItem>) -> Vec<SigningRoundResponseItem> {
     items
         .into_iter()
-        .map(|item| SigningRoundResponseItem::new((item.response).signatures))
+        .map(|item| SigningRoundResponseItem::new(item.signatures))
         .collect()
 }
 

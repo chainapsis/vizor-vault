@@ -475,15 +475,13 @@ fn write_untrusted_signature_array_response(
 ) -> std::path::PathBuf {
     assert_eq!(response.signatures.len(), 1);
     let valid = Message::SigningResponse(response.clone()).encode().unwrap();
-    // The v1 map has version at key 1, four fixed digests at keys 2..5,
-    // and signatures at key 6. Preserve optional metadata after that array.
-    const SIGNATURE_ARRAY_OFFSET: usize = 1 + 2 + 4 * (1 + 2 + 32) + 1;
+    // The current map has four fixed digests at keys 2..5 and signatures at key 6.
+    const SIGNATURE_ARRAY_OFFSET: usize = 1 + 4 * (1 + 2 + 32) + 1;
     assert_eq!(
-        valid[0],
-        0xA6 + u8::from(response.software_version.is_some()),
+        valid[0], 0xA5,
         "fixture response must use the current v1 map"
     );
-    assert_eq!(&valid[1..3], &[1, 1]);
+    assert_eq!(valid[1], 2);
     assert_eq!(valid[SIGNATURE_ARRAY_OFFSET - 1], 6);
     assert_eq!(
         valid[SIGNATURE_ARRAY_OFFSET], 0x81,

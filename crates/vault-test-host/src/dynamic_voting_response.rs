@@ -124,10 +124,10 @@ pub fn verify_dynamic_voting_response(
     let mut signature_mapping = Vec::with_capacity(children.len());
     for (ordinal, (child, original)) in children.iter().zip(original_pczts).enumerate() {
         ensure!(
-            child.global_ordinal() == ordinal as u32 && child.response().signatures.len() == 1,
+            child.signatures().len() == 1,
             "voting response changed positional signature mapping"
         );
-        let signature = &child.response().signatures[0];
+        let signature = &child.signatures()[0];
         ensure!(
             signature.pool == PoolId::Ironwood && signature.action_index == 0,
             "voting signature location changed"
