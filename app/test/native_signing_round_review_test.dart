@@ -34,45 +34,20 @@ void _prepareRoundSession(RecordingSharedSpendService service) {
   );
 }
 
-// Historical native snapshots retain their original provenance. Verify both
-// the exact pre-display-field projection and the current Rust JSON bytes.
+// Bind these native projections to the coordinated current-wire producer output.
+// Historical fee-only snapshots remain historical evidence, not current hashes.
 Map<String, dynamic> _expectRustProjection(
   String path, {
   required String expectedProjectionSha256,
 }) {
   final metadata = jsonDecode(
-    File('test/fixtures/fee-warning-projection-provenance.json')
-        .readAsStringSync(),
+    File('test/fixtures/wire-compaction-provenance.json').readAsStringSync(),
   ) as Map<String, dynamic>;
+  expect(metadata['publicFixturesOnly'], isTrue);
+  expect(metadata['factsEdited'], isFalse);
   final projection = (metadata['files'] as List).singleWhere(
-    (row) => row['target'] == 'app/$path',
+    (row) => row['path'] == 'app/$path',
   ) as Map<String, dynamic>;
-  expect(projection['all_original_values_and_array_order_preserved'], isTrue);
-  final previousProjectionChecksum = Process.runSync('python3', [
-    '-c',
-    '''
-import hashlib, json, pathlib, sys
-value = json.loads(pathlib.Path(sys.argv[1]).read_text())
-content = value["content"]
-content.pop("change_index_unusual")
-for member in content["members"]:
-    member.pop("change_index_unusual")
-    member["review"].pop("change_index_unusual")
-    member["review"].pop("opaque_zero_outputs")
-encoded = json.dumps(value, separators=(",", ":")).encode()
-print(hashlib.sha256(encoded).hexdigest())
-''',
-    path,
-  ]);
-  expect(
-    previousProjectionChecksum.exitCode,
-    0,
-    reason: previousProjectionChecksum.stderr.toString(),
-  );
-  expect(
-    (previousProjectionChecksum.stdout as String).trim(),
-    projection['projection_sha256'],
-  );
   final checksum = Process.runSync('python3', [
     '-c',
     'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())',
@@ -80,6 +55,8 @@ print(hashlib.sha256(encoded).hexdigest())
   ]);
   expect(checksum.exitCode, 0, reason: checksum.stderr.toString());
   expect((checksum.stdout as String).trim(), expectedProjectionSha256);
+  expect(projection['sha256'], expectedProjectionSha256);
+  expect(File(path).lengthSync(), projection['bytes']);
   return projection;
 }
 
@@ -99,17 +76,11 @@ void main() {
       final projection = _expectRustProjection(
         'test/fixtures/signing_round_one_time_mixed_review.json',
         expectedProjectionSha256:
-            '57184a9d9922173457bf8c8c794af825d7c34022ee3690edc2a3356334db1e02',
+            '26eb8d3f120e934e53c986c4f95b82eb315092b51ec2e4538cf223aff6faf542',
       );
-      expect(projection['source_sha256'], provenance['sha256']);
-      expect(
-        provenance['producer_source'],
-        '0abed494a7b8aa6a4c2fc8018683e0f7d920c526',
-      );
-      expect(
-        provenance['delivery_source'],
-        'fb5eccf8111a601cee821866dce54bd415db70ad',
-      );
+      expect(projection['sha256'], provenance['sha256']);
+      expect(provenance['source'], 'wire-compaction-provenance.json');
+      expect(provenance['publicFixturesOnly'], isTrue);
       final source = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
       final review = NativeSigningRoundReview.fromNative(
         source,
@@ -155,22 +126,32 @@ void main() {
         ((source['content'] as Map)['members'] as List)[index]['review']
             as Map<String, dynamic>;
     final mixed = fixture();
-    (member(mixed, 0)['inputs'] as List).first['address_source'] = 'one_time';
-    (member(mixed, 1)['inputs'] as List).first['address_source'] = 'refund';
+    (member(mixed, 0)['inputs'] as List).singleWhere(
+      (input) => input['authorization'] == 'required',
+    )['address_source'] = 'one_time';
+    (member(mixed, 1)['inputs'] as List).singleWhere(
+      (input) => input['authorization'] == 'required',
+    )['address_source'] = 'refund';
     final decoded = NativeSigningRoundReview.fromNative(
       mixed,
       expectedBinding: mixed['review_binding'] as String,
     );
     expect(
       decoded.members.map(
-        (item) => item.review.review.inputs.first.addressSource,
+        (item) => item.review.review.inputs
+            .singleWhere(
+              (input) =>
+                  input.authorization == SpendInputAuthorization.required,
+            )
+            .addressSource,
       ),
       [SpendInputAddressSource.oneTime, SpendInputAddressSource.refund],
     );
     for (final bad in [null, 'unknown']) {
       final source = fixture();
-      final input =
-          (member(source, 0)['inputs'] as List).first as Map<String, dynamic>;
+      final input = (member(source, 0)['inputs'] as List).singleWhere(
+        (input) => input['authorization'] == 'required',
+      ) as Map<String, dynamic>;
       if (bad == null) {
         input.remove('address_source');
       } else {
@@ -198,9 +179,9 @@ void main() {
       final projection = _expectRustProjection(
         'test/fixtures/signing_round_schema2_review.json',
         expectedProjectionSha256:
-            '4f756a0ffb7c73be6c12fb5afdae1ee2f2fb3ab8d245d73c16d226b0f575bd54',
+            '21d2bf8efdc2ecb23bc43312eca1ed764189abda5e3be08409570d490695c55b',
       );
-      expect(projection['source_sha256'], provenance['sha256']);
+      expect(projection['sha256'], provenance['sha256']);
       final source = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
       expect(source['schema_version'], 2);
       expect(source['roundCount'], 1);
@@ -213,7 +194,7 @@ void main() {
       expect(review.roundIndex, 0);
       expect(review.finalRound, isTrue);
       expect(review.members, hasLength(1));
-      expect(review.projectedResponseFragments, 2);
+      expect(review.projectedResponseFragments, 1);
       for (final field in ['roundCount', 'final_round']) {
         expect(
           () => NativeSigningRoundReview.fromNative(
@@ -690,7 +671,7 @@ void main() {
     _expectRustProjection(
       'test/fixtures/signing_round_owned_transparent_review.json',
       expectedProjectionSha256:
-          '1c8aceff0fe36345b92f4b67f4786e98783af6a4b02170bcbb885fb5f57411bc',
+          '8b5d0e60033c5350d1185a6a08c89ee40bcd1a96e88044e67f075918ce63ff31',
     );
     final review = _ownedTransparentReview();
 

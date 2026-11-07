@@ -750,7 +750,9 @@ Map<String, dynamic> _withTransparentFunding(Map<String, dynamic> source) {
   final inputs = (review['inputs'] as List)
       .map((value) => Map<String, dynamic>.from(value as Map))
       .toList();
-  inputs.first['value_zat'] = 900000;
+  inputs.singleWhere(
+    (input) => input['authorization'] == 'required',
+  )['value_zat'] = 900000;
   review['inputs'] = inputs;
   review['transparent_inputs'] = [
     {

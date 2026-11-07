@@ -383,7 +383,9 @@ void main() {
         ),
       ) as Map<String, dynamic>;
       final members = (source['content'] as Map)['members'] as List;
-      members[1]['review']['inputs'][0]['address_source'] = 'one_time';
+      (members[1]['review']['inputs'] as List).singleWhere(
+        (input) => input['authorization'] == 'required',
+      )['address_source'] = 'one_time';
       final review = NativeSigningRoundReview.fromNative(
         source,
         expectedBinding: source['review_binding'] as String,

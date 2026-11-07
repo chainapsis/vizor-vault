@@ -170,8 +170,12 @@ Map<String, dynamic> _sameRoundLinkedTexReview(
   final parentReview = parent['review'] as Map<String, dynamic>;
   final parentInputs = (parentReview['inputs'] as List)
       .cast<Map<String, dynamic>>();
-  parentInputs.first['value_zat'] = intermediateZat + feeZat;
-  parentInputs.last['value_zat'] = 0;
+  parentInputs.singleWhere(
+    (input) => input['authorization'] == 'required',
+  )['value_zat'] = intermediateZat + feeZat;
+  parentInputs.singleWhere(
+    (input) => input['authorization'] == 'preauthorized_dummy',
+  )['value_zat'] = 0;
   parent
     ..['global_ordinal'] = 0
     ..['review'] = parentReview;
@@ -2757,7 +2761,9 @@ void main() {
         final source = jsonDecode(jsonEncode(_review)) as Map<String, dynamic>;
         source['external_payment_zat'] = amount;
         source['external_debit_zat'] = amount + 10000;
-        (source['inputs'] as List).first['value_zat'] = amount + 800000;
+        (source['inputs'] as List).singleWhere(
+          (input) => input['authorization'] == 'required',
+        )['value_zat'] = amount + 800000;
         (source['outputs'] as List).first['amount_zat'] = amount;
         final pool = (source['pool_balances'] as List)[1] as Map;
         pool['input_zat'] = amount + 800000;

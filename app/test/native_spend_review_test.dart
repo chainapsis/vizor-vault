@@ -7,9 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/native_spend_review.dart';
 import 'package:vault/data/spend_review.dart';
 
-// Current native fixture copied from core source 6a14a035. Standard inputs
-// explicitly carry address_source while their original CBOR/hash stays intact.
-// The current Rust JSON projection adds the required native fee-warning flag.
+// Current native fixture is exported by the coordinated wire publication.
+// Proof generation may permute action positions; semantic-role checks below
+// preserve the distinction between required and preauthorized dummy inputs.
 // Adapter tests do not establish native cryptographic or custody acceptance.
 final String _fixtureSource = File('test/fixtures/spend_v2_review.json')
     .readAsStringSync();
@@ -34,6 +34,16 @@ NativeSpendReviewIdentity _identity(
   shieldedSighash: _hex(value['shielded_sighash'] as String),
 );
 
+Map<String, dynamic> _requiredInput(Map<String, dynamic> value) =>
+    (value['inputs'] as List).cast<Map<String, dynamic>>().singleWhere(
+      (input) => input['authorization'] == 'required',
+    );
+
+Map<String, dynamic> _dummyInput(Map<String, dynamic> value) =>
+    (value['inputs'] as List).cast<Map<String, dynamic>>().singleWhere(
+      (input) => input['authorization'] == 'preauthorized_dummy',
+    );
+
 Map<String, dynamic> _copyFixture() =>
     jsonDecode(_fixtureSource) as Map<String, dynamic>;
 
@@ -41,8 +51,7 @@ Map<String, dynamic> _ownedTransparentRoundMember() {
   final value = _copyFixture();
   value['schema_version'] = 3;
   value['transparent_inputs'] = <Object>[];
-  final inputs = value['inputs'] as List;
-  (inputs.first as Map<String, dynamic>)['value_zat'] = 100000;
+  _requiredInput(value)['value_zat'] = 100000;
   value['outputs'] = [
     {
       'pool': 'transparent',
@@ -117,9 +126,17 @@ void main() {
         'refund': SpendInputAddressSource.refund,
       }.entries) {
         final native = sourceFixture();
-        (native['inputs'] as List).first['address_source'] = source.key;
+        _requiredInput(native)['address_source'] = source.key;
         final decoded = decodeSource(native).review;
-        expect(decoded.inputs.first.addressSource, source.value);
+        expect(
+          decoded.inputs
+              .singleWhere(
+                (input) =>
+                    input.authorization == SpendInputAuthorization.required,
+              )
+              .addressSource,
+          source.value,
+        );
         expect(decoded.feeZat, native['fee_zat']);
         expect(decoded.externalPaymentZat, native['external_payment_zat']);
       }
@@ -129,8 +146,7 @@ void main() {
       () {
         for (final bad in [null, '', 'ONE_TIME', 'future', 0, true]) {
           final native = sourceFixture();
-          final input =
-              (native['inputs'] as List).first as Map<String, dynamic>;
+          final input = _requiredInput(native);
           if (bad == null) {
             input.remove('address_source');
           } else {
@@ -139,14 +155,14 @@ void main() {
           expect(() => decodeSource(native), _invalidReview);
         }
         final nonIronwood = sourceFixture();
-        (nonIronwood['inputs'] as List).first['pool'] = 'orchard';
-        (nonIronwood['inputs'] as List).first['address_source'] = 'one_time';
+        _requiredInput(nonIronwood)['pool'] = 'orchard';
+        _requiredInput(nonIronwood)['address_source'] = 'one_time';
         expect(() => decodeSource(nonIronwood), _invalidReview);
         final extra = sourceFixture();
-        (extra['inputs'] as List).first['user_index'] = 1;
+        _requiredInput(extra)['user_index'] = 1;
         expect(() => decodeSource(extra), _invalidReview);
         final dummy = sourceFixture();
-        (dummy['inputs'] as List).last['address_source'] = 'one_time';
+        _dummyInput(dummy)['address_source'] = 'one_time';
         expect(() => decodeSource(dummy), _invalidReview);
       },
     );
@@ -218,7 +234,9 @@ void main() {
     expect(decoded.review.inputs, hasLength(2));
     expect(decoded.review.inputs.first.pool, SpendPool.ironwood);
     expect(
-      decoded.review.inputs.last.authorization,
+      decoded.review.inputs
+          .singleWhere((input) => input.valueZat == 0)
+          .authorization,
       SpendInputAuthorization.preauthorizedDummy,
     );
     expect(decoded.review.outputs, hasLength(2));
