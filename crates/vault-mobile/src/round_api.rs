@@ -2191,7 +2191,6 @@ fn positive_remaining_ms(deadline: Instant) -> Result<u32, VaultNativeStatus> {
 fn map_intake_transport(error: vault_protocol::Error) -> VaultNativeStatus {
     use vault_protocol::Error;
     match error {
-        Error::UnsupportedVersion(_) => VaultNativeStatus::UnsupportedVersion,
         Error::UnsupportedRequest | Error::UnsupportedMessageKind(_) | Error::InvalidUrType => {
             VaultNativeStatus::UnsupportedRequest
         }
@@ -2273,7 +2272,18 @@ impl IntakeReceiveWorker {
             .as_mut()
             .expect("intake worker retains reassembler")
             .receive(fragment, now)
-            .map_err(map_intake_transport)
+            .map_err(|error| {
+                if matches!(
+                    error,
+                    vault_protocol::Error::InvalidUrType
+                        | vault_protocol::Error::UnsupportedRequest
+                ) && crate::native_ur_message_type(fragment.as_bytes()) == 8
+                {
+                    VaultNativeStatus::UnsupportedVersion
+                } else {
+                    map_intake_transport(error)
+                }
+            })
     }
 
     fn take_payload(&mut self) -> (RoundIntakeContext, SigningRoundRequestReassembler) {
@@ -5888,7 +5898,6 @@ mod tests {
         install_empty_hidden_selection, install_nfkd_hidden_selection, nfkd_hidden_request,
         nonfinal_first_round, retained_round_fixture,
     };
-    use sha2::{Digest, Sha256};
     use vault_core::signing_round_capacity_fixture::{
         SigningRoundCapacityShape, signing_round_capacity_fixture,
     };
@@ -6156,9 +6165,9 @@ mod tests {
     #[test]
     fn pre_review_projection_accepts_current_shapes_and_enforces_the_32_frame_cap() {
         for (shape, expected_count) in [
-            (SigningRoundCapacityShape::LowIndices, 29),
-            (SigningRoundCapacityShape::HighIndices, 29),
-            (SigningRoundCapacityShape::WiderIndices, 30),
+            (SigningRoundCapacityShape::LowIndices, 18),
+            (SigningRoundCapacityShape::HighIndices, 18),
+            (SigningRoundCapacityShape::WiderIndices, 19),
         ] {
             let fixture = signing_round_capacity_fixture(shape);
             let count = UrFragmentEncoder::for_signing_round_response(&fixture.response, 400)
@@ -6216,9 +6225,9 @@ mod tests {
         let selection = install_base_selection();
 
         for (shape, expected_bytes, expected_count) in [
-            (SigningRoundCapacityShape::LowIndices, 11_265, 29),
-            (SigningRoundCapacityShape::HighIndices, 11_361, 29),
-            (SigningRoundCapacityShape::WiderIndices, 11_649, 30),
+            (SigningRoundCapacityShape::LowIndices, 6_882, 18),
+            (SigningRoundCapacityShape::HighIndices, 6_978, 18),
+            (SigningRoundCapacityShape::WiderIndices, 7_266, 19),
         ] {
             let capacity = signing_round_capacity_fixture(shape);
             assert_eq!(capacity.response.encode().unwrap().len(), expected_bytes);
@@ -6676,34 +6685,6 @@ mod tests {
             .collect()
     }
 
-    fn reviewed_child_hashes(payload: &[u8]) -> Vec<(u32, ReviewHash)> {
-        assert!(payload.starts_with(b"SRVW\x02"));
-        let count = u32::from_be_bytes(payload[5..9].try_into().unwrap()) as usize;
-        let mut cursor = 9usize;
-        let mut hashes = Vec::with_capacity(count);
-        for _ in 0..count {
-            let ordinal = u32::from_be_bytes(payload[cursor..cursor + 4].try_into().unwrap());
-            cursor += 4;
-            assert_eq!(payload[cursor], 0, "payment purpose");
-            cursor += 1;
-            let length =
-                u32::from_be_bytes(payload[cursor..cursor + 4].try_into().unwrap()) as usize;
-            cursor += 4;
-            let end = cursor.checked_add(length).unwrap();
-            let review = &payload[cursor..end];
-            // Native round validation carries the selected transparent context,
-            // so these exact canonical member reviews are schema 3.
-            assert!(review.starts_with(&[0x97, 0x03]));
-            let mut hasher = Sha256::new();
-            hasher.update(b"zcash-offline-signer/spend-review/v3\0");
-            hasher.update(review);
-            hashes.push((ordinal, ReviewHash::new(hasher.finalize().into())));
-            cursor = end;
-        }
-        assert_eq!(cursor, payload.len());
-        hashes
-    }
-
     fn reviewing_owner_binding(handle: RoundReviewHandle) -> RoundOwnerBinding {
         let session = crate::OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &session.state else {
@@ -6724,7 +6705,6 @@ mod tests {
         approved: RoundOwnerBinding,
         global_ordinal: u32,
         child_request: &SigningRequest,
-        reviewed_child_hashes: &[(u32, ReviewHash)],
         expected: &[vault_core::spend_v2::SignatureLocationV2],
     ) {
         let session = crate::OWNER.get().unwrap().lock().unwrap();
@@ -6747,30 +6727,22 @@ mod tests {
                 round_request,
                 ReviewHash::new(*approved.review.as_bytes()),
                 approved.prefix,
-                reviewed_child_hashes,
             )
             .unwrap();
-        assert_eq!(child.global_ordinal(), global_ordinal);
-        assert_eq!(child.response().request_id, child_request.request_id);
-        assert_eq!(
-            child.response().account_commitment,
-            child_request.account_commitment
-        );
-        assert_eq!(
-            child.response().request_digest,
-            child_request.request_digest
-        );
+        let [original] = round_request.children() else {
+            panic!("one original child")
+        };
+        assert_eq!(original.global_ordinal(), global_ordinal);
+        assert_eq!(original.request(), child_request);
         let actual = child
-            .response()
-            .signatures
+            .signatures()
             .iter()
             .map(|signature| (signature.pool, signature.action_index))
             .collect::<Vec<_>>();
         assert_eq!(actual, protocol_signature_locations(expected));
         assert!(
             child
-                .response()
-                .signatures
+                .signatures()
                 .iter()
                 .all(|signature| signature.signature != [0; 64])
         );
@@ -6801,7 +6773,6 @@ mod tests {
         let first_review = review(first.review()).unwrap();
         assert!(first_review.verified_intermediates().is_empty());
         let first_binding = first_review.review_binding();
-        let first_child_hashes = reviewed_child_hashes(first_review.review_payload());
         let first_approved = reviewing_owner_binding(first.review());
         drop(first_review);
         let first_response = finish(
@@ -6815,7 +6786,6 @@ mod tests {
             first_approved,
             0,
             &requests.funding,
-            &first_child_hashes,
             &requests.fixture.funding_signature_locations,
         );
         let expected_prefix = {
@@ -6870,7 +6840,6 @@ mod tests {
             .unwrap();
         }
         let second_binding = second_review.review_binding();
-        let second_child_hashes = reviewed_child_hashes(second_review.review_payload());
         let second_approved = reviewing_owner_binding(second.review());
         drop(second_review);
         let second_lease = approve(second.review(), second_binding).unwrap().lease;
@@ -6882,7 +6851,6 @@ mod tests {
             second_approved,
             1,
             &requests.child,
-            &second_child_hashes,
             &requests.fixture.payment_signature_locations,
         );
         {
@@ -8249,8 +8217,7 @@ mod tests {
             };
             assert_eq!(
                 responded.value.response.response.response().children()[0]
-                    .response()
-                    .signatures
+                    .signatures()
                     .len(),
                 3
             );
@@ -9197,7 +9164,6 @@ mod tests {
                 requests.fixture.ephemeral_value_zat
             );
             let binding = snapshot.review_binding();
-            let child_hashes = reviewed_child_hashes(snapshot.review_payload());
             let approved = reviewing_owner_binding(second.review());
             drop(snapshot);
             let response = finish(
@@ -9211,7 +9177,6 @@ mod tests {
                 approved,
                 1,
                 &requests.child,
-                &child_hashes,
                 &requests.fixture.payment_signature_locations,
             );
             assert!(redisplay(response).is_ok());
@@ -9921,7 +9886,10 @@ mod tests {
             let [child] = responded.value.response.response.response().children() else {
                 panic!("one second-round child")
             };
-            assert_eq!(child.global_ordinal(), 1);
+            let compact = responded.value.response.response.response();
+            assert_eq!(compact.round_index(), second_request.round_index());
+            assert_eq!(compact.round_digest(), second_request.round_digest());
+            assert!(!child.signatures().is_empty());
         }
         assert!(redisplay(second_response).is_ok());
         terminal_cancel(second.terminal_cancel()).unwrap();

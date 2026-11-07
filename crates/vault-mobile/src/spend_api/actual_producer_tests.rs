@@ -38,10 +38,6 @@ fn assert_account_matches_current_schema(exported: &[u8], expected: &[u8]) {
         account.account_commitment,
         current_expected.account_commitment
     );
-    assert_eq!(
-        account.software_version,
-        Some(vault_protocol::current_software_version())
-    );
 }
 
 fn assert_account_export(profile: NativeProducerProfile, payload: &[u8]) {

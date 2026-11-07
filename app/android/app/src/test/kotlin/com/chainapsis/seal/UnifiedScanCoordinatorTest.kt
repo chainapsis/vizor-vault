@@ -316,6 +316,24 @@ class UnifiedScanCoordinatorTest {
             assertEquals(1, f.nativeCancelled)
         }
     }
+    @Test fun unknownProtocolKindUsesUpdateGuidanceWithoutEnteringRequestOwner() {
+        val f = Fixture()
+        f.urMessageType = VaultUrMessageType.UNSUPPORTED_PROTOCOL.nativeValue
+        f.start()
+        assertTrue(f.frame("ur:vv-future-request/public"))
+        assertEquals("error", f.events.single()["phase"])
+        assertEquals("unsupported_version", (f.events.single()["result"] as Map<*, *>)["code"])
+        assertEquals(0, f.requestTargetEntries)
+        assertEquals(0, f.adopted)
+        var cancelled: Result<Map<String, Any?>>? = null
+        f.cancel { cancelled = it }
+        f.stopped()
+        assertEquals("revoked", cancelled!!.getOrThrow()["status"])
+        var hidden: Result<Map<String, Any?>>? = null
+        f.hidden { hidden = it }
+        assertEquals("closed", hidden!!.getOrThrow()["status"])
+        assertFalse(f.coordinator.hasOwner)
+    }
     @Test fun addressPurposeRejectsAllSigningFamiliesBeforeAdoptionAndWaitsForExactClosure() {
         for (type in listOf(VaultUrMessageType.SIGN_REQUEST, VaultUrMessageType.BATCH_REQUEST, VaultUrMessageType.ROUND_REQUEST)) {
             val f = Fixture(); f.urMessageType = type.nativeValue

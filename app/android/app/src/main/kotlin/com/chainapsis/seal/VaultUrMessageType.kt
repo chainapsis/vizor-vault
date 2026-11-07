@@ -8,6 +8,7 @@ internal enum class VaultUrMessageType(val nativeValue: Int) {
     ROUND_RESPONSE(5),
     BATCH_REQUEST(6),
     BATCH_RESPONSE(7),
+    UNSUPPORTED_PROTOCOL(8),
     ;
 
     val isSigningRequest: Boolean

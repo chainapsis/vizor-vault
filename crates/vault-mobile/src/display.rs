@@ -14,11 +14,14 @@ use vault_core::{
     spend_v2::{ReviewPoolV2, SignatureLocationV2},
 };
 use vault_protocol::{
-    ACCOUNT_VERSION, ActionSignature, BATCH_RESPONSE_VERSION, Message, NetworkId, PoolId,
-    ROUND_RESPONSE_VERSION, SIGN_RESPONSE_VERSION, SigningResponse, UrFragmentEncoder,
-    UrMessageType, signing_round::SigningRoundResponse,
+    ActionSignature, Message, NetworkId, PoolId, SigningResponse, UrFragmentEncoder, UrMessageType,
+    signing_round::SigningRoundResponse,
 };
 use zeroize::{Zeroize, Zeroizing};
+
+// Presentation JSON is a local native/Dart contract, independent of the
+// versionless QR body. Keep its existing protocolVersion property unchanged.
+const NATIVE_DISPLAY_SCHEMA_VERSION: u8 = 1;
 
 pub(super) const MAX_ACCOUNT_BYTES: usize = 2 * 1024;
 #[cfg(test)]
@@ -134,7 +137,6 @@ pub(super) fn account_bytes_display(bytes: &[u8]) -> Result<Vec<u8>, StableError
     let message =
         Message::decode_for_ur_type(UrMessageType::Account.as_str(), bytes).map_err(|error| {
             match error {
-                vault_protocol::Error::UnsupportedVersion(_) => StableError::UnsupportedVersion,
                 vault_protocol::Error::UnsupportedMessageKind(_)
                 | vault_protocol::Error::InvalidUrType => StableError::UnsupportedRequest,
                 vault_protocol::Error::ResourceLimit => StableError::InputTooLarge,
@@ -164,7 +166,7 @@ fn account_message_display(
     let display = AccountDisplay {
         ok: true,
         kind: "account",
-        protocol_version: ACCOUNT_VERSION,
+        protocol_version: NATIVE_DISPLAY_SCHEMA_VERSION,
         network: match selected_network() {
             NetworkId::Mainnet => "mainnet",
             NetworkId::Testnet => "testnet",
@@ -313,7 +315,7 @@ pub(crate) fn signing_round_response_display(
     let display = SigningRoundResponseDisplay {
         ok: true,
         kind: "signingRoundResponse",
-        protocol_version: ROUND_RESPONSE_VERSION,
+        protocol_version: NATIVE_DISPLAY_SCHEMA_VERSION,
         operation_id: hex::encode(response.operation_id().as_bytes()),
         round_index: response.round_index(),
         round_digest: hex::encode(response.round_digest().as_bytes()),
@@ -436,7 +438,7 @@ pub(super) fn signing_response_display(
             &IndependentBatchResponseDisplay {
                 ok: true,
                 kind: "independentBatchResponse",
-                protocol_version: BATCH_RESPONSE_VERSION,
+                protocol_version: NATIVE_DISPLAY_SCHEMA_VERSION,
                 profile: "independent_transaction_batch_v1",
                 batch_id: hex::encode(response.batch_id.0),
                 account_commitment: hex::encode(response.account_commitment.0),
@@ -475,7 +477,7 @@ pub(super) fn signing_response_display(
     let display = SigningResponseDisplay {
         ok: true,
         kind: "signingResponse",
-        protocol_version: SIGN_RESPONSE_VERSION,
+        protocol_version: NATIVE_DISPLAY_SCHEMA_VERSION,
         request_id: hex::encode(response.request_id.0),
         account_commitment: hex::encode(response.account_commitment.0),
         request_digest: hex::encode(response.request_digest.0),
@@ -525,7 +527,7 @@ pub(super) fn spend_response_display(
         &SigningResponseDisplay {
             ok: true,
             kind: "signingResponse",
-            protocol_version: SIGN_RESPONSE_VERSION,
+            protocol_version: NATIVE_DISPLAY_SCHEMA_VERSION,
             request_id: hex::encode(request_id),
             account_commitment: hex::encode(account_commitment),
             request_digest: hex::encode(request_digest),
@@ -569,9 +571,9 @@ mod tests {
     #[test]
     fn signing_round_current_capacity_geometry_is_lazy_and_bounded() {
         for (shape, expected_bytes, expected_frames) in [
-            (SigningRoundCapacityShape::LowIndices, 11_265, 29),
-            (SigningRoundCapacityShape::HighIndices, 11_361, 29),
-            (SigningRoundCapacityShape::WiderIndices, 11_649, 30),
+            (SigningRoundCapacityShape::LowIndices, 6_882, 18),
+            (SigningRoundCapacityShape::HighIndices, 6_978, 18),
+            (SigningRoundCapacityShape::WiderIndices, 7_266, 19),
         ] {
             let fixture = signing_round_capacity_fixture(shape);
             let geometry = signing_round_response_geometry(&fixture.response).unwrap();
@@ -579,7 +581,7 @@ mod tests {
             assert_eq!(geometry.fragment_count, expected_frames);
             assert!(geometry.fragment_count <= MAX_SIGNING_ROUND_RESPONSE_FRAMES);
             assert!(geometry.max_side <= MAX_SIDE);
-            assert!(geometry.qr_payload_bytes > MAX_SPEND_DISPLAY_BYTES);
+            assert!(geometry.qr_payload_bytes <= geometry.fragment_count * MAX_SIDE * MAX_SIDE);
 
             let metadata = signing_round_response_display(&fixture.response, geometry).unwrap();
             let metadata: serde_json::Value = serde_json::from_slice(&metadata).unwrap();
@@ -589,6 +591,7 @@ mod tests {
             );
             assert!(metadata.get("frames").is_none());
 
+            let mut total_module_bytes = 0;
             for index in 0..geometry.fragment_count {
                 let first =
                     signing_round_response_frame(&fixture.response, geometry, index).unwrap();
@@ -597,8 +600,10 @@ mod tests {
                 assert_eq!(first.side, second.side);
                 assert_eq!(first.modules.as_slice(), second.modules.as_slice());
                 assert_eq!(first.modules.len(), first.side * first.side);
+                total_module_bytes += first.modules.len();
                 assert!(first.modules.iter().all(|byte| matches!(byte, b'0' | b'1')));
             }
+            assert_eq!(geometry.qr_payload_bytes, total_module_bytes);
         }
     }
 
@@ -721,7 +726,6 @@ mod tests {
             "u".repeat(vault_protocol::MAX_UFVK_BYTES),
         )
         .unwrap()
-        .with_software_version(Some([u16::MAX; 3]))
         .with_display_name(Some("n".repeat(64)))
         .unwrap();
         let maximum = Message::AccountExport(maximum);

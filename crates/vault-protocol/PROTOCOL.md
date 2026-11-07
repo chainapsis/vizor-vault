@@ -29,7 +29,9 @@ information. Key `0`, keys `64..=255`, and unknown defined keys are invalid.
 An unknown information value may be skipped only after the complete original
 message has passed canonical and resource checks. Information keys never affect
 admission, review, policy, binding, signatures or hashes. Software-version
-metadata has no defined field and is never emitted.
+metadata is never emitted. Its former key `20` is reserved and invalid on
+account, sign-response, batch-response and round-response bodies; other
+information keys follow the skip rule above.
 
 The decoded body limit is 70 KiB and each PCZT is at most 64 KiB. A parser
 accepts at most 64 top-level keys and nesting depth 8, counting the top-level

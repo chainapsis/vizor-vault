@@ -126,6 +126,10 @@ internal class AndroidUnifiedScanCoordinator(
             val ascii = bytes.size >= 4 && bytes.all { it.toInt() in 0..127 }
             val ur = ascii && bytes.toString(Charsets.US_ASCII).startsWith("ur:")
             val messageType = if (ur) VaultUrMessageType.fromNative(native.messageType(bytes)) else null
+            if (messageType == VaultUrMessageType.UNSUPPORTED_PROTOCOL) {
+                retire(current, VaultFailureCode.UNSUPPORTED_VERSION)
+                return true
+            }
             val request = messageType?.isSigningRequest == true
             if (request && current.purpose == UnifiedScanPurpose.ADDRESS) {
                 retire(current, VaultFailureCode.SCAN_PURPOSE_REQUEST_NOT_ALLOWED)

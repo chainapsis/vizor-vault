@@ -275,7 +275,7 @@ pub enum VaultNativeStatus {
     OneTimeAddressVerificationDisabled = 21,
     /// The scanned UR family is not a supported request.
     UnsupportedRequest = 22,
-    /// The known request family uses an unsupported data version.
+    /// The protocol namespace contains an unknown request family.
     UnsupportedVersion = 23,
     /// A complete backup attempt mismatched; the same draft remains pending.
     BackupMismatch = 24,

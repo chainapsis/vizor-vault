@@ -35,12 +35,12 @@ def write_frozen_root(root, files):
         })
     (root / "protocol-v1-manifest.json").write_text(json.dumps({
         "schema": "vizor.vault-protocol-fixtures.v1",
-        "protocolNamespace": "zos",
+        "protocolNamespace": "vv",
         "urTypes": {
-            "account": "zos-account", "signRequest": "zos-sign-request",
-            "signResponse": "zos-sign-response", "roundRequest": "zos-round-request",
-            "roundResponse": "zos-round-response", "batchRequest": "zos-batch-request",
-            "batchResponse": "zos-batch-response",
+            "account": "vv-account", "signRequest": "vv-sign-request",
+            "signResponse": "vv-sign-response", "roundRequest": "vv-round-request",
+            "roundResponse": "vv-round-response", "batchRequest": "vv-batch-request",
+            "batchResponse": "vv-batch-response",
         },
         "families": {"runtimeInputs": {
             "root": "runtime-inputs", "requestQr": "runtime-inputs/request-qr",

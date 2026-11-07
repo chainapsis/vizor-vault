@@ -2232,7 +2232,6 @@ pub extern "C" fn vault_spend_scan_begin() -> VaultSpendScanResult {
 fn scan_transport_failure(error: vault_protocol::Error) -> VaultNativeStatus {
     use vault_protocol::Error as E;
     match error {
-        E::UnsupportedVersion(_) => VaultNativeStatus::UnsupportedVersion,
         E::UnsupportedRequest | E::UnsupportedMessageKind(_) | E::InvalidUrType => {
             VaultNativeStatus::UnsupportedRequest
         }
@@ -2331,7 +2330,7 @@ pub unsafe extern "C" fn vault_spend_scan_frame(
                 vault_protocol::UrMessageType::SignRequest
                     | vault_protocol::UrMessageType::BatchRequest
             ) {
-                return Err(VaultNativeStatus::UnsupportedRequest);
+                return Err(crate::unsupported_request_status(fragment));
             }
             let elapsed = now.saturating_duration_since(session.opened_at);
             match session.reassembler.receive(fragment, elapsed) {
@@ -3585,11 +3584,11 @@ mod tests {
         let _process_owner = lock_process_owner_for_test();
         let frames = encode_ur_fragments(&Message::SigningRequest(request())).unwrap();
         let (_, body) = frames[0]
-            .strip_prefix("ur:zos-sign-request/")
+            .strip_prefix("ur:vv-sign-request/")
             .unwrap()
             .split_once('/')
             .unwrap();
-        let over_parts = format!("ur:zos-sign-request/1-129/{body}").into_bytes();
+        let over_parts = format!("ur:vv-sign-request/1-129/{body}").into_bytes();
         let oversized = vec![b'a'; vault_protocol::MAX_UR_FRAGMENT_BYTES + 1];
         for fragment in [over_parts, oversized] {
             let scan = vault_spend_scan_begin();

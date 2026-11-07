@@ -532,7 +532,7 @@ def packaged_fixture_contract(app: Path) -> dict:
                 or any(not isinstance(frame, str)
                        or not frame.startswith(f"ur:{ur_types['roundRequest']}/")
                        or len(frame.encode()) > 4096 for frame in frames["frames"])):
-            raise AdapterError("shared request-frame fixture is not typed zos round-request UR")
+            raise AdapterError("shared request-frame fixture is not typed vv round-request UR")
         counts[profile] = len(frames["frames"])
     return {"requestCounts": counts, "urTypes": ur_types}
 
@@ -837,7 +837,7 @@ def verify_response_cycle(rows: list[dict], exported: Path, output: Path,
     if (not frames or any(not isinstance(frame, str)
                           or not frame.startswith(f"ur:{response_ur_type}/")
                           or len(frame.encode()) > 4096 for frame in frames)):
-        raise AdapterError("decoded response is not typed zos round-response UR")
+        raise AdapterError("decoded response is not typed vv round-response UR")
     frames_path = output / "decoded-frames.json"
     frames_path.write_bytes(canonical(frames))
     verified = execute([verifier, case, str(round_index), frames_path], timeout=180)

@@ -423,7 +423,7 @@ pub unsafe extern "C" fn vault_unified_scan_adopt_round(
                 != vault_protocol::UrMessageType::RoundRequest
                 || fragment.bytes().any(|byte| byte.is_ascii_uppercase())
             {
-                return VaultRoundScanResult::error(VaultNativeStatus::UnsupportedRequest);
+                return VaultRoundScanResult::error(crate::unsupported_request_status(fragment));
             }
             let limits = match closed_round_limits() {
                 Ok(limits) => limits,
@@ -1245,7 +1245,7 @@ mod tests {
 
         let body = valid[0].split('/').next_back().unwrap();
         let resource_fragment = format!(
-            "ur:zos-round-request/1-{}/{body}",
+            "ur:vv-round-request/1-{}/{body}",
             vault_protocol::MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS + 1
         );
         let resource_neutral = crate::vault_unified_scan_begin();

@@ -529,6 +529,10 @@ final class IOSUnifiedScanCoordinator {
     let boundedAscii = !bytes.isEmpty && bytes.count <= IOSQrFrameValidator.maximumFragmentBytes &&
       bytes.allSatisfy { $0 < 128 }
     let messageType = boundedAscii ? classifyRequestType(bytes) : VAULT_UR_UNKNOWN.rawValue
+    if messageType == VAULT_UR_UNSUPPORTED_PROTOCOL.rawValue {
+      retireNeutral(current, failure: .unsupportedVersion)
+      return .inactive
+    }
     let requestTypes = [VAULT_UR_SIGN_REQUEST.rawValue, VAULT_UR_ROUND_REQUEST.rawValue,
                         VAULT_UR_BATCH_REQUEST.rawValue]
     let isRequest = boundedAscii && requestTypes.contains(messageType) && fragment == fragment.lowercased()

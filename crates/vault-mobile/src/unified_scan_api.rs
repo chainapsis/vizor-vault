@@ -273,7 +273,7 @@ pub unsafe extern "C" fn vault_unified_scan_adopt_spend(
                     | vault_protocol::UrMessageType::BatchRequest
             )
         {
-            return VaultSpendScanResult::failure(VaultNativeStatus::UnsupportedRequest);
+            return VaultSpendScanResult::failure(crate::unsupported_request_status(text));
         }
         let adopted = {
             let mut viewing = match viewing_api::owner().lock() {
@@ -478,6 +478,50 @@ mod tests {
             crate::vault_native_cancel_handle(replacement.lease),
             VaultNativeStatus::Ok
         );
+    }
+
+    #[test]
+    fn unknown_protocol_type_is_an_update_refusal_before_spend_adoption() {
+        let _guard = crate::global_c_abi_test_guard();
+        let _payload = install_viewing();
+        for (fragment, status, classification) in [
+            (
+                "ur:vv-future-request/public",
+                VaultNativeStatus::UnsupportedVersion,
+                8,
+            ),
+            (
+                "ur:zos-sign-request/public",
+                VaultNativeStatus::UnsupportedRequest,
+                0,
+            ),
+            (
+                "ur:other-request/public",
+                VaultNativeStatus::UnsupportedRequest,
+                0,
+            ),
+        ] {
+            let neutral = vault_unified_scan_begin();
+            assert_eq!(neutral.status, VaultNativeStatus::Ok);
+            // SAFETY: This static public input remains readable for each call.
+            let (kind, rejected) = unsafe {
+                (
+                    crate::vault_ur_message_type(fragment.as_ptr(), fragment.len()),
+                    vault_unified_scan_adopt_spend(
+                        neutral.lease,
+                        fragment.as_ptr(),
+                        fragment.len(),
+                    ),
+                )
+            };
+            assert_eq!(kind, classification);
+            assert_eq!(rejected.status, status);
+            assert_eq!(rejected.handle.bytes, [0; HANDLE_BYTES]);
+            assert_eq!(
+                crate::vault_native_cancel_handle(neutral.lease),
+                VaultNativeStatus::Ok
+            );
+        }
     }
 
     #[test]

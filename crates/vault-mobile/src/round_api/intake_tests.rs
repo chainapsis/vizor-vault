@@ -3777,24 +3777,39 @@ fn closed_round_stream_refusal_checks_identity_before_continuation() {
 }
 
 #[test]
-fn future_round_version_with_new_defined_key_keeps_status_23_before_review() {
+fn removed_version_key_is_invalid_and_unknown_protocol_kind_keeps_status_23() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
-    // Canonical public {1: version, 11: 0}, bytewords with the transport CRC32.
-    for (fragment, expected) in [
-        ("oeadaobdaemwasgydn", VaultNativeStatus::UnsupportedVersion),
-        ("oeadadbdaemtgwwsjp", VaultNativeStatus::InvalidInput),
+    // Both old numeric version values are invalid in the versionless body.
+    // These public maps include the transport CRC32; neither may enter review.
+    for (kind, fragment, expected) in [
+        (
+            "vv-round-request",
+            "oeadaobdaemwasgydn",
+            VaultNativeStatus::InvalidInput,
+        ),
+        (
+            "vv-round-request",
+            "oeadadbdaemtgwwsjp",
+            VaultNativeStatus::InvalidInput,
+        ),
+        (
+            "vv-future-round-request",
+            "public",
+            VaultNativeStatus::UnsupportedVersion,
+        ),
     ] {
         let begun = scan_begin(
             SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
-        let fragment = format!(
-            "ur:{}/{fragment}",
-            vault_protocol::UrMessageType::RoundRequest.as_str()
+        let fragment = format!("ur:{kind}/{fragment}");
+        assert_eq!(
+            scan_frame(begun.scan, &fragment).err(),
+            Some(expected),
+            "{kind}"
         );
-        assert!(matches!(scan_frame(begun.scan, &fragment), Err(status) if status == expected));
         assert!(matches!(
             scan_status(begun.scan),
             Err(VaultNativeStatus::InvalidHandle)

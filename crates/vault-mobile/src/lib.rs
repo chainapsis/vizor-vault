@@ -143,7 +143,8 @@ pub extern "C" fn vault_supported_network_upgrade_name() -> VaultMobileBuffer {
 }
 
 /// Classifies a bounded ASCII typed-UR header without reading its body.
-/// Unknown, malformed, or unsupported families return zero.
+/// Unknown protocol-namespace types return 8 for local update guidance.
+/// Other unknown or malformed headers return zero.
 ///
 /// # Safety
 /// `data` must remain valid, readable, and unchanged for `len` bytes during
@@ -159,9 +160,28 @@ pub unsafe extern "C" fn vault_ur_message_type(data: *const u8, len: usize) -> u
         let bytes = unsafe {
             std::slice::from_raw_parts(data, len.min(vault_protocol::MAX_UR_TYPE_HEADER_BYTES))
         };
-        vault_protocol::ur_message_type_bytes(bytes) as u32
+        native_ur_message_type(bytes)
     }))
     .unwrap_or(vault_protocol::UrMessageType::Unknown as u32)
+}
+
+pub(crate) fn native_ur_message_type(bytes: &[u8]) -> u32 {
+    let kind = vault_protocol::ur_message_type_bytes(bytes);
+    if kind == vault_protocol::UrMessageType::Unknown
+        && vault_protocol::is_protocol_ur_type_bytes(bytes)
+    {
+        8
+    } else {
+        kind as u32
+    }
+}
+
+pub(crate) fn unsupported_request_status(fragment: &str) -> VaultNativeStatus {
+    if native_ur_message_type(fragment.as_bytes()) == 8 {
+        VaultNativeStatus::UnsupportedVersion
+    } else {
+        VaultNativeStatus::UnsupportedRequest
+    }
 }
 
 static OWNER: OnceLock<Mutex<SessionOwner>> = OnceLock::new();
@@ -815,7 +835,13 @@ impl SessionOwner {
         };
         if vault_protocol::ur_message_type(fragment) != expected_type {
             self.state = SessionState::Idle;
-            return Err(StableError::UnsupportedRequest);
+            return Err(
+                if unsupported_request_status(fragment) == VaultNativeStatus::UnsupportedVersion {
+                    StableError::UnsupportedVersion
+                } else {
+                    StableError::UnsupportedRequest
+                },
+            );
         }
 
         let SessionState::Scanning(mut scanning) =
@@ -1065,7 +1091,6 @@ fn map_transport_error(error: vault_protocol::Error) -> StableError {
     use vault_protocol::Error;
 
     match error {
-        Error::UnsupportedVersion(_) => StableError::UnsupportedVersion,
         Error::UnsupportedRequest | Error::UnsupportedMessageKind(_) | Error::InvalidUrType => {
             StableError::UnsupportedRequest
         }
@@ -2477,7 +2502,7 @@ mod tests {
         let mut owner = SessionOwner::default();
         let begun = scan_begin(&mut owner, now);
         let oversized = format!(
-            "ur:zos-sign-request/{}",
+            "ur:vv-sign-request/{}",
             "x".repeat(vault_protocol::MAX_UR_FRAGMENT_BYTES)
         );
         assert_eq!(
@@ -2637,7 +2662,7 @@ mod tests {
             json!({
                 "op": "scanframe",
                 "handle": "00".repeat(HANDLE_BYTES),
-                "fragment": "ur:zos-sign-request/example",
+                "fragment": "ur:vv-sign-request/example",
                 "unexpected": true,
             }),
             json!({"op": "reset", "unexpected": true}),

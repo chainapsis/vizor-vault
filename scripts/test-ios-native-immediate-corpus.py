@@ -107,9 +107,9 @@ class ImmediateCorpusTests(unittest.TestCase):
                 "case": case.identifier, "network": case.network,
                 "source": {"producer_commit": corpus.PRODUCER_COMMIT,
                            "corpus_index_sha256": corpus.INDEX_SHA256},
-                "account_export": corpus.commitment(account), "account_ur_type": "zos-account",
-                "request": corpus.commitment(request), "request_ur_type": "zos-sign-request",
-                "expected_response_ur_type": "zos-sign-response",
+                "account_export": corpus.commitment(account), "account_ur_type": "vv-account",
+                "request": corpus.commitment(request), "request_ur_type": "vv-sign-request",
+                "expected_response_ur_type": "vv-sign-response",
                 "expected_review": corpus.commitment(review_bytes), "source_index": corpus.commitment(index),
                 "cases": corpus.commitment(cases), "target_amount_zat": case.migrated_zat,
                 "external_payment_zat": 0, "external_debit_zat": case.fee_zat, "fee_zat": case.fee_zat,
@@ -129,7 +129,7 @@ class ImmediateCorpusTests(unittest.TestCase):
                 (directory / "frames.json").write_text(json.dumps({
                     "synthetic": True, "message": message, "maxFragmentDataBytes": size,
                     "cadenceMs": cadence, "quietZoneModules": 4, "moduleScale": 4,
-                    "frames": [f"ur:{'zos-account' if folder == 'account-qr' else 'zos-sign-request'}/{index}"
+                    "frames": [f"ur:{'vv-account' if folder == 'account-qr' else 'vv-sign-request'}/{index}"
                                for index in range(count)],
                 }))
             actual, manifest = corpus.verify_generated_request(case, root)

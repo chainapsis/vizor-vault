@@ -99,8 +99,10 @@ final class UnifiedScanTests: XCTestCase {
           receiverMask: valid ? 1 : 0)
       },
       classifyRequestType: { bytes in
-        String(bytes: bytes, encoding: .utf8)?.hasPrefix("fixture-request:") == true
-          ? self.requestMessageType : VAULT_UR_UNKNOWN.rawValue
+        if String(bytes: bytes, encoding: .utf8)?.hasPrefix("fixture-request:") == true {
+          return self.requestMessageType
+        }
+        return bytes.withUnsafeBufferPointer { vault_ur_message_type($0.baseAddress, $0.count) }
       },
       selectedNetwork: { .testnet },
       registerCamera: { _ in self.cameraRegistered },
@@ -320,6 +322,26 @@ final class UnifiedScanTests: XCTestCase {
                      "unsupported_request")
       retireNewAdmission(rig, response: started)
     }
+  }
+
+  func testUnknownProtocolKindUsesUpdateGuidanceBeforePreparingReview() throws {
+    let bytes = Array("ur:vv-future-request/public".utf8)
+    let classification = bytes.withUnsafeBufferPointer {
+      vault_ur_message_type($0.baseAddress, $0.count)
+    }
+    XCTAssertEqual(classification, VAULT_UR_UNSUPPORTED_PROTOCOL.rawValue)
+    let rig = Rig(begin: begin())
+    let started = try rig.coordinator.start(id: id, purpose: .any).get()
+    _ = rig.installCapture(started)
+    XCTAssertEqual(rig.coordinator.receive(
+      handle: started["handle"] as! String, fragment: "ur:vv-future-request/public"), .inactive)
+    XCTAssertEqual(rig.spendNativeCalls, 0)
+    XCTAssertEqual(rig.spendAdoptCalls, 0)
+    XCTAssertEqual(rig.prepareRoundCalls, 0)
+    XCTAssertEqual(rig.roundAdoptCalls, 0)
+    XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String,
+                   "unsupported_version")
+    retireNewAdmission(rig, response: started)
   }
 
   func testTypedRequestRefusalAtFirstRoundFrameFailsBeforeSelectedCapture() throws {

@@ -125,7 +125,7 @@ def validate_fixture_root(root):
                        for index in carrier["schedule"])):
             raise RuntimeError(f"Invalid intake-budget carrier for {name}")
         if name == "decoded-ascii-limit":
-            if carrier["fragments"] != ["ur:zos-sign-request/" + "x" * (4097 - len("ur:zos-sign-request/"))] or carrier["schedule"] != [0]:
+            if carrier["fragments"] != ["ur:vv-sign-request/" + "x" * (4097 - len("ur:vv-sign-request/"))] or carrier["schedule"] != [0]:
                 raise RuntimeError("Decoded-ASCII carrier changed")
         elif any(not isinstance(frame, str) or not 1 <= len(frame.encode("ascii")) <= 4096
                  for frame in carrier["fragments"]):

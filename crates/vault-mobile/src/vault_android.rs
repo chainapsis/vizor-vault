@@ -2183,7 +2183,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_urMessageType<'loca
             return vault_protocol::UrMessageType::Unknown as jint;
         }
         let prefix = prefix.map(|byte| byte as u8);
-        vault_protocol::ur_message_type_bytes(&prefix[..read_len]) as jint
+        crate::native_ur_message_type(&prefix[..read_len]) as jint
     }))
     .unwrap_or(vault_protocol::UrMessageType::Unknown as jint)
 }

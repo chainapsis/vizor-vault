@@ -102,8 +102,7 @@ fn sign_and_verify(
     .unwrap();
     let verified = prepared.verify_response(&response).unwrap();
     let pools = verified.response().children()[0]
-        .response()
-        .signatures
+        .signatures()
         .iter()
         .map(|s| s.pool)
         .collect();

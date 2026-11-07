@@ -137,8 +137,7 @@ fn export_message(
         ExportKind::Account => Message::AccountExport(
             identity
                 .account_export()
-                .map_err(|_| VaultNativeStatus::BindingMismatch)?
-                .with_software_version(Some(vault_protocol::current_software_version())),
+                .map_err(|_| VaultNativeStatus::BindingMismatch)?,
         ),
     })
 }
@@ -386,10 +385,6 @@ mod tests {
         let Message::AccountExport(base) = decode(ACCOUNT_EXPORT_KIND) else {
             panic!("kind 1 account export")
         };
-        assert_eq!(
-            base.software_version,
-            Some(vault_protocol::current_software_version())
-        );
 
         let context = open_hidden(payload.as_slice(), "Café".as_bytes(), b"Cafe\xcc\x81");
         let passphrase = NativePassphrase::from_utf8("Café".as_bytes().to_vec().into()).unwrap();
@@ -400,10 +395,6 @@ mod tests {
 
         assert_eq!(hidden.account_commitment, expected.account_commitment);
         assert_eq!(hidden.canonical_ufvk, expected.canonical_ufvk);
-        assert_eq!(
-            hidden.software_version,
-            Some(vault_protocol::current_software_version())
-        );
         assert_ne!(hidden.account_commitment, base.account_commitment);
 
         let closing = vault_passphrase_context_close_begin();
