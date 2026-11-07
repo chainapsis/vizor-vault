@@ -324,7 +324,7 @@ mod tests {
         for (path, replacement) in [
             (format!("{metadata}/0"), json!(2)),
             (format!("{metadata}/1"), json!(2)),
-            (format!("{metadata}/1"), json!(1)),
+            (format!("{metadata}/0"), json!(1)),
             (format!("{metadata}/2"), json!(6)),
             (
                 "/ironwood/actions/0/spend/fvk".to_owned(),
@@ -347,7 +347,7 @@ mod tests {
                 "accepted mutation {path}"
             );
         }
-        for length in [9, 11] {
+        for length in [8, 10] {
             let mut value = original.clone();
             let tag = value["ironwood"]["actions"][0]["spend"]["proprietary"][key()]
                 .as_array_mut()
@@ -936,7 +936,7 @@ mod tests {
         assert_eq!(bundle_sign_observer(), 0);
         let wire: pczt::v2::Pczt = postcard::from_bytes(&request.pczt()[8..]).unwrap();
         let mut bad = serde_json::to_value(wire).unwrap();
-        bad["ironwood"]["actions"][0]["spend"]["proprietary"][key()][1] = serde_json::json!(2);
+        bad["ironwood"]["actions"][0]["spend"]["proprietary"][key()][0] = serde_json::json!(2);
         let invalid = request_from_json(bad, identity.signing_account().account_context());
         let invalid = vault_protocol::SigningRequest::new(
             vault_protocol::RequestId::new([0x64; 32]),

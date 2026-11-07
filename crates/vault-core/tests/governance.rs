@@ -94,16 +94,17 @@ fn governance_codec_rejects_noncanonical_truncated_and_expanded_encodings() {
     for cut in 0..canonical.len() {
         assert!(GovernanceContext::decode(&canonical[..cut]).is_err());
     }
-    let mut expanded_array = vec![0x98, 7];
+    let mut expanded_array = vec![0x98, 6];
     expanded_array.extend_from_slice(&canonical[1..]);
     assert!(matches!(
         GovernanceContext::decode(&expanded_array),
         Err(GovernanceError::Noncanonical)
     ));
-    let mut expanded_version = vec![0x87, 0x18, 1];
-    expanded_version.extend_from_slice(&canonical[2..]);
+    assert_eq!(&canonical[..3], &[0x86, 0x58, 32]);
+    let mut expanded_round_id_length = vec![0x86, 0x59, 0, 32];
+    expanded_round_id_length.extend_from_slice(&canonical[3..]);
     assert!(matches!(
-        GovernanceContext::decode(&expanded_version),
+        GovernanceContext::decode(&expanded_round_id_length),
         Err(GovernanceError::Noncanonical)
     ));
     let mut indefinite = canonical.clone();
@@ -112,9 +113,9 @@ fn governance_codec_rejects_noncanonical_truncated_and_expanded_encodings() {
     let mut trailing = canonical.clone();
     trailing.push(0);
     assert!(GovernanceContext::decode(&trailing).is_err());
-    let mut wrong_version = canonical.clone();
-    wrong_version[1] = 2;
-    assert!(GovernanceContext::decode(&wrong_version).is_err());
+    let mut wrong_round_id_type = canonical.clone();
+    wrong_round_id_type[1] = 2;
+    assert!(GovernanceContext::decode(&wrong_round_id_type).is_err());
     assert!(matches!(
         GovernanceContext::decode(&vec![0; MAX_CONTEXT_BYTES + 1]),
         Err(GovernanceError::TooLarge)
@@ -122,7 +123,7 @@ fn governance_codec_rejects_noncanonical_truncated_and_expanded_encodings() {
     // Tiny inputs must not turn attacker-sized collection hints into allocations.
     for input in [
         vec![0x9b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
-        vec![0x87, 1, 0x5a, 0xff, 0xff, 0xff, 0xff],
+        vec![0x86, 0x5a, 0xff, 0xff, 0xff, 0xff],
     ] {
         assert!(GovernanceContext::decode(&input).is_err());
     }
