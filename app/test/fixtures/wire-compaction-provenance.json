@@ -2,7 +2,7 @@
   "publicFixturesOnly": true,
   "factsEdited": false,
   "runtimeCompatibilityCode": false,
-  "baseRevision": "438aa3a0cf5144aa790629a2619269385ce62876",
+  "baseRevision": "675b83a041c0379000ad7dc6a6471e90ec552013",
   "workingSourceFiles": {
     "scripts/publish-wire-presentation-fixtures.py": "10b2f8b071ae33b7f9b58dbdfacb063fb1ca7e0f8f9d3f7b1c796cddbb175925",
     "crates/vault-mobile/src/display.rs": "d31588e5ffdeae8519e9d29fc9cb8ddeb884f9ef350f7295d60967f57e55915b",
@@ -10,7 +10,7 @@
     "crates/vault-mobile/src/round_api.rs": "ee62eb897a017279f2bdc10e4551a6b125b13b307f7e2fa637ba66f2e83f7a79",
     "crates/vault-mobile/src/spend_api/actual_producer_tests.rs": "b2fb2b7ed3cf081bd5797113985c025600464d19fe2d55d15706152c9f109199"
   },
-  "coordinatedManifestSha256": "6f93495bae8ef6f1ad33085b337625260f215770bb99b29accccabfa610937b7",
+  "coordinatedManifestSha256": "c2a431b4d08b573185f068f38636584f359af0960467ad420f3cbe468d2b4c09",
   "producers": [
     {
       "selector": "display::tests::export_public_account_display_artifact",
@@ -133,17 +133,17 @@
     {
       "path": "app/test/fixtures/spend_v2_review.json",
       "bytes": 4769,
-      "sha256": "92df6f1879d23ab64e302a1388745747ee2fa80f898cef6c0d40932107429760"
+      "sha256": "29e871f118de39b88a43aec3a4dc5701d9c170b6aa3c189b3611a0381cf759c9"
     },
     {
       "path": "crates/vault-mobile/test-fixtures/spend-v2-review.json",
       "bytes": 4769,
-      "sha256": "92df6f1879d23ab64e302a1388745747ee2fa80f898cef6c0d40932107429760"
+      "sha256": "29e871f118de39b88a43aec3a4dc5701d9c170b6aa3c189b3611a0381cf759c9"
     },
     {
       "path": "crates/vault-test-host/test-fixtures/native-spend-v2-review.json",
       "bytes": 4769,
-      "sha256": "92df6f1879d23ab64e302a1388745747ee2fa80f898cef6c0d40932107429760"
+      "sha256": "29e871f118de39b88a43aec3a4dc5701d9c170b6aa3c189b3611a0381cf759c9"
     },
     {
       "path": "app/test/fixtures/signing_round_schema2_review.json",
@@ -163,7 +163,7 @@
     {
       "path": "app/test/fixtures/signing_round_owned_transparent_review.json",
       "bytes": 3331,
-      "sha256": "42d0aa2e24fd0c4870ed09b7984e4ae9117563f80ec6a852723ae39f0097ad80"
+      "sha256": "8b5d0e60033c5350d1185a6a08c89ee40bcd1a96e88044e67f075918ce63ff31"
     },
     {
       "path": "app/test/fixtures/signing_round_one_time_mixed_review.json",
