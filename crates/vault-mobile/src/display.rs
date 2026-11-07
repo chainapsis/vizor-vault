@@ -636,6 +636,42 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "writes the public account display fixture through the native renderer"]
+    fn export_public_account_display_artifact() {
+        let _guard = crate::global_c_abi_test_guard();
+        let output = std::path::PathBuf::from(
+            std::env::var_os("VAULT_ACCOUNT_DISPLAY_EXPORT_PATH")
+                .expect("VAULT_ACCOUNT_DISPLAY_EXPORT_PATH"),
+        );
+        assert!(!output.exists(), "fixture destination must be fresh");
+        let mut words = [0; WORD_COUNT];
+        words[23] = 102;
+        let material = VaultDraft::restore_for_network(&words, NetworkId::Mainnet)
+            .unwrap()
+            .complete_restore()
+            .unwrap();
+        let payload = material.protected_payload().unwrap();
+        crate::install_viewing_for_test(payload.as_slice());
+        let generation = [1; 32];
+        // SAFETY: Public fixture buffers are owned and remain readable for each call.
+        let begun =
+            unsafe { crate::vault_network_switch_begin(2, generation.as_ptr(), generation.len()) };
+        assert_eq!(begun.status, crate::VaultNativeStatus::Ok);
+        assert_eq!(
+            unsafe {
+                crate::vault_network_switch_prepare(begun.token, payload.as_ptr(), payload.len())
+            },
+            crate::VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            crate::vault_network_switch_commit(begun.token),
+            crate::VaultNativeStatus::Ok
+        );
+        let display = account_display(&hex::encode(ACCOUNT)).unwrap();
+        std::fs::write(output, display).unwrap();
+    }
+
+    #[test]
     fn account_display_is_bounded_and_contains_exact_encoded_qr_modules() {
         let encoded = match selected_network() {
             NetworkId::Testnet => ACCOUNT.to_vec(),

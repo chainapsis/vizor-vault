@@ -36,26 +36,18 @@ def canonical_cbor_head(data, offset, major):
 
 def decode_account_export(data):
     length, offset = canonical_cbor_head(data, 0, 5)
-    assert 6 <= length <= 8
+    assert 5 <= length <= 6
     fields = {}
     offsets = []
     previous = 0
     for _ in range(length):
         key, offset = canonical_cbor_head(data, offset, 0)
-        assert key > previous and key in (1, 2, 3, 4, 5, 6, 20, 21)
+        assert key > previous and key in (2, 3, 4, 5, 6, 21)
         previous = key
         start = offset
-        major = {1: 0, 2: 0, 3: 0, 4: 2, 5: 3, 6: 2, 20: 4, 21: 3}[key]
+        major = {2: 0, 3: 0, 4: 2, 5: 3, 6: 2, 21: 3}[key]
         value, offset = canonical_cbor_head(data, offset, major)
-        if key == 20:
-            assert value == 3
-            parts = []
-            for _ in range(3):
-                part, offset = canonical_cbor_head(data, offset, 0)
-                assert part <= 65535
-                parts.append(part)
-            value = parts
-        elif major in (2, 3):
+        if major in (2, 3):
             end = offset + value
             if end > len(data):
                 raise AssertionError("truncated AccountExport field")
@@ -65,22 +57,12 @@ def decode_account_export(data):
         fields[key] = value
         offsets.append((start, offset))
     assert offset == len(data)
-    assert set(range(1, 7)) <= fields.keys()
-    assert fields[1] == 1 and fields[2] in (1, 2) and fields[3] == 0
+    assert set(range(2, 7)) <= fields.keys()
+    assert fields[2] in (1, 2) and fields[3] == 0
     assert len(fields[4]) == 32 and len(fields[5].encode()) <= 1024
     assert len(fields[6]) == 32
     assert 21 not in fields or len(fields[21].encode()) <= 64
     return fields, offsets
-
-
-def native_metadata_export(fixture):
-    fields, _ = decode_account_export(fixture)
-    assert set(fields) == set(range(1, 7)) and fixture[0] == 0xA6
-    # Native export adds current software metadata to the same v1 identity.
-    exported = bytes([0xA7]) + fixture[1:] + bytes([20, 0x83, 0, 1, 0])
-    exported_fields, _ = decode_account_export(exported)
-    assert exported_fields == {**fields, 20: [0, 1, 0]}
-    return exported
 
 
 class Buffer(ctypes.Structure):
@@ -437,7 +419,7 @@ def main():
     for length in (0, 32, 64, 79, 81):
         assert secret_call(library.vault_custody_validate, (payload + bytes(81))[:length]) == 1
     fixture_export = (fixture / "account-export.cbor").read_bytes()
-    expected_mobile_export = native_metadata_export(fixture_export)
+    expected_mobile_export = fixture_export
     export_intent = bytes([0xA5]) * 32
     unavailable_export = secret_call(library.vault_custody_export_begin, export_intent, 1)
     assert unavailable_export.status == 14 and bytes(unavailable_export.lease.bytes) == bytes(32)
@@ -554,8 +536,8 @@ def main():
     assert export_status == 0 and mobile_export == expected_mobile_export
     fixture_fields, _ = decode_account_export(fixture_export)
     mobile_fields, _ = decode_account_export(mobile_export)
-    assert all(fixture_fields[key] == mobile_fields[key] for key in range(1, 7))
-    assert mobile_fields[20] == [0, 1, 0]
+    assert fixture_fields == mobile_fields
+    assert 1 not in mobile_fields and 20 not in mobile_fields
     assert payload == original_payload
     for index in (0, 8, 10, 11, 15, 16, 48, 79):
         corrupted = bytearray(payload)

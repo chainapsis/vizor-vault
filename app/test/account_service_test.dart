@@ -31,7 +31,7 @@ void main() {
     );
     expect(display.frames, hasLength(1));
     expect(display.frameCount, 1);
-    expect(display.frames.first.size, 93);
+    expect(display.frames.first.size, 109);
     expect(display.frames.first.isDark(0, 0), isTrue);
     expect(() => display.frames.clear(), throwsUnsupportedError);
     display.close();

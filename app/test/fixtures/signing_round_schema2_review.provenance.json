@@ -1,12 +1,5 @@
 {
-  "artifact_path": "/Users/rowan/keplr-workspace/vizor-vault-radius-android-20261027/artifacts/otivk-core-20261027/actual-round-review-source-contract.json",
-  "bytes": 6364,
-  "producer_command": "cargo test --locked --offline -p vault-mobile --lib round_api::tests::export_actual_schema2_round_review_artifact -- --ignored --exact --test-threads=1",
-  "producer_test": "round_api::tests::export_actual_schema2_round_review_artifact",
-  "profile": "signing_round_v1",
-  "purpose": "payment",
-  "schema_version": 2,
-  "sha256": "8c1cb6fe9cae53e3f8126739375e1a11728229ea547fd87ecc32d05830cd7f6f",
-  "source_parent_sha": "2591c14bedb8898f1a0985eae66e5fd367d0515a",
-  "source_sha": "6a14a03557978d1931db78852771d32a31f34cf9"
+  "source": "wire-compaction-provenance.json",
+  "publicFixturesOnly": true,
+  "sha256": "21d2bf8efdc2ecb23bc43312eca1ed764189abda5e3be08409570d490695c55b"
 }

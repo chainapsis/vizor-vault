@@ -3697,6 +3697,63 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "writes the public native spend-review presentation fixture"]
+    fn export_public_spend_review_artifact() {
+        let _guard = crate::global_c_abi_test_guard();
+        let output = std::path::PathBuf::from(
+            std::env::var_os("VAULT_SPEND_REVIEW_EXPORT_PATH")
+                .expect("VAULT_SPEND_REVIEW_EXPORT_PATH"),
+        );
+        assert!(!output.exists(), "fixture destination must be fresh");
+        let mut words = [0; WORD_COUNT];
+        words[23] = 102;
+        let material = VaultDraft::restore_for_network(&words, NetworkId::Mainnet)
+            .unwrap()
+            .complete_restore()
+            .unwrap();
+        let payload = material.protected_payload().unwrap();
+        crate::install_viewing_for_test(payload.as_slice());
+        let generation = [1; 32];
+        // SAFETY: Public fixture buffers remain readable for these native calls.
+        let begun =
+            unsafe { crate::vault_network_switch_begin(2, generation.as_ptr(), generation.len()) };
+        assert_eq!(begun.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            unsafe {
+                crate::vault_network_switch_prepare(begun.token, payload.as_ptr(), payload.len())
+            },
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            crate::vault_network_switch_commit(begun.token),
+            VaultNativeStatus::Ok
+        );
+        let context = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
+            .unwrap()
+            .complete_restore()
+            .unwrap()
+            .into_review_context()
+            .unwrap();
+        let Message::SigningRequest(request) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::SignRequest.as_str(),
+            include_bytes!("../../../fixtures/native-vault/request.cbor"),
+        )
+        .unwrap() else {
+            panic!("public signing request")
+        };
+        let validated = vault_core::spend_v2::validate_spend_v2(
+            SpendPolicyV2::provisional(NetworkId::Testnet),
+            &request,
+            &context,
+            SpendScopeV2::Single,
+        )
+        .unwrap();
+        let json =
+            encode_review_json(validated.review(), validated.review_hash().as_bytes()).unwrap();
+        std::fs::write(output, json).unwrap();
+    }
+
+    #[test]
     fn keyless_preflight_private_review_and_native_finish_share_one_binding() {
         let material = vault_material();
         let payload = material.protected_payload().unwrap();
