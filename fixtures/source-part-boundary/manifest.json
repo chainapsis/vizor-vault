@@ -7,7 +7,7 @@
       "firstFrameRejects": false,
       "fragmentDataBytes": 385,
       "frames": "at-source-limit/frames.json",
-      "framesSha256": "970329f7bdc8c0e4916f38ae512666acc8ea73cff9cf365267c627477781ecdd",
+      "framesSha256": "734d1be90ebf6135b1fd9fa36b10a8ff4baa14618dca9ac174cf647d97bfeee7",
       "primarySourceParts": 180
     },
     {
@@ -16,7 +16,7 @@
       "firstFrameRejects": true,
       "fragmentDataBytes": 382,
       "frames": "over-source-limit/frames.json",
-      "framesSha256": "1ad2904bcf154c7911cc832717157efdf95097ef1e36a019b79226c3db7793b7",
+      "framesSha256": "f84ac67de64214ae1762992cd2cc7c06a58631544ccee1a6bd4980631dbcd5f9",
       "primarySourceParts": 181
     },
     {
@@ -25,7 +25,7 @@
       "firstFrameRejects": false,
       "fragmentDataBytes": 800,
       "frames": "recovery-request/frames.json",
-      "framesSha256": "666e8ebdfc9746e2700edd02720123a214fd2839bc7671aa49c17fc36c102768",
+      "framesSha256": "19d9ceba997ef8ae028a8e9cbab7aab1cad0e0b6faccb369b9764c8b8ec07c18",
       "primarySourceParts": 87
     }
   ],
@@ -36,20 +36,20 @@
     "physical device support"
   ],
   "referenceWallet": "testnet-bip39-zero256-empty-passphrase-account-0",
-  "requestBytes": 68928,
-  "requestSha256": "f420df59fd7dddfbdcb1b3aff576ba9d012154eef3f2926c7f39dace08e393e7",
+  "requestBytes": 68925,
+  "requestSha256": "3bf1b46bdfe737a097e43cc1593c134713dbe1af3622a58dc6567779f68f142e",
   "requiredSignatures": 94,
-  "reviewOracleSha256": "20def68c8bef2204a5ebedfbe9912b88156e98889bea7931d0d50dfeb06e40d1",
+  "reviewOracleSha256": "346f0f5ae641bc4af98ad465981286e6c1d0464fe764ba570f740afc9ca3c7c7",
   "sameCanonicalRequestForEveryCarrier": true,
   "schema": "seal.source-part-boundary-fixtures.v2",
   "scope": "canonical signing-round request at source-part limit, one over, and normal-cycle recovery",
-  "sourceAccountExportSha256": "cc87997665c22b71a4fc139ffb8800997f5a97464ade3cf3a1b86bb99f25142d",
+  "sourceAccountExportSha256": "88865b90cba121464e44a12a854c75b1df67003e7b396ec9eebb64afec9737e7",
   "sourceBuilder": "public-testnet-account-export-orchard-transparent-signing-round-v1",
   "sourcePartLimit": 180,
   "syntheticOnly": true,
   "urTypes": {
-    "account": "zos-account",
-    "roundRequest": "zos-round-request",
-    "roundResponse": "zos-round-response"
+    "account": "vv-account",
+    "roundRequest": "vv-round-request",
+    "roundResponse": "vv-round-response"
   }
 }

@@ -2,6 +2,9 @@
 
 mod address_api;
 mod branch_admission;
+#[cfg(test)]
+#[path = "../tests/support/derived_wire_fixtures.rs"]
+mod derived_wire_fixtures;
 mod display;
 mod export_api;
 mod native_api;

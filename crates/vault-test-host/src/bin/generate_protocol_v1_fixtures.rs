@@ -112,6 +112,7 @@ fn main() -> Result<()> {
             &stage.join("fixtures/companion-account/vectors.json"),
         )?;
         stage_runtime_inputs(&source_root, &stage)?;
+        stage_derived_wire_fixtures(&source_root, &stage)?;
         write_root_manifest(&stage)?;
         publish_without_replacement(&stage, &destination)
     })();
@@ -250,6 +251,7 @@ fn extend_binding_vectors(source: &Path, base: &Path, stage: &Path) -> Result<()
         );
     }
     let repaired_negative_paths = public_wire_inputs::stage_ordinary_negative_vectors(stage)?;
+    stage_derived_wire_fixtures(source, stage)?;
     fs::write(
         stage.join("binding-vector-extension.json"),
         serde_json::to_vec_pretty(&json!({
@@ -261,6 +263,87 @@ fn extend_binding_vectors(source: &Path, base: &Path, stage: &Path) -> Result<()
             "generatedMissingMainnetFamily":generated_mainnet,
             "nativeRuntimeAndPreviousBindingVectorsRegenerated":false,
             "producer":"generate_protocol_v1_fixtures --binding-vectors-from"
+        }))?,
+    )?;
+    Ok(())
+}
+
+/// Publish the live readers' derived copies from the same frozen producer data.
+/// This must not build another PCZT, proof or signature.
+fn stage_derived_wire_fixtures(source: &Path, stage: &Path) -> Result<()> {
+    let source_parts = stage.join("runtime-inputs/source-part-boundary");
+    let mut copied = Vec::new();
+    for name in [
+        "at-source-limit/frames.json",
+        "expected-review-oracle.json",
+        "manifest.json",
+        "over-source-limit/frames.json",
+        "recovery-request/frames.json",
+        "request.cbor",
+    ] {
+        let relative = format!("fixtures/source-part-boundary/{name}");
+        let target = stage.join(&relative);
+        ensure!(!target.exists(), "fresh source-part fixture required");
+        fs::create_dir_all(target.parent().context("source-part fixture parent")?)?;
+        fs::copy(source_parts.join(name), target)?;
+        copied.push(relative);
+    }
+    let native = stage.join(NATIVE_VAULT);
+    let frames = native.join("request-frames.json");
+    ensure!(!frames.exists(), "fresh native request frames required");
+    fs::copy(stage.join("runtime-inputs/request-qr/frames.json"), &frames)?;
+    copied.push(format!("{NATIVE_VAULT}/request-frames.json"));
+    let receive = native.join("receive-addresses.json");
+    ensure!(!receive.exists(), "fresh native receive fixture required");
+    fs::write(
+        &receive,
+        vault_test_host::receive_fixture::fixture_for_network(
+            vault_protocol::NetworkId::Testnet,
+            &fs::read(native.join("account-export.cbor"))?,
+            &fs::read(native.join("review.json"))?,
+        )?,
+    )?;
+    copied.push(format!("{NATIVE_VAULT}/receive-addresses.json"));
+    let status = Command::new("cargo")
+        .current_dir(source)
+        .env("VAULT_DERIVED_FIXTURE_ROOT", stage)
+        .args([
+            "test",
+            "--locked",
+            "--offline",
+            "-p",
+            "vault-mobile",
+            "--lib",
+            "derived_wire_fixtures::export_native_vault_derived_fixtures",
+            "--",
+            "--exact",
+            "--ignored",
+            "--test-threads=1",
+        ])
+        .stdin(Stdio::null())
+        .status()
+        .context("run native derived fixture DTO producer")?;
+    ensure!(status.success(), "native derived fixture producer failed");
+    let mut files = Vec::new();
+    for name in [
+        "native-review.json",
+        "response-display.cbor",
+        "response-display.json",
+    ] {
+        copied.push(format!("{NATIVE_VAULT}/{name}"));
+    }
+    for relative in copied {
+        let bytes = fs::read(stage.join(&relative))?;
+        files.push(json!({"path":relative,"bytes":bytes.len(),"sha256":hex::encode(Sha256::digest(bytes))}));
+    }
+    fs::write(
+        stage.join("derived-wire-fixture-extension.json"),
+        serde_json::to_vec_pretty(&json!({
+            "syntheticOnly":true,"newPcztProofOrSignatureProduced":false,
+            "sourcePartProducer":"runtime-inputs/source-part-boundary",
+            "nativeRequestQrProducer":"runtime-inputs/request-qr/frames.json",
+            "nativeDtoProducer":"derived_wire_fixtures::export_native_vault_derived_fixtures",
+            "files":files,
         }))?,
     )?;
     Ok(())

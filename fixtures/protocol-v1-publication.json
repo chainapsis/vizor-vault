@@ -1,6 +1,6 @@
 {
-  "coordinatedManifestSha256": "b437ce1c64e6833f387684ab992d0a364edc06b1dc2aff931084354e1ce25fb8",
-  "coordinatedOutputFiles": 1974,
+  "coordinatedManifestSha256": "49e2b12b4a45cebf02d5f1de0d16043ffe25539988791f8d4aa0f2b42ab781c8",
+  "coordinatedOutputFiles": 1986,
   "generator": "generate_protocol_v1_fixtures",
   "installedFiles": [
     {
@@ -3504,14 +3504,39 @@
       "sha256": "22df2e7b26881247b6b326cea3671678e28a3e850be675af2a90dfc99de52f06"
     },
     {
+      "bytes": 3473,
+      "path": "fixtures/native-vault/native-review.json",
+      "sha256": "5dcb112557f018f3fe0ac85317735ffd1b2901583131c82a3296320d9c7ce654"
+    },
+    {
       "bytes": 12025,
       "path": "fixtures/native-vault/proven.pczt",
       "sha256": "250e3fd712de83679f906e07b4ecf7cef7b86952525eaabfdb5df4c3b00c0959"
     },
     {
+      "bytes": 1478,
+      "path": "fixtures/native-vault/receive-addresses.json",
+      "sha256": "f3b14f76c13b3c13c0d52420fc6b7725acde9641d4f78dd8fe36ca8e0d0cdd44"
+    },
+    {
+      "bytes": 3474,
+      "path": "fixtures/native-vault/request-frames.json",
+      "sha256": "d20f710523fb25777eea2ce533bc183ce276870df44ec07b1dd71da21cbc2521"
+    },
+    {
       "bytes": 1458,
       "path": "fixtures/native-vault/request.cbor",
       "sha256": "67cf0e2470f399a8c4a9dca62c93eadd528b36a9672a946279e7da8d39484a55"
+    },
+    {
+      "bytes": 212,
+      "path": "fixtures/native-vault/response-display.cbor",
+      "sha256": "df368cb5049f787dced6c3b01e44d2de1ca4b9049cf8549811d4fd27d80209dc"
+    },
+    {
+      "bytes": 7726,
+      "path": "fixtures/native-vault/response-display.json",
+      "sha256": "2087414cd68edcde248f46961f64edc62263562c43a2261f5c20df34995c58ca"
     },
     {
       "bytes": 212,
@@ -3897,6 +3922,36 @@
       "bytes": 1346,
       "path": "fixtures/ordinary-send/signer-view.pczt",
       "sha256": "70bb3d705e5000a1326478026e14dd482ec39f7e5ad6cb0410a8947bff0c32b8"
+    },
+    {
+      "bytes": 152303,
+      "path": "fixtures/source-part-boundary/at-source-limit/frames.json",
+      "sha256": "734d1be90ebf6135b1fd9fa36b10a8ff4baa14618dca9ac174cf647d97bfeee7"
+    },
+    {
+      "bytes": 33791,
+      "path": "fixtures/source-part-boundary/expected-review-oracle.json",
+      "sha256": "346f0f5ae641bc4af98ad465981286e6c1d0464fe764ba570f740afc9ca3c7c7"
+    },
+    {
+      "bytes": 2086,
+      "path": "fixtures/source-part-boundary/manifest.json",
+      "sha256": "7d501dee7770a9a39e947f03afb57a339883e499564887bb89583af882abbde8"
+    },
+    {
+      "bytes": 152425,
+      "path": "fixtures/source-part-boundary/over-source-limit/frames.json",
+      "sha256": "f84ac67de64214ae1762992cd2cc7c06a58631544ccee1a6bd4980631dbcd5f9"
+    },
+    {
+      "bytes": 144889,
+      "path": "fixtures/source-part-boundary/recovery-request/frames.json",
+      "sha256": "19d9ceba997ef8ae028a8e9cbab7aab1cad0e0b6faccb369b9764c8b8ec07c18"
+    },
+    {
+      "bytes": 68925,
+      "path": "fixtures/source-part-boundary/request.cbor",
+      "sha256": "3bf1b46bdfe737a097e43cc1593c134713dbe1af3622a58dc6567779f68f142e"
     },
     {
       "bytes": 2589,
