@@ -148,7 +148,19 @@ impl<'a> Reader<'a> {
                 return Err(Error::CborShape);
             }
             let start = self.at;
-            if let Some(child) = schema.child(key) {
+            if matches!(schema, Schema::RoundResponse) && key == 10 {
+                let (major, len, _) = self.head()?;
+                if major != 4 {
+                    return Err(Error::CborShape);
+                }
+                let count = Self::count(len)?;
+                if count > crate::MAX_SIGNING_ROUND_MEMBERS {
+                    return Err(Error::ResourceLimit);
+                }
+                for _ in 0..count {
+                    self.value(depth + 2, false)?;
+                }
+            } else if let Some(child) = schema.child(key) {
                 let (major, len, _) = self.head()?;
                 if major != 4 {
                     return Err(Error::CborShape);

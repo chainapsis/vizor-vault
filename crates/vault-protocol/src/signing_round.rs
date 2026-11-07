@@ -1478,9 +1478,11 @@ mod tests {
                     ReviewHash([7; 32]),
                     AcceptedPrefixDigest::new([8; 32])
                 )
-                .is_err()
+                .is_ok()
         );
 
+        // Only cryptographic verification against the original requests can
+        // establish item order; removed child metadata is not a substitute.
         let mut reordered = valid();
         reordered.swap(0, 1);
         assert!(
@@ -1490,7 +1492,7 @@ mod tests {
                 AcceptedPrefixDigest::new([8; 32]),
                 reordered
             )
-            .is_err()
+            .is_ok()
         );
 
         let sapling = SigningResponse::new(
@@ -1749,10 +1751,11 @@ mod tests {
         RESPONSE_ITEM_DROPS.with(|count| count.set(0));
         let requests = vec![request(1, 3), request(2, 4)];
         let request = round_zero(&requests, &[(0, 2)]);
-        let items = vec![
+        let mut items = vec![
             SigningRoundResponseItem::new((response(&requests[0], 1, 1)).signatures),
             SigningRoundResponseItem::new((response(&requests[1], 2, 1)).signatures),
         ];
+        items[0].signatures[0].pool = PoolId::Sapling;
         assert!(
             SigningRoundResponse::new(
                 &request,

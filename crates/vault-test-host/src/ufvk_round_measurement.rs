@@ -1482,15 +1482,19 @@ mod tests {
             .map(|child| SigningRoundResponseItem::new(child.signatures().to_vec()))
             .collect::<Vec<_>>();
         reordered.swap(0, 1);
-        assert!(
-            SigningRoundResponse::new(
-                &generated.comparative.request,
-                response.aggregate_review_hash(),
-                response.accepted_prefix_digest(),
-                reordered,
-            )
-            .is_err()
-        );
+        let reordered = SigningRoundResponse::new(
+            &generated.comparative.request,
+            response.aggregate_review_hash(),
+            response.accepted_prefix_digest(),
+            reordered,
+        )
+        .unwrap();
+        fs::write(
+            &frames_path,
+            serde_json::to_vec(&response_frames(&reordered)).unwrap(),
+        )
+        .unwrap();
+        assert!(verify_response_capture(&measurement, "comparative", &frames_path).is_err());
         let missing = response
             .children()
             .iter()

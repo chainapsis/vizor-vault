@@ -853,7 +853,11 @@ mod tests {
         let bytes = one().encode().unwrap();
 
         let mut nonminimal = bytes.clone();
-        nonminimal.splice(36..37, [0x18, 0x02]);
+        let mut decoder = Decoder::new(&bytes);
+        decoder.array().unwrap();
+        decoder.bytes().unwrap();
+        let network_offset = decoder.position();
+        nonminimal.splice(network_offset..network_offset + 1, [0x18, 0x02]);
         assert_eq!(
             LogicalSigningManifest::decode(&nonminimal),
             Err(Error::NonCanonicalCbor)
@@ -882,7 +886,7 @@ mod tests {
         );
 
         let mut unknown_network = bytes.clone();
-        unknown_network[36] = 9;
+        unknown_network[network_offset] = 9;
         assert_eq!(
             LogicalSigningManifest::decode(&unknown_network),
             Err(Error::UnsupportedNetwork(9))

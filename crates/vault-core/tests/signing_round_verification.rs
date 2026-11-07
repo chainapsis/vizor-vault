@@ -31,7 +31,8 @@ use vault_protocol::{
         LogicalSigningManifest,
     },
     signing_round::{
-        AcceptedPrefixDigest, SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem,
+        AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
+        SigningRoundResponseItem,
     },
 };
 
@@ -315,6 +316,75 @@ fn captured_request_facts_are_descriptive_and_request_bound() {
             request_child_count(&case)
         );
     }
+}
+
+#[test]
+fn compact_response_binds_child_count_and_cryptographic_request_order() {
+    let case = fixture_root().join("testnet/base-independent-two-round");
+    let pairing = account_export(&case);
+    let context = SigningAccountContext::from_account_export(&pairing).unwrap();
+    let first = SigningRoundRequest::decode(&read(case.join("rounds/000-request.cbor"))).unwrap();
+    let second = SigningRoundRequest::decode(&read(case.join("rounds/001-request.cbor"))).unwrap();
+    let original_manifest = first.manifest().unwrap();
+    let manifest = LogicalSigningManifest::new(
+        original_manifest.operation_id(),
+        original_manifest.network(),
+        original_manifest.account_commitment(),
+        original_manifest.children().to_vec(),
+        vec![LogicalManifestRound::new(0, 0, 2)],
+        original_manifest.edges().to_vec(),
+    )
+    .unwrap();
+    let request = SigningRoundRequest::round_zero(
+        manifest,
+        vec![
+            SigningRoundRequestChild::new(0, first.children()[0].request().clone()),
+            SigningRoundRequestChild::new(1, second.children()[0].request().clone()),
+        ],
+    )
+    .unwrap();
+    let prepare = || {
+        prepare_round_zero(
+            &context,
+            SpendPolicyV2::provisional(pairing.network),
+            request.clone(),
+            limits(&case),
+        )
+        .unwrap()
+    };
+    let prepared = prepare();
+    let aggregate = ReviewHash::new(*prepared.review().binding().as_bytes());
+    let prefix = AcceptedPrefixDigest::new(prepared.projected_prefix_digest());
+    let children = (0..2)
+        .map(|round| {
+            let original_response = SigningRoundResponse::decode(&read(
+                case.join(format!("rounds/{round:03}-response.cbor")),
+            ))
+            .unwrap();
+            SigningRoundResponseItem::new(original_response.children()[0].signatures().to_vec())
+        })
+        .collect::<Vec<_>>();
+    let normal = SigningRoundResponse::new(&request, aggregate, prefix, children.clone())
+        .unwrap()
+        .encode()
+        .unwrap();
+    prepared.verify_response(&normal).unwrap();
+    assert!(
+        SigningRoundResponse::new(&request, aggregate, prefix, children[..1].to_vec()).is_err()
+    );
+    let mut extra = children.clone();
+    extra.push(children[0].clone());
+    assert!(SigningRoundResponse::new(&request, aggregate, prefix, extra).is_err());
+    let mut reversed = children;
+    reversed.swap(0, 1);
+    let reversed = SigningRoundResponse::new(&request, aggregate, prefix, reversed)
+        .unwrap()
+        .encode()
+        .unwrap();
+    assert!(matches!(
+        prepare().verify_response(&reversed),
+        Err(SigningRoundVerificationError::Signature | SigningRoundVerificationError::Coordinates)
+    ));
 }
 
 #[test]
@@ -1143,19 +1213,28 @@ fn verify_inventory() {
     );
     assert_eq!(
         provenance["captureHeadBeforeCases"],
-        "a68bad4cc34a8eb24d33cded815b91e167b723ad"
+        provenance["captureHeadAfterCasesBeforeProvenancePublication"]
     );
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     assert_eq!(
-        provenance["captureHeadAfterCasesBeforeProvenancePublication"],
-        "a68bad4cc34a8eb24d33cded815b91e167b723ad"
+        provenance["cargoLockSha256"],
+        hex(&Sha256::digest(read(workspace.join("Cargo.lock"))))
     );
+    let publication: Value = serde_json::from_slice(&read(
+        workspace.join("fixtures/protocol-v1-publication.json"),
+    ))
+    .unwrap();
+    let published = publication["installedFiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| {
+            entry["path"] == "crates/vault-core/tests/fixtures/signing-round-v1/provenance.json"
+        })
+        .unwrap();
     assert_eq!(
-        provenance["cargoLockSha256"].as_str(),
-        Some("ab41800375a34cc59c8e4fad39e2f872750c17e9ee0cee6e7db0b4a3ce59850a")
-    );
-    assert_eq!(
-        provenance["sourceClosureDigest"].as_str(),
-        Some("6c967fbd46eaa71023c9eff195887dc1ff2c8caecd3aab9309de670c034f7909")
+        published["sha256"],
+        hex(&Sha256::digest(read(root.join("provenance.json"))))
     );
     assert_eq!(
         provenance["sourceClosureBinding"]["kind"].as_str(),
@@ -1171,14 +1250,16 @@ fn verify_inventory() {
             "cargo run --locked --offline -p vault-test-host --bin generate_signing_round_verification_fixture"
         )
     );
+    let invocation = provenance["actualInvocation"].as_array().unwrap();
+    assert_eq!(invocation.len(), 3);
     assert_eq!(
-        provenance["actualInvocation"],
-        serde_json::json!([
-            "artifacts/cargo-target-v1-host-compile/debug/generate_protocol_v1_fixtures",
-            "/Users/rowan/keplr-workspace/vizor-vault-protocol-v1-fixtures-20261028",
-            "/Users/rowan/keplr-workspace/vizor-vault-protocol-v1-fixtures-20261028/artifacts/protocol-v1-fixtures-20261028"
-        ])
+        Path::new(invocation[0].as_str().unwrap())
+            .file_name()
+            .unwrap(),
+        "generate_protocol_v1_fixtures"
     );
+    assert!(Path::new(invocation[1].as_str().unwrap()).is_absolute());
+    assert!(Path::new(invocation[2].as_str().unwrap()).is_absolute());
     let expected_cases = [
         "testnet/base-ordinary-ironwood",
         "mainnet/base-ordinary-ironwood",
@@ -1231,34 +1312,28 @@ fn verify_inventory() {
 
     let source_manifest = provenance["sourceManifest"].as_array().unwrap();
     let expected_sources = [
-        (
-            "crates/vault-test-host/src/lib.rs",
-            2581,
-            "d30f62cec6aba0ee3eca8969e369e188ad7a07349509e1de9ccf369395dc927d",
-        ),
-        (
-            "crates/vault-test-host/src/signing_round_verification_fixture.rs",
-            85047,
-            "20fc35f5de4fe03f4ca571966b834da9191507693929ce9ed5acce9ffdfdbd07",
-        ),
-        (
-            "crates/vault-test-host/src/bin/generate_signing_round_verification_fixture.rs",
-            523,
-            "cdf2279b6523112274208b55185b717489b285cb0cd8f4ea7a9ae34ff9dc100f",
-        ),
-        (
-            "crates/vault-test-host/tests/signing_round_verification_fixture.rs",
-            10866,
-            "4d7de38e27161b624b98ddccf3eca43b805c882162f4044d8fd81e747b455af2",
-        ),
+        "crates/vault-test-host/src/lib.rs",
+        "crates/vault-test-host/src/signing_round_verification_fixture.rs",
+        "crates/vault-test-host/src/bin/generate_signing_round_verification_fixture.rs",
+        "crates/vault-test-host/tests/signing_round_verification_fixture.rs",
     ];
     assert_eq!(source_manifest.len(), expected_sources.len());
-    for (record, (path, bytes, sha256)) in source_manifest.iter().zip(expected_sources) {
+    let mut closure = Sha256::new();
+    closure.update(b"vizor-signing-round-source-closure/v1\0");
+    for (record, path) in source_manifest.iter().zip(expected_sources) {
+        let bytes = read(workspace.join(path));
+        let digest = Sha256::digest(&bytes);
         assert_eq!(record["path"], path);
         assert_eq!(record["mode"], 420);
-        assert_eq!(record["bytes"], bytes);
-        assert_eq!(record["sha256"], sha256);
+        assert_eq!(record["bytes"], bytes.len());
+        assert_eq!(record["sha256"], hex(&digest));
+        closure.update((path.len() as u64).to_be_bytes());
+        closure.update(path.as_bytes());
+        closure.update(420u32.to_be_bytes());
+        closure.update((bytes.len() as u64).to_be_bytes());
+        closure.update(digest);
     }
+    assert_eq!(provenance["sourceClosureDigest"], hex(&closure.finalize()));
 
     let descriptors = provenance["files"].as_array().unwrap();
     assert_eq!(descriptors.len(), 108);
