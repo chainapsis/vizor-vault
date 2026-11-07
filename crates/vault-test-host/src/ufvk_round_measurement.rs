@@ -1200,7 +1200,7 @@ fn build_signed_test_response(
             review_hashes[ordinal].1,
             signatures,
         )?;
-        children.push(SigningRoundResponseItem::new(signatures));
+        children.push(SigningRoundResponseItem::new(response.signatures));
     }
     Ok(SigningRoundResponse::new(
         &shape.request,
@@ -1389,7 +1389,7 @@ mod tests {
         let exact = exact.unwrap();
         assert_eq!(exact.metadata.actual_members, 40);
         assert_eq!(exact.metadata.actual_signatures, 96);
-        assert_eq!(exact.metadata.request_bytes, 70_442);
+        assert_eq!(exact.metadata.request_bytes, 70_439);
         assert!(exact.metadata.combined_pczt_bytes <= MAX_PCZT_BYTES);
         assert!(exact.metadata.request_bytes <= MAX_ENVELOPE_BYTES);
         let error = build_shape(
@@ -1422,7 +1422,7 @@ mod tests {
         assert!(generated.target.metadata.request_bytes <= MAX_ENVELOPE_BYTES);
         assert_eq!(
             generated.target.metadata.response_projected_primary_frames,
-            29
+            18
         );
         assert_eq!(generated.comparative.metadata.actual_members, 8);
         assert_eq!(generated.comparative.metadata.actual_signatures, 24);

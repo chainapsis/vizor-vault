@@ -784,7 +784,7 @@ fn measure_round(
     let request_transport = round_request_transport(&request)?;
 
     let mut response_items = Vec::with_capacity(end - start);
-    for (offset, node) in nodes[start..end].iter().enumerate() {
+    for node in &nodes[start..end] {
         let signatures = node
             .validated
             .required_signatures()

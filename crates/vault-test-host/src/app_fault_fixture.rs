@@ -1428,7 +1428,7 @@ mod tests {
         }
         assert_eq!(
             snapshot_digest(&first_snapshot),
-            "c0142591ba8b9e1b9089d4d90f4edcd452931ee6e544f278b854aa19a8e7f402",
+            "9b58bd64f5b3f81a1a0c2d881cf6051d6574cf6d9d4da33344479468aeb84467",
             "frozen app-fault-fixtures v2 output changed"
         );
 

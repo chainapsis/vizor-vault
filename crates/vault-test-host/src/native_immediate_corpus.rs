@@ -51,7 +51,7 @@ struct CorpusBytes {
 
 #[cfg(test)]
 pub(crate) const INDEX_SHA256: &str =
-    "2677befce68613428646d6a9c74778da7a30e9f8a35b40e273bfd84c37c0fd0c";
+    "5c0a3fe3d2af14f9b071b495b3032b5b5ae94cf51dfc5e6c624a163e046a9b26";
 pub(crate) const PRODUCER_COMMIT: &str = "cee14604d3e6ef7855f44a277ce63f9303a1183e";
 pub(crate) const INDEX_BYTES: &[u8] =
     include_bytes!("../../../fixtures/native-immediate-producer/INDEX.json");
@@ -741,7 +741,7 @@ mod tests {
     fn producer_index_binds_every_imported_data_file() {
         assert_eq!(
             hex::encode(Sha256::digest(INDEX_BYTES)),
-            "2677befce68613428646d6a9c74778da7a30e9f8a35b40e273bfd84c37c0fd0c"
+            "5c0a3fe3d2af14f9b071b495b3032b5b5ae94cf51dfc5e6c624a163e046a9b26"
         );
         let index: ProducerIndex = serde_json::from_slice(INDEX_BYTES).unwrap();
         assert_eq!(

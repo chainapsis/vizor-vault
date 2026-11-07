@@ -906,9 +906,10 @@ mod tests {
     use std::time::Duration;
     use vault_protocol::{ReceiveStatus, UrReassembler};
 
-    const REVIEW_KEYS: [&str; 24] = [
+    const REVIEW_KEYS: [&str; 26] = [
         "account_commitment",
         "action_counts",
+        "change_index_unusual",
         "consensus_branch_id",
         "conventional_fee_zat",
         "effect_hash",
@@ -920,6 +921,7 @@ mod tests {
         "fee_zat",
         "inputs",
         "network",
+        "opaque_zero_outputs",
         "outputs",
         "pool_balances",
         "request_digest",
