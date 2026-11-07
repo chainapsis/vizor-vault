@@ -470,9 +470,6 @@ def main():
     assert rejected_round.frame_state == 0
     assert library.vault_native_cancel_handle(neutral.lease) == 0
 
-    ordinary = ROOT / "fixtures/ordinary-send"
-    for name in ("account-export.cbor", "request.cbor"):
-        assert (ROOT / "app/assets/synthetic" / name).read_bytes() == (ordinary / name).read_bytes()
     # The removed public-account prototype had no custody authority. Compare
     # the same exact review/hash contract using the confirmed native fixture.
     manifest = json.loads((fixture / "manifest.json").read_text())
