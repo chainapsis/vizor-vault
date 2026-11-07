@@ -458,12 +458,10 @@ pub fn stage(source: &Path, destination: &Path) -> Result<()> {
         *m = current;
     }
     for (path, old, mut m) in maps {
-        if matches!(m.get(&10), Some(Cbor::A(_))) {
-            if let Some(Cbor::A(items)) = m.get_mut(&10) {
-                for item in items {
-                    if let Cbor::M(fields) = item {
-                        *item = fields.remove(&5).context("public response signatures")?;
-                    }
+        if let Some(Cbor::A(items)) = m.get_mut(&10) {
+            for item in items {
+                if let Cbor::M(fields) = item {
+                    *item = fields.remove(&5).context("public response signatures")?;
                 }
             }
         }

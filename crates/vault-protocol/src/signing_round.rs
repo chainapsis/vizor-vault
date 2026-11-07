@@ -1610,10 +1610,7 @@ mod tests {
 
         let allowed_items = requests[..MAX_SIGNING_ROUND_MEMBERS]
             .iter()
-            .enumerate()
-            .map(|(_index, request)| {
-                SigningRoundResponseItem::new((response(request, 1, 2)).signatures)
-            })
+            .map(|request| SigningRoundResponseItem::new((response(request, 1, 2)).signatures))
             .collect::<Vec<_>>();
         let allowed_response = SigningRoundResponse::new(
             &allowed_request,
@@ -1626,10 +1623,7 @@ mod tests {
 
         let oversized_items = requests
             .iter()
-            .enumerate()
-            .map(|(_index, request)| {
-                SigningRoundResponseItem::new((response(request, 1, 1)).signatures)
-            })
+            .map(|request| SigningRoundResponseItem::new((response(request, 1, 1)).signatures))
             .collect();
         assert_eq!(
             SigningRoundResponse::new(
