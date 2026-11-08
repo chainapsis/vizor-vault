@@ -5943,6 +5943,19 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(account.seedFingerprint.count, 32)
     XCTAssertEqual(account.accountCommitment.count, 32)
 
+    XCTAssertEqual(pairingBytes.first, 0xa5)
+    var removedVersion = Data([0xa6, 1, 1])
+    removedVersion.append(pairingBytes.dropFirst())
+    XCTAssertThrowsError(try TestAccountExport(removedVersion))
+    var removedSoftware = Data([0xa6])
+    removedSoftware.append(pairingBytes.dropFirst())
+    removedSoftware.append(contentsOf: [20, 0x83, 1, 0, 0])
+    XCTAssertThrowsError(try TestAccountExport(removedSoftware))
+    var namedAccount = Data([0xa6])
+    namedAccount.append(pairingBytes.dropFirst())
+    namedAccount.append(contentsOf: [21, 0x61, 0x61])
+    XCTAssertNoThrow(try TestAccountExport(namedAccount))
+
     let display = try XCTUnwrap(
       JSONSerialization.jsonObject(with: displayBytes) as? [String: Any]
     )
@@ -10365,8 +10378,7 @@ private struct TestAccountExport {
   init(_ bytes: Data) throws {
     var reader = TestCborReader(bytes)
     let fields = try reader.map()
-    guard (6...8).contains(fields),
-          try reader.unsigned() == 1, try reader.unsigned() == 1,
+    guard (5...6).contains(fields),
           try reader.unsigned() == 2 else { throw TestPairingDecodeError.invalid }
     network = try reader.unsigned()
     guard [1, 2].contains(network),
@@ -10379,18 +10391,11 @@ private struct TestAccountExport {
           try reader.unsigned() == 6 else { throw TestPairingDecodeError.invalid }
     accountCommitment = try reader.data()
     var lastKey = 6
-    for _ in 6..<fields {
+    for _ in 5..<fields {
       let key = try reader.unsigned()
       guard key > lastKey else { throw TestPairingDecodeError.invalid }
       lastKey = key
       switch key {
-      case 20:
-        guard try reader.array() == 3 else { throw TestPairingDecodeError.invalid }
-        for _ in 0..<3 {
-          guard (0...65535).contains(try reader.unsigned()) else {
-            throw TestPairingDecodeError.invalid
-          }
-        }
       case 21:
         guard try reader.string().utf8.count <= 64 else { throw TestPairingDecodeError.invalid }
       default: throw TestPairingDecodeError.invalid

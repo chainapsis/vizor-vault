@@ -1,4 +1,5 @@
 import XCTest
+import CryptoKit
 @testable import Runner
 
 final class SharedSpendTests: XCTestCase {
@@ -1183,7 +1184,12 @@ final class SharedSpendTests: XCTestCase {
     // native runtime corpus separately revalidates current SDK-generated PCZTs.
     let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "one-time-mixed-round-review", withExtension: "json"))
     let data = try Data(contentsOf: url)
-    XCTAssertEqual(data.count, 6295)
+    // Exact entry in the coordinated public native presentation publication.
+    XCTAssertEqual(data.count, 6324)
+    XCTAssertEqual(
+      SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
+      "26eb8d3f120e934e53c986c4f95b82eb315092b51ec2e4538cf223aff6faf542"
+    )
     let source = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     let hex = try XCTUnwrap(source["review_binding"] as? String)
     let binding = stride(from: 0, to: hex.count, by: 2).map { offset -> UInt8 in

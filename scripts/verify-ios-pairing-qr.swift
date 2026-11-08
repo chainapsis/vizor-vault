@@ -155,6 +155,17 @@ private func raster(size: Int, modules: String, index: Int) throws -> CGImage {
 }
 
 private func verifyEvidence(_ evidence: Data, root: URL) throws -> (frames: Int, cborBytes: Int) {
+  let publication = try jsonObject(
+    Data(contentsOf: root.appendingPathComponent("fixtures/protocol-v1-publication.json")),
+    label: "protocol publication"
+  )
+  guard publication["schema"] as? String == "vizor.vault-protocol-publication.v1",
+        let namespace = publication["protocolNamespace"] as? String,
+        (2...8).contains(namespace.utf8.count),
+        namespace.utf8.allSatisfy({ (97...122).contains($0) }) else {
+    throw VerificationFailure(description: "protocol publication namespace is invalid")
+  }
+  let accountPrefix = "ur:\(namespace)-account/"
   let document = try jsonObject(evidence, label: "pairing evidence")
   try require(Set(document.keys) == ["schema", "syntheticOnly", "expectedCbor", "frames"],
               "pairing evidence keys differ")
@@ -188,7 +199,7 @@ private func verifyEvidence(_ evidence: Data, root: URL) throws -> (frames: Int,
           let payload = results[0].payloadStringValue else {
       throw VerificationFailure(description: "macOS Vision did not decode exactly one QR in frame \(index)")
     }
-    try require(payload.hasPrefix("ur:zos-account/") && payload == payload.lowercased(),
+    try require(payload.hasPrefix(accountPrefix) && payload == payload.lowercased(),
                 "pairing frame \(index) is not a lowercase account UR")
     decoded.append(payload)
   }
