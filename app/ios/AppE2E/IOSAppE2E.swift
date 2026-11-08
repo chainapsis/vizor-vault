@@ -882,13 +882,13 @@ private enum IOSSigningRoundE2E {
     precondition(!IOSCreationModeE2E.enabled && !IOSDiceCreationE2E.enabled)
     if usesHiddenContext {
       precondition(digest(pairing(caseName: "nfkd-hidden-owned-transparent-two-round"))
-        == "67db78cc164010b6f3a0849edee59483e3a22d612a36b2c062d78da6df5debc7")
+        == "5b5e7d845d06a44701c3a0a6c2be4c5ab4b4495baabb36f6883dedc154914d76")
       precondition(lifecycleCase == .hiddenContext)
     } else {
       let ordinary = pairing(caseName: "base-ordinary-ironwood")
       let linked = pairing(caseName: "base-owned-transparent-two-round")
       precondition(ordinary == linked)
-      precondition(digest(ordinary) == "ade3187170d1ef3ddd7533aaa749951ee6f02f6e68bdae225735e9cc7f2830e2")
+      precondition(digest(ordinary) == "88865b90cba121464e44a12a854c75b1df67003e7b396ec9eebb64afec9737e7")
       if lifecycleCase != nil { precondition(profile == .ordinary) }
     }
   }
@@ -1155,8 +1155,8 @@ private enum IOSSigningRoundE2E {
       "backgroundDrain": backgroundDrain.map { $0 as Any } ?? NSNull(),
       "backgroundCompletionVerified": backgroundCompletionVerified,
       "pairingSha256": usesHiddenContext
-        ? "67db78cc164010b6f3a0849edee59483e3a22d612a36b2c062d78da6df5debc7"
-        : "ade3187170d1ef3ddd7533aaa749951ee6f02f6e68bdae225735e9cc7f2830e2",
+        ? "5b5e7d845d06a44701c3a0a6c2be4c5ab4b4495baabb36f6883dedc154914d76"
+        : "88865b90cba121464e44a12a854c75b1df67003e7b396ec9eebb64afec9737e7",
     ]
   }
 
