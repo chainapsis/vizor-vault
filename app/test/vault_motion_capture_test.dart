@@ -63,7 +63,7 @@ void main() {
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,
-          scenario: 'haze-paper-$sample',
+          scenario: 'vault-paper-$sample',
           viewport: viewport,
           primaryControls: sample < VaultMotion.paperReveal.inMilliseconds
               ? const ['Continue']

@@ -133,7 +133,7 @@ void main() {
           tile.animationStyle!.reverseDuration,
           Duration(milliseconds: reduced ? 0 : 140),
         );
-        final arrow = find.byKey(const ValueKey('haze-disclosure-chevron'));
+        final arrow = find.byKey(const ValueKey('vault-disclosure-chevron'));
         final rotation = find.descendant(
           of: arrow,
           matching: find.byType(RotationTransition),

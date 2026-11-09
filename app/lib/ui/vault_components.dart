@@ -459,7 +459,7 @@ class VaultCautionCard extends StatelessWidget {
     return Semantics(
       container: true,
       child: DecoratedBox(
-        key: const ValueKey('haze-caution-card'),
+        key: const ValueKey('vault-caution-card'),
         decoration: BoxDecoration(
           color: dark
               ? AppColors.cautionSurfaceDark

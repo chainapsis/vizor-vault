@@ -228,7 +228,7 @@ void main() {
             await captureDesignSurface(
               tester,
               boundaryKey: boundary,
-              scenario: 'haze-welcome-initial',
+              scenario: 'vault-welcome-initial',
               viewport: viewport,
               primaryControls: const ['Create wallet', 'Restore wallet'],
               evidence: const {
@@ -253,7 +253,7 @@ void main() {
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,
-            scenario: 'haze-welcome',
+            scenario: 'vault-welcome',
             viewport: viewport,
             primaryControls: const ['Create wallet', 'Restore wallet'],
             evidence: const {

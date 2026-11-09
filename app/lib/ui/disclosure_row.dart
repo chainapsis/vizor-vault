@@ -113,7 +113,7 @@ class _VaultDisclosureRowState extends State<VaultDisclosureRow> {
                     ),
                 trailing: ExcludeSemantics(
                   child: AnimatedRotation(
-                    key: const ValueKey('haze-disclosure-chevron'),
+                    key: const ValueKey('vault-disclosure-chevron'),
                     turns: _expanded ? .5 : 0,
                     duration: reduced
                         ? Duration.zero

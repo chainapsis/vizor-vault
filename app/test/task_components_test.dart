@@ -226,7 +226,7 @@ void main() {
           row.center.dy,
         );
         expect(
-          tester.getRect(find.byKey(const ValueKey('haze-chevron'))).center.dy,
+          tester.getRect(find.byKey(const ValueKey('vault-chevron'))).center.dy,
           row.center.dy,
         );
         expect(find.text('Choose a profile image'), findsNothing);
@@ -286,7 +286,7 @@ void main() {
       final upgradeChevron = tester.getRect(
         find.descendant(
           of: find.byKey(const ValueKey('upgrade-row')),
-          matching: find.byKey(const ValueKey('haze-chevron')),
+          matching: find.byKey(const ValueKey('vault-chevron')),
         ),
       );
       expect(upgradeChevron.right, upgradeRow.right);
@@ -458,7 +458,7 @@ void main() {
     expect(transaction.style!.height, 21 / 15);
     expect(transaction.style!.fontWeight, FontWeight.w500);
     expect(
-      tester.getSize(find.byKey(const ValueKey('haze-chevron')).first),
+      tester.getSize(find.byKey(const ValueKey('vault-chevron')).first),
       const Size.square(16),
     );
     expect(tester.takeException(), isNull);
@@ -485,7 +485,7 @@ void main() {
       final decoration =
           tester
                   .widget<DecoratedBox>(
-                    find.byKey(const ValueKey('haze-caution-card')),
+                    find.byKey(const ValueKey('vault-caution-card')),
                   )
                   .decoration
               as BoxDecoration;
@@ -494,7 +494,7 @@ void main() {
         dark ? const Color(0xFF362B1C) : const Color(0xFFFBF1E2),
       );
       expect(decoration.borderRadius, BorderRadius.circular(16));
-      final cautionCard = find.byKey(const ValueKey('haze-caution-card'));
+      final cautionCard = find.byKey(const ValueKey('vault-caution-card'));
       expect(
         tester
             .widget<Padding>(
@@ -721,7 +721,7 @@ void main() {
               ),
             );
           }
-          final chevrons = find.byKey(const ValueKey('haze-chevron'));
+          final chevrons = find.byKey(const ValueKey('vault-chevron'));
           expect(
             tester.getRect(chevrons.first).right,
             tester.getRect(chevrons.last).right,

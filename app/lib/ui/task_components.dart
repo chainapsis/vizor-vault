@@ -711,7 +711,7 @@ class _VaultChevron extends StatelessWidget {
   Widget build(BuildContext context) => const ExcludeSemantics(
     child: VaultIcon(
       VaultGlyph.chevronRight,
-      key: ValueKey('haze-chevron'),
+      key: ValueKey('vault-chevron'),
       size: 16,
       color: AppColors.lightControlOutline,
     ),

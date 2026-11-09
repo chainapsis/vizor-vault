@@ -2,7 +2,7 @@
 
 A current-only, unreleased offline Zcash signing app for Android and iOS,
 connected to the online Vizor wallet through QR codes. The interface is
-**Vizor Vault**; Haze is the internal codename. The final product name remains
+**Vizor Vault**; Vault is the internal name. The final product name remains
 undecided. Rust crates and the Dart package use the `vault` technical namespace. Existing
 custody and protocol identities are unchanged.
 

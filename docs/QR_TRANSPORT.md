@@ -1,6 +1,6 @@
 # Mobile QR Transport
 
-The vault signing route connects native request ownership, immutable review from the cold-entry viewing context, explicit approval, fresh protected signing and a transient response QR. Protected account reveal displays canonical account data derived from the local vault. Flutter/native setup and signing contracts are described in [G2_MOBILE.md](G2_MOBILE.md). Excluded Android/iOS app lanes exercise these product routes with public fixture custody, substituted authentication and injected decoded camera input; they do not establish sensor acquisition, real OS key-access enforcement or physical phone-to-phone usability. The product name is Vizor Vault; Haze is the internal codename.
+The vault signing route connects native request ownership, immutable review from the cold-entry viewing context, explicit approval, fresh protected signing and a transient response QR. Protected account reveal displays canonical account data derived from the local vault. Flutter/native setup and signing contracts are described in [G2_MOBILE.md](G2_MOBILE.md). Excluded Android/iOS app lanes exercise these product routes with public fixture custody, substituted authentication and injected decoded camera input; they do not establish sensor acquisition, real OS key-access enforcement or physical phone-to-phone usability. The product name is Vizor Vault; Vault is the internal name.
 
 ## Native scan presentation handoff
 

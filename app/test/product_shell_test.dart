@@ -973,7 +973,7 @@ void main() {
     final chevron = tester.getRect(
       find.descendant(
         of: row,
-        matching: find.byKey(const ValueKey('haze-chevron')),
+        matching: find.byKey(const ValueKey('vault-chevron')),
       ),
     );
     expect(chevron.top, greaterThanOrEqualTo(titleRect.top));

@@ -139,7 +139,7 @@ def main():
     build = ROOT / "artifacts/native-design-builds/app"
     result = output / "NativeDesign.xcresult"
     before = {key: run(["xcrun", "simctl", "ui", args.simulator, key]) for key in ("appearance", "content_size")}
-    receipt = {"schema": "haze.native-design-execution.v1", "status": "running", "head": head,
+    receipt = {"schema": "vault.native-design-execution.v1", "status": "running", "head": head,
                "case": args.case, "simulator": args.simulator, "sourceHashes": source,
                "before": before, "capturePolicy": policy(args.case), "syntheticOnly": True,
                "normalSpeedReviewed": False, "visualAcceptance": "pending"}
@@ -226,7 +226,7 @@ def main():
             if len(rows) != 1:
                 raise RuntimeError("Missing or duplicated selected JSON attachment")
             return json.loads((exported / rows[0]["exportedFileName"]).read_text())
-        name = "haze-public-persisted-entry.json" if args.case == "persisted-entry" else "haze-public-recovery-design.json"
+        name = "vault-public-persisted-entry.json" if args.case == "persisted-entry" else "vault-public-recovery-design.json"
         observed = json_attachment(name)
         if observed.get("sourceRevision") != head or observed.get("syntheticOnly") is not True or observed.get("nativeGenerationInvoked") is not False:
             raise RuntimeError("App observation is not the source-bound public fixture")

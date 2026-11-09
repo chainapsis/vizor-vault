@@ -3747,18 +3747,18 @@ final class AppFlowUITests: XCTestCase {
     let revision = try restorePublicFixtureForDesign()
     assertPublicHomeAfterEntry()
     tap(identifier: "vault.settings.entry")
-    recordDesignScreen("haze-entry-settings.png")
+    recordDesignScreen("vault-entry-settings.png")
     tap(identifier: "vault.action.back")
     assertPublicHomeAfterEntry()
-    recordDesignScreen("haze-entry-home-after-back.png")
+    recordDesignScreen("vault-entry-home-after-back.png")
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
                   app.state == .runningBackgroundSuspended)
     app.activate()
     assertPublicHomeAfterEntry()
-    recordDesignScreen("haze-entry-home-after-resume.png")
+    recordDesignScreen("vault-entry-home-after-resume.png")
     try recordPublicDesignReceipt([
-      "schema": "haze.public-persisted-entry.v1",
+      "schema": "vault.public-persisted-entry.v1",
       "sourceRevision": revision,
       "syntheticOnly": true,
       "nativeGenerationInvoked": false,
@@ -3766,7 +3766,7 @@ final class AppFlowUITests: XCTestCase {
       "normalSpeedMotionReviewed": false,
       "continuousNoReplayObservation": false,
       "realOSAuthenticationEstablished": false,
-    ], name: "haze-public-persisted-entry.json")
+    ], name: "vault-public-persisted-entry.json")
   }
 
   func testPublicRecoveryDesign() throws {
@@ -3774,11 +3774,11 @@ final class AppFlowUITests: XCTestCase {
     assertPublicHomeAfterEntry()
     openSettings()
     tap(identifier: "vault.settings.protection")
-    recordDesignScreen("haze-recovery-security.png")
+    recordDesignScreen("vault-recovery-security.png")
     tap(identifier: "vault.action.back")
     tap(identifier: "vault.phrase.entry")
     wait("View in private")
-    recordDesignScreen("haze-recovery-consent.png")
+    recordDesignScreen("vault-recovery-consent.png")
     slideToApprove(identifier: "vault.phrase.approve")
     authenticate("Allow")
     waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your recovery words")
@@ -3786,20 +3786,20 @@ final class AppFlowUITests: XCTestCase {
       identifierNamespace: "vault.native.phrase.word",
       expectedPublic: true
     )
-    recordDesignScreen("haze-recovery-grid.png")
+    recordDesignScreen("vault-recovery-grid.png")
     reveal(identifier: "vault.native.phrase.done"); XCTAssertEqual(element(identifier: "vault.native.phrase.done").label, "Done viewing")
     XCTAssertTrue(element(identifier: "vault.native.phrase.done").isHittable && element(identifier: "vault.native.phrase.done").isEnabled)
     tap(identifier: "vault.native.phrase.done")
     wait("Recovery words hidden.")
     XCTAssertFalse(element("Your recovery words").exists)
-    recordDesignScreen("haze-recovery-hidden.png")
+    recordDesignScreen("vault-recovery-hidden.png")
     tap(identifier: "vault.phrase.close")
     reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View recovery words")
     tap(identifier: "vault.action.back")
     assertPublicHomeAfterEntry()
 
     try recordPublicDesignReceipt([
-      "schema": "haze.public-recovery-design.v1",
+      "schema": "vault.public-recovery-design.v1",
       "sourceRevision": revision,
       "syntheticOnly": true,
       "nativeGenerationInvoked": false,
@@ -3808,7 +3808,7 @@ final class AppFlowUITests: XCTestCase {
       "normalSpeedMotionReviewed": false,
       "continuousNoReplayObservation": false,
       "realOSAuthenticationEstablished": false,
-    ], name: "haze-public-recovery-design.json")
+    ], name: "vault-public-recovery-design.json")
   }
 
   private func failAfterConcealingUnverifiedPhrase() {
@@ -4303,7 +4303,7 @@ final class AppFlowUITests: XCTestCase {
     includeExpandedSigning: Bool
   ) throws {
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
-    recordDesignScreen("haze-welcome.png")
+    recordDesignScreen("vault-welcome.png")
     restoreFixture(captureDesign: true, exerciseEditReturn: true)
     if !includeExpandedSigning {
       app.terminate()
@@ -4333,7 +4333,7 @@ final class AppFlowUITests: XCTestCase {
         allowCameraIfPrompted()
         authenticate("Allow")
         waitForScreen(identifier: "vault.screen.review", expectedText: "Review transactions")
-        recordDesignScreen("haze-independent-review-top.png")
+        recordDesignScreen("vault-independent-review-top.png")
         let flows = independentBatchFlows()
         let recipientTotal = flows.reduce(Int64(0)) {
           $0 + $1.recipients.reduce(Int64(0)) { $0 + $1.amount }
@@ -4348,10 +4348,10 @@ final class AppFlowUITests: XCTestCase {
             flow,
             sharedFields: index == 0,
             includeDecisionTotal: false,
-            capturePrefix: "haze-independent-transaction-\(index + 1)"
+            capturePrefix: "vault-independent-transaction-\(index + 1)"
           )
         }
-        holdApproval(capture: "haze-independent-review-approval.png")
+        holdApproval(capture: "vault-independent-review-approval.png")
         authenticate("Allow")
         waitForScreen(identifier: "vault.screen.response", expectedText: "Signed response")
         captureExpandedResponse(profile: "independent-transaction-batch")
@@ -4366,11 +4366,11 @@ final class AppFlowUITests: XCTestCase {
       allowCameraIfPrompted()
       authenticate("Allow")
       waitForScreen(identifier: "vault.screen.review", expectedText: "Review recipients")
-      recordDesignScreen("haze-multiple-review-top.png")
+      recordDesignScreen("vault-multiple-review-top.png")
       verifyTransactionValueFlow(
-        multipleRecipientFlow(), capturePrefix: "haze-multiple"
+        multipleRecipientFlow(), capturePrefix: "vault-multiple"
       )
-      holdApproval(capture: "haze-multiple-review-approval.png")
+      holdApproval(capture: "vault-multiple-review-approval.png")
       authenticate("Allow")
       waitForScreen(identifier: "vault.screen.response", expectedText: "Signed response")
       captureExpandedResponse(profile: "multiple-recipient")
@@ -4718,7 +4718,7 @@ final class AppFlowUITests: XCTestCase {
   ) {
     tap(identifier: "vault.setup.restore")
     wait("Restore wallet")
-    if captureDesign { recordDesignScreen("haze-native-restore.png") }
+    if captureDesign { recordDesignScreen("vault-native-restore.png") }
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "Restore must show the actual system keyboard")
     for position in 0..<24 {
       if position == 23 { XCTAssertTrue(app.keyboards.firstMatch.exists, "The actual keyboard was visible before word 24") }
@@ -4751,7 +4751,7 @@ final class AppFlowUITests: XCTestCase {
     }
     tap(identifier: "vault.native.recovery.restore")
     waitForLockedHome()
-    if captureDesign { recordDesignScreen("haze-persisted-home.png") }
+    if captureDesign { recordDesignScreen("vault-persisted-home.png") }
   }
 
   private func openRemoval() {

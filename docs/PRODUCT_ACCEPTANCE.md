@@ -1,6 +1,6 @@
 # Offline Signer Product Acceptance
 
-This specification defines observable acceptance requirements for the Android/iOS offline signer. It does not schedule work, start a goal or establish support for real funds. The user-facing product name is Vizor Vault; Haze is the internal codename. Recorded revisions retain their original display labels until the separate design changes are implemented and verified. [SECURITY.md](SECURITY.md) defines the threat assumptions and platform candidates; [COMPANION_INTEGRATION.md](COMPANION_INTEGRATION.md) defines private Vizor storage and testing.
+This specification defines observable acceptance requirements for the Android/iOS offline signer. It does not schedule work, start a goal or establish support for real funds. The user-facing product name is Vizor Vault; Vault is the internal name. Recorded revisions retain their original display labels until the separate design changes are implemented and verified. [SECURITY.md](SECURITY.md) defines the threat assumptions and platform candidates; [COMPANION_INTEGRATION.md](COMPANION_INTEGRATION.md) defines private Vizor storage and testing.
 
 ## Current capability and evidence
 
@@ -1076,7 +1076,7 @@ continuity. That bounded review does not cover the complete private
 companion or establish physical custody, runtime network, installation or
 update continuity.
 
-The Haze application checkpoint at
+The Vault application checkpoint at
 `3b14a93d78b2699586726251d9cd18cc12a4d01a` passes 392 Flutter tests and both
 complete native application lanes. These drive creation cancellation,
 restoration, locked Home, account reveal/denial, ordinary review/signing,
@@ -1097,7 +1097,7 @@ scale percentage. Three UIKit word/prefix layout tests also pass on the owned
 Simulator. The later address action correction has its separate full native
 application evidence above.
 
-The earlier Haze ordinary two-app lane at
+The earlier Vault ordinary two-app lane at
 `73e574dd139b7b1581a0a06fa2b4e07942bb6903` with private companion
 `99efe3a33ad9bf4fec49d6277dcd057d2b088ef8` passes original-PCZT verification,
 one submission, history adoption and durable/transient ACK. Subsequent changes
