@@ -109,6 +109,7 @@ internal class AndroidRetirementOverlay(
             setPadding(dp(12), dp(12), dp(12), dp(12))
             backgroundTintList = null
             background = nativeRecoveryControl(style.plum, style.onPlum, dp(NativeUiRadii.PILL).toFloat(), dp(2))
+            stateListAnimator = null; elevation = 0f; translationZ = 0f
             setOnClickListener { if (!disabled && !authenticating && acknowledgment.isChecked && isAttachedToWindow) confirm?.invoke() }
         }
         val primaryContainer = FrameLayout(context)

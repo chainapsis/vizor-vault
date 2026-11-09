@@ -1049,6 +1049,7 @@ internal class AndroidRecoveryOverlay(
         if (filled) setTextColor(nativeVizorPrimaryText(context)) else setTextColor(heading)
         backgroundTintList = null
         background = if (filled) nativeVizorPrimaryBackground(context) else nativeRecoveryControl(ground, heading, dp(NativeUiRadii.PILL).toFloat(), dp(2))
+        stateListAnimator = null; elevation = 0f; translationZ = 0f
         minHeight = dp(if (filled) 56 else 48)
         minimumWidth = 0
         gravity = Gravity.CENTER

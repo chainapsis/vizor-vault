@@ -410,6 +410,7 @@ internal class AndroidPassphraseOverlay(
         if (primary) setTextColor(nativeVizorPrimaryText(context)) else setTextColor(headingInk)
         backgroundTintList = null
         background = if (primary) nativeVizorPrimaryBackground(context) else nativeRecoveryControl(ground, headingInk, dp(NativeUiRadii.PILL).toFloat(), dp(2))
+        stateListAnimator = null; elevation = 0f; translationZ = 0f
         minHeight = dp(56)
         minimumWidth = 0
         gravity = if (primary) Gravity.CENTER else Gravity.START

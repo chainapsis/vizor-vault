@@ -336,6 +336,12 @@ internal class NativeVizorCheckbox(context: Context) : CheckBox(context) {
     private val mark = requireNotNull(context.getDrawable(R.drawable.vault_icon_check)).mutate()
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     init { buttonDrawable = null; buttonTintList = null; gravity = Gravity.CENTER_VERTICAL or Gravity.START; includeFontPadding = false }
+    override fun setChecked(checked: Boolean) {
+        val changed = isChecked != checked
+        super.setChecked(checked)
+        // There is no stateful button/background drawable to invalidate our drawing.
+        if (changed) invalidate()
+    }
     override fun getCompoundPaddingLeft(): Int = super.getCompoundPaddingLeft() + if (layoutDirection == View.LAYOUT_DIRECTION_RTL) 0 else dp(34)
     override fun getCompoundPaddingRight(): Int = super.getCompoundPaddingRight() + if (layoutDirection == View.LAYOUT_DIRECTION_RTL) dp(34) else 0
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

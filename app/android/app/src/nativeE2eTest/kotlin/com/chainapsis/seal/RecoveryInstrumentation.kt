@@ -62,6 +62,7 @@ class RecoveryInstrumentation : Instrumentation() {
         CONNECTION_SETTINGS("vault.connection_settings.open"),
     }
     private var polishProfile: String? = null
+    private var nativeRemoveControls: String? = null
     private var polishCredential = false
     private var polishNativeEntryOnly = false
     private var polishNativeFollowup = false
@@ -123,6 +124,7 @@ class RecoveryInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         val lane = arguments?.getString("lane")
+        nativeRemoveControls = arguments?.getString("nativeRemoveControls")?.also { check(it in setOf("light", "dark")) }
         if (lane == "walkthrough-r3") {
             walkthroughCase = arguments.getString("walkthroughCase")
             check(walkthroughCase in walkthroughCases)
@@ -298,6 +300,16 @@ class RecoveryInstrumentation : Instrumentation() {
 
     override fun onStart() {
         val report = Bundle()
+        nativeRemoveControls?.let { theme ->
+            try {
+                NativeRemoveControlsProbe(this).run(theme, report)
+                finish(Activity.RESULT_OK, report)
+            } catch (error: Throwable) {
+                report.putString("controlsFailure", error.message ?: error.javaClass.simpleName)
+                finish(Activity.RESULT_CANCELED, report)
+            }
+            return
+        }
         if (walkthroughCase != null) {
             // This lane must never fall through to the legacy AX/screenshot error handler.
             try { runWalkthroughR3(report) }
