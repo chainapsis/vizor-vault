@@ -129,7 +129,7 @@ void main() {
                   .first;
         expect(primary.hitTestable(), findsOneWidget);
         expect(
-          find.ancestor(of: primary, matching: find.byType(HazeActionDock)),
+          find.ancestor(of: primary, matching: find.byType(VaultActionDock)),
           scenario == 'request' ? findsNothing : findsOneWidget,
         );
         final before = tester.getRect(primary);
@@ -139,7 +139,7 @@ void main() {
         );
         if (scenario != 'request') {
           expect(
-            tester.getRect(find.byType(HazeActionDock)).center.dy,
+            tester.getRect(find.byType(VaultActionDock)).center.dy,
             greaterThan(viewport.size.height * .75),
             reason:
                 'The full dock includes the separate dense-layout cancel row.',

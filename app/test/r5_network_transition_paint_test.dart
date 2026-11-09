@@ -645,8 +645,8 @@ void main() {
   }
 }
 
-HazeSettingsRow _row(WidgetTester tester, String label) => tester
-    .widgetList<HazeSettingsRow>(find.byType(HazeSettingsRow))
+VaultListRow _row(WidgetTester tester, String label) => tester
+    .widgetList<VaultListRow>(find.byType(VaultListRow))
     .singleWhere((row) => row.label == label);
 
 void _expectNormalAvatar(WidgetTester tester, AccountAvatar expected) {
@@ -680,7 +680,7 @@ void _expectTransitionPaint(
   expect(find.text('Profile 06'), findsNothing);
   expect(find.text('Target'), findsNothing);
   expect(find.text('Profile 03'), findsNothing);
-  final network = tester.widget<HazeSettingsRow>(
+  final network = tester.widget<VaultListRow>(
     find.byKey(const ValueKey('network-row')),
   );
   expect(network.onTap, isNull);

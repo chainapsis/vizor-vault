@@ -362,7 +362,7 @@ void main() {
     await tester.pumpAndSettle();
     await precacheVisibleImages(tester);
     await tester.pumpAndSettle();
-    expect(tester.widget<HazeSettingsRow>(networkRow).value, 'Mainnet');
+    expect(tester.widget<VaultListRow>(networkRow).value, 'Mainnet');
     await tester.tap(networkRow);
     await tester.pumpAndSettle();
     expect(
@@ -395,7 +395,7 @@ void main() {
     expect(kSignerNetwork, 'testnet');
     expect(find.byType(SettingsScreen), findsOneWidget);
     expect(find.byType(HomeScreen), findsNothing);
-    expect(tester.widget<HazeSettingsRow>(networkRow).value, 'Testnet');
+    expect(tester.widget<VaultListRow>(networkRow).value, 'Testnet');
     await tester.tap(networkRow);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('network-mainnet-option')));
@@ -405,7 +405,7 @@ void main() {
     expect(kSignerNetwork, 'mainnet');
     expect(find.byType(SettingsScreen), findsOneWidget);
     expect(find.byType(HomeScreen), findsNothing);
-    expect(tester.widget<HazeSettingsRow>(networkRow).value, 'Mainnet');
+    expect(tester.widget<VaultListRow>(networkRow).value, 'Mainnet');
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

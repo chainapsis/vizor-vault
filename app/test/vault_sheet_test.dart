@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/design_tokens.dart';
-import 'package:vault/ui/haze_components.dart';
-import 'package:vault/ui/haze_sheet.dart';
+import 'package:vault/ui/vault_components.dart';
+import 'package:vault/ui/vault_sheet.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
@@ -40,11 +40,11 @@ void main() {
                 builder: (context) => TextButton(
                   onPressed: () async {
                     expect(MediaQuery.viewPaddingOf(context).top, 0);
-                    result = await showHazeDetailsSheet<bool>(
+                    result = await showVaultDetailsSheet<bool>(
                       context,
                       title: 'Details',
                       closeLabel: 'Keep signing',
-                      child: HazeSurface(
+                      child: VaultSurface(
                         child: Column(
                           children: [
                             for (var i = 0; i < 30; i++) Text('Detail $i'),
@@ -67,7 +67,7 @@ void main() {
             w is Material &&
             w.shape is RoundedRectangleBorder &&
             (w.shape! as RoundedRectangleBorder).borderRadius ==
-                BorderRadius.circular(HazeSheetTokens.radius),
+                BorderRadius.circular(VaultSheetTokens.radius),
       );
       final rect = t.getRect(surface);
       expect(rect.left, 16);
@@ -80,7 +80,7 @@ void main() {
       );
       expect(
         find.descendant(
-          of: find.byType(HazeSurface),
+          of: find.byType(VaultSurface),
           matching: find.byType(Material),
         ),
         findsNothing,
@@ -134,7 +134,7 @@ void main() {
               home: Scaffold(
                 body: Builder(
                   builder: (context) => TextButton(
-                    onPressed: () => showHazeDetailsSheet<void>(
+                    onPressed: () => showVaultDetailsSheet<void>(
                       context,
                       title: 'Details',
                       child: const Text(
@@ -150,7 +150,7 @@ void main() {
           );
           await t.tap(find.text('Open'));
           await t.pumpAndSettle();
-          final floating = t.getRect(find.byType(HazeFloatingSheet));
+          final floating = t.getRect(find.byType(VaultFloatingSheet));
           final content = t.getRect(find.byKey(const ValueKey('short-detail')));
           expect(floating.height, lessThan(view.size.height - 47 - 72));
           expect(content.left, 16 + 20);
@@ -174,7 +174,7 @@ void main() {
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
-              onPressed: () => showHazeDetailsSheet<void>(
+              onPressed: () => showVaultDetailsSheet<void>(
                 context,
                 title: 'Details',
                 child: const Text('Public fixture'),
@@ -188,11 +188,11 @@ void main() {
     await t.tap(find.text('Open'));
     await t.pump();
     await t.pump();
-    final route = ModalRoute.of(t.element(find.byType(HazeSheetContents)))!;
+    final route = ModalRoute.of(t.element(find.byType(VaultSheetContents)))!;
     expect(route.animation!.value, 1);
     await t.tap(vaultControl(VaultSemanticIds.actionClose));
     await t.pumpAndSettle();
-    expect(find.byType(HazeSheetContents), findsNothing);
+    expect(find.byType(VaultSheetContents), findsNothing);
     expect(t.takeException(), isNull);
   });
 }

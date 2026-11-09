@@ -13,34 +13,34 @@ import 'vault_semantic_ids.dart';
 import 'vault_icon.dart';
 
 /// Details retain their content and warnings without nesting another card.
-class HazeSheetScope extends InheritedWidget {
-  const HazeSheetScope({super.key, required super.child});
+class VaultSheetScope extends InheritedWidget {
+  const VaultSheetScope({super.key, required super.child});
 
   static bool contains(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<HazeSheetScope>() != null;
+      context.dependOnInheritedWidgetOfExactType<VaultSheetScope>() != null;
 
   @override
-  bool updateShouldNotify(HazeSheetScope oldWidget) => false;
+  bool updateShouldNotify(VaultSheetScope oldWidget) => false;
 }
 
 /// The actual flat card bounds, used only for row press paint.
-class HazeCardPressScope extends InheritedWidget {
-  const HazeCardPressScope({
+class VaultCardPressScope extends InheritedWidget {
+  const VaultCardPressScope({
     super.key,
     required this.cardContext,
     required super.child,
   });
   final BuildContext cardContext;
-  static HazeCardPressScope? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<HazeCardPressScope>();
+  static VaultCardPressScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<VaultCardPressScope>();
   @override
-  bool updateShouldNotify(HazeCardPressScope oldWidget) =>
+  bool updateShouldNotify(VaultCardPressScope oldWidget) =>
       cardContext != oldWidget.cardContext;
 }
 
 /// Uses Material's highlight lifecycle without a ripple or a smaller tap target.
-class HazeRowPress extends StatefulWidget {
-  const HazeRowPress({
+class VaultRowPress extends StatefulWidget {
+  const VaultRowPress({
     super.key,
     required this.onTap,
     required this.child,
@@ -50,10 +50,10 @@ class HazeRowPress extends StatefulWidget {
   final Widget child;
   final bool excludeFromSemantics;
   @override
-  State<HazeRowPress> createState() => _HazeRowPressState();
+  State<VaultRowPress> createState() => _VaultRowPressState();
 }
 
-class _HazeRowPressState extends State<HazeRowPress> {
+class _VaultRowPressState extends State<VaultRowPress> {
   InkHighlight? _highlight;
   void _showHighlight(bool pressed) {
     if (!mounted) return;
@@ -61,7 +61,7 @@ class _HazeRowPressState extends State<HazeRowPress> {
       _highlight?.deactivate();
       return;
     }
-    final scope = HazeCardPressScope.maybeOf(context);
+    final scope = VaultCardPressScope.maybeOf(context);
     if (scope == null) return;
     final reference = context.findRenderObject()! as RenderBox;
     final card = scope.cardContext.findRenderObject()! as RenderBox;
@@ -75,9 +75,9 @@ class _HazeRowPressState extends State<HazeRowPress> {
       textDirection: Directionality.of(context),
       shape: BoxShape.rectangle,
       borderRadius: BorderRadius.circular(12),
-      fadeDuration: HazeMotion.reduced(context)
+      fadeDuration: VaultMotion.reduced(context)
           ? Duration.zero
-          : HazeMotion.feedback,
+          : VaultMotion.feedback,
       rectCallback: () {
         if (!card.attached ||
             !reference.attached ||
@@ -116,11 +116,11 @@ class _HazeRowPressState extends State<HazeRowPress> {
 
   @override
   Widget build(BuildContext context) {
-    final inCard = HazeCardPressScope.maybeOf(context) != null;
+    final inCard = VaultCardPressScope.maybeOf(context) != null;
     return InkWell(
       onTap: widget.onTap,
       excludeFromSemantics: widget.excludeFromSemantics,
-      borderRadius: BorderRadius.circular(inCard ? 12 : HazeRadii.surface),
+      borderRadius: BorderRadius.circular(inCard ? 12 : VaultRadii.surface),
       splashFactory: inCard ? NoSplash.splashFactory : null,
       overlayColor: inCard
           ? WidgetStateProperty.resolveWith(
@@ -135,8 +135,8 @@ class _HazeRowPressState extends State<HazeRowPress> {
   }
 }
 
-class HazeFloatingSheet extends StatelessWidget {
-  const HazeFloatingSheet({
+class VaultFloatingSheet extends StatelessWidget {
+  const VaultFloatingSheet({
     super.key,
     required this.child,
     required this.maxHeight,
@@ -154,7 +154,7 @@ class HazeFloatingSheet extends StatelessWidget {
       0.0,
       viewport.size.height -
           viewport.viewPadding.top -
-          HazeSheetTokens.topClearance,
+          VaultSheetTokens.topClearance,
     );
   }
 
@@ -163,33 +163,33 @@ class HazeFloatingSheet extends StatelessWidget {
     constraints: BoxConstraints(maxHeight: maxHeight),
     child: Padding(
       padding: EdgeInsets.fromLTRB(
-        HazeSheetTokens.margin,
+        VaultSheetTokens.margin,
         0,
-        HazeSheetTokens.margin,
-        HazeSheetTokens.margin + MediaQuery.viewInsetsOf(context).bottom,
+        VaultSheetTokens.margin,
+        VaultSheetTokens.margin + MediaQuery.viewInsetsOf(context).bottom,
       ),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(HazeSheetTokens.radius),
-          boxShadow: HazeSheetTokens.shadows,
+          borderRadius: BorderRadius.circular(VaultSheetTokens.radius),
+          boxShadow: VaultSheetTokens.shadows,
         ),
         child: Material(
           key: surfaceKey,
           color: Theme.of(context).colorScheme.surface,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(HazeSheetTokens.radius),
+            borderRadius: BorderRadius.circular(VaultSheetTokens.radius),
           ),
           clipBehavior: Clip.antiAlias,
           child: Builder(
-            builder: (cardContext) => HazeCardPressScope(
+            builder: (cardContext) => VaultCardPressScope(
               cardContext: cardContext,
               child: DecoratedBox(
                 position: DecorationPosition.foreground,
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(HazeSheetTokens.radius),
+                  borderRadius: BorderRadius.circular(VaultSheetTokens.radius),
                   border: Border.all(color: AppColors.sheetOutline),
                 ),
-                child: HazeSheetScope(
+                child: VaultSheetScope(
                   child: _SheetExitRetirement(child: child),
                 ),
               ),
@@ -239,8 +239,8 @@ class _SheetExitRetirementState extends State<_SheetExitRetirement> {
 }
 
 /// The close action stays fixed while content scrolls above the keyboard.
-class HazeSheetContents extends StatelessWidget {
-  const HazeSheetContents({
+class VaultSheetContents extends StatelessWidget {
+  const VaultSheetContents({
     super.key,
     required this.title,
     required this.child,
@@ -273,10 +273,10 @@ class HazeSheetContents extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(
-              HazeSheetTokens.side,
-              HazeSheetTokens.top,
-              HazeSheetTokens.side,
-              HazeSheetTokens.bottom,
+              VaultSheetTokens.side,
+              VaultSheetTokens.top,
+              VaultSheetTokens.side,
+              VaultSheetTokens.bottom,
             ),
             child: ScrollAffordance(
               expand: false,
@@ -291,11 +291,11 @@ class HazeSheetContents extends StatelessWidget {
                   children: [
                     Padding(
                       padding: const EdgeInsets.only(
-                        right: HazeSheetTokens.titleClearance,
+                        right: VaultSheetTokens.titleClearance,
                       ),
-                      child: Text(title, style: HazeSheetTokens.title),
+                      child: Text(title, style: VaultSheetTokens.title),
                     ),
-                    const SizedBox(height: HazeSheetTokens.titleGap),
+                    const SizedBox(height: VaultSheetTokens.titleGap),
                     DefaultTextStyle.merge(
                       style: const TextStyle(fontSize: 15, height: 22 / 15),
                       child: child,
@@ -306,8 +306,8 @@ class HazeSheetContents extends StatelessWidget {
             ),
           ),
           Positioned(
-            top: HazeSheetTokens.closeTop,
-            right: HazeSheetTokens.side,
+            top: VaultSheetTokens.closeTop,
+            right: VaultSheetTokens.side,
             child: VaultIdentifiedSemantics(
               identifier: closeIdentifier,
               child: IconButton(
@@ -317,14 +317,14 @@ class HazeSheetContents extends StatelessWidget {
                 style: IconButton.styleFrom(
                   backgroundColor: theme.colorScheme.surfaceContainerHighest,
                   shape: const StadiumBorder(),
-                  minimumSize: const Size.square(HazeSheetTokens.closeSize),
-                  maximumSize: const Size.square(HazeSheetTokens.closeSize),
+                  minimumSize: const Size.square(VaultSheetTokens.closeSize),
+                  maximumSize: const Size.square(VaultSheetTokens.closeSize),
                   padding: EdgeInsets.zero,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 icon: const VaultIcon(
                   VaultGlyph.close,
-                  size: HazeSheetTokens.closeGlyph,
+                  size: VaultSheetTokens.closeGlyph,
                 ),
               ),
             ),

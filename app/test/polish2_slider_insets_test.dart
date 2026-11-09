@@ -163,7 +163,7 @@ void main() {
           final decoration = paint.decoration as BoxDecoration;
           expect(
             decoration.borderRadius,
-            BorderRadius.circular(HazeRadii.approval),
+            BorderRadius.circular(VaultRadii.approval),
           );
           final trackClip = tester
               .widgetList<ClipRRect>(
@@ -173,12 +173,12 @@ void main() {
           expect(trackClip.clipper, isNull);
           expect(
             trackClip.borderRadius,
-            BorderRadius.circular(HazeRadii.approval),
+            BorderRadius.circular(VaultRadii.approval),
           );
           final clip = trackClip.borderRadius
               .resolve(Directionality.of(tester.element(control)))
               .toRRect(Offset.zero & track.size);
-          expect(clip.trRadiusX, HazeRadii.approval);
+          expect(clip.trRadiusX, VaultRadii.approval);
           final paragraph = tester.renderObject<RenderParagraph>(
             find.descendant(of: label, matching: find.byType(RichText)),
           );
@@ -252,7 +252,7 @@ void main() {
                               key: const ValueKey('open-details-test-control'),
                               child: const Text('Open details'),
                               onPressed: () async {
-                                result = await showHazeDetailsSheet<bool>(
+                                result = await showVaultDetailsSheet<bool>(
                                   context,
                                   title: 'What this check confirms',
                                   child: Column(
@@ -296,8 +296,8 @@ void main() {
               final expectedBottom =
                   size.height -
                   keyboard -
-                  HazeSheetTokens.margin -
-                  HazeSheetTokens.bottom;
+                  VaultSheetTokens.margin -
+                  VaultSheetTokens.bottom;
               var segment = 0;
               while (true) {
                 final rect = tester.getRect(scroll);
@@ -317,7 +317,7 @@ void main() {
                 expect(
                   rect.bottom,
                   lessThanOrEqualTo(
-                    size.height - keyboard - HazeSheetTokens.margin,
+                    size.height - keyboard - VaultSheetTokens.margin,
                   ),
                 );
                 expect(tester.takeException(), isNull);
@@ -348,7 +348,7 @@ void main() {
               expect(
                 tester.getRect(close).bottom,
                 lessThanOrEqualTo(
-                  size.height - keyboard - HazeSheetTokens.margin,
+                  size.height - keyboard - VaultSheetTokens.margin,
                 ),
               );
               await tester.tap(close);

@@ -12,7 +12,7 @@ import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/settings_toggle.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_controller.dart';
@@ -184,15 +184,15 @@ void main() {
             await tester.ensureVisible(find.text('Protected by'));
             await tester.pumpAndSettle();
             Finder row() => find
-                .byType(HazeSettingsRow)
+                .byType(VaultListRow)
                 .evaluate()
                 .where(
-                  (e) => (e.widget as HazeSettingsRow).label == 'Protected by',
+                  (e) => (e.widget as VaultListRow).label == 'Protected by',
                 )
                 .map((e) => find.byWidget(e.widget))
                 .single;
             Finder group() => find
-                .ancestor(of: row(), matching: find.byType(HazeSurface))
+                .ancestor(of: row(), matching: find.byType(VaultSurface))
                 .first;
             final idleGroup = tester.getRect(group());
             final idleRow = tester.getRect(row());
@@ -202,7 +202,7 @@ void main() {
             void sample() {
               final currentGroup = tester.getRect(group());
               final currentRow = tester.getRect(row());
-              expect(tester.widget<HazeSettingsRow>(row()).value, label);
+              expect(tester.widget<VaultListRow>(row()).value, label);
               expect(currentGroup.size, idleGroup.size);
               expect(currentRow.size, idleRow.size);
               expect(
@@ -213,11 +213,8 @@ void main() {
                 expect(currentGroup, idleGroup);
               }
               final qr = find.byKey(const ValueKey('qr-auto-close-switch'));
-              final switches = tester.widgetList<HazeSettingsToggle>(
-                find.descendant(
-                  of: qr,
-                  matching: find.byType(HazeSettingsToggle),
-                ),
+              final switches = tester.widgetList<VaultToggle>(
+                find.descendant(of: qr, matching: find.byType(VaultToggle)),
               );
               expect(switches, hasLength(1));
               expect(

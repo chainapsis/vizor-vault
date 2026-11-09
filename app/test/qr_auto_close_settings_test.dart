@@ -170,12 +170,12 @@ void main() {
         await tester.ensureVisible(control);
         await tester.pump(const Duration(milliseconds: 300));
         if (viewport.textScale == 1) {
-          final tile = tester.widget<HazeSettingsToggleTile>(control);
+          final tile = tester.widget<VaultToggleTile>(control);
           expect(tile.value, enabled);
           expect(tile.onChanged, isNotNull);
           final toggle = find.descendant(
             of: control,
-            matching: find.byType(HazeSettingsToggle),
+            matching: find.byType(VaultToggle),
           );
           final track = tester.widget<DecoratedBox>(
             find.descendant(
@@ -257,7 +257,7 @@ void main() {
 
       final control = find.byKey(const ValueKey('qr-auto-close-switch'));
       await tester.scrollUntilVisible(control, 180);
-      final tile = tester.widget<HazeSettingsToggleTile>(control);
+      final tile = tester.widget<VaultToggleTile>(control);
       expect(tile.value, isFalse);
       expect(tile.onChanged, isNull);
       expect(

@@ -60,7 +60,7 @@ class _ScanProgressRingState extends State<ScanProgressRing>
     final clamped = next.clamp(0.0, 1.0).toDouble();
     if (clamped < _target) return;
     if (clamped == _target) {
-      if (HazeMotion.reduced(context) && _value < _target) {
+      if (VaultMotion.reduced(context) && _value < _target) {
         _controller.stop();
         _from = _target;
         _controller.value = 1;
@@ -68,7 +68,7 @@ class _ScanProgressRingState extends State<ScanProgressRing>
       return;
     }
     _targetGeneration++;
-    if (HazeMotion.reduced(context)) {
+    if (VaultMotion.reduced(context)) {
       _controller.stop();
       _from = clamped;
       _target = clamped;

@@ -10,7 +10,7 @@ import '../data/home_art.dart';
 import 'copy/screen_copy.dart';
 import 'copy/shell_copy.dart';
 import 'design_tokens.dart';
-import 'haze_components.dart';
+import 'vault_components.dart';
 import 'home_art_controller.dart';
 import 'scroll_affordance.dart';
 import 'task_components.dart';
@@ -93,14 +93,14 @@ class _HomeImagePickerState extends State<HomeImagePicker> {
   void _goTo(int index) {
     if (widget.controller.busy || _saving || _finished) return;
     _browsed = true;
-    if (HazeMotion.reduced(context)) {
+    if (VaultMotion.reduced(context)) {
       _pages!.jumpToPage(index);
     } else {
       unawaited(
         _pages!.animateToPage(
           index,
-          duration: HazeMotion.page,
-          curve: HazeMotion.enter,
+          duration: VaultMotion.page,
+          curve: VaultMotion.enter,
         ),
       );
     }
@@ -135,13 +135,13 @@ class _HomeImagePickerState extends State<HomeImagePicker> {
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    final reduced = HazeMotion.reduced(context);
+    final reduced = VaultMotion.reduced(context);
     final theme = Theme.of(context);
     final busy = widget.controller.busy;
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
-        appBar: hazeAppBar(
+        appBar: vaultAppBar(
           context,
           title: const Text(ScreenCopy.homeImage),
           leading: IconButton(
@@ -426,7 +426,7 @@ class _HomeImagePickerState extends State<HomeImagePicker> {
                   ),
                 SizedBox(
                   width: double.infinity,
-                  child: HazeButton(
+                  child: VaultButton(
                     key: const ValueKey('home-image-save'),
                     label: ScreenCopy.save,
                     onPressed: busy || _finished || !_loadAttempted

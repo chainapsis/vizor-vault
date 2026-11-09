@@ -10,7 +10,7 @@ import 'package:vault/ui/action_dock.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/slide_to_approve.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/design_tokens.dart';
 import 'package:vault/data/review.dart' show formatZat;
 import 'package:vault/ui/vault_semantic_ids.dart';
@@ -193,7 +193,7 @@ void main() {
           await tester.pumpWidget(
             MaterialApp(
               home: Scaffold(
-                body: HazeAmountText(
+                body: VaultAmountText(
                   amount,
                   style: family == null ? null : TextStyle(fontFamily: family),
                 ),
@@ -255,13 +255,13 @@ void main() {
                       body: SafeArea(
                         child: ListView(
                           padding: EdgeInsets.all(
-                            HazeSpacing.pageInset(size.width),
+                            VaultSpacing.pageInset(size.width),
                           ),
                           children: [
                             const Text('Review payment'),
                             if (amounts[entry.key] case final amount?) ...[
                               const Text('Recipient receives'),
-                              HazeAmountText(amount, style: HazeType.value),
+                              VaultAmountText(amount, style: VaultType.value),
                             ],
                           ],
                         ),
@@ -280,7 +280,7 @@ void main() {
                 ),
               );
               await tester.pumpAndSettle();
-              final dock = tester.getRect(find.byType(HazeActionDock));
+              final dock = tester.getRect(find.byType(VaultActionDock));
               final slider = tester.getRect(
                 find.byKey(const ValueKey('slide-to-approve-control')),
               );
@@ -350,7 +350,7 @@ void main() {
               );
               if (amounts[entry.key] case final amount?) {
                 final body = find.descendant(
-                  of: find.byType(HazeAmountText),
+                  of: find.byType(VaultAmountText),
                   matching: find.byType(Text),
                 );
                 expect(
@@ -359,7 +359,7 @@ void main() {
                 );
                 final valueParagraph = tester.renderObject<RenderParagraph>(
                   find.descendant(
-                    of: find.byType(HazeAmountText),
+                    of: find.byType(VaultAmountText),
                     matching: find.byType(RichText),
                   ),
                 );

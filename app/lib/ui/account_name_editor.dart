@@ -14,7 +14,7 @@ Future<bool?> showAccountNameEditorSheet(
 }) async {
   final saving = ValueNotifier(false);
   try {
-    return await showHazeDetailsSheet<bool>(
+    return await showVaultDetailsSheet<bool>(
       context,
       title: ScreenCopy.accountNameTitle,
       closeLabel: ScreenCopy.cancel,
@@ -158,36 +158,36 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
             filled: true,
             fillColor: Theme.of(context).colorScheme.surfaceContainerHighest,
             constraints: const BoxConstraints(
-              minHeight: HazeSheetTokens.inputHeight,
+              minHeight: VaultSheetTokens.inputHeight,
             ),
             contentPadding: const EdgeInsets.symmetric(
               horizontal: 14,
               vertical: 14,
             ),
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(HazeSheetTokens.inputRadius),
+              borderRadius: BorderRadius.circular(VaultSheetTokens.inputRadius),
               borderSide: BorderSide.none,
             ),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(HazeSheetTokens.inputRadius),
+              borderRadius: BorderRadius.circular(VaultSheetTokens.inputRadius),
               borderSide: BorderSide.none,
             ),
             focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(HazeSheetTokens.inputRadius),
+              borderRadius: BorderRadius.circular(VaultSheetTokens.inputRadius),
               borderSide: BorderSide(
                 color: Theme.of(context).colorScheme.onSurface,
                 width: 1.5,
               ),
             ),
             errorBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(HazeSheetTokens.inputRadius),
+              borderRadius: BorderRadius.circular(VaultSheetTokens.inputRadius),
               borderSide: BorderSide(
                 color: Theme.of(context).colorScheme.error,
                 width: 1.5,
               ),
             ),
             focusedErrorBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(HazeSheetTokens.inputRadius),
+              borderRadius: BorderRadius.circular(VaultSheetTokens.inputRadius),
               borderSide: BorderSide(
                 color: Theme.of(context).colorScheme.error,
                 width: 1.5,
@@ -232,7 +232,7 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
           ),
         ),
       const SizedBox(height: 24),
-      HazeButton(
+      VaultButton(
         key: const ValueKey('account-name-save'),
         label: _saving ? ScreenCopy.saving : ScreenCopy.save,
         semanticsIdentifier: VaultSemanticIds.settingsNameSave,

@@ -4,12 +4,12 @@ import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
 import 'design_tokens.dart';
-import 'haze_sheet.dart' show HazeRowPress;
+import 'vault_sheet.dart' show VaultRowPress;
 import 'vault_icon.dart';
 
 /// An in-place disclosure; custom titles retain their existing presentation.
-class HazeDisclosureRow extends StatefulWidget {
-  const HazeDisclosureRow({
+class VaultDisclosureRow extends StatefulWidget {
+  const VaultDisclosureRow({
     super.key,
     this.label,
     this.title,
@@ -30,10 +30,10 @@ class HazeDisclosureRow extends StatefulWidget {
   final CrossAxisAlignment? expandedCrossAxisAlignment;
 
   @override
-  State<HazeDisclosureRow> createState() => _HazeDisclosureRowState();
+  State<VaultDisclosureRow> createState() => _VaultDisclosureRowState();
 }
 
-class _HazeDisclosureRowState extends State<HazeDisclosureRow> {
+class _VaultDisclosureRowState extends State<VaultDisclosureRow> {
   final _controller = ExpansibleController();
   bool get _expanded => _controller.isExpanded;
 
@@ -47,17 +47,17 @@ class _HazeDisclosureRowState extends State<HazeDisclosureRow> {
 
   @override
   Widget build(BuildContext context) {
-    final reduced = HazeMotion.reduced(context);
+    final reduced = VaultMotion.reduced(context);
     final tile = Expansible(
       controller: _controller,
       maintainState: false,
       animationStyle: reduced
           ? AnimationStyle.noAnimation
           : const AnimationStyle(
-              duration: HazeMotion.disclosure,
-              reverseDuration: HazeMotion.feedback,
-              curve: HazeMotion.enter,
-              reverseCurve: HazeMotion.exit,
+              duration: VaultMotion.disclosure,
+              reverseDuration: VaultMotion.feedback,
+              curve: VaultMotion.enter,
+              reverseCurve: VaultMotion.exit,
             ),
       headerBuilder: (context, animation) {
         final localizations = MaterialLocalizations.of(context);
@@ -86,7 +86,7 @@ class _HazeDisclosureRowState extends State<HazeDisclosureRow> {
               ? localizations.expansionTileExpandedTapHint
               : localizations.expansionTileCollapsedTapHint,
           onTap: _toggle,
-          child: HazeRowPress(
+          child: VaultRowPress(
             onTap: _toggle,
             excludeFromSemantics: true,
             child: ListTileTheme.merge(
@@ -95,7 +95,7 @@ class _HazeDisclosureRowState extends State<HazeDisclosureRow> {
                 contentPadding: widget.tilePadding,
                 minTileHeight: widget.label == null
                     ? null
-                    : HazeSizing.iconTarget,
+                    : VaultSizing.iconTarget,
                 internalAddSemanticForOnTap: false,
                 onTap: null,
                 title:
@@ -118,9 +118,9 @@ class _HazeDisclosureRowState extends State<HazeDisclosureRow> {
                     duration: reduced
                         ? Duration.zero
                         : _expanded
-                        ? HazeMotion.disclosure
-                        : HazeMotion.feedback,
-                    curve: _expanded ? HazeMotion.enter : HazeMotion.exit,
+                        ? VaultMotion.disclosure
+                        : VaultMotion.feedback,
+                    curve: _expanded ? VaultMotion.enter : VaultMotion.exit,
                     child: const VaultIcon(
                       VaultGlyph.chevronDown,
                       size: 16,

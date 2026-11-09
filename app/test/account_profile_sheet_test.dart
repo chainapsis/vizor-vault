@@ -351,7 +351,7 @@ void main() {
       );
       expect(
         t
-            .widget<HazeButton>(find.byKey(const ValueKey('avatar-save')))
+            .widget<VaultButton>(find.byKey(const ValueKey('avatar-save')))
             .onPressed,
         isNull,
       );
@@ -360,7 +360,7 @@ void main() {
       await t.pump();
       expect(
         t
-            .widget<HazeButton>(find.byKey(const ValueKey('avatar-save')))
+            .widget<VaultButton>(find.byKey(const ValueKey('avatar-save')))
             .onPressed,
         isNotNull,
       );

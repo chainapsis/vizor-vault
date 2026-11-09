@@ -6,7 +6,7 @@ import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'disclosure_row.dart';
-import 'haze_components.dart';
+import 'vault_components.dart';
 import 'review_details_components.dart';
 import 'review_presentation.dart' show memoDirectionalText;
 import 'review_route.dart';
@@ -74,12 +74,12 @@ class SpendReviewDetails extends StatelessWidget {
   }
 
   Widget _hash(BuildContext context, String label, List<int> value) => Padding(
-    padding: const EdgeInsets.only(bottom: HazeSpacing.md),
+    padding: const EdgeInsets.only(bottom: VaultSpacing.md),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(label, style: Theme.of(context).textTheme.labelMedium),
-        HazeChunkedValue(
+        VaultChunkedValue(
           value.map((b) => b.toRadixString(16).padLeft(2, '0')).join(),
         ),
       ],
@@ -329,7 +329,7 @@ class _SingleSendLowerDetails extends StatelessWidget {
           key: const ValueKey('single-send-technical'),
           title: ScreenCopy.technicalDetails,
           children: [
-            HazeDisclosureRow(
+            VaultDisclosureRow(
               key: const ValueKey('review-technical-details'),
               tilePadding: EdgeInsets.zero,
               childrenPadding: EdgeInsets.zero,
@@ -400,11 +400,11 @@ class _SingleSendFactRow extends StatelessWidget {
     strong: strong,
     divider: divider,
     value: amount != null
-        ? HazeAmountText(
+        ? VaultAmountText(
             amount!,
             sign: sign,
             textAlign: TextAlign.end,
-            style: HazeType.value.copyWith(
+            style: VaultType.value.copyWith(
               color: Theme.of(context).colorScheme.onSurface,
               fontSize: 14,
               height: 22 / 14,
@@ -414,7 +414,7 @@ class _SingleSendFactRow extends StatelessWidget {
         : Text(
             value!,
             textAlign: TextAlign.end,
-            style: HazeType.value.copyWith(
+            style: VaultType.value.copyWith(
               color: Theme.of(context).colorScheme.onSurface,
               fontSize: 14,
               height: 22 / 14,
@@ -454,7 +454,7 @@ class _SingleSendRow extends StatelessWidget {
           fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
         ),
       );
-      final stacked = HazeFactRow.stacks(context, bounds.maxWidth);
+      final stacked = VaultFactRow.stacks(context, bounds.maxWidth);
       return Container(
         constraints: BoxConstraints(minHeight: minHeight),
         decoration: divider
@@ -470,7 +470,7 @@ class _SingleSendRow extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   labelWidget,
-                  const SizedBox(height: HazeSpacing.xxs),
+                  const SizedBox(height: VaultSpacing.xxs),
                   value,
                 ],
               )
@@ -478,7 +478,7 @@ class _SingleSendRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Expanded(child: labelWidget),
-                  const SizedBox(width: HazeSpacing.sm),
+                  const SizedBox(width: VaultSpacing.sm),
                   value,
                 ],
               ),
@@ -555,10 +555,10 @@ class _SingleSendInputRow extends StatelessWidget {
           label: ScreenCopy.inputOrdinal(ordinal),
           divider: false,
           minHeight: 0,
-          value: HazeAmountText(
+          value: VaultAmountText(
             amount,
             textAlign: TextAlign.end,
-            style: HazeType.value.copyWith(
+            style: VaultType.value.copyWith(
               color: Theme.of(context).colorScheme.onSurface,
               fontSize: 14,
               height: 22 / 14,
@@ -609,13 +609,13 @@ class _SingleSendOutputRow extends StatelessWidget {
           label: title,
           divider: false,
           minHeight: 0,
-          value: HazeAmountText(
+          value: VaultAmountText(
             output.amountZat,
             key: retainedLegendLabel == null
                 ? null
                 : ValueKey('review-legend-swatch-$retainedLegendLabel'),
             textAlign: TextAlign.end,
-            style: HazeType.value.copyWith(
+            style: VaultType.value.copyWith(
               color: Theme.of(context).colorScheme.onSurface,
               fontSize: 14,
               height: 22 / 14,
@@ -677,16 +677,16 @@ class _SingleSendOutputRow extends StatelessWidget {
           const SizedBox(height: 6),
           VaultIdentifiedSemantics(
             identifier: VaultSemanticIds.reviewOutputAddress(semanticIndex),
-            child: HazeChunkedValue(
+            child: VaultChunkedValue(
               address,
               key: ValueKey('verified-value-output-address-$index'),
               semanticsLabel: ScreenCopy.fullAddress(address),
-              style: HazeType.value.copyWith(fontSize: 14, height: 22 / 14),
+              style: VaultType.value.copyWith(fontSize: 14, height: 22 / 14),
             ),
           ),
         ],
         if (output.memo case final memo? when output.amountZat == 0) ...[
-          const SizedBox(height: HazeSpacing.xs),
+          const SizedBox(height: VaultSpacing.xs),
           ReviewSheetSummaryRow(
             key: ValueKey('zero-value-output-memo-$index'),
             label: ScreenCopy.memo,
@@ -741,7 +741,7 @@ class _OpaqueZeroOutputBlock extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 6),
-          HazeFactRow(
+          VaultFactRow(
             label: ScreenCopy.outputs,
             value: '${output.count} · ${_pool(output.pool)}',
           ),
@@ -797,11 +797,11 @@ class SpendRetainedSummary extends StatelessWidget {
         .where((output) => output.ownership == VerifiedOutputOwnership.retained)
         .fold<int>(0, (sum, output) => sum + output.amountZat);
     if (retainedZat == 0) return const SizedBox.shrink();
-    final amount = HazeAmountText(
+    final amount = VaultAmountText(
       retainedZat,
       key: primary ? const ValueKey('review-headline-number') : null,
       textAlign: TextAlign.end,
-      style: HazeType.value.copyWith(
+      style: VaultType.value.copyWith(
         fontSize: 14,
         height: 22 / 14,
         fontWeight: FontWeight.w400,
@@ -922,7 +922,7 @@ class SpendReviewSummary extends StatelessWidget {
             primary: review.payments.isEmpty,
           ),
           for (final (index, recipient) in recipients.indexed) ...[
-            const SizedBox(height: HazeSpacing.md),
+            const SizedBox(height: VaultSpacing.md),
             SpendRecipientSummary(
               output: recipient,
               index: index,
@@ -963,11 +963,11 @@ class SpendReviewSummary extends StatelessWidget {
         label == ScreenCopy.toRecipient ||
         label == ScreenCopy.toRecipients ||
         (label == ScreenCopy.backToYou && review.payments.isEmpty);
-    final value = HazeAmountText(
+    final value = VaultAmountText(
       amount,
       key: primary ? const ValueKey('review-headline-number') : null,
       textAlign: TextAlign.end,
-      style: HazeType.value.copyWith(
+      style: VaultType.value.copyWith(
         fontSize: 14,
         height: 22 / 14,
         fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
@@ -1056,11 +1056,11 @@ class SpendRecipientSummary extends StatelessWidget {
             header: true,
             child: Text(
               [heading, ?output.poolLabel].join(' · '),
-              style: HazeSheetTokens.groupTitle,
+              style: VaultSheetTokens.groupTitle,
             ),
           ),
         ),
-        const SizedBox(height: HazeSpacing.xs),
+        const SizedBox(height: VaultSpacing.xs),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1103,14 +1103,14 @@ class SpendRecipientSummary extends StatelessWidget {
           const SizedBox(height: 10),
           VaultIdentifiedSemantics(
             identifier: VaultSemanticIds.reviewOutputAddress(semanticIndex),
-            child: HazeChunkedValue(
+            child: VaultChunkedValue(
               address,
               semanticsLabel: ScreenCopy.fullAddress(address),
-              style: HazeType.value.copyWith(fontSize: 14, height: 22 / 14),
+              style: VaultType.value.copyWith(fontSize: 14, height: 22 / 14),
             ),
           ),
         ],
-        const SizedBox(height: HazeSpacing.xs),
+        const SizedBox(height: VaultSpacing.xs),
         ReviewSheetSummaryRow(
           label: ScreenCopy.memo,
           divider: false,

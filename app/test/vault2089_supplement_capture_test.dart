@@ -787,7 +787,7 @@ Future<void> _prepare(
       expect(app.qrAutoClose.available, isFalse);
       expect(app.qrAutoClose.enabled, isFalse);
       if (viewport.textScale == 1) {
-        final tile = tester.widget<HazeSettingsToggleTile>(control);
+        final tile = tester.widget<VaultToggleTile>(control);
         expect(tile.value, isFalse);
         expect(tile.onChanged, isNull);
       } else {

@@ -22,7 +22,7 @@ class QrFramePlayer extends StatefulWidget {
     this.preparing = false,
     this.showControls,
     this.quietZoneInPlate = false,
-    this.platePadding = HazeQrPlate.quietZonePadding,
+    this.platePadding = VaultQrPlate.quietZonePadding,
     this.semanticsIdentifierForPosition,
   });
   final List<QrFrame> frames;
@@ -90,7 +90,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
             child: ExcludeSemantics(
               child: Center(
                 heightFactor: 1,
-                child: HazeQrPlate(
+                child: VaultQrPlate(
                   size: side,
                   padding: widget.platePadding,
                   child: widget.preparing
@@ -146,8 +146,8 @@ class QrPlaybackControls extends StatelessWidget {
     final focusRing = Theme.of(context).colorScheme.onSurface;
     final style =
         TextButton.styleFrom(
-          minimumSize: const Size.square(HazeSizing.iconTarget),
-          padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.xs),
+          minimumSize: const Size.square(VaultSizing.iconTarget),
+          padding: const EdgeInsets.symmetric(horizontal: VaultSpacing.xs),
           shape: const StadiumBorder(),
         ).copyWith(
           side: WidgetStateProperty.resolveWith(
@@ -167,21 +167,21 @@ class QrPlaybackControls extends StatelessWidget {
       key: const ValueKey('qr-frame-controls'),
       decoration: BoxDecoration(
         color: context.groupedSurface,
-        borderRadius: BorderRadius.circular(HazeRadii.pill),
+        borderRadius: BorderRadius.circular(VaultRadii.pill),
       ),
       padding: const EdgeInsetsDirectional.fromSTEB(
-        HazeSpacing.sm,
-        HazeSpacing.xxs,
-        HazeSpacing.xxs,
-        HazeSpacing.xxs,
+        VaultSpacing.sm,
+        VaultSpacing.xxs,
+        VaultSpacing.xxs,
+        VaultSpacing.xxs,
       ),
       child: Wrap(
         alignment: WrapAlignment.spaceBetween,
         crossAxisAlignment: WrapCrossAlignment.center,
-        runSpacing: HazeSpacing.xxs,
+        runSpacing: VaultSpacing.xxs,
         children: [
           Wrap(
-            spacing: HazeSpacing.xs,
+            spacing: VaultSpacing.xs,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
@@ -196,8 +196,8 @@ class QrPlaybackControls extends StatelessWidget {
             ],
           ),
           Wrap(
-            spacing: HazeSpacing.xxs,
-            runSpacing: HazeSpacing.xxs,
+            spacing: VaultSpacing.xxs,
+            runSpacing: VaultSpacing.xxs,
             children: [
               VaultIdentifiedSemantics(
                 identifier: playing
@@ -256,12 +256,12 @@ class QrTimeLeftPill extends StatelessWidget {
           decoration: BoxDecoration(
             color: colorScheme.surface,
             border: Border.all(color: colorScheme.outline),
-            borderRadius: BorderRadius.circular(HazeRadii.pill),
+            borderRadius: BorderRadius.circular(VaultRadii.pill),
           ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 32),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.sm),
+              padding: const EdgeInsets.symmetric(horizontal: VaultSpacing.sm),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -675,7 +675,7 @@ class QrPresentationLayout extends StatelessWidget {
       children: [
         if (bounds.hasBoundedHeight) Flexible(child: plate) else plate,
         if (controls case final controls?) ...[
-          const SizedBox(height: HazeSpacing.sm),
+          const SizedBox(height: VaultSpacing.sm),
           Center(
             child: SizedBox(
               width: math.min(maxSide, bounds.maxWidth),

@@ -10,7 +10,7 @@ import 'package:vault/data/spend_review.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/model_copy.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/independent_batch_review_body.dart';
 import 'package:vault/ui/review_details_components.dart';
 import 'package:vault/ui/review_route.dart';
@@ -28,9 +28,9 @@ import 'support/spend_review_fixtures.dart';
 import 'support/vault_semantic_finders.dart';
 
 Finder amount(int value) =>
-    find.byWidgetPredicate((w) => w is HazeAmountText && w.amount == value);
+    find.byWidgetPredicate((w) => w is VaultAmountText && w.amount == value);
 Finder address(String value) =>
-    find.byWidgetPredicate((w) => w is HazeChunkedValue && w.value == value);
+    find.byWidgetPredicate((w) => w is VaultChunkedValue && w.value == value);
 Future<void> mount(
   WidgetTester t,
   Widget child,
@@ -58,7 +58,7 @@ void noDrawing() {
     ReviewValueBar,
     ReviewStepChips,
     VerifiedValueFlow,
-    HazeDetailsRow,
+    VaultDetailsRow,
   ]) {
     expect(find.byType(type), findsNothing);
   }
@@ -379,7 +379,7 @@ void main() {
       );
       final value = find.byType(ReviewSigningAccountValue);
       final row = find.byWidgetPredicate(
-        (w) => w is HazeFactRow && w.label == ScreenCopy.signingWith,
+        (w) => w is VaultFactRow && w.label == ScreenCopy.signingWith,
       );
       if (v.textScale == 1) {
         expect(t.getRect(value).right, closeTo(t.getRect(row).right, .01));
@@ -402,7 +402,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      final keyed = t.widget<HazeAmountText>(
+      final keyed = t.widget<VaultAmountText>(
         find.byKey(
           ValueKey(
             'review-legend-swatch-${ScreenCopy.backToYouOf(i + 1, r.internalOutputs.length)}',

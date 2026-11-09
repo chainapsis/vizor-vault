@@ -1225,7 +1225,7 @@ void main() {
           await rig.dispose(tester);
           return;
         }
-        final paymentDetails = find.byType(HazeDetailsRow).first;
+        final paymentDetails = find.byType(VaultDetailsRow).first;
         await tester.ensureVisible(paymentDetails);
         await tester.tap(paymentDetails);
         await _pump(tester);

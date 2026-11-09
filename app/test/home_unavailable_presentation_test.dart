@@ -151,8 +151,10 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
       expect(
         tester
-            .widget<HazeButton>(
-              find.ancestor(of: retry, matching: find.byType(HazeButton)).first,
+            .widget<VaultButton>(
+              find
+                  .ancestor(of: retry, matching: find.byType(VaultButton))
+                  .first,
             )
             .loading,
         isTrue,
@@ -206,7 +208,7 @@ void main() {
       Widget subject(bool loading) => MaterialApp(
         theme: theme,
         home: Scaffold(
-          body: HazeButton(
+          body: VaultButton(
             label: 'Check wallet',
             loading: loading,
             onPressed: () {},
@@ -214,10 +216,10 @@ void main() {
         ),
       );
       await tester.pumpWidget(subject(false));
-      final before = tester.getRect(find.byType(HazeButton));
+      final before = tester.getRect(find.byType(VaultButton));
       await tester.pumpWidget(subject(true));
       await tester.pump(const Duration(milliseconds: 220));
-      expect(tester.getRect(find.byType(HazeButton)), before);
+      expect(tester.getRect(find.byType(VaultButton)), before);
       expect(find.text('Check wallet'), findsOneWidget);
       expect(
         tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,

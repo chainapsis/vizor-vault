@@ -16,7 +16,7 @@ import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/task_components.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 
 import 'account_service_test.dart' show fixture;
@@ -155,7 +155,7 @@ void main() {
                   of: facts,
                   matching: find.byWidgetPredicate(
                     (widget) =>
-                        widget is HazeRequestFactRow && widget.value == scope,
+                        widget is VaultRequestFactRow && widget.value == scope,
                   ),
                 ),
                 findsOneWidget,
@@ -172,7 +172,7 @@ void main() {
               tester.getRect(warning).bottom,
               lessThan(tester.getRect(find.text(ScreenCopy.details)).top),
             );
-            final usable = tester.getRect(find.byType(HazeShortStatusLayout));
+            final usable = tester.getRect(find.byType(VaultShortStatusLayout));
             final content = tester.getRect(
               find.byKey(const ValueKey('reveal-consent-content')),
             );

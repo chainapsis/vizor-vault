@@ -12,7 +12,7 @@ import 'package:vault/data/spend_review.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/copy/app_copy.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/independent_batch_review_body.dart';
 import 'package:vault/ui/review_route.dart';
 import 'package:vault/ui/signing_intent_review.dart';
@@ -195,7 +195,7 @@ void main() {
               find.descendant(
                 of: card,
                 matching: find.byWidgetPredicate(
-                  (w) => w is HazeChunkedValue && w.value == output.address,
+                  (w) => w is VaultChunkedValue && w.value == output.address,
                 ),
               ),
               findsOneWidget,
@@ -204,7 +204,7 @@ void main() {
               find.descendant(
                 of: card,
                 matching: find.byWidgetPredicate(
-                  (w) => w is HazeAmountText && w.amount == output.amountZat,
+                  (w) => w is VaultAmountText && w.amount == output.amountZat,
                 ),
               ),
               findsOneWidget,
@@ -270,7 +270,7 @@ void main() {
         expect(
           find.byWidgetPredicate(
             (widget) =>
-                widget is HazeChunkedValue &&
+                widget is VaultChunkedValue &&
                 widget.value == item.external['address'],
           ),
           findsOneWidget,
@@ -281,7 +281,7 @@ void main() {
       }
       expect(
         tester
-            .widgetList<HazeAmountText>(find.byType(HazeAmountText))
+            .widgetList<VaultAmountText>(find.byType(VaultAmountText))
             .map((amount) => amount.amount),
         containsAll([review.totalFeeZat, review.totalDebitZat]),
       );
@@ -332,10 +332,10 @@ void main() {
         );
         expect(
           tester
-              .widgetList<HazeAmountText>(
+              .widgetList<VaultAmountText>(
                 find.descendant(
                   of: sheet,
-                  matching: find.byType(HazeAmountText),
+                  matching: find.byType(VaultAmountText),
                 ),
               )
               .map((amount) => amount.amount),
@@ -392,7 +392,7 @@ void main() {
       expect(find.text(ScreenCopy.votingPower), findsOneWidget);
       expect(find.text(ScreenCopy.delegationRecipientLabel), findsOneWidget);
       expect(
-        tester.widget<HazeChunkedValue>(find.byType(HazeChunkedValue)).value,
+        tester.widget<VaultChunkedValue>(find.byType(VaultChunkedValue)).value,
         voting.hotkeyAddress,
       );
       expect(find.text(ScreenCopy.noFundsSent), findsOneWidget);
@@ -406,7 +406,7 @@ void main() {
       final votingFacts = find
           .ancestor(
             of: find.text(ScreenCopy.votingRoundLabel),
-            matching: find.byType(HazeSurface),
+            matching: find.byType(VaultSurface),
           )
           .first;
       expect(
@@ -480,7 +480,7 @@ void main() {
         expect(from.textSpan!.toPlainText(), 'From ${alias.customLabel}');
         expect(
           tester
-              .widgetList<HazeChunkedValue>(find.byType(HazeChunkedValue))
+              .widgetList<VaultChunkedValue>(find.byType(VaultChunkedValue))
               .map((value) => value.value),
           contains(review.internalOutputs.single.address),
         );
@@ -488,7 +488,7 @@ void main() {
         await tester.tap(find.text(ScreenCopy.transactionDetails));
         await tester.pumpAndSettle();
         final accountName = find.widgetWithText(
-          HazeFactRow,
+          VaultFactRow,
           ScreenCopy.accountNameTitle,
         );
         expect(
@@ -545,7 +545,7 @@ void main() {
       expect(
         find.byWidgetPredicate(
           (widget) =>
-              widget is HazeChunkedValue && widget.value == payment.address,
+              widget is VaultChunkedValue && widget.value == payment.address,
         ),
         findsOneWidget,
       );
@@ -673,7 +673,7 @@ void main() {
       expect(
         find.byWidgetPredicate(
           (widget) =>
-              widget is HazeChunkedValue && widget.value == externalAddress,
+              widget is VaultChunkedValue && widget.value == externalAddress,
         ),
         findsOneWidget,
       );
@@ -777,7 +777,7 @@ void main() {
         ),
       );
       final visible = tester
-          .widgetList<HazeChunkedValue>(find.byType(HazeChunkedValue))
+          .widgetList<VaultChunkedValue>(find.byType(VaultChunkedValue))
           .map((value) => value.value)
           .toList();
       for (final member in round.members) {
@@ -793,12 +793,12 @@ void main() {
       }
       expect(
         tester
-            .widgetList<HazeAmountText>(find.byType(HazeAmountText))
+            .widgetList<VaultAmountText>(find.byType(VaultAmountText))
             .map((amount) => amount.amount),
         contains(round.totalLeavingZat),
       );
       expect(find.text(ScreenCopy.publicRecipientCaution), findsOneWidget);
-      expect(find.byType(HazeCautionCard), findsOneWidget);
+      expect(find.byType(VaultCautionCard), findsOneWidget);
       expect(
         tester.widget<VaultIcon>(findVaultIcon(VaultGlyph.globe)).color,
         const Color(0xFF825B29),
@@ -840,8 +840,8 @@ void main() {
           ),
         );
         final label = find.text(ScreenCopy.networkFee);
-        final value = find.byType(HazeAmountText);
-        expect(tester.widget<HazeAmountText>(value).amount, 115000);
+        final value = find.byType(VaultAmountText);
+        expect(tester.widget<VaultAmountText>(value).amount, 115000);
         if (scale == 2) {
           expect(
             tester.getTopLeft(value).dy - tester.getBottomLeft(label).dy,
@@ -849,7 +849,7 @@ void main() {
           );
           expect(tester.getTopLeft(value).dx, tester.getTopLeft(label).dx);
           expect(
-            tester.widget<HazeAmountText>(value).textAlign,
+            tester.widget<VaultAmountText>(value).textAlign,
             TextAlign.start,
           );
         } else {
@@ -858,7 +858,10 @@ void main() {
             tester.getTopLeft(value).dx,
             greaterThan(tester.getTopLeft(label).dx),
           );
-          expect(tester.widget<HazeAmountText>(value).textAlign, TextAlign.end);
+          expect(
+            tester.widget<VaultAmountText>(value).textAlign,
+            TextAlign.end,
+          );
         }
         const memo =
             'A complete memo remains readable at the selected text size.';
@@ -932,10 +935,10 @@ void main() {
           expect(text.style!.fontWeight, FontWeight.w500);
           expect(tester.getSemantics(notice).label, ScreenCopy.noFundsSent);
           final card = find
-              .ancestor(of: notice, matching: find.byType(HazeSurface))
+              .ancestor(of: notice, matching: find.byType(VaultSurface))
               .first;
           expect(
-            tester.widget<HazeSurface>(card).padding,
+            tester.widget<VaultSurface>(card).padding,
             const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           );
           final material = tester.widget<Material>(
@@ -950,8 +953,8 @@ void main() {
           expect(icon.size, 20);
           expect(icon.color, heading);
           expect(findVaultIcon(VaultGlyph.checkCircle), findsNothing);
-          final row = tester.widget<HazeDetailsRow>(
-            find.widgetWithText(HazeDetailsRow, ScreenCopy.delegationDetails),
+          final row = tester.widget<VaultDetailsRow>(
+            find.widgetWithText(VaultDetailsRow, ScreenCopy.delegationDetails),
           );
           final navigationText = tester.widget<Text>(
             find.text(ScreenCopy.delegationDetails),

@@ -6,8 +6,8 @@ import 'copy/app_copy.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'disclosure_row.dart';
-import 'haze_components.dart';
-import 'haze_status_title.dart';
+import 'vault_components.dart';
+import 'vault_status_title.dart';
 import 'scroll_affordance.dart';
 import 'task_components.dart';
 import 'vault_identified_semantics.dart';
@@ -52,7 +52,7 @@ class UnlockHelpScreen extends StatelessWidget {
       ),
     ];
     return Scaffold(
-      appBar: hazeAppBar(
+      appBar: vaultAppBar(
         context,
         leading: VaultIdentifiedSemantics(
           identifier: VaultSemanticIds.actionBack,
@@ -65,12 +65,12 @@ class UnlockHelpScreen extends StatelessWidget {
         title: const Text(ScreenCopy.troubleUnlocking),
       ),
       body: SafeArea(
-        child: HazePage(
+        child: VaultPage(
           verticalInset: 0,
           child: ScrollAffordance(
             builder: (scroll) => ListView(
               controller: scroll,
-              padding: const EdgeInsets.only(top: 20, bottom: HazeSpacing.lg),
+              padding: const EdgeInsets.only(top: 20, bottom: VaultSpacing.lg),
               children: [
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),
@@ -95,8 +95,8 @@ class UnlockHelpScreen extends StatelessWidget {
                             color: Theme.of(context).colorScheme.onSurface,
                           ),
                         ),
-                        const SizedBox(height: HazeSpacing.md),
-                        const HazeStatusTitle(ScreenCopy.retryScreenLock),
+                        const SizedBox(height: VaultSpacing.md),
+                        const VaultStatusTitle(ScreenCopy.retryScreenLock),
                       ],
                     ),
                   ),
@@ -104,22 +104,22 @@ class UnlockHelpScreen extends StatelessWidget {
                 const SizedBox(height: 20),
                 if (controller.unlockHelpMessage case final message?)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: HazeSpacing.md),
+                    padding: const EdgeInsets.only(bottom: VaultSpacing.md),
                     child: Semantics(
                       liveRegion: true,
                       child: Text(AppCopy.message(message)),
                     ),
                   ),
-                HazeSurface(
+                VaultSurface(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: HazeSpacing.md,
+                    horizontal: VaultSpacing.md,
                   ),
                   child: Column(
                     children: [
                       for (final (index, (title, detail))
                           in causes.indexed) ...[
                         if (index > 0) const Divider(height: 1),
-                        HazeDisclosureRow(
+                        VaultDisclosureRow(
                           label: title,
                           expandedCrossAxisAlignment:
                               CrossAxisAlignment.stretch,
@@ -130,9 +130,9 @@ class UnlockHelpScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 20),
-                const HazeSurface(
-                  padding: EdgeInsets.symmetric(horizontal: HazeSpacing.md),
-                  child: HazeDetailsRow(
+                const VaultSurface(
+                  padding: EdgeInsets.symmetric(horizontal: VaultSpacing.md),
+                  child: VaultDetailsRow(
                     label: ScreenCopy.recoveryOptions,
                     semanticsIdentifier: VaultSemanticIds.recoveryExposure,
                     child: Text(ScreenCopy.recoveryOptionsDetail),
@@ -143,8 +143,8 @@ class UnlockHelpScreen extends StatelessWidget {
           ),
         ),
       ),
-      bottomNavigationBar: HazeActionDock(
-        child: HazeButton(
+      bottomNavigationBar: VaultActionDock(
+        child: VaultButton(
           label: ScreenCopy.unlockWallet,
           semanticsIdentifier: VaultSemanticIds.settingsRecheck,
           onPressed: controller.canOpenRecoveryGuide

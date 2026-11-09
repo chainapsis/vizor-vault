@@ -13,7 +13,7 @@ import 'copy/app_copy.dart';
 import 'copy/app_messages.dart';
 import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
-import 'haze_components.dart';
+import 'vault_components.dart';
 import 'qr_frame_player.dart';
 import 'qr_presentation_surface.dart';
 import 'scroll_affordance.dart';
@@ -84,17 +84,17 @@ class AccountScreen extends StatelessWidget {
       identifier: VaultSemanticIds.screenAccountQr,
       container: true,
       child: Scaffold(
-        appBar: hazeAppBar(
+        appBar: vaultAppBar(
           context,
           title: const Text(ScreenCopy.connectWalletApp),
-          trailing: HazeCloseButton(
+          trailing: VaultCloseButton(
             onPressed: controller.closeAccountReveal,
             label: ScreenCopy.closeAccountQr,
             identifier: VaultSemanticIds.actionClose,
           ),
         ),
         body: SafeArea(
-          child: HazePage(
+          child: VaultPage(
             verticalInset: 0,
             child: LayoutBuilder(
               builder: (context, bounds) => ScrollAffordance(
@@ -108,7 +108,7 @@ class AccountScreen extends StatelessWidget {
                           : 0,
                     ),
                     child: Align(
-                      alignment: HazeQrPlate.groupAlignment,
+                      alignment: VaultQrPlate.groupAlignment,
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -184,9 +184,9 @@ class AccountScreen extends StatelessWidget {
             ),
           ),
         ),
-        bottomNavigationBar: HazeActionDock(
+        bottomNavigationBar: VaultActionDock(
           key: const ValueKey('account-primary-action-dock'),
-          child: HazeButton(
+          child: VaultButton(
             onPressed: controller.closeAccountReveal,
             label: ScreenCopy.done,
             semanticsIdentifier: VaultSemanticIds.accountExportHide,
@@ -279,14 +279,14 @@ class _AccountConsentBody extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          HazeSurface(
+          VaultSurface(
             key: const ValueKey('account-connection-facts'),
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Column(
               children: [
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 15.5),
-                  child: HazeRequestFactRow(
+                  child: VaultRequestFactRow(
                     label: ScreenCopy.accountLabel,
                     value: controller.accountDisplayName.signingLabel,
                   ),
@@ -294,7 +294,7 @@ class _AccountConsentBody extends StatelessWidget {
                 const Divider(height: 0),
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 15.5),
-                  child: HazeRequestFactRow(
+                  child: VaultRequestFactRow(
                     label: ScreenCopy.networkLabel,
                     value: signerNetworkState.signerNetworkLabel,
                   ),
@@ -305,11 +305,11 @@ class _AccountConsentBody extends StatelessWidget {
           const SizedBox(height: 12),
           const _ViewingAccessCapabilities(),
           const SizedBox(height: 12),
-          const HazeCautionCard(text: ScreenCopy.viewingAccessWarning),
+          const VaultCautionCard(text: ScreenCopy.viewingAccessWarning),
           const SizedBox(height: 12),
-          HazeSurface(
+          VaultSurface(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: HazeDetailsRow(
+            child: VaultDetailsRow(
               label: ScreenCopy.howToConnect,
               reviewNavigation: true,
               semanticsIdentifier: VaultSemanticIds.reviewDetails,
@@ -335,7 +335,7 @@ class _ViewingAccessCapabilities extends StatelessWidget {
   const _ViewingAccessCapabilities();
 
   @override
-  Widget build(BuildContext context) => HazeSurface(
+  Widget build(BuildContext context) => VaultSurface(
     padding: const EdgeInsets.fromLTRB(16, 14, 16, 5),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

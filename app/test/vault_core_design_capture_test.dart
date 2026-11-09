@@ -15,7 +15,7 @@ import 'package:vault/data/retirement_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_appearance_controller.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/slide_to_approve.dart';
@@ -210,7 +210,7 @@ void main() {
                   .center
                   .dy,
               closeTo(
-                tester.getRect(find.byType(HazeShortStatusLayout)).center.dy,
+                tester.getRect(find.byType(VaultShortStatusLayout)).center.dy,
                 0.1,
               ),
             );
@@ -279,7 +279,7 @@ void main() {
         }
         if (scene == 'home' || scene == 'restored-home') {
           expect(find.text('Viewing access'), findsNothing);
-          expect(find.byType(HazeZcashSeal), findsNothing);
+          expect(find.byType(VaultZcashSeal), findsNothing);
           expect(findVaultIcon(VaultGlyph.shield), findsOneWidget);
           expect(findVaultIcon(VaultGlyph.qrScan), findsOneWidget);
         }

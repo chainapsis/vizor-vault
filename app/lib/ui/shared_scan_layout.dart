@@ -4,7 +4,7 @@ import 'action_dock.dart';
 import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
-import 'haze_components.dart';
+import 'vault_components.dart';
 import 'scan_progress_ring.dart';
 import 'scan_completion_motion.dart';
 import 'vault_semantic_ids.dart';
@@ -53,12 +53,12 @@ class SharedScanPresentation extends StatelessWidget {
       identifier: VaultSemanticIds.screenRequestScan,
       container: true,
       child: Scaffold(
-        appBar: hazeAppBar(
+        appBar: vaultAppBar(
           context,
           title: const Text(ScreenCopy.scanRequest),
           trailing:
               trailing ??
-              HazeCloseButton(
+              VaultCloseButton(
                 label: ScreenCopy.cancelScan,
                 identifier: VaultSemanticIds.requestCancel,
                 onPressed: cancelEnabled
@@ -69,8 +69,8 @@ class SharedScanPresentation extends StatelessWidget {
               ),
         ),
         body: SafeArea(
-          child: HazePage(
-            verticalInset: compactHeight ? 0 : HazeSpacing.md,
+          child: VaultPage(
+            verticalInset: compactHeight ? 0 : VaultSpacing.md,
             child: LayoutBuilder(
               builder: (context, bounds) => SingleChildScrollView(
                 child: ConstrainedBox(
@@ -184,7 +184,7 @@ class SharedScanViewport extends StatelessWidget {
         ?.copyWith(fontWeight: FontWeight.w500);
     final receivingLabelStyle = Theme.of(context).textTheme.bodyMedium
         ?.copyWith(color: context.secondaryText);
-    final percentStyle = HazeType.task.copyWith(
+    final percentStyle = VaultType.task.copyWith(
       fontSize: 40,
       height: 46 / 40,
       color: Theme.of(context).colorScheme.onSurface,
@@ -290,7 +290,7 @@ class SharedScanViewport extends StatelessWidget {
                     else
                       AnimatedSwitcher(
                         key: const ValueKey('shared-scan-message-slot'),
-                        duration: HazeMotion.reduced(context)
+                        duration: VaultMotion.reduced(context)
                             ? Duration.zero
                             : const Duration(milliseconds: 140),
                         child: Text(
@@ -317,7 +317,7 @@ class SharedScanViewport extends StatelessWidget {
         key: const ValueKey('scan-viewport-square'),
         aspectRatio: 1,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(HazeRadii.cameraQr),
+          borderRadius: BorderRadius.circular(VaultRadii.cameraQr),
           child: Stack(
             key: const ValueKey('shared-scan-camera-stack'),
             fit: StackFit.expand,
@@ -344,7 +344,7 @@ class SharedScanViewport extends StatelessWidget {
                     child: SizedBox.square(
                       key: const ValueKey('shared-scan-verifying-indicator'),
                       dimension: completionVisual == null ? 36 : 32,
-                      child: HazeMotion.reduced(context)
+                      child: VaultMotion.reduced(context)
                           ? const VaultIcon(
                               VaultGlyph.hourglass,
                               size: 32,

@@ -3,30 +3,26 @@ import 'package:flutter/services.dart';
 
 import 'app_theme.dart';
 import 'design_tokens.dart';
-import 'task_components.dart' show HazeSettingsPressSurface;
-import 'haze_sheet.dart' show HazeRowPress;
+import 'task_components.dart' show VaultListPressSurface;
+import 'vault_sheet.dart' show VaultRowPress;
 
 /// A committed-value toggle: pending admission disables input, not its paint.
-class HazeSettingsToggle extends StatefulWidget {
-  const HazeSettingsToggle({
-    super.key,
-    required this.value,
-    required this.onChanged,
-  });
+class VaultToggle extends StatefulWidget {
+  const VaultToggle({super.key, required this.value, required this.onChanged});
 
   final bool value;
   final ValueChanged<bool>? onChanged;
 
   @override
-  State<HazeSettingsToggle> createState() => _HazeSettingsToggleState();
+  State<VaultToggle> createState() => _VaultToggleState();
 }
 
-class _HazeSettingsToggleState extends State<HazeSettingsToggle> {
+class _VaultToggleState extends State<VaultToggle> {
   bool _showFocus = false;
   double? _drag;
 
   @override
-  void didUpdateWidget(HazeSettingsToggle oldWidget) {
+  void didUpdateWidget(VaultToggle oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.onChanged == null || oldWidget.value != widget.value) {
       _drag = null;
@@ -92,17 +88,17 @@ class _HazeSettingsToggleState extends State<HazeSettingsToggle> {
                   }
                 : null,
             child: SizedBox(
-              width: HazeToggleSizing.trackWidth,
-              height: HazeSizing.iconTarget,
+              width: VaultToggleSizing.trackWidth,
+              height: VaultSizing.iconTarget,
               child: Center(
                 child: SizedBox(
-                  width: HazeToggleSizing.trackWidth,
-                  height: HazeToggleSizing.trackHeight,
+                  width: VaultToggleSizing.trackWidth,
+                  height: VaultToggleSizing.trackHeight,
                   child: DecoratedBox(
                     key: const ValueKey('settings-toggle-track'),
                     decoration: BoxDecoration(
                       color: widget.value ? context.seal : offTrack,
-                      borderRadius: BorderRadius.circular(HazeRadii.pill),
+                      borderRadius: BorderRadius.circular(VaultRadii.pill),
                       border: Border.all(
                         color: _showFocus
                             ? scheme.onSurface
@@ -110,27 +106,29 @@ class _HazeSettingsToggleState extends State<HazeSettingsToggle> {
                             ? context.seal
                             : offTrack,
                         width: _showFocus
-                            ? HazeToggleSizing.focusBorder
-                            : HazeToggleSizing.border,
+                            ? VaultToggleSizing.focusBorder
+                            : VaultToggleSizing.border,
                       ),
                     ),
                     child: Padding(
-                      padding: const EdgeInsets.all(HazeToggleSizing.inset),
+                      padding: const EdgeInsets.all(VaultToggleSizing.inset),
                       child: AnimatedAlign(
-                        duration: HazeMotion.reduced(context)
+                        duration: VaultMotion.reduced(context)
                             ? Duration.zero
-                            : HazeMotion.feedback,
-                        curve: HazeMotion.enter,
+                            : VaultMotion.feedback,
+                        curve: VaultMotion.enter,
                         alignment: widget.value
                             ? AlignmentDirectional.centerEnd
                             : AlignmentDirectional.centerStart,
                         child: Container(
                           key: const ValueKey('settings-toggle-thumb'),
-                          width: HazeToggleSizing.thumbWidth,
-                          height: HazeToggleSizing.thumbHeight,
+                          width: VaultToggleSizing.thumbWidth,
+                          height: VaultToggleSizing.thumbHeight,
                           decoration: BoxDecoration(
                             color: AppColors.toggleThumb,
-                            borderRadius: BorderRadius.circular(HazeRadii.pill),
+                            borderRadius: BorderRadius.circular(
+                              VaultRadii.pill,
+                            ),
                             border: widget.value
                                 ? Border.all(color: scheme.outline)
                                 : dark
@@ -154,8 +152,8 @@ class _HazeSettingsToggleState extends State<HazeSettingsToggle> {
 }
 
 /// Keeps the full Settings row and its toggle as one accessible control.
-class HazeSettingsToggleTile extends StatelessWidget {
-  const HazeSettingsToggleTile({
+class VaultToggleTile extends StatelessWidget {
+  const VaultToggleTile({
     super.key,
     required this.title,
     this.subtitle,
@@ -170,8 +168,8 @@ class HazeSettingsToggleTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MergeSemantics(
-    child: HazeSettingsPressSurface(
-      builder: (context, inset) => HazeRowPress(
+    child: VaultListPressSurface(
+      builder: (context, inset) => VaultRowPress(
         onTap: onChanged == null ? null : () => onChanged!(!value),
         excludeFromSemantics: true,
         child: ListTile(
@@ -193,7 +191,7 @@ class HazeSettingsToggleTile extends StatelessWidget {
               ?.copyWith(color: context.secondaryText),
           onTap: null,
           trailing: ExcludeFocus(
-            child: HazeSettingsToggle(value: value, onChanged: onChanged),
+            child: VaultToggle(value: value, onChanged: onChanged),
           ),
         ),
       ),

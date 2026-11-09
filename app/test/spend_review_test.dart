@@ -8,7 +8,7 @@ import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/spend_review.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/review_route.dart';
 import 'package:vault/ui/signing_intent_review.dart';
 import 'package:vault/ui/spend_review_body.dart';
@@ -601,14 +601,14 @@ void main() {
     expect(
       find.byWidgetPredicate(
         (widget) =>
-            widget is HazeChunkedValue && widget.value == zeroPayment.address,
+            widget is VaultChunkedValue && widget.value == zeroPayment.address,
       ),
       findsOneWidget,
     );
     expect(
       find.byWidgetPredicate(
         (widget) =>
-            widget is HazeChunkedValue &&
+            widget is VaultChunkedValue &&
             widget.value == positivePayment.address,
       ),
       findsOneWidget,
@@ -617,7 +617,7 @@ void main() {
       find.descendant(
         of: find.byKey(const ValueKey('verified-recipient-card-0')),
         matching: find.byWidgetPredicate(
-          (widget) => widget is HazeAmountText && widget.amount == 0,
+          (widget) => widget is VaultAmountText && widget.amount == 0,
         ),
       ),
       findsOneWidget,
@@ -662,7 +662,7 @@ void main() {
     expect(
       find.byWidgetPredicate(
         (widget) =>
-            widget is HazeChunkedValue && widget.value == zero['address'],
+            widget is VaultChunkedValue && widget.value == zero['address'],
       ),
       findsOneWidget,
     );

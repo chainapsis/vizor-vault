@@ -6,7 +6,7 @@ import '../data/spend_review.dart';
 import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
-import 'haze_components.dart';
+import 'vault_components.dart';
 import 'verified_value_flow.dart';
 import 'review_route.dart';
 import 'review_details_components.dart';
@@ -37,7 +37,7 @@ class LinkedTexReviewBody extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const ReviewStepChips(count: 2),
-        const SizedBox(height: HazeSpacing.xs),
+        const SizedBox(height: VaultSpacing.xs),
         const Text(ScreenCopy.linkedPaymentSummary),
         const SizedBox(height: 12),
         VerifiedValueFlow(
@@ -48,7 +48,7 @@ class LinkedTexReviewBody extends StatelessWidget {
             title: ScreenCopy.twoLinkedTransactions,
             children: [
               const Text(ScreenCopy.linkedTexDetail),
-              const SizedBox(height: HazeSpacing.md),
+              const SizedBox(height: VaultSpacing.md),
               _Step(
                 number: 1,
                 title: ScreenCopy.fundTemporaryAddress,
@@ -68,7 +68,7 @@ class LinkedTexReviewBody extends StatelessWidget {
                 ],
               ),
               const Padding(
-                padding: EdgeInsets.symmetric(vertical: HazeSpacing.sm),
+                padding: EdgeInsets.symmetric(vertical: VaultSpacing.sm),
                 child: Align(
                   alignment: AlignmentDirectional.centerStart,
                   child: VaultIcon(VaultGlyph.arrowDown, size: 20),
@@ -88,8 +88,8 @@ class LinkedTexReviewBody extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: HazeSpacing.md),
-              HazeFactRow(
+              const SizedBox(height: VaultSpacing.md),
+              VaultFactRow(
                 label: ScreenCopy.expiryLabel(review.expiryHeight),
                 value: ScreenCopy.expiryValue(review.expiryHeight),
               ),
@@ -122,15 +122,15 @@ class LinkedTexReviewBody extends StatelessWidget {
           ),
         ),
         if (showSigningAccount) ...[
-          const SizedBox(height: HazeSpacing.lg),
-          HazeSurface(
+          const SizedBox(height: VaultSpacing.lg),
+          VaultSurface(
             child: ReviewSigningAccountFacts(
               accountLabel: accountName.signingLabel,
               networkLabel: _networkLabel(review.network),
               isPassphraseWallet: isPassphraseWallet,
             ),
           ),
-          const SizedBox(height: HazeSpacing.lg),
+          const SizedBox(height: VaultSpacing.lg),
         ],
       ],
     ),
@@ -165,7 +165,7 @@ class _Step extends StatelessWidget {
       ),
     ),
     child: Padding(
-      padding: const EdgeInsetsDirectional.only(start: HazeSpacing.md),
+      padding: const EdgeInsetsDirectional.only(start: VaultSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -173,7 +173,7 @@ class _Step extends StatelessWidget {
             ScreenCopy.numberedStep(number, title),
             style: Theme.of(context).textTheme.titleSmall,
           ),
-          const SizedBox(height: HazeSpacing.sm),
+          const SizedBox(height: VaultSpacing.sm),
           ...children,
         ],
       ),
@@ -188,10 +188,10 @@ class _Amount extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: HazeSpacing.xxs),
-    child: HazeFactRow(
+    padding: const EdgeInsets.symmetric(vertical: VaultSpacing.xxs),
+    child: VaultFactRow(
       label: label,
-      valueChild: HazeAmountText(amount, style: HazeType.value),
+      valueChild: VaultAmountText(amount, style: VaultType.value),
     ),
   );
 }

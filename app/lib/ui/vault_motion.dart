@@ -15,8 +15,8 @@ const double _iosBackVelocity = 700;
 /// so controls and horizontal drags elsewhere keep their normal ownership.
 /// The state-based pager has no interactive previous-route surface. Committing
 /// on release reuses its transition without retaining an extra subtree.
-class HazeIosEdgeBack extends StatefulWidget {
-  const HazeIosEdgeBack({
+class VaultIosEdgeBack extends StatefulWidget {
+  const VaultIosEdgeBack({
     super.key,
     required this.enabled,
     required this.onBack,
@@ -28,10 +28,10 @@ class HazeIosEdgeBack extends StatefulWidget {
   final Widget child;
 
   @override
-  State<HazeIosEdgeBack> createState() => _HazeIosEdgeBackState();
+  State<VaultIosEdgeBack> createState() => _VaultIosEdgeBackState();
 }
 
-class _HazeIosEdgeBackState extends State<HazeIosEdgeBack> {
+class _VaultIosEdgeBackState extends State<VaultIosEdgeBack> {
   double _distance = 0;
   double _width = 0;
 
@@ -110,8 +110,8 @@ class _EdgeHorizontalDragGestureRecognizer
 
 /// Only ordinary pages may survive as a disabled, fading outgoing subtree.
 /// Private pages and cameras keep no outgoing copy or raster snapshot.
-class HazePageTransition extends StatefulWidget {
-  const HazePageTransition({
+class VaultPageTransition extends StatefulWidget {
+  const VaultPageTransition({
     super.key,
     required this.identity,
     required this.child,
@@ -135,14 +135,14 @@ class HazePageTransition extends StatefulWidget {
       true;
 
   @override
-  State<HazePageTransition> createState() => _HazePageTransitionState();
+  State<VaultPageTransition> createState() => _VaultPageTransitionState();
 }
 
-class _HazePageTransitionState extends State<HazePageTransition>
+class _VaultPageTransitionState extends State<VaultPageTransition>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final _animation = AnimationController(
     vsync: this,
-    duration: HazeMotion.page,
+    duration: VaultMotion.page,
     value: 1,
   )..addStatusListener(_status);
   Object? _outgoingIdentity;
@@ -165,15 +165,15 @@ class _HazePageTransitionState extends State<HazePageTransition>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _reduced = HazeMotion.reduced(context);
+    _reduced = VaultMotion.reduced(context);
     if (_reduced) _finish();
   }
 
   @override
-  void didUpdateWidget(covariant HazePageTransition oldWidget) {
+  void didUpdateWidget(covariant VaultPageTransition oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.identity == widget.identity) return;
-    final p = HazeMotion.enter.transform(_animation.value);
+    final p = VaultMotion.enter.transform(_animation.value);
     final reusingOutgoing = widget.identity == _outgoingIdentity;
     final previousOutgoingOpacity = _outgoingStart * (1 - p);
     final previousIncomingOpacity = oldWidget.animate || _specificEntry
@@ -226,7 +226,7 @@ class _HazePageTransitionState extends State<HazePageTransition>
   @override
   void didChangeAccessibilityFeatures() {
     if (!mounted) return;
-    _reduced = HazeMotion.reduced(context);
+    _reduced = VaultMotion.reduced(context);
     if (_reduced) setState(_finish);
   }
 
@@ -243,7 +243,7 @@ class _HazePageTransitionState extends State<HazePageTransition>
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: _animation,
     builder: (context, _) {
-      final p = HazeMotion.enter.transform(_animation.value);
+      final p = VaultMotion.enter.transform(_animation.value);
       return Stack(
         fit: StackFit.expand,
         children: [
@@ -318,8 +318,8 @@ class _PageFrame extends StatelessWidget {
 
 /// Home and Settings keep their existing mounted state like IndexedStack.
 /// This ordinary-page component must not contain private routes or cameras.
-class HazeSectionStack extends StatefulWidget {
-  const HazeSectionStack({
+class VaultSectionStack extends StatefulWidget {
+  const VaultSectionStack({
     super.key,
     required this.index,
     required this.children,
@@ -327,14 +327,14 @@ class HazeSectionStack extends StatefulWidget {
   final int index;
   final List<Widget> children;
   @override
-  State<HazeSectionStack> createState() => _HazeSectionStackState();
+  State<VaultSectionStack> createState() => _VaultSectionStackState();
 }
 
-class _HazeSectionStackState extends State<HazeSectionStack>
+class _VaultSectionStackState extends State<VaultSectionStack>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final _animation = AnimationController(
     vsync: this,
-    duration: HazeMotion.page,
+    duration: VaultMotion.page,
     value: 1,
   );
   int? _from;
@@ -352,15 +352,15 @@ class _HazeSectionStackState extends State<HazeSectionStack>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _reduced = HazeMotion.reduced(context);
+    _reduced = VaultMotion.reduced(context);
     if (_reduced) _animation.value = 1;
   }
 
   @override
-  void didUpdateWidget(covariant HazeSectionStack oldWidget) {
+  void didUpdateWidget(covariant VaultSectionStack oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.index != widget.index) {
-      final p = HazeMotion.enter.transform(_animation.value);
+      final p = VaultMotion.enter.transform(_animation.value);
       final returning = widget.index == _from;
       final returnOpacity = returning ? _fromStart * (1 - p) : 0.0;
       _fromStart = _toStart + (1 - _toStart) * p;
@@ -389,7 +389,7 @@ class _HazeSectionStackState extends State<HazeSectionStack>
   @override
   void didChangeAccessibilityFeatures() {
     if (!mounted) return;
-    _reduced = HazeMotion.reduced(context);
+    _reduced = VaultMotion.reduced(context);
     if (_reduced) {
       _animation.stop();
       _animation.value = 1;
@@ -407,7 +407,7 @@ class _HazeSectionStackState extends State<HazeSectionStack>
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: _animation,
     builder: (context, _) {
-      final p = HazeMotion.enter.transform(_animation.value);
+      final p = VaultMotion.enter.transform(_animation.value);
       return Stack(
         fit: StackFit.expand,
         children: [
@@ -436,8 +436,8 @@ class _HazeSectionStackState extends State<HazeSectionStack>
 }
 
 /// A changed body enters without retaining its previous content or scroll view.
-class HazeBodyReveal extends StatefulWidget {
-  const HazeBodyReveal({
+class VaultBodyReveal extends StatefulWidget {
+  const VaultBodyReveal({
     super.key,
     required this.identity,
     required this.child,
@@ -445,18 +445,18 @@ class HazeBodyReveal extends StatefulWidget {
   final Object identity;
   final Widget child;
   @override
-  State<HazeBodyReveal> createState() => _HazeBodyRevealState();
+  State<VaultBodyReveal> createState() => _VaultBodyRevealState();
 }
 
-class _HazeBodyRevealState extends State<HazeBodyReveal>
+class _VaultBodyRevealState extends State<VaultBodyReveal>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final _animation = AnimationController(
     vsync: this,
-    duration: HazeMotion.feedback,
+    duration: VaultMotion.feedback,
     value: 1,
   );
   bool get _allowed =>
-      !HazeMotion.reduced(context) &&
+      !VaultMotion.reduced(context) &&
       (WidgetsBinding.instance.lifecycleState == null ||
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
   @override
@@ -475,7 +475,7 @@ class _HazeBodyRevealState extends State<HazeBodyReveal>
   }
 
   @override
-  void didUpdateWidget(covariant HazeBodyReveal oldWidget) {
+  void didUpdateWidget(covariant VaultBodyReveal oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.identity != widget.identity) {
       if (_allowed) {
@@ -497,7 +497,7 @@ class _HazeBodyRevealState extends State<HazeBodyReveal>
 
   @override
   void didChangeAccessibilityFeatures() {
-    if (mounted && HazeMotion.reduced(context)) {
+    if (mounted && VaultMotion.reduced(context)) {
       _animation.stop();
       _animation.value = 1;
     }
@@ -512,15 +512,15 @@ class _HazeBodyRevealState extends State<HazeBodyReveal>
 
   @override
   Widget build(BuildContext context) => FadeTransition(
-    opacity: _animation.drive(CurveTween(curve: HazeMotion.enter)),
+    opacity: _animation.drive(CurveTween(curve: VaultMotion.enter)),
     alwaysIncludeSemantics: true,
     child: widget.child,
   );
 }
 
 /// Indicator-only delay: callers reserve geometry and start work immediately.
-class HazeDelayedIndicator extends StatefulWidget {
-  const HazeDelayedIndicator({
+class VaultDelayedIndicator extends StatefulWidget {
+  const VaultDelayedIndicator({
     super.key,
     required this.child,
     this.reducedChild,
@@ -528,10 +528,10 @@ class HazeDelayedIndicator extends StatefulWidget {
   final Widget child;
   final Widget? reducedChild;
   @override
-  State<HazeDelayedIndicator> createState() => _HazeDelayedIndicatorState();
+  State<VaultDelayedIndicator> createState() => _VaultDelayedIndicatorState();
 }
 
-class _HazeDelayedIndicatorState extends State<HazeDelayedIndicator>
+class _VaultDelayedIndicatorState extends State<VaultDelayedIndicator>
     with WidgetsBindingObserver {
   Timer? _timer;
   bool _visible = false;
@@ -539,7 +539,7 @@ class _HazeDelayedIndicatorState extends State<HazeDelayedIndicator>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _timer = Timer(HazeMotion.loadingDelay, () {
+    _timer = Timer(VaultMotion.loadingDelay, () {
       if (mounted) setState(() => _visible = true);
     });
   }
@@ -559,7 +559,7 @@ class _HazeDelayedIndicatorState extends State<HazeDelayedIndicator>
   @override
   Widget build(BuildContext context) => !_visible
       ? const SizedBox.expand()
-      : HazeMotion.reduced(context)
+      : VaultMotion.reduced(context)
       ? widget.reducedChild ?? const VaultIcon(VaultGlyph.hourglass)
       : widget.child;
 }

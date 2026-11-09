@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import '../data/app_appearance.dart';
 import 'app_appearance_controller.dart';
 import 'app_theme.dart';
-import 'haze_sheet.dart' show HazeRowPress;
+import 'vault_sheet.dart' show VaultRowPress;
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
 import 'vault_icon.dart';
@@ -20,7 +20,7 @@ String _themeIdentifier(AppAppearance appearance) => switch (appearance) {
 Future<void> showAppAppearanceSheet(
   BuildContext context,
   AppAppearanceController controller,
-) => showHazeDetailsSheet<void>(
+) => showVaultDetailsSheet<void>(
   context,
   title: ScreenCopy.theme,
   child: ListenableBuilder(
@@ -34,7 +34,7 @@ Future<void> showAppAppearanceSheet(
             identifier: _themeIdentifier(value),
             selected: controller.value == value,
             enabled: !controller.busy,
-            child: HazeRowPress(
+            child: VaultRowPress(
               onTap: controller.busy
                   ? null
                   : () async {

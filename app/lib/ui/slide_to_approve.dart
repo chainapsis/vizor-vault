@@ -48,7 +48,7 @@ class SlideToApprove extends StatefulWidget {
 class _SlideToApproveState extends State<SlideToApprove>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static const _completionThreshold = 0.95;
-  static const _knobDiameter = HazeSizing.slider - 8;
+  static const _knobDiameter = VaultSizing.slider - 8;
   static const _knobHitSlop = 8.0;
   static const _verticalToleranceInTrackHeights = 1.5;
 
@@ -68,7 +68,7 @@ class _SlideToApproveState extends State<SlideToApprove>
     WidgetsBinding.instance.addObserver(this);
     _position = AnimationController(
       vsync: this,
-      duration: HazeMotion.feedback,
+      duration: VaultMotion.feedback,
       animationBehavior: AnimationBehavior.preserve,
     )..addListener(_reportProgress);
   }
@@ -179,13 +179,13 @@ class _SlideToApproveState extends State<SlideToApprove>
     if (!mounted || _completed) return;
     _position.stop();
     if (resetPosition && _position.value != 0) {
-      if (!animate || HazeMotion.reduced(context)) {
+      if (!animate || VaultMotion.reduced(context)) {
         _position.value = 0;
       } else {
         _position.animateBack(
           0,
-          duration: HazeMotion.feedback,
-          curve: HazeMotion.exit,
+          duration: VaultMotion.feedback,
+          curve: VaultMotion.exit,
         );
       }
     }
@@ -392,7 +392,7 @@ class _SlideToApproveState extends State<SlideToApprove>
                                 ? fill
                                 : scheme.primary,
                             borderRadius: BorderRadius.circular(
-                              HazeRadii.approval,
+                              VaultRadii.approval,
                             ),
                             boxShadow:
                                 _focusNode.hasFocus &&
@@ -415,7 +415,7 @@ class _SlideToApproveState extends State<SlideToApprove>
                           ),
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(
-                              HazeRadii.approval,
+                              VaultRadii.approval,
                             ),
                             child: LayoutBuilder(
                               builder: (context, constraints) {
@@ -426,7 +426,7 @@ class _SlideToApproveState extends State<SlideToApprove>
                                 final fillWidth =
                                     _position.value == 0 ||
                                         _completed ||
-                                        HazeMotion.reduced(context)
+                                        VaultMotion.reduced(context)
                                     ? 0.0
                                     : math.min(
                                         constraints.maxWidth,
@@ -452,7 +452,7 @@ class _SlideToApproveState extends State<SlideToApprove>
                                               ),
                                               borderRadius:
                                                   BorderRadius.circular(
-                                                    HazeRadii.approval,
+                                                    VaultRadii.approval,
                                                   ),
                                             ),
                                           ),
@@ -559,12 +559,12 @@ class ReviewApprovalDock extends StatelessWidget {
         child: Material(
           key: const ValueKey('review-cancel-request'),
           color: context.raisedSurface,
-          borderRadius: BorderRadius.circular(HazeRadii.pill),
+          borderRadius: BorderRadius.circular(VaultRadii.pill),
           child: InkWell(
-            borderRadius: BorderRadius.circular(HazeRadii.pill),
+            borderRadius: BorderRadius.circular(VaultRadii.pill),
             onTap: onCancel,
             child: SizedBox.square(
-              dimension: HazeSizing.iconTarget,
+              dimension: VaultSizing.iconTarget,
               child: const VaultIcon(VaultGlyph.close),
             ),
           ),
@@ -588,7 +588,7 @@ class ReviewApprovalDock extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.primary,
-              borderRadius: BorderRadius.circular(HazeRadii.approval),
+              borderRadius: BorderRadius.circular(VaultRadii.approval),
             ),
             child: Semantics(
               liveRegion: true,
@@ -607,7 +607,7 @@ class ReviewApprovalDock extends StatelessWidget {
                     child: Text(
                       progressLabel!,
                       textAlign: TextAlign.center,
-                      style: HazeType.action.copyWith(
+                      style: VaultType.action.copyWith(
                         color: Theme.of(context).colorScheme.onPrimary,
                       ),
                     ),
@@ -616,14 +616,14 @@ class ReviewApprovalDock extends StatelessWidget {
               ),
             ),
           );
-    return HazeActionDock(
+    return VaultActionDock(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (summary case final summary?) ...[
             summary,
-            const SizedBox(height: HazeSpacing.sm),
+            const SizedBox(height: VaultSpacing.sm),
           ],
           Row(
             children: [
@@ -631,8 +631,8 @@ class ReviewApprovalDock extends StatelessWidget {
                 cancel,
                 SizedBox(
                   width: usesCompactConsentLayout(context)
-                      ? HazeSpacing.xs
-                      : HazeSpacing.sm,
+                      ? VaultSpacing.xs
+                      : VaultSpacing.sm,
                 ),
               ],
               Expanded(child: approval),
@@ -655,15 +655,15 @@ class ReviewApprovalDock extends StatelessWidget {
 
 double _approvalTrackHeight(BuildContext context, double width, String label) {
   final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
-  final compactExtent = (HazeSizing.slider * scale)
-      .clamp(HazeSizing.slider, 80)
+  final compactExtent = (VaultSizing.slider * scale)
+      .clamp(VaultSizing.slider, 80)
       .toDouble();
-  const knobDiameter = HazeSizing.slider - 8;
+  const knobDiameter = VaultSizing.slider - 8;
   final minimum = math.max(
     math.max(
       compactExtent,
       _approvalLabelHeight(context, double.infinity, '\n') +
-          HazeSpacing.xxs +
+          VaultSpacing.xxs +
           6,
     ),
     _approvalLabelHeight(
@@ -697,7 +697,7 @@ double _approvalTrackHeight(BuildContext context, double width, String label) {
   bool fits(double height) {
     final clip = RRect.fromRectAndRadius(
       Rect.fromLTWH(0, 0, width, height),
-      Radius.circular(HazeRadii.approval),
+      Radius.circular(VaultRadii.approval),
     );
     final offset = Offset(textLeft, (height - textHeight) / 2);
     return boxes.every((box) {
@@ -757,7 +757,7 @@ String _approvalVisibleLabel(
   Color? color,
 }) {
   var base = DefaultTextStyle.of(context).style
-      .merge(HazeType.action)
+      .merge(VaultType.action)
       .copyWith(color: color);
   if (MediaQuery.boldTextOf(context)) {
     base = base.copyWith(fontWeight: FontWeight.bold);

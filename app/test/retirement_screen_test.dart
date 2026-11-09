@@ -11,7 +11,7 @@ import 'package:vault/data/retirement_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/retirement_screen.dart';
 import 'package:vault/ui/task_components.dart';
@@ -196,7 +196,7 @@ void main() {
             expect(find.text('Remove this wallet?'), findsNothing);
             expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
             expect(
-              vaultControlAncestor<HazeButton>(
+              vaultControlAncestor<VaultButton>(
                 VaultSemanticIds.actionPageClose,
               ),
               findsNothing,
@@ -227,7 +227,7 @@ void main() {
             expect(
               find.ancestor(
                 of: find.text('Removal cancelled'),
-                matching: find.byType(HazeSurface),
+                matching: find.byType(VaultSurface),
               ),
               findsOneWidget,
             );

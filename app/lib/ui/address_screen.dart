@@ -14,8 +14,8 @@ import 'copy/controller_copy.dart';
 import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
-import 'haze_motion.dart';
-import 'haze_components.dart';
+import 'vault_motion.dart';
+import 'vault_components.dart';
 import 'scroll_affordance.dart';
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
@@ -51,10 +51,10 @@ class AddressScreen extends StatelessWidget {
           identifier: VaultSemanticIds.screenAddressScan,
           container: true,
           child: Scaffold(
-            appBar: hazeAppBar(
+            appBar: vaultAppBar(
               context,
               title: const Text(ScreenCopy.checkReceiveAddress),
-              trailing: HazeCloseButton(
+              trailing: VaultCloseButton(
                 label: verifying
                     ? ScreenCopy.cancel
                     : ScreenCopy.closeAddressCheck,
@@ -67,12 +67,12 @@ class AddressScreen extends StatelessWidget {
             body: AbsorbPointer(
               absorbing: controller.presentationPending,
               child: SafeArea(
-                child: HazePage(
+                child: VaultPage(
                   verticalInset: result != null
                       ? 20
                       : unavailable
                       ? 0
-                      : HazeSpacing.lg,
+                      : VaultSpacing.lg,
                   child: LayoutBuilder(
                     builder: (context, bounds) => ScrollAffordance(
                       fadeEnabled: result != null || unavailable,
@@ -81,7 +81,7 @@ class AddressScreen extends StatelessWidget {
                         padding: unavailable
                             ? const EdgeInsets.only(
                                 top: 20,
-                                bottom: HazeSpacing.lg,
+                                bottom: VaultSpacing.lg,
                               )
                             : EdgeInsets.zero,
                         child: ConstrainedBox(
@@ -89,7 +89,7 @@ class AddressScreen extends StatelessWidget {
                             minHeight: unavailable
                                 ? math.max(
                                     0.0,
-                                    bounds.maxHeight - 20 - HazeSpacing.lg,
+                                    bounds.maxHeight - 20 - VaultSpacing.lg,
                                   )
                                 : bounds.maxHeight,
                           ),
@@ -125,11 +125,11 @@ class AddressScreen extends StatelessWidget {
                                   kind: _addressKindLabel(result.kind),
                                 ),
                                 const SizedBox(height: 12),
-                                HazeSurface(
+                                VaultSurface(
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: HazeSpacing.md,
+                                    horizontal: VaultSpacing.md,
                                   ),
-                                  child: HazeDetailsRow(
+                                  child: VaultDetailsRow(
                                     label: ScreenCopy.addressCheckConfirms,
                                     child: Text(_details(result)),
                                   ),
@@ -139,7 +139,7 @@ class AddressScreen extends StatelessWidget {
                                   height: math.min(420.0, bounds.maxWidth),
                                 ),
                               ] else ...[
-                                HazeStatusBlock(
+                                VaultStatusBlock(
                                   icon: VaultGlyph.shield,
                                   title: ScreenCopy.addressCheckUnavailable,
                                   body: controller.message == null
@@ -169,28 +169,28 @@ class AddressScreen extends StatelessWidget {
                 ),
               ),
             ),
-            bottomNavigationBar: HazeActionDock(
+            bottomNavigationBar: VaultActionDock(
               key: ValueKey(
                 result != null
                     ? 'address-result-decision-dock'
                     : 'address-check-action-dock',
               ),
               child: result != null
-                  ? HazeButton(
+                  ? VaultButton(
                       label: ScreenCopy.hideAndReturnHome,
                       onPressed: controller.presentationPending ? null : onExit,
                       semanticsIdentifier: VaultSemanticIds.responseHideHome,
                     )
                   : verifying
-                  ? const SizedBox(height: HazeSizing.primaryAction)
+                  ? const SizedBox(height: VaultSizing.primaryAction)
                   : controller.busy
-                  ? HazeButton(
+                  ? VaultButton(
                       label: ScreenCopy.cancel,
-                      kind: HazeButtonKind.secondary,
+                      kind: VaultButtonKind.secondary,
                       onPressed: onExit,
                       semanticsIdentifier: VaultSemanticIds.actionCancel,
                     )
-                  : HazeButton(
+                  : VaultButton(
                       label: ScreenCopy.close,
                       onPressed: onExit,
                       semanticsIdentifier: VaultSemanticIds.actionPageClose,
@@ -246,15 +246,15 @@ class _AddressCheckingCard extends StatelessWidget {
     height: height,
     decoration: BoxDecoration(
       color: AppColors.darkBase,
-      borderRadius: BorderRadius.circular(HazeRadii.cameraQr),
+      borderRadius: BorderRadius.circular(VaultRadii.cameraQr),
     ),
-    padding: const EdgeInsets.all(HazeSpacing.lg),
+    padding: const EdgeInsets.all(VaultSpacing.lg),
     child: Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         SizedBox.square(
           dimension: 28,
-          child: const HazeDelayedIndicator(
+          child: const VaultDelayedIndicator(
             reducedChild: VaultIcon(
               VaultGlyph.hourglass,
               color: AppColors.lightGround,
@@ -266,7 +266,7 @@ class _AddressCheckingCard extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: HazeSpacing.md),
+        const SizedBox(height: VaultSpacing.md),
         Text(
           ScreenCopy.checkingAddress,
           textAlign: TextAlign.center,
@@ -286,19 +286,19 @@ class _AddressVerdictHeading extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tone = result.verdict == AddressVerdict.ownedReceive
-        ? HazeNoticeTone.verified
+        ? VaultNoticeTone.verified
         : result.verdict == AddressVerdict.ownedChange ||
               result.verdict == AddressVerdict.ownedMixed
-        ? HazeNoticeTone.info
-        : HazeNoticeTone.caution;
+        ? VaultNoticeTone.info
+        : VaultNoticeTone.caution;
     final color = switch (tone) {
-      HazeNoticeTone.verified => context.positiveMark,
-      HazeNoticeTone.info => context.secondaryText,
-      HazeNoticeTone.caution => context.warningMark,
+      VaultNoticeTone.verified => context.positiveMark,
+      VaultNoticeTone.info => context.secondaryText,
+      VaultNoticeTone.caution => context.warningMark,
     };
     final body = _verdictBody(result, account);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.xxs),
+      padding: const EdgeInsets.symmetric(horizontal: VaultSpacing.xxs),
       child: Semantics(
         container: true,
         liveRegion: true,
@@ -315,9 +315,9 @@ class _AddressVerdictHeading extends StatelessWidget {
               ),
               child: VaultIcon(
                 switch (tone) {
-                  HazeNoticeTone.verified => VaultGlyph.check,
-                  HazeNoticeTone.info => VaultGlyph.info,
-                  HazeNoticeTone.caution => VaultGlyph.warning,
+                  VaultNoticeTone.verified => VaultGlyph.check,
+                  VaultNoticeTone.info => VaultGlyph.info,
+                  VaultNoticeTone.caution => VaultGlyph.warning,
                 },
                 color: color,
                 size: 20,
@@ -363,7 +363,7 @@ class _AddressVerdictHeading extends StatelessWidget {
                     },
                   ),
                   if (body != null) ...[
-                    const SizedBox(height: HazeSpacing.xxs),
+                    const SizedBox(height: VaultSpacing.xxs),
                     Text(
                       body,
                       style: Theme.of(context).textTheme.bodyMedium
@@ -489,12 +489,12 @@ class _AddressWell extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
     decoration: BoxDecoration(
       color: Theme.of(context).colorScheme.surface,
-      borderRadius: BorderRadius.circular(HazeRadii.surface),
+      borderRadius: BorderRadius.circular(VaultRadii.surface),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        HazeFactRow(
+        VaultFactRow(
           label: ScreenCopy.checkedAddress,
           value: kind,
           labelStyle: Theme.of(context).textTheme.bodySmall
@@ -502,11 +502,11 @@ class _AddressWell extends StatelessWidget {
           valueStyle: Theme.of(context).textTheme.bodySmall
               ?.copyWith(fontSize: 14, color: context.secondaryText),
         ),
-        const SizedBox(height: HazeSpacing.xs),
-        HazeChunkedValue(
+        const SizedBox(height: VaultSpacing.xs),
+        VaultChunkedValue(
           address,
           semanticsLabel: ScreenCopy.fullAddress(address),
-          style: HazeType.value.copyWith(
+          style: VaultType.value.copyWith(
             fontSize: 15,
             height: 24 / 15,
             color: Theme.of(context).colorScheme.onSurface,

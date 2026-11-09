@@ -8,7 +8,7 @@ import 'package:vault/data/native_signing_round_review.dart';
 import 'package:vault/data/spend_review.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/review_details_components.dart';
 import 'package:vault/ui/spend_review_details.dart';
 import 'package:vault/ui/review_presentation.dart';
@@ -97,7 +97,7 @@ void main() {
               theme: buildAppTheme(viewport.brightness),
               home: Builder(
                 builder: (context) => Scaffold(
-                  appBar: hazeAppBar(
+                  appBar: vaultAppBar(
                     context,
                     title: Text(
                       move ? ScreenCopy.reviewMigration : 'Review send',

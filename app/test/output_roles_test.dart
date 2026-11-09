@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/native_signing_round_review.dart';
 import 'package:vault/data/spend_review.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/review_details_components.dart';
 import 'package:vault/ui/spend_review_body.dart';
@@ -236,12 +236,12 @@ void main() {
     );
     expect(find.text(ScreenCopy.change), findsOneWidget);
     expect(
-      tester.widget<HazeAmountText>(find.byType(HazeAmountText)).amount,
+      tester.widget<VaultAmountText>(find.byType(VaultAmountText)).amount,
       0,
     );
     expect(
       find.byWidgetPredicate(
-        (w) => w is HazeChunkedValue && w.value == zero.address,
+        (w) => w is VaultChunkedValue && w.value == zero.address,
       ),
       findsOneWidget,
     );

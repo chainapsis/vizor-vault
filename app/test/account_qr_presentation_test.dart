@@ -320,13 +320,13 @@ void main() {
         ),
         findsNothing,
       );
-      final preparingRect = tester.getRect(find.byType(HazeQrPlate));
+      final preparingRect = tester.getRect(find.byType(VaultQrPlate));
 
       begin.complete();
       await _pump(tester);
       expect(rig.app.connectionIntroductionPending, isFalse);
       expect(find.byType(QrFramePlayer), findsOneWidget);
-      expect(tester.getRect(find.byType(HazeQrPlate)), preparingRect);
+      expect(tester.getRect(find.byType(VaultQrPlate)), preparingRect);
       await tester.scrollUntilVisible(
         find.textContaining('Wallet start: October 2026 or earlier'),
         150,

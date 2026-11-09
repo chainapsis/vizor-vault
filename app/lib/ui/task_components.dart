@@ -5,29 +5,29 @@ import 'package:flutter/material.dart';
 import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
-import 'haze_components.dart';
-import 'haze_sheet.dart';
+import 'vault_components.dart';
+import 'vault_sheet.dart';
 import 'scroll_affordance.dart';
 import 'vault_identified_semantics.dart';
 import 'vault_semantic_ids.dart';
 import 'vault_icon.dart';
 
-enum HazeButtonKind { primary, secondary, destructive }
+enum VaultButtonKind { primary, secondary, destructive }
 
 /// A single action system across Welcome and operational screens.
-class HazeButton extends StatelessWidget {
-  const HazeButton({
+class VaultButton extends StatelessWidget {
+  const VaultButton({
     super.key,
     required this.label,
     required this.onPressed,
-    this.kind = HazeButtonKind.primary,
+    this.kind = VaultButtonKind.primary,
     this.icon,
     this.semanticsIdentifier,
     this.loading = false,
   });
   final String label;
   final VoidCallback? onPressed;
-  final HazeButtonKind kind;
+  final VaultButtonKind kind;
   final VaultGlyph? icon;
   final String? semanticsIdentifier;
   final bool loading;
@@ -38,7 +38,7 @@ class HazeButton extends StatelessWidget {
     children: [
       if (icon case final icon?) ...[
         VaultIcon(icon, size: 18),
-        const SizedBox(width: HazeSpacing.xs),
+        const SizedBox(width: VaultSpacing.xs),
       ],
       Flexible(child: Text(label, textAlign: TextAlign.center)),
     ],
@@ -71,15 +71,18 @@ class HazeButton extends StatelessWidget {
         : _content();
     final action = loading ? null : onPressed;
     final button = switch (kind) {
-      HazeButtonKind.secondary => TextButton(
+      VaultButtonKind.secondary => TextButton(
         style: TextButton.styleFrom(
-          minimumSize: const Size.fromHeight(HazeSizing.primaryAction),
+          minimumSize: const Size.fromHeight(VaultSizing.primaryAction),
         ),
         onPressed: action,
         child: content,
       ),
-      HazeButtonKind.primary => FilledButton(onPressed: action, child: content),
-      HazeButtonKind.destructive => FilledButton(
+      VaultButtonKind.primary => FilledButton(
+        onPressed: action,
+        child: content,
+      ),
+      VaultButtonKind.destructive => FilledButton(
         style: FilledButton.styleFrom(
           backgroundColor: Theme.of(context).colorScheme.error,
           foregroundColor: Theme.of(context).colorScheme.onError,
@@ -96,8 +99,8 @@ class HazeButton extends StatelessWidget {
 }
 
 /// One status hierarchy for recoverable failures and blocked actions.
-class HazeStatusPanel extends StatelessWidget {
-  const HazeStatusPanel({
+class VaultStatusPanel extends StatelessWidget {
+  const VaultStatusPanel({
     super.key,
     required this.icon,
     required this.title,
@@ -125,7 +128,7 @@ class HazeStatusPanel extends StatelessWidget {
         alignment: Alignment.center,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 310),
-          child: HazeStatusBlock(
+          child: VaultStatusBlock(
             icon: icon,
             title: title,
             body: message,
@@ -133,20 +136,20 @@ class HazeStatusPanel extends StatelessWidget {
           ),
         ),
       ),
-      const SizedBox(height: HazeSpacing.lg),
+      const SizedBox(height: VaultSpacing.lg),
       if (supplement != null) ...[
         supplement!,
-        const SizedBox(height: HazeSpacing.lg),
+        const SizedBox(height: VaultSpacing.lg),
       ],
       primary,
       if (secondary case final secondary?) ...[
-        const SizedBox(height: HazeSpacing.xs),
+        const SizedBox(height: VaultSpacing.xs),
         secondary,
       ],
       if (supportDetails case final details?)
-        HazeSurface(
-          padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.md),
-          child: HazeDetailsRow(
+        VaultSurface(
+          padding: const EdgeInsets.symmetric(horizontal: VaultSpacing.md),
+          child: VaultDetailsRow(
             label: ScreenCopy.detailsForSupport,
             semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
             child: details,
@@ -154,9 +157,9 @@ class HazeStatusPanel extends StatelessWidget {
         ),
     ];
     if (centerContent) {
-      return HazeShortStatusLayout(
+      return VaultShortStatusLayout(
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: HazeSpacing.md),
+          padding: const EdgeInsets.symmetric(vertical: VaultSpacing.md),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -170,7 +173,7 @@ class HazeStatusPanel extends StatelessWidget {
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: bounds.maxHeight),
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: HazeSpacing.md),
+            padding: const EdgeInsets.symmetric(vertical: VaultSpacing.md),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MediaQuery.sizeOf(context).height < 640
@@ -187,8 +190,8 @@ class HazeStatusPanel extends StatelessWidget {
 }
 
 /// Centers short public task content inside its usable body; long content scrolls.
-class HazeShortStatusLayout extends StatelessWidget {
-  const HazeShortStatusLayout({super.key, required this.child});
+class VaultShortStatusLayout extends StatelessWidget {
+  const VaultShortStatusLayout({super.key, required this.child});
   final Widget child;
 
   @override
@@ -211,7 +214,7 @@ class HazeShortStatusLayout extends StatelessWidget {
 }
 
 /// Opens explanations on demand without changing a private operation's owner.
-Future<T?> showHazeDetailsSheet<T>(
+Future<T?> showVaultDetailsSheet<T>(
   BuildContext context, {
   required String title,
   required Widget child,
@@ -221,12 +224,12 @@ Future<T?> showHazeDetailsSheet<T>(
   String closeIdentifier = VaultSemanticIds.actionClose,
   Key? closeKey,
   T? closeResult,
-}) => showHazeSheet<T>(
+}) => showVaultSheet<T>(
   context,
   dismissalListenable: dismissalListenable,
   canDismiss: canDismiss,
   closeResult: closeResult,
-  builder: (context, onClose) => HazeSheetContents(
+  builder: (context, onClose) => VaultSheetContents(
     title: title,
     closeLabel: closeLabel,
     closeIdentifier: closeIdentifier,
@@ -237,14 +240,14 @@ Future<T?> showHazeDetailsSheet<T>(
 );
 
 /// Shares the same route and dismissal fence with multi-step sheet contents.
-Future<T?> showHazeSheet<T>(
+Future<T?> showVaultSheet<T>(
   BuildContext context, {
   required Widget Function(BuildContext, VoidCallback?) builder,
   Listenable? dismissalListenable,
   bool Function()? canDismiss,
   T? closeResult,
 }) async {
-  final sheetMaxHeight = HazeFloatingSheet.maxHeightFor(context);
+  final sheetMaxHeight = VaultFloatingSheet.maxHeightFor(context);
   final entry = _SheetDismissalEntry<T>(canDismiss?.call() ?? true);
   ModalRoute<T>? route;
   void updateDismissal() =>
@@ -260,14 +263,14 @@ Future<T?> showHazeSheet<T>(
       showDragHandle: false,
       backgroundColor: Colors.transparent,
       elevation: 0,
-      barrierColor: HazeSheetTokens.scrim,
-      sheetAnimationStyle: HazeMotion.reduced(context)
+      barrierColor: VaultSheetTokens.scrim,
+      sheetAnimationStyle: VaultMotion.reduced(context)
           ? AnimationStyle.noAnimation
           : const AnimationStyle(
-              duration: HazeSheetTokens.enter,
-              reverseDuration: HazeSheetTokens.exit,
+              duration: VaultSheetTokens.enter,
+              reverseDuration: VaultSheetTokens.exit,
             ),
-      constraints: const BoxConstraints(maxWidth: HazeSizing.contentWidth),
+      constraints: const BoxConstraints(maxWidth: VaultSizing.contentWidth),
       builder: (context) {
         if (canDismiss != null && route == null) {
           route = ModalRoute.of<T>(context);
@@ -277,7 +280,7 @@ Future<T?> showHazeSheet<T>(
           final dismissible = canDismiss?.call() ?? true;
           return PopScope(
             canPop: dismissible,
-            child: HazeFloatingSheet(
+            child: VaultFloatingSheet(
               maxHeight: sheetMaxHeight,
               child: builder(
                 context,
@@ -316,14 +319,14 @@ class _SheetDismissalEntry<T> extends PopEntry<T> {
 }
 
 /// Existing detail disclosures render inline when combined in one review sheet.
-class HazeInlineDetails extends InheritedWidget {
-  const HazeInlineDetails({super.key, required super.child});
+class VaultInlineDetails extends InheritedWidget {
+  const VaultInlineDetails({super.key, required super.child});
   @override
-  bool updateShouldNotify(HazeInlineDetails oldWidget) => false;
+  bool updateShouldNotify(VaultInlineDetails oldWidget) => false;
 }
 
-class HazeDetailsRow extends StatelessWidget {
-  const HazeDetailsRow({
+class VaultDetailsRow extends StatelessWidget {
+  const VaultDetailsRow({
     super.key,
     required this.label,
     required this.child,
@@ -339,33 +342,33 @@ class HazeDetailsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<HazeInlineDetails>() != null
+      context.dependOnInheritedWidgetOfExactType<VaultInlineDetails>() != null
       ? Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
               label,
-              style: HazeSheetScope.contains(context)
-                  ? HazeSheetTokens.groupTitle
+              style: VaultSheetScope.contains(context)
+                  ? VaultSheetTokens.groupTitle
                   : Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 12),
             child,
           ],
         )
-      : HazeSettingsRow(
+      : VaultListRow(
           label: label,
           leading: leading,
           semanticsIdentifier: semanticsIdentifier,
           reviewNavigation: reviewNavigation,
           onTap: () =>
-              showHazeDetailsSheet<void>(context, title: label, child: child),
+              showVaultDetailsSheet<void>(context, title: label, child: child),
         );
 }
 
 /// A bounded scan window. The camera owner still controls capture and cleanup.
-class HazeScanViewport extends StatelessWidget {
-  const HazeScanViewport({
+class VaultScanViewport extends StatelessWidget {
+  const VaultScanViewport({
     super.key,
     required this.camera,
     required this.message,
@@ -391,7 +394,7 @@ class HazeScanViewport extends StatelessWidget {
             key: const ValueKey('scan-viewport-square'),
             aspectRatio: 1,
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(HazeRadii.surface),
+              borderRadius: BorderRadius.circular(VaultRadii.surface),
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -410,17 +413,17 @@ class HazeScanViewport extends StatelessWidget {
           ),
         ),
       ),
-      const SizedBox(height: HazeSpacing.md),
+      const SizedBox(height: VaultSpacing.md),
       Semantics(
         liveRegion: true,
         child: Text(message, style: Theme.of(context).textTheme.bodyMedium),
       ),
-      const SizedBox(height: HazeSpacing.sm),
+      const SizedBox(height: VaultSpacing.sm),
       ClipRRect(
-        borderRadius: BorderRadius.circular(HazeRadii.progress),
+        borderRadius: BorderRadius.circular(VaultRadii.progress),
         child: LinearProgressIndicator(
           minHeight: 6,
-          borderRadius: BorderRadius.circular(HazeRadii.progress),
+          borderRadius: BorderRadius.circular(VaultRadii.progress),
           value: verifying ? 1 : (progress ?? 0).clamp(0, 1),
           color: Theme.of(context).colorScheme.primary,
           backgroundColor: context.raisedSurface,
@@ -462,8 +465,8 @@ class _ScanCorners extends CustomPainter {
 
 /// Reserves the exact same square while a native QR presentation is preparing.
 /// The supplied code retains its own quiet zone and square modules.
-class HazeQrPlate extends StatelessWidget {
-  const HazeQrPlate({
+class VaultQrPlate extends StatelessWidget {
+  const VaultQrPlate({
     super.key,
     this.child,
     this.size = 280,
@@ -488,7 +491,7 @@ class HazeQrPlate extends StatelessWidget {
           child: Container(
             decoration: BoxDecoration(
               color: Colors.white,
-              borderRadius: BorderRadius.circular(HazeRadii.cameraQr),
+              borderRadius: BorderRadius.circular(VaultRadii.cameraQr),
             ),
             child: Padding(
               padding: EdgeInsets.all(padding),
@@ -498,7 +501,7 @@ class HazeQrPlate extends StatelessWidget {
                     color: context.raisedSurface,
                     child: Center(
                       child: Padding(
-                        padding: const EdgeInsets.all(HazeSpacing.sm),
+                        padding: const EdgeInsets.all(VaultSpacing.sm),
                         child: Text(
                           ScreenCopy.preparingQr,
                           textAlign: TextAlign.center,
@@ -517,18 +520,18 @@ class HazeQrPlate extends StatelessWidget {
 
 /// Compact non-secret preferences. Values wrap instead of truncating identity.
 /// Keeps existing row content geometry while card ink paints on its Material.
-class HazeSettingsPressSurface extends StatelessWidget {
-  const HazeSettingsPressSurface({super.key, required this.builder});
+class VaultListPressSurface extends StatelessWidget {
+  const VaultListPressSurface({super.key, required this.builder});
   final Widget Function(BuildContext context, double inset) builder;
   @override
   Widget build(BuildContext context) =>
-      HazeCardPressScope.maybeOf(context) == null
+      VaultCardPressScope.maybeOf(context) == null
       ? Material(color: Colors.transparent, child: builder(context, 0))
       : builder(context, 0);
 }
 
-class HazeSettingsRow extends StatelessWidget {
-  const HazeSettingsRow({
+class VaultListRow extends StatelessWidget {
+  const VaultListRow({
     super.key,
     required this.label,
     this.value,
@@ -569,19 +572,19 @@ class HazeSettingsRow extends StatelessWidget {
     );
   }
 
-  Widget _content(BuildContext context) => HazeSettingsPressSurface(
-    builder: (context, inset) => HazeRowPress(
+  Widget _content(BuildContext context) => VaultListPressSurface(
+    builder: (context, inset) => VaultRowPress(
       onTap: onTap,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: HazeSizing.iconTarget),
+        constraints: const BoxConstraints(minHeight: VaultSizing.iconTarget),
         child: Padding(
           padding: EdgeInsets.symmetric(
             horizontal: inset,
-            vertical: HazeSpacing.sm,
+            vertical: VaultSpacing.sm,
           ),
           child: LayoutBuilder(
             builder: (context, bounds) {
-              final stacked = HazeFactRow.stacks(context, bounds.maxWidth);
+              final stacked = VaultFactRow.stacks(context, bounds.maxWidth);
               final hasChevron = showChevron ?? (onTap != null);
               final reservesTrailingSlot = trailing != null || hasChevron;
               final labelText = Text(
@@ -610,7 +613,7 @@ class HazeSettingsRow extends StatelessWidget {
                       ),
                       child: leading,
                     ),
-                    const SizedBox(width: HazeSpacing.sm),
+                    const SizedBox(width: VaultSpacing.sm),
                   ],
                   Expanded(
                     child: stacked && value != null
@@ -618,7 +621,7 @@ class HazeSettingsRow extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               labelText,
-                              const SizedBox(height: HazeSpacing.xxs),
+                              const SizedBox(height: VaultSpacing.xxs),
                               Align(
                                 alignment: AlignmentDirectional.centerStart,
                                 child: _value(
@@ -632,7 +635,7 @@ class HazeSettingsRow extends StatelessWidget {
                         : labelText,
                   ),
                   if (!stacked && value != null) ...[
-                    const SizedBox(width: HazeSpacing.sm),
+                    const SizedBox(width: VaultSpacing.sm),
                     ConstrainedBox(
                       constraints: BoxConstraints(
                         maxWidth: bounds.maxWidth / 2,
@@ -641,14 +644,14 @@ class HazeSettingsRow extends StatelessWidget {
                     ),
                   ],
                   if (trailing != null) ...[
-                    const SizedBox(width: HazeSpacing.sm),
+                    const SizedBox(width: VaultSpacing.sm),
                     trailing!,
                   ],
                   if (reservesTrailingSlot) ...[
-                    const SizedBox(width: HazeSpacing.xs),
+                    const SizedBox(width: VaultSpacing.xs),
                     SizedBox(
                       width: 16,
-                      child: hasChevron ? const _HazeChevron() : null,
+                      child: hasChevron ? const _VaultChevron() : null,
                     ),
                   ],
                 ],
@@ -701,8 +704,8 @@ class HazeSettingsRow extends StatelessWidget {
   }
 }
 
-class _HazeChevron extends StatelessWidget {
-  const _HazeChevron();
+class _VaultChevron extends StatelessWidget {
+  const _VaultChevron();
 
   @override
   Widget build(BuildContext context) => const ExcludeSemantics(

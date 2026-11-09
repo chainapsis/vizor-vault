@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_controller.dart';
@@ -60,12 +60,12 @@ void main() {
           await tester.pumpAndSettle();
 
           final cards = tester
-              .widgetList<HazeSurface>(find.byType(HazeSurface))
+              .widgetList<VaultSurface>(find.byType(VaultSurface))
               .where(
                 (surface) =>
                     surface.child is Column &&
                     (surface.child as Column).children.any(
-                      (child) => child is HazeSettingsRow,
+                      (child) => child is VaultListRow,
                     ),
               )
               .toList();
@@ -76,12 +76,9 @@ void main() {
           } else {
             expect(cards, hasLength(1));
             final children = (cards.single.child as Column).children;
-            expect(children.first, isA<HazeSettingsRow>());
-            expect(children.last, isA<HazeSettingsRow>());
-            expect(
-              children.whereType<HazeSettingsRow>(),
-              hasLength(expectedRows),
-            );
+            expect(children.first, isA<VaultListRow>());
+            expect(children.last, isA<VaultListRow>());
+            expect(children.whereType<VaultListRow>(), hasLength(expectedRows));
             expect(
               children.whereType<Divider>(),
               hasLength(expectedRows == 2 ? 1 : 0),

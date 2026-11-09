@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/home_art.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/design_tokens.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 
 double contrast(Color a, Color b) {
   final l1 = a.computeLuminance();
@@ -17,10 +17,10 @@ void main() {
 
   test('shared serif titles and status digits use lining figures', () {
     for (final role in [
-      HazeType.brand,
-      HazeType.task,
-      HazeType.status,
-      HazeType.amount,
+      VaultType.brand,
+      VaultType.task,
+      VaultType.status,
+      VaultType.amount,
     ]) {
       expect(role.fontFamily, 'Young Serif');
       expect(role.fontFeatures, contains(const FontFeature.liningFigures()));
@@ -186,12 +186,12 @@ void main() {
         ),
         home: Scaffold(
           body: SafeArea(
-            child: HazePage(
+            child: VaultPage(
               child: SingleChildScrollView(
                 child: Column(
                   children: [
-                    const HazeBrandMark(size: 40),
-                    const Text('Review a request', style: HazeType.task),
+                    const VaultBrandMark(size: 40),
+                    const Text('Review a request', style: VaultType.task),
                     const SizedBox(height: 360),
                     FilledButton(
                       onPressed: () {},
@@ -210,7 +210,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(
       tester.getSize(find.byType(FilledButton)).height,
-      greaterThanOrEqualTo(HazeSizing.action),
+      greaterThanOrEqualTo(VaultSizing.action),
     );
   });
 }

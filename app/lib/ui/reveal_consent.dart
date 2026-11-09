@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-import 'haze_components.dart';
-import 'haze_status_title.dart';
+import 'vault_components.dart';
+import 'vault_status_title.dart';
 import 'scroll_affordance.dart';
 import 'copy/screen_copy.dart';
 import 'slide_to_approve.dart';
@@ -78,19 +78,19 @@ class _RevealConsentState extends State<RevealConsent> {
     identifier: widget.screenSemanticsIdentifier,
     container: true,
     child: Scaffold(
-      appBar: hazeAppBar(
+      appBar: vaultAppBar(
         context,
         title: widget.presentation == RevealConsentPresentation.recoveryWords
             ? const SizedBox.shrink()
             : Text(widget.title),
-        trailing: HazeCloseButton(
+        trailing: VaultCloseButton(
           onPressed: widget.onCancel,
           label: widget.cancelLabel,
           identifier: widget.cancelSemanticsIdentifier ?? 'vault.action.close',
         ),
       ),
       body: SafeArea(
-        child: HazePage(
+        child: VaultPage(
           verticalInset: 0,
           child: Padding(
             padding: const EdgeInsets.only(top: 16),
@@ -140,7 +140,7 @@ class _RevealConsentState extends State<RevealConsent> {
           ),
           const SizedBox(height: 24),
         ],
-        HazeStatusTitle(
+        VaultStatusTitle(
           widget.heading,
           textAlign: words ? TextAlign.center : TextAlign.start,
         ),
@@ -157,17 +157,17 @@ class _RevealConsentState extends State<RevealConsent> {
           )
         else ...[
           widget.accountFacts ??
-              HazeScopeLine(
+              VaultScopeLine(
                 labels: widget.scopeLabels,
                 cautionLabels: widget.cautionLabels,
               ),
           const SizedBox(height: 16),
-          HazeCautionCard(text: widget.warning),
+          VaultCautionCard(text: widget.warning),
         ],
         const SizedBox(height: 20),
-        HazeSurface(
+        VaultSurface(
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: HazeDetailsRow(
+          child: VaultDetailsRow(
             label: ScreenCopy.details,
             reviewNavigation: !words,
             semanticsIdentifier: widget.detailsSemanticsIdentifier,
@@ -182,7 +182,7 @@ class _RevealConsentState extends State<RevealConsent> {
       ],
     );
     return words
-        ? HazeShortStatusLayout(child: content)
+        ? VaultShortStatusLayout(child: content)
         : ScrollAffordance(
             builder: (scroll) =>
                 SingleChildScrollView(controller: scroll, child: content),

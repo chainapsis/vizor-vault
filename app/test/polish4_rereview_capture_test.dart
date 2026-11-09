@@ -18,7 +18,7 @@ import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/request_controller.dart';
@@ -621,14 +621,14 @@ void main() {
       expect(find.textContaining('Loading'), findsNothing);
       expect(find.textContaining('could not'), findsNothing);
       expect(find.text('Account 0'), findsOneWidget);
-      final networkSwitch = tester.widget<HazeSettingsRow>(
+      final networkSwitch = tester.widget<VaultListRow>(
         find.byKey(const ValueKey('network-row')),
       );
       expect(networkSwitch.value, 'Mainnet');
       expect(networkSwitch.onTap, isNotNull);
       final qrControl = find.byKey(const ValueKey('qr-auto-close-switch'));
       if (viewport.textScale == 1) {
-        final qrSwitch = tester.widget<HazeSettingsToggleTile>(qrControl);
+        final qrSwitch = tester.widget<VaultToggleTile>(qrControl);
         expect(qrSwitch.value, isFalse);
         expect(qrSwitch.onChanged, isNotNull);
       } else {
@@ -730,7 +730,7 @@ void main() {
       expect(find.text('+ $memoTrailingZeroBytes zero bytes'), findsOneWidget);
       expect(
         find.byWidgetPredicate(
-          (widget) => widget is HazeChunkedValue && widget.value == memoPrefix,
+          (widget) => widget is VaultChunkedValue && widget.value == memoPrefix,
         ),
         findsOneWidget,
       );
@@ -767,7 +767,7 @@ void main() {
       await tester.ensureVisible(showAll);
       await tester.tap(showAll);
       await tester.pumpAndSettle();
-      final fullMemo = tester.widget<HazeChunkedValue>(
+      final fullMemo = tester.widget<VaultChunkedValue>(
         find.byKey(const ValueKey('review-memo-bytes-full')),
       );
       expect(fullMemo.value, rawMemoHex);

@@ -5,7 +5,7 @@ import 'copy/screen_copy.dart';
 import 'copy/model_copy.dart';
 import 'design_tokens.dart';
 import 'disclosure_row.dart';
-import 'haze_components.dart';
+import 'vault_components.dart';
 import 'passphrase_wallet_badge.dart';
 import 'vault_icon.dart';
 import 'vault_identified_semantics.dart';
@@ -22,7 +22,7 @@ class ReviewDetailsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: HazeSpacing.lg),
+    padding: const EdgeInsets.only(bottom: VaultSpacing.lg),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -30,9 +30,9 @@ class ReviewDetailsSection extends StatelessWidget {
           header: true,
           child: Text(title, style: Theme.of(context).textTheme.titleMedium),
         ),
-        const SizedBox(height: HazeSpacing.sm),
-        HazeSurface(
-          padding: const EdgeInsets.all(HazeSpacing.md),
+        const SizedBox(height: VaultSpacing.sm),
+        VaultSurface(
+          padding: const EdgeInsets.all(VaultSpacing.md),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: children,
@@ -51,7 +51,7 @@ class ReviewTechnicalDetails extends StatelessWidget {
   Widget build(BuildContext context) => ReviewDetailsSection(
     title: ScreenCopy.technicalDetails,
     children: [
-      HazeDisclosureRow(
+      VaultDisclosureRow(
         key: const ValueKey('review-technical-details'),
         tilePadding: EdgeInsets.zero,
         childrenPadding: EdgeInsets.zero,
@@ -99,18 +99,18 @@ class ReviewInputAddressBadge extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: Color.alphaBlend(tint.withValues(alpha: 0.06), scheme.surface),
-        borderRadius: BorderRadius.circular(HazeRadii.pill),
+        borderRadius: BorderRadius.circular(VaultRadii.pill),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(
-          horizontal: HazeSpacing.xs,
-          vertical: HazeSpacing.xxs,
+          horizontal: VaultSpacing.xs,
+          vertical: VaultSpacing.xxs,
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             ExcludeSemantics(child: VaultIcon(icon, size: 16, color: tint)),
-            const SizedBox(width: HazeSpacing.xxs),
+            const SizedBox(width: VaultSpacing.xxs),
             Flexible(
               child: Text(
                 label,
@@ -142,11 +142,11 @@ class ReviewSigningAccountFacts extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
-      final stacked = HazeFactRow.stacks(context, bounds.maxWidth);
+      final stacked = VaultFactRow.stacks(context, bounds.maxWidth);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          HazeFactRow(
+          VaultFactRow(
             label: ScreenCopy.signingWith,
             valueChild: Align(
               alignment: stacked ? Alignment.centerLeft : Alignment.centerRight,
@@ -157,7 +157,7 @@ class ReviewSigningAccountFacts extends StatelessWidget {
               ),
             ),
           ),
-          HazeFactRow(label: ScreenCopy.networkLabel, value: networkLabel),
+          VaultFactRow(label: ScreenCopy.networkLabel, value: networkLabel),
         ],
       );
     },
@@ -178,8 +178,8 @@ class ReviewSigningAccountValue extends StatelessWidget {
   Widget build(BuildContext context) => Wrap(
     alignment: alignment,
     crossAxisAlignment: WrapCrossAlignment.center,
-    spacing: HazeSpacing.xs,
-    runSpacing: HazeSpacing.xxs,
+    spacing: VaultSpacing.xs,
+    runSpacing: VaultSpacing.xxs,
     children: [
       Text(
         key: const ValueKey('review-route-source-icon'),
@@ -218,7 +218,7 @@ class ReviewSheetSection extends StatelessWidget {
           header: true,
           child: Text(
             title,
-            style: HazeSheetTokens.groupTitle.copyWith(
+            style: VaultSheetTokens.groupTitle.copyWith(
               color: Theme.of(context).colorScheme.onSurface,
               letterSpacing: .2,
             ),
@@ -265,7 +265,7 @@ class ReviewSheetSummaryRow extends StatelessWidget {
         ),
       );
       final stacked =
-          stackedValue || HazeFactRow.stacks(context, bounds.maxWidth);
+          stackedValue || VaultFactRow.stacks(context, bounds.maxWidth);
       final account = value;
       final alignedValue = account is ReviewSigningAccountValue
           ? ReviewSigningAccountValue(
@@ -294,7 +294,7 @@ class ReviewSheetSummaryRow extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     labelWidget,
-                    const SizedBox(height: HazeSpacing.xxs),
+                    const SizedBox(height: VaultSpacing.xxs),
                     alignedValue,
                   ],
                 )
@@ -305,7 +305,7 @@ class ReviewSheetSummaryRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     Expanded(child: labelWidget),
-                    const SizedBox(width: HazeSpacing.sm),
+                    const SizedBox(width: VaultSpacing.sm),
                     if (flexibleValue)
                       Flexible(
                         child: Align(

@@ -94,7 +94,7 @@ void main() {
           expect(find.text('Storage could not be checked'), findsOneWidget);
           expect(find.text('Check again'), findsNothing);
           expect(find.text('Remove wallet from this phone'), findsNothing);
-          expect(find.byType(HazeActionDock), findsNothing);
+          expect(find.byType(VaultActionDock), findsNothing);
           final name =
               'storage-restart-${dense ? 'dense' : 'normal'}-${brightness.name}';
           await _capture(
@@ -405,7 +405,7 @@ void main() {
             expect(find.byType(AppBar), findsOneWidget);
             expect(
               tester.getSize(find.byType(SlideToApprove)).width,
-              size.width - 2 * HazeSpacing.pageInset(size.width),
+              size.width - 2 * VaultSpacing.pageInset(size.width),
             );
             expect(dock.height, lessThan(220));
           }

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/review.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/independent_batch_review_body.dart';
 import 'package:vault/ui/review_route.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
@@ -116,7 +116,7 @@ void main() {
           expect(
             find.byWidgetPredicate(
               (widget) =>
-                  widget is HazeAmountText &&
+                  widget is VaultAmountText &&
                   widget.amount == review.totalFeeZat,
             ),
             findsOneWidget,
@@ -127,7 +127,7 @@ void main() {
                 of: find.byKey(ValueKey('independent-batch-recipient-$index')),
                 matching: find.byWidgetPredicate(
                   (widget) =>
-                      widget is HazeChunkedValue &&
+                      widget is VaultChunkedValue &&
                       widget.value == item.external['address'],
                 ),
               ),

@@ -18,7 +18,7 @@ class LazyQrFramePlayer extends StatefulWidget {
     required this.label,
     required this.onUnavailable,
     this.maxSide = 360,
-    this.platePadding = HazeQrPlate.quietZonePadding,
+    this.platePadding = VaultQrPlate.quietZonePadding,
     this.preparing = false,
     this.maximumFrameCount = 12,
     this.frameInterval = const Duration(milliseconds: 500),
@@ -425,7 +425,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
             child: ExcludeSemantics(
               child: Center(
                 heightFactor: 1,
-                child: HazeQrPlate(
+                child: VaultQrPlate(
                   size: side,
                   padding: widget.platePadding,
                   child: visible

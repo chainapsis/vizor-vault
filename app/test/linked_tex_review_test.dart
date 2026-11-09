@@ -5,7 +5,7 @@ import 'package:vault/data/linked_tex_review.dart';
 import 'package:vault/data/spend_review.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/model_copy.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/linked_tex_review_body.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
@@ -137,7 +137,7 @@ void main() {
     expect(find.text('Transaction details'), findsOneWidget);
     final fullAddress = find.byWidgetPredicate(
       (widget) =>
-          widget is HazeChunkedValue &&
+          widget is VaultChunkedValue &&
           widget.value == review.recipientTexAddress,
     );
     expect(fullAddress, findsOneWidget);

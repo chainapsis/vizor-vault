@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/design_tokens.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 
 import 'support/vault_icon_finders.dart';
 
@@ -31,7 +31,7 @@ void main() {
             theme: buildAppTheme(brightness),
             home: Builder(
               builder: (context) => Scaffold(
-                appBar: hazeAppBar(
+                appBar: vaultAppBar(
                   context,
                   title: const Text(
                     'Check receive address',
@@ -44,7 +44,7 @@ void main() {
                     icon: const VaultIcon(VaultGlyph.close),
                   ),
                 ),
-                body: const HazePage(
+                body: const VaultPage(
                   child: Align(
                     alignment: Alignment.topLeft,
                     child: SizedBox.square(
@@ -73,8 +73,8 @@ void main() {
         expect(title.left, greaterThanOrEqualTo(expectedInset));
         expect(tester.widget<AppBar>(find.byType(AppBar)).centerTitle, isTrue);
         expect(title.right, lessThanOrEqualTo(close.left));
-        expect(close.width, greaterThanOrEqualTo(HazeSizing.iconTarget));
-        expect(close.height, greaterThanOrEqualTo(HazeSizing.iconTarget));
+        expect(close.width, greaterThanOrEqualTo(VaultSizing.iconTarget));
+        expect(close.height, greaterThanOrEqualTo(VaultSizing.iconTarget));
         expect(close.center.dx, greaterThan(size.width / 2));
         expect(close.right, lessThanOrEqualTo(size.width));
 
@@ -104,7 +104,7 @@ void main() {
             theme: buildAppTheme(brightness),
             home: Builder(
               builder: (context) => Scaffold(
-                appBar: hazeAppBar(
+                appBar: vaultAppBar(
                   context,
                   title: const Text('Security', key: ValueKey('back-title')),
                   leading: IconButton(
@@ -127,8 +127,8 @@ void main() {
         final back = tester.getRect(find.byKey(const ValueKey('back-action')));
         expect(title.center.dx, closeTo(size.width / 2, 0.1));
         expect(title.left, greaterThanOrEqualTo(back.right));
-        expect(back.width, greaterThanOrEqualTo(HazeSizing.iconTarget));
-        expect(back.height, greaterThanOrEqualTo(HazeSizing.iconTarget));
+        expect(back.width, greaterThanOrEqualTo(VaultSizing.iconTarget));
+        expect(back.height, greaterThanOrEqualTo(VaultSizing.iconTarget));
 
         await tester.tap(find.byKey(const ValueKey('back-action')));
         expect(backCount, 1);

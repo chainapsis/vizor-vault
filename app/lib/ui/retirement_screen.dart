@@ -7,8 +7,8 @@ import 'copy/app_copy.dart';
 import 'copy/app_messages.dart';
 import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
-import 'haze_components.dart';
-import 'haze_status_title.dart';
+import 'vault_components.dart';
+import 'vault_status_title.dart';
 import 'slide_to_approve.dart';
 import 'task_components.dart';
 import 'vault_problem.dart';
@@ -53,10 +53,10 @@ class _RetirementScreenState extends State<RetirementScreen> {
       identifier: VaultSemanticIds.screenRetirement,
       container: true,
       child: Scaffold(
-        appBar: hazeAppBar(
+        appBar: vaultAppBar(
           context,
           title: const SizedBox.shrink(),
-          trailing: HazeCloseButton(
+          trailing: VaultCloseButton(
             onPressed: controller.closeRetirement,
             label: controller.canLaunchRetirement
                 ? ScreenCopy.keepWallet
@@ -67,8 +67,8 @@ class _RetirementScreenState extends State<RetirementScreen> {
           ),
         ),
         body: SafeArea(
-          child: HazePage(
-            child: HazeShortStatusLayout(
+          child: VaultPage(
+            child: VaultShortStatusLayout(
               child: Column(
                 key: const ValueKey('retirement-decision-content'),
                 mainAxisSize: MainAxisSize.min,
@@ -90,7 +90,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
                     ),
                   ),
                   const SizedBox(height: 24),
-                  HazeStatusTitle(title),
+                  VaultStatusTitle(title),
                   const SizedBox(height: 16),
                   Text(
                     description,
@@ -99,7 +99,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
                   ),
                   if (!controller.retirementBusy) ...[
                     const SizedBox(height: 20),
-                    HazeSurface(
+                    VaultSurface(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -120,7 +120,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
                             ],
                           ),
                           const Divider(height: 24),
-                          HazeSettingsRow(
+                          VaultListRow(
                             label: ScreenCopy.exposedWordsMoveFunds,
                             reviewNavigation: true,
                             leading: const VaultIcon(VaultGlyph.warning),
@@ -145,7 +145,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
                     Semantics(
                       liveRegion: true,
                       child: message == AppMessage.removalCancelled
-                          ? HazeSurface(
+                          ? VaultSurface(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 16,
                                 vertical: 14,
@@ -188,8 +188,8 @@ class _RetirementScreenState extends State<RetirementScreen> {
                                 ],
                               ),
                             )
-                          : HazeNotice(
-                              tone: HazeNoticeTone.caution,
+                          : VaultNotice(
+                              tone: VaultNoticeTone.caution,
                               title: ScreenCopy.removalNeedsAttention,
                               body: AppCopy.message(message),
                             ),
@@ -202,10 +202,10 @@ class _RetirementScreenState extends State<RetirementScreen> {
                       ),
                     ),
                   if (controller.canCheckRetirement)
-                    HazeButton(
+                    VaultButton(
                       label: ScreenCopy.checkRemovalAgain,
                       semanticsIdentifier: VaultSemanticIds.retirementRecheck,
-                      kind: HazeButtonKind.secondary,
+                      kind: VaultButtonKind.secondary,
                       onPressed: controller.checkRetirementAgain,
                     ),
                 ],

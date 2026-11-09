@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import '../data/account_avatar.dart';
 import 'account_avatar_controller.dart';
 import 'design_tokens.dart';
-import 'haze_sheet.dart';
+import 'vault_sheet.dart';
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
 import 'vault_icon.dart';
@@ -44,7 +44,7 @@ Future<bool?> showAccountAvatarSheet(
   BuildContext context, {
   required AccountAvatarController controller,
 }) async {
-  final sheetMaxHeight = HazeFloatingSheet.maxHeightFor(context);
+  final sheetMaxHeight = VaultFloatingSheet.maxHeightFor(context);
   final entry = _AvatarSheetDismissalEntry(!controller.saving);
   ModalRoute<bool>? route;
   void updateDismissal() => entry.canPopNotifier.value = !controller.saving;
@@ -58,14 +58,14 @@ Future<bool?> showAccountAvatarSheet(
       showDragHandle: false,
       backgroundColor: Colors.transparent,
       elevation: 0,
-      barrierColor: HazeSheetTokens.scrim,
-      sheetAnimationStyle: HazeMotion.reduced(context)
+      barrierColor: VaultSheetTokens.scrim,
+      sheetAnimationStyle: VaultMotion.reduced(context)
           ? AnimationStyle.noAnimation
           : const AnimationStyle(
-              duration: HazeSheetTokens.enter,
-              reverseDuration: HazeSheetTokens.exit,
+              duration: VaultSheetTokens.enter,
+              reverseDuration: VaultSheetTokens.exit,
             ),
-      constraints: const BoxConstraints(maxWidth: HazeSizing.contentWidth),
+      constraints: const BoxConstraints(maxWidth: VaultSizing.contentWidth),
       builder: (context) {
         if (route == null) {
           route = ModalRoute.of<bool>(context);
@@ -75,7 +75,7 @@ Future<bool?> showAccountAvatarSheet(
           valueListenable: entry.canPopNotifier,
           builder: (context, dismissible, _) => PopScope(
             canPop: dismissible,
-            child: HazeFloatingSheet(
+            child: VaultFloatingSheet(
               maxHeight: sheetMaxHeight,
               surfaceKey: const ValueKey('avatar-sheet-surface'),
               child: AccountAvatarPicker(
@@ -145,7 +145,7 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
     if (_cachedPixelRatio == pixelRatio) return;
     _cachedPixelRatio = pixelRatio;
     for (final avatar in AccountAvatar.values) {
-      for (final size in const [HazeSheetTokens.avatarSize]) {
+      for (final size in const [VaultSheetTokens.avatarSize]) {
         final pixels = AccountAvatarImage._decodePixels(size, pixelRatio);
         unawaited(
           precacheImage(
@@ -207,7 +207,7 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
           ),
         ),
       ),
-      child: HazeSheetContents(
+      child: VaultSheetContents(
         title: ScreenCopy.profileImage,
         closeLabel: ScreenCopy.cancel,
         closeIdentifier: VaultSemanticIds.settingsProfileImageCancel,
@@ -236,7 +236,7 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
           ),
           const SizedBox(height: 16),
           if (_sameContext) ...[
-            HazeButton(
+            VaultButton(
               label: widget.controller.loading
                   ? ScreenCopy.loadingProfileImage
                   : ScreenCopy.tryAgain,
@@ -244,9 +244,9 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
                   ? null
                   : widget.controller.load,
             ),
-            const SizedBox(height: HazeSpacing.xs),
+            const SizedBox(height: VaultSpacing.xs),
           ],
-          HazeButton(
+          VaultButton(
             label: ScreenCopy.close,
             semanticsIdentifier: VaultSemanticIds.actionPageClose,
             onPressed: _busy ? null : () => widget.onFinished(false),
@@ -261,11 +261,11 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
       children: [
         if (widget.controller.replacementRequired) ...[
           const Text(ScreenCopy.replaceUnavailableProfileMetadata),
-          const SizedBox(height: HazeSpacing.md),
+          const SizedBox(height: VaultSpacing.md),
         ],
         LayoutBuilder(
           builder: (context, bounds) {
-            const size = HazeSheetTokens.avatarSize;
+            const size = VaultSheetTokens.avatarSize;
             const minimumGap = 8.0;
             final columns =
                 ((bounds.maxWidth + minimumGap) / (size + minimumGap))
@@ -276,7 +276,7 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
                 : (bounds.maxWidth - columns * size) / (columns - 1);
             return Wrap(
               spacing: gap,
-              runSpacing: HazeSpacing.md,
+              runSpacing: VaultSpacing.md,
               children: [
                 for (final avatar in AccountAvatar.values)
                   _AvatarChoice(
@@ -293,7 +293,7 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
             );
           },
         ),
-        const SizedBox(height: HazeSpacing.lg),
+        const SizedBox(height: VaultSpacing.lg),
         if (_error != null) ...[
           Semantics(
             liveRegion: true,
@@ -301,7 +301,7 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
           ),
           const SizedBox(height: 12),
         ],
-        HazeButton(
+        VaultButton(
           key: const ValueKey('avatar-save'),
           label: _saving ? ScreenCopy.saving : ScreenCopy.save,
           semanticsIdentifier: VaultSemanticIds.settingsProfileImageSave,
@@ -337,13 +337,13 @@ class _AvatarChoice extends StatelessWidget {
           onTap: onTap,
           customBorder: const CircleBorder(),
           child: SizedBox.square(
-            dimension: HazeSheetTokens.avatarSize,
+            dimension: VaultSheetTokens.avatarSize,
             child: Stack(
               clipBehavior: Clip.none,
               children: [
                 AccountAvatarImage(
                   avatar: avatar,
-                  size: HazeSheetTokens.avatarSize,
+                  size: VaultSheetTokens.avatarSize,
                 ),
                 if (selected)
                   Positioned(

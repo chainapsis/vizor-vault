@@ -14,7 +14,7 @@ import 'copy/controller_copy.dart';
 import 'copy/controller_messages.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
-import 'haze_components.dart';
+import 'vault_components.dart';
 import 'independent_batch_review_body.dart';
 import 'lazy_qr_frame_player.dart';
 import 'qr_camera.dart';
@@ -156,7 +156,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     String label = ScreenCopy.closeRequest,
   }) => controller.remainingRoundExitFence == null
       ? null
-      : HazeCloseButton(
+      : VaultCloseButton(
           label: label,
           identifier: VaultSemanticIds.actionClose,
           onPressed: () => unawaited(widget.onExit()),
@@ -237,7 +237,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                     ? ScreenCopy.cancelRequest
                     : ScreenCopy.cancelScan,
               ) ??
-              HazeCloseButton(
+              VaultCloseButton(
                 label: controller.phase == RequestPhase.reviewing
                     ? ScreenCopy.cancelRequest
                     : ScreenCopy.cancelScan,
@@ -251,12 +251,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     return _ReviewPhaseSemantics(
       phase: controller.phase,
       child: Scaffold(
-        appBar: hazeAppBar(
+        appBar: vaultAppBar(
           context,
           title: const Text(ScreenCopy.scanRequest),
           trailing:
               _remainingRoundClose(controller, label: ScreenCopy.cancelScan) ??
-              HazeCloseButton(
+              VaultCloseButton(
                 label: controller.phase == RequestPhase.scanning
                     ? ScreenCopy.cancelScan
                     : ScreenCopy.cancelRequest,
@@ -265,8 +265,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               ),
         ),
         body: SafeArea(
-          child: HazePage(
-            child: HazeStatusPanel(
+          child: VaultPage(
+            child: VaultStatusPanel(
               icon: _requestStatusPresentation(
                 controller,
                 refusal: refusal,
@@ -280,9 +280,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               primary: const SizedBox.shrink(),
               supportDetails: _supportDetails(controller),
               supplement: wrongNetwork
-                  ? HazeSurface(
+                  ? VaultSurface(
                       padding: const EdgeInsets.all(16),
-                      child: HazeRequestFactRow(
+                      child: VaultRequestFactRow(
                         label: ScreenCopy.selectedOnPhone,
                         value: kSignerNetwork == 'mainnet'
                             ? ScreenCopy.zcashMainnet
@@ -290,8 +290,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                       ),
                     )
                   : experimentalFeatureOff
-                  ? const HazeSurface(
-                      child: HazeRequestFactRow(
+                  ? const VaultSurface(
+                      child: VaultRequestFactRow(
                         label: ScreenCopy.verificationSetting,
                         value: ScreenCopy.settingOff,
                       ),
@@ -300,26 +300,26 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
             ),
           ),
         ),
-        bottomNavigationBar: HazeActionDock(
+        bottomNavigationBar: VaultActionDock(
           child: Column(
-            spacing: HazeSpacing.xs,
+            spacing: VaultSpacing.xs,
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (experimentalFeatureOff && widget.onOpenVaultSettings != null)
-                HazeButton(
+                VaultButton(
                   label: ScreenCopy.openVaultSettings,
                   semanticsIdentifier: VaultSemanticIds.settingsEntry,
                   onPressed: widget.onOpenVaultSettings,
                 ),
               if (wrongNetwork && widget.onOpenVaultSettings != null)
-                HazeButton(
+                VaultButton(
                   label: ScreenCopy.openVaultSettings,
                   semanticsIdentifier: VaultSemanticIds.settingsEntry,
                   onPressed: widget.onOpenVaultSettings,
                 ),
               if (cameraSettings && widget.onOpenApplicationSettings != null)
-                HazeButton(
+                VaultButton(
                   label: ScreenCopy.openSettings,
                   semanticsIdentifier: VaultSemanticIds.actionOpenSettings,
                   onPressed: widget.onOpenApplicationSettings,
@@ -327,7 +327,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               if (controller.canStart &&
                   !_needsNewPreparation(controller) &&
                   !cameraSettings)
-                HazeButton(
+                VaultButton(
                   label:
                       controller.message ==
                           SharedRequestController.expiredMessage
@@ -340,15 +340,15 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                       ? VaultSemanticIds.actionScanNewRequest
                       : VaultSemanticIds.actionRetry,
                 ),
-              HazeButton(
+              VaultButton(
                 label: ScreenCopy.closeRequest,
                 semanticsIdentifier: VaultSemanticIds.actionCloseRequest,
                 kind:
                     _needsNewPreparation(controller) &&
                         !((wrongNetwork || experimentalFeatureOff) &&
                             widget.onOpenVaultSettings != null)
-                    ? HazeButtonKind.primary
-                    : HazeButtonKind.secondary,
+                    ? VaultButtonKind.primary
+                    : VaultButtonKind.secondary,
                 onPressed: widget.onExit,
               ),
             ],
@@ -552,22 +552,22 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           child: ReviewMotion(
             progress: _approvalProgress,
             child: Scaffold(
-              appBar: hazeAppBar(
+              appBar: vaultAppBar(
                 context,
                 title: Text(
                   showingResponse ? ScreenCopy.scanResponse : pageTitle,
                 ),
                 trailing: showingResponse
                     ? _remainingRoundClose(controller)
-                    : HazeCloseButton(
+                    : VaultCloseButton(
                         label: ScreenCopy.cancelRequest,
                         identifier: VaultSemanticIds.requestCancel,
                         onPressed: () => unawaited(widget.onExit()),
                       ),
               ),
               body: AnimatedOpacity(
-                duration: showingReview && !HazeMotion.reduced(context)
-                    ? HazeMotion.feedback
+                duration: showingReview && !VaultMotion.reduced(context)
+                    ? VaultMotion.feedback
                     : Duration.zero,
                 opacity: authorizing ? .55 : 1,
                 child: AbsorbPointer(
@@ -577,7 +577,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                     child: SafeArea(
                       child: LayoutBuilder(
                         builder: (context, bounds) {
-                          final inset = HazeSpacing.pageInset(
+                          final inset = VaultSpacing.pageInset(
                             MediaQuery.sizeOf(context).width,
                           );
                           final contentPadding = EdgeInsets.fromLTRB(
@@ -593,7 +593,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                           return Center(
                             child: ConstrainedBox(
                               constraints: const BoxConstraints(
-                                maxWidth: HazeSizing.contentWidth,
+                                maxWidth: VaultSizing.contentWidth,
                               ),
                               child: ScrollAffordance(
                                 controller: _scroll,
@@ -604,7 +604,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                   padding: contentPadding,
                                   child: Container(
                                     alignment: showingResponse
-                                        ? HazeQrPlate.groupAlignment
+                                        ? VaultQrPlate.groupAlignment
                                         : null,
                                     constraints: BoxConstraints(
                                       minHeight:
@@ -730,8 +730,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                 controller.message,
                                               )
                                               case final authenticationMessage?) ...[
-                                            HazeNotice(
-                                              tone: HazeNoticeTone.caution,
+                                            VaultNotice(
+                                              tone: VaultNoticeTone.caution,
                                               title: controllerMessageText(
                                                 authenticationMessage,
                                               ),
@@ -926,8 +926,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                 ),
               ),
               bottomNavigationBar: showingResponse
-                  ? HazeActionDock(
-                      child: HazeButton(
+                  ? VaultActionDock(
+                      child: VaultButton(
                         label: controller.responseHasNextRound
                             ? ScreenCopy.scanNextRequest
                             : ScreenCopy.done,

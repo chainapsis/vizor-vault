@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/native_signing_round_review.dart';
 import 'package:vault/data/review.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/review_details_components.dart';
 import 'package:vault/ui/spend_review_details.dart';
@@ -49,7 +49,7 @@ void main() {
       expect(
         find.byWidgetPredicate(
           (w) =>
-              w is HazeAmountText &&
+              w is VaultAmountText &&
               w.amount == review.intermediates.single.valueZat,
         ),
         findsWidgets,
@@ -106,10 +106,10 @@ void main() {
     ]) {
       final visibleFunding = find.descendant(
         of: find.byKey(ValueKey('single-send-funding-$pool-inputs')),
-        matching: find.byType(HazeAmountText),
+        matching: find.byType(VaultAmountText),
       );
       expect(visibleFunding, findsOneWidget);
-      expect(tester.widget<HazeAmountText>(visibleFunding).amount, amount);
+      expect(tester.widget<VaultAmountText>(visibleFunding).amount, amount);
     }
     expect(
       find.byType(SpendReviewDetails),
@@ -320,11 +320,11 @@ void main() {
       expect(paymentRow, findsOneWidget);
       final visibleAmount = find.descendant(
         of: paymentRow,
-        matching: find.byType(HazeAmountText),
+        matching: find.byType(VaultAmountText),
       );
       expect(visibleAmount, findsOneWidget);
       expect(
-        tester.widget<HazeAmountText>(visibleAmount).amount,
+        tester.widget<VaultAmountText>(visibleAmount).amount,
         review.members[index].review.review.payments.single.amountZat,
       );
       final summary = find.descendant(
@@ -385,7 +385,7 @@ void main() {
         find.descendant(
           of: find.byKey(const ValueKey('review-action-amount')),
           matching: find.byWidgetPredicate(
-            (widget) => widget is HazeAmountText && widget.amount == 400000,
+            (widget) => widget is VaultAmountText && widget.amount == 400000,
           ),
         ),
         findsOneWidget,
@@ -440,7 +440,7 @@ void main() {
         of: find.bySemanticsIdentifier(VaultSemanticIds.reviewTotalDebit),
         matching: find.byWidgetPredicate(
           (widget) =>
-              widget is HazeAmountText && widget.amount == review.feeZat,
+              widget is VaultAmountText && widget.amount == review.feeZat,
         ),
       ),
       findsOneWidget,
@@ -684,9 +684,9 @@ void main() {
       expect(find.text(ScreenCopy.votingPower), findsOneWidget);
       final headline = find.descendant(
         of: find.byKey(const ValueKey('review-action-amount')),
-        matching: find.byType(HazeAmountText),
+        matching: find.byType(VaultAmountText),
       );
-      expect(tester.widget<HazeAmountText>(headline).amount, 25000000);
+      expect(tester.widget<VaultAmountText>(headline).amount, 25000000);
       expect(find.text(ScreenCopy.votingRoundLabel), findsOneWidget);
       expect(find.text('Community grants round 9'), findsOneWidget);
       expect(find.text('From your wallet app'), findsNothing);
@@ -695,7 +695,7 @@ void main() {
       expect(find.text('Amount before rounding'), findsOneWidget);
       expect(
         find.byWidgetPredicate(
-          (widget) => widget is HazeAmountText && widget.amount == 26000000,
+          (widget) => widget is VaultAmountText && widget.amount == 26000000,
         ),
         findsOneWidget,
       );
@@ -738,7 +738,7 @@ Widget _frame(NativeSigningRoundReview review) => MaterialApp(
 );
 
 Finder _chunkedValue(String value) => find.byWidgetPredicate(
-  (widget) => widget is HazeChunkedValue && widget.value == value,
+  (widget) => widget is VaultChunkedValue && widget.value == value,
 );
 
 Map<String, dynamic> _withTransparentFunding(Map<String, dynamic> source) {

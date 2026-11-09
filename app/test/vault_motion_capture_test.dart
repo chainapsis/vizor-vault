@@ -56,7 +56,7 @@ void main() {
         0,
         400,
         800,
-        HazeMotion.paperReveal.inMilliseconds + 16,
+        VaultMotion.paperReveal.inMilliseconds + 16,
       ]) {
         await tester.pump(Duration(milliseconds: sample - elapsed));
         elapsed = sample;
@@ -65,7 +65,7 @@ void main() {
           boundaryKey: boundary,
           scenario: 'haze-paper-$sample',
           viewport: viewport,
-          primaryControls: sample < HazeMotion.paperReveal.inMilliseconds
+          primaryControls: sample < VaultMotion.paperReveal.inMilliseconds
               ? const ['Continue']
               : const ['Scan request'],
           evidence: {

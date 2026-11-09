@@ -12,8 +12,8 @@ import 'package:vault/ui/app_appearance_controller.dart';
 import 'package:vault/ui/app_appearance_sheet.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/disclosure_row.dart';
-import 'package:vault/ui/haze_components.dart';
-import 'package:vault/ui/haze_sheet.dart';
+import 'package:vault/ui/vault_components.dart';
+import 'package:vault/ui/vault_sheet.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
@@ -41,7 +41,7 @@ Widget rowsHost(
       body: Center(
         child: SizedBox(
           width: width,
-          child: HazeSurface(padding: const EdgeInsets.all(16), child: child),
+          child: VaultSurface(padding: const EdgeInsets.all(16), child: child),
         ),
       ),
     ),
@@ -49,14 +49,14 @@ Widget rowsHost(
 );
 
 Finder rowPressFor(Finder content) =>
-    find.ancestor(of: content, matching: find.byType(HazeRowPress)).first;
+    find.ancestor(of: content, matching: find.byType(VaultRowPress)).first;
 
 void expectCardPress(WidgetTester tester, Finder press) {
   final ink = find.descendant(of: press, matching: find.byType(InkWell)).first;
   final widget = tester.widget<InkWell>(ink);
   expect(widget.borderRadius, BorderRadius.circular(12));
   expect(widget.splashFactory, NoSplash.splashFactory);
-  expect(HazeCardPressScope.maybeOf(tester.element(ink)), isNotNull);
+  expect(VaultCardPressScope.maybeOf(tester.element(ink)), isNotNull);
 }
 
 class RowsAppearanceStore implements AppAppearanceStore {
@@ -85,15 +85,15 @@ void main() {
         Column(
           mainAxisSize: MainAxisSize.min,
           children: const [
-            HazeSettingsRow(label: 'Supported network upgrade', value: 'NU7'),
-            HazeSettingsRow(label: 'Version', value: '0.1.0 (2026102082)'),
+            VaultListRow(label: 'Supported network upgrade', value: 'NU7'),
+            VaultListRow(label: 'Version', value: '0.1.0 (2026102082)'),
           ],
         ),
       ),
     );
     final label = tester.getRect(find.text('Supported network upgrade'));
     final value = tester.getRect(find.text('NU7'));
-    final row = tester.getRect(find.widgetWithText(HazeSettingsRow, 'NU7'));
+    final row = tester.getRect(find.widgetWithText(VaultListRow, 'NU7'));
     expect(label.width, greaterThan(row.width / 2));
     expect(label.height, closeTo(22, 1));
     expect(value.width, lessThan(row.width / 4));
@@ -110,7 +110,7 @@ void main() {
   ) async {
     await tester.pumpWidget(
       rowsHost(
-        const HazeSettingsRow(
+        const VaultListRow(
           label: 'Version',
           value: '0.1.0 (2026102082) extended public version metadata',
         ),
@@ -119,7 +119,7 @@ void main() {
     final value = tester.getRect(
       find.text('0.1.0 (2026102082) extended public version metadata'),
     );
-    final row = tester.getRect(find.byType(HazeSettingsRow));
+    final row = tester.getRect(find.byType(VaultListRow));
     expect(value.width, lessThanOrEqualTo(row.width / 2));
     expect(value.height, greaterThan(22));
     expect(
@@ -148,7 +148,7 @@ void main() {
             mainAxisSize: MainAxisSize.min,
             children: [
               for (final entry in values.entries)
-                HazeSettingsRow(
+                VaultListRow(
                   label: entry.key,
                   value: entry.value,
                   onTap: () {},
@@ -185,7 +185,7 @@ void main() {
   ) async {
     await tester.pumpWidget(
       rowsHost(
-        const HazeSettingsRow(
+        const VaultListRow(
           label: 'Network',
           value: 'Mainnet',
           showChevron: true,
@@ -202,7 +202,7 @@ void main() {
     );
     expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isFalse);
     expect(
-      tester.widget<HazeRowPress>(find.byType(HazeRowPress)).onTap,
+      tester.widget<VaultRowPress>(find.byType(VaultRowPress)).onTap,
       isNull,
     );
   });
@@ -214,7 +214,7 @@ void main() {
       var bodyTaps = 0;
       await tester.pumpWidget(
         rowsHost(
-          HazeDisclosureRow(
+          VaultDisclosureRow(
             label: 'Details',
             children: [
               TextButton(
@@ -237,7 +237,7 @@ void main() {
       expect(
         find.ancestor(
           of: find.text('Body action'),
-          matching: find.byType(HazeRowPress),
+          matching: find.byType(VaultRowPress),
         ),
         findsNothing,
       );
@@ -253,7 +253,7 @@ void main() {
     tester,
   ) async {
     Widget view(bool reduced) => rowsHost(
-      const HazeDisclosureRow(
+      const VaultDisclosureRow(
         key: ValueKey('stateful-disclosure'),
         label: 'Details',
         children: [Text('Exact body')],
@@ -328,7 +328,7 @@ void main() {
       of: light,
       matching: find.byType(ListTile),
     );
-    expect(tester.widget<HazeRowPress>(rowPressFor(lightTile)).onTap, isNull);
+    expect(tester.widget<VaultRowPress>(rowPressFor(lightTile)).onTap, isNull);
     expect(tester.widget<ListTile>(lightTile).enabled, isFalse);
     await tester.tap(light, warnIfMissed: false);
     await tester.pump();
@@ -391,7 +391,7 @@ void main() {
     await tester.pumpAndSettle();
     final row = find.byKey(const ValueKey('network-row'));
     await tester.scrollUntilVisible(row, 200);
-    expect(tester.widget<HazeSettingsRow>(row).value, 'Mainnet');
+    expect(tester.widget<VaultListRow>(row).value, 'Mainnet');
     await tester.tap(row);
     await tester.pumpAndSettle();
     final mainnet = find.byKey(const ValueKey('network-mainnet-option'));
@@ -435,7 +435,7 @@ void main() {
     await precacheVisibleImages(tester);
     await tester.pumpAndSettle();
     expect(kSignerNetwork, 'testnet');
-    expect(tester.widget<HazeSettingsRow>(row).value, 'Testnet');
+    expect(tester.widget<VaultListRow>(row).value, 'Testnet');
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

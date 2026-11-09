@@ -13,7 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
@@ -404,7 +404,7 @@ void main() {
         if (scenario == 'multiple-recipient-review') {
           expect(find.text('To 4 recipients'), findsOneWidget);
           expect(find.byType(VerifiedRecipient), findsNWidgets(4));
-          expect(find.byType(HazeChunkedValue), findsNWidgets(4));
+          expect(find.byType(VaultChunkedValue), findsNWidgets(4));
           if (viewport.textScale == 1) {
             final dock = tester.getRect(find.byType(SlideToApprove));
             await tester.ensureVisible(find.text('Network fee'));

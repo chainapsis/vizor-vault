@@ -5,14 +5,14 @@ import 'app_theme.dart';
 import 'balanced_title.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
-import 'haze_status_title.dart';
-import 'haze_sheet.dart';
-import 'haze_motion.dart';
+import 'vault_status_title.dart';
+import 'vault_sheet.dart';
+import 'vault_motion.dart';
 import 'review_presentation.dart';
 import 'vault_identified_semantics.dart';
 import 'vault_icon.dart';
 
-AppBar hazeAppBar(
+AppBar vaultAppBar(
   BuildContext context, {
   required Widget title,
   Widget? leading,
@@ -20,9 +20,9 @@ AppBar hazeAppBar(
 }) {
   final viewportWidth = MediaQuery.sizeOf(context).width;
   final contentWidth = viewportWidth
-      .clamp(0, HazeSizing.contentWidth)
+      .clamp(0, VaultSizing.contentWidth)
       .toDouble();
-  final contentInset = HazeSpacing.pageInset(contentWidth);
+  final contentInset = VaultSpacing.pageInset(contentWidth);
   final contentStart = (viewportWidth - contentWidth) / 2 + contentInset;
 
   return AppBar(
@@ -34,7 +34,7 @@ AppBar hazeAppBar(
       maxLines: 2,
       overflow: TextOverflow.visible,
       child: title is Text && title.data != null
-          ? HazeBalancedHeaderTitle(title)
+          ? VaultBalancedHeaderTitle(title)
           : title,
     ),
     leading: leading,
@@ -53,8 +53,8 @@ AppBar hazeAppBar(
 }
 
 /// A header close action; the caller retains its existing owner and cleanup.
-class HazeCloseButton extends StatelessWidget {
-  const HazeCloseButton({
+class VaultCloseButton extends StatelessWidget {
+  const VaultCloseButton({
     super.key,
     required this.onPressed,
     required this.label,
@@ -94,10 +94,10 @@ class HazeCloseButton extends StatelessWidget {
 }
 
 /// Public page structure; private callers retain their own concealment owner.
-class HazePage extends StatelessWidget {
-  const HazePage({
+class VaultPage extends StatelessWidget {
+  const VaultPage({
     required this.child,
-    this.verticalInset = HazeSpacing.md,
+    this.verticalInset = VaultSpacing.md,
     super.key,
   });
   final Widget child;
@@ -106,11 +106,11 @@ class HazePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Center(
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: HazeSizing.contentWidth),
+      constraints: const BoxConstraints(maxWidth: VaultSizing.contentWidth),
       child: LayoutBuilder(
         builder: (context, bounds) => Padding(
           padding: EdgeInsets.symmetric(
-            horizontal: HazeSpacing.pageInset(bounds.maxWidth),
+            horizontal: VaultSpacing.pageInset(bounds.maxWidth),
             vertical: verticalInset,
           ),
           child: child,
@@ -120,11 +120,11 @@ class HazePage extends StatelessWidget {
   );
 }
 
-class HazeSurface extends StatelessWidget {
-  const HazeSurface({
+class VaultSurface extends StatelessWidget {
+  const VaultSurface({
     required this.child,
     this.color,
-    this.padding = const EdgeInsets.all(HazeSpacing.lg),
+    this.padding = const EdgeInsets.all(VaultSpacing.lg),
     super.key,
   });
   final Widget child;
@@ -132,13 +132,13 @@ class HazeSurface extends StatelessWidget {
   final EdgeInsetsGeometry padding;
 
   @override
-  Widget build(BuildContext context) => HazeSheetScope.contains(context)
+  Widget build(BuildContext context) => VaultSheetScope.contains(context)
       ? child
       : Material(
           color: color ?? Theme.of(context).colorScheme.surface,
-          borderRadius: BorderRadius.circular(HazeRadii.surface),
+          borderRadius: BorderRadius.circular(VaultRadii.surface),
           child: Builder(
-            builder: (cardContext) => HazeCardPressScope(
+            builder: (cardContext) => VaultCardPressScope(
               cardContext: cardContext,
               child: Padding(padding: padding, child: child),
             ),
@@ -147,8 +147,8 @@ class HazeSurface extends StatelessWidget {
 }
 
 /// Approved seal artwork, decorative within an explicitly named surface.
-class HazeBrandMark extends StatelessWidget {
-  const HazeBrandMark({this.size = 40, super.key});
+class VaultBrandMark extends StatelessWidget {
+  const VaultBrandMark({this.size = 40, super.key});
   final double size;
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
@@ -242,8 +242,8 @@ class _RoninPainter extends CustomPainter {
 }
 
 /// Scope labels shown identically above a review and in its decision dock.
-class HazeScopeLine extends StatelessWidget {
-  const HazeScopeLine({
+class VaultScopeLine extends StatelessWidget {
+  const VaultScopeLine({
     required this.labels,
     this.cautionLabels = const {},
     super.key,
@@ -263,7 +263,7 @@ class HazeScopeLine extends StatelessWidget {
                 ? context.warningMark.withValues(alpha: 0.12)
                 : context.groupedSurface,
             // Read-only context uses the grouped-surface radius.
-            borderRadius: BorderRadius.circular(HazeRadii.surface),
+            borderRadius: BorderRadius.circular(VaultRadii.surface),
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -283,8 +283,8 @@ class HazeScopeLine extends StatelessWidget {
 }
 
 /// Label at the leading edge, value at the trailing edge; stacks at large text.
-class HazeFactRow extends StatelessWidget {
-  const HazeFactRow({
+class VaultFactRow extends StatelessWidget {
+  const VaultFactRow({
     required this.label,
     this.value,
     this.valueChild,
@@ -342,7 +342,7 @@ class HazeFactRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   labelWidget,
-                  const SizedBox(height: HazeSpacing.xxs),
+                  const SizedBox(height: VaultSpacing.xxs),
                   valueWidget,
                 ],
               )
@@ -350,7 +350,7 @@ class HazeFactRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(child: labelWidget),
-                  const SizedBox(width: HazeSpacing.md),
+                  const SizedBox(width: VaultSpacing.md),
                   ConstrainedBox(
                     constraints: BoxConstraints(
                       maxWidth: bounds.maxWidth * 0.6,
@@ -371,8 +371,8 @@ class HazeFactRow extends StatelessWidget {
 /// A request-supplied label/value pair. At normal text sizes the label keeps
 /// its intrinsic width and the value owns the remaining width; large text
 /// stacks without hiding either fact.
-class HazeRequestFactRow extends StatelessWidget {
-  const HazeRequestFactRow({
+class VaultRequestFactRow extends StatelessWidget {
+  const VaultRequestFactRow({
     super.key,
     required this.label,
     required this.value,
@@ -386,7 +386,7 @@ class HazeRequestFactRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
-      final stacked = HazeFactRow.stacks(context, bounds.maxWidth);
+      final stacked = VaultFactRow.stacks(context, bounds.maxWidth);
       final labelWidget = Text(
         _keepAccountOrdinalTogether(label),
         maxLines: 1,
@@ -414,7 +414,7 @@ class HazeRequestFactRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   labelWidget,
-                  const SizedBox(height: HazeSpacing.xxs),
+                  const SizedBox(height: VaultSpacing.xxs),
                   valueWidget,
                 ],
               )
@@ -422,7 +422,7 @@ class HazeRequestFactRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   labelWidget,
-                  const SizedBox(width: HazeSpacing.md),
+                  const SizedBox(width: VaultSpacing.md),
                   Expanded(child: valueWidget),
                 ],
               ),
@@ -436,12 +436,12 @@ String _keepAccountOrdinalTogether(String value) => value.replaceAllMapped(
   (match) => ScreenCopy.accountNumberNonBreaking(match[1]!),
 );
 
-enum HazeNoticeTone { info, caution, verified }
+enum VaultNoticeTone { info, caution, verified }
 
 /// The filled caution treatment shared by the approved recovery, connection,
 /// and public-recipient surfaces.
-class HazeCautionCard extends StatelessWidget {
-  const HazeCautionCard({
+class VaultCautionCard extends StatelessWidget {
+  const VaultCautionCard({
     super.key,
     required this.text,
     this.icon = VaultGlyph.warning,
@@ -493,8 +493,8 @@ class HazeCautionCard extends StatelessWidget {
 }
 
 /// The one notice shape: leading rule, icon, one title and one sentence.
-class HazeNotice extends StatelessWidget {
-  const HazeNotice({
+class VaultNotice extends StatelessWidget {
+  const VaultNotice({
     required this.tone,
     required this.title,
     this.body,
@@ -504,7 +504,7 @@ class HazeNotice extends StatelessWidget {
     this.bodyStyle,
     super.key,
   });
-  final HazeNoticeTone tone;
+  final VaultNoticeTone tone;
   final String title;
   final String? body;
   final VaultGlyph? icon;
@@ -515,16 +515,16 @@ class HazeNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = switch (tone) {
-      HazeNoticeTone.info => context.secondaryText,
-      HazeNoticeTone.caution => context.warningMark,
-      HazeNoticeTone.verified => context.positiveMark,
+      VaultNoticeTone.info => context.secondaryText,
+      VaultNoticeTone.caution => context.warningMark,
+      VaultNoticeTone.verified => context.positiveMark,
     };
     final glyph =
         icon ??
         switch (tone) {
-          HazeNoticeTone.info => VaultGlyph.info,
-          HazeNoticeTone.caution => VaultGlyph.warning,
-          HazeNoticeTone.verified => VaultGlyph.shieldCheck,
+          VaultNoticeTone.info => VaultGlyph.info,
+          VaultNoticeTone.caution => VaultGlyph.warning,
+          VaultNoticeTone.verified => VaultGlyph.shieldCheck,
         };
     final text = Theme.of(context).textTheme;
     return Semantics(
@@ -563,7 +563,7 @@ class HazeNotice extends StatelessWidget {
                           ),
                     ),
                     if (body case final body?) ...[
-                      const SizedBox(height: HazeSpacing.xxs),
+                      const SizedBox(height: VaultSpacing.xxs),
                       Text(body, style: bodyStyle ?? text.bodyMedium),
                     ],
                   ],
@@ -578,8 +578,8 @@ class HazeNotice extends StatelessWidget {
 }
 
 /// One restrained mark, a direct headline, one explanation; all on one edge.
-class HazeStatusBlock extends StatelessWidget {
-  const HazeStatusBlock({
+class VaultStatusBlock extends StatelessWidget {
+  const VaultStatusBlock({
     required this.icon,
     required this.title,
     this.body,
@@ -600,7 +600,7 @@ class HazeStatusBlock extends StatelessWidget {
     return Semantics(
       container: true,
       liveRegion: liveRegion,
-      child: HazeBodyReveal(
+      child: VaultBodyReveal(
         identity: title,
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -617,7 +617,7 @@ class HazeStatusBlock extends StatelessWidget {
               child: VaultIcon(icon, size: 28, color: iconColor ?? heading),
             ),
             const SizedBox(height: 24),
-            HazeStatusTitle(title, color: heading),
+            VaultStatusTitle(title, color: heading),
             if (body case final body?) ...[
               const SizedBox(height: 10),
               Text(
@@ -654,7 +654,7 @@ class HazeStatusBlock extends StatelessWidget {
 }
 
 /// Exact amount spans without insignificant trailing zeros and with an optional unit.
-List<InlineSpan> hazeAmountSpans(
+List<InlineSpan> vaultAmountSpans(
   BuildContext context,
   int amount, {
   String sign = '',
@@ -669,8 +669,8 @@ List<InlineSpan> hazeAmountSpans(
 }
 
 /// An exact network amount. Semantics always read the complete canonical value.
-class HazeAmountText extends StatelessWidget {
-  const HazeAmountText(
+class VaultAmountText extends StatelessWidget {
+  const VaultAmountText(
     this.amount, {
     this.style,
     this.unitStyle,
@@ -703,7 +703,7 @@ class HazeAmountText extends StatelessWidget {
           fontFeatures:
               style?.fontFeatures ?? const [FontFeature.tabularFigures()],
         ),
-        children: hazeAmountSpans(
+        children: vaultAmountSpans(
           context,
           amount,
           sign: sign,
@@ -722,8 +722,8 @@ class HazeAmountText extends StatelessWidget {
 /// A complete address or identifier in four-character groups after its
 /// known human-readable address prefix. Lines break only between groups;
 /// semantics read the original value. No selection or clipboard.
-class HazeChunkedValue extends StatelessWidget {
-  const HazeChunkedValue(
+class VaultChunkedValue extends StatelessWidget {
+  const VaultChunkedValue(
     this.value, {
     this.style,
     this.color,
@@ -748,7 +748,7 @@ class HazeChunkedValue extends StatelessWidget {
       textDirection: TextDirection.ltr,
       child: Text.rich(
         TextSpan(
-          style: (style ?? HazeType.value),
+          style: (style ?? VaultType.value),
           children: [
             for (var i = 0; i < parts.length; i++)
               TextSpan(
@@ -766,11 +766,11 @@ class HazeChunkedValue extends StatelessWidget {
   }
 }
 
-enum HazeLockupSize { header, welcome }
+enum VaultLockupSize { header, welcome }
 
 /// A decorative task mark; the task heading supplies its accessible name.
-class HazeZcashSeal extends StatelessWidget {
-  const HazeZcashSeal({super.key});
+class VaultZcashSeal extends StatelessWidget {
+  const VaultZcashSeal({super.key});
 
   @override
   Widget build(BuildContext context) => Image.asset(
@@ -784,18 +784,18 @@ class HazeZcashSeal extends StatelessWidget {
 
 /// The external product lockup: ronin mark and Vizor Vault. A logo, so it
 /// keeps a fixed size and exposes its name through semantics.
-class HazeLockup extends StatelessWidget {
-  const HazeLockup({this.size = HazeLockupSize.header, super.key});
-  final HazeLockupSize size;
+class VaultLockup extends StatelessWidget {
+  const VaultLockup({this.size = VaultLockupSize.header, super.key});
+  final VaultLockupSize size;
 
   static const productName = ScreenCopy.productName;
 
   @override
   Widget build(BuildContext context) {
-    final header = size == HazeLockupSize.header;
+    final header = size == VaultLockupSize.header;
     final heading = Theme.of(context).colorScheme.onSurface;
     final base = TextStyle(
-      fontFamily: HazeType.uiFamily,
+      fontFamily: VaultType.uiFamily,
       fontSize: header ? 21 : 34,
       height: 1.1,
       letterSpacing: header ? -0.3 : -1.0,
@@ -807,7 +807,7 @@ class HazeLockup extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          HazeBrandMark(size: header ? 26 : 46),
+          VaultBrandMark(size: header ? 26 : 46),
           SizedBox(width: header ? 8 : 12),
           Text.rich(
             TextSpan(
@@ -837,15 +837,15 @@ class HazeLockup extends StatelessWidget {
 
 /// The crimson seal shown once when this phone has signed. It never means
 /// sent or confirmed. Decorative: the adjacent headline carries the meaning.
-class HazeSeal extends StatefulWidget {
-  const HazeSeal({this.size = 88, super.key});
+class VaultSeal extends StatefulWidget {
+  const VaultSeal({this.size = 88, super.key});
   final double size;
 
   @override
-  State<HazeSeal> createState() => _HazeSealState();
+  State<VaultSeal> createState() => _VaultSealState();
 }
 
-class _HazeSealState extends State<HazeSeal>
+class _VaultSealState extends State<VaultSeal>
     with SingleTickerProviderStateMixin {
   late final AnimationController _stamp = AnimationController(
     vsync: this,
@@ -858,7 +858,7 @@ class _HazeSealState extends State<HazeSeal>
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
-    if (HazeMotion.reduced(context)) {
+    if (VaultMotion.reduced(context)) {
       _stamp.value = 1;
     } else {
       _stamp.forward();
@@ -933,8 +933,8 @@ class _SealPainter extends CustomPainter {
 
 /// The distant landscape that rests beneath Home's controls. It is shown only
 /// at ordinary text sizes on tall viewports and never under a control.
-class HazeHorizonBand extends StatelessWidget {
-  const HazeHorizonBand({required this.height, super.key});
+class VaultHorizonBand extends StatelessWidget {
+  const VaultHorizonBand({required this.height, super.key});
   final double height;
 
   /// Hidden at 1.3x text and above or below 640 logical points of height.
@@ -984,16 +984,16 @@ class HazeHorizonBand extends StatelessWidget {
   }
 }
 
-enum HazeDirection { fromWalletApp, toWalletApp }
+enum VaultDirection { fromWalletApp, toWalletApp }
 
 /// Names which way a QR surface hands data, without naming a specific app.
-class HazeDirectionLabel extends StatelessWidget {
-  const HazeDirectionLabel(this.direction, {super.key});
-  final HazeDirection direction;
+class VaultDirectionLabel extends StatelessWidget {
+  const VaultDirectionLabel(this.direction, {super.key});
+  final VaultDirection direction;
 
   @override
   Widget build(BuildContext context) {
-    final incoming = direction == HazeDirection.fromWalletApp;
+    final incoming = direction == VaultDirection.fromWalletApp;
     final text = incoming ? ScreenCopy.fromWalletApp : ScreenCopy.toWalletApp;
     final color = context.secondaryText;
     return Semantics(
@@ -1012,7 +1012,7 @@ class HazeDirectionLabel extends StatelessWidget {
             child: Text(
               text.toUpperCase(),
               style: TextStyle(
-                fontFamily: HazeType.valueFamily,
+                fontFamily: VaultType.valueFamily,
                 fontSize: 13,
                 height: 1.3,
                 letterSpacing: 0.4,

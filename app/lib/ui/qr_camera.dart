@@ -86,7 +86,7 @@ class _QrCameraState extends State<QrCamera>
     _previewCover = AnimationController(
       vsync: this,
       value: 1,
-      duration: HazeMotion.feedback,
+      duration: VaultMotion.feedback,
     );
     WidgetsBinding.instance.addObserver(this);
   }
@@ -97,7 +97,7 @@ class _QrCameraState extends State<QrCamera>
     if (_firstFrameSeen &&
         !_presentationClosed &&
         _foreground &&
-        HazeMotion.reduced(context)) {
+        VaultMotion.reduced(context)) {
       _previewCover.value = 0;
     }
   }
@@ -120,7 +120,7 @@ class _QrCameraState extends State<QrCamera>
 
   void _revealFirstFrame() {
     if (!_firstFrameSeen || _presentationClosed || !_foreground) return;
-    if (_firstFramePresented || HazeMotion.reduced(context)) {
+    if (_firstFramePresented || VaultMotion.reduced(context)) {
       _previewCover.value = 0;
     } else {
       _previewCover.reverse();

@@ -10,7 +10,7 @@ import 'balanced_title.dart';
 import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
-import 'haze_components.dart';
+import 'vault_components.dart';
 import 'passphrase_wallet_badge.dart';
 import 'review_route.dart';
 import 'review_presentation.dart' show memoDirectionalText;
@@ -236,7 +236,7 @@ class SigningIntentReview extends StatelessWidget {
                                   final layout = balancedTitleLayout(
                                     title: title,
                                     style: DefaultTextStyle.of(context).style
-                                        .merge(HazeType.amount),
+                                        .merge(VaultType.amount),
                                     scaler: scaler,
                                     direction: direction,
                                     locale: Localizations.maybeLocaleOf(
@@ -275,12 +275,12 @@ class SigningIntentReview extends StatelessWidget {
                               ),
                             const SizedBox(height: 2),
                             Wrap(
-                              spacing: HazeSpacing.xs,
-                              runSpacing: HazeSpacing.xxs,
+                              spacing: VaultSpacing.xs,
+                              runSpacing: VaultSpacing.xxs,
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
                                 Wrap(
-                                  runSpacing: HazeSpacing.xxs,
+                                  runSpacing: VaultSpacing.xxs,
                                   children: [
                                     Text.rich(
                                       TextSpan(
@@ -339,7 +339,7 @@ class SigningIntentReview extends StatelessWidget {
                   ),
                   if (badgeBelow)
                     const Padding(
-                      padding: EdgeInsets.only(top: HazeSpacing.xxs),
+                      padding: EdgeInsets.only(top: VaultSpacing.xxs),
                       child: Align(
                         alignment: AlignmentDirectional.centerStart,
                         child: PassphraseWalletBadge(),
@@ -468,12 +468,12 @@ class SigningIntentReview extends StatelessWidget {
                       VaultIdentifiedSemantics(
                         key: ValueKey('verified-value-output-address-$index'),
                         identifier: VaultSemanticIds.reviewOutputAddress(index),
-                        child: HazeChunkedValue(
+                        child: VaultChunkedValue(
                           recipient.address,
                           semanticsLabel: ScreenCopy.fullAddress(
                             recipient.address,
                           ),
-                          style: HazeType.value.copyWith(
+                          style: VaultType.value.copyWith(
                             fontSize: 15,
                             height: 24 / 15,
                           ),
@@ -499,7 +499,7 @@ class SigningIntentReview extends StatelessWidget {
         if (voting != null)
           Semantics(
             container: true,
-            child: HazeSurface(
+            child: VaultSurface(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -522,7 +522,7 @@ class SigningIntentReview extends StatelessWidget {
             ),
           )
         else if (publicRecipient)
-          HazeCautionCard(text: privacy, icon: VaultGlyph.eye)
+          VaultCautionCard(text: privacy, icon: VaultGlyph.eye)
         else
           Padding(
             padding: const EdgeInsets.only(left: 54),
@@ -536,7 +536,7 @@ class SigningIntentReview extends StatelessWidget {
             ),
           ),
         const SizedBox(height: 20),
-        HazeSurface(
+        VaultSurface(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -591,9 +591,9 @@ class SigningIntentReview extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 16),
-        HazeSurface(
+        VaultSurface(
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: HazeDetailsRow(
+          child: VaultDetailsRow(
             label: voting == null
                 ? ScreenCopy.transactionDetails
                 : ScreenCopy.delegationDetails,
@@ -602,17 +602,17 @@ class SigningIntentReview extends StatelessWidget {
             semanticsIdentifier: voting == null
                 ? VaultSemanticIds.reviewTransactionDetails
                 : VaultSemanticIds.reviewDelegationDetails,
-            child: HazeInlineDetails(
+            child: VaultInlineDetails(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (batch == null && detailsIncludeAccount) ...[
-                    HazeFactRow(
+                    VaultFactRow(
                       label: ScreenCopy.accountLabel,
                       value: ModelCopy.account0,
                     ),
                     if (!isPassphraseWallet && !accountName.isDefault)
-                      HazeFactRow(
+                      VaultFactRow(
                         label: ScreenCopy.accountNameTitle,
                         value: alias,
                       ),
@@ -709,7 +709,7 @@ class _VotingFactRow extends StatelessWidget {
     constraints: const BoxConstraints(minHeight: 48),
     child: Padding(
       padding: const EdgeInsets.symmetric(vertical: 12),
-      child: HazeRequestFactRow(
+      child: VaultRequestFactRow(
         label: label,
         value: value,
         valueFontWeight: FontWeight.w400,
@@ -738,7 +738,7 @@ class IntentSummaryRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 12),
       child: LayoutBuilder(
         builder: (context, bounds) {
-          final stacked = HazeFactRow.stacks(context, bounds.maxWidth);
+          final stacked = VaultFactRow.stacks(context, bounds.maxWidth);
           final labelWidget = Text(
             label,
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -767,9 +767,9 @@ class IntentSummaryRow extends StatelessWidget {
                       : null,
                   textAlign: stacked ? TextAlign.start : TextAlign.end,
                 )
-              : HazeAmountText(
+              : VaultAmountText(
                   amountZat!,
-                  style: HazeType.value.copyWith(fontSize: 14),
+                  style: VaultType.value.copyWith(fontSize: 14),
                   textAlign: stacked ? TextAlign.start : TextAlign.end,
                 );
           return stacked

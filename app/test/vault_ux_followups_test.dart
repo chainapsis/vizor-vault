@@ -20,7 +20,7 @@ import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/vault_problem.dart';
 import 'package:vault/ui/task_components.dart';
-import 'package:vault/ui/haze_components.dart' show HazeCloseButton;
+import 'package:vault/ui/vault_components.dart' show VaultCloseButton;
 import 'package:vault/ui/vault_problem_details.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
@@ -199,21 +199,21 @@ void main() {
       expect(find.text('Wrong network'), findsOneWidget);
       expect(
         tester
-            .widget<HazeButton>(
-              vaultControlAncestor<HazeButton>(VaultSemanticIds.settingsEntry),
+            .widget<VaultButton>(
+              vaultControlAncestor<VaultButton>(VaultSemanticIds.settingsEntry),
             )
             .kind,
-        HazeButtonKind.primary,
+        VaultButtonKind.primary,
       );
       expect(
         tester
-            .widget<HazeButton>(
-              vaultControlAncestor<HazeButton>(
+            .widget<VaultButton>(
+              vaultControlAncestor<VaultButton>(
                 VaultSemanticIds.actionCloseRequest,
               ),
             )
             .kind,
-        HazeButtonKind.secondary,
+        VaultButtonKind.secondary,
       );
       await capture('request-wrong-network', [
         'Open Vault Settings',
@@ -370,7 +370,7 @@ void main() {
         alignment: 0.5,
       );
       await tester.pumpAndSettle();
-      final protectionRow = vaultControlAncestor<HazeSettingsRow>(
+      final protectionRow = vaultControlAncestor<VaultListRow>(
         VaultSemanticIds.settingsProtection,
       );
       expect(protectionRow.hitTestable(), findsOneWidget);
@@ -439,7 +439,7 @@ void main() {
       expect(find.text('Remove this wallet?'), findsNothing);
       expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
       expect(
-        vaultControlAncestor<HazeCloseButton>(VaultSemanticIds.actionClose),
+        vaultControlAncestor<VaultCloseButton>(VaultSemanticIds.actionClose),
         findsOneWidget,
       );
       expect(find.text('Keep wallet'), findsNothing);
@@ -451,16 +451,16 @@ void main() {
       expect(app.canCheckRetirement, isTrue);
       expect(find.text('Check wallet removal'), findsOneWidget);
       expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
-      final check = vaultControlAncestor<HazeButton>(
+      final check = vaultControlAncestor<VaultButton>(
         VaultSemanticIds.retirementRecheck,
       );
       await tester.scrollUntilVisible(check, 180);
       await tester.ensureVisible(check);
-      final button = tester.widget<HazeButton>(check);
+      final button = tester.widget<VaultButton>(check);
       expect(button.onPressed, app.checkRetirementAgain);
       expect(
         button.kind,
-        HazeButtonKind.secondary,
+        VaultButtonKind.secondary,
         reason: 'Use the shared neutral secondary style',
       );
       await capture('removal-unconfirmed', ['Close', 'Check removal again']);
@@ -821,7 +821,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(app.hasLockedVault, isFalse);
-    final network = tester.widget<HazeSettingsRow>(
+    final network = tester.widget<VaultListRow>(
       find.byKey(const ValueKey('network-row')),
     );
     expect(network.onTap, isNull);

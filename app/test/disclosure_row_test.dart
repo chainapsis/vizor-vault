@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/disclosure_row.dart';
-import 'package:vault/ui/haze_sheet.dart' show HazeRowPress;
+import 'package:vault/ui/vault_sheet.dart' show VaultRowPress;
 
 import 'support/design_capture.dart';
 import 'support/vault_icon_finders.dart';
@@ -37,7 +37,7 @@ void main() {
         try {
           await tester.pumpWidget(
             host(
-              const HazeDisclosureRow(
+              const VaultDisclosureRow(
                 label: 'A reason',
                 expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [Text('An answer')],
@@ -46,11 +46,11 @@ void main() {
               scale: scale,
             ),
           );
-          final tile = tester.widget<HazeDisclosureRow>(
-            find.byType(HazeDisclosureRow),
+          final tile = tester.widget<VaultDisclosureRow>(
+            find.byType(VaultDisclosureRow),
           );
           expect(find.byType(ExpansionTile), findsNothing);
-          expect(find.byType(HazeRowPress), findsOneWidget);
+          expect(find.byType(VaultRowPress), findsOneWidget);
           expect(tester.widget<ListTile>(find.byType(ListTile)).onTap, isNull);
           expect(
             tile.childrenPadding,
@@ -100,7 +100,7 @@ void main() {
                 : AppColors.lightSecondary,
           );
           final body = tester.getRect(find.text('An answer'));
-          final row = tester.getRect(find.byType(HazeDisclosureRow));
+          final row = tester.getRect(find.byType(VaultDisclosureRow));
           expect(row.right - body.right, 28);
           expect(row.bottom - body.bottom, 14);
           expect(tester.takeException(), isNull);
@@ -117,7 +117,7 @@ void main() {
       (tester) async {
         await tester.pumpWidget(
           host(
-            const HazeDisclosureRow(
+            const VaultDisclosureRow(
               label: 'A reason',
               children: [Text('An answer')],
             ),
@@ -200,7 +200,7 @@ void main() {
       final original = tester.getRect(find.byType(ListTile));
       await tester.pumpWidget(
         host(
-          const HazeDisclosureRow(
+          const VaultDisclosureRow(
             title: title,
             childrenPadding: EdgeInsets.zero,
             expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
@@ -209,8 +209,8 @@ void main() {
         ),
       );
       expect(tester.getRect(find.byType(ListTile)), original);
-      final tile = tester.widget<HazeDisclosureRow>(
-        find.byType(HazeDisclosureRow),
+      final tile = tester.widget<VaultDisclosureRow>(
+        find.byType(VaultDisclosureRow),
       );
       expect(identical(tile.title, title), isTrue);
       expect(identical(tile.children.single, body), isTrue);

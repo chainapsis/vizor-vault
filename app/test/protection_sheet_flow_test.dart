@@ -7,7 +7,7 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/connection_state_controller.dart';
 import 'package:vault/ui/design_tokens.dart';
-import 'package:vault/ui/haze_sheet.dart';
+import 'package:vault/ui/vault_sheet.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
@@ -39,7 +39,7 @@ const _observed = <String, dynamic>{
 };
 
 Finder _control(String id) => find.descendant(
-  of: find.byType(HazeFloatingSheet),
+  of: find.byType(VaultFloatingSheet),
   matching: vaultControl(id),
 );
 
@@ -142,7 +142,7 @@ void main() {
     'details preserve observed checklist below protection and disclose only existing copy',
     (tester) async {
       await open(tester);
-      final sheet = find.byType(HazeFloatingSheet);
+      final sheet = find.byType(VaultFloatingSheet);
       Finder text(String value) =>
           find.descendant(of: sheet, matching: find.text(value));
       expect(text('Protection details'), findsOneWidget);
@@ -203,7 +203,7 @@ void main() {
     expect(find.text('Device protection'), findsOneWidget);
     final title = tester.getRect(find.text('Device protection'));
     final back = tester.getRect(_control(VaultSemanticIds.actionBack));
-    expect(title.left, back.left + HazeSheetTokens.titleClearance);
+    expect(title.left, back.left + VaultSheetTokens.titleClearance);
     expect(title.center.dy, closeTo(back.center.dy, .01));
     expect(find.text('Android · Checked by the app'), findsOneWidget);
     expect(find.text('Public measured StrongBox reason.'), findsOneWidget);
@@ -233,7 +233,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(_control(VaultSemanticIds.actionClose));
     await tester.pumpAndSettle();
-    expect(find.byType(HazeFloatingSheet), findsNothing);
+    expect(find.byType(VaultFloatingSheet), findsNothing);
     expect(app.section, AppSection.settings);
     expect(tester.takeException(), isNull);
   });
@@ -267,7 +267,7 @@ void main() {
       pending.complete(_observed);
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pumpAndSettle();
-      expect(find.byType(HazeFloatingSheet), findsNothing);
+      expect(find.byType(VaultFloatingSheet), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -348,16 +348,16 @@ void main() {
     expect(title.right, close.right);
     expect(
       title.top,
-      greaterThanOrEqualTo(back.bottom + HazeSheetTokens.titleGap),
+      greaterThanOrEqualTo(back.bottom + VaultSheetTokens.titleGap),
     );
     expect(
       title.top,
-      greaterThanOrEqualTo(close.bottom + HazeSheetTokens.titleGap),
+      greaterThanOrEqualTo(close.bottom + VaultSheetTokens.titleGap),
     );
     final paragraph = tester.renderObject<RenderParagraph>(titleFinder);
     expect(
-      paragraph.textScaler.scale(HazeSheetTokens.title.fontSize!),
-      HazeSheetTokens.title.fontSize! * 2,
+      paragraph.textScaler.scale(VaultSheetTokens.title.fontSize!),
+      VaultSheetTokens.title.fontSize! * 2,
     );
     expect(
       paragraph.getBoxesForSelection(
@@ -367,7 +367,7 @@ void main() {
     );
     expect(
       tester.widget<Text>(titleFinder).style!.fontSize,
-      HazeSheetTokens.title.fontSize,
+      VaultSheetTokens.title.fontSize,
     );
     expect(_control(VaultSemanticIds.actionBack).hitTestable(), findsOneWidget);
     expect(

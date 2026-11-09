@@ -5,7 +5,7 @@ import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/action_dock.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/haze_status_title.dart';
+import 'package:vault/ui/vault_status_title.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/disclosure_row.dart';
 import 'package:vault/ui/product_shell.dart';
@@ -42,12 +42,12 @@ void main() {
         expect(
           find.byWidgetPredicate(
             (widget) =>
-                widget is HazeStatusTitle &&
+                widget is VaultStatusTitle &&
                 widget.title == ScreenCopy.retryScreenLock,
           ),
           findsOneWidget,
         );
-        expect(find.byType(HazeDisclosureRow), findsNWidgets(4));
+        expect(find.byType(VaultDisclosureRow), findsNWidgets(4));
         expect(find.text(firstAnswer), findsNothing);
         expect(find.text(secondAnswer), findsNothing);
         final circle = find
@@ -313,7 +313,7 @@ void main() {
               .first;
           expect(action.hitTestable(), findsOneWidget);
           expect(
-            find.ancestor(of: action, matching: find.byType(HazeActionDock)),
+            find.ancestor(of: action, matching: find.byType(VaultActionDock)),
             findsOneWidget,
           );
           final before = tester.getRect(action);

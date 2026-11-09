@@ -4,7 +4,7 @@ import 'app_controller.dart';
 import 'app_theme.dart';
 import 'design_tokens.dart';
 import 'scroll_affordance.dart';
-import 'haze_components.dart';
+import 'vault_components.dart';
 import 'task_components.dart';
 import 'action_dock.dart';
 import 'copy/model_copy.dart';
@@ -59,7 +59,7 @@ class RecoveryGuide extends StatelessWidget {
       identifier: VaultSemanticIds.screenRecovery,
       container: true,
       child: Scaffold(
-        appBar: hazeAppBar(
+        appBar: vaultAppBar(
           context,
           leading: VaultIdentifiedSemantics(
             identifier: VaultSemanticIds.actionBack,
@@ -72,7 +72,7 @@ class RecoveryGuide extends StatelessWidget {
           title: const Text(ScreenCopy.recovery),
         ),
         body: SafeArea(
-          child: HazePage(
+          child: VaultPage(
             verticalInset: 0,
             child: ScrollAffordance(
               builder: (scroll) => ListView(
@@ -80,8 +80,8 @@ class RecoveryGuide extends StatelessWidget {
                 padding: EdgeInsets.only(
                   top: 20,
                   bottom: controller.guideFromStorage
-                      ? HazeSpacing.lg
-                      : HazeSpacing.md,
+                      ? VaultSpacing.lg
+                      : VaultSpacing.md,
                 ),
                 children: [
                   if (controller.guideProblem case final problem?) ...[
@@ -105,10 +105,10 @@ class RecoveryGuide extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(height: HazeSpacing.md),
-                  HazeSurface(
+                  const SizedBox(height: VaultSpacing.md),
+                  VaultSurface(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: HazeSpacing.md,
+                      horizontal: VaultSpacing.md,
                     ),
                     child: Column(
                       children: [
@@ -119,18 +119,18 @@ class RecoveryGuide extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(height: HazeSpacing.md),
-                  const HazeCautionCard(
+                  const SizedBox(height: VaultSpacing.md),
+                  const VaultCautionCard(
                     text: ScreenCopy.keepRecoveryWordsOffline,
                   ),
-                  const SizedBox(height: HazeSpacing.md),
-                  HazeSurface(
+                  const SizedBox(height: VaultSpacing.md),
+                  VaultSurface(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: HazeSpacing.md,
+                      horizontal: VaultSpacing.md,
                     ),
                     child: Column(
                       children: [
-                        HazeDetailsRow(
+                        VaultDetailsRow(
                           label: ScreenCopy.details,
                           semanticsIdentifier: VaultSemanticIds.recoveryDetails,
                           child: Column(
@@ -153,7 +153,7 @@ class RecoveryGuide extends StatelessWidget {
                           ),
                         ),
                         const Divider(height: 1),
-                        HazeSettingsRow(
+                        VaultListRow(
                           label: exposure
                               ? ScreenCopy.reviewPhoneProblem
                               : ScreenCopy.recoveryWordsMayBeExposed,
@@ -178,11 +178,11 @@ class RecoveryGuide extends StatelessWidget {
                       style: Theme.of(context).textTheme.labelMedium,
                     ),
                     const SizedBox(height: 4),
-                    HazeSurface(
+                    VaultSurface(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: HazeSpacing.md,
+                        horizontal: VaultSpacing.md,
                       ),
-                      child: HazeSettingsRow(
+                      child: VaultListRow(
                         label: ScreenCopy.removeWalletFromPhone,
                         destructive: true,
                         semanticsIdentifier: VaultSemanticIds.retirementEntry,
@@ -198,8 +198,8 @@ class RecoveryGuide extends StatelessWidget {
           ),
         ),
         bottomNavigationBar: controller.guideFromStorage
-            ? HazeActionDock(
-                child: HazeButton(
+            ? VaultActionDock(
+                child: VaultButton(
                   label: ScreenCopy.backToWalletCheck,
                   onPressed: controller.closeRecoveryGuide,
                   semanticsIdentifier: VaultSemanticIds.setupBackToCheck,
@@ -227,7 +227,7 @@ class _RecoveryStep extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 52),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: HazeSpacing.sm),
+          padding: const EdgeInsets.symmetric(vertical: VaultSpacing.sm),
           child: Row(
             children: [
               Container(
@@ -249,7 +249,7 @@ class _RecoveryStep extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: HazeSpacing.sm),
+              const SizedBox(width: VaultSpacing.sm),
               Expanded(
                 child: Text(
                   title,

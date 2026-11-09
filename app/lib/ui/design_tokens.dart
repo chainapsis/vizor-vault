@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-abstract final class HazeSpacing {
+abstract final class VaultSpacing {
   static const xxs = 4.0;
   static const xs = 8.0;
   static const sm = 12.0;
@@ -12,7 +12,7 @@ abstract final class HazeSpacing {
   static double pageInset(double width) => compactInset;
 }
 
-abstract final class HazeSizing {
+abstract final class VaultSizing {
   static const action = 50.0;
   static const primaryAction = 56.0;
   static const slider = 56.0;
@@ -22,7 +22,7 @@ abstract final class HazeSizing {
   static const compactWidth = 360.0;
 }
 
-abstract final class HazeToggleSizing {
+abstract final class VaultToggleSizing {
   static const trackWidth = 64.0;
   static const trackHeight = 28.0;
   static const thumbWidth = 40.0;
@@ -32,7 +32,7 @@ abstract final class HazeToggleSizing {
   static const focusBorder = 2.0;
 }
 
-abstract final class HazeRadii {
+abstract final class VaultRadii {
   static const surface = 16.0;
   static const cameraQr = 24.0;
   static const approval = 28.0;
@@ -42,7 +42,7 @@ abstract final class HazeRadii {
 }
 
 /// Floating modal values shared with Vizor's mobile modal surface.
-abstract final class HazeSheetTokens {
+abstract final class VaultSheetTokens {
   static const margin = 16.0;
   static const radius = 32.0;
   static const top = 32.0;
@@ -66,20 +66,20 @@ abstract final class HazeSheetTokens {
     BoxShadow(color: Color(0x0F000000), offset: Offset(0, 2), blurRadius: 8),
   ];
   static const title = TextStyle(
-    fontFamily: HazeType.uiFamily,
+    fontFamily: VaultType.uiFamily,
     fontSize: 18,
     height: 26 / 18,
     fontWeight: FontWeight.w600,
   );
   static const groupTitle = TextStyle(
-    fontFamily: HazeType.uiFamily,
+    fontFamily: VaultType.uiFamily,
     fontSize: 13,
     height: 20 / 13,
     fontWeight: FontWeight.w600,
   );
 }
 
-abstract final class HazeType {
+abstract final class VaultType {
   static const brandFamily = 'Young Serif';
   static const uiFamily = 'Geist';
   static const valueFamily = 'Geist Mono';
@@ -129,7 +129,7 @@ abstract final class HazeType {
   );
 }
 
-abstract final class HazeMotion {
+abstract final class VaultMotion {
   static const loadingDelay = Duration(milliseconds: 300);
   static const feedback = Duration(milliseconds: 140);
   static const disclosure = Duration(milliseconds: 200);

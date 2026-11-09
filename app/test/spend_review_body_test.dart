@@ -11,7 +11,7 @@ import 'package:vault/data/spend_review.dart';
 import 'package:vault/data/native_signing_round_review.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/data/review.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/spend_review_body.dart';
 import 'package:vault/ui/spend_review_details.dart';
@@ -36,7 +36,7 @@ Widget frame(
     builder: (context) => RepaintBoundary(
       key: boundary,
       child: Scaffold(
-        appBar: hazeAppBar(
+        appBar: vaultAppBar(
           context,
           title: Text(
             review.orchardToIronwoodOutput == null
@@ -117,9 +117,9 @@ void main() {
       expect(label, findsOneWidget);
       final amountFinder = find.descendant(
         of: row,
-        matching: find.byType(HazeAmountText),
+        matching: find.byType(VaultAmountText),
       );
-      final amount = tester.widget<HazeAmountText>(amountFinder);
+      final amount = tester.widget<VaultAmountText>(amountFinder);
       expect(amount.amount, absoluteAmount);
       expect(amount.sign, sign);
       expect(
@@ -256,8 +256,11 @@ void main() {
         );
         expect(
           tester
-              .widget<HazeAmountText>(
-                find.descendant(of: row, matching: find.byType(HazeAmountText)),
+              .widget<VaultAmountText>(
+                find.descendant(
+                  of: row,
+                  matching: find.byType(VaultAmountText),
+                ),
               )
               .amount,
           amounts[index],
@@ -327,10 +330,10 @@ void main() {
             );
             expect(
               tester
-                  .widget<HazeAmountText>(
+                  .widget<VaultAmountText>(
                     find.descendant(
                       of: row,
-                      matching: find.byType(HazeAmountText),
+                      matching: find.byType(VaultAmountText),
                     ),
                   )
                   .amount,
@@ -503,7 +506,7 @@ void main() {
       for (final payment in review.payments) {
         expect(
           find.byWidgetPredicate(
-            (w) => w is HazeChunkedValue && w.value == payment.address,
+            (w) => w is VaultChunkedValue && w.value == payment.address,
           ),
           findsWidgets,
         );
@@ -516,7 +519,7 @@ void main() {
       for (final output in review.internalOutputs) {
         expect(
           find.byWidgetPredicate(
-            (w) => w is HazeChunkedValue && w.value == output.address,
+            (w) => w is VaultChunkedValue && w.value == output.address,
           ),
           findsWidgets,
         );
@@ -541,7 +544,7 @@ void main() {
               .join();
           expect(
             find.byWidgetPredicate(
-              (w) => w is HazeChunkedValue && w.value == hex,
+              (w) => w is VaultChunkedValue && w.value == hex,
             ),
             findsOneWidget,
           );
@@ -603,7 +606,7 @@ void main() {
         find.descendant(
           of: card,
           matching: find.byWidgetPredicate(
-            (w) => w is HazeChunkedValue && w.value == recipient['address'],
+            (w) => w is VaultChunkedValue && w.value == recipient['address'],
           ),
         ),
         findsOneWidget,
@@ -644,14 +647,14 @@ void main() {
     await _openSupport(tester);
     expect(
       find.byWidgetPredicate(
-        (w) => w is HazeAmountText && w.amount == review.feeZat,
+        (w) => w is VaultAmountText && w.amount == review.feeZat,
       ),
       findsWidgets,
     );
     expect(
       find.byWidgetPredicate(
         (w) =>
-            w is HazeChunkedValue && w.value == review.payments.single.address,
+            w is VaultChunkedValue && w.value == review.payments.single.address,
       ),
       findsOneWidget,
     );
@@ -687,7 +690,7 @@ void main() {
               of: find.byKey(ValueKey('verified-value-output-$index')),
               matching: find.byWidgetPredicate(
                 (widget) =>
-                    widget is HazeChunkedValue &&
+                    widget is VaultChunkedValue &&
                     widget.value == output.address,
               ),
             ),

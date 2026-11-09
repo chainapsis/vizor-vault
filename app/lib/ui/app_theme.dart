@@ -115,7 +115,7 @@ ThemeData buildAppTheme(Brightness brightness) {
 
   final textTheme = ThemeData(brightness: brightness).textTheme
       .apply(
-        fontFamily: HazeType.uiFamily,
+        fontFamily: VaultType.uiFamily,
         bodyColor: body,
         displayColor: heading,
       )
@@ -127,7 +127,7 @@ ThemeData buildAppTheme(Brightness brightness) {
           height: 1.12,
           color: heading,
         ),
-        headlineMedium: HazeType.task.copyWith(color: heading),
+        headlineMedium: VaultType.task.copyWith(color: heading),
         headlineSmall: TextStyle(
           fontFamily: 'Geist',
           fontWeight: FontWeight.w500,
@@ -135,7 +135,7 @@ ThemeData buildAppTheme(Brightness brightness) {
           height: 1.2,
           color: heading,
         ),
-        titleLarge: HazeType.task.copyWith(color: heading),
+        titleLarge: VaultType.task.copyWith(color: heading),
         titleMedium: TextStyle(
           fontFamily: 'Geist',
           fontWeight: FontWeight.w500,
@@ -188,7 +188,7 @@ ThemeData buildAppTheme(Brightness brightness) {
     colorScheme: scheme,
     scaffoldBackgroundColor: ground,
     useMaterial3: true,
-    fontFamily: HazeType.uiFamily,
+    fontFamily: VaultType.uiFamily,
     textTheme: textTheme,
     progressIndicatorTheme: ProgressIndicatorThemeData(
       linearTrackColor: raised,
@@ -218,7 +218,7 @@ ThemeData buildAppTheme(Brightness brightness) {
       secondaryLabelStyle: textTheme.labelLarge,
       side: BorderSide(color: controlOutline),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(HazeRadii.surface),
+        borderRadius: BorderRadius.circular(VaultRadii.surface),
       ),
     ),
     cardTheme: CardThemeData(
@@ -226,32 +226,32 @@ ThemeData buildAppTheme(Brightness brightness) {
       elevation: 0,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(HazeRadii.surface),
+        borderRadius: BorderRadius.circular(VaultRadii.surface),
       ),
     ),
     bottomSheetTheme: const BottomSheetThemeData(
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(
-          top: Radius.circular(HazeRadii.surface),
+          top: Radius.circular(VaultRadii.surface),
         ),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        minimumSize: const Size.fromHeight(HazeSizing.primaryAction),
+        minimumSize: const Size.fromHeight(VaultSizing.primaryAction),
         shape: const StadiumBorder(),
-        textStyle: HazeType.action,
-      ).copyWith(animationDuration: HazeMotion.feedback),
+        textStyle: VaultType.action,
+      ).copyWith(animationDuration: VaultMotion.feedback),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style:
           OutlinedButton.styleFrom(
-            minimumSize: const Size.fromHeight(HazeSizing.action),
+            minimumSize: const Size.fromHeight(VaultSizing.action),
             foregroundColor: heading,
             shape: const StadiumBorder(),
-            textStyle: HazeType.action,
+            textStyle: VaultType.action,
           ).copyWith(
-            animationDuration: HazeMotion.feedback,
+            animationDuration: VaultMotion.feedback,
             side: WidgetStateProperty.resolveWith((states) {
               if (states.contains(WidgetState.disabled)) return null;
               return BorderSide(color: controlOutline);
@@ -263,12 +263,12 @@ ThemeData buildAppTheme(Brightness brightness) {
         minimumSize: const Size(48, 48),
         shape: const StadiumBorder(),
         foregroundColor: heading,
-        textStyle: HazeType.action,
-      ).copyWith(animationDuration: HazeMotion.feedback),
+        textStyle: VaultType.action,
+      ).copyWith(animationDuration: VaultMotion.feedback),
     ),
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(
-        minimumSize: const Size.square(HazeSizing.iconTarget),
+        minimumSize: const Size.square(VaultSizing.iconTarget),
         shape: const StadiumBorder(),
         foregroundColor: heading,
       ),
@@ -298,10 +298,10 @@ ThemeData buildAppTheme(Brightness brightness) {
     ),
     expansionTileTheme: const ExpansionTileThemeData(
       expansionAnimationStyle: AnimationStyle(
-        duration: HazeMotion.disclosure,
-        reverseDuration: HazeMotion.feedback,
-        curve: HazeMotion.enter,
-        reverseCurve: HazeMotion.exit,
+        duration: VaultMotion.disclosure,
+        reverseDuration: VaultMotion.feedback,
+        curve: VaultMotion.enter,
+        reverseCurve: VaultMotion.exit,
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(

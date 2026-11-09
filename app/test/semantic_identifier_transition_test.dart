@@ -194,7 +194,7 @@ class _ProtectionRoleHarnessState extends State<_ProtectionRoleHarness> {
     home: Scaffold(
       body: Column(
         children: [
-          HazeButton(
+          VaultButton(
             label: available
                 ? ShellCopy.createWallet
                 : ShellCopy.checkDeviceProtection,

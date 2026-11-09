@@ -73,10 +73,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsOneWidget);
       final rows = tester
-          .widgetList<HazeSettingsRow>(
+          .widgetList<VaultListRow>(
             find.descendant(
               of: find.byType(BottomSheet),
-              matching: find.byType(HazeSettingsRow),
+              matching: find.byType(VaultListRow),
             ),
           )
           .toList(growable: false);

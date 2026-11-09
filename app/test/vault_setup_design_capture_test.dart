@@ -142,9 +142,9 @@ void main() {
         }
         final statusEvidence = <String, Object?>{};
         if (scene == 'phrase-failure') {
-          final layoutFinder = find.byType(HazeShortStatusLayout);
+          final layoutFinder = find.byType(VaultShortStatusLayout);
           expect(layoutFinder, findsOneWidget);
-          final layout = tester.widget<HazeShortStatusLayout>(layoutFinder);
+          final layout = tester.widget<VaultShortStatusLayout>(layoutFinder);
           final usable = tester.getRect(layoutFinder);
           final content = tester.getRect(find.byWidget(layout.child));
           final scroll = tester.state<ScrollableState>(find.byType(Scrollable));

@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
-import 'haze_components.dart';
+import 'vault_components.dart';
 import 'vault_identified_semantics.dart';
 import 'vault_semantic_ids.dart';
 
@@ -29,10 +29,10 @@ class _VaultEntryTransitionState extends State<VaultEntryTransition>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final _animation = AnimationController(
     vsync: this,
-    duration: HazeMotion.paperReveal,
+    duration: VaultMotion.paperReveal,
     value: 1,
   )..addStatusListener(_onStatus);
-  final _homeScope = FocusScopeNode(debugLabel: 'Haze Home');
+  final _homeScope = FocusScopeNode(debugLabel: 'Vault Home');
   bool _configured = false;
   bool _revealing = false;
 
@@ -48,7 +48,7 @@ class _VaultEntryTransitionState extends State<VaultEntryTransition>
     if (!_configured) {
       _configured = true;
       _start();
-    } else if (HazeMotion.reduced(context) && _revealing) {
+    } else if (VaultMotion.reduced(context) && _revealing) {
       _finish();
     }
   }
@@ -60,7 +60,7 @@ class _VaultEntryTransitionState extends State<VaultEntryTransition>
   }
 
   void _start() {
-    if (widget.completionSerial == 0 || HazeMotion.reduced(context)) {
+    if (widget.completionSerial == 0 || VaultMotion.reduced(context)) {
       _animation.stop();
       _animation.value = 1;
       _revealing = false;
@@ -140,7 +140,7 @@ class _VaultEntryTransitionState extends State<VaultEntryTransition>
                   IgnorePointer(
                     child: Opacity(
                       opacity: (1 - _animation.value * 3).clamp(0, 1),
-                      child: const Center(child: HazeBrandMark(size: 64)),
+                      child: const Center(child: VaultBrandMark(size: 64)),
                     ),
                   ),
                   Align(

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/review_route.dart';
 import 'package:vault/ui/verified_value_flow.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
@@ -84,7 +84,7 @@ void main() {
       expect(find.text('Main'), findsOneWidget);
       expect(
         find.byWidgetPredicate(
-          (widget) => widget is HazeAmountText && widget.amount == 210000,
+          (widget) => widget is VaultAmountText && widget.amount == 210000,
         ),
         findsOneWidget,
       );
@@ -99,7 +99,7 @@ void main() {
       );
       expect(
         find.byWidgetPredicate(
-          (w) => w is HazeChunkedValue && w.value == address,
+          (w) => w is VaultChunkedValue && w.value == address,
         ),
         findsOneWidget,
       );
@@ -144,13 +144,13 @@ void main() {
       );
       expect(
         find.byWidgetPredicate(
-          (w) => w is HazeChunkedValue && w.value == '00a1',
+          (w) => w is VaultChunkedValue && w.value == '00a1',
         ),
         findsOneWidget,
       );
       expect(
         find.byWidgetPredicate(
-          (w) => w is HazeChunkedValue && w.value == 'utest1change',
+          (w) => w is VaultChunkedValue && w.value == 'utest1change',
         ),
         findsOneWidget,
       );
@@ -255,7 +255,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(
         find.byWidgetPredicate(
-          (w) => w is HazeChunkedValue && w.value == address,
+          (w) => w is VaultChunkedValue && w.value == address,
         ),
         findsOneWidget,
       );
@@ -300,7 +300,7 @@ void main() {
         hasLength(1),
       );
       final amount = find.byWidgetPredicate(
-        (widget) => widget is HazeAmountText && widget.amount == 210000,
+        (widget) => widget is VaultAmountText && widget.amount == 210000,
       );
       final amountText = find.descendant(
         of: amount,
@@ -366,7 +366,7 @@ void main() {
         expect(
           find.byWidgetPredicate(
             (widget) =>
-                widget is HazeChunkedValue && widget.value == memoCase.rawHex,
+                widget is VaultChunkedValue && widget.value == memoCase.rawHex,
           ),
           findsOneWidget,
         );
@@ -386,7 +386,7 @@ void main() {
         if (memoCase.prefix case final prefix?) {
           expect(
             find.byWidgetPredicate(
-              (widget) => widget is HazeChunkedValue && widget.value == prefix,
+              (widget) => widget is VaultChunkedValue && widget.value == prefix,
             ),
             findsOneWidget,
           );
@@ -399,7 +399,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           tester
-              .widget<HazeChunkedValue>(
+              .widget<VaultChunkedValue>(
                 find.byKey(const ValueKey('review-memo-bytes-full')),
               )
               .value,

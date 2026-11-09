@@ -49,7 +49,7 @@ class PhraseScreen extends StatelessWidget {
     details: const Text(ScreenCopy.phraseViewingDetails),
     body: controller.storageProblem.primaryPhraseCode == null
         ? null
-        : HazeStatusPanel(
+        : VaultStatusPanel(
             centerContent: true,
             icon: VaultGlyph.keyOff,
             title: ScreenCopy.viewingStopped,

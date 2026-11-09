@@ -194,7 +194,7 @@ class _Rig {
   }
 
   String? nameRow(WidgetTester t) => t
-      .widgetList<HazeSettingsRow>(find.byType(HazeSettingsRow))
+      .widgetList<VaultListRow>(find.byType(VaultListRow))
       .singleWhere((r) => r.label == 'Name')
       .value;
 
@@ -470,7 +470,7 @@ void main() {
     expect(
       find.byWidgetPredicate(
         (widget) =>
-            widget is HazeSettingsRow &&
+            widget is VaultListRow &&
             widget.label == 'Name' &&
             widget.value == 'Main',
       ),
@@ -535,7 +535,7 @@ void main() {
       expect(
         find.byWidgetPredicate(
           (widget) =>
-              widget is HazeSettingsRow &&
+              widget is VaultListRow &&
               widget.label == 'Name' &&
               widget.value == 'Main',
         ),

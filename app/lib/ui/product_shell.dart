@@ -49,9 +49,9 @@ import 'vault_problem.dart';
 import 'vault_problem_details.dart';
 import 'welcome_screen.dart';
 import 'design_tokens.dart';
-import 'haze_components.dart';
-import 'haze_sheet.dart' show HazeRowPress;
-import 'haze_motion.dart';
+import 'vault_components.dart';
+import 'vault_sheet.dart' show VaultRowPress;
+import 'vault_motion.dart';
 import 'task_components.dart';
 import 'settings_toggle.dart';
 import 'vault_entry_transition.dart';
@@ -200,7 +200,7 @@ class _ProductShellState extends State<ProductShell> {
     _remainingRoundExitFence = fence;
     bool? confirmed;
     try {
-      confirmed = await showHazeDetailsSheet<bool>(
+      confirmed = await showVaultDetailsSheet<bool>(
         context,
         title: ShellCopy.cancelRemainingRequests,
         closeLabel: ShellCopy.keepSigning,
@@ -216,12 +216,12 @@ class _ProductShellState extends State<ProductShell> {
                       .theSignedResponseAlreadyShownCannotBeCancelledYourWallet,
                 ),
                 const SizedBox(height: 24),
-                HazeButton(
+                VaultButton(
                   label: ShellCopy.keepSigning,
                   semanticsIdentifier: VaultSemanticIds.requestKeepSigning,
                   onPressed: () => Navigator.of(promptContext).pop(false),
                 ),
-                const SizedBox(height: HazeSpacing.xs),
+                const SizedBox(height: VaultSpacing.xs),
                 VaultIdentifiedSemantics(
                   identifier: VaultSemanticIds.requestCancelRemaining,
                   child: TextButton(
@@ -320,10 +320,10 @@ class _ProductShellState extends State<ProductShell> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_goBack());
       },
-      child: HazeIosEdgeBack(
+      child: VaultIosEdgeBack(
         enabled: _allowsIosEdgeBack,
         onBack: () => unawaited(_goBack()),
-        child: HazePageTransition(
+        child: VaultPageTransition(
           identity: _pageIdentity,
           retainOutgoing: _ordinaryPage,
           animate: _ordinaryPage && _entrySerial == 0,
@@ -402,7 +402,7 @@ class _ProductShellState extends State<ProductShell> {
                     _requestRequestExit(controller.closeRequestReview),
                 trailing: controller.requests.remainingRoundExitFence == null
                     ? null
-                    : HazeCloseButton(
+                    : VaultCloseButton(
                         label: ScreenCopy.cancelScan,
                         identifier: VaultSemanticIds.actionClose,
                         onPressed: () =>
@@ -443,10 +443,10 @@ class StorageScreen extends StatelessWidget {
     return Scaffold(
       appBar: loading
           ? null
-          : hazeAppBar(context, title: const SizedBox.shrink()),
+          : vaultAppBar(context, title: const SizedBox.shrink()),
       body: SafeArea(
-        child: HazePage(
-          child: HazeStatusPanel(
+        child: VaultPage(
+          child: VaultStatusPanel(
             centerContent: true,
             icon: loading || locked ? VaultGlyph.lock : VaultGlyph.shieldAlert,
             title: loading ? ShellCopy.openingYourWallet : problem.title,
@@ -457,7 +457,7 @@ class StorageScreen extends StatelessWidget {
                 ? const Center(
                     child: SizedBox.square(
                       dimension: 36,
-                      child: HazeDelayedIndicator(
+                      child: VaultDelayedIndicator(
                         child: CircularProgressIndicator(),
                       ),
                     ),
@@ -468,12 +468,12 @@ class StorageScreen extends StatelessWidget {
                     (controller.inventory?.recoveryEligible != true &&
                         !problem.canInspect)
                 ? null
-                : HazeSurface(
+                : VaultSurface(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Column(
                       children: [
                         if (controller.inventory?.recoveryEligible == true) ...[
-                          HazeSettingsRow(
+                          VaultListRow(
                             label: ShellCopy.viewRecoveryWords,
                             semanticsIdentifier: VaultSemanticIds.phraseEntry,
                             showChevron: controller.canViewRecoveryWords,
@@ -485,7 +485,7 @@ class StorageScreen extends StatelessWidget {
                         if (problem.canInspect) ...[
                           if (controller.inventory?.recoveryEligible == true)
                             const Divider(height: 1),
-                          HazeSettingsRow(
+                          VaultListRow(
                             label: locked
                                 ? ShellCopy.troubleUnlocking
                                 : ShellCopy.reviewRecoverySteps,
@@ -510,9 +510,9 @@ class StorageScreen extends StatelessWidget {
       ),
       bottomNavigationBar: loading || problem.requiresRestart
           ? null
-          : HazeActionDock(
+          : VaultActionDock(
               key: const ValueKey('storage-primary-action-dock'),
-              child: HazeButton(
+              child: VaultButton(
                 label: problem.canInspect
                     ? locked
                           ? ShellCopy.unlockWallet
@@ -543,7 +543,7 @@ class PreparationScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: hazeAppBar(
+    appBar: vaultAppBar(
       context,
       leading: VaultIdentifiedSemantics(
         identifier: VaultSemanticIds.actionBack,
@@ -556,7 +556,7 @@ class PreparationScreen extends StatelessWidget {
       title: const Text(ShellCopy.prepareThisPhone),
     ),
     body: SafeArea(
-      child: HazePage(
+      child: VaultPage(
         verticalInset: 0,
         child: ScrollAffordance(
           builder: (scroll) => ListView(
@@ -564,7 +564,7 @@ class PreparationScreen extends StatelessWidget {
             controller: scroll,
             padding: const EdgeInsets.only(top: 20, bottom: 12),
             children: [
-              HazeSurface(
+              VaultSurface(
                 key: const ValueKey('preparation-lock-update-card'),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Column(
@@ -590,7 +590,7 @@ class PreparationScreen extends StatelessWidget {
               const SizedBox(height: 10),
               _PreparationOfflineCard(state: connectionState),
               const SizedBox(height: 10),
-              const HazeSurface(
+              const VaultSurface(
                 key: ValueKey('preparation-private-space-card'),
                 padding: EdgeInsets.symmetric(horizontal: 16),
                 child: _PreparationStepRow(
@@ -606,9 +606,9 @@ class PreparationScreen extends StatelessWidget {
         ),
       ),
     ),
-    bottomNavigationBar: HazeActionDock(
+    bottomNavigationBar: VaultActionDock(
       key: const ValueKey('preparation-primary-action-dock'),
-      child: HazeButton(
+      child: VaultButton(
         label: ShellCopy.checkDeviceProtection,
         semanticsIdentifier: VaultSemanticIds.setupCheckProtection,
         onPressed: controller.inspectProtection,
@@ -766,7 +766,7 @@ class _PreparationOfflineCard extends StatelessWidget {
         if (observed && observation.usbDebugging == UsbDebuggingSetting.on)
           ShellCopy.turnOffUsbDebuggingBeforeSigning,
       ];
-      return HazeSurface(
+      return VaultSurface(
         key: const ValueKey('preparation-offline-card'),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Column(
@@ -899,7 +899,7 @@ class _PreparationOfflineCard extends StatelessWidget {
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     shape: const StadiumBorder(),
                     textStyle: const TextStyle(
-                      fontFamily: HazeType.uiFamily,
+                      fontFamily: VaultType.uiFamily,
                       fontSize: 13,
                       height: 18 / 13,
                       fontWeight: FontWeight.w600,
@@ -1066,20 +1066,20 @@ class ProtectionScreen extends StatelessWidget {
   final RecoveryMode setupMode;
 
   Future<void> _otherOptions(BuildContext context) async {
-    final mode = await showHazeDetailsSheet<RecoveryMode>(
+    final mode = await showVaultDetailsSheet<RecoveryMode>(
       context,
       title: ShellCopy.otherOptions,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          HazeSettingsRow(
+          VaultListRow(
             label: ShellCopy.restoreWallet,
             semanticsIdentifier: VaultSemanticIds.setupRestore,
             showChevron: true,
             onTap: () => Navigator.of(context).pop(RecoveryMode.restore),
           ),
           const Divider(height: 1),
-          HazeSettingsRow(
+          VaultListRow(
             label: ShellCopy.createWithPhysicalDice,
             semanticsIdentifier: VaultSemanticIds.setupCreateWithDice,
             showChevron: true,
@@ -1104,10 +1104,10 @@ class ProtectionScreen extends StatelessWidget {
         if (controller.signer.capability case final assessment?)
           _CapabilityReport(assessment: assessment, framed: false),
         const SizedBox(height: 16),
-        HazeButton(
+        VaultButton(
           label: ShellCopy.checkProtectionAgain,
           semanticsIdentifier: VaultSemanticIds.settingsRecheck,
-          kind: HazeButtonKind.secondary,
+          kind: VaultButtonKind.secondary,
           onPressed: controller.busy ? null : controller.runCapabilityProbe,
         ),
       ],
@@ -1119,7 +1119,7 @@ class ProtectionScreen extends StatelessWidget {
     final capability = controller.signer.capability;
     final available = controller.recoveryProfiles.isNotEmpty;
     return Scaffold(
-      appBar: hazeAppBar(
+      appBar: vaultAppBar(
         context,
         leading: VaultIdentifiedSemantics(
           identifier: VaultSemanticIds.actionBack,
@@ -1132,8 +1132,8 @@ class ProtectionScreen extends StatelessWidget {
         title: const Text(ShellCopy.deviceProtection),
       ),
       body: SafeArea(
-        child: HazePage(
-          child: HazeShortStatusLayout(
+        child: VaultPage(
+          child: VaultShortStatusLayout(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1142,7 +1142,7 @@ class ProtectionScreen extends StatelessWidget {
                   alignment: Alignment.center,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 310),
-                    child: HazeStatusBlock(
+                    child: VaultStatusBlock(
                       iconColor: available
                           ? Theme.of(context).brightness == Brightness.dark
                                 ? AppColors.availableDark
@@ -1168,13 +1168,13 @@ class ProtectionScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 20),
-                HazeSurface(
+                VaultSurface(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (available) ...[
-                        HazeSettingsRow(
+                        VaultListRow(
                           label: ShellCopy.protectedBy,
                           value: capability?.platform == CapabilityPlatform.ios
                               ? ShellCopy.devicePasscode
@@ -1182,7 +1182,7 @@ class ProtectionScreen extends StatelessWidget {
                         ),
                         const Divider(height: 1),
                       ],
-                      HazeDetailsRow(
+                      VaultDetailsRow(
                         label: ShellCopy.details,
                         semanticsIdentifier:
                             VaultSemanticIds.setupProtectionDetails,
@@ -1190,7 +1190,7 @@ class ProtectionScreen extends StatelessWidget {
                       ),
                       if (available && setupMode == RecoveryMode.create) ...[
                         const Divider(height: 1),
-                        HazeSettingsRow(
+                        VaultListRow(
                           label: ShellCopy.otherOptions,
                           semanticsIdentifier:
                               VaultSemanticIds.setupOtherOptions,
@@ -1221,9 +1221,9 @@ class ProtectionScreen extends StatelessWidget {
           ),
         ),
       ),
-      bottomNavigationBar: HazeActionDock(
+      bottomNavigationBar: VaultActionDock(
         key: const ValueKey('protection-primary-action-dock'),
-        child: HazeButton(
+        child: VaultButton(
           label: available
               ? setupMode == RecoveryMode.create
                     ? ShellCopy.createWallet
@@ -1259,7 +1259,7 @@ class MainShell extends StatelessWidget {
   Widget build(BuildContext context) {
     return ColoredBox(
       color: Theme.of(context).scaffoldBackgroundColor,
-      child: HazeSectionStack(
+      child: VaultSectionStack(
         index: controller.section.index,
         children: [
           Scaffold(
@@ -1269,7 +1269,7 @@ class MainShell extends StatelessWidget {
             ),
           ),
           Scaffold(
-            appBar: hazeAppBar(
+            appBar: vaultAppBar(
               context,
               leading: VaultIdentifiedSemantics(
                 identifier: VaultSemanticIds.actionBack,
@@ -1321,7 +1321,7 @@ class HomeScreen extends StatelessWidget {
       builder: (context, _) {
         if (!controller.hasLockedVault) {
           return SafeArea(
-            child: HazePage(
+            child: VaultPage(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -1334,7 +1334,7 @@ class HomeScreen extends StatelessWidget {
                     ShellCopy.createAWalletOrRestoreYourRecoveryWordsToStart,
                   ),
                   const SizedBox(height: 16),
-                  HazeButton(
+                  VaultButton(
                     label: ShellCopy.setUpAWallet,
                     onPressed: controller.busy ? null : controller.goBack,
                   ),
@@ -1534,7 +1534,7 @@ class HomeScreen extends StatelessWidget {
             _HomeGuidanceAction(
               label: ShellCopy.detailsForSupport,
               identifier: VaultSemanticIds.reviewSupportDetails,
-              onTap: () => showHazeDetailsSheet<void>(
+              onTap: () => showVaultDetailsSheet<void>(
                 context,
                 title: ShellCopy.detailsForSupport,
                 child: Text(ShellCopy.supportCode(failure.supportCode)),
@@ -1690,7 +1690,7 @@ class _CheckWalletButtonState extends State<_CheckWalletButton> {
         ),
       ),
     ),
-    child: HazeButton(
+    child: VaultButton(
       label: ShellCopy.checkWallet,
       semanticsIdentifier: VaultSemanticIds.settingsRecheck,
       loading: _checking || widget.controller.inventoryBusy,
@@ -1725,7 +1725,7 @@ class _ConnectionChecklist extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (framed)
-            HazeSurface(
+            VaultSurface(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: _rows(context, observation, label),
             )
@@ -1772,7 +1772,7 @@ class _ConnectionChecklist extends StatelessWidget {
       ])
         Padding(
           padding: EdgeInsets.symmetric(vertical: framed ? 16 : 4),
-          child: HazeFactRow(
+          child: VaultFactRow(
             label: row.$1,
             value: row.$2,
             valueStyle: Theme.of(context).textTheme.bodyMedium,
@@ -1816,7 +1816,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _homeImageRow(BuildContext context) {
     final artController = HomeArtScope.maybeOf(context);
     final art = artController?.value ?? HomeArt.defaultValue;
-    return HazeSettingsRow(
+    return VaultListRow(
       label: ScreenCopy.homeImage,
       semanticsValue: ScreenCopy.homeArtNames[art.name],
       semanticsIdentifier: 'vault.settings.home_image',
@@ -1964,7 +1964,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     children: [
       VaultIdentifiedSemantics(
         identifier: VaultSemanticIds.settingsOneTimeAddressVerification,
-        child: HazeSettingsToggleTile(
+        child: VaultToggleTile(
           key: const ValueKey('one-time-address-verification-switch'),
           title: const Text(ShellCopy.oneTimeAddressVerification),
           subtitle: Text(
@@ -1992,7 +1992,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   );
 
   Future<void> _showNetworkSheet() async {
-    final target = await showHazeDetailsSheet<bool>(
+    final target = await showVaultDetailsSheet<bool>(
       context,
       title: ShellCopy.network,
       child: ListenableBuilder(
@@ -2014,7 +2014,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onTap: controller.canSwitchNetwork
                     ? () => Navigator.of(context).pop(testnet)
                     : null,
-                child: HazeRowPress(
+                child: VaultRowPress(
                   onTap: controller.canSwitchNetwork
                       ? () => Navigator.of(context).pop(testnet)
                       : null,
@@ -2062,7 +2062,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (MediaQuery.textScalerOf(context).scale(16) <= 24) {
       return VaultIdentifiedSemantics(
         identifier: VaultSemanticIds.settingsQrAutoClose,
-        child: HazeSettingsToggleTile(
+        child: VaultToggleTile(
           key: const ValueKey('qr-auto-close-switch'),
           title: const Text(title),
           subtitle: Text(
@@ -2085,8 +2085,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       enabled: onChanged != null,
       onTap: onChanged == null ? null : () => onChanged(!value),
       child: ExcludeSemantics(
-        child: HazeSettingsPressSurface(
-          builder: (context, inset) => HazeRowPress(
+        child: VaultListPressSurface(
+          builder: (context, inset) => VaultRowPress(
             onTap: onChanged == null ? null : () => onChanged(!value),
             child: Padding(
               padding: EdgeInsets.symmetric(horizontal: inset, vertical: 12),
@@ -2098,10 +2098,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const Text(description),
                   Align(
                     alignment: Alignment.centerRight,
-                    child: HazeSettingsToggle(
-                      value: value,
-                      onChanged: onChanged,
-                    ),
+                    child: VaultToggle(value: value, onChanged: onChanged),
                   ),
                 ],
               ),
@@ -2184,7 +2181,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ?.copyWith(fontSize: 16, height: 22 / 16),
         ),
       ),
-      child: HazeSurface(
+      child: VaultSurface(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2223,7 +2220,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _showProtection(BuildContext context) {
     unawaited(
-      showHazeSheet<void>(
+      showVaultSheet<void>(
         context,
         builder: (context, onClose) => _ProtectionSheet(
           controller: controller,
@@ -2345,10 +2342,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }) => Semantics(
     identifier: VaultSemanticIds.screenSettings,
     container: true,
-    child: HazePage(
+    child: VaultPage(
       verticalInset: 0,
       child: Padding(
-        padding: const EdgeInsets.only(bottom: HazeSpacing.md),
+        padding: const EdgeInsets.only(bottom: VaultSpacing.md),
         child: ScrollAffordance(
           builder: (scroll) => ListView(
             controller: scroll,
@@ -2359,7 +2356,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 context,
                 ShellCopy.account,
                 [
-                  HazeSettingsRow(
+                  VaultListRow(
                     label: ShellCopy.name,
                     semanticsIdentifier: VaultSemanticIds.settingsName,
                     value: visuals.name,
@@ -2373,7 +2370,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ? null
                         : _editName,
                   ),
-                  HazeSettingsRow(
+                  VaultListRow(
                     key: const ValueKey('account-avatar-setting'),
                     label: ShellCopy.profileImage,
                     semanticsIdentifier: VaultSemanticIds.settingsProfileImage,
@@ -2398,7 +2395,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ? _editAvatar
                         : null,
                   ),
-                  HazeSettingsRow(
+                  VaultListRow(
                     key: const ValueKey('network-row'),
                     label: ShellCopy.network,
                     semanticsIdentifier: VaultSemanticIds.settingsNetwork,
@@ -2421,10 +2418,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: Text(AppCopy.message(message)),
                     ),
                   if (controller.networkFailure case final failure?)
-                    HazeSettingsRow(
+                    VaultListRow(
                       label: ShellCopy.detailsForSupport,
                       onTap: () => unawaited(
-                        showHazeDetailsSheet<void>(
+                        showVaultDetailsSheet<void>(
                           context,
                           title: ShellCopy.networkSwitch,
                           child: Column(
@@ -2459,7 +2456,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               if (AppAppearanceScope.maybeOf(context) case final appearance?)
                 _group(context, ShellCopy.appearance, [
-                  HazeSettingsRow(
+                  VaultListRow(
                     label: ShellCopy.theme,
                     semanticsIdentifier: VaultSemanticIds.settingsTheme,
                     value: appearance.label,
@@ -2474,7 +2471,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _homeImageRow(context),
                 ]),
               _group(context, ShellCopy.protection, [
-                HazeSettingsRow(
+                VaultListRow(
                   label: ShellCopy.protectedBy,
                   semanticsIdentifier: VaultSemanticIds.settingsProtection,
                   value: visuals.protectionLabel,
@@ -2492,7 +2489,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
                 if (controller.qrAutoClose.retryRequired)
-                  HazeSettingsRow(
+                  VaultListRow(
                     label: ShellCopy.checkSettingAgain,
                     semanticsIdentifier: VaultSemanticIds.settingsRecheck,
                     onTap: controller.busy
@@ -2502,7 +2499,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]),
               if (visuals.hasVault) ...[
                 _group(context, null, [
-                  HazeSettingsRow(
+                  VaultListRow(
                     label: ShellCopy.viewRecoveryWords,
                     semanticsIdentifier: VaultSemanticIds.phraseEntry,
                     showChevron: visuals.wordsAction,
@@ -2512,7 +2509,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ? controller.openPhraseView
                         : null,
                   ),
-                  HazeSettingsRow(
+                  VaultListRow(
                     label: visuals.passphraseSelected
                         ? ShellCopy.closePassphraseWallet
                         : ShellCopy.openAPassphraseWallet,
@@ -2551,13 +2548,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   future: _version,
                   builder: (context, snapshot) => Column(
                     children: [
-                      HazeSettingsRow(
+                      VaultListRow(
                         label: ShellCopy.version,
                         value: snapshot.connectionState == ConnectionState.done
                             ? snapshot.data?.label ?? ShellCopy.unavailable
                             : ShellCopy.loading,
                       ),
-                      HazeSettingsRow(
+                      VaultListRow(
                         label: ScreenCopy.supportedNetworkUpgrade,
                         value: snapshot.connectionState == ConnectionState.done
                             ? snapshot.data?.supportedNetworkUpgrade ??
@@ -2570,7 +2567,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]),
               if (visuals.retirementVisible)
                 _group(context, null, [
-                  HazeSettingsRow(
+                  VaultListRow(
                     label: ShellCopy.removeWalletFromThisPhone,
                     semanticsIdentifier: VaultSemanticIds.retirementEntry,
                     destructive: true,
@@ -2621,7 +2618,7 @@ class _ProtectionSheetState extends State<_ProtectionSheet> {
       if (widget.connectionState != null) widget.connectionState!,
     ]),
     builder: (context, _) {
-      final reduced = HazeMotion.reduced(context);
+      final reduced = VaultMotion.reduced(context);
       final step = _ProtectionStep(
         key: ValueKey(_report),
         title: _report
@@ -2643,11 +2640,11 @@ class _ProtectionSheetState extends State<_ProtectionSheet> {
               )
             : AnimatedSize(
                 key: const ValueKey('protection-sheet-size'),
-                duration: HazeMotion.page,
-                curve: HazeMotion.enter,
+                duration: VaultMotion.page,
+                curve: VaultMotion.enter,
                 alignment: Alignment.bottomCenter,
                 child: AnimatedSwitcher(
-                  duration: HazeMotion.page,
+                  duration: VaultMotion.page,
                   // Only the incoming step determines height. Retaining both steps
                   // would delay shrinking until the outgoing animation completed.
                   layoutBuilder: (current, _) =>
@@ -2660,7 +2657,8 @@ class _ProtectionSheetState extends State<_ProtectionSheet> {
                       child: Transform.translate(
                         offset: Offset(
                           (_report ? 24 : -24) *
-                              (1 - HazeMotion.enter.transform(animation.value)),
+                              (1 -
+                                  VaultMotion.enter.transform(animation.value)),
                           0,
                         ),
                         child: child,
@@ -2700,7 +2698,7 @@ class _ProtectionSheetState extends State<_ProtectionSheet> {
                 ),
                 textStyle: const WidgetStatePropertyAll(
                   TextStyle(
-                    fontFamily: HazeType.uiFamily,
+                    fontFamily: VaultType.uiFamily,
                     fontSize: 16,
                     height: 24 / 16,
                     fontWeight: FontWeight.w500,
@@ -2709,7 +2707,7 @@ class _ProtectionSheetState extends State<_ProtectionSheet> {
               ),
         ),
       ),
-      child: HazeButton(
+      child: VaultButton(
         label: label,
         semanticsIdentifier: semanticsIdentifier,
         loading: controller.signer.busy,
@@ -2722,7 +2720,7 @@ class _ProtectionSheetState extends State<_ProtectionSheet> {
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      HazeFactRow(
+      VaultFactRow(
         label: ShellCopy.protectedBy,
         value: _SettingsVisuals(controller).protectionLabel,
         labelStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -2779,7 +2777,7 @@ class _ProtectionSheetState extends State<_ProtectionSheet> {
           ),
           for (final profile in assessment.profiles) ...[
             const SizedBox(height: 16),
-            HazeFactRow(
+            VaultFactRow(
               label: profile.name,
               valueChild: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -2844,8 +2842,8 @@ class _ProtectionStep extends StatelessWidget {
     final iconStyle = IconButton.styleFrom(
       backgroundColor: theme.colorScheme.surfaceContainerHighest,
       shape: const StadiumBorder(),
-      minimumSize: const Size.square(HazeSheetTokens.closeSize),
-      maximumSize: const Size.square(HazeSheetTokens.closeSize),
+      minimumSize: const Size.square(VaultSheetTokens.closeSize),
+      maximumSize: const Size.square(VaultSheetTokens.closeSize),
       padding: EdgeInsets.zero,
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     );
@@ -2855,10 +2853,10 @@ class _ProtectionStep extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(
-              HazeSheetTokens.side,
-              HazeSheetTokens.top,
-              HazeSheetTokens.side,
-              HazeSheetTokens.bottom,
+              VaultSheetTokens.side,
+              VaultSheetTokens.top,
+              VaultSheetTokens.side,
+              VaultSheetTokens.bottom,
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -2868,12 +2866,12 @@ class _ProtectionStep extends StatelessWidget {
                   builder: (context, bounds) {
                     final left = onBack == null
                         ? 0.0
-                        : HazeSheetTokens.titleClearance;
+                        : VaultSheetTokens.titleClearance;
                     final measurement = TextPainter(
                       text: TextSpan(
                         text: title,
                         style: DefaultTextStyle.of(context).style
-                            .merge(HazeSheetTokens.title),
+                            .merge(VaultSheetTokens.title),
                       ),
                       textDirection: Directionality.of(context),
                       textScaler: MediaQuery.textScalerOf(context),
@@ -2881,35 +2879,37 @@ class _ProtectionStep extends StatelessWidget {
                     )..layout();
                     final belowControls =
                         measurement.width >
-                        bounds.maxWidth - left - HazeSheetTokens.titleClearance;
+                        bounds.maxWidth -
+                            left -
+                            VaultSheetTokens.titleClearance;
                     final titleOffset = !belowControls && onBack != null
-                        ? HazeSheetTokens.closeTop +
-                              HazeSheetTokens.closeSize / 2 -
-                              HazeSheetTokens.top -
+                        ? VaultSheetTokens.closeTop +
+                              VaultSheetTokens.closeSize / 2 -
+                              VaultSheetTokens.top -
                               measurement.height / 2
                         : 0.0;
                     measurement.dispose();
                     return Padding(
                       padding: EdgeInsets.only(
                         top: belowControls
-                            ? HazeSheetTokens.closeTop +
-                                  HazeSheetTokens.closeSize +
-                                  HazeSheetTokens.titleGap -
-                                  HazeSheetTokens.top
+                            ? VaultSheetTokens.closeTop +
+                                  VaultSheetTokens.closeSize +
+                                  VaultSheetTokens.titleGap -
+                                  VaultSheetTokens.top
                             : 0,
                         left: belowControls ? 0 : left,
                         right: belowControls
                             ? 0
-                            : HazeSheetTokens.titleClearance,
+                            : VaultSheetTokens.titleClearance,
                       ),
                       child: Transform.translate(
                         offset: Offset(0, titleOffset),
-                        child: Text(title, style: HazeSheetTokens.title),
+                        child: Text(title, style: VaultSheetTokens.title),
                       ),
                     );
                   },
                 ),
-                const SizedBox(height: HazeSheetTokens.titleGap),
+                const SizedBox(height: VaultSheetTokens.titleGap),
                 Flexible(
                   child: ScrollAffordance(
                     expand: false,
@@ -2925,8 +2925,8 @@ class _ProtectionStep extends StatelessWidget {
           ),
           if (onBack != null)
             Positioned(
-              top: HazeSheetTokens.closeTop,
-              left: HazeSheetTokens.side,
+              top: VaultSheetTokens.closeTop,
+              left: VaultSheetTokens.side,
               child: VaultIdentifiedSemantics(
                 identifier: VaultSemanticIds.actionBack,
                 child: IconButton(
@@ -2938,8 +2938,8 @@ class _ProtectionStep extends StatelessWidget {
               ),
             ),
           Positioned(
-            top: HazeSheetTokens.closeTop,
-            right: HazeSheetTokens.side,
+            top: VaultSheetTokens.closeTop,
+            right: VaultSheetTokens.side,
             child: VaultIdentifiedSemantics(
               identifier: VaultSemanticIds.actionClose,
               child: IconButton(
@@ -2948,7 +2948,7 @@ class _ProtectionStep extends StatelessWidget {
                 style: iconStyle,
                 icon: const VaultIcon(
                   VaultGlyph.close,
-                  size: HazeSheetTokens.closeGlyph,
+                  size: VaultSheetTokens.closeGlyph,
                 ),
               ),
             ),
@@ -3033,7 +3033,7 @@ class _CapabilityReport extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final report = _content(context);
-    return framed ? HazeSurface(child: report) : report;
+    return framed ? VaultSurface(child: report) : report;
   }
 
   Widget _content(BuildContext context) => Column(

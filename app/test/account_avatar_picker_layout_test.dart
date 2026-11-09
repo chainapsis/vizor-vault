@@ -123,7 +123,7 @@ void main() {
         expect(find.bySemanticsLabel(avatar.label), findsOneWidget);
         expect(
           tester.getSize(find.byKey(ValueKey('avatar-choice-${avatar.id}'))),
-          const Size.square(HazeSheetTokens.avatarSize),
+          const Size.square(VaultSheetTokens.avatarSize),
         );
       }
       final firstTop = tester
@@ -166,7 +166,7 @@ void main() {
       expect(card.top, greaterThanOrEqualTo(47 + 72));
       expect(
         (surface.shape! as RoundedRectangleBorder).borderRadius,
-        BorderRadius.circular(HazeSheetTokens.radius),
+        BorderRadius.circular(VaultSheetTokens.radius),
       );
       final save = find.byKey(const ValueKey('avatar-save'));
       final cancel = find.byKey(const ValueKey('avatar-cancel'));

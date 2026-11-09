@@ -13,7 +13,7 @@ class PassphraseWalletBadge extends StatelessWidget {
   static const _iconSize = 13.0;
   static const _borderWidth = 1.0;
   static const _typography = TextStyle(
-    fontFamily: HazeType.uiFamily,
+    fontFamily: VaultType.uiFamily,
     fontSize: 12,
     height: 16 / 12,
     fontWeight: FontWeight.w500,
@@ -42,7 +42,7 @@ class PassphraseWalletBadge extends StatelessWidget {
     final width =
         painter.width +
         _iconSize +
-        HazeSpacing.xxs +
+        VaultSpacing.xxs +
         _padding.horizontal +
         2 * _borderWidth;
     painter.dispose();
@@ -59,7 +59,7 @@ class PassphraseWalletBadge extends StatelessWidget {
       decoration: BoxDecoration(
         color: context.groupedSurface,
         border: Border.all(color: theme.dividerColor, width: _borderWidth),
-        borderRadius: BorderRadius.circular(HazeRadii.pill),
+        borderRadius: BorderRadius.circular(VaultRadii.pill),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -67,7 +67,7 @@ class PassphraseWalletBadge extends StatelessWidget {
           ExcludeSemantics(
             child: VaultIcon(VaultGlyph.key, size: _iconSize, color: ink),
           ),
-          const SizedBox(width: HazeSpacing.xxs),
+          const SizedBox(width: VaultSpacing.xxs),
           Text(
             AppCopy.passphraseWallet,
             maxLines: 1,

@@ -11,7 +11,7 @@ import 'vault_semantic_ids.dart';
 import 'vault_identified_semantics.dart';
 import 'design_tokens.dart';
 import 'disclosure_row.dart';
-import 'haze_components.dart';
+import 'vault_components.dart';
 import 'review_details_components.dart';
 import 'vault_icon.dart';
 
@@ -210,7 +210,7 @@ class VerifiedValueFlow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ReviewActionAmount(action: facts.action, amountZat: amount),
-          SizedBox(height: compact ? HazeSpacing.xxs : HazeSpacing.lg),
+          SizedBox(height: compact ? VaultSpacing.xxs : VaultSpacing.lg),
           Semantics(
             key: const ValueKey('verified-value-source'),
             identifier: VaultSemanticIds.reviewSource,
@@ -254,7 +254,7 @@ class VerifiedValueFlow extends StatelessWidget {
               ],
             ),
           ),
-          SizedBox(height: compact ? HazeSpacing.xs : HazeSpacing.md),
+          SizedBox(height: compact ? VaultSpacing.xs : VaultSpacing.md),
           ReviewValueBar(
             total: facts.source.selectedInputZat,
             segments: [
@@ -285,7 +285,7 @@ class VerifiedValueFlow extends StatelessWidget {
                 ),
             ],
           ),
-          SizedBox(height: compact ? HazeSpacing.xxs : HazeSpacing.md),
+          SizedBox(height: compact ? VaultSpacing.xxs : VaultSpacing.md),
           if (facts.showResult) ...[
             ReviewResultBox(
               compact: compact,
@@ -293,7 +293,7 @@ class VerifiedValueFlow extends StatelessWidget {
               message: resultBody,
               caution: publicRecipient || publicSource || publicRetained,
             ),
-            SizedBox(height: compact ? HazeSpacing.xxs : HazeSpacing.md),
+            SizedBox(height: compact ? VaultSpacing.xxs : VaultSpacing.md),
           ],
           for (final (i, output) in recipients.indexed) ...[
             VerifiedRecipient(
@@ -303,15 +303,15 @@ class VerifiedValueFlow extends StatelessWidget {
               compact: compact,
               showAmountAndPool: recipients.length > 1,
             ),
-            SizedBox(height: compact ? HazeSpacing.xxs : HazeSpacing.sm),
+            SizedBox(height: compact ? VaultSpacing.xxs : VaultSpacing.sm),
           ],
           if (facts.externalDebitZat case final debit?)
-            HazeFactRow(
+            VaultFactRow(
               label: ScreenCopy.intentTotal,
               semanticsIdentifier: VaultSemanticIds.reviewTotalDebit,
-              valueChild: HazeAmountText(debit, style: HazeType.value),
+              valueChild: VaultAmountText(debit, style: VaultType.value),
             ),
-          HazeDetailsRow(
+          VaultDetailsRow(
             label: ScreenCopy.transactionDetails,
             reviewNavigation: true,
             leading: const VaultIcon(VaultGlyph.list),
@@ -324,11 +324,11 @@ class VerifiedValueFlow extends StatelessWidget {
                     ReviewDetailsSection(
                       title: ScreenCopy.funding,
                       children: [
-                        HazeFactRow(
+                        VaultFactRow(
                           label: facts.source.amountLabel,
-                          valueChild: HazeAmountText(
+                          valueChild: VaultAmountText(
                             facts.source.selectedInputZat,
-                            style: HazeType.value.copyWith(
+                            style: VaultType.value.copyWith(
                               fontWeight: FontWeight.w600,
                             ),
                           ),
@@ -393,8 +393,8 @@ class VerifiedOutputDetails extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final (i, output) in outputs.indexed) ...[
-          if (i > 0) const Divider(height: HazeSpacing.lg),
-          HazeFactRow(
+          if (i > 0) const Divider(height: VaultSpacing.lg),
+          VaultFactRow(
             key: ValueKey('verified-value-output-detail-$i'),
             label: title(output),
             labelChild: Column(
@@ -413,7 +413,7 @@ class VerifiedOutputDetails extends StatelessWidget {
                 ),
                 if (output.ownership == VerifiedOutputOwnership.recipient &&
                     output.addressKind != null) ...[
-                  const SizedBox(height: HazeSpacing.xxs),
+                  const SizedBox(height: VaultSpacing.xxs),
                   ReviewInputAddressBadge(
                     kind: switch (output.addressKind!) {
                       SpendAddressKind.unified || SpendAddressKind.sapling =>
@@ -439,7 +439,10 @@ class VerifiedOutputDetails extends StatelessWidget {
                   ),
               ],
             ),
-            valueChild: HazeAmountText(output.amountZat, style: HazeType.value),
+            valueChild: VaultAmountText(
+              output.amountZat,
+              style: VaultType.value,
+            ),
           ),
           if (output.role != SpendOutputRole.ownedInternal &&
               output.ownershipNote != null)
@@ -450,7 +453,7 @@ class VerifiedOutputDetails extends StatelessWidget {
               identifier: VaultSemanticIds.reviewOutputAddress(
                 outputIndexOffset + i,
               ),
-              child: HazeChunkedValue(
+              child: VaultChunkedValue(
                 address,
                 semanticsLabel: ScreenCopy.fullAddress(address),
               ),
@@ -485,7 +488,7 @@ class VerifiedOutputMemoDetails extends StatelessWidget {
               'verified-value-output-memo-bytes-${outputIndexOffset + i}',
             ),
           ),
-          const SizedBox(height: HazeSpacing.md),
+          const SizedBox(height: VaultSpacing.md),
         ],
     ],
   );
@@ -513,7 +516,7 @@ class VerifiedRecipient extends StatelessWidget {
   Widget build(BuildContext context) {
     final outputIndex = semanticIndex ?? index;
     if (asCard) {
-      return HazeSurface(
+      return VaultSurface(
         key: ValueKey('verified-recipient-card-$outputIndex'),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Column(
@@ -529,7 +532,7 @@ class VerifiedRecipient extends StatelessWidget {
                       ScreenCopy.recipientPool,
                       output.poolLabel!,
                     ),
-              child: HazeFactRow(
+              child: VaultFactRow(
                 label: ScreenCopy.recipientOf(index + 1, count),
                 labelChild: Semantics(
                   key: ValueKey('verified-value-output-summary-$index'),
@@ -553,9 +556,9 @@ class VerifiedRecipient extends StatelessWidget {
                 ),
                 valueChild: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
-                  child: HazeAmountText(
+                  child: VaultAmountText(
                     output.amountZat,
-                    style: HazeType.value.copyWith(fontSize: 15),
+                    style: VaultType.value.copyWith(fontSize: 15),
                   ),
                 ),
               ),
@@ -567,10 +570,13 @@ class VerifiedRecipient extends StatelessWidget {
               VaultIdentifiedSemantics(
                 key: ValueKey('verified-value-output-address-$index'),
                 identifier: VaultSemanticIds.reviewOutputAddress(outputIndex),
-                child: HazeChunkedValue(
+                child: VaultChunkedValue(
                   address,
                   semanticsLabel: ScreenCopy.fullAddress(address),
-                  style: HazeType.value.copyWith(fontSize: 15, height: 24 / 15),
+                  style: VaultType.value.copyWith(
+                    fontSize: 15,
+                    height: 24 / 15,
+                  ),
                 ),
               ),
             if (output.ownershipNote case final note?) ...[
@@ -638,11 +644,11 @@ class VerifiedRecipient extends StatelessWidget {
                       ScreenCopy.recipientPool,
                       output.poolLabel!,
                     ),
-              child: HazeFactRow(
+              child: VaultFactRow(
                 label: output.poolLabel ?? ScreenCopy.amount,
-                valueChild: HazeAmountText(
+                valueChild: VaultAmountText(
                   output.amountZat,
-                  style: HazeType.value,
+                  style: VaultType.value,
                 ),
               ),
             ),
@@ -656,9 +662,9 @@ class VerifiedRecipient extends StatelessWidget {
                 padding: EdgeInsets.all(compact ? 8 : 12),
                 decoration: BoxDecoration(
                   color: context.groupedSurface,
-                  borderRadius: BorderRadius.circular(HazeRadii.surface),
+                  borderRadius: BorderRadius.circular(VaultRadii.surface),
                 ),
-                child: HazeChunkedValue(
+                child: VaultChunkedValue(
                   address,
                   semanticsLabel: ScreenCopy.fullAddress(address),
                 ),
@@ -676,7 +682,7 @@ class VerifiedRecipient extends StatelessWidget {
                 ),
                 decoration: BoxDecoration(
                   color: context.groupedSurface,
-                  borderRadius: BorderRadius.circular(HazeRadii.surface),
+                  borderRadius: BorderRadius.circular(VaultRadii.surface),
                 ),
                 child: Text(
                   memoDirectionalText(memo.displayText),
@@ -707,7 +713,7 @@ class ReviewMemoBytes extends StatelessWidget {
     }
     final trailingZeroBytes = (rawHex.length - visibleEnd) ~/ 2;
     if (trailingZeroBytes == 0) {
-      return HazeChunkedValue(
+      return VaultChunkedValue(
         rawHex,
         semanticsLabel: ScreenCopy.rawMemoBytesSemantics(rawHex),
       );
@@ -727,7 +733,7 @@ class ReviewMemoBytes extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (prefix.isNotEmpty) HazeChunkedValue(prefix),
+              if (prefix.isNotEmpty) VaultChunkedValue(prefix),
               Text(ScreenCopy.addedZeroBytes(trailingZeroBytes)),
             ],
           ),
@@ -736,7 +742,7 @@ class ReviewMemoBytes extends StatelessWidget {
           identifier: outputIndex == null
               ? VaultSemanticIds.reviewMemoExpand
               : VaultSemanticIds.reviewOutputMemoExpand(outputIndex!),
-          child: HazeDisclosureRow(
+          child: VaultDisclosureRow(
             tilePadding: EdgeInsets.zero,
             childrenPadding: EdgeInsets.zero,
             title: Text(ScreenCopy.showAllMemoBytes(byteCount)),
@@ -745,7 +751,7 @@ class ReviewMemoBytes extends StatelessWidget {
                 container: true,
                 label: ScreenCopy.rawMemoBytesSemantics(rawHex),
                 excludeSemantics: true,
-                child: HazeChunkedValue(
+                child: VaultChunkedValue(
                   rawHex,
                   key: const ValueKey('review-memo-bytes-full'),
                 ),

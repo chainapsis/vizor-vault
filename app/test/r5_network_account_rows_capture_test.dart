@@ -352,8 +352,8 @@ typedef _Geometry = ({
   Rect avatarSlot,
 });
 
-HazeSettingsRow _row(WidgetTester tester, String label) => tester
-    .widgetList<HazeSettingsRow>(find.byType(HazeSettingsRow))
+VaultListRow _row(WidgetTester tester, String label) => tester
+    .widgetList<VaultListRow>(find.byType(VaultListRow))
     .singleWhere((row) => row.label == label);
 
 _Geometry _geometry(WidgetTester tester) {

@@ -89,7 +89,7 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final wasReduced = _reduced;
-    _reduced = HazeMotion.reduced(context);
+    _reduced = VaultMotion.reduced(context);
     if (_reduced && !wasReduced && _owner != null) {
       _pulse.stop();
       _backdrop.stop();

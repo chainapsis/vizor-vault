@@ -506,7 +506,7 @@ Widget _longAmountDetailsFrame(CaptureViewport viewport, GlobalKey boundary) =>
       viewport,
       boundary,
       title: 'Review migration',
-      body: HazeDetailsRow(
+      body: VaultDetailsRow(
         label: 'Transaction details',
         semanticsIdentifier: VaultSemanticIds.reviewTransactionDetails,
         child: SpendReviewBody(
@@ -665,7 +665,7 @@ void _assertExpectedCatalogState(WidgetTester tester, String id) {
       findsOneWidget,
       reason: id,
     );
-    expect(find.byType(HazeStatusPanel), findsOneWidget, reason: id);
+    expect(find.byType(VaultStatusPanel), findsOneWidget, reason: id);
     expect(find.text('Details for support'), findsOneWidget, reason: id);
     return;
   }
@@ -691,21 +691,21 @@ void _assertExpectedCatalogState(WidgetTester tester, String id) {
     if (id == 'request-error-wrong-network') {
       expect(
         tester
-            .widget<HazeButton>(
-              vaultControlAncestor<HazeButton>(VaultSemanticIds.settingsEntry),
+            .widget<VaultButton>(
+              vaultControlAncestor<VaultButton>(VaultSemanticIds.settingsEntry),
             )
             .kind,
-        HazeButtonKind.primary,
+        VaultButtonKind.primary,
       );
       expect(
         tester
-            .widget<HazeButton>(
-              vaultControlAncestor<HazeButton>(
+            .widget<VaultButton>(
+              vaultControlAncestor<VaultButton>(
                 VaultSemanticIds.actionCloseRequest,
               ),
             )
             .kind,
-        HazeButtonKind.secondary,
+        VaultButtonKind.secondary,
       );
     }
     expect(find.text('Restart Vizor Vault'), findsNothing, reason: id);
@@ -1509,11 +1509,11 @@ void main() {
             final toggle = find.descendant(
               of: control,
               matching: find.byWidgetPredicate(
-                (widget) => widget is HazeSettingsToggle,
+                (widget) => widget is VaultToggle,
               ),
             );
             expect(toggle, findsOneWidget, reason: state);
-            final switchWidget = tester.widget<HazeSettingsToggle>(toggle);
+            final switchWidget = tester.widget<VaultToggle>(toggle);
             expect(switchWidget.value, state != 'off', reason: state);
             final thumbBounds = tester.getRect(toggle);
             expect(thumbBounds.width, greaterThan(0), reason: state);

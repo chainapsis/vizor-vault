@@ -4,8 +4,8 @@ import 'design_tokens.dart';
 import 'balanced_title.dart';
 
 /// Fits whole status-title words before allowing breaks at the body-size floor.
-class HazeStatusTitle extends StatelessWidget {
-  const HazeStatusTitle(
+class VaultStatusTitle extends StatelessWidget {
+  const VaultStatusTitle(
     this.title, {
     super.key,
     this.color,
@@ -19,7 +19,7 @@ class HazeStatusTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final style = DefaultTextStyle.of(context).style.merge(
-      HazeType.status.copyWith(
+      VaultType.status.copyWith(
         color: color ?? Theme.of(context).colorScheme.onSurface,
       ),
     );

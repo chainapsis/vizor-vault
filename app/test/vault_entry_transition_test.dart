@@ -66,7 +66,7 @@ void main() {
     (tester) async {
       await tester.pumpWidget(page());
       await tester.pump();
-      await tester.pump(HazeMotion.paperReveal);
+      await tester.pump(VaultMotion.paperReveal);
       await tester.pump(const Duration(milliseconds: 16));
       expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
       expect(
@@ -112,7 +112,7 @@ void main() {
     await tester.pumpWidget(page(serial: 2));
     expect(find.byKey(const ValueKey('vault-entry-reveal')), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(HazeMotion.paperReveal);
+    await tester.pump(VaultMotion.paperReveal);
     expect(tester.takeException(), isNull);
   });
 

@@ -331,15 +331,15 @@ Future<List<Map<String, Object?>>> captureCatalogDetailsSheets(
   for (final offset in offsets) {
     position?.jumpTo(offset);
     await tester.pump();
-    final rows = find.byType(HazeDetailsRow).evaluate().toList();
+    final rows = find.byType(VaultDetailsRow).evaluate().toList();
     for (final element in rows) {
-      final row = element.widget as HazeDetailsRow;
+      final row = element.widget as VaultDetailsRow;
       if (capturedLabels.contains(row.label)) continue;
       // Insets and lazy-list scrolling rebuild row widgets after a sheet closes.
       // Resolve the current row by its public label rather than a stale instance.
       final rowFinder = find
           .byWidgetPredicate(
-            (widget) => widget is HazeDetailsRow && widget.label == row.label,
+            (widget) => widget is VaultDetailsRow && widget.label == row.label,
           )
           .first;
       await tester.ensureVisible(rowFinder);

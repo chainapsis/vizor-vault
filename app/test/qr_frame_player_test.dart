@@ -80,7 +80,7 @@ Widget _responseHost({
               playing: playing,
               onTogglePlaying: onTogglePlaying ?? () {},
               onNext: onNext ?? () {},
-              plate: HazeQrPlate(
+              plate: VaultQrPlate(
                 size: side,
                 padding: 20,
                 child: const ColoredBox(

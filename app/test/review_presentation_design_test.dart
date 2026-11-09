@@ -148,8 +148,8 @@ void main() {
       for (final bold in [false, true]) {
         for (final inset
             in viewport.textScale > 1
-                ? [HazeSpacing.pageInset(viewport.size.width), 24.0]
-                : [HazeSpacing.pageInset(viewport.size.width)]) {
+                ? [VaultSpacing.pageInset(viewport.size.width), 24.0]
+                : [VaultSpacing.pageInset(viewport.size.width)]) {
           testWidgets(
             'exact headline $amount bold=$bold inset=$inset at ${viewport.name}',
             (tester) async {

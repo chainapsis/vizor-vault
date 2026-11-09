@@ -118,7 +118,7 @@ void main() {
       );
       app.selectSection(AppSection.settings);
       await t.pumpAndSettle();
-      final row = t.widget<HazeSettingsRow>(
+      final row = t.widget<VaultListRow>(
         find.byKey(const ValueKey('account-avatar-setting')),
       );
       expect(row.onTap, isNotNull);
@@ -133,7 +133,7 @@ void main() {
       );
       expect(
         t
-            .widget<HazeSettingsRow>(
+            .widget<VaultListRow>(
               find.byKey(const ValueKey('account-avatar-setting')),
             )
             .onTap,
@@ -144,7 +144,7 @@ void main() {
       passphrase.selected = WalletContextKind.unavailable;
       await t.runAsync(() => app.refreshInventory());
       await t.pumpAndSettle();
-      final unavailable = t.widget<HazeSettingsRow>(
+      final unavailable = t.widget<VaultListRow>(
         find.byKey(const ValueKey('account-avatar-setting')),
       );
       expect(unavailable.value, 'Unavailable');

@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/review.dart' show formatZat;
 import 'package:vault/data/signer_network.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/app_theme.dart';
 
 import 'support/design_capture.dart';
@@ -33,22 +33,22 @@ void main() {
                           mainAxisSize: MainAxisSize.min,
                           children: requestFacts
                               ? const [
-                                  HazeRequestFactRow(
+                                  VaultRequestFactRow(
                                     label: 'Account',
                                     value: 'Account 0',
                                   ),
-                                  HazeRequestFactRow(
+                                  VaultRequestFactRow(
                                     label: 'Network',
                                     value: 'Mainnet',
                                   ),
                                 ]
                               : const [
-                                  HazeFactRow(
+                                  VaultFactRow(
                                     label: 'Account',
                                     value: 'Account 0',
                                     semanticsIdentifier: 'test-account-fact',
                                   ),
-                                  HazeFactRow(
+                                  VaultFactRow(
                                     label: 'Network',
                                     value: 'Mainnet',
                                     semanticsIdentifier: 'test-network-fact',
@@ -79,7 +79,7 @@ void main() {
               }
               final merged = find.descendant(
                 of: find.widgetWithText(
-                  requestFacts ? HazeRequestFactRow : HazeFactRow,
+                  requestFacts ? VaultRequestFactRow : VaultFactRow,
                   label,
                 ),
                 matching: find.byType(MergeSemantics),
@@ -137,7 +137,7 @@ void main() {
         MaterialApp(
           home: Builder(
             builder: (context) {
-              spans = hazeAmountSpans(context, amount);
+              spans = vaultAmountSpans(context, amount);
               return Text.rich(TextSpan(children: spans));
             },
           ),
@@ -182,7 +182,7 @@ void main() {
     expect(ScreenCopy.zecSuffix, ' TAZ');
     expect(ScreenCopy.sendAmountVerb('0.0002'), 'send 0.0002 TAZ');
 
-    await tester.pumpWidget(const MaterialApp(home: HazeAmountText(20000)));
+    await tester.pumpWidget(const MaterialApp(home: VaultAmountText(20000)));
     expect(find.text('0.0002\u00a0TAZ'), findsOneWidget);
     expect(find.bySemanticsLabel('0.0002 TAZ'), findsOneWidget);
 
@@ -190,7 +190,7 @@ void main() {
     expect(formatZat(20000), '0.0002 ZEC');
     expect(ScreenCopy.zecSuffix, ' ZEC');
     expect(ScreenCopy.sendAmountVerb('0.0002'), 'send 0.0002 ZEC');
-    await tester.pumpWidget(const MaterialApp(home: HazeAmountText(20000)));
+    await tester.pumpWidget(const MaterialApp(home: VaultAmountText(20000)));
     expect(find.text('0.0002\u00a0ZEC'), findsOneWidget);
     expect(find.bySemanticsLabel('0.0002 ZEC'), findsOneWidget);
   });

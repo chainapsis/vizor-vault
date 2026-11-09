@@ -5,7 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/settings_toggle.dart';
 import 'package:vault/ui/slide_to_approve.dart';
@@ -29,11 +29,11 @@ void main() {
           body: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              HazeButton(label: 'Try again', onPressed: () {}),
+              VaultButton(label: 'Try again', onPressed: () {}),
               const SizedBox(height: 8),
-              HazeButton(
+              VaultButton(
                 label: 'Close request',
-                kind: HazeButtonKind.secondary,
+                kind: VaultButtonKind.secondary,
                 onPressed: () {},
               ),
             ],
@@ -63,7 +63,7 @@ void main() {
             theme: theme,
             home: Scaffold(
               body: Center(
-                child: HazeSettingsToggle(
+                child: VaultToggle(
                   value: false,
                   onChanged: enabled ? (_) {} : null,
                 ),
@@ -105,10 +105,7 @@ void main() {
           tester.getRect(thumbFinder).left - tester.getRect(trackFinder).left,
           2,
         );
-        expect(
-          tester.getSize(find.byType(HazeSettingsToggle)),
-          const Size(64, 48),
-        );
+        expect(tester.getSize(find.byType(VaultToggle)), const Size(64, 48));
       }
     });
 
@@ -132,7 +129,7 @@ void main() {
                 child: StatefulBuilder(
                   builder: (context, state) {
                     update = state;
-                    return HazeSettingsToggle(
+                    return VaultToggle(
                       value: committed,
                       onChanged: requests.add,
                     );
@@ -195,7 +192,7 @@ void main() {
                 body: Center(
                   child: SizedBox(
                     width: width,
-                    child: HazeSettingsRow(
+                    child: VaultListRow(
                       label: 'Profile image',
                       value: 'Profile 06',
                       valueLayoutReferences: const [
@@ -217,7 +214,7 @@ void main() {
         );
         final label = tester.getRect(find.text('Profile image'));
         final value = tester.getRect(find.text('Profile 06'));
-        final row = tester.getRect(find.byType(HazeSettingsRow));
+        final row = tester.getRect(find.byType(VaultListRow));
         expect(value.left, label.left);
         expect(value.top, label.bottom + 4);
         expect(
@@ -252,18 +249,18 @@ void main() {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const HazeSettingsRow(
+                    const VaultListRow(
                       key: ValueKey('version-row'),
                       label: 'Version',
                       value: '0.1.0 (2026102086)',
                     ),
-                    const HazeSettingsRow(
+                    const VaultListRow(
                       key: ValueKey('upgrade-row'),
                       label: 'Supported network upgrade',
                       value: 'NU7',
                       showChevron: true,
                     ),
-                    HazeSettingsRow(
+                    VaultListRow(
                       key: const ValueKey('focus-row'),
                       label: 'Network',
                       value: 'Mainnet',
@@ -321,7 +318,7 @@ void main() {
                   key: boundary,
                   child: SizedBox(
                     width: 300,
-                    child: HazeSurface(
+                    child: VaultSurface(
                       key: const ValueKey('settings-card'),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 16,
@@ -331,7 +328,7 @@ void main() {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           for (var i = 0; i < 3; i++)
-                            HazeSettingsRow(
+                            VaultListRow(
                               label: 'Row $i',
                               value: 'Value $i',
                               onTap: () => taps.add(i),
@@ -363,7 +360,7 @@ void main() {
             }))!;
         final card = t.getRect(find.byKey(const ValueKey('settings-card')));
         for (var i = 0; i < 3; i++) {
-          final row = find.widgetWithText(HazeSettingsRow, 'Row $i');
+          final row = find.widgetWithText(VaultListRow, 'Row $i');
           final ink = find.descendant(of: row, matching: find.byType(InkWell));
           final rect = t.getRect(ink);
           final y = (rect.top - card.top).round();
@@ -397,8 +394,8 @@ void main() {
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
         home: Scaffold(
-          body: HazeSurface(
-            child: HazeSettingsToggleTile(
+          body: VaultSurface(
+            child: VaultToggleTile(
               title: const Text('Option'),
               value: false,
               onChanged: (_) => changes++,
@@ -410,7 +407,7 @@ void main() {
     await t.tap(find.text('Option'));
     await t.pumpAndSettle();
     expect(changes, 1);
-    await t.tap(find.byType(HazeSettingsToggle));
+    await t.tap(find.byType(VaultToggle));
     await t.pumpAndSettle();
     expect(changes, 2);
     expect(t.takeException(), isNull);
@@ -425,13 +422,13 @@ void main() {
         home: Scaffold(
           body: Column(
             children: [
-              const HazeFactRow(label: 'Account', value: 'Account 0'),
-              HazeSettingsRow(
+              const VaultFactRow(label: 'Account', value: 'Account 0'),
+              VaultListRow(
                 label: 'Details',
                 value: 'Secure chip',
                 onTap: () {},
               ),
-              HazeSettingsRow(
+              VaultListRow(
                 label: 'Transaction details',
                 reviewNavigation: true,
                 onTap: () {},
@@ -477,8 +474,8 @@ void main() {
           home: const Scaffold(
             body: Column(
               children: [
-                HazeCautionCard(text: 'Keep this offline.'),
-                HazeRequestFactRow(label: 'Account', value: 'Account 0'),
+                VaultCautionCard(text: 'Keep this offline.'),
+                VaultRequestFactRow(label: 'Account', value: 'Account 0'),
               ],
             ),
           ),
@@ -557,12 +554,12 @@ void main() {
         home: Scaffold(
           body: Column(
             children: [
-              HazeCloseButton(
+              VaultCloseButton(
                 onPressed: () {},
                 label: 'Close',
                 identifier: 'test.close',
               ),
-              HazeSettingsToggle(value: true, onChanged: (_) {}),
+              VaultToggle(value: true, onChanged: (_) {}),
             ],
           ),
         ),
@@ -594,7 +591,7 @@ void main() {
         MaterialApp(
           theme: buildAppTheme(brightness),
           home: Scaffold(
-            body: HazeSettingsRow(
+            body: VaultListRow(
               label: 'Remove wallet from this phone',
               destructive: true,
               onTap: () => taps++,
@@ -634,7 +631,7 @@ void main() {
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
           home: Scaffold(
-            body: HazeSettingsRow(
+            body: VaultListRow(
               label: 'Profile image',
               semanticsIdentifier: VaultSemanticIds.settingsProfileImage,
               semanticsValue: 'Profile 06',
@@ -677,22 +674,22 @@ void main() {
                 child: Scaffold(
                   appBar: AppBar(title: const Text('Settings')),
                   body: SafeArea(
-                    child: HazePage(
+                    child: VaultPage(
                       child: ListView(
                         children: [
-                          HazeSettingsRow(
+                          VaultListRow(
                             key: const ValueKey('name-row'),
                             label: 'Name',
                             value: name,
                             onTap: () => taps++,
                           ),
-                          HazeSettingsRow(
+                          VaultListRow(
                             key: const ValueKey('protection-row'),
                             label: 'Protection',
                             value: 'Secure chip',
                             onTap: () {},
                           ),
-                          const HazeSettingsRow(
+                          const VaultListRow(
                             label: 'Network',
                             value: 'Zcash testnet',
                           ),
@@ -718,7 +715,7 @@ void main() {
               edges[2],
               closeTo(
                 tester
-                    .getRect(find.widgetWithText(HazeSettingsRow, 'Network'))
+                    .getRect(find.widgetWithText(VaultListRow, 'Network'))
                     .right,
                 .1,
               ),
@@ -763,12 +760,12 @@ void main() {
         home: const Scaffold(
           body: Column(
             children: [
-              HazeScanViewport(
+              VaultScanViewport(
                 camera: SizedBox.shrink(),
                 message: 'Scan request',
                 progress: .5,
               ),
-              HazeDirectionLabel(HazeDirection.toWalletApp),
+              VaultDirectionLabel(VaultDirection.toWalletApp),
             ],
           ),
         ),
@@ -797,7 +794,7 @@ void main() {
           'decision' => const Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              HazeScopeLine(
+              VaultScopeLine(
                 labels: ['Account 0', 'Zcash testnet', 'Viewing access'],
                 cautionLabels: {'Zcash testnet'},
               ),
@@ -809,24 +806,24 @@ void main() {
               ),
             ],
           ),
-          'status' => HazeStatusPanel(
+          'status' => VaultStatusPanel(
             icon: VaultGlyph.lock,
             title: 'Your wallet could not be opened',
             message: 'Unlock this phone and try again.',
-            primary: HazeButton(
+            primary: VaultButton(
               label: 'Unlock wallet',
               semanticsIdentifier: VaultSemanticIds.settingsRecheck,
               onPressed: () => approved++,
             ),
-            secondary: HazeButton(
+            secondary: VaultButton(
               label: 'Trouble unlocking?',
-              kind: HazeButtonKind.secondary,
+              kind: VaultButtonKind.secondary,
               semanticsIdentifier: VaultSemanticIds.recoverySteps,
               onPressed: () => cancelled++,
             ),
             supportDetails: const Text('Fixed public test diagnostic'),
           ),
-          'scan' => const HazeScanViewport(
+          'scan' => const VaultScanViewport(
             camera: ColoredBox(color: Colors.black),
             message: 'Keep the QR in view until every part is received.',
             progress: 0.5,
@@ -834,7 +831,7 @@ void main() {
           'qr' => Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const SizedBox(height: 280, child: HazeQrPlate()),
+              const SizedBox(height: 280, child: VaultQrPlate()),
               const SizedBox(height: 12),
               QrPlaybackControls(
                 part: 'Part 1 of 2',
@@ -847,18 +844,18 @@ void main() {
           _ => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const HazeScopeLine(
+              const VaultScopeLine(
                 labels: ['Account 0', 'Zcash testnet'],
                 cautionLabels: {'Zcash testnet'},
               ),
               const SizedBox(height: 24),
-              HazeSettingsRow(label: 'Name', value: 'Account 0', onTap: () {}),
-              const HazeSettingsRow(label: 'Network', value: 'Zcash testnet'),
-              const HazeDetailsRow(
+              VaultListRow(label: 'Name', value: 'Account 0', onTap: () {}),
+              const VaultListRow(label: 'Network', value: 'Zcash testnet'),
+              const VaultDetailsRow(
                 label: 'Protection details',
                 child: Text('Public protection observation'),
               ),
-              HazeSettingsRow(
+              VaultListRow(
                 label: 'Remove wallet',
                 destructive: true,
                 onTap: () {},
@@ -875,7 +872,7 @@ void main() {
               home: Scaffold(
                 appBar: AppBar(title: const Text('Shared components')),
                 body: SafeArea(
-                  child: HazePage(
+                  child: VaultPage(
                     child: scene == 'decision'
                         ? SizedBox.expand(
                             child: SingleChildScrollView(child: body),
@@ -902,8 +899,8 @@ void main() {
         expect(approved, 0);
         expect(cancelled, 0);
         if (scene == 'status') {
-          final heading = tester.getRect(find.byType(HazeStatusBlock));
-          final panel = tester.getRect(find.byType(HazeStatusPanel));
+          final heading = tester.getRect(find.byType(VaultStatusBlock));
+          final panel = tester.getRect(find.byType(VaultStatusPanel));
           expect(heading.width, lessThanOrEqualTo(310));
           expect(heading.center.dx, closeTo(panel.center.dx, 1));
           expect(heading.top, lessThanOrEqualTo(viewport.size.height * 0.2));
@@ -974,7 +971,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    const primary = HazeButton(
+    const primary = VaultButton(
       label: 'Unlock wallet',
       semanticsIdentifier: VaultSemanticIds.settingsRecheck,
       onPressed: null,
@@ -983,8 +980,8 @@ void main() {
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
         home: Scaffold(
-          body: HazePage(
-            child: HazeStatusPanel(
+          body: VaultPage(
+            child: VaultStatusPanel(
               icon: VaultGlyph.lock,
               title: 'Unlock your wallet',
               message: 'Use this phone’s screen lock.',
@@ -996,11 +993,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(
-      tester.getTopLeft(find.byType(HazeStatusBlock)).dy,
+      tester.getTopLeft(find.byType(VaultStatusBlock)).dy,
       greaterThan(112),
     );
-    expect(tester.getRect(find.byType(HazeButton)).bottom, lessThan(560));
-    expect(tester.widget<HazeButton>(find.byType(HazeButton)), same(primary));
+    expect(tester.getRect(find.byType(VaultButton)).bottom, lessThan(560));
+    expect(tester.widget<VaultButton>(find.byType(VaultButton)), same(primary));
     expect(
       tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
       isNull,
@@ -1029,7 +1026,7 @@ void main() {
               body: SafeArea(
                 child: SizedBox.expand(
                   key: bodyKey,
-                  child: HazeShortStatusLayout(
+                  child: VaultShortStatusLayout(
                     child: SizedBox(key: contentKey, height: height),
                   ),
                 ),
@@ -1073,7 +1070,7 @@ void main() {
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
         home: const Scaffold(
-          body: HazeDetailsRow(
+          body: VaultDetailsRow(
             label: 'Details for support',
             semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
             child: Text('Public support code TEST-01'),
@@ -1099,15 +1096,15 @@ void main() {
           child: SizedBox(
             width: 240,
             height: 240,
-            child: HazeQrPlate(child: child),
+            child: VaultQrPlate(child: child),
           ),
         ),
       ),
     );
     await tester.pumpWidget(subject(null));
-    final preparing = tester.getRect(find.byType(HazeQrPlate));
+    final preparing = tester.getRect(find.byType(VaultQrPlate));
     await tester.pumpWidget(subject(const ColoredBox(color: Colors.black)));
-    final ready = tester.getRect(find.byType(HazeQrPlate));
+    final ready = tester.getRect(find.byType(VaultQrPlate));
     expect(ready, preparing);
     expect(ready.size, const Size(240, 240));
     expect(find.text('Preparing QR…'), findsNothing);

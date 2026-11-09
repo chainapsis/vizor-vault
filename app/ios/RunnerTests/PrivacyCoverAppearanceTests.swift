@@ -56,7 +56,7 @@ final class PrivacyCoverAppearanceTests: XCTestCase {
     UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 812))
   }
 
-  func testInstallUsesHazeGroundAndIsSynchronouslyOpaqueAndTopmost() throws {
+  func testInstallUsesVaultGroundAndIsSynchronouslyOpaqueAndTopmost() throws {
     try onMain {
       for style in [UIUserInterfaceStyle.light, .dark] {
         let rig = Rig()

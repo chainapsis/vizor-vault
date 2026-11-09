@@ -7,7 +7,7 @@ import 'copy/screen_copy.dart';
 import 'copy/model_copy.dart';
 import 'design_tokens.dart';
 import 'disclosure_row.dart';
-import 'haze_components.dart';
+import 'vault_components.dart';
 import 'review_details_components.dart';
 import 'review_route.dart';
 import 'spend_review_details.dart';
@@ -88,7 +88,7 @@ class SigningRoundReviewBody extends StatelessWidget {
             for (final (recipientIndex, output) in recipients.indexed)
               Padding(
                 key: ValueKey('round-recipient-$index-$recipientIndex'),
-                padding: const EdgeInsets.only(top: HazeSpacing.md),
+                padding: const EdgeInsets.only(top: VaultSpacing.md),
                 child: SpendRecipientSummary(
                   output: output,
                   index: recipientIndex,
@@ -150,7 +150,7 @@ class _RoundDependencies extends StatelessWidget {
     children: [
       VaultIdentifiedSemantics(
         identifier: VaultSemanticIds.reviewLinkedTransactionDetails,
-        child: HazeDisclosureRow(
+        child: VaultDisclosureRow(
           tilePadding: EdgeInsets.zero,
           childrenPadding: EdgeInsets.zero,
           expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
@@ -219,12 +219,12 @@ class _VotingRoundReviewBody extends StatelessWidget {
       ReviewSheetSection(
         title: ScreenCopy.delegationRecipient,
         children: [
-          HazeChunkedValue(
+          VaultChunkedValue(
             review.hotkeyAddress,
             semanticsLabel: ScreenCopy.delegationRecipientSemantics(
               review.hotkeyAddress,
             ),
-            style: HazeType.value.copyWith(fontSize: 14, height: 22 / 14),
+            style: VaultType.value.copyWith(fontSize: 14, height: 22 / 14),
           ),
         ],
       ),
@@ -338,11 +338,11 @@ Widget _sheetAmount(
   strong: strong,
   semanticsIdentifier: identifier,
   value: Builder(
-    builder: (context) => HazeAmountText(
+    builder: (context) => VaultAmountText(
       amount,
       key: key == null ? null : const ValueKey('review-headline-number'),
       textAlign: TextAlign.end,
-      style: HazeType.value.copyWith(
+      style: VaultType.value.copyWith(
         color: Theme.of(context).colorScheme.onSurface,
         fontSize: 14,
         height: 22 / 14,

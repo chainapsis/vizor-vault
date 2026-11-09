@@ -11,7 +11,7 @@ import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_problem.dart';
@@ -229,7 +229,7 @@ void main() {
               await tester.pumpAndSettle();
               expect(find.text('Danger'), findsOneWidget);
               expect(
-                find.ancestor(of: remove, matching: find.byType(HazeSurface)),
+                find.ancestor(of: remove, matching: find.byType(VaultSurface)),
                 findsOneWidget,
               );
             }

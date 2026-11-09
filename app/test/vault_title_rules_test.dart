@@ -6,8 +6,8 @@ import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/design_tokens.dart';
-import 'package:vault/ui/haze_components.dart';
-import 'package:vault/ui/haze_status_title.dart';
+import 'package:vault/ui/vault_components.dart';
+import 'package:vault/ui/vault_status_title.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/retirement_screen.dart';
 import 'package:vault/ui/reveal_consent.dart';
@@ -32,14 +32,14 @@ void main() {
         theme: buildAppTheme(Brightness.light),
         home: const Scaffold(
           body: Center(
-            child: SizedBox(width: 358, child: HazeStatusTitle(title)),
+            child: SizedBox(width: 358, child: VaultStatusTitle(title)),
           ),
         ),
       ),
     );
     final p = tester.renderObject<RenderParagraph>(
       find.descendant(
-        of: find.byType(HazeStatusTitle),
+        of: find.byType(VaultStatusTitle),
         matching: find.byType(RichText),
       ),
     );
@@ -57,7 +57,7 @@ void main() {
     expect(first.single.top, lessThan(second.single.top));
     expect(p.text.toPlainText(), title);
     expect(p.text.style!.fontSize, 28);
-    expect(p.text.style!.height, HazeType.status.height);
+    expect(p.text.style!.height, VaultType.status.height);
     expect(
       p.getBoxesForSelection(
         const TextSelection(baseOffset: 0, extentOffset: title.length),
@@ -81,14 +81,14 @@ void main() {
         theme: buildAppTheme(Brightness.light),
         home: Builder(
           builder: (context) => Scaffold(
-            appBar: hazeAppBar(
+            appBar: vaultAppBar(
               context,
               title: const Text(
                 'Review transactions',
                 key: ValueKey('title'),
                 semanticsIdentifier: 'public-title',
               ),
-              trailing: HazeCloseButton(
+              trailing: VaultCloseButton(
                 onPressed: () => closed++,
                 label: 'Close',
                 identifier: 'public-close',
@@ -114,7 +114,7 @@ void main() {
       ),
       hasLength(1),
     );
-    expect(p.text.style!.fontFamily, HazeType.brandFamily);
+    expect(p.text.style!.fontFamily, VaultType.brandFamily);
     expect(p.text.style!.fontSize, inInclusiveRange(16, 24));
     expect(tester.widget<AppBar>(find.byType(AppBar)).toolbarHeight, 112);
     expect(tester.getSize(vaultControl('public-close')), const Size(44, 44));
@@ -205,7 +205,7 @@ void main() {
           find.descendant(of: find.byType(AppBar), matching: find.byType(Text)),
           findsNothing,
         );
-        expect(find.byType(HazeStatusTitle), findsOneWidget);
+        expect(find.byType(VaultStatusTitle), findsOneWidget);
         if (retirement) {
           expect(vaultControl(VaultSemanticIds.retirementKeep), findsOneWidget);
           await tester.tap(vaultControl(VaultSemanticIds.retirementKeep));

@@ -19,7 +19,7 @@ import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/model_copy.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
@@ -35,7 +35,7 @@ import 'support/passphrase_fakes.dart';
 const _externalTitle = 'Receive address verified';
 
 Finder _chunkedAddress(String address) => find.byWidgetPredicate(
-  (widget) => widget is HazeChunkedValue && widget.value == address,
+  (widget) => widget is VaultChunkedValue && widget.value == address,
 );
 
 AddressVerification _verification(
@@ -211,8 +211,8 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          final block = tester.widget<HazeStatusBlock>(
-            find.byType(HazeStatusBlock),
+          final block = tester.widget<VaultStatusBlock>(
+            find.byType(VaultStatusBlock),
           );
           final body = hasReason
               ? controllerMessageText(controller.message!)
@@ -758,7 +758,7 @@ void main() {
       );
       expect(
         spoken,
-        contains(HazeChunkedValue.groups(address).take(2).join(' ')),
+        contains(VaultChunkedValue.groups(address).take(2).join(' ')),
       );
       final verification = controller.verification;
       await tester.scrollUntilVisible(

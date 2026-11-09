@@ -8,7 +8,7 @@ import 'action_dock.dart';
 import 'copy/controller_copy.dart';
 import 'copy/controller_messages.dart';
 import 'copy/screen_copy.dart';
-import 'haze_motion.dart';
+import 'vault_motion.dart';
 import 'qr_camera.dart';
 import 'request_controller.dart';
 import 'shared_scan_layout.dart';
@@ -84,14 +84,14 @@ final class UnifiedScanScreen extends StatelessWidget {
         onCancel: onExit,
         cancelEnabled: controller.phase != UnifiedScanPhase.closing,
         bottomNavigationBar: cameraRetry
-            ? HazeActionDock(
+            ? VaultActionDock(
                 child: Column(
                   spacing: 8,
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (permissionDenied && onOpenApplicationSettings != null)
-                      HazeButton(
+                      VaultButton(
                         label: ScreenCopy.openSettings,
                         semanticsIdentifier:
                             VaultSemanticIds.actionOpenSettings,
@@ -99,15 +99,15 @@ final class UnifiedScanScreen extends StatelessWidget {
                           onOpenApplicationSettings!,
                         ),
                       ),
-                    HazeButton(
+                    VaultButton(
                       label: ScreenCopy.tryAgain,
                       semanticsIdentifier: VaultSemanticIds.actionRetry,
                       onPressed: controller.canStart ? controller.start : null,
                     ),
-                    HazeButton(
+                    VaultButton(
                       label: ScreenCopy.close,
                       semanticsIdentifier: VaultSemanticIds.actionClose,
-                      kind: HazeButtonKind.secondary,
+                      kind: VaultButtonKind.secondary,
                       onPressed: onExit,
                     ),
                   ],
@@ -176,7 +176,7 @@ class _IdleCamera extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      HazePageTransition.entryCompleteOf(context)
+      VaultPageTransition.entryCompleteOf(context)
       ? const ColoredBox(color: AppColors.darkBase)
       : _entryCameraPlaceholder;
 }
@@ -202,7 +202,7 @@ class _EntryCameraState extends State<_EntryCamera> {
 
   @override
   Widget build(BuildContext context) {
-    _entered = _entered || HazePageTransition.entryCompleteOf(context);
+    _entered = _entered || VaultPageTransition.entryCompleteOf(context);
     return _entered
         ? QrCameraSurface(
             handle: widget.handle,

@@ -97,8 +97,8 @@ import 'package:flutter/material.dart';
 }
 
 /// Preserves the caller's text identity and properties inside a balanced header.
-class HazeBalancedHeaderTitle extends StatelessWidget {
-  const HazeBalancedHeaderTitle(this.title, {super.key});
+class VaultBalancedHeaderTitle extends StatelessWidget {
+  const VaultBalancedHeaderTitle(this.title, {super.key});
   final Text title;
 
   @override

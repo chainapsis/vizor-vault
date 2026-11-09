@@ -4,7 +4,7 @@ import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/spend_review.dart';
 import 'package:vault/data/transparent_operation_review.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/transparent_operation_review_body.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
@@ -372,7 +372,7 @@ void main() {
     expect(find.text('Transparent'), findsWidgets);
     expect(
       find.byWidgetPredicate(
-        (w) => w is HazeChunkedValue && w.value == review.recipient!.address,
+        (w) => w is VaultChunkedValue && w.value == review.recipient!.address,
       ),
       findsOneWidget,
     );
@@ -500,7 +500,7 @@ void main() {
     expect(findVaultIcon(VaultGlyph.arrowOutward), findsNothing);
     expect(
       find.byWidgetPredicate(
-        (widget) => widget is HazeAmountText && widget.amount == 1000,
+        (widget) => widget is VaultAmountText && widget.amount == 1000,
       ),
       findsWidgets,
     );

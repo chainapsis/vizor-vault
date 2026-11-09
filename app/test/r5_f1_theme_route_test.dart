@@ -258,7 +258,7 @@ void main() {
             );
           case 'Details':
             unawaited(
-              showHazeDetailsSheet<void>(
+              showVaultDetailsSheet<void>(
                 rootContext,
                 title: 'Public details',
                 child: const Text('Public fixture information'),

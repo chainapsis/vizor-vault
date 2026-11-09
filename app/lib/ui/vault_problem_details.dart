@@ -6,7 +6,7 @@ import '../data/signer_network.dart';
 import 'copy/screen_copy.dart';
 import 'copy/shell_copy.dart';
 import 'design_tokens.dart';
-import 'haze_components.dart';
+import 'vault_components.dart';
 import 'vault_problem.dart';
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
@@ -22,9 +22,9 @@ class VaultProblemDetails extends StatelessWidget {
     final details = content(problem);
     return details == null
         ? const SizedBox.shrink()
-        : HazeSurface(
-            padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.md),
-            child: HazeDetailsRow(
+        : VaultSurface(
+            padding: const EdgeInsets.symmetric(horizontal: VaultSpacing.md),
+            child: VaultDetailsRow(
               label: ScreenCopy.detailsForSupport,
               semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
               child: details,

@@ -7,7 +7,7 @@ import 'app_theme.dart';
 import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
-import 'haze_components.dart';
+import 'vault_components.dart';
 import 'review_details_components.dart';
 import 'review_route.dart';
 import 'task_components.dart';
@@ -38,12 +38,12 @@ class IndependentBatchReviewBody extends StatelessWidget {
         action: ScreenCopy.send,
         amountZat: review.totalRecipientZat,
       ),
-      const SizedBox(height: HazeSpacing.md),
+      const SizedBox(height: VaultSpacing.md),
       Text(
         ScreenCopy.transactionCount(review.items.length),
         style: Theme.of(context).textTheme.titleMedium,
       ),
-      const SizedBox(height: HazeSpacing.sm),
+      const SizedBox(height: VaultSpacing.sm),
       for (final (index, item) in review.items.indexed) ...[
         VerifiedRecipient(
           key: ValueKey('independent-batch-recipient-$index'),
@@ -68,19 +68,22 @@ class IndependentBatchReviewBody extends StatelessWidget {
           showAmountAndPool: true,
           asCard: true,
         ),
-        const SizedBox(height: HazeSpacing.md),
+        const SizedBox(height: VaultSpacing.md),
       ],
-      HazeFactRow(
+      VaultFactRow(
         label: ScreenCopy.networkFee,
-        valueChild: HazeAmountText(review.totalFeeZat, style: HazeType.value),
+        valueChild: VaultAmountText(review.totalFeeZat, style: VaultType.value),
       ),
       if (review.feeAboveStandard) const NetworkFeeWarning(),
-      HazeFactRow(
+      VaultFactRow(
         label: ScreenCopy.intentTotal,
-        valueChild: HazeAmountText(review.totalDebitZat, style: HazeType.value),
+        valueChild: VaultAmountText(
+          review.totalDebitZat,
+          style: VaultType.value,
+        ),
       ),
-      const SizedBox(height: HazeSpacing.lg),
-      HazeDetailsRow(
+      const SizedBox(height: VaultSpacing.lg),
+      VaultDetailsRow(
         label: ScreenCopy.transactionDetails,
         reviewNavigation: true,
         leading: const VaultIcon(VaultGlyph.list),
@@ -133,15 +136,15 @@ class IndependentBatchTransactionDetails extends StatelessWidget {
           value: ScreenCopy.expiryValue(item.expiryHeight),
         ),
         if (item.external['memo_kind'] == 'arbitrary') ...[
-          const SizedBox(height: HazeSpacing.sm),
+          const SizedBox(height: VaultSpacing.sm),
           const Text(ScreenCopy.rawMemoBytes),
           ReviewMemoBytes(rawHex: item.memoHex, outputIndex: index),
         ],
         if (index + 1 < review.items.length)
-          const SizedBox(height: HazeSpacing.lg),
+          const SizedBox(height: VaultSpacing.lg),
       ],
       if (showSigningAccount) ...[
-        const SizedBox(height: HazeSpacing.lg),
+        const SizedBox(height: VaultSpacing.lg),
         ReviewSigningAccountFacts(
           accountLabel: accountName.signingLabel,
           networkLabel: _networkLabel(review.network),
@@ -170,7 +173,7 @@ class _BatchDetailFactRow extends StatelessWidget {
     constraints: const BoxConstraints(minHeight: 48),
     child: Padding(
       padding: const EdgeInsets.symmetric(vertical: 12),
-      child: HazeFactRow(
+      child: VaultFactRow(
         label: label,
         labelStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
           color: context.secondaryText,
@@ -185,9 +188,9 @@ class _BatchDetailFactRow extends StatelessWidget {
         ),
         valueChild: amountZat == null
             ? null
-            : HazeAmountText(
+            : VaultAmountText(
                 amountZat!,
-                style: HazeType.value.copyWith(
+                style: VaultType.value.copyWith(
                   color: Theme.of(context).colorScheme.onSurface,
                   fontSize: 14,
                 ),

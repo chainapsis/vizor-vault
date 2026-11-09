@@ -9,7 +9,7 @@ import 'package:flutter/services.dart';
 import 'copy/screen_copy.dart';
 import 'copy/model_copy.dart';
 import 'design_tokens.dart';
-import 'haze_components.dart';
+import 'vault_components.dart';
 import 'scroll_affordance.dart';
 import 'vault_semantic_ids.dart';
 import 'vault_identified_semantics.dart';
@@ -98,7 +98,7 @@ class WelcomeScreen extends StatelessWidget {
                                         child: Text(
                                           ScreenCopy.productName,
                                           textAlign: TextAlign.center,
-                                          style: HazeType.brand.copyWith(
+                                          style: VaultType.brand.copyWith(
                                             fontSize: 44,
                                             height: 48 / 44,
                                             letterSpacing: -.8,
@@ -119,7 +119,7 @@ class WelcomeScreen extends StatelessWidget {
                                       ),
                                       if (kSignerNetwork == 'testnet') ...[
                                         const SizedBox(height: 12),
-                                        HazeScopeLine(
+                                        VaultScopeLine(
                                           labels: [
                                             signerNetworkState
                                                 .signerNetworkLabel,
@@ -138,7 +138,7 @@ class WelcomeScreen extends StatelessWidget {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     if (notice case final message?) ...[
-                                      HazeSurface(
+                                      VaultSurface(
                                         child: Column(
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
@@ -176,11 +176,13 @@ class WelcomeScreen extends StatelessWidget {
                                               horizontal: 24,
                                               vertical: 12,
                                             ),
-                                            textStyle: HazeType.action.copyWith(
-                                              fontFamily: HazeType.brandFamily,
-                                              fontSize: 19,
-                                              fontWeight: FontWeight.w400,
-                                            ),
+                                            textStyle: VaultType.action
+                                                .copyWith(
+                                                  fontFamily:
+                                                      VaultType.brandFamily,
+                                                  fontSize: 19,
+                                                  fontWeight: FontWeight.w400,
+                                                ),
                                           ),
                                           onPressed: onCreate,
                                           child: const Text(
@@ -190,7 +192,7 @@ class WelcomeScreen extends StatelessWidget {
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(height: HazeSpacing.xs),
+                                    const SizedBox(height: VaultSpacing.xs),
                                     SizedBox(
                                       width: 272,
                                       child: VaultIdentifiedSemantics(
@@ -213,11 +215,13 @@ class WelcomeScreen extends StatelessWidget {
                                               horizontal: 24,
                                               vertical: 12,
                                             ),
-                                            textStyle: HazeType.action.copyWith(
-                                              fontFamily: HazeType.brandFamily,
-                                              fontSize: 19,
-                                              fontWeight: FontWeight.w400,
-                                            ),
+                                            textStyle: VaultType.action
+                                                .copyWith(
+                                                  fontFamily:
+                                                      VaultType.brandFamily,
+                                                  fontSize: 19,
+                                                  fontWeight: FontWeight.w400,
+                                                ),
                                           ),
                                           onPressed: onRestore,
                                           child: const Text(

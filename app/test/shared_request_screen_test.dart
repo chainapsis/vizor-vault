@@ -20,7 +20,7 @@ import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/copy/controller_messages.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/lazy_qr_frame_player.dart';
 import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/review_details_components.dart';
@@ -885,7 +885,7 @@ Future<void> _captureVault2064SendDetails(
       of: sheet,
       matching: find.byWidgetPredicate(
         (widget) =>
-            widget is HazeChunkedValue &&
+            widget is VaultChunkedValue &&
             widget.value == review.payments.single.address,
       ),
     ),
@@ -1371,7 +1371,7 @@ void main() {
         find.descendant(of: find.byType(AppBar), matching: close),
         findsOneWidget,
       );
-      expect(find.byType(HazeCloseButton), findsOneWidget);
+      expect(find.byType(VaultCloseButton), findsOneWidget);
       expect(find.byType(OutlinedButton), findsNothing);
       expect(tester.getSemantics(close).label, ScreenCopy.cancelRequest);
       final button = vaultControlDescendant<IconButton>(
@@ -2052,7 +2052,7 @@ void main() {
       ),
     );
     await _pumpFrames(tester);
-    expect(find.byType(HazeCloseButton), findsOneWidget);
+    expect(find.byType(VaultCloseButton), findsOneWidget);
     expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
     expect(vaultControl(VaultSemanticIds.requestCancel), findsNothing);
     await tester.tap(
@@ -2642,7 +2642,7 @@ void main() {
       expect(find.text(title), findsOneWidget);
       expect(
         find.descendant(
-          of: find.byType(HazeStatusPanel),
+          of: find.byType(VaultStatusPanel),
           matching: findVaultIcon(icon),
         ),
         findsOneWidget,
@@ -2838,10 +2838,10 @@ void main() {
           await tester.ensureVisible(address);
           await _pumpFrames(tester);
           expect(address.hitTestable(), findsOneWidget);
-          final full = tester.widget<HazeChunkedValue>(
+          final full = tester.widget<VaultChunkedValue>(
             find.descendant(
               of: address,
-              matching: find.byType(HazeChunkedValue),
+              matching: find.byType(VaultChunkedValue),
             ),
           );
           expect(full.semanticsLabel, ScreenCopy.fullAddress(full.value));
@@ -3253,7 +3253,7 @@ void main() {
         of: sheet,
         matching: find.byWidgetPredicate(
           (widget) =>
-              widget is HazeChunkedValue &&
+              widget is VaultChunkedValue &&
               widget.value == review.payments.single.address,
         ),
       ),
@@ -3311,10 +3311,10 @@ void main() {
     expect(feeLabel.style!.fontSize, 15);
     expect(feeLabel.style!.fontWeight, FontWeight.w400);
     expect(feeLabel.style!.color, AppColors.lightSecondary);
-    final feeValue = tester.widget<HazeAmountText>(
+    final feeValue = tester.widget<VaultAmountText>(
       find.descendant(
         of: find.byKey(const ValueKey('single-send-fee-0')),
-        matching: find.byType(HazeAmountText),
+        matching: find.byType(VaultAmountText),
       ),
     );
     expect(feeValue.style!.fontFamily, 'Geist Mono');
@@ -3608,10 +3608,10 @@ void main() {
           final recipient = find.byKey(
             const ValueKey('verified-value-output-address-0'),
           );
-          final chunked = tester.widget<HazeChunkedValue>(
+          final chunked = tester.widget<VaultChunkedValue>(
             find.descendant(
               of: recipient,
-              matching: find.byType(HazeChunkedValue),
+              matching: find.byType(VaultChunkedValue),
             ),
           );
           expect(chunked.value, address);
@@ -3823,12 +3823,12 @@ void main() {
     await _pumpFrames(tester);
     final settingsButton = find.byWidgetPredicate(
       (w) =>
-          w is HazeButton &&
+          w is VaultButton &&
           w.semanticsIdentifier == VaultSemanticIds.settingsEntry,
     );
     final closeButton = find.byWidgetPredicate(
       (w) =>
-          w is HazeButton &&
+          w is VaultButton &&
           w.semanticsIdentifier == VaultSemanticIds.actionCloseRequest,
     );
     expect(
@@ -3872,12 +3872,12 @@ void main() {
       expect(find.text('Open Vault settings').hitTestable(), findsOneWidget);
       final settingsButton = find.byWidgetPredicate(
         (w) =>
-            w is HazeButton &&
+            w is VaultButton &&
             w.semanticsIdentifier == VaultSemanticIds.settingsEntry,
       );
       final closeButton = find.byWidgetPredicate(
         (w) =>
-            w is HazeButton &&
+            w is VaultButton &&
             w.semanticsIdentifier == VaultSemanticIds.actionCloseRequest,
       );
       expect(

@@ -206,7 +206,7 @@ void main() {
         }
         expect(
           t
-              .widget<HazeButton>(find.byKey(const ValueKey('avatar-save')))
+              .widget<VaultButton>(find.byKey(const ValueKey('avatar-save')))
               .onPressed,
           isNull,
         );

@@ -9,7 +9,7 @@ import 'package:vault/data/account_display_name.dart';
 import 'package:vault/ui/signing_intent_review.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/review_details_components.dart';
 import 'package:vault/ui/review_presentation.dart';
 import 'package:vault/ui/slide_to_approve.dart';
@@ -79,7 +79,7 @@ void main() {
             theme: buildAppTheme(brightness),
             home: Builder(
               builder: (context) => Scaffold(
-                appBar: hazeAppBar(context, title: const Text('Review send')),
+                appBar: vaultAppBar(context, title: const Text('Review send')),
                 body: SingleChildScrollView(
                   padding: const EdgeInsets.all(24),
                   child: SigningIntentReview(

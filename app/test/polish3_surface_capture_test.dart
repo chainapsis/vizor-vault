@@ -8,7 +8,7 @@ import 'package:vault/data/retirement_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_problem.dart';
@@ -107,7 +107,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.text('Account 0'), findsOneWidget);
-      expect(find.byType(HazeZcashSeal), findsNothing);
+      expect(find.byType(VaultZcashSeal), findsNothing);
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,

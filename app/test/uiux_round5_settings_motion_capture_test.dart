@@ -131,8 +131,8 @@ String? _color(Color? value) =>
     value?.toARGB32().toRadixString(16).padLeft(8, '0');
 Map<String, Object?> _renderState(WidgetTester tester, AppController app) {
   final rows = <Map<String, Object?>>[];
-  for (final element in find.byType(HazeSettingsRow).evaluate()) {
-    final row = element.widget as HazeSettingsRow;
+  for (final element in find.byType(VaultListRow).evaluate()) {
+    final row = element.widget as VaultListRow;
     final labels = find.descendant(
       of: find.byWidget(row),
       matching: find.byType(RichText),
@@ -157,8 +157,8 @@ Map<String, Object?> _renderState(WidgetTester tester, AppController app) {
     });
   }
   final switches = <Map<String, Object?>>[];
-  for (final element in find.byType(HazeSettingsToggle).evaluate()) {
-    final toggle = element.widget as HazeSettingsToggle;
+  for (final element in find.byType(VaultToggle).evaluate()) {
+    final toggle = element.widget as VaultToggle;
     final control = find.byWidget(toggle);
     final thumb = tester.widget<Container>(
       find.descendant(
@@ -301,17 +301,14 @@ void main() {
           ),
         );
         final toggle = scenario.startsWith('qr-')
-            ? find.descendant(
-                of: control,
-                matching: find.byType(HazeSettingsToggle),
-              )
+            ? find.descendant(of: control, matching: find.byType(VaultToggle))
             : control;
         expect(toggle, findsOneWidget);
         await tester.ensureVisible(toggle);
         await tester.pumpAndSettle();
         expect(app.busy, isFalse);
         final idleLabels = tester
-            .widgetList<HazeSettingsRow>(find.byType(HazeSettingsRow))
+            .widgetList<VaultListRow>(find.byType(VaultListRow))
             .map((row) => row.label)
             .toSet();
         final start = binding.clock.now();
@@ -363,8 +360,8 @@ void main() {
                   .onPressed,
               isNull,
             );
-            final rows = tester.widgetList<HazeSettingsRow>(
-              find.byType(HazeSettingsRow),
+            final rows = tester.widgetList<VaultListRow>(
+              find.byType(VaultListRow),
             );
             expect(
               rows.map((row) => row.label).toSet(),

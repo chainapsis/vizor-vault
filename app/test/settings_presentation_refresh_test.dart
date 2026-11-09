@@ -87,13 +87,13 @@ void main() {
                     builder: (context, state) {
                       update = state;
                       if (tiled) {
-                        return HazeSettingsToggleTile(
+                        return VaultToggleTile(
                           title: const Text('Preference'),
                           value: value,
                           onChanged: enabled ? requests.add : null,
                         );
                       }
-                      return HazeSettingsToggle(
+                      return VaultToggle(
                         value: value,
                         onChanged: enabled ? requests.add : null,
                       );
@@ -103,10 +103,10 @@ void main() {
               ),
             ),
           );
-          final control = find.byType(HazeSettingsToggle);
+          final control = find.byType(VaultToggle);
           await tester.tap(control);
           expect(requests, [true]);
-          expect(tester.widget<HazeSettingsToggle>(control).value, isFalse);
+          expect(tester.widget<VaultToggle>(control).value, isFalse);
           await tester.sendKeyEvent(LogicalKeyboardKey.tab);
           await tester.pump();
           await tester.sendKeyEvent(LogicalKeyboardKey.space);
@@ -132,7 +132,7 @@ void main() {
           expect(disabled.flagsCollection.isToggled, Tristate.isTrue);
           expect(disabled.flagsCollection.isEnabled, Tristate.isFalse);
           expect(disabled.hasAction(SemanticsAction.tap), isFalse);
-          expect(tester.widget<HazeSettingsToggle>(control).onChanged, isNull);
+          expect(tester.widget<VaultToggle>(control).onChanged, isNull);
           await tester.tap(control);
           await tester.drag(control, const Offset(-30, 0));
           await tester.sendKeyEvent(LogicalKeyboardKey.space);
@@ -227,7 +227,7 @@ void main() {
       await Scrollable.ensureVisible(tester.element(tile), alignment: 1);
       await tester.pumpAndSettle();
       if (setting == 'network') {
-        final original = tester.widget<HazeSettingsRow>(tile);
+        final original = tester.widget<VaultListRow>(tile);
         expect(original.onTap, isNotNull);
         final geometry = tester.getRect(tile);
         final otherGeometry = tester.getRect(find.byKey(otherKey));
@@ -237,7 +237,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
         expect(app.busy, isTrue);
-        final pending = tester.widget<HazeSettingsRow>(tile);
+        final pending = tester.widget<VaultListRow>(tile);
         expect(pending.onTap, isNull);
         expect(pending.value, original.value);
         final semantics = tester.getSemantics(tile).getSemanticsData();
@@ -248,7 +248,7 @@ void main() {
         expect(tester.getRect(find.byKey(otherKey)), otherGeometry);
         nativeReply.completeError(PlatformException(code: 'vault_cancelled'));
         await tester.pumpAndSettle();
-        final cancelled = tester.widget<HazeSettingsRow>(tile);
+        final cancelled = tester.widget<VaultListRow>(tile);
         expect(cancelled.onTap, isNotNull);
         expect(cancelled.value, original.value);
         expect(app.busy, isFalse);
@@ -256,11 +256,8 @@ void main() {
         expect(tester.getRect(find.byKey(otherKey)), otherGeometry);
         return;
       }
-      final own = find.descendant(
-        of: tile,
-        matching: find.byType(HazeSettingsToggle),
-      );
-      final before = tester.widget<HazeSettingsToggle>(own);
+      final own = find.descendant(of: tile, matching: find.byType(VaultToggle));
+      final before = tester.widget<VaultToggle>(own);
       final originalValue = before.value;
       expect(before.onChanged, isNotNull);
       final geometry = tester.getRect(tile);
@@ -268,7 +265,7 @@ void main() {
       await tester.tap(own);
       await tester.pump();
       expect(app.busy, isTrue);
-      final pending = tester.widget<HazeSettingsToggle>(own);
+      final pending = tester.widget<VaultToggle>(own);
       expect(pending.onChanged, isNull);
       expect(pending.value, originalValue);
       final semantics = tester.getSemantics(own).getSemanticsData();
@@ -342,7 +339,7 @@ void main() {
         );
       }
       await tester.pumpAndSettle();
-      final cancelled = tester.widget<HazeSettingsToggle>(own);
+      final cancelled = tester.widget<VaultToggle>(own);
       expect(cancelled.onChanged, isNotNull);
       expect(cancelled.value, originalValue);
       expect(app.busy, isFalse);

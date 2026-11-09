@@ -323,7 +323,7 @@ void main() {
                 .map((v) => v.avatar?.id)
                 .toList();
             final row = t
-                .widgetList<HazeSettingsRow>(find.byType(HazeSettingsRow))
+                .widgetList<VaultListRow>(find.byType(VaultListRow))
                 .where((r) => r.label == 'Profile image')
                 .firstOrNull;
             final frame = <String, Object?>{

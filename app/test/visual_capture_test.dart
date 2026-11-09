@@ -154,7 +154,7 @@ void _expectActionPlacement(WidgetTester tester, List<String> labels) {
     expect(finder, findsWidgets, reason: label);
     final dock = find.ancestor(
       of: finder.first,
-      matching: find.byType(HazeActionDock),
+      matching: find.byType(VaultActionDock),
     );
     expect(
       isInScrollableFlow(tester, finder.first),

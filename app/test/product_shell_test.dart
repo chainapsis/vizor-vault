@@ -1,5 +1,5 @@
 import 'package:vault/ui/settings_toggle.dart';
-import 'package:vault/ui/haze_motion.dart';
+import 'package:vault/ui/vault_motion.dart';
 import 'package:vault/ui/unified_scan_screen.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/copy/app_messages.dart';
@@ -23,7 +23,7 @@ import 'package:vault/main.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/task_components.dart';
-import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/unified_scan_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/product_shell.dart';
@@ -961,7 +961,7 @@ void main() {
       160,
     );
     expect(find.text('My recovery words may be exposed'), findsNothing);
-    final row = vaultControlAncestor<HazeSettingsRow>(
+    final row = vaultControlAncestor<VaultListRow>(
       VaultSemanticIds.phraseEntry,
     );
     expect(
@@ -1229,7 +1229,7 @@ void main() {
       tester,
     ) async {
       await pumpLockedHome(tester);
-      expect(find.byType(HazeLockup), findsNothing);
+      expect(find.byType(VaultLockup), findsNothing);
       expect(find.byTooltip('Settings'), findsOneWidget);
       final account = find
           .textContaining('Account')
@@ -1405,7 +1405,7 @@ void main() {
         );
         expect(panel.top, 586);
         expect(panel.height, 258);
-        expect(find.byType(HazeHorizonBand), findsNothing);
+        expect(find.byType(VaultHorizonBand), findsNothing);
         expect(tester.takeException(), isNull);
       });
     }
@@ -1422,7 +1422,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(HazeHorizonBand), findsNothing);
+      expect(find.byType(VaultHorizonBand), findsNothing);
       expect(find.text('Scan request').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
@@ -1527,7 +1527,7 @@ void main() {
       final accountGroup = find
           .ancestor(
             of: find.byKey(const ValueKey('network-row')),
-            matching: find.byType(HazeSurface),
+            matching: find.byType(VaultSurface),
           )
           .first;
       expect(
@@ -1541,7 +1541,7 @@ void main() {
       );
       expect(
         tester
-            .widget<HazeSettingsRow>(find.byKey(const ValueKey('network-row')))
+            .widget<VaultListRow>(find.byKey(const ValueKey('network-row')))
             .value,
         'Testnet',
       );
@@ -1556,7 +1556,7 @@ void main() {
       final aboutGroup = find
           .ancestor(
             of: find.text('Version'),
-            matching: find.byType(HazeSurface),
+            matching: find.byType(VaultSurface),
           )
           .first;
       expect(
@@ -1572,7 +1572,7 @@ void main() {
       );
       expect(find.text('Security'), findsNothing);
       expect(find.text('Experimental'), findsOneWidget);
-      final experimental = tester.widget<HazeSettingsToggleTile>(
+      final experimental = tester.widget<VaultToggleTile>(
         find.byKey(const ValueKey('one-time-address-verification-switch')),
       );
       expect(experimental.value, isFalse);
@@ -1604,7 +1604,7 @@ void main() {
       expect(
         tester
             .getSize(
-              vaultControlAncestor<HazeSettingsRow>(
+              vaultControlAncestor<VaultListRow>(
                 VaultSemanticIds.retirementEntry,
               ),
             )
@@ -1653,7 +1653,7 @@ void main() {
           ),
         );
         await tester.pump(const Duration(milliseconds: 220));
-        final toggle = tester.widget<HazeSettingsToggleTile>(
+        final toggle = tester.widget<VaultToggleTile>(
           find.byKey(const ValueKey('one-time-address-verification-switch')),
         );
         expect(toggle.value, isFalse);
@@ -2046,7 +2046,7 @@ void main() {
             );
           }
           expect(find.text('Open connection settings'), findsNothing);
-          expect(find.byType(HazeDetailsRow), findsNothing);
+          expect(find.byType(VaultDetailsRow), findsNothing);
           expect(find.text('Install current OS updates'), findsOneWidget);
           expect(find.text('Prepare a private space'), findsOneWidget);
           expect(service.reads, 0);
@@ -2218,7 +2218,7 @@ void main() {
         );
         expect(
           find.descendant(
-            of: find.widgetWithText(HazeFactRow, 'USB debugging'),
+            of: find.widgetWithText(VaultFactRow, 'USB debugging'),
             matching: find.text('Check manually'),
           ),
           findsOneWidget,
@@ -2504,7 +2504,7 @@ void _homeEntryRouteTests() {
         findsNothing,
       );
       expect(
-        HazePageTransition.entryCompleteOf(
+        VaultPageTransition.entryCompleteOf(
           tester.element(find.byType(UnifiedScanScreen)),
         ),
         isTrue,

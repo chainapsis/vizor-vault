@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/ui/account_name_editor.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/haze_sheet.dart';
+import 'package:vault/ui/vault_sheet.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
@@ -78,7 +78,7 @@ void main() {
 
               return closed
                   ? const Text('Editor closed')
-                  : HazeSheetContents(
+                  : VaultSheetContents(
                       title: ScreenCopy.accountNameTitle,
                       closeLabel: ScreenCopy.cancel,
                       closeIdentifier: VaultSemanticIds.settingsNameCancel,

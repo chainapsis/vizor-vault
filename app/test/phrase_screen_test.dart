@@ -92,7 +92,7 @@ void main() {
           expect(tester.takeException(), isNull);
           expect(find.text('Recovery words'), findsOneWidget);
           expect(find.text('Passphrase wallet'), findsNothing);
-          expect(find.byType(HazeShortStatusLayout), findsOneWidget);
+          expect(find.byType(VaultShortStatusLayout), findsOneWidget);
           expect(find.byType(CheckboxListTile), findsNothing);
           expect(find.text('No one can see your screen'), findsNothing);
           expect(find.text('Your paper backup is ready'), findsNothing);

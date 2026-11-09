@@ -15,8 +15,8 @@ bool usesCompactConsentLayout(BuildContext context) {
 ///
 /// The owning Scaffold reserves space for this surface; it never covers the
 /// scrollable task content or changes the action's admission conditions.
-class HazeActionDock extends StatelessWidget {
-  const HazeActionDock({super.key, required this.child});
+class VaultActionDock extends StatelessWidget {
+  const VaultActionDock({super.key, required this.child});
 
   final Widget child;
 
@@ -31,19 +31,19 @@ class HazeActionDock extends StatelessWidget {
           heightFactor: 1,
           child: ConstrainedBox(
             constraints: const BoxConstraints(
-              maxWidth: HazeSizing.contentWidth,
+              maxWidth: VaultSizing.contentWidth,
             ),
             child: LayoutBuilder(
               builder: (context, bounds) => Padding(
                 padding: EdgeInsets.fromLTRB(
-                  HazeSpacing.md,
+                  VaultSpacing.md,
                   usesCompactConsentLayout(context)
-                      ? HazeSpacing.xs
-                      : HazeSpacing.sm,
-                  HazeSpacing.md,
+                      ? VaultSpacing.xs
+                      : VaultSpacing.sm,
+                  VaultSpacing.md,
                   usesCompactConsentLayout(context)
-                      ? HazeSpacing.sm
-                      : HazeSpacing.md,
+                      ? VaultSpacing.sm
+                      : VaultSpacing.md,
                 ),
                 child: SizedBox(width: double.infinity, child: child),
               ),

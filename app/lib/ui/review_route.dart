@@ -6,8 +6,8 @@ import '../data/review.dart' show formatZat;
 import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
-import 'haze_sheet.dart';
-import 'haze_components.dart';
+import 'vault_sheet.dart';
+import 'vault_components.dart';
 import 'review_presentation.dart';
 import 'vault_icon.dart';
 
@@ -113,7 +113,7 @@ class ReviewActionAmount extends StatelessWidget {
         }
 
         final style = effectiveStyle(
-          HazeType.amount.copyWith(
+          VaultType.amount.copyWith(
             color: Theme.of(context).colorScheme.onSurface,
           ),
         );
@@ -124,7 +124,7 @@ class ReviewActionAmount extends StatelessWidget {
         final full = formatReviewZecAmount(amountZat);
         final unitStyle = effectiveStyle(
           uniformDenomination
-              ? HazeType.amount
+              ? VaultType.amount
               : Theme.of(context).textTheme.titleMedium!,
         ).copyWith(color: Theme.of(context).colorScheme.onSurface);
         final preferredSize = style.fontSize!;
@@ -214,7 +214,7 @@ class ReviewActionAmount extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(action, style: actionStyle),
-            const SizedBox(height: HazeSpacing.xxs),
+            const SizedBox(height: VaultSpacing.xxs),
             KeyedSubtree(
               key: const ValueKey('review-headline-number'),
               child: amount,
@@ -270,7 +270,7 @@ class ReviewRoute extends StatelessWidget {
         key: const ValueKey('review-route-path'),
         painter: _RoutePath(
           color: Theme.of(context).colorScheme.onSurface,
-          value: HazeMotion.reduced(context) ? 0 : value,
+          value: VaultMotion.reduced(context) ? 0 : value,
           dashed: voting,
         ),
       ),
@@ -298,7 +298,7 @@ class ReviewRoute extends StatelessWidget {
           pool: sourcePool,
           addressSourceLabel: sourceAddressSourceLabel,
         );
-        final labelWidth = (bounds.maxWidth - HazeSpacing.md) / 2;
+        final labelWidth = (bounds.maxWidth - VaultSpacing.md) / 2;
         final stacked = [fromNode, ...destinations].any(
           (node) =>
               textWidth(node.label, theme.labelLarge) > labelWidth ||
@@ -311,7 +311,7 @@ class ReviewRoute extends StatelessWidget {
               (node) =>
                   node.pool != null &&
                   textWidth(node.label, theme.labelLarge) +
-                          HazeSpacing.xs +
+                          VaultSpacing.xs +
                           textWidth(node.pool!, theme.labelSmall) +
                           16 >
                       labelWidth,
@@ -358,7 +358,7 @@ class ReviewRoute extends StatelessWidget {
             if (node.pool case final tag?)
               Container(
                 margin: EdgeInsets.only(
-                  top: verticalLabels ? HazeSpacing.xxs : 0,
+                  top: verticalLabels ? VaultSpacing.xxs : 0,
                 ),
                 padding: EdgeInsets.symmetric(
                   horizontal: 8,
@@ -366,7 +366,7 @@ class ReviewRoute extends StatelessWidget {
                 ),
                 decoration: BoxDecoration(
                   color: context.groupedSurface,
-                  borderRadius: BorderRadius.circular(HazeRadii.surface),
+                  borderRadius: BorderRadius.circular(VaultRadii.surface),
                 ),
                 child: Semantics(
                   container: node.poolSemanticsLabel != null,
@@ -390,8 +390,8 @@ class ReviewRoute extends StatelessWidget {
             return Wrap(
               alignment: trailing ? WrapAlignment.end : WrapAlignment.start,
               crossAxisAlignment: WrapCrossAlignment.start,
-              spacing: HazeSpacing.xs,
-              runSpacing: HazeSpacing.xxs,
+              spacing: VaultSpacing.xs,
+              runSpacing: VaultSpacing.xxs,
               children: children,
             );
           }
@@ -408,7 +408,7 @@ class ReviewRoute extends StatelessWidget {
           children: [
             for (final (index, node) in destinations.indexed) ...[
               if (index > 0) ...[
-                const SizedBox(height: HazeSpacing.sm),
+                const SizedBox(height: VaultSpacing.sm),
                 marker(
                   node,
                   voting
@@ -418,7 +418,7 @@ class ReviewRoute extends StatelessWidget {
                       : VaultGlyph.arrowOutward,
                   'review-route-destination-icon-$index',
                 ),
-                const SizedBox(height: HazeSpacing.xs),
+                const SizedBox(height: VaultSpacing.xs),
               ],
               labels(node, trailing: true),
             ],
@@ -444,9 +444,9 @@ class ReviewRoute extends StatelessWidget {
                   'review-route-source-icon',
                   caution: sourceCaution,
                 ),
-                const SizedBox(width: HazeSpacing.xs),
+                const SizedBox(width: VaultSpacing.xs),
                 Expanded(child: connector),
-                const SizedBox(width: HazeSpacing.xs),
+                const SizedBox(width: VaultSpacing.xs),
                 if (destinations.isNotEmpty)
                   marker(
                     destinations.first,
@@ -459,17 +459,17 @@ class ReviewRoute extends StatelessWidget {
                   ),
               ],
             ),
-            const SizedBox(height: HazeSpacing.xxs),
+            const SizedBox(height: VaultSpacing.xxs),
             if (stacked) ...[
               labels(fromNode),
-              const SizedBox(height: HazeSpacing.xs),
+              const SizedBox(height: VaultSpacing.xs),
               destinationLabels,
             ] else
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(child: labels(fromNode)),
-                  const SizedBox(width: HazeSpacing.md),
+                  const SizedBox(width: VaultSpacing.md),
                   Expanded(child: destinationLabels),
                 ],
               ),
@@ -554,11 +554,11 @@ class ReviewValueBar extends StatelessWidget {
           ExcludeSemantics(
             child: TweenAnimationBuilder<double>(
               key: ValueKey('review-value-bar-$total'),
-              tween: Tween(begin: HazeMotion.reduced(context) ? 1 : 0, end: 1),
+              tween: Tween(begin: VaultMotion.reduced(context) ? 1 : 0, end: 1),
               duration: const Duration(milliseconds: 220),
               curve: Curves.easeOut,
               builder: (context, fill, _) => ClipRRect(
-                borderRadius: BorderRadius.circular(HazeRadii.valueBar),
+                borderRadius: BorderRadius.circular(VaultRadii.valueBar),
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: FractionallySizedBox(
@@ -590,7 +590,7 @@ class ReviewValueBar extends StatelessWidget {
             Semantics(
               label: ScreenCopy.amountSemantics(s.label, formatZat(s.amount)),
               excludeSemantics: true,
-              child: HazeFactRow(
+              child: VaultFactRow(
                 label: s.label,
                 labelChild: Row(
                   children: [
@@ -612,7 +612,7 @@ class ReviewValueBar extends StatelessWidget {
                   ],
                 ),
                 labelStyle: Theme.of(context).textTheme.bodySmall,
-                valueChild: HazeAmountText(s.amount, style: HazeType.value),
+                valueChild: VaultAmountText(s.amount, style: VaultType.value),
               ),
             ),
       ],
@@ -637,7 +637,7 @@ class ReviewResultBox extends StatelessWidget {
     padding: EdgeInsets.all(compact ? 8 : 12),
     decoration: BoxDecoration(
       color: context.groupedSurface,
-      borderRadius: BorderRadius.circular(HazeRadii.surface),
+      borderRadius: BorderRadius.circular(VaultRadii.surface),
       border: BorderDirectional(
         start: BorderSide(
           color: caution ? context.warningMark : context.secondaryText,
@@ -684,19 +684,19 @@ class ReviewStepChips extends StatelessWidget {
       for (final index
           in ordinal == null ? List.generate(count, (i) => i) : [ordinal!])
         Container(
-          padding: HazeSheetScope.contains(context)
+          padding: VaultSheetScope.contains(context)
               ? EdgeInsets.zero
               : const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(
-            color: HazeSheetScope.contains(context)
+            color: VaultSheetScope.contains(context)
                 ? Colors.transparent
                 : context.groupedSurface,
-            borderRadius: BorderRadius.circular(HazeRadii.surface),
+            borderRadius: BorderRadius.circular(VaultRadii.surface),
           ),
           child: Text(
             ScreenCopy.transactionOf(index + 1, count),
-            style: HazeSheetScope.contains(context)
-                ? HazeSheetTokens.groupTitle
+            style: VaultSheetScope.contains(context)
+                ? VaultSheetTokens.groupTitle
                 : Theme.of(context).textTheme.labelMedium,
           ),
         ),

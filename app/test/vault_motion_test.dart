@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vault/ui/haze_motion.dart';
+import 'package:vault/ui/vault_motion.dart';
 
 void main() {
   _homeEntryMotionTests();
@@ -14,7 +14,7 @@ void main() {
     }) => t.pumpWidget(
       MaterialApp(
         theme: ThemeData(platform: platform),
-        home: HazeIosEdgeBack(
+        home: VaultIosEdgeBack(
           key: ValueKey(platform),
           enabled: enabled,
           onBack: onBack,
@@ -163,7 +163,7 @@ void main() {
                 const SizedBox(height: 600),
                 ValueListenableBuilder(
                   valueListenable: state,
-                  builder: (_, value, _) => HazeBodyReveal(
+                  builder: (_, value, _) => VaultBodyReveal(
                     identity: value,
                     child: Text('Status $value'),
                   ),
@@ -196,7 +196,7 @@ void main() {
       const MaterialApp(
         home: SizedBox.square(
           dimension: 36,
-          child: HazeDelayedIndicator(
+          child: VaultDelayedIndicator(
             reducedChild: Text('Static activity'),
             child: Text('Animated activity'),
           ),
@@ -220,7 +220,7 @@ void main() {
         MaterialApp(
           home: ValueListenableBuilder(
             valueListenable: page,
-            builder: (_, value, _) => HazePageTransition(
+            builder: (_, value, _) => VaultPageTransition(
               identity: value,
               retainOutgoing: value != 0,
               animate: value != 0,
@@ -251,7 +251,7 @@ void main() {
           MaterialApp(
             home: ValueListenableBuilder(
               valueListenable: page,
-              builder: (_, value, _) => HazePageTransition(
+              builder: (_, value, _) => VaultPageTransition(
                 identity: value,
                 retainOutgoing: true,
                 reverse: value == 0,
@@ -315,7 +315,7 @@ void main() {
           data: const MediaQueryData(disableAnimations: true),
           child: ValueListenableBuilder(
             valueListenable: page,
-            builder: (_, value, _) => HazePageTransition(
+            builder: (_, value, _) => VaultPageTransition(
               identity: value,
               retainOutgoing: true,
               child: Text('Page $value'),
@@ -341,7 +341,7 @@ void main() {
         MaterialApp(
           home: ValueListenableBuilder(
             valueListenable: page,
-            builder: (_, value, _) => HazePageTransition(
+            builder: (_, value, _) => VaultPageTransition(
               identity: value,
               retainOutgoing: true,
               child: Text('Page $value'),
@@ -370,7 +370,7 @@ void main() {
           child: SizedBox.square(
             key: ValueKey('reserved-slot'),
             dimension: 36,
-            child: HazeDelayedIndicator(child: Text('Checking')),
+            child: VaultDelayedIndicator(child: Text('Checking')),
           ),
         ),
       ),
@@ -395,7 +395,7 @@ void main() {
         MaterialApp(
           home: ValueListenableBuilder(
             valueListenable: index,
-            builder: (_, value, _) => HazeSectionStack(
+            builder: (_, value, _) => VaultSectionStack(
               index: value,
               children: [
                 _MountProbe(
@@ -436,7 +436,7 @@ void main() {
         MaterialApp(
           home: ValueListenableBuilder(
             valueListenable: page,
-            builder: (_, value, _) => HazePageTransition(
+            builder: (_, value, _) => VaultPageTransition(
               identity: value,
               retainOutgoing: true,
               child: Text('Page $value'),
@@ -488,7 +488,7 @@ void _homeEntryMotionTests() {
           MaterialApp(
             home: ValueListenableBuilder(
               valueListenable: page,
-              builder: (_, value, _) => HazePageTransition(
+              builder: (_, value, _) => VaultPageTransition(
                 identity: value,
                 retainOutgoing: value == 0,
                 animate: value == 0,
@@ -498,7 +498,7 @@ void _homeEntryMotionTests() {
                   alignment: Alignment.topLeft,
                   child: Builder(
                     builder: (context) => Text(
-                      '$value:${HazePageTransition.entryCompleteOf(context)}',
+                      '$value:${VaultPageTransition.entryCompleteOf(context)}',
                       key: ValueKey('page-$value'),
                     ),
                   ),
@@ -542,7 +542,7 @@ void _homeEntryMotionTests() {
         MaterialApp(
           home: ValueListenableBuilder(
             valueListenable: page,
-            builder: (_, value, _) => HazePageTransition(
+            builder: (_, value, _) => VaultPageTransition(
               identity: value,
               retainOutgoing: false,
               animate: false,
@@ -550,7 +550,7 @@ void _homeEntryMotionTests() {
               entryOffset: const Offset(0, 24),
               child: Builder(
                 builder: (context) => Text(
-                  '$value:${HazePageTransition.entryCompleteOf(context)}',
+                  '$value:${VaultPageTransition.entryCompleteOf(context)}',
                 ),
               ),
             ),
@@ -574,7 +574,7 @@ void _homeEntryMotionTests() {
         MaterialApp(
           home: ValueListenableBuilder(
             valueListenable: page,
-            builder: (_, value, _) => HazePageTransition(
+            builder: (_, value, _) => VaultPageTransition(
               identity: value,
               retainOutgoing: value == 0,
               animate: value == 0,
@@ -616,7 +616,7 @@ void _homeEntryMotionTests() {
       MaterialApp(
         home: ValueListenableBuilder(
           valueListenable: page,
-          builder: (_, value, _) => HazePageTransition(
+          builder: (_, value, _) => VaultPageTransition(
             identity: value,
             retainOutgoing: true,
             child: Align(

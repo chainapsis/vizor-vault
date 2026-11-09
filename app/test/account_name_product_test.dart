@@ -125,10 +125,10 @@ void main() {
       expect(find.text('Passphrase wallet'), findsOneWidget);
       expect(find.text('Couldn’t load. Tap to retry.'), findsNothing);
       expect(find.text('Base alias'), findsNothing);
-      final row = tester.widget<HazeSettingsRow>(
+      final row = tester.widget<VaultListRow>(
         find.ancestor(
           of: find.text('Name'),
-          matching: find.byType(HazeSettingsRow),
+          matching: find.byType(VaultListRow),
         ),
       );
       expect(row.onTap, isNull);

@@ -3,8 +3,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/design_tokens.dart';
-import 'package:vault/ui/haze_components.dart';
-import 'package:vault/ui/haze_status_title.dart';
+import 'package:vault/ui/vault_components.dart';
+import 'package:vault/ui/vault_status_title.dart';
 import 'package:vault/ui/vault_icon.dart';
 
 import 'support/design_capture.dart' show loadCaptureFonts;
@@ -57,7 +57,7 @@ Widget _host({
 
 RenderParagraph _paragraph(WidgetTester tester) => tester.renderObject(
   find.descendant(
-    of: find.byType(HazeStatusTitle),
+    of: find.byType(VaultStatusTitle),
     matching: find.byType(RichText),
   ),
 );
@@ -104,7 +104,7 @@ void main() {
             _host(
               width: width,
               scaler: TextScaler.linear(scale),
-              child: const HazeStatusTitle(title),
+              child: const VaultStatusTitle(title),
             ),
           );
           final paragraph = _paragraph(tester);
@@ -124,11 +124,11 @@ void main() {
             lessThanOrEqualTo(width),
           );
           _expectWholeWord(paragraph, title, 'unavailable');
-          expect(paragraph.text.style!.height, HazeType.status.height);
-          expect(paragraph.text.style!.fontFamily, HazeType.brandFamily);
+          expect(paragraph.text.style!.height, VaultType.status.height);
+          expect(paragraph.text.style!.fontFamily, VaultType.brandFamily);
           expect(
             paragraph.text.style!.fontFeatures,
-            HazeType.status.fontFeatures,
+            VaultType.status.fontFeatures,
           );
           expect(find.text(title), findsOneWidget);
           expect(find.bySemanticsLabel(title), findsOneWidget);
@@ -151,7 +151,7 @@ void main() {
           direction: TextDirection.rtl,
           locale: const Locale('en', 'GB'),
           letterSpacing: 2,
-          child: const HazeStatusTitle(title, textAlign: TextAlign.start),
+          child: const VaultStatusTitle(title, textAlign: TextAlign.start),
         ),
       );
       final paragraph = _paragraph(tester);
@@ -173,7 +173,7 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      _host(width: 260, bold: true, child: const HazeStatusTitle(title)),
+      _host(width: 260, bold: true, child: const VaultStatusTitle(title)),
     );
     final paragraph = _paragraph(tester);
     expect(paragraph.text.style!.fontWeight, FontWeight.bold);
@@ -186,7 +186,7 @@ void main() {
     (tester) async {
       const word = 'Supercalifragilisticexpialidocious';
       await tester.pumpWidget(
-        _host(width: 100, child: const HazeStatusTitle(word)),
+        _host(width: 100, child: const VaultStatusTitle(word)),
       );
       final paragraph = _paragraph(tester);
       expect(paragraph.text.style!.fontSize, 16);
@@ -208,7 +208,7 @@ void main() {
   ) async {
     const heading = 'View\u00a0in\u00a0private';
     await tester.pumpWidget(
-      _host(width: 260, child: const HazeStatusTitle(heading)),
+      _host(width: 260, child: const VaultStatusTitle(heading)),
     );
     final paragraph = _paragraph(tester);
     expect(_wordWidth(paragraph, heading), lessThanOrEqualTo(260));
@@ -222,7 +222,7 @@ void main() {
     await tester.pumpWidget(
       _host(
         width: 240,
-        child: const HazeStatusBlock(
+        child: const VaultStatusBlock(
           icon: VaultGlyph.warning,
           title: title,
           body: 'Return home and scan the address again.',
@@ -230,7 +230,7 @@ void main() {
         ),
       ),
     );
-    expect(find.byType(HazeStatusTitle), findsOneWidget);
+    expect(find.byType(VaultStatusTitle), findsOneWidget);
     final paragraph = _paragraph(tester);
     _expectWholeWord(paragraph, title, 'unavailable');
     final body = tester.widget<Text>(
@@ -247,7 +247,7 @@ void main() {
     await tester.pumpWidget(
       _host(
         scaler: TextScaler.noScaling,
-        child: Row(children: const [HazeStatusTitle('Ready')]),
+        child: Row(children: const [VaultStatusTitle('Ready')]),
       ),
     );
     final paragraph = _paragraph(tester);

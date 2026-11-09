@@ -3,8 +3,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/design_tokens.dart';
-import 'package:vault/ui/haze_components.dart';
-import 'package:vault/ui/haze_status_title.dart';
+import 'package:vault/ui/vault_components.dart';
+import 'package:vault/ui/vault_status_title.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_icon.dart';
 
@@ -39,7 +39,7 @@ void main() {
           Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const HazeStatusTitle('Remove this wallet?'),
+              const VaultStatusTitle('Remove this wallet?'),
               const Text('Body', style: TextStyle(fontSize: 15)),
               TextButton(
                 onPressed: () {},
@@ -49,7 +49,7 @@ void main() {
           ),
         ),
       );
-      final title = paragraph(t, find.byType(HazeStatusTitle));
+      final title = paragraph(t, find.byType(VaultStatusTitle));
       expect(title.textScaler.scale(28), 42);
       expect(
         t.renderObject<RenderParagraph>(find.text('Body')).textScaler.scale(15),
@@ -71,9 +71,9 @@ void main() {
     (t) async {
       final semantics = t.ensureSemantics();
       await t.pumpWidget(
-        host(const HazeAmountText(14222500001, style: HazeType.value)),
+        host(const VaultAmountText(14222500001, style: VaultType.value)),
       );
-      final p = paragraph(t, find.byType(HazeAmountText));
+      final p = paragraph(t, find.byType(VaultAmountText));
       final value = p.text.toPlainText(includeSemanticsLabels: false);
       expect(value, '142.22500001\u00a0TAZ');
       final boxes = p.getBoxesForSelection(
@@ -84,7 +84,7 @@ void main() {
         p.getTransformTo(null),
         boxes.single.toRect(),
       );
-      final amountBounds = t.getRect(find.byType(HazeAmountText));
+      final amountBounds = t.getRect(find.byType(VaultAmountText));
       expect(actual.width, lessThanOrEqualTo(amountBounds.width + .1));
       expect(find.bySemanticsLabel('142.22500001 TAZ'), findsOneWidget);
       expect(t.takeException(), isNull);
@@ -97,7 +97,7 @@ void main() {
     (t) async {
       await t.pumpWidget(
         host(
-          HazeStatusPanel(
+          VaultStatusPanel(
             icon: VaultGlyph.info,
             title: 'Viewing stopped',
             primary: TextButton(onPressed: () {}, child: const Text('Close')),
@@ -107,7 +107,7 @@ void main() {
       );
       final row = find.text('Details for support');
       expect(
-        find.ancestor(of: row, matching: find.byType(HazeSurface)),
+        find.ancestor(of: row, matching: find.byType(VaultSurface)),
         findsOneWidget,
       );
       await t.tap(row);

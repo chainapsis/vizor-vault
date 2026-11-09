@@ -303,7 +303,7 @@ class _HomeScanPictureButtonState extends State<HomeScanPictureButton> {
   @override
   Widget build(BuildContext context) {
     final compact = _compactHome(context);
-    final reduced = HazeMotion.reduced(context);
+    final reduced = VaultMotion.reduced(context);
     const labelFontSize = 17.0;
     final needsLabelScrim =
         MediaQuery.textScalerOf(context).scale(labelFontSize) >=
@@ -484,12 +484,12 @@ class _HomeGuidanceCardState extends State<HomeGuidanceCard> {
 
   Future<void> _dismiss() async {
     if (_dismissing || widget.onClose == null) return;
-    if (HazeMotion.reduced(context)) {
+    if (VaultMotion.reduced(context)) {
       widget.onClose!();
       return;
     }
     setState(() => _dismissing = true);
-    await Future<void>.delayed(HazeMotion.feedback);
+    await Future<void>.delayed(VaultMotion.feedback);
     if (mounted) widget.onClose?.call();
   }
 
@@ -595,11 +595,11 @@ class _HomeGuidanceCardState extends State<HomeGuidanceCard> {
               ),
             ],
           );
-    final reduced = HazeMotion.reduced(context);
+    final reduced = VaultMotion.reduced(context);
     return AnimatedOpacity(
       opacity: _dismissing ? 0 : 1,
-      duration: reduced ? Duration.zero : HazeMotion.feedback,
-      curve: HazeMotion.exit,
+      duration: reduced ? Duration.zero : VaultMotion.feedback,
+      curve: VaultMotion.exit,
       child: Semantics(
         key: widget.identifier == null ? null : ValueKey(widget.identifier),
         identifier: widget.identifier,

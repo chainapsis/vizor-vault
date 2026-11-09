@@ -6,7 +6,7 @@ import '../data/transparent_operation_review.dart';
 import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
-import 'haze_components.dart';
+import 'vault_components.dart';
 import 'verified_value_flow.dart';
 import 'review_route.dart';
 import 'review_details_components.dart';
@@ -54,7 +54,7 @@ class TransparentOperationReviewBody extends StatelessWidget {
         children: [
           if (review.transactions.length > 1) ...[
             const ReviewStepChips(count: 2),
-            const SizedBox(height: HazeSpacing.xs),
+            const SizedBox(height: VaultSpacing.xs),
             const Text(ScreenCopy.linkedPaymentSummary),
             const SizedBox(height: 12),
           ],
@@ -106,15 +106,15 @@ class TransparentOperationReviewBody extends StatelessWidget {
             ),
           ),
           if (showSigningAccount) ...[
-            const SizedBox(height: HazeSpacing.lg),
-            HazeSurface(
+            const SizedBox(height: VaultSpacing.lg),
+            VaultSurface(
               child: ReviewSigningAccountFacts(
                 accountLabel: accountName.signingLabel,
                 networkLabel: _networkLabel(review.network),
                 isPassphraseWallet: isPassphraseWallet,
               ),
             ),
-            const SizedBox(height: HazeSpacing.lg),
+            const SizedBox(height: VaultSpacing.lg),
           ],
         ],
       ),
@@ -136,14 +136,14 @@ class _SupportDetails extends StatelessWidget {
         title: ScreenCopy.twoLinkedTransactions,
         children: [
           const Text(ScreenCopy.linkedTransparentDetail),
-          const SizedBox(height: HazeSpacing.md),
+          const SizedBox(height: VaultSpacing.md),
           _TransactionDetails(
             number: 1,
             title: ScreenCopy.createTemporaryOutput,
             transaction: parent,
           ),
           const Padding(
-            padding: EdgeInsets.symmetric(vertical: HazeSpacing.sm),
+            padding: EdgeInsets.symmetric(vertical: VaultSpacing.sm),
             child: Align(
               alignment: AlignmentDirectional.centerStart,
               child: VaultIcon(VaultGlyph.arrowDown, size: 20),
@@ -166,13 +166,13 @@ class _SupportDetails extends StatelessWidget {
         _TransactionDetails(transaction: review.transactions.single),
         if (review.presentationKind ==
             TransparentOperationPresentation.shielding) ...[
-          const SizedBox(height: HazeSpacing.md),
+          const SizedBox(height: VaultSpacing.md),
           for (final output in review.ownedInternalOutputs)
-            HazeFactRow(
+            VaultFactRow(
               label: ScreenCopy.shieldedOutput,
-              valueChild: HazeAmountText(
+              valueChild: VaultAmountText(
                 output.amountZat,
-                style: HazeType.value,
+                style: VaultType.value,
               ),
             ),
         ],
@@ -201,15 +201,15 @@ class _TransactionDetails extends StatelessWidget {
             number == null ? title : ScreenCopy.numberedStep(number!, title),
             style: Theme.of(context).textTheme.titleSmall,
           ),
-          const SizedBox(height: HazeSpacing.sm),
+          const SizedBox(height: VaultSpacing.sm),
         ],
         if (transaction.transparentInputCount > 0)
-          HazeFactRow(
+          VaultFactRow(
             label: ScreenCopy.transparentInputs,
             value: '${transaction.transparentInputCount}',
           ),
         if (transaction.shieldedInputCount > 0)
-          HazeFactRow(
+          VaultFactRow(
             label: ScreenCopy.shieldedInputs,
             value: '${transaction.shieldedInputCount}',
           ),
@@ -224,7 +224,7 @@ class _TransactionDetails extends StatelessWidget {
             amount: transaction.temporaryInputZat,
           ),
         _Amount(label: ScreenCopy.transactionFee, amount: transaction.feeZat),
-        HazeFactRow(
+        VaultFactRow(
           label: ScreenCopy.expiryLabel(transaction.expiryHeight),
           value: ScreenCopy.expiryValue(transaction.expiryHeight),
         ),
@@ -238,7 +238,7 @@ class _TransactionDetails extends StatelessWidget {
         ),
       ),
       child: Padding(
-        padding: const EdgeInsetsDirectional.only(start: HazeSpacing.md),
+        padding: const EdgeInsetsDirectional.only(start: VaultSpacing.md),
         child: content,
       ),
     );
@@ -262,10 +262,10 @@ class _Amount extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: HazeSpacing.xxs),
-    child: HazeFactRow(
+    padding: const EdgeInsets.symmetric(vertical: VaultSpacing.xxs),
+    child: VaultFactRow(
       label: label,
-      valueChild: HazeAmountText(amount, style: HazeType.value),
+      valueChild: VaultAmountText(amount, style: VaultType.value),
     ),
   );
 }
