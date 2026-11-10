@@ -1123,7 +1123,7 @@ impl From<&ClosingRoundMarker> for ClosingRoundIdentity {
     }
 }
 
-struct RoundWorkerClaim {
+pub(super) struct RoundWorkerClaim {
     authorization: Option<viewing_api::SelectedAuthorizationClaim>,
     identity: Option<Arc<VaultProcessViewingIdentity>>,
 }
@@ -1174,7 +1174,8 @@ impl Drop for RoundWorkerClaim {
                 });
             }
         });
-        if let Ok(mut viewing) = viewing_api::owner().lock() {
+        {
+            let mut viewing = viewing_api::cleanup_lock();
             match viewing.round_worker_claims.checked_sub(1) {
                 Some(value) => viewing.round_worker_claims = value,
                 None => viewing.round_worker_fault = true,
@@ -1199,6 +1200,15 @@ fn arm_worker(
         authorization,
         identity: Some(identity),
     })
+}
+
+#[cfg(test)]
+pub(super) fn arm_worker_for_test(
+    viewing: &mut viewing_api::ViewingOwner,
+    identity: Arc<VaultProcessViewingIdentity>,
+    authorization: Option<viewing_api::SelectedAuthorizationClaim>,
+) -> RoundWorkerClaim {
+    arm_worker(viewing, identity, authorization).unwrap()
 }
 
 impl RoundWorkerClaim {
@@ -1248,9 +1258,7 @@ fn not_expired_lifetime(value: qr_lifetime::QrLifetime) -> Result<(), VaultNativ
 
 fn expire_round_if_needed() -> Result<bool, VaultNativeStatus> {
     let staged_expiry = {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -1296,9 +1304,7 @@ fn expire_round_if_needed() -> Result<bool, VaultNativeStatus> {
         return Ok(true);
     }
     let (retirement, expected) = {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -1321,9 +1327,7 @@ fn expire_round_if_needed() -> Result<bool, VaultNativeStatus> {
     if let Some(expected) = expected
         && matches!(expected.owner, ClosingRoundOwner::Intake(_))
     {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         if viewing.round_worker_claims == 0 && !viewing.round_worker_fault {
             let _ = finish_exact_retirement(&mut viewing, expected)?;
         }
@@ -1425,7 +1429,7 @@ impl Drop for ExactPhaseGuard {
             return;
         }
         let retirement = (|| {
-            let mut viewing = viewing_api::owner().lock().ok()?;
+            let mut viewing = viewing_api::healthy_lock().ok()?;
             let mut session = OWNER
                 .get_or_init(|| Mutex::new(SessionOwner::default()))
                 .lock()
@@ -1463,7 +1467,7 @@ impl Drop for ExactPhaseGuard {
         #[cfg(test)]
         pause_cleanup_once_for_test(&EXACT_GUARD_FINAL_FENCE_PAUSE);
         if let Some(marker) = marker
-            && let Ok(mut viewing) = viewing_api::owner().lock()
+            && let Ok(mut viewing) = viewing_api::healthy_lock()
             && finish_exact_retirement(&mut viewing, marker).unwrap_or(false)
         {}
     }
@@ -1639,9 +1643,7 @@ fn accepted_owner_replaced(
 fn finish_stage_rollback(
     expected: RoundStageClosing,
 ) -> Result<StageRollbackFinish, VaultNativeStatus> {
-    let mut viewing = viewing_api::owner()
-        .lock()
-        .map_err(|_| VaultNativeStatus::Internal)?;
+    let mut viewing = viewing_api::healthy_lock()?;
     if viewing.round_worker_fault {
         return Err(VaultNativeStatus::Internal);
     }
@@ -1694,9 +1696,7 @@ fn finish_stage_rollback(
         drop(session);
         drop(viewing);
         drop(retirement);
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         let _ = finish_exact_retirement(&mut viewing, marker)?;
         return Ok(StageRollbackFinish::Pending);
     }
@@ -1712,9 +1712,7 @@ fn finish_stage_rollback(
 }
 
 fn finish_stage_escalation(expected: RoundStageClosing) -> Result<bool, VaultNativeStatus> {
-    let mut viewing = viewing_api::owner()
-        .lock()
-        .map_err(|_| VaultNativeStatus::Internal)?;
+    let mut viewing = viewing_api::healthy_lock()?;
     let Some(current) = viewing.closing_round.as_ref() else {
         return Ok(false);
     };
@@ -1757,7 +1755,7 @@ fn finish_stage_cleanup(cleanup: StageRollbackCleanup) {
             expected,
         } => {
             drop(retirement);
-            if let Ok(mut viewing) = viewing_api::owner().lock() {
+            if let Ok(mut viewing) = viewing_api::healthy_lock() {
                 let _ = finish_exact_retirement(&mut viewing, expected);
             }
         }
@@ -1809,9 +1807,7 @@ impl ExactStageGuard {
         handle: [u8; HANDLE_BYTES],
         claim: RoundWorkerClaim,
     ) -> Result<Self, VaultNativeStatus> {
-        let viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let viewing = viewing_api::healthy_lock()?;
         let session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -1879,7 +1875,7 @@ impl Drop for ExactStageGuard {
             return;
         }
         let cleanup = (|| {
-            let mut viewing = viewing_api::owner().lock().ok()?;
+            let mut viewing = viewing_api::healthy_lock().ok()?;
             let mut session = OWNER
                 .get_or_init(|| Mutex::new(SessionOwner::default()))
                 .lock()
@@ -2015,7 +2011,7 @@ impl Drop for ExactStageGuard {
             let _ = finalize_stage_cleanup(expected);
         }
         if let Some(expected) = retirement_expected
-            && let Ok(mut viewing) = viewing_api::owner().lock()
+            && let Ok(mut viewing) = viewing_api::healthy_lock()
         {
             let _ = finish_exact_retirement(&mut viewing, expected);
         }
@@ -2362,7 +2358,7 @@ impl Drop for IntakeReceiveWorker {
     fn drop(&mut self) {
         let cleanup = if self.armed {
             (|| {
-                let mut viewing = viewing_api::owner().lock().ok()?;
+                let mut viewing = viewing_api::healthy_lock().ok()?;
                 let mut session = OWNER
                     .get_or_init(|| Mutex::new(SessionOwner::default()))
                     .lock()
@@ -2461,7 +2457,7 @@ impl Drop for IntakeReceiveWorker {
             let _ = finalize_stage_cleanup(expected);
         }
         if let Some(expected) = retirement_expected
-            && let Ok(mut viewing) = viewing_api::owner().lock()
+            && let Ok(mut viewing) = viewing_api::healthy_lock()
         {
             let _ = finish_exact_retirement(&mut viewing, expected);
         }
@@ -2502,9 +2498,7 @@ fn scan_begin_admission(
     let opened_at = Instant::now();
     let expires_at = deadline(opened_at)?;
     let fresh_lifetime = qr_lifetime::QrLifetime::capture_at(opened_at, SESSION_TIMEOUT)?;
-    let mut viewing = viewing_api::owner()
-        .lock()
-        .map_err(|_| VaultNativeStatus::Internal)?;
+    let mut viewing = viewing_api::healthy_lock()?;
     if viewing.closing_round.is_some() || viewing_api::selection_mutation_pending(&viewing) {
         return Err(VaultNativeStatus::Pending);
     }
@@ -2529,9 +2523,7 @@ fn scan_begin_admission(
         drop(session);
         drop(viewing);
         drop(retirement);
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         let _ = finish_exact_retirement(&mut viewing, expected)?;
         return Err(VaultNativeStatus::Expired);
     }
@@ -2744,9 +2736,7 @@ pub fn scan_frame(
         return Err(VaultNativeStatus::Expired);
     }
     let (context, reassembler, claim) = {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         let identity = viewing_api::selected_identity(&viewing)
             .ok_or(VaultNativeStatus::ViewingUnavailable)?;
         let mut session = OWNER
@@ -2769,9 +2759,7 @@ pub fn scan_frame(
             drop(session);
             drop(viewing);
             drop(retirement);
-            let mut viewing = viewing_api::owner()
-                .lock()
-                .map_err(|_| VaultNativeStatus::Internal)?;
+            let mut viewing = viewing_api::healthy_lock()?;
             let _ = finish_exact_retirement(&mut viewing, expected)?;
             return Err(VaultNativeStatus::Expired);
         }
@@ -2808,9 +2796,7 @@ pub fn scan_frame(
             drop(session);
             drop(viewing);
             drop(retirement);
-            let mut viewing = viewing_api::owner()
-                .lock()
-                .map_err(|_| VaultNativeStatus::Internal)?;
+            let mut viewing = viewing_api::healthy_lock()?;
             let _ = finish_exact_retirement(&mut viewing, expected)?;
             return Err(VaultNativeStatus::Expired);
         }
@@ -2937,9 +2923,7 @@ pub fn scan_frame(
         }
     };
     let publication = {
-        let viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -3020,9 +3004,7 @@ pub fn scan_frame(
         Retirement(Box<RoundRetirement>, ClosingRoundIdentity),
     }
     let fence = {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -3085,9 +3067,7 @@ pub fn scan_frame(
         }
         FrameReplyFence::Retirement(retirement, expected) => {
             drop(retirement);
-            let mut viewing = viewing_api::owner()
-                .lock()
-                .map_err(|_| VaultNativeStatus::Internal)?;
+            let mut viewing = viewing_api::healthy_lock()?;
             let _ = finish_exact_retirement(&mut viewing, expected)?;
             return Err(VaultNativeStatus::Expired);
         }
@@ -3209,9 +3189,7 @@ pub fn camera_stopped(scan: RoundScanHandle) -> Result<RoundHiddenResult, VaultN
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
     }
-    let mut viewing = viewing_api::owner()
-        .lock()
-        .map_err(|_| VaultNativeStatus::Internal)?;
+    let mut viewing = viewing_api::healthy_lock()?;
     let mut session = OWNER
         .get_or_init(|| Mutex::new(SessionOwner::default()))
         .lock()
@@ -3262,9 +3240,7 @@ pub fn camera_stopped(scan: RoundScanHandle) -> Result<RoundHiddenResult, VaultN
         drop(session);
         drop(viewing);
         drop(retirement);
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         let _ = finish_exact_retirement(&mut viewing, expected)?;
         return Err(VaultNativeStatus::Expired);
     }
@@ -3348,9 +3324,7 @@ pub fn acknowledge_hidden(
         Staged(RoundIntakeDecoded, RoundWorkerClaim),
     }
     let work = {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         let identity = viewing_api::selected_identity(&viewing)
             .ok_or(VaultNativeStatus::ViewingUnavailable)?;
         let mut session = OWNER
@@ -3404,9 +3378,7 @@ pub fn acknowledge_hidden(
             drop(session);
             drop(viewing);
             drop(retirement);
-            let mut viewing = viewing_api::owner()
-                .lock()
-                .map_err(|_| VaultNativeStatus::Internal)?;
+            let mut viewing = viewing_api::healthy_lock()?;
             let _ = finish_exact_retirement(&mut viewing, expected)?;
             return Err(VaultNativeStatus::Expired);
         }
@@ -3453,9 +3425,7 @@ pub fn acknowledge_hidden(
                 drop(session);
                 drop(viewing);
                 drop(retirement);
-                let mut viewing = viewing_api::owner()
-                    .lock()
-                    .map_err(|_| VaultNativeStatus::Internal)?;
+                let mut viewing = viewing_api::healthy_lock()?;
                 let _ = finish_exact_retirement(&mut viewing, expected)?;
                 return Err(VaultNativeStatus::Expired);
             }
@@ -3599,9 +3569,7 @@ pub fn acknowledge_hidden(
 
 pub fn cancel_intake(scan: RoundScanHandle) -> Result<(), VaultNativeStatus> {
     let staged_cleanup = {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -3667,9 +3635,7 @@ pub fn cancel_intake(scan: RoundScanHandle) -> Result<(), VaultNativeStatus> {
                 expected,
             } => {
                 drop(retirement);
-                let mut viewing = viewing_api::owner()
-                    .lock()
-                    .map_err(|_| VaultNativeStatus::Internal)?;
+                let mut viewing = viewing_api::healthy_lock()?;
                 return if finish_exact_retirement(&mut viewing, expected)? {
                     Ok(())
                 } else {
@@ -3679,9 +3645,7 @@ pub fn cancel_intake(scan: RoundScanHandle) -> Result<(), VaultNativeStatus> {
         }
     }
     let (retirement, fault, expected) = {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -3748,9 +3712,7 @@ pub fn cancel_intake(scan: RoundScanHandle) -> Result<(), VaultNativeStatus> {
     if fault {
         return Err(VaultNativeStatus::Internal);
     }
-    let mut viewing = viewing_api::owner()
-        .lock()
-        .map_err(|_| VaultNativeStatus::Internal)?;
+    let mut viewing = viewing_api::healthy_lock()?;
     if finish_exact_retirement(&mut viewing, expected)? {
         Ok(())
     } else {
@@ -3798,9 +3760,7 @@ fn prepare_round(
     let fresh_expires_at = deadline(opened_at)?;
     let fresh_lifetime = qr_lifetime::QrLifetime::capture_at(opened_at, SESSION_TIMEOUT)?;
     let (generation, terminal_cancel, claim, prior, lifetime, expires_at) = {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         if viewing.closing_round.is_some() {
             return Err(VaultNativeStatus::Pending);
         }
@@ -3814,7 +3774,7 @@ fn prepare_round(
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
             .map_err(|_| VaultNativeStatus::Internal)?;
-        if !matches!(session.state, SessionState::Idle) {
+        if !session.is_idle() {
             return Err(VaultNativeStatus::Pending);
         }
         let (lineage, prior, lifetime) = match mode {
@@ -4062,9 +4022,7 @@ fn complete_preparation(
     #[cfg(test)]
     pause_cleanup_once_for_test(&PREPARE_FINAL_FENCE_PAUSE);
     let begin_remaining_ms = {
-        let viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let viewing = viewing_api::healthy_lock()?;
         not_expired_lifetime(lifetime)?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
@@ -4246,9 +4204,7 @@ fn complete_staged_preparation(
     #[cfg(test)]
     pause_cleanup_once_for_test(&PREPARE_FINAL_FENCE_PAUSE);
     let (effective_lifetime, predecessor, retired_accepted) = {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         let selected = viewing_api::selected_identity(&viewing)
             .ok_or(VaultNativeStatus::ViewingUnavailable)?;
         if viewing.generation != generation
@@ -4389,9 +4345,7 @@ pub fn review(handle: RoundReviewHandle) -> Result<RoundReviewSnapshot, VaultNat
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
     }
-    let mut viewing = viewing_api::owner()
-        .lock()
-        .map_err(|_| VaultNativeStatus::Internal)?;
+    let mut viewing = viewing_api::healthy_lock()?;
     let identity =
         viewing_api::selected_identity(&viewing).ok_or(VaultNativeStatus::ViewingUnavailable)?;
     let mut session = OWNER
@@ -4437,9 +4391,7 @@ pub fn approve(
     }
     let reservation = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
     let (prepared, marker, review, claim) = {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         let identity = viewing_api::selected_identity(&viewing)
             .ok_or(VaultNativeStatus::ViewingUnavailable)?;
         let mut session = OWNER
@@ -4518,9 +4470,7 @@ pub fn approve(
     #[cfg(test)]
     pause_cleanup_once_for_test(&APPROVE_FINAL_FENCE_PAUSE);
     let remaining_ms = {
-        let viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let viewing = viewing_api::healthy_lock()?;
         if viewing.generation != marker.5 {
             return Err(VaultNativeStatus::ViewingStale);
         }
@@ -4581,9 +4531,7 @@ pub fn rollback_authorization(lease: RoundLease) -> Result<(u32, u32), VaultNati
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
     }
-    let viewing = viewing_api::owner()
-        .lock()
-        .map_err(|_| VaultNativeStatus::Internal)?;
+    let viewing = viewing_api::healthy_lock()?;
     let mut session = OWNER
         .get_or_init(|| Mutex::new(SessionOwner::default()))
         .lock()
@@ -4661,9 +4609,7 @@ pub fn finish(
     }
     let acknowledgement = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
     let (operation, marker, claim) = {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         let authorization =
             viewing_api::selected_authorization_claim(&viewing, viewing.generation)?;
         let identity = authorization.identity_arc();
@@ -4806,9 +4752,7 @@ pub fn finish(
     #[cfg(test)]
     pause_before_publication_for_test();
     let remaining_ms = {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         if !authorization.is_current(&viewing) || viewing.generation != marker.4 {
             return Err(VaultNativeStatus::ViewingStale);
         }
@@ -4905,9 +4849,7 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, V
         return Err(VaultNativeStatus::Expired);
     }
     let (response, claim, lifetime) = {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
             .accepted_round
             .as_ref()
@@ -4963,9 +4905,7 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, V
     #[cfg(test)]
     pause_before_redisplay_fence_for_test();
     let remaining_ms = {
-        let viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
             .accepted_round
             .as_ref()
@@ -5019,9 +4959,7 @@ pub fn response_frame(
         return Err(VaultNativeStatus::Expired);
     }
     let (response, claim, lifetime) = {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
             .accepted_round
             .as_ref()
@@ -5095,9 +5033,7 @@ pub fn response_frame(
     #[cfg(test)]
     pause_before_redisplay_fence_for_test();
     let remaining_ms = {
-        let viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
             .accepted_round
             .as_ref()
@@ -5150,9 +5086,7 @@ pub fn mark_delivery_lost(
     handle: RoundResponseHandle,
 ) -> Result<RoundDeliveryState, VaultNativeStatus> {
     let (retirement, pending) = {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         let generation = viewing.generation;
         let worker_pending = viewing.round_worker_claims != 0;
         let accepted = viewing
@@ -5242,9 +5176,7 @@ pub fn mark_delivery_lost(
 /// `DeliveryLost` until an explicit terminal logical-operation cancel.
 pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), VaultNativeStatus> {
     let staged_cleanup = {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -5319,9 +5251,7 @@ pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), VaultNative
                 expected,
             } => {
                 drop(retirement);
-                let mut viewing = viewing_api::owner()
-                    .lock()
-                    .map_err(|_| VaultNativeStatus::Internal)?;
+                let mut viewing = viewing_api::healthy_lock()?;
                 return if finish_exact_retirement(&mut viewing, expected)? {
                     Ok(())
                 } else {
@@ -5331,9 +5261,7 @@ pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), VaultNative
         }
     }
     let (retirement, fault, expected) = {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -5377,9 +5305,7 @@ pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), VaultNative
     if fault {
         return Err(VaultNativeStatus::Internal);
     }
-    let mut viewing = viewing_api::owner()
-        .lock()
-        .map_err(|_| VaultNativeStatus::Internal)?;
+    let mut viewing = viewing_api::healthy_lock()?;
     if finish_exact_retirement(&mut viewing, expected)? {
         Ok(())
     } else {
@@ -5389,9 +5315,7 @@ pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), VaultNative
 
 pub fn terminal_cancel(token: RoundTerminalCancelToken) -> Result<(), VaultNativeStatus> {
     let (retirement, fault, expected) = {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -5467,9 +5391,7 @@ pub fn terminal_cancel(token: RoundTerminalCancelToken) -> Result<(), VaultNativ
     if fault {
         return Err(VaultNativeStatus::Internal);
     }
-    let mut viewing = viewing_api::owner()
-        .lock()
-        .map_err(|_| VaultNativeStatus::Internal)?;
+    let mut viewing = viewing_api::healthy_lock()?;
     if !finish_exact_retirement(&mut viewing, expected)? {
         return Err(VaultNativeStatus::Pending);
     }
@@ -5687,9 +5609,8 @@ impl Drop for RoundRetirement {
         drop(self.accepted.take());
         drop(self.selected_identity.take());
         drop(self.payload_probe.take());
-        if self.counted
-            && let Ok(mut viewing) = viewing_api::owner().lock()
-        {
+        if self.counted {
+            let mut viewing = viewing_api::cleanup_lock();
             match viewing.round_worker_claims.checked_sub(1) {
                 Some(value) => viewing.round_worker_claims = value,
                 None => viewing.round_worker_fault = true,

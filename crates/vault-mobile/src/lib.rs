@@ -14,6 +14,10 @@ mod qr_lifetime;
 mod request_profile;
 mod round_abi;
 pub mod round_api;
+mod scan_worker;
+#[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
+#[path = "../../test-support/secret_memory.rs"]
+mod secret_memory;
 mod spend_api;
 mod unified_scan_api;
 #[cfg(target_os = "android")]
@@ -189,6 +193,19 @@ pub(crate) fn unsupported_request_status(fragment: &str) -> VaultNativeStatus {
 
 static OWNER: OnceLock<Mutex<SessionOwner>> = OnceLock::new();
 
+/// Poison is process-sticky. Cleanup may recover contents solely to erase them;
+/// normal admission/approval/publication never recovers a poisoned owner.
+pub(crate) fn ensure_custody_healthy() -> Result<(), VaultNativeStatus> {
+    if OWNER.get().is_some_and(Mutex::is_poisoned)
+        || viewing_api::is_poisoned()
+        || vault_api::is_poisoned()
+    {
+        Err(VaultNativeStatus::Internal)
+    } else {
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 static PROCESS_OWNER_TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -205,10 +222,12 @@ fn reset_process_owner_for_test() {
     let mut state = owner
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    state.state = SessionState::Idle;
+    let retired = std::mem::take(&mut *state);
     drop(state);
+    drop(retired);
     owner.clear_poison();
     viewing_api::reset_for_test();
+    vault_api::reset_poison_for_test();
 }
 
 #[cfg(test)]
@@ -374,6 +393,7 @@ enum SessionState {
     Address(address_api::AddressSession),
     UnifiedScan(unified_scan_api::UnifiedScanSession),
     Scanning(ScanningSession),
+    Receiving(scan_worker::Receiving),
     Reviewing(PendingSession),
     Authorizing(native_api::AuthorizingSession),
     Signing(native_api::SigningSession),
@@ -394,6 +414,8 @@ enum SessionState {
 #[derive(Default)]
 struct SessionOwner {
     state: SessionState,
+    // A cancelled intake still drains before a new operation is admitted.
+    scan_worker: std::sync::Weak<()>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -638,6 +660,10 @@ struct IndependentBatchReviewResponse<'a> {
 }
 
 impl SessionOwner {
+    fn is_idle(&self) -> bool {
+        matches!(self.state, SessionState::Idle) && self.scan_worker.strong_count() == 0
+    }
+
     fn dispatch(&mut self, command: &Command, now: Instant) -> Result<Vec<u8>, StableError> {
         match command {
             Command::ScanFrame { handle, fragment } => self.scan_frame(handle, fragment, now),
@@ -662,7 +688,7 @@ impl SessionOwner {
         now: Instant,
     ) -> Result<Vec<u8>, StableError> {
         self.clear_expired(now);
-        if !matches!(self.state, SessionState::Idle) || vault_api::has_draft(now) {
+        if !self.is_idle() || vault_api::has_draft(now) {
             return Err(StableError::SessionPending);
         }
 
@@ -720,7 +746,7 @@ impl SessionOwner {
         now: Instant,
     ) -> Result<Vec<u8>, StableError> {
         self.clear_expired(now);
-        if !matches!(self.state, SessionState::Idle) || vault_api::has_draft(now) {
+        if !self.is_idle() || vault_api::has_draft(now) {
             return Err(StableError::SessionPending);
         }
 
@@ -777,7 +803,7 @@ impl SessionOwner {
             return Err(StableError::InvalidRequest);
         }
         self.clear_expired(now);
-        if !matches!(self.state, SessionState::Idle) || vault_api::has_draft(now) {
+        if !self.is_idle() || vault_api::has_draft(now) {
             return Err(StableError::SessionPending);
         }
         if authority.account().network() != selected_network() {
@@ -1054,6 +1080,7 @@ impl SessionOwner {
             SessionState::Address(address) => address.lifetime.is_expired_at(now),
             SessionState::UnifiedScan(unified) => unified.lifetime.is_expired_at(now),
             SessionState::Scanning(scanning) => scanning.lifetime.is_expired_at(now),
+            SessionState::Receiving(value) => value.lifetime.is_expired_at(now),
             SessionState::Reviewing(pending) => pending.lifetime.is_expired_at(now),
             SessionState::Authorizing(pending) => pending.action_deadline <= now,
             SessionState::Signing(pending) => pending.action_deadline <= now,
@@ -1078,6 +1105,7 @@ impl SessionOwner {
             SessionState::Address(address) => Some(address.handle),
             SessionState::UnifiedScan(unified) => Some(*unified.token),
             SessionState::Scanning(scanning) => Some(scanning.handle),
+            SessionState::Receiving(value) => Some(value.handle),
             SessionState::Reviewing(pending) => Some(pending.handle),
             SessionState::Authorizing(pending) => Some(pending.handle),
             SessionState::Signing(pending) => Some(pending.handle),
@@ -1184,25 +1212,50 @@ fn error_json(error: StableError) -> Vec<u8> {
     .unwrap_or_else(|_| br#"{"ok":false,"error":"internal_error"}"#.to_vec())
 }
 
-fn dispatch_with_owner(owner: &mut SessionOwner, input: &[u8], now: Instant) -> Vec<u8> {
+fn parse_command(input: &[u8]) -> Result<Command, StableError> {
     if input.len() > MAX_INPUT_BYTES {
-        return error_json(StableError::InputTooLarge);
+        return Err(StableError::InputTooLarge);
     }
-    let Ok(text) = std::str::from_utf8(input) else {
-        return error_json(StableError::InvalidUtf8);
-    };
-    let Ok(command) = serde_json::from_str::<Command>(text) else {
-        return error_json(StableError::InvalidJson);
-    };
-    owner.dispatch(&command, now).unwrap_or_else(error_json)
+    let text = std::str::from_utf8(input).map_err(|_| StableError::InvalidUtf8)?;
+    serde_json::from_str(text).map_err(|_| StableError::InvalidJson)
+}
+
+#[cfg(test)]
+fn dispatch_with_owner(owner: &mut SessionOwner, input: &[u8], now: Instant) -> Vec<u8> {
+    parse_command(input)
+        .and_then(|command| owner.dispatch(&command, now))
+        .unwrap_or_else(error_json)
 }
 
 fn dispatch_bytes(input: &[u8], now: Instant) -> Vec<u8> {
-    let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
-    let Ok(mut owner) = owner.lock() else {
-        return error_json(StableError::InternalError);
-    };
-    dispatch_with_owner(&mut owner, input, now)
+    let result = (|| {
+        // Bounded JSON parsing, QR reassembly, PCZT checks and review projection
+        // all run without the process mutex. Only take/publication are fenced.
+        let command = parse_command(input)?;
+        if matches!(command, Command::Cancel { .. } | Command::Reset {})
+            && viewing_api::cleanup_if_poisoned()
+        {
+            return Err(StableError::InternalError);
+        }
+        if let Command::ScanFrame { handle, fragment } = &command {
+            let token = decode_handle(handle)?;
+            let (claim, mut detached) =
+                scan_worker::Claim::take(token, scan_worker::Kind::Legacy, now)
+                    .map_err(scan_worker::stable_error)?;
+            #[cfg(test)]
+            scan_worker::before_validation();
+            let computed = detached.scan_frame(handle, fragment, now);
+            let state = std::mem::take(&mut detached.state);
+            claim
+                .publish(state, Instant::now())
+                .map_err(scan_worker::stable_error)?;
+            computed
+        } else {
+            native_api::with_owner(|owner| owner.dispatch(&command, now))
+                .map_err(scan_worker::stable_error)?
+        }
+    })();
+    result.unwrap_or_else(error_json)
 }
 
 /// An owned response allocated by Rust. Release it exactly once with

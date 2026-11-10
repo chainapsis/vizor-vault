@@ -169,7 +169,7 @@ pub unsafe extern "C" fn vault_network_bind_current(
         if generation.is_null() || len != 32 {
             return VaultNativeStatus::InvalidInput;
         }
-        let mut owner = match owner().lock() {
+        let mut owner = match healthy_lock() {
             Ok(value) => value,
             Err(_) => return VaultNativeStatus::Internal,
         };
@@ -246,7 +246,7 @@ pub unsafe extern "C" fn vault_network_switch_begin(
         let generation: [u8; 32] = unsafe { std::slice::from_raw_parts(generation, len) }
             .try_into()
             .expect("validated custody generation length");
-        let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+        let mut owner = healthy_lock()?;
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         quiescent(&owner, &session)?;
@@ -342,7 +342,7 @@ struct PreparationGuard {
 impl Drop for PreparationGuard {
     fn drop(&mut self) {
         if !self.completed
-            && let Ok(mut owner) = owner().lock()
+            && let Ok(mut owner) = healthy_lock()
             && owner
                 .network
                 .pending
@@ -376,7 +376,7 @@ pub unsafe extern "C" fn vault_network_switch_prepare(
             return Err(VaultNativeStatus::InvalidInput);
         }
         let (target, source_base, authorization) = {
-            let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+            let mut owner = healthy_lock()?;
             let pending = check_pending(&owner, token)?;
             if pending.preparing
                 || (pending.identity.is_some()
@@ -437,7 +437,7 @@ pub unsafe extern "C" fn vault_network_switch_prepare(
             drop(material);
             Ok((base, hidden))
         })();
-        let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+        let mut owner = healthy_lock()?;
         let pending = owner
             .network
             .pending
@@ -465,8 +465,11 @@ pub unsafe extern "C" fn vault_network_switch_prepare(
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_network_switch_cancel(token: VaultNativeToken) -> VaultNativeStatus {
     let _entry = entry();
+    if crate::viewing_api::cleanup_if_poisoned() {
+        return VaultNativeStatus::Internal;
+    }
     catch_unwind(|| {
-        let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+        let mut owner = healthy_lock()?;
         let pending = owner
             .network
             .pending
@@ -497,7 +500,7 @@ pub extern "C" fn vault_network_switch_commit(token: VaultNativeToken) -> VaultN
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     catch_unwind(|| {
-        let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+        let mut owner = healthy_lock()?;
         let pending = check_pending(&owner, token)?;
         if pending.preparing
             || pending.identity.is_none()
@@ -522,9 +525,7 @@ pub extern "C" fn vault_network_switch_commit(token: VaultNativeToken) -> VaultN
         drop(session);
         drop(owner);
         drop(retirement);
-        let mut owner = self::owner()
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut owner = healthy_lock()?;
         if !round_api::finish_lifecycle_retirement(&mut owner, expected) {
             return Err(VaultNativeStatus::Internal);
         }
@@ -564,7 +565,7 @@ pub extern "C" fn vault_network_wallet_removed() -> VaultNativeStatus {
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     catch_unwind(|| {
-        let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+        let mut owner = healthy_lock()?;
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         quiescent(&owner, &session)?;
@@ -573,7 +574,7 @@ pub extern "C" fn vault_network_wallet_removed() -> VaultNativeStatus {
             || owner.network.pending.is_some()
             || owner.network.caches.iter().any(Option::is_some)
             || owner.network.active_custody_generation.is_some()
-            || !matches!(session.state, SessionState::Idle)
+            || !session.is_idle()
             || owner.accepted_round.is_some()
             || owner.closing_round.is_some()
         {

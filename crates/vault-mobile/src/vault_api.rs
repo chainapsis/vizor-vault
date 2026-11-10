@@ -489,6 +489,7 @@ impl DraftOwner {
 }
 
 fn with_draft<T>(f: impl FnOnce(&mut DraftOwner) -> T) -> Result<T, VaultNativeStatus> {
+    crate::ensure_custody_healthy()?;
     let mut draft = DRAFT
         .get_or_init(|| Mutex::new(DraftOwner::default()))
         .lock()
@@ -496,8 +497,19 @@ fn with_draft<T>(f: impl FnOnce(&mut DraftOwner) -> T) -> Result<T, VaultNativeS
     Ok(f(&mut draft))
 }
 
+pub(super) fn is_poisoned() -> bool {
+    DRAFT.get().is_some_and(Mutex::is_poisoned)
+}
+
+/// Terminal erasure only; never clear poison or admit a new draft here.
 pub(super) fn reset_draft() {
-    let _ = with_draft(DraftOwner::reset);
+    let mut owner = DRAFT
+        .get_or_init(|| Mutex::new(DraftOwner::default()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let retired = std::mem::take(&mut *owner);
+    drop(owner);
+    drop(retired);
 }
 
 pub(super) fn has_draft(now: Instant) -> bool {
@@ -535,7 +547,7 @@ fn begin(words: Option<&[u16]>) -> Result<VaultNativeToken, VaultNativeStatus> {
     // All cross-owner acquisition uses request -> draft order.
     native_api::with_owner(|owner| {
         owner.clear_expired(Instant::now());
-        if !matches!(owner.state, SessionState::Idle) {
+        if !owner.is_idle() {
             return Err(VaultNativeStatus::Pending);
         }
         with_draft(|draft| draft.begin(words, Instant::now()))?
@@ -546,7 +558,7 @@ fn begin_dice() -> Result<VaultNativeToken, VaultNativeStatus> {
     // All cross-owner acquisition uses request -> draft order.
     native_api::with_owner(|owner| {
         owner.clear_expired(Instant::now());
-        if !matches!(owner.state, SessionState::Idle) {
+        if !owner.is_idle() {
             return Err(VaultNativeStatus::Pending);
         }
         with_draft(|draft| draft.begin_dice(Instant::now()))?
@@ -816,6 +828,9 @@ pub unsafe extern "C" fn vault_custody_confirm(
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_custody_abort(token: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
+    if viewing_api::cleanup_if_poisoned() {
+        return VaultNativeStatus::Internal;
+    }
     catch_unwind(|| {
         with_draft(|draft| draft.abort(token, Instant::now()))
             .unwrap_or(VaultNativeStatus::Internal)
@@ -932,7 +947,7 @@ fn begin_review_scan_with_context(
     now: Instant,
 ) -> Result<(VaultNativeToken, qr_lifetime::QrLifetime), VaultNativeStatus> {
     owner.clear_expired(now);
-    if !matches!(owner.state, SessionState::Idle) || has_draft(now) {
+    if !owner.is_idle() || has_draft(now) {
         return Err(VaultNativeStatus::Pending);
     }
     let handle = owner
@@ -1092,10 +1107,102 @@ pub unsafe extern "C" fn vault_custody_validate(input: *const u8, len: usize) ->
 }
 
 #[cfg(test)]
+pub(super) fn reset_poison_for_test() {
+    reset_draft();
+    if let Some(owner) = DRAFT.get() {
+        owner.clear_poison();
+    }
+}
+
+#[cfg(test)]
+pub(super) fn poison_with_draft_for_test() -> VaultNativeToken {
+    let token = with_draft(|owner| owner.begin(None, Instant::now()))
+        .unwrap()
+        .unwrap();
+    let panic = catch_unwind(|| {
+        let _draft = DRAFT.get().unwrap().lock().unwrap();
+        panic!("test-only draft owner poison");
+    });
+    assert!(panic.is_err());
+    token
+}
+
+#[cfg(test)]
+pub(super) fn assert_draft_empty_for_test() {
+    let owner = DRAFT
+        .get_or_init(|| Mutex::new(DraftOwner::default()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(owner.pending.is_none());
+    assert!(owner.confirming.is_none());
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use sha2::{Digest as _, Sha256};
     use vault_core::dice_entropy::MAX_DICE_ROLLS;
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    fn check_secret_source_slot_after_draft_transfer(restored: bool) {
+        let _global = crate::global_c_abi_test_guard();
+        reset_draft();
+        let mut owner = DRAFT.get().unwrap().lock().unwrap();
+        let now = Instant::now();
+        let restore_words = words_from_entropy([0x42; 32]);
+        let token = owner
+            .begin(restored.then_some(restore_words.as_slice()), now)
+            .unwrap();
+        let words = packet_words(owner.words(token, now).unwrap().as_slice());
+        let entropy = Zeroizing::new(entropy_from_words(&words));
+        let address = std::ptr::from_ref(&*owner).cast::<u8>();
+        let length = std::mem::size_of_val(&*owner);
+        let draft = if restored {
+            owner.take_restore_completion(token, now).unwrap()
+        } else {
+            let positions = owner.challenge(token, now).unwrap();
+            let answers = positions
+                .iter()
+                .map(|p| words[*p as usize])
+                .collect::<Vec<_>>();
+            assert_eq!(
+                owner
+                    .check_confirmation(token, &answers, now)
+                    .unwrap()
+                    .status,
+                VaultNativeStatus::Ok
+            );
+            std::hint::black_box(&mut *owner);
+            owner.take_confirmation(token, now).unwrap()
+        };
+        let moved_words_match = draft.word_indices().unwrap().as_slice() == words.as_slice();
+        // SAFETY: DRAFT's mutex still owns the original live allocation and
+        // excludes mutation. The observer does not read a moved Rust value.
+        let bytes = unsafe { crate::secret_memory::snapshot(address, length) };
+        let residue = bytes
+            .windows(entropy.len())
+            .any(|value| value == entropy.as_slice());
+        drop(owner);
+        reset_draft();
+        drop(draft);
+        assert!(moved_words_match);
+        assert!(
+            !residue,
+            "the original draft owner still contains moved entropy"
+        );
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    #[test]
+    fn secret_source_slot_is_clear_after_create_transfer() {
+        check_secret_source_slot_after_draft_transfer(false);
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    #[test]
+    fn secret_source_slot_is_clear_after_restore_transfer() {
+        check_secret_source_slot_after_draft_transfer(true);
+    }
 
     fn confirm(
         owner: &mut DraftOwner,

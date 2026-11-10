@@ -752,6 +752,7 @@ pub unsafe extern "C" fn vault_native_render_response(
 pub(super) fn with_owner<T>(
     f: impl FnOnce(&mut SessionOwner) -> T,
 ) -> Result<T, VaultNativeStatus> {
+    crate::ensure_custody_healthy()?;
     let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
     let mut owner = owner.lock().map_err(|_| VaultNativeStatus::Internal)?;
     Ok(f(&mut owner))
@@ -785,6 +786,9 @@ fn begin_with_viewing_generation(
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_native_cancel_handle(handle: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
+    if viewing_api::cleanup_if_poisoned() {
+        return VaultNativeStatus::Internal;
+    }
     catch_unwind(|| {
         with_owner(
             |owner| match owner.cancel_handle(handle.bytes, Instant::now()) {
@@ -990,6 +994,9 @@ pub extern "C" fn vault_native_rollback(lease: VaultNativeToken) -> VaultNativeR
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_native_abort(lease: VaultNativeToken, reason: u32) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
+    if viewing_api::cleanup_if_poisoned() {
+        return VaultNativeStatus::Internal;
+    }
     if !(1..=3).contains(&reason) {
         return VaultNativeStatus::InvalidInput;
     }

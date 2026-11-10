@@ -96,9 +96,7 @@ pub(super) fn with_address_publication_fence<T>(
     selection: &UnifiedSelection,
     publish: impl FnOnce(&mut SessionOwner, bool) -> T,
 ) -> Result<T, VaultNativeStatus> {
-    let viewing = viewing_api::owner()
-        .lock()
-        .map_err(|_| VaultNativeStatus::Internal)?;
+    let viewing = viewing_api::healthy_lock()?;
     let current = selection.is_current(&viewing);
     let mut session = OWNER
         .get_or_init(|| Mutex::new(SessionOwner::default()))
@@ -113,7 +111,7 @@ pub(super) fn address_compute_is_current(
     selection: &UnifiedSelection,
     handle: VaultNativeToken,
 ) -> bool {
-    let Ok(viewing) = viewing_api::owner().lock() else {
+    let Ok(viewing) = viewing_api::healthy_lock() else {
         return false;
     };
     if !selection.is_current(&viewing) {
@@ -140,9 +138,7 @@ fn begin() -> Result<(VaultNativeToken, qr_lifetime::QrLifetime), VaultNativeSta
         .checked_add(SESSION_TIMEOUT)
         .ok_or(VaultNativeStatus::ResourceLimit)?;
     let token = fresh_handle_distinct_from(&[])?;
-    let viewing = viewing_api::owner()
-        .lock()
-        .map_err(|_| VaultNativeStatus::Internal)?;
+    let viewing = viewing_api::healthy_lock()?;
     if viewing_api::selection_mutation_pending(&viewing)
         || viewing.accepted_round.is_some()
         || viewing.closing_round.is_some()
@@ -167,7 +163,7 @@ fn begin() -> Result<(VaultNativeToken, qr_lifetime::QrLifetime), VaultNativeSta
         .lock()
         .map_err(|_| VaultNativeStatus::Internal)?;
     session.clear_expired(now);
-    if !matches!(session.state, SessionState::Idle) || vault_api::has_draft(now) {
+    if !session.is_idle() || vault_api::has_draft(now) {
         return Err(VaultNativeStatus::Pending);
     }
     session.state = SessionState::UnifiedScan(UnifiedScanSession {
@@ -186,9 +182,7 @@ fn adopt_address(
 ) -> Result<(VaultNativeToken, qr_lifetime::QrLifetime), VaultNativeStatus> {
     address_api::candidate(address)?;
     let now = Instant::now();
-    let mut viewing = viewing_api::owner()
-        .lock()
-        .map_err(|_| VaultNativeStatus::Internal)?;
+    let mut viewing = viewing_api::healthy_lock()?;
     let mut session = OWNER
         .get_or_init(|| Mutex::new(SessionOwner::default()))
         .lock()
@@ -276,7 +270,7 @@ pub unsafe extern "C" fn vault_unified_scan_adopt_spend(
             return VaultSpendScanResult::failure(crate::unsupported_request_status(text));
         }
         let adopted = {
-            let mut viewing = match viewing_api::owner().lock() {
+            let mut viewing = match viewing_api::healthy_lock() {
                 Ok(value) => value,
                 Err(_) => {
                     return VaultSpendScanResult::failure(VaultNativeStatus::Internal);

@@ -8,6 +8,14 @@
 #[path = "../../test-support/wire_binding_vectors.rs"]
 mod wire_binding_vectors;
 
+#[cfg(all(
+    test,
+    feature = "native-vault",
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
+#[path = "../../test-support/secret_memory.rs"]
+mod secret_memory;
+
 #[cfg(test)]
 #[path = "../tests/support/public_fixture_publication.rs"]
 mod public_fixture_publication;

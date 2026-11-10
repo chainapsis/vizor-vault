@@ -324,6 +324,12 @@ pub(super) fn phase_snapshot(
     now: Instant,
 ) -> Option<(u32, u32, u32)> {
     let (matches, phase, lifetime_kind, remaining_ms) = match state {
+        SessionState::Receiving(value) if value.kind == scan_worker::Kind::Spend => (
+            value.handle == *token,
+            1,
+            value.lifetime.kind(),
+            value.lifetime.remaining_ms_at(now),
+        ),
         SessionState::SpendScanning(value) => (
             value.handle == *token,
             1,
@@ -2197,7 +2203,7 @@ pub extern "C" fn vault_spend_scan_begin() -> VaultSpendScanResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
         native_api::with_owner(|owner| {
             owner.clear_expired(Instant::now());
-            if !matches!(owner.state, SessionState::Idle) || vault_api::has_draft(Instant::now()) {
+            if !owner.is_idle() || vault_api::has_draft(Instant::now()) {
                 return Err(VaultNativeStatus::Pending);
             }
             let handle = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
@@ -2296,96 +2302,16 @@ pub unsafe extern "C" fn vault_spend_scan_frame(
 ) -> VaultSpendScanResult {
     let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
-        native_api::with_owner(|owner| {
-            let now = Instant::now();
-            if is_expired(&owner.state, now) {
-                owner.state = SessionState::Idle;
-                return Err(VaultNativeStatus::Expired);
-            }
-            let SessionState::SpendScanning(session) = &owner.state else {
-                return Err(VaultNativeStatus::InvalidHandle);
-            };
-            if session.handle != handle.bytes {
-                return Err(VaultNativeStatus::InvalidHandle);
-            }
-            let SessionState::SpendScanning(mut session) =
-                std::mem::replace(&mut owner.state, SessionState::Idle)
-            else {
-                unreachable!()
-            };
-            if len > vault_protocol::MAX_UR_FRAGMENT_BYTES {
-                return Err(VaultNativeStatus::ResourceLimit);
-            }
-            if fragment.is_null() || len == 0 {
-                return Err(VaultNativeStatus::InvalidInput);
-            }
-            // SAFETY: The non-null pointer and in-range length were checked, and
-            // the caller contract keeps this region valid and unchanged without
-            // concurrent mutation.
-            let fragment =
-                std::str::from_utf8(unsafe { std::slice::from_raw_parts(fragment, len) })
-                    .map_err(|_| VaultNativeStatus::InvalidInput)?;
-            if !matches!(
-                vault_protocol::ur_message_type(fragment),
-                vault_protocol::UrMessageType::SignRequest
-                    | vault_protocol::UrMessageType::BatchRequest
-            ) {
-                return Err(crate::unsupported_request_status(fragment));
-            }
-            let elapsed = now.saturating_duration_since(session.opened_at);
-            match session.reassembler.receive(fragment, elapsed) {
-                Ok(ReceiveStatus::Incomplete {
-                    unique_fragments,
-                    expected_fragments,
-                })
-                | Ok(ReceiveStatus::Duplicate {
-                    unique_fragments,
-                    expected_fragments,
-                }) => {
-                    owner.state = SessionState::SpendScanning(session);
-                    Ok((
-                        VaultNativeStatus::Pending,
-                        unique_fragments as u32,
-                        expected_fragments,
-                    ))
-                }
-                Ok(ReceiveStatus::Complete(Message::SigningRequest(request))) => {
-                    if request.network != selected_network() {
-                        return Err(VaultNativeStatus::NetworkMismatch);
-                    }
-                    let request = preflight_spend_v2(
-                        SpendPolicyV2::provisional_exact(
-                            selected_network(),
-                            crate::branch_admission::branch_for_pczts([request.pczt()])
-                                .map_err(crate::branch_admission::failure)?,
-                        ),
-                        request,
-                    )
-                    .map_err(scan_preflight_failure)?;
-                    owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
-                        handle: handle.bytes,
-                        opened_at: now,
-                        lifetime: session.lifetime.fresh_phase(REVIEW_TIMEOUT)?,
-                        request: SpendPreflightRequest::Legacy(request),
-                    });
-                    Ok((VaultNativeStatus::Ok, 0, 0))
-                }
-                Ok(ReceiveStatus::Complete(Message::IndependentBatchRequest(request))) => {
-                    if request.network != selected_network() {
-                        return Err(VaultNativeStatus::NetworkMismatch);
-                    }
-                    owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
-                        handle: handle.bytes,
-                        opened_at: now,
-                        lifetime: session.lifetime.fresh_phase(REVIEW_TIMEOUT)?,
-                        request: SpendPreflightRequest::IndependentBatch(request),
-                    });
-                    Ok((VaultNativeStatus::Ok, 0, 0))
-                }
-                Ok(ReceiveStatus::Complete(_)) => Err(VaultNativeStatus::UnsupportedRequest),
-                Err(error) => Err(scan_transport_failure(error)),
-            }
-        })?
+        let now = Instant::now();
+        let (claim, mut detached) =
+            scan_worker::Claim::take(handle.bytes, scan_worker::Kind::Spend, now)?;
+        #[cfg(test)]
+        scan_worker::before_validation();
+        // SAFETY: Preserve the input validity contract for this synchronous call.
+        let computed = unsafe { scan_frame_detached(&mut detached, handle, fragment, len, now) };
+        let state = std::mem::take(&mut detached.state);
+        claim.publish(state, Instant::now())?;
+        computed
     }))
     .unwrap_or(Err(VaultNativeStatus::Internal));
     match result {
@@ -2396,6 +2322,101 @@ pub unsafe extern "C" fn vault_spend_scan_frame(
             expected_fragments,
         },
         Err(status) => VaultSpendScanResult::failure(status),
+    }
+}
+
+// This helper owns only a local session; it never acquires OWNER.
+unsafe fn scan_frame_detached(
+    owner: &mut SessionOwner,
+    handle: VaultNativeToken,
+    fragment: *const u8,
+    len: usize,
+    now: Instant,
+) -> Result<(VaultNativeStatus, u32, u32), VaultNativeStatus> {
+    if is_expired(&owner.state, now) {
+        owner.state = SessionState::Idle;
+        return Err(VaultNativeStatus::Expired);
+    }
+    let SessionState::SpendScanning(session) = &owner.state else {
+        return Err(VaultNativeStatus::InvalidHandle);
+    };
+    if session.handle != handle.bytes {
+        return Err(VaultNativeStatus::InvalidHandle);
+    }
+    let SessionState::SpendScanning(mut session) =
+        std::mem::replace(&mut owner.state, SessionState::Idle)
+    else {
+        unreachable!()
+    };
+    if len > vault_protocol::MAX_UR_FRAGMENT_BYTES {
+        return Err(VaultNativeStatus::ResourceLimit);
+    }
+    if fragment.is_null() || len == 0 {
+        return Err(VaultNativeStatus::InvalidInput);
+    }
+    // SAFETY: The non-null pointer and in-range length were checked, and
+    // the caller contract keeps this region valid and unchanged without
+    // concurrent mutation.
+    let fragment = std::str::from_utf8(unsafe { std::slice::from_raw_parts(fragment, len) })
+        .map_err(|_| VaultNativeStatus::InvalidInput)?;
+    if !matches!(
+        vault_protocol::ur_message_type(fragment),
+        vault_protocol::UrMessageType::SignRequest | vault_protocol::UrMessageType::BatchRequest
+    ) {
+        return Err(crate::unsupported_request_status(fragment));
+    }
+    let elapsed = now.saturating_duration_since(session.opened_at);
+    match session.reassembler.receive(fragment, elapsed) {
+        Ok(ReceiveStatus::Incomplete {
+            unique_fragments,
+            expected_fragments,
+        })
+        | Ok(ReceiveStatus::Duplicate {
+            unique_fragments,
+            expected_fragments,
+        }) => {
+            owner.state = SessionState::SpendScanning(session);
+            Ok((
+                VaultNativeStatus::Pending,
+                unique_fragments as u32,
+                expected_fragments,
+            ))
+        }
+        Ok(ReceiveStatus::Complete(Message::SigningRequest(request))) => {
+            if request.network != selected_network() {
+                return Err(VaultNativeStatus::NetworkMismatch);
+            }
+            let request = preflight_spend_v2(
+                SpendPolicyV2::provisional_exact(
+                    selected_network(),
+                    crate::branch_admission::branch_for_pczts([request.pczt()])
+                        .map_err(crate::branch_admission::failure)?,
+                ),
+                request,
+            )
+            .map_err(scan_preflight_failure)?;
+            owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
+                handle: handle.bytes,
+                opened_at: now,
+                lifetime: session.lifetime.fresh_phase(REVIEW_TIMEOUT)?,
+                request: SpendPreflightRequest::Legacy(request),
+            });
+            Ok((VaultNativeStatus::Ok, 0, 0))
+        }
+        Ok(ReceiveStatus::Complete(Message::IndependentBatchRequest(request))) => {
+            if request.network != selected_network() {
+                return Err(VaultNativeStatus::NetworkMismatch);
+            }
+            owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
+                handle: handle.bytes,
+                opened_at: now,
+                lifetime: session.lifetime.fresh_phase(REVIEW_TIMEOUT)?,
+                request: SpendPreflightRequest::IndependentBatch(request),
+            });
+            Ok((VaultNativeStatus::Ok, 0, 0))
+        }
+        Ok(ReceiveStatus::Complete(_)) => Err(VaultNativeStatus::UnsupportedRequest),
+        Err(error) => Err(scan_transport_failure(error)),
     }
 }
 
@@ -3030,6 +3051,9 @@ pub extern "C" fn vault_spend_rollback(
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_spend_abort(lease: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
+    if viewing_api::cleanup_if_poisoned() {
+        return VaultNativeStatus::Internal;
+    }
     catch_unwind(AssertUnwindSafe(|| {
         native_api::with_owner(|owner| {
             let matches = match &owner.state {
@@ -3877,6 +3901,7 @@ mod tests {
                 lifetime: qr_lifetime::QrLifetime::capture(SCAN_TIMEOUT).unwrap(),
                 reassembler: UrReassembler::new(),
             }),
+            ..SessionOwner::default()
         };
         let fragments = encode_ur_fragments(&Message::SigningRequest(request())).unwrap();
         for fragment in fragments {
@@ -4229,6 +4254,7 @@ mod tests {
                 lifetime: qr_lifetime::QrLifetime::capture(SCAN_TIMEOUT).unwrap(),
                 reassembler: UrReassembler::new(),
             }),
+            ..SessionOwner::default()
         };
         assert!(matches!(
             owner.cancel_handle([0x45; 32], now),

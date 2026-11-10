@@ -242,6 +242,18 @@ One coherent derivation supplies the base viewing identity, the paired Orchard-p
 
 An exact pending-install token and generation fence cancellation and late completion. Background retires an in-flight install but may preserve an identity already Ready. Request handles, approval leases, responses and displays retain their separate revocation rules. Actual custody replacement/removal or a confirmed fault invalidates viewing readiness; cancelling a removal preview does not. Viewing and session owners use only short `ViewingOwner -> SessionOwner` publication fences. Expensive validation and signing occur outside both locks, and stale generations cannot publish a review, consume an approval or publish a response.
 
+Custody mutex poison is process-sticky and never recovered for admission,
+approval, signing or publication. Explicit terminal cleanup alone may recover
+poisoned contents to detach and erase every volatile draft, viewing identity
+and hidden authorization. It acquires Viewing then Session, releases both
+locks before dropping detached payloads, and drops draft material separately.
+Worker destructors may recover the viewing lock only to finish drain accounting
+after releasing their own payloads. In-flight claims erase their owned material
+on final drop; cleanup still reports Internal rather than a successful safe-to-
+resume state. No production path clears poison. A poisoned process requires
+restart and fresh custody checks; this does not alter persistent custody.
+
+
 Review and address verification consume the current viewing context without protected bytes. After Slide to sign, native code consumes the exact approval, performs one fresh credential-bound protected read, compares the entire fresh identity and generation, and revalidates every original PCZT and immutable binding before signing once. An ordered bundle is all-or-nothing and binds order and membership to its digest. All secret material is cleared before a response becomes visible. Missing/stale viewing context returns a fixed failure; it never triggers a lazy protected read.
 
 Account QR reveal requires fresh consent and slide, then reconstructs the unchanged account envelope from a bound native viewing-only claim without protected retrieval or another OS prompt. Recovery-word viewing remains a separate native protected intent. Software auth counters and simulator/emulator results do not prove physical OS-prompt enforcement or support for a phone model.

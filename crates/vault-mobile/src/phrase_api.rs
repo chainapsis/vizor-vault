@@ -34,7 +34,7 @@ pub struct VaultPhraseBeginResult {
 impl SessionOwner {
     fn phrase_begin(&mut self, now: Instant) -> Result<VaultNativeToken, VaultNativeStatus> {
         self.clear_expired(now);
-        if !matches!(self.state, SessionState::Idle) || vault_api::has_draft(now) {
+        if !self.is_idle() || vault_api::has_draft(now) {
             return Err(VaultNativeStatus::Pending);
         }
         let handle = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;

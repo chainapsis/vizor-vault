@@ -92,8 +92,10 @@ enum VaultDraftOrigin {
 }
 
 /// No Debug, Clone, serialization, or seed accessor is provided.
+/// Entropy has a stable zeroizing allocation: moving draft/material owners,
+/// including out of a process-lived Option, never copies it into those slots.
 pub struct VaultMaterial {
-    entropy: Zeroizing<[u8; 32]>,
+    entropy: Box<Zeroizing<[u8; 32]>>,
     network: NetworkId,
 }
 
@@ -101,7 +103,7 @@ pub struct VaultMaterial {
 /// Mainnet commitment validates storage; transaction network selection is a
 /// separate explicit derivation step and never changes protected bytes.
 pub struct VerifiedVaultCustody {
-    entropy: Zeroizing<[u8; 32]>,
+    entropy: Box<Zeroizing<[u8; 32]>>,
 }
 
 impl VerifiedVaultCustody {
@@ -152,14 +154,14 @@ pub struct VaultProcessViewingIdentity {
 /// serialization or raw-seed accessor.
 pub(crate) struct FreshVaultSigningContext {
     identity: VaultProcessViewingIdentity,
-    seed: Option<Zeroizing<[u8; 64]>>,
-    orchard_sk: Option<Zeroizing<[u8; 32]>>,
+    seed: Option<Box<Zeroizing<[u8; 64]>>>,
+    orchard_sk: Option<Box<Zeroizing<[u8; 32]>>>,
 }
 
 /// Operation-local prepared keys. Only byte encodings owned by this crate are
 /// retained; dependency key objects are reconstructed at the signing boundary.
 pub(crate) struct PreparedOperationSigningKeys {
-    orchard_sk: Zeroizing<[u8; 32]>,
+    orchard_sk: Box<Zeroizing<[u8; 32]>>,
     transparent_children: BTreeMap<TransparentChildId, Box<Zeroizing<[u8; 32]>>>,
 }
 
@@ -241,7 +243,7 @@ impl FreshVaultSigningContext {
         {
             return Err(VaultError::DerivationFailed);
         }
-        let orchard_sk = Zeroizing::new(*orchard.to_bytes());
+        let orchard_sk = Box::new(Zeroizing::new(*orchard.to_bytes()));
         // The dependency key is Copy and has no zeroizing Drop. Only the owned
         // byte encoding above is within this crate's enforceable erase boundary.
         drop(material);
@@ -319,7 +321,7 @@ impl FreshVaultSigningContext {
             transparent_children
         };
         let orchard_sk = self.orchard_sk.take().ok_or(VaultError::SigningFailed)?;
-        self.seed.take();
+        self.seed = None;
         Ok(PreparedOperationSigningKeys {
             orchard_sk,
             transparent_children,
@@ -329,7 +331,7 @@ impl FreshVaultSigningContext {
 
 impl PreparedOperationSigningKeys {
     pub(crate) fn orchard_spending_key(&self) -> Result<orchard::keys::SpendingKey, VaultError> {
-        Option::from(orchard::keys::SpendingKey::from_bytes(*self.orchard_sk))
+        Option::from(orchard::keys::SpendingKey::from_bytes(**self.orchard_sk))
             .ok_or(VaultError::DerivationFailed)
     }
 
@@ -438,7 +440,7 @@ pub(crate) fn process_viewing_identity_from_raw_seed_for_test(
     seed: &[u8],
 ) -> Result<VaultProcessViewingIdentity, VaultError> {
     VaultMaterial {
-        entropy: Zeroizing::new([0; 32]),
+        entropy: Box::new(Zeroizing::new([0; 32])),
         network,
     }
     .process_viewing_identity_from_seed(seed)
@@ -450,9 +452,12 @@ impl VaultDraft {
     }
 
     pub fn generate_for_network(network: NetworkId) -> Result<Self, VaultError> {
-        let mut entropy = Zeroizing::new([0; 32]);
-        getrandom::fill(entropy.as_mut()).map_err(|_| VaultError::EntropyUnavailable)?;
-        Self::from_entropy_for_network(entropy, network)
+        let mut entropy = Box::new(Zeroizing::new([0; 32]));
+        getrandom::fill(entropy.as_mut().as_mut()).map_err(|_| VaultError::EntropyUnavailable)?;
+        Self::new(
+            VaultMaterial { entropy, network },
+            VaultDraftOrigin::Created,
+        )
     }
 
     /// Word indices avoid building an immutable full-phrase string in an IME.
@@ -465,7 +470,7 @@ impl VaultDraft {
             return Err(VaultError::InvalidWords);
         }
         // Decode the first 256 bits; the final 8 bits are the BIP39 checksum.
-        let mut entropy = Zeroizing::new([0; 32]);
+        let mut entropy = Box::new(Zeroizing::new([0; 32]));
         for (index, word) in words.iter().enumerate() {
             for bit in 0..11 {
                 let offset = index * 11 + bit;
@@ -485,11 +490,18 @@ impl VaultDraft {
     }
 
     pub(crate) fn from_entropy_for_network(
-        entropy: Zeroizing<[u8; 32]>,
+        mut entropy: Zeroizing<[u8; 32]>,
         network: NetworkId,
     ) -> Result<Self, VaultError> {
+        let owned = Box::new(Zeroizing::new(*entropy));
+        // Erase the consumed argument in place before constructing the owner.
+        // All subsequent draft/material transfers move only this allocation.
+        entropy.zeroize();
         Self::new(
-            VaultMaterial { entropy, network },
+            VaultMaterial {
+                entropy: owned,
+                network,
+            },
             VaultDraftOrigin::Created,
         )
     }
@@ -620,23 +632,23 @@ impl VaultMaterial {
         Mnemonic::from_entropy(self.entropy.as_slice()).map_err(|_| VaultError::DerivationFailed)
     }
 
-    fn seed(&self) -> Result<Zeroizing<[u8; 64]>, VaultError> {
+    fn seed(&self) -> Result<Box<Zeroizing<[u8; 64]>>, VaultError> {
         self.seed_with_normalized_passphrase("")
     }
 
     fn seed_with_normalized_passphrase(
         &self,
         normalized_passphrase: &str,
-    ) -> Result<Zeroizing<[u8; 64]>, VaultError> {
-        Ok(Zeroizing::new(
+    ) -> Result<Box<Zeroizing<[u8; 64]>>, VaultError> {
+        Ok(Box::new(Zeroizing::new(
             self.mnemonic()?.to_seed_normalized(normalized_passphrase),
-        ))
+        )))
     }
 
     fn seed_with_passphrase(
         &self,
         passphrase: &crate::passphrase::NativePassphrase,
-    ) -> Result<Zeroizing<[u8; 64]>, VaultError> {
+    ) -> Result<Box<Zeroizing<[u8; 64]>>, VaultError> {
         self.seed_with_normalized_passphrase(passphrase.normalized())
     }
 
@@ -848,7 +860,7 @@ impl VaultMaterial {
             return Err(VaultError::InvalidPayload);
         }
         let network = NetworkId::try_from(payload[10]).map_err(|_| VaultError::InvalidPayload)?;
-        let mut entropy = Zeroizing::new([0; 32]);
+        let mut entropy = Box::new(Zeroizing::new([0; 32]));
         entropy.copy_from_slice(&payload[16..48]);
         let material = Self { entropy, network };
         let account = TemporaryAccountExport::new(material.custody_record_export()?);
@@ -1094,6 +1106,36 @@ pub fn english_word(index: u16) -> Option<&'static str> {
 mod tests {
     use super::*;
 
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    #[test]
+    fn secret_source_slot_is_clear_after_preparing_signing_keys() {
+        let mut context = Box::new(
+            FreshVaultSigningContext::from_material(confirmed(&synthetic_words()), None).unwrap(),
+        );
+        let seed = Zeroizing::new(context.seed.as_ref().unwrap().as_slice().to_vec());
+        let orchard = Zeroizing::new(context.orchard_sk.as_ref().unwrap().as_slice().to_vec());
+        let address = std::ptr::from_ref(&*context).cast::<u8>();
+        let length = std::mem::size_of_val(&*context);
+        std::hint::black_box(&mut *context);
+        let keys = context.prepare_signing_keys(BTreeSet::new()).unwrap();
+        assert!(keys.orchard_spending_key().unwrap().to_bytes().as_slice() == orchard.as_slice());
+        // SAFETY: The boxed context stays allocated and exclusively owned even
+        // though its optional payloads were moved. Observe bytes through asm.
+        let bytes = unsafe { crate::secret_memory::snapshot(address, length) };
+        assert!(
+            !bytes
+                .windows(seed.len())
+                .any(|value| value == seed.as_slice()),
+            "the original context still contains the moved seed"
+        );
+        assert!(
+            !bytes
+                .windows(orchard.len())
+                .any(|value| value == orchard.as_slice()),
+            "the original context still contains the moved spending key"
+        );
+    }
+
     fn native_passphrase(value: &str) -> crate::passphrase::NativePassphrase {
         crate::passphrase::NativePassphrase::from_utf8(Zeroizing::new(value.as_bytes().to_vec()))
             .unwrap()
@@ -1114,7 +1156,7 @@ mod tests {
         let passphrase = native_passphrase("TREZOR");
         let seed = vault.seed_with_passphrase(&passphrase).unwrap();
         assert_eq!(
-            *seed,
+            **seed,
             decode_hex_64(concat!(
                 "bda85446c68413707090a52022edd26a1c9462295029f2e60cd7c4f2bbd30971",
                 "70af7a4d73245cafa9c3cca8d561a7c3de6f5d4a10be8ed2a5e608d68f92fcc8"
@@ -1489,7 +1531,7 @@ mod tests {
     fn known_entropy_vector_round_trips_without_a_phrase_string() {
         let words = synthetic_words();
         let vault = confirmed(&words);
-        assert_eq!(*vault.entropy, [0; 32]);
+        assert_eq!(**vault.entropy, [0; 32]);
         assert_eq!(*vault.word_indices().unwrap(), words);
         assert_eq!(english_word(0), Some("abandon"));
         assert_eq!(english_word(102), Some("art"));
@@ -1503,7 +1545,7 @@ mod tests {
             0xd8, 0xcc, 0x6b, 0xc9, 0xf0, 0x43, 0xdb, 0x8a, 0xda, 0x1e, 0x24, 0x3c, 0x4a, 0x0e,
             0xaf, 0xb2, 0x90, 0xd3, 0x99, 0x48, 0x08, 0x40,
         ];
-        assert_eq!(*seed, expected);
+        assert_eq!(**seed, expected);
     }
 
     #[test]
@@ -1633,7 +1675,7 @@ mod tests {
             draft.check_confirmation(wrong.as_slice()).unwrap(),
             BackupConfirmation::Exhausted
         );
-        assert_eq!(*draft.material.entropy, [0; 32]);
+        assert_eq!(**draft.material.entropy, [0; 32]);
         assert!(draft.word_indices().is_err());
         assert_eq!(
             draft.check_confirmation(correct.as_slice()).unwrap(),
@@ -1875,7 +1917,7 @@ mod tests {
             created.account_export().unwrap(),
             recovered.account_export().unwrap()
         );
-        assert_ne!(*created.entropy, [0; 32]);
+        assert_ne!(**created.entropy, [0; 32]);
         let export = created.account_export().unwrap();
         assert_eq!(export.network, NetworkId::Testnet);
         assert_eq!(export.account_index, 0);

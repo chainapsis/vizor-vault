@@ -71,7 +71,7 @@ fn begin(
 ) -> Result<VaultNativeToken, VaultNativeStatus> {
     viewing_api::begin_selected_disclosure(|owner, viewing| {
         owner.clear_expired(now);
-        if !matches!(owner.state, SessionState::Idle) || vault_api::has_draft(now) {
+        if !owner.is_idle() || vault_api::has_draft(now) {
             return Err(VaultNativeStatus::Pending);
         }
         let lease = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
@@ -265,6 +265,9 @@ pub extern "C" fn vault_custody_export_finish(lease: VaultNativeToken) -> VaultN
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_custody_export_cancel(lease: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
+    if crate::viewing_api::cleanup_if_poisoned() {
+        return VaultNativeStatus::Internal;
+    }
     catch_unwind(|| {
         native_api::with_owner(|owner| {
             if is_expired(&owner.state, Instant::now()) {

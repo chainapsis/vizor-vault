@@ -430,7 +430,7 @@ pub unsafe extern "C" fn vault_unified_scan_adopt_round(
                 Err(status) => return VaultRoundScanResult::error(status),
             };
             let adopted = {
-                let mut viewing = match viewing_api::owner().lock() {
+                let mut viewing = match viewing_api::healthy_lock() {
                     Ok(value) => value,
                     Err(_) => return VaultRoundScanResult::error(VaultNativeStatus::Internal),
                 };
@@ -593,6 +593,9 @@ pub extern "C" fn vault_round_acknowledge_hidden(
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_round_cancel_intake(scan: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
+    if crate::viewing_api::cleanup_if_poisoned() {
+        return VaultNativeStatus::Internal;
+    }
     catch_result(
         || {
             round_api::cancel_intake(RoundScanHandle::from_bytes(scan.bytes))
@@ -605,6 +608,9 @@ pub extern "C" fn vault_round_cancel_intake(scan: VaultNativeToken) -> VaultNati
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_round_conceal_request(token_value: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
+    if crate::viewing_api::cleanup_if_poisoned() {
+        return VaultNativeStatus::Internal;
+    }
     catch_result(
         || {
             round_api::conceal_request(RoundRequestRetireToken::from_bytes(token_value.bytes))
@@ -617,6 +623,9 @@ pub extern "C" fn vault_round_conceal_request(token_value: VaultNativeToken) -> 
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_round_terminal_cancel(token_value: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
+    if crate::viewing_api::cleanup_if_poisoned() {
+        return VaultNativeStatus::Internal;
+    }
     catch_result(
         || {
             round_api::terminal_cancel(RoundTerminalCancelToken::from_bytes(token_value.bytes))

@@ -221,9 +221,8 @@ pub(super) struct SelectedExportClaim {
 impl Drop for SelectedExportClaim {
     fn drop(&mut self) {
         drop(self.viewing.take());
-        if let Ok(mut owner) = owner().lock() {
-            owner.export_worker_claims = owner.export_worker_claims.saturating_sub(1);
-        }
+        let mut owner = cleanup_lock();
+        owner.export_worker_claims = owner.export_worker_claims.saturating_sub(1);
     }
 }
 
@@ -329,6 +328,56 @@ pub(super) fn owner() -> &'static Mutex<ViewingOwner> {
     VIEWING.get_or_init(|| Mutex::new(ViewingOwner::default()))
 }
 
+pub(super) fn healthy_lock()
+-> Result<std::sync::MutexGuard<'static, ViewingOwner>, VaultNativeStatus> {
+    crate::ensure_custody_healthy()?;
+    owner().lock().map_err(|_| VaultNativeStatus::Internal)
+}
+
+pub(super) fn is_poisoned() -> bool {
+    VIEWING.get().is_some_and(Mutex::is_poisoned)
+}
+
+/// Used only by worker destructors after dropping their payload/authorization.
+/// Recovering this guard permits drain accounting, never resuming work.
+pub(super) fn cleanup_lock() -> std::sync::MutexGuard<'static, ViewingOwner> {
+    owner()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Terminal erasure for a process with a poisoned custody owner. The status
+/// remains Internal even after erasure: native cleanup must report uncertainty,
+/// not infer that this process is safe to resume. In-flight workers retain only
+/// their already-owned claims and erase them on drop; publication stays blocked.
+pub(super) fn cleanup_if_poisoned() -> bool {
+    if crate::ensure_custody_healthy().is_ok() {
+        return false;
+    }
+    let session_owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+    // The sole nested order remains Viewing -> Session. Never invoke a method
+    // on the uncertain contents; detach all secret-bearing owners instead.
+    let mut viewing = cleanup_lock();
+    let mut session = session_owner
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let retired_session = std::mem::take(&mut session.state);
+    let retired_viewing = std::mem::take(&mut *viewing);
+    viewing.generation = retired_viewing.generation.wrapping_add(1);
+    // Worker drops release payloads before these counts. Keep them to avoid
+    // underflow or a false drain claim while poisoned workers are unwinding.
+    viewing.export_worker_claims = retired_viewing.export_worker_claims;
+    viewing.round_worker_claims = retired_viewing.round_worker_claims;
+    viewing.round_worker_fault = retired_viewing.round_worker_fault;
+    drop(session);
+    drop(viewing);
+    // Round/authorization destructors may reenter the viewing owner.
+    drop(retired_session);
+    drop(retired_viewing);
+    vault_api::reset_draft();
+    true
+}
+
 fn expire_base(owner: &mut ViewingOwner, now: Instant) -> bool {
     if owner
         .pending
@@ -358,7 +407,8 @@ pub(super) fn selection_mutation_pending(owner: &ViewingOwner) -> bool {
 }
 
 pub(super) fn snapshot() -> Result<ViewingSnapshot, VaultNativeStatus> {
-    let owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+    crate::ensure_custody_healthy()?;
+    let owner = healthy_lock()?;
     if selection_mutation_pending(&owner) {
         return Err(VaultNativeStatus::Pending);
     }
@@ -375,6 +425,7 @@ pub(super) fn selected_authorization_claim(
     owner: &ViewingOwner,
     generation: u64,
 ) -> Result<SelectedAuthorizationClaim, VaultNativeStatus> {
+    crate::ensure_custody_healthy()?;
     if network::mutation_pending(owner) {
         return Err(VaultNativeStatus::Pending);
     }
@@ -409,7 +460,7 @@ pub(super) fn selected_authorization_claim(
 
 #[cfg(test)]
 fn authorization_claim(generation: u64) -> Result<SelectedAuthorizationClaim, VaultNativeStatus> {
-    let owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+    let owner = healthy_lock()?;
     selected_authorization_claim(&owner, generation)
 }
 
@@ -417,7 +468,7 @@ fn authorization_claim(generation: u64) -> Result<SelectedAuthorizationClaim, Va
 pub(super) fn with_one_time_policy_update(
     update: impl FnOnce() -> Result<(), VaultNativeStatus>,
 ) -> VaultNativeStatus {
-    let viewing = match owner().lock() {
+    let viewing = match healthy_lock() {
         Ok(value) => value,
         Err(_) => return VaultNativeStatus::Internal,
     };
@@ -437,7 +488,7 @@ pub(super) fn with_one_time_policy_update(
         Ok(value) => value,
         Err(_) => return VaultNativeStatus::Internal,
     };
-    if !matches!(session.state, SessionState::Idle) || vault_api::has_draft(Instant::now()) {
+    if !session.is_idle() || vault_api::has_draft(Instant::now()) {
         return VaultNativeStatus::Pending;
     }
     match update() {
@@ -450,7 +501,8 @@ pub(super) fn with_one_time_policy_update(
 pub(super) fn begin_selected_disclosure<T>(
     begin: impl FnOnce(&mut SessionOwner, SelectedDisclosureClaim) -> T,
 ) -> Result<T, VaultNativeStatus> {
-    let viewing = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+    crate::ensure_custody_healthy()?;
+    let viewing = healthy_lock()?;
     if selection_mutation_pending(&viewing) {
         return Err(VaultNativeStatus::Pending);
     }
@@ -476,7 +528,8 @@ pub(super) fn begin_selected_disclosure<T>(
 pub(super) fn take_selected_export_viewing<T>(
     take: impl FnOnce(&mut SessionOwner) -> Result<(SelectedDisclosureClaim, T), VaultNativeStatus>,
 ) -> Result<(SelectedExportClaim, T), VaultNativeStatus> {
-    let mut viewing = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+    crate::ensure_custody_healthy()?;
+    let mut viewing = healthy_lock()?;
     let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
     let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
     if viewing.export_worker_claims == usize::MAX {
@@ -500,7 +553,8 @@ pub(super) fn publish_selected_disclosure<T>(
     claim: &SelectedDisclosureClaim,
     publish: impl FnOnce(&mut SessionOwner, bool) -> T,
 ) -> Result<T, VaultNativeStatus> {
-    let viewing = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+    crate::ensure_custody_healthy()?;
+    let viewing = healthy_lock()?;
     let current = claim.is_current(&viewing);
     let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
     let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
@@ -522,7 +576,8 @@ pub(super) fn with_publication_fence_for<T>(
     generation: u64,
     f: impl FnOnce(&mut SessionOwner, bool) -> T,
 ) -> Result<T, VaultNativeStatus> {
-    let viewing = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+    crate::ensure_custody_healthy()?;
+    let viewing = healthy_lock()?;
     let current = (selected_identity(&viewing).is_some()
         && viewing.generation == generation
         && viewing.accepted_round.is_none()
@@ -539,7 +594,8 @@ pub(super) fn with_address_publication_fence<T>(
     generation: u64,
     f: impl FnOnce(&mut SessionOwner, bool) -> T,
 ) -> Result<T, VaultNativeStatus> {
-    let viewing = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+    crate::ensure_custody_healthy()?;
+    let viewing = healthy_lock()?;
     let current = (selected_identity(&viewing).is_some() && viewing.generation == generation)
         || cfg!(test) && generation == 0;
     let mut session = OWNER
@@ -556,7 +612,10 @@ pub(super) fn address_compute_is_current(
     snapshot: &ViewingSnapshot,
     handle: VaultNativeToken,
 ) -> bool {
-    let Ok(viewing) = owner().lock() else {
+    if crate::ensure_custody_healthy().is_err() {
+        return false;
+    }
+    let Ok(viewing) = healthy_lock() else {
         return false;
     };
     if !snapshot.is_current(&viewing) {
@@ -593,7 +652,8 @@ pub(super) fn take_selected_authorization_for<T>(
     generation: u64,
     take: impl FnOnce(&mut SessionOwner) -> T,
 ) -> Result<(SelectedAuthorizationClaim, T), VaultNativeStatus> {
-    let viewing = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+    crate::ensure_custody_healthy()?;
+    let viewing = healthy_lock()?;
     if viewing.accepted_round.is_some() || viewing.closing_round.is_some() {
         return Err(VaultNativeStatus::Pending);
     }
@@ -609,7 +669,8 @@ pub(super) fn take_selected_authorization_for<T>(
 pub(super) fn selected_authorization_is_current(
     claim: &SelectedAuthorizationClaim,
 ) -> Result<bool, VaultNativeStatus> {
-    let owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+    crate::ensure_custody_healthy()?;
+    let owner = healthy_lock()?;
     Ok(claim.is_current(&owner))
 }
 
@@ -626,7 +687,8 @@ pub(super) fn publish_selected_authorization_for<T>(
     claim: &SelectedAuthorizationClaim,
     publish: impl FnOnce(&mut SessionOwner, bool) -> T,
 ) -> Result<T, VaultNativeStatus> {
-    let viewing = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+    crate::ensure_custody_healthy()?;
+    let viewing = healthy_lock()?;
     let current = claim.is_current(&viewing);
     let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
     Ok(publish(&mut session, current))
@@ -637,7 +699,7 @@ fn stage_base_identity(
     identity: Arc<VaultProcessViewingIdentity>,
     now: Instant,
 ) -> VaultNativeStatus {
-    let mut owner = match owner().lock() {
+    let mut owner = match healthy_lock() {
         Ok(value) => value,
         Err(_) => return VaultNativeStatus::Internal,
     };
@@ -664,7 +726,7 @@ pub extern "C" fn vault_viewing_install_begin() -> VaultViewingInstallResult {
     let _network_entry = crate::network_api::entry();
     let result = catch_unwind(|| {
         let now = Instant::now();
-        let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+        let mut owner = healthy_lock()?;
         expire_base(&mut owner, now);
         if owner.pending.is_some()
             || owner.pending_hidden.is_some()
@@ -710,7 +772,7 @@ pub unsafe extern "C" fn vault_custody_viewing_install_prepare(
         }
         {
             let now = Instant::now();
-            let mut owner = match owner().lock() {
+            let mut owner = match healthy_lock() {
                 Ok(value) => value,
                 Err(_) => return VaultNativeStatus::Internal,
             };
@@ -750,7 +812,7 @@ pub extern "C" fn vault_viewing_install_commit(install: VaultNativeToken) -> Vau
     catch_unwind(|| {
         let now = Instant::now();
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
-        let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+        let mut owner = healthy_lock()?;
         if expire_base(&mut owner, now) {
             return Err(VaultNativeStatus::Expired);
         }
@@ -790,9 +852,12 @@ pub extern "C" fn vault_viewing_install_commit(install: VaultNativeToken) -> Vau
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_viewing_install_cancel(install: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
+    if cleanup_if_poisoned() {
+        return VaultNativeStatus::Internal;
+    }
     catch_unwind(|| {
         let now = Instant::now();
-        let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+        let mut owner = healthy_lock()?;
         if expire_base(&mut owner, now) {
             return Err(VaultNativeStatus::Expired);
         }
@@ -815,7 +880,7 @@ pub extern "C" fn vault_passphrase_context_begin() -> VaultPassphraseContextBegi
     let result = catch_unwind(|| {
         let token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
-        let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+        let mut owner = healthy_lock()?;
         if owner.base_ready.is_none() {
             return Err(VaultNativeStatus::ViewingUnavailable);
         }
@@ -827,10 +892,7 @@ pub extern "C" fn vault_passphrase_context_begin() -> VaultPassphraseContextBegi
             return Err(VaultNativeStatus::Pending);
         }
         let session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
-        if !matches!(session.state, SessionState::Idle)
-            || owner.accepted_round.is_some()
-            || owner.closing_round.is_some()
-        {
+        if !session.is_idle() || owner.accepted_round.is_some() || owner.closing_round.is_some() {
             return Err(VaultNativeStatus::Pending);
         }
         let target_generation = owner.generation.wrapping_add(1);
@@ -884,7 +946,7 @@ pub unsafe extern "C" fn vault_passphrase_context_submit(
             return VaultNativeStatus::InvalidInput;
         }
         {
-            let owner = match owner().lock() {
+            let owner = match healthy_lock() {
                 Ok(value) => value,
                 Err(_) => return VaultNativeStatus::Internal,
             };
@@ -929,7 +991,7 @@ pub unsafe extern "C" fn vault_passphrase_context_submit(
         }
         drop(confirmation);
         let authorization = Arc::new(HiddenAuthorization { passphrase: first });
-        let mut owner = match owner().lock() {
+        let mut owner = match healthy_lock() {
             Ok(value) => value,
             Err(_) => return VaultNativeStatus::Internal,
         };
@@ -964,7 +1026,7 @@ pub unsafe extern "C" fn vault_custody_passphrase_context_prepare(
             return VaultNativeStatus::InvalidInput;
         }
         let (authorization, retained_base, target_generation, other_base) = {
-            let owner = match owner().lock() {
+            let owner = match healthy_lock() {
                 Ok(value) => value,
                 Err(_) => return VaultNativeStatus::Internal,
             };
@@ -1041,7 +1103,7 @@ pub unsafe extern "C" fn vault_custody_passphrase_context_prepare(
             };
             (identity, other)
         };
-        let mut owner = match owner().lock() {
+        let mut owner = match healthy_lock() {
             Ok(value) => value,
             Err(_) => return VaultNativeStatus::Internal,
         };
@@ -1082,7 +1144,7 @@ pub extern "C" fn vault_passphrase_context_commit(context: VaultNativeToken) -> 
     let _network_entry = crate::network_api::entry();
     catch_unwind(|| {
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
-        let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+        let mut owner = healthy_lock()?;
         let Some(pending) = owner.pending_hidden.as_ref() else {
             return Err(VaultNativeStatus::ViewingStale);
         };
@@ -1113,10 +1175,7 @@ pub extern "C" fn vault_passphrase_context_commit(context: VaultNativeToken) -> 
             return Err(VaultNativeStatus::ViewingUnavailable);
         }
         let session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
-        if !matches!(session.state, SessionState::Idle)
-            || owner.accepted_round.is_some()
-            || owner.closing_round.is_some()
-        {
+        if !session.is_idle() || owner.accepted_round.is_some() || owner.closing_round.is_some() {
             return Err(VaultNativeStatus::Pending);
         }
         let pending = owner
@@ -1139,8 +1198,11 @@ pub extern "C" fn vault_passphrase_context_commit(context: VaultNativeToken) -> 
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_passphrase_context_cancel(context: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
+    if cleanup_if_poisoned() {
+        return VaultNativeStatus::Internal;
+    }
     catch_unwind(|| {
-        let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+        let mut owner = healthy_lock()?;
         if let Some(closing) = owner.closing_hidden.as_ref() {
             if closing.kind != ClosingKind::ContextCancel || *closing.token != context.bytes {
                 return Err(VaultNativeStatus::InvalidHandle);
@@ -1185,9 +1247,12 @@ pub extern "C" fn vault_passphrase_context_cancel(context: VaultNativeToken) -> 
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_passphrase_context_close_begin() -> VaultPassphraseContextCloseResult {
     let _network_entry = crate::network_api::entry();
+    if cleanup_if_poisoned() {
+        return VaultPassphraseContextCloseResult::failure(VaultNativeStatus::Internal);
+    }
     let result = catch_unwind(|| {
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
-        let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+        let mut owner = healthy_lock()?;
         let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         round_api::preflight_lifecycle_retirement(&owner, &session)?;
         if owner.closing_hidden.is_some() {
@@ -1268,8 +1333,11 @@ pub extern "C" fn vault_passphrase_context_close_commit(
     close: VaultNativeToken,
 ) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
+    if cleanup_if_poisoned() {
+        return VaultNativeStatus::Internal;
+    }
     catch_unwind(|| {
-        let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+        let mut owner = healthy_lock()?;
         let Some(closing) = owner.closing_hidden.as_ref() else {
             return Err(VaultNativeStatus::ViewingStale);
         };
@@ -1280,7 +1348,15 @@ pub extern "C" fn vault_passphrase_context_close_commit(
             return Err(VaultNativeStatus::ViewingStale);
         }
         let expected = closing.round_closing;
+        let scan_pending = OWNER
+            .get_or_init(|| Mutex::new(SessionOwner::default()))
+            .lock()
+            .map_err(|_| VaultNativeStatus::Internal)?
+            .scan_worker
+            .strong_count()
+            != 0;
         if closing.has_claims()
+            || scan_pending
             || owner.round_worker_claims != 0
             || !round_api::finish_lifecycle_retirement(&mut owner, expected)
         {
@@ -1296,9 +1372,12 @@ pub extern "C" fn vault_passphrase_context_close_commit(
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_viewing_invalidate() -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
+    if cleanup_if_poisoned() {
+        return VaultNativeStatus::Internal;
+    }
     catch_unwind(|| {
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
-        let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+        let mut owner = healthy_lock()?;
         let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         round_api::preflight_lifecycle_retirement(&owner, &session)?;
         network::invalidate_active(&mut owner);
@@ -1354,10 +1433,16 @@ pub extern "C" fn vault_viewing_invalidate() -> VaultNativeStatus {
         drop(retirement);
         #[cfg(test)]
         round_api::pause_before_lifecycle_final_fence_for_test();
-        let mut owner = self::owner()
+        let mut owner = healthy_lock()?;
+        let scan_pending = OWNER
+            .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+            .map_err(|_| VaultNativeStatus::Internal)?
+            .scan_worker
+            .strong_count()
+            != 0;
         let pending = detached_round_payload
+            || scan_pending
             || owner.export_worker_claims != 0
             || owner.round_worker_claims != 0
             || !round_api::finish_lifecycle_retirement(&mut owner, expected);
@@ -1381,7 +1466,7 @@ pub extern "C" fn vault_viewing_invalidate() -> VaultNativeStatus {
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_viewing_status() -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
-    catch_unwind(|| match owner().lock() {
+    catch_unwind(|| match healthy_lock() {
         Ok(mut owner) => {
             expire_base(&mut owner, Instant::now());
             if selected_identity(&owner).is_some() {
@@ -1400,7 +1485,7 @@ pub extern "C" fn vault_viewing_status() -> VaultNativeStatus {
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_passphrase_context_status() -> VaultPassphraseContextStateResult {
     let _network_entry = crate::network_api::entry();
-    catch_unwind(|| match owner().lock() {
+    catch_unwind(|| match healthy_lock() {
         Ok(owner) => {
             if owner.active_hidden.is_some() {
                 VaultPassphraseContextStateResult {
@@ -1429,9 +1514,11 @@ pub extern "C" fn vault_passphrase_context_status() -> VaultPassphraseContextSta
 #[cfg(test)]
 pub(super) fn reset_for_test() {
     network::reset_network_for_test();
-    if let Ok(mut owner) = owner().lock() {
-        *owner = ViewingOwner::default();
-    }
+    let mut viewing = cleanup_lock();
+    let retired = std::mem::take(&mut *viewing);
+    drop(viewing);
+    drop(retired);
+    owner().clear_poison();
 }
 
 #[cfg(test)]
@@ -1452,6 +1539,198 @@ mod tests {
                 .unwrap()
                 .to_vec(),
         )
+    }
+
+    #[test]
+    fn poisoned_viewing_cleanup_releases_hidden_and_base_owners_and_keeps_poison() {
+        for poisoned in ["viewing", "session", "draft"] {
+            let _global = crate::global_c_abi_test_guard();
+            let payload = payload();
+            crate::install_viewing_for_test(&payload);
+            open_hidden(
+                &payload,
+                b"public test passphrase",
+                b"public test passphrase",
+            );
+            let (base, identity, authorization) = {
+                let viewing = owner().lock().unwrap();
+                let hidden = viewing.active_hidden.as_ref().unwrap();
+                (
+                    Arc::downgrade(viewing.base_ready.as_ref().unwrap()),
+                    Arc::downgrade(&hidden.identity),
+                    Arc::downgrade(&hidden.authorization),
+                )
+            };
+            let draft = if poisoned == "draft" {
+                vault_api::poison_with_draft_for_test()
+            } else {
+                let result = vault_api::vault_custody_create();
+                assert_eq!(result.status, VaultNativeStatus::Ok);
+                let panic = catch_unwind(|| {
+                    if poisoned == "viewing" {
+                        let _owner = owner().lock().unwrap();
+                        panic!("test-only viewing poison");
+                    } else {
+                        let _owner = OWNER.get().unwrap().lock().unwrap();
+                        panic!("test-only session poison");
+                    }
+                });
+                assert!(panic.is_err());
+                result.lease
+            };
+            // These are terminal cleanup entry points, not normal recovery.
+            let status = match poisoned {
+                "viewing" => vault_viewing_invalidate(),
+                "session" => vault_passphrase_context_close_begin().status,
+                _ => vault_api::vault_custody_abort(draft),
+            };
+            assert_eq!(status, VaultNativeStatus::Internal);
+            assert_eq!(base.strong_count(), 0);
+            assert_eq!(identity.strong_count(), 0);
+            assert_eq!(authorization.strong_count(), 0);
+            vault_api::assert_draft_empty_for_test();
+            assert!(crate::ensure_custody_healthy().is_err());
+            assert_eq!(
+                crate::vault_spend_scan_begin().status,
+                VaultNativeStatus::Internal
+            );
+            assert_eq!(
+                crate::vault_custody_begin_review_scan().status,
+                VaultNativeStatus::Internal
+            );
+            assert_eq!(
+                crate::vault_native_begin(crate::VaultNativeBinding {
+                    handle: draft,
+                    request_digest: [0; 32],
+                    review_hash: [0; 32],
+                    effect_hash: [0; 32]
+                })
+                .status,
+                VaultNativeStatus::Internal
+            );
+            assert_eq!(
+                crate::vault_native_status(draft),
+                VaultNativeStatus::Internal
+            );
+        }
+    }
+
+    #[test]
+    fn poisoned_worker_drops_release_claims_before_drain_accounting() {
+        let _global = crate::global_c_abi_test_guard();
+        let payload = payload();
+        crate::install_viewing_for_test(&payload);
+        open_hidden(
+            &payload,
+            b"public test passphrase",
+            b"public test passphrase",
+        );
+        let (claim, authorization, identity) = {
+            let mut viewing = owner().lock().unwrap();
+            let hidden = viewing.active_hidden.as_ref().unwrap();
+            let weak_auth = Arc::downgrade(&hidden.authorization);
+            let weak_identity = Arc::downgrade(&hidden.identity);
+            let claim = selected_authorization_claim(&viewing, viewing.generation).unwrap();
+            let worker =
+                round_api::arm_worker_for_test(&mut viewing, claim.identity_arc(), Some(claim));
+            (worker, weak_auth, weak_identity)
+        };
+        assert!(
+            catch_unwind(|| {
+                let _owner = owner().lock().unwrap();
+                panic!("test-only worker drain poison");
+            })
+            .is_err()
+        );
+        assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Internal);
+        assert_eq!(cleanup_lock().round_worker_claims, 1);
+        assert!(authorization.strong_count() > 0);
+        drop(claim);
+        assert_eq!(cleanup_lock().round_worker_claims, 0);
+        assert_eq!(authorization.strong_count(), 0);
+        assert_eq!(identity.strong_count(), 0);
+        assert!(is_poisoned());
+    }
+
+    #[test]
+    fn poisoned_export_drop_releases_identity_before_accounting() {
+        let _global = crate::global_c_abi_test_guard();
+        crate::install_viewing_for_test(&payload());
+        let snapshot = snapshot().unwrap();
+        let identity = Arc::downgrade(&snapshot.identity);
+        let claim = SelectedExportClaim {
+            viewing: Some(SelectedDisclosureClaim {
+                snapshot,
+                network: selected_network(),
+                activation_epoch: network::activation_epoch(),
+            }),
+        };
+        owner().lock().unwrap().export_worker_claims = 1;
+        assert!(
+            catch_unwind(|| {
+                let _owner = owner().lock().unwrap();
+                panic!("test-only export drain poison");
+            })
+            .is_err()
+        );
+        assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Internal);
+        assert_eq!(cleanup_lock().export_worker_claims, 1);
+        assert_eq!(identity.strong_count(), 1);
+        drop(claim);
+        assert_eq!(cleanup_lock().export_worker_claims, 0);
+        assert_eq!(identity.strong_count(), 0);
+        assert!(is_poisoned());
+    }
+
+    #[test]
+    fn poisoned_draft_refuses_new_hidden_identity_before_cleanup() {
+        let _global = crate::global_c_abi_test_guard();
+        crate::install_viewing_for_test(&payload());
+        vault_api::poison_with_draft_for_test();
+        assert_eq!(
+            vault_passphrase_context_begin().status,
+            VaultNativeStatus::Internal
+        );
+    }
+
+    #[test]
+    fn poisoned_draft_refuses_base_identity_reinstallation_after_cleanup() {
+        let _global = crate::global_c_abi_test_guard();
+        crate::install_viewing_for_test(&payload());
+        let draft = vault_api::poison_with_draft_for_test();
+        assert_eq!(
+            vault_api::vault_custody_abort(draft),
+            VaultNativeStatus::Internal
+        );
+        assert_eq!(
+            vault_viewing_install_begin().status,
+            VaultNativeStatus::Internal
+        );
+    }
+
+    #[test]
+    fn poisoned_spend_abort_erases_attached_hidden_identity_and_draft() {
+        let _global = crate::global_c_abi_test_guard();
+        let payload = payload();
+        crate::install_viewing_for_test(&payload);
+        open_hidden(
+            &payload,
+            b"public test passphrase",
+            b"public test passphrase",
+        );
+        let (identity, authorization) = {
+            let viewing = owner().lock().unwrap();
+            let hidden = viewing.active_hidden.as_ref().unwrap();
+            (
+                Arc::downgrade(&hidden.identity),
+                Arc::downgrade(&hidden.authorization),
+            )
+        };
+        let token = vault_api::poison_with_draft_for_test();
+        assert_eq!(crate::vault_spend_abort(token), VaultNativeStatus::Internal);
+        assert_eq!(identity.strong_count(), 0);
+        assert_eq!(authorization.strong_count(), 0);
+        vault_api::assert_draft_empty_for_test();
     }
 
     fn random_payload() -> Zeroizing<Vec<u8>> {
