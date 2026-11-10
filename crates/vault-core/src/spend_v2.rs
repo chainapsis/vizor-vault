@@ -855,6 +855,21 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     )?;
     let pczt = ironwood.pczt;
 
+    // The governance marker is not in the transaction sighash. Reserve the
+    // closed delegation effect envelope even when that marker was stripped.
+    // Use verified pool values, not host review metadata or a fee floor.
+    if *pczt.global().tx_version() == V6_TX_VERSION
+        && *pczt.global().expiry_height() == 0
+        && pczt.transparent().inputs().is_empty()
+        && pczt.transparent().outputs().is_empty()
+        && orchard.action_count == 0
+        && ironwood.action_count == 1
+        && ironwood.input_zat == 1
+        && ironwood.output_zat == 0
+    {
+        return Err(SpendError::UnsupportedShape("delegation-shaped payment"));
+    }
+
     let transparent_output_analysis =
         analyze_transparent_outputs(policy.network, &pczt, transparent_context)?;
     let change_index_unusual = transparent_output_analysis
@@ -1778,6 +1793,16 @@ fn analyze_pool(
                     })();
                     let Some((role, address, memo, memo_kind, address_kind)) = complete_review
                     else {
+                        // Known non-empty plaintext must never disappear into
+                        // the padding count when display metadata is missing.
+                        if memos.get(index).and_then(|memo| *memo).is_some_and(|memo| {
+                            memo.iter().any(|byte| *byte != 0)
+                                && !matches!(classify_memo(memo), Ok(MemoKind::Empty))
+                        }) {
+                            return Err(custom(format!(
+                                "action {index}: incomplete zero-output review"
+                            )));
+                        }
                         opaque_zero_output_count = opaque_zero_output_count
                             .checked_add(1)
                             .ok_or_else(|| custom("opaque zero-output count overflow"))?;
@@ -2585,6 +2610,233 @@ mod tests {
         ));
         let result = sign_operation_member(validated, &SEED).unwrap();
         assert!(!result.signatures.is_empty());
+    }
+
+    fn zero_output_with_memo(memo: Value, omit_address: bool) -> (SigningRequest, AccountContext) {
+        // Three real inputs, so changing an output does not invalidate any
+        // preauthorized dummy signature in the public producer fixture.
+        let (request, account) = fixture_request("ordinary-multi-input");
+        let reviewed = validate_spend_v2(
+            SpendPolicyV2::provisional(NetworkId::Testnet),
+            &request,
+            &account,
+            SpendScopeV2::Single,
+        )
+        .unwrap();
+        assert!(
+            reviewed
+                .review()
+                .inputs
+                .iter()
+                .all(|input| input.authorization == InputAuthorizationV2::Required)
+        );
+        let external = reviewed
+            .review()
+            .outputs
+            .iter()
+            .find(|output| output.role == OutputRoleV2::ExternalPayment)
+            .unwrap();
+        let pool = match external.pool {
+            ReviewPoolV2::Orchard => "orchard",
+            ReviewPoolV2::Ironwood => "ironwood",
+            _ => panic!("shielded fixture"),
+        };
+        let mut wire = serde_json::to_value(
+            pczt::v2::Pczt::try_from(Pczt::parse(request.pczt()).unwrap()).unwrap(),
+        )
+        .unwrap();
+        let magnitude = wire[pool]["value_sum"][0].as_u64().unwrap();
+        let net = if wire[pool]["value_sum"][1].as_bool().unwrap() {
+            -i128::from(magnitude)
+        } else {
+            i128::from(magnitude)
+        } + i128::from(external.amount_zat);
+        wire[pool]["value_sum"] = serde_json::json!([net.unsigned_abs() as u64, net < 0]);
+        let action = &mut wire[pool]["actions"][external.action_index as usize];
+        action["cv_net"] = Value::Null;
+        let output = &mut action["output"];
+        if omit_address {
+            output["user_address"] = Value::Null;
+        }
+        output["value"] = serde_json::json!(0);
+        output["cmx"] = Value::Null;
+        output["enc_ciphertext"] = memo;
+        let encoded = serde_json::from_value::<pczt::v2::Pczt>(wire)
+            .unwrap()
+            .serialize();
+        (
+            SigningRequest::new(
+                request.request_id,
+                request.network,
+                request.account_commitment,
+                encoded,
+            )
+            .unwrap(),
+            account,
+        )
+    }
+
+    #[test]
+    fn zero_output_plaintext_without_user_address_is_rejected() {
+        let message = b"Public test memo on a zero-valued output";
+        let (request, account) = zero_output_with_memo(
+            serde_json::json!({"MemoPlaintext": message.as_slice()}),
+            true,
+        );
+        assert!(matches!(
+            validate_spend_v2(SpendPolicyV2::provisional(NetworkId::Testnet), &request, &account, SpendScopeV2::Single),
+            Err(SpendError::InvalidCommitment(reason)) if reason.contains("incomplete zero-output review")
+        ));
+
+        // The same non-empty memo with a verified address remains signable and
+        // available to the existing zero-output recipient/memo renderer.
+        let (request, account) = zero_output_with_memo(
+            serde_json::json!({"MemoPlaintext": message.as_slice()}),
+            false,
+        );
+        let validated = validate_spend_v2(
+            SpendPolicyV2::provisional(NetworkId::Testnet),
+            &request,
+            &account,
+            SpendScopeV2::Single,
+        )
+        .unwrap();
+        let output = validated
+            .review()
+            .outputs
+            .iter()
+            .find(|o| {
+                o.amount_zat == 0
+                    && o.role == OutputRoleV2::ExternalPayment
+                    && o.memo
+                        .as_ref()
+                        .is_some_and(|memo| memo.starts_with(message))
+            })
+            .unwrap();
+        assert_eq!(output.memo_kind, SpendMemoKindV2::Text);
+        let recipient = orchard::Address::from_raw_address_bytes(
+            output.receiver.as_slice().try_into().unwrap(),
+        )
+        .unwrap();
+        assert!(account.orchard_fvk.scope_for_address(&recipient).is_none());
+        crate::verify_user_address(request.network, &output.address, &recipient).unwrap();
+        assert_eq!(
+            sign_operation_member(validated, &SEED)
+                .unwrap()
+                .signatures
+                .len(),
+            3
+        );
+    }
+
+    #[test]
+    fn zero_output_host_ciphertext_keeps_explicit_opaque_review() {
+        let (request, account) =
+            zero_output_with_memo(serde_json::json!({"Encrypted": vec![0x42u8; 580]}), true);
+        let validated = validate_spend_v2(
+            SpendPolicyV2::provisional(NetworkId::Testnet),
+            &request,
+            &account,
+            SpendScopeV2::Single,
+        )
+        .unwrap();
+        assert_eq!(
+            validated
+                .review()
+                .opaque_zero_outputs
+                .iter()
+                .map(|v| v.count)
+                .sum::<u32>(),
+            2
+        );
+        // Actual compact signer input, not a post-signing/proven PCZT or a
+        // fabricated review DTO, independently covers encrypted padding.
+        let padding = fixture("preparation-fanout-0");
+        assert_eq!(
+            padding
+                .review()
+                .opaque_zero_outputs
+                .iter()
+                .map(|v| v.count)
+                .sum::<u32>(),
+            1
+        );
+        assert!(
+            !sign_operation_member(padding, &SEED)
+                .unwrap()
+                .signatures
+                .is_empty()
+        );
+        assert!(
+            !sign_operation_member(validated, &SEED)
+                .unwrap()
+                .signatures
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn empty_memo_without_user_address_keeps_padding_behavior() {
+        let (request, account) =
+            zero_output_with_memo(serde_json::json!({"MemoPlaintext": [0xf6]}), true);
+        let validated = validate_spend_v2(
+            SpendPolicyV2::provisional(NetworkId::Testnet),
+            &request,
+            &account,
+            SpendScopeV2::Single,
+        )
+        .unwrap();
+        assert_eq!(
+            validated
+                .review()
+                .opaque_zero_outputs
+                .iter()
+                .map(|v| v.count)
+                .sum::<u32>(),
+            2
+        );
+        assert_eq!(
+            sign_operation_member(validated, &SEED)
+                .unwrap()
+                .signatures
+                .len(),
+            3
+        );
+    }
+
+    #[test]
+    fn normal_payment_without_expiry_remains_signable() {
+        let (request, account) = fixture_request("ordinary-multi-input");
+        let mut wire = serde_json::to_value(
+            pczt::v2::Pczt::try_from(Pczt::parse(request.pczt()).unwrap()).unwrap(),
+        )
+        .unwrap();
+        wire["global"]["expiry_height"] = serde_json::json!(0);
+        let bytes = serde_json::from_value::<pczt::v2::Pczt>(wire)
+            .unwrap()
+            .serialize();
+        let request = SigningRequest::new(
+            request.request_id,
+            request.network,
+            request.account_commitment,
+            bytes,
+        )
+        .unwrap();
+        let validated = validate_spend_v2(
+            SpendPolicyV2::provisional(NetworkId::Testnet),
+            &request,
+            &account,
+            SpendScopeV2::Single,
+        )
+        .unwrap();
+        assert_eq!(validated.review().expiry_height, 0);
+        assert_eq!(
+            sign_operation_member(validated, &SEED)
+                .unwrap()
+                .signatures
+                .len(),
+            3
+        );
     }
 
     fn canonical_addresses_around_review_limit(

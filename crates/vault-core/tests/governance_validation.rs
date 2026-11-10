@@ -105,21 +105,102 @@ fn governance_predicate_matches_all_sdk_pczts_and_original_reference_signatures(
 }
 
 #[test]
-fn governance_context_free_pczts_keep_delegation_refusal_without_a_payment_fee_floor() {
+fn governance_context_free_pczts_are_rejected_as_payments_without_a_fee_floor() {
+    let mut accepted = Vec::new();
+    let mut count = 0;
     for fixture in &FIXTURES {
         let context = account(fixture);
         let account = context.account_context();
         let policy = SpendPolicyV2::provisional(context.account_export().network);
-        for pczt in fixture.pczts {
+        for (ordinal, pczt) in fixture.pczts.iter().enumerate() {
             let original = request(&context, pczt.to_vec());
             assert!(validate_delegation(&context, policy, &original).is_err());
-            let result =
-                validate_spend_v2(policy, &original, account, SpendScopeV2::Single).unwrap();
-            assert_eq!(result.review().fee_zat, 1);
-            assert_eq!(result.review().fee_overpay_zat, 0);
-            assert!(!result.review().fee_above_standard());
+            if validate_spend_v2(policy, &original, account, SpendScopeV2::Single).is_ok() {
+                accepted.push((context.account_export().network, ordinal));
+            }
+            count += 1;
         }
     }
+    assert_eq!(count, 12);
+    assert!(
+        accepted.is_empty(),
+        "delegation-shaped payments accepted: {accepted:?}"
+    );
+}
+
+#[test]
+fn plaintext_and_reencoded_delegations_are_not_payments() {
+    use vault_core::spend_v2::SpendError;
+
+    for fixture in &FIXTURES {
+        let context = account(fixture);
+        let policy = SpendPolicyV2::provisional(context.account_export().network);
+        for raw in fixture.pczts {
+            let mut wire = json_pczt(raw);
+            // Revealing a known memo and retaining the canonical recipient
+            // cannot turn the reserved effect shape into a payment.
+            wire["ironwood"]["actions"][0]["output"]["enc_ciphertext"] =
+                serde_json::json!({"MemoPlaintext": b"Public test delegation memo".as_slice()});
+            let payment = request(&context, raw_pczt(wire));
+            assert!(matches!(
+                validate_spend_v2(
+                    policy,
+                    &payment,
+                    context.account_context(),
+                    SpendScopeV2::Single
+                ),
+                Err(SpendError::UnsupportedShape("delegation-shaped payment"))
+            ));
+        }
+    }
+}
+
+#[cfg(feature = "test-authorization")]
+#[test]
+fn governance_context_free_payment_cannot_produce_a_replayable_signature() {
+    use vault_core::spend_v2::sign_spend_v2;
+
+    let mut replayed = 0;
+    for fixture in &FIXTURES {
+        let context = account(fixture);
+        let policy = SpendPolicyV2::provisional(context.account_export().network);
+        let manifest: Value = serde_json::from_str(fixture.manifest).unwrap();
+        let seed = bytes::<64>(&manifest["public_synthetic_seed_hex"]);
+        for (ordinal, raw) in fixture.pczts.iter().enumerate() {
+            let delegation = request(&context, decorate(fixture, ordinal));
+            let governance = validate_delegation(&context, policy, &delegation).unwrap();
+            let payment = request(&context, raw.to_vec());
+            let Ok(validated) = validate_spend_v2(
+                policy,
+                &payment,
+                context.account_context(),
+                SpendScopeV2::Single,
+            ) else {
+                continue;
+            };
+            assert_eq!(validated.review().fee_zat, 1);
+            assert_eq!(
+                validated.shielded_sighash(),
+                &governance.review().shielded_sighash
+            );
+            let response = sign_spend_v2(validated.authorize_for_test(), &seed).unwrap();
+            assert_eq!(response.signatures.len(), 1);
+            let pczt = Pczt::parse(delegation.pczt()).unwrap();
+            let rk = *pczt.ironwood().actions()[0].spend().rk();
+            VerificationKey::<SpendAuth>::try_from(rk)
+                .unwrap()
+                .verify(
+                    &governance.review().shielded_sighash,
+                    &Signature::<SpendAuth>::from(response.signatures[0].signature),
+                )
+                .unwrap();
+            replayed += 1;
+        }
+    }
+    assert_eq!(
+        replayed, 0,
+        "payment review must not authorize a delegation signature"
+    );
 }
 
 #[test]

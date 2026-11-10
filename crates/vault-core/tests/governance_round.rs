@@ -129,6 +129,38 @@ fn response(
 }
 
 #[test]
+fn context_free_delegation_is_rejected_as_a_payment_round_member() {
+    let mut count = 0;
+    for f in &fixtures::FIXTURES {
+        let context = fixtures::account(f);
+        let policy = SpendPolicyV2::provisional(context.account_export().network);
+        for raw in f.pczts {
+            let requests = vec![
+                SigningRequest::new(
+                    RequestId::new([0x51; 32]),
+                    context.account_export().network,
+                    context.account_export().account_commitment,
+                    raw.to_vec(),
+                )
+                .unwrap(),
+            ];
+            let manifest = manifest(&requests, &[(0, 1)], vec![]);
+            assert!(
+                rounds::prepare_round_zero(
+                    &context,
+                    policy,
+                    request_for(&manifest, &requests, 0, None),
+                    limits(),
+                )
+                .is_err()
+            );
+            count += 1;
+        }
+    }
+    assert_eq!(count, 12);
+}
+
+#[test]
 fn governance_rounds_verify_all_original_sdk_signatures_and_quantized_authority() {
     for f in &fixtures::FIXTURES {
         let context = fixtures::account(f);

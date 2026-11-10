@@ -10,11 +10,11 @@ and physical acceptance require their separately completed boundaries.
 ## Shared context
 
 `vault_core::governance::GovernanceContext` is the single Rust codec for the
-global proprietary key `vizor-vault:governance`. Its canonical CBOR value is
-limited to 1,024 bytes and has exactly seven elements:
+global proprietary key `vv:governance`. Its canonical CBOR value is
+limited to 1,024 bytes and has exactly six elements:
 
 ```text
-[1, round_id, round_name, snapshot_height, real_notes, padding, van_blinding]
+[round_id, round_name, snapshot_height, real_notes, padding, van_blinding]
 real_note = [scope, diversifier, value_zat, rho, rseed]
 padding_note = [rho, rseed]
 ```
@@ -30,14 +30,13 @@ rho/rseed pairs, assigning absolute slots from the real-note count through 4.
 There is no caller-selected slot field and no slot-zero padding.
 
 Decode checks input length and collection counts before allocation, rejects
-wrong types/lengths, indefinite and nonminimal encodings, unknown versions and
-trailing bytes, and requires equality with canonical re-encoding. Encode
+wrong types/lengths, indefinite and nonminimal encodings, trailing bytes, and requires equality with canonical re-encoding. Encode
 validates public fields as well. Witness objects deliberately have no Debug
 implementation that would expose openings.
 
 The codec operates on the context value, not a previously parsed PCZT map.
 The existing bounded raw-PCZT structural pass recognizes reserved
-`vizor-vault:` keys before map deserialization loses duplicate-key identity.
+`vv:` keys before map deserialization loses duplicate-key identity.
 It rejects duplicate reserved keys, wrong-map placement, unknown reserved keys
 and malformed context values in both supported PCZT encodings. Unrelated
 bounded metadata retains its existing interpretation. The structural result
@@ -73,8 +72,26 @@ request digest and review hash change. Those metadata checks are distinct from
 signature verification and from the chain-eligibility limits below.
 
 The predicate has no approval or signing method. Existing payment validation
-continues to reject governance-marked requests; the context-free nominal SDK
-transaction remains underfee under the unchanged payment policy.
+continues to reject governance-marked requests. Its common single/member
+validator also reserves the context-free delegation effect envelope: V6,
+zero expiry, no transparent or Orchard effects, and exactly one verified
+Ironwood action with a one-zatoshi owned input and a zero-valued output.
+Removing or re-encoding display metadata cannot bypass that predicate. It is
+not a fee floor: ordinary low-fee and zero-expiry payments remain supported.
+The independent ordinary-batch validator already excludes the one-action shape.
+
+Zero-valued shielded outputs with known non-empty memo plaintext must have a
+complete recipient/memo review or be rejected. Removing the user address from
+a foreign output with such a memo causes rejection, rather than silently
+omitting the known content. Empty text and empty-memo padding keep their
+existing behavior. The validator does not infer a memo from ciphertext.
+Encrypted-only zero outputs retain the explicit opaque-output count: the
+checked-in producer signer corpus contains such padding (for example
+`fixtures/producer-contract/preparation-fanout-0/signer.pczt` and
+`fixtures/native-producer-roundtrip/testnet-ordinary/compact.pczt`). The count
+is not a claim that the output's memo is empty or that the ciphertext is
+trusted. Known non-empty plaintext cannot be downgraded to that count by removing
+address metadata.
 
 ## Deterministic local calculations
 
