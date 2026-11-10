@@ -2512,7 +2512,10 @@ class RecoveryInstrumentation : Instrumentation() {
         val alreadyGranted = granted()
         var clicked: String? = null
         repeat(300) {
-            if (granted()) {
+            // Permission state can update before PermissionController finishes
+            // dismissing its window. Wait for the app before querying Flutter.
+            if (granted() && uiAutomation.rootInActiveWindow?.packageName?.toString() ==
+                targetContext.packageName) {
                 sendStatus(2, Bundle().apply {
                     putString("signingRoundCameraPermission", JSONObject()
                         .put("alreadyGranted", alreadyGranted)
