@@ -252,6 +252,37 @@ def parse_arguments(arguments=None):
     return parser.parse_args(arguments)
 
 
+CAPTURE_ONLY_TEST = "RecoveryTests/testBackupConfirmationFailureCatalog()"
+CAPTURE_ONLY_SKIP_REASON = "Test skipped - Excluded public native capture harness is not enabled"
+
+
+def verify_skip_policy(summary: dict, bundle: Path) -> list[str]:
+    """Admit exactly the intentionally disabled public capture catalog, never other skips."""
+    skipped = summary["skippedTests"]
+    assert type(skipped) is int and skipped >= 0, "invalid skipped-test count"
+    if skipped == 0:
+        return []
+    assert skipped == 1, "only the one intentional capture-only skip is allowed"
+    details = json.loads(subprocess.check_output([
+        "xcrun", "xcresulttool", "get", "test-results", "test-details", "--path", str(bundle),
+        "--test-id", CAPTURE_ONLY_TEST, "--compact",
+    ], text=True))
+    assert details["testIdentifier"] == CAPTURE_ONLY_TEST
+    assert details["testResult"] == "Skipped"
+    runs = details["testRuns"]
+    assert runs and all(run["result"] == "Skipped" for run in runs)
+    pending = list(runs)
+    reasons = []
+    while pending:
+        run = pending.pop()
+        if run.get("nodeType") == "Test Case Run":
+            assert run["result"] == "Skipped"
+            reasons.append(run["name"])
+        pending.extend(run.get("children", []))
+    assert reasons == [CAPTURE_ONLY_SKIP_REASON], "unexpected capture-catalog skip reason or run count"
+    return [CAPTURE_ONLY_TEST]
+
+
 def main():
     args = parse_arguments()
     reports = [ROOT / "artifacts/ios-native-vault-verification.json",
@@ -264,7 +295,8 @@ def main():
         "xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(bundle),
     ], text=True))
     assert summary["result"] == "Passed" and summary["failedTests"] == 0, summary["result"]
-    assert summary["expectedFailures"] == 0 and summary["skippedTests"] == 0
+    assert summary["expectedFailures"] == 0
+    allowed_capture_skips = verify_skip_policy(summary, bundle)
     devices = summary["devicesAndConfigurations"]
     assert devices and all(item["device"]["platform"] == "iOS Simulator" for item in devices)
     for test in SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS + PHRASE_TESTS + STORAGE_TESTS + GATE_TESTS + CUSTODY_GATE_TESTS + NATIVE_WORK_TESTS + RETIREMENT_FLOW_TESTS:
@@ -283,7 +315,8 @@ def main():
     verify_response(response, artifact, args.network)
     native_report = {
         "result": "passed", "xcresult": str(bundle), "test": TEST, "network": args.network,
-        "passed_tests": summary["passedTests"], "required_signing_tests": SIGNING_TESTS,
+        "passed_tests": summary["passedTests"], "allowed_capture_only_skips": allowed_capture_skips,
+        "required_signing_tests": SIGNING_TESTS,
         "required_address_tests": ADDRESS_TESTS, "required_phrase_tests": PHRASE_TESTS, "required_storage_tests": STORAGE_TESTS,
         "required_gate_tests": GATE_TESTS,
         "required_custody_gate_tests": CUSTODY_GATE_TESTS,

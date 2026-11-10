@@ -542,6 +542,7 @@ mod tests {
     use super::*;
     use vault_protocol::{Message, UrMessageType};
 
+    #[cfg(feature = "native-vault")]
     fn fixture_seed() -> [u8; 64] {
         bip39::Mnemonic::from_entropy(&[0; 32])
             .unwrap()
@@ -602,6 +603,7 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "native-vault")]
     #[test]
     fn signing_revalidates_and_preallocates_exact_signature_count() {
         let validated = validated();

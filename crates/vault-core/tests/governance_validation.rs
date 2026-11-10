@@ -129,6 +129,59 @@ fn governance_context_free_pczts_are_rejected_as_payments_without_a_fee_floor() 
 }
 
 #[test]
+fn legacy_ordinary_rejects_all_context_free_sdk_delegations() {
+    let mut count = 0;
+    for fixture in &FIXTURES {
+        let context = account(fixture);
+        for raw in fixture.pczts {
+            let pczt = Pczt::parse(raw).unwrap();
+            assert!(!pczt.global().proprietary().contains_key(context_key()));
+            // Use the actual supported branch, so rejection cannot be an
+            // accidental mismatch between the test policy and its fixture.
+            let branch =
+                SupportedConsensusBranch::try_from(*pczt.global().consensus_branch_id()).unwrap();
+            let policy = vault_core::Policy::exact(context.account_export().network, branch);
+            let payment = request(&context, raw.to_vec());
+            assert!(
+                vault_core::validate_signing_request(policy, &payment, context.account_context())
+                    .is_err()
+            );
+            count += 1;
+        }
+    }
+    assert_eq!(count, 12);
+}
+
+#[test]
+fn legacy_multiple_recipient_rejects_all_context_free_sdk_delegations() {
+    let mut count = 0;
+    for fixture in &FIXTURES {
+        let context = account(fixture);
+        for raw in fixture.pczts {
+            let pczt = Pczt::parse(raw).unwrap();
+            assert!(!pczt.global().proprietary().contains_key(context_key()));
+            let branch =
+                SupportedConsensusBranch::try_from(*pczt.global().consensus_branch_id()).unwrap();
+            let policy = vault_core::multiple_recipient::MultipleRecipientPolicy::exact(
+                context.account_export().network,
+                branch,
+            );
+            let payment = request(&context, raw.to_vec());
+            assert!(
+                vault_core::multiple_recipient::validate_multiple_recipient_signing_request(
+                    policy,
+                    &payment,
+                    context.account_context()
+                )
+                .is_err()
+            );
+            count += 1;
+        }
+    }
+    assert_eq!(count, 12);
+}
+
+#[test]
 fn plaintext_and_reencoded_delegations_are_not_payments() {
     use vault_core::spend_v2::SpendError;
 

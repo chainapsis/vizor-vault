@@ -789,6 +789,7 @@ pub(crate) fn with_public_fixture_internal_change_output(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "native-vault")]
     use pczt::roles::redactor::Redactor;
 
     thread_local! {
@@ -804,13 +805,16 @@ mod tests {
         });
     }
 
+    #[cfg(feature = "native-vault")]
     const PAYMENT: &[u8] = include_bytes!(
         "../../vault-mobile/test-fixtures/linked-tex-native-vault/payment-signer.pczt"
     );
+    #[cfg(feature = "native-vault")]
     const FUNDING: &[u8] = include_bytes!(
         "../../vault-mobile/test-fixtures/linked-tex-native-vault/funding-signer.pczt"
     );
 
+    #[cfg(feature = "native-vault")]
     fn fixture() -> (NetworkId, Pczt, AccountContext, TransparentAccountContext) {
         use crate::native_vault::VaultDraft;
         use zeroize::Zeroizing;
@@ -855,6 +859,7 @@ mod tests {
         SIGNATURE_DROPS.with(|counts| assert_eq!(counts.get(), (2, 0)));
     }
 
+    #[cfg(feature = "native-vault")]
     #[test]
     fn validates_owned_ephemeral_payment_input() {
         let (network, pczt, _, context) = fixture();
@@ -868,6 +873,7 @@ mod tests {
         assert_ne!(reviewed[0].sighash, [0; 32]);
     }
 
+    #[cfg(feature = "native-vault")]
     #[test]
     fn rejects_unpaired_seed_fingerprint_and_missing_derivation() {
         let (network, pczt, ordinary, context) = fixture();
@@ -894,6 +900,7 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "native-vault")]
     #[test]
     fn enforces_input_resource_limit() {
         let (network, pczt, _, context) = fixture();
@@ -906,6 +913,7 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "native-vault")]
     #[test]
     fn rejects_input_lock_requirements_absent_from_the_product_review() {
         let (network, pczt, _, context) = fixture();
@@ -934,6 +942,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "native-vault")]
     #[test]
     fn marks_only_verified_internal_or_ephemeral_outputs_as_change() {
         let (network, payment, _, context) = fixture();
@@ -987,6 +996,7 @@ mod tests {
         assert_eq!(derived_pubkey, pubkey);
     }
 
+    #[cfg(feature = "native-vault")]
     #[test]
     fn high_internal_change_index_warns_and_still_signs_once() {
         let (network, payment, ordinary, context) = fixture();

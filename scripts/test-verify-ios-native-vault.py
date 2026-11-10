@@ -19,6 +19,52 @@ SPEC.loader.exec_module(MODULE)
 
 
 class IOSNativeVaultVerifierTests(unittest.TestCase):
+    @staticmethod
+    def capture_skip_details():
+        return {
+            "testIdentifier": MODULE.CAPTURE_ONLY_TEST,
+            "testResult": "Skipped",
+            "testRuns": [{"result": "Skipped", "children": [{
+                "nodeType": "Test Case Run", "result": "Skipped",
+                "name": MODULE.CAPTURE_ONLY_SKIP_REASON,
+            }]}],
+        }
+
+    def test_zero_skips_requires_no_catalog_lookup(self):
+        with mock.patch.object(MODULE.subprocess, "check_output") as output:
+            self.assertEqual(MODULE.verify_skip_policy({"skippedTests": 0}, Path("result")), [])
+        output.assert_not_called()
+
+    def test_only_exact_capture_skip_with_its_intentional_reason_is_allowed(self):
+        with mock.patch.object(MODULE.subprocess, "check_output", return_value=json.dumps(self.capture_skip_details())) as output:
+            self.assertEqual(MODULE.verify_skip_policy({"skippedTests": 1}, Path("result")), [MODULE.CAPTURE_ONLY_TEST])
+        self.assertEqual(output.call_args.args[0][-2:], [MODULE.CAPTURE_ONLY_TEST, "--compact"])
+
+    def test_other_skips_and_inconsistent_capture_results_fail_closed(self):
+        for field, value in [("testIdentifier", "VaultTests/testAnotherTest()"), ("testResult", "Passed"), ("testRuns", [])]:
+            with self.subTest(field=field):
+                details = self.capture_skip_details(); details[field] = value
+                with mock.patch.object(MODULE.subprocess, "check_output", return_value=json.dumps(details)):
+                    with self.assertRaises(AssertionError):
+                        MODULE.verify_skip_policy({"skippedTests": 1}, Path("result"))
+        details = self.capture_skip_details()
+        details["testRuns"][0]["children"][0]["name"] = "Test skipped - unexpected failure"
+        with mock.patch.object(MODULE.subprocess, "check_output", return_value=json.dumps(details)):
+            with self.assertRaises(AssertionError):
+                MODULE.verify_skip_policy({"skippedTests": 1}, Path("result"))
+
+    def test_multiple_skips_are_rejected_even_if_the_catalog_is_one_of_them(self):
+        with mock.patch.object(MODULE.subprocess, "check_output") as output:
+            for count in [2, 3, -1, True]:
+                with self.subTest(count=count), self.assertRaises(AssertionError):
+                    MODULE.verify_skip_policy({"skippedTests": count}, Path("result"))
+        output.assert_not_called()
+
+    def test_missing_capture_result_cannot_excuse_a_skipped_required_test(self):
+        with mock.patch.object(MODULE.subprocess, "check_output", side_effect=subprocess.CalledProcessError(1, ["xcrun"])):
+            with self.assertRaises(subprocess.CalledProcessError):
+                MODULE.verify_skip_policy({"skippedTests": 1}, Path("result"))
+
     def test_cli_defaults_to_cold_mainnet_and_preserves_explicit_testnet(self):
         self.assertEqual(MODULE.parse_arguments(["result.xcresult"]).network, "mainnet")
         self.assertEqual(MODULE.parse_arguments([
