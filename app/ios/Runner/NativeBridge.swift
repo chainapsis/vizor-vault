@@ -808,6 +808,14 @@ final class NativeBridge {
     try lockMultiWalletForRecoveryEntry()
   }
 
+  func testUpdateSelectedWalletPresentation(
+    name: String?,
+    avatar: UInt8?,
+    completion: @escaping (Result<IOSWalletPresentation, IOSVaultFailure>) -> Void
+  ) {
+    updateSelectedWalletPresentation(name: name, avatar: avatar, completion: completion)
+  }
+
   var testMultiWalletBackgroundLockIsPending: Bool {
     precondition(Thread.isMainThread)
     return multiWalletBackgroundLockPending
