@@ -1070,7 +1070,10 @@ final class UnifiedScanController extends ChangeNotifier {
 
   void clearTerminalFailure() => _terminalFailure = null;
 
-  void onLifecycle(AppLifecycleState state) {
+  void onLifecycle(
+    AppLifecycleState state, {
+    bool preservePermissionPrompt = false,
+  }) {
     final settingsReturn = _applicationSettingsReturn;
     if (settingsReturn != null && state != AppLifecycleState.resumed) {
       if (_settingsReturnIsCurrent(settingsReturn)) {
@@ -1109,7 +1112,10 @@ final class UnifiedScanController extends ChangeNotifier {
       if (settingsReturn != null) {
         _retryAfterApplicationSettingsReturn(settingsReturn);
       }
-    } else if (state == AppLifecycleState.inactive) {
+    } else if (state == AppLifecycleState.inactive ||
+        (preservePermissionPrompt &&
+            phase == UnifiedScanPhase.permission &&
+            state != AppLifecycleState.detached)) {
       _notify();
     } else if (state != AppLifecycleState.inactive &&
         _selectedReconciliation != null) {

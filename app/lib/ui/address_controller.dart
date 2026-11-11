@@ -544,7 +544,10 @@ class AddressController extends ChangeNotifier {
     _notify();
   }
 
-  void onLifecycle(AppLifecycleState state) {
+  void onLifecycle(
+    AppLifecycleState state, {
+    bool preservePermissionPrompt = false,
+  }) {
     _active = state == AppLifecycleState.resumed;
     if (_active) {
       _wake();
@@ -555,7 +558,9 @@ class AddressController extends ChangeNotifier {
         }
       }
       _notify();
-    } else if (state == AppLifecycleState.inactive &&
+    } else if ((state == AppLifecycleState.inactive ||
+            (preservePermissionPrompt &&
+                state != AppLifecycleState.detached)) &&
         phase == AddressPhase.permission) {
       _notify();
     } else {

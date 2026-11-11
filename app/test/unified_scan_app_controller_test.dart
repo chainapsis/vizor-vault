@@ -85,6 +85,7 @@ final class _Rig {
       signer,
       passphraseService: PassphraseFake(),
       vaultService: vault,
+      walletSelectionEvents: walletSelections,
       accountService: account,
       phraseService: phrase,
       sharedSpendService: request,
@@ -105,6 +106,7 @@ final class _Rig {
     state: VaultState.locked,
     profile: 'android-strongbox',
   );
+  final walletSelections = RecordingWalletSelectionEvents();
   final account = RecordingAccountService();
   final phrase = RecordingPhraseService();
   final request = RecordingSharedSpendService();
@@ -146,6 +148,7 @@ final class _Rig {
     await address.privacy.close();
     await request.dispose();
     await unified.dispose();
+    await walletSelections.close();
   }
 }
 
@@ -158,6 +161,112 @@ void main() {
     }
     rigs.clear();
   });
+
+  for (final retired in [false, true]) {
+    test(
+      'camera prompt pause retains only a live native selection retired=$retired',
+      () async {
+        final rig = _Rig(selectionKind: 'request');
+        rigs.add(rig);
+        await rig.ready();
+        final permission = Completer<bool>();
+        rig.unifiedCamera.onPermission = () => permission.future;
+        final opening = rig.app.openUnifiedScan();
+        await _flush();
+        expect(rig.app.unified.phase, UnifiedScanPhase.permission);
+        rig.app.onLifecycle(AppLifecycleState.inactive);
+        rig.app.onLifecycle(AppLifecycleState.paused);
+        if (retired) rig.walletSelections.retire(1);
+        await _flush();
+        expect(rig.unified.starts, isEmpty);
+        if (retired) {
+          expect(rig.app.hasLockedVault, isFalse);
+          expect(rig.app.hasViewingContext, isFalse);
+          permission.complete(true);
+          await opening;
+          expect(rig.unified.starts, isEmpty);
+        } else {
+          expect(rig.app.walletEntryState, WalletEntryState.opened);
+          expect(rig.app.hasLockedVault, isTrue);
+          expect(rig.app.stage, AppStage.unifiedScan);
+          permission.complete(true);
+          await _flush();
+          expect(rig.unified.starts, isEmpty);
+          rig.app.onLifecycle(AppLifecycleState.resumed);
+          await opening;
+          expect(rig.unified.starts, hasLength(1));
+          expect(rig.vault.authenticatedInspections, 1);
+        }
+      },
+    );
+  }
+
+  test(
+    'detached camera permission cannot preserve wallet or start a late scan',
+    () async {
+      final rig = _Rig(selectionKind: 'request');
+      rigs.add(rig);
+      await rig.ready();
+      final permission = Completer<bool>();
+      rig.unifiedCamera.onPermission = () => permission.future;
+      final opening = rig.app.openUnifiedScan();
+      await _flush();
+      rig.app.onLifecycle(AppLifecycleState.detached);
+      permission.complete(true);
+      await opening;
+      expect(rig.app.hasLockedVault, isFalse);
+      expect(rig.app.hasViewingContext, isFalse);
+      expect(rig.unified.starts, isEmpty);
+    },
+  );
+
+  for (final kind in ['request', 'address']) {
+    for (final retired in [false, true]) {
+      test(
+        '$kind permission pause remains subordinate to native retirement=$retired',
+        () async {
+          final rig = _Rig(selectionKind: 'request');
+          rigs.add(rig);
+          await rig.ready();
+          final permission = Completer<bool>();
+          final camera = kind == 'request'
+              ? rig.requestCamera
+              : rig.addressCamera;
+          camera.onPermission = () => permission.future;
+          final Future<void> opening;
+          if (kind == 'request') {
+            opening = rig.app.openRequestReview();
+          } else {
+            rig.app.openAddressCheck();
+            opening = rig.app.addresses.start();
+          }
+          await _flush();
+          rig.app.onLifecycle(AppLifecycleState.inactive);
+          rig.app.onLifecycle(AppLifecycleState.paused);
+          if (retired) rig.walletSelections.retire(1);
+          await _flush();
+          final starts = kind == 'request'
+              ? rig.request.starts
+              : rig.address.starts;
+          expect(starts, isEmpty);
+          if (retired) {
+            expect(rig.app.hasLockedVault, isFalse);
+            permission.complete(true);
+            await opening;
+            expect(starts, isEmpty);
+          } else {
+            expect(rig.app.hasLockedVault, isTrue);
+            permission.complete(true);
+            await _flush();
+            expect(starts, isEmpty);
+            rig.app.onLifecycle(AppLifecycleState.resumed);
+            await opening;
+            expect(starts, hasLength(1));
+          }
+        },
+      );
+    }
+  }
 
   for (final purpose in UnifiedScanPurpose.values) {
     test(

@@ -2574,8 +2574,18 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool get _cameraPermissionOwnsPresentation =>
+      _privateOwner.current != null &&
+      _privateOwner.current!.phase != PrivateOperationPhase.closing &&
+      (unified.phase == UnifiedScanPhase.permission ||
+          requests.phase == RequestPhase.permission ||
+          addresses.phase == AddressPhase.permission);
+
   bool get _nativeModalOwnsPresentation =>
       _inventoryAuthenticating ||
+      // Native ticket retirement remains authoritative for actual stop/leave/lock.
+      // A permission dialog alone must not erase the current wallet in Dart.
+      _cameraPermissionOwnsPresentation ||
       const {
         PrivateOperationKind.recovery,
         PrivateOperationKind.phrase,
@@ -2602,10 +2612,17 @@ class AppController extends ChangeNotifier {
   }
 
   void onLifecycle(AppLifecycleState state) {
+    final cameraPermissionCover = _cameraPermissionOwnsPresentation;
     qrAutoClose.onLifecycle(state);
-    unified.onLifecycle(state);
-    requests.onLifecycle(state);
-    addresses.onLifecycle(state);
+    unified.onLifecycle(state, preservePermissionPrompt: cameraPermissionCover);
+    requests.onLifecycle(
+      state,
+      preservePermissionPrompt: cameraPermissionCover,
+    );
+    addresses.onLifecycle(
+      state,
+      preservePermissionPrompt: cameraPermissionCover,
+    );
     if (const {
       AppLifecycleState.hidden,
       AppLifecycleState.paused,
@@ -2621,7 +2638,8 @@ class AppController extends ChangeNotifier {
               _nativeCredentialOwner!.phase != PrivateOperationPhase.closing &&
               _credentialOperationIsCurrent(_nativeCredentialOwner!));
       final nativeModalCover =
-          _nativeModalOwnsPresentation && state != AppLifecycleState.detached;
+          (cameraPermissionCover || _nativeModalOwnsPresentation) &&
+          state != AppLifecycleState.detached;
       final actualBackground =
           !nativeModalCover &&
           (!credentialPause || !_consumeCredentialPause(state));
@@ -2689,6 +2707,7 @@ class AppController extends ChangeNotifier {
           AppLifecycleState.detached,
         }.contains(state)) &&
         stage == AppStage.requestReview &&
+        !cameraPermissionCover &&
         !requests.hasLaunchedCredentialHandoff) {
       unawaited(closeRequestReview());
     }

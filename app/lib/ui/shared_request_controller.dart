@@ -2157,7 +2157,10 @@ final class SharedRequestController extends ChangeNotifier {
     _notify();
   }
 
-  void onLifecycle(AppLifecycleState state) {
+  void onLifecycle(
+    AppLifecycleState state, {
+    bool preservePermissionPrompt = false,
+  }) {
     final current = _operation;
     _active = state == AppLifecycleState.resumed;
     if (_active) {
@@ -2187,6 +2190,10 @@ final class SharedRequestController extends ChangeNotifier {
       // A transient system interruption keeps the exact native owner and its
       // original lifetime. The app-level privacy cover hides its contents;
       // resume wakes pending admission and rechecks the monotonic deadline.
+      _notify();
+    } else if (preservePermissionPrompt &&
+        phase == RequestPhase.permission &&
+        state != AppLifecycleState.detached) {
       _notify();
     } else if (!hasOwner &&
         (phase == RequestPhase.idle || phase == RequestPhase.blocked)) {
