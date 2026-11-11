@@ -288,16 +288,40 @@ fn crash_is_charged_reboot_restarts_remaining_wait_and_only_time_decays_failures
 }
 
 #[test]
-fn damaged_counter_is_not_reset_and_os_cancel_before_reservation_is_free() {
+fn damaged_counter_recovers_to_maximum_delay_without_zeroing_existing_wallets() {
     let root = RootRecord::generate().unwrap();
     let budget = AttemptBudget::fresh(root.store_id(), now(0));
-    assert_eq!(budget.failures(), 0); // No begin until the native OS authorization succeeds.
-    let mut stored = budget.seal(&root).unwrap();
-    stored[40] ^= 1;
-    assert!(matches!(
-        AttemptBudget::restore(&root, Some(&stored), true, now(0)),
-        Err(MultiWalletError::AuthenticationFailed)
-    ));
+    assert_eq!(budget.failures(), 0); // No reservation before OS authorization.
+    let intact = budget.seal(&root).unwrap();
+    let mut bad_tag = intact.clone();
+    bad_tag[40] ^= 1;
+    for stored in [Vec::new(), intact[..127].to_vec(), bad_tag] {
+        let mut recovered = AttemptBudget::restore(&root, Some(&stored), true, now(10)).unwrap();
+        assert_eq!(recovered.failures(), DELAYS_MS.len() as u32);
+        assert!(matches!(
+            recovered.begin(AttemptKind::Unlock, now(10), &root),
+            Err(MultiWalletError::Delayed(FAILURE_DECAY_MS))
+        ));
+        let repaired = recovered.seal(&root).unwrap();
+        let mut later =
+            AttemptBudget::restore(&root, Some(&repaired), true, now(10 + FAILURE_DECAY_MS))
+                .unwrap();
+        assert!(
+            later
+                .begin(AttemptKind::Unlock, now(10 + FAILURE_DECAY_MS), &root)
+                .is_ok()
+        );
+        assert!(
+            later.failures() > 0,
+            "recovery must not clear historical failures"
+        );
+        let empty = AttemptBudget::restore(&root, Some(&stored), false, now(10)).unwrap();
+        assert_eq!(
+            empty.failures(),
+            0,
+            "only a genuinely empty document may start fresh"
+        );
+    }
 }
 
 #[test]
@@ -472,4 +496,71 @@ fn startup_is_only_occupancy_and_root_roundtrip_does_not_use_seed_decoder() {
     let doc = VaultDocument::empty(&decoded).unwrap();
     assert!(doc.startup() == StartupScreen::Welcome);
     assert!(VaultDocument::open(&decoded, &doc.seal(&root).unwrap()).is_ok());
+}
+
+fn encode_public_fixture_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(&mut encoded, "{byte:02x}").unwrap();
+    }
+    encoded
+}
+
+fn ambiguous_public_fixture() -> (Vec<u8>, Vec<u8>) {
+    let root = RootRecord::generate().unwrap();
+    let mut document = VaultDocument::empty(&root).unwrap();
+    let keys = document.keys(&pin()).unwrap();
+    for slot in 0..2 {
+        document.slots[slot] = document
+            .encrypt_slot(
+                slot,
+                [slot as u8 + 1; 16],
+                1,
+                keys[slot * 32..(slot + 1) * 32].try_into().unwrap(),
+                &plain(),
+            )
+            .unwrap();
+    }
+    document.generation = 1;
+    let root_bytes = root.protected_record().unwrap().to_vec();
+    let document_bytes = document.seal(&root).unwrap();
+    let decoded_root = RootRecord::from_protected_record(&root_bytes).unwrap();
+    let decoded_document = VaultDocument::open(&decoded_root, &document_bytes).unwrap();
+    let decoded_keys = decoded_document.keys(&pin()).unwrap();
+    assert!(matches!(
+        decoded_document.probe(&decoded_keys),
+        Err(MultiWalletError::Ambiguous)
+    ));
+    (root_bytes, document_bytes)
+}
+
+#[test]
+#[ignore = "exports one frozen synthetic multi-wallet ambiguity fixture"]
+fn export_ambiguous_public_fixture() {
+    let target = std::path::PathBuf::from(
+        std::env::var_os("VAULT_MULTI_WALLET_AMBIGUOUS_FIXTURE_OUT")
+            .expect("VAULT_MULTI_WALLET_AMBIGUOUS_FIXTURE_OUT"),
+    );
+    assert!(!target.exists(), "fresh public fixture output required");
+    let parent = target.parent().expect("fixture output parent");
+    std::fs::create_dir_all(parent).unwrap();
+    let (root, document) = ambiguous_public_fixture();
+    let fixture = serde_json::json!({
+        "schema": "vizor-vault-multi-wallet-ambiguous-public-v1",
+        "public_fixture_only": true,
+        "root64_hex": encode_public_fixture_hex(&root),
+        "document_hex": encode_public_fixture_hex(&document),
+        "public_pin": {
+            "encoding": "ascii-digits",
+            "value": "012345"
+        },
+        "occupied_slots": 2,
+        "expected_probe": "ambiguous-storage",
+        "custody": "synthetic public BIP39 fixture with no real keys or funds"
+    });
+    let mut bytes = serde_json::to_vec_pretty(&fixture).unwrap();
+    bytes.push(b'\n');
+    std::fs::write(target, bytes).unwrap();
 }

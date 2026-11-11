@@ -313,17 +313,47 @@ impl AttemptBudget {
         occupied: bool,
         now: Clock,
     ) -> Result<Self, MultiWalletError> {
+        // This policy is reached only after the native caller authenticates the
+        // custody document. An unusable auxiliary record has no greater authority
+        // than a deleted record: recover conservatively, never reset occupied wallets.
+        root.key()?;
         let Some(bytes) = bytes else {
-            let mut budget = Self::fresh(root.store_id(), now);
-            if occupied {
-                budget.failures = DELAYS_MS.len() as u32;
-                budget.blocked_until = now
-                    .milliseconds
-                    .checked_add(FAILURE_DECAY_MS)
-                    .ok_or(MultiWalletError::Overflow)?;
-            }
-            return Ok(budget);
+            return Self::lost_record(root, occupied, now);
         };
+        match Self::restore_record(root, bytes, now) {
+            Ok(budget) => Ok(budget),
+            Err(
+                MultiWalletError::InvalidDocument
+                | MultiWalletError::AuthenticationFailed
+                | MultiWalletError::UnsupportedFormat
+                | MultiWalletError::InvalidClock
+                | MultiWalletError::Overflow,
+            ) => Self::lost_record(root, occupied, now),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn lost_record(
+        root: &RootRecord,
+        occupied: bool,
+        now: Clock,
+    ) -> Result<Self, MultiWalletError> {
+        let mut budget = Self::fresh(root.store_id(), now);
+        if occupied {
+            budget.failures = DELAYS_MS.len() as u32;
+            budget.blocked_until = now
+                .milliseconds
+                .checked_add(FAILURE_DECAY_MS)
+                .ok_or(MultiWalletError::Overflow)?;
+        }
+        Ok(budget)
+    }
+
+    fn restore_record(
+        root: &RootRecord,
+        bytes: &[u8],
+        now: Clock,
+    ) -> Result<Self, MultiWalletError> {
         if bytes.len() != 12 + CHECKPOINT_BYTES + 16 {
             return Err(MultiWalletError::InvalidDocument);
         }
@@ -389,6 +419,43 @@ impl Drop for AttemptBudget {
 mod tests {
     use super::*;
     use std::{sync::Barrier, thread};
+
+    #[test]
+    fn authenticated_but_invalid_counter_fields_recover_conservatively() {
+        let root = RootRecord::generate().unwrap();
+        let now = Clock {
+            boot: [1; 16],
+            milliseconds: 10,
+        };
+        let mut bad_relation = AttemptBudget::fresh(root.store_id(), now);
+        bad_relation.decay_at = now.milliseconds + 1;
+        let semantic = bad_relation.seal(&root).unwrap();
+        let mut wrong_magic = Zeroizing::new(vec![0; CHECKPOINT_BYTES]);
+        wrong_magic[..8].copy_from_slice(b"WRONG001");
+        let nonce = [2; 12];
+        let mut wrong = nonce.to_vec();
+        wrong.extend_from_slice(
+            &crypt(
+                root.key().unwrap(),
+                &nonce,
+                b"vault.multi-wallet.attempts.v1",
+                &wrong_magic,
+                true,
+            )
+            .unwrap(),
+        );
+        for blob in [semantic, wrong] {
+            let mut restored = AttemptBudget::restore(&root, Some(&blob), true, now).unwrap();
+            assert_eq!(restored.failures(), DELAYS_MS.len() as u32);
+            assert!(matches!(
+                restored.begin(AttemptKind::Unlock, now, &root),
+                Err(MultiWalletError::Delayed(FAILURE_DECAY_MS))
+            ));
+        }
+        let mut erased = RootRecord::generate().unwrap();
+        zeroize::Zeroize::zeroize(&mut erased);
+        assert!(AttemptBudget::restore(&erased, Some(&[]), true, now).is_err());
+    }
 
     fn claimed(root: &RootRecord) -> (AttemptBudget, Attempt) {
         let clock = Clock {
