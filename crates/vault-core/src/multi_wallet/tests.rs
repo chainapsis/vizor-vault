@@ -77,6 +77,11 @@ fn owned_secret_types_erase_in_place_and_moves_preserve_the_allocation() {
 }
 
 #[test]
+fn passcode_change_waiting_for_input_has_no_secret_owner() {
+    assert!(!std::mem::needs_drop::<PasscodeChange>());
+}
+
+#[test]
 fn public_header_is_authenticated_and_unknown_formats_never_become_empty() {
     let root = RootRecord::generate().unwrap();
     let doc = VaultDocument::empty(&root).unwrap();
@@ -308,6 +313,12 @@ fn candidate_classifications_finish_before_returning_including_negative_results(
         ));
     });
     let mut change = None;
+    let session = doc
+        .probe(&doc.keys(&first).unwrap())
+        .unwrap()
+        .unwrap()
+        .into_parts()
+        .0;
     classified(&root, AttemptKind::Change, |attempt| {
         change = Some(
             doc.begin_passcode_change(selected, &first, attempt)
@@ -316,7 +327,7 @@ fn candidate_classifications_finish_before_returning_including_negative_results(
     });
     classified(&root, AttemptKind::Duplicate, |attempt| {
         assert!(matches!(
-            doc.finish_passcode_change(change.as_mut().unwrap(), &other, attempt),
+            doc.finish_passcode_change(change.as_mut().unwrap(), &session, &other, attempt),
             Err(MultiWalletError::DuplicatePasscode)
         ));
     });

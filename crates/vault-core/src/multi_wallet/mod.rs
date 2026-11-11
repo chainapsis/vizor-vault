@@ -406,7 +406,7 @@ impl UnlockedWallet {
 pub struct PasscodeChange {
     selection: WalletSelection,
     document_generation: u64,
-    plaintext: Option<WalletPlaintext>,
+    used: bool,
 }
 
 /// Ciphertext prepared for native durable replacement, not evidence that a write happened.
@@ -957,7 +957,7 @@ impl VaultDocument {
         Ok(PasscodeChange {
             selection: selected,
             document_generation: self.generation,
-            plaintext: Some(found.plaintext),
+            used: false,
         })
     }
     /// Complete/persist the old candidate before reserving this new one. No live key is changed;
@@ -965,19 +965,19 @@ impl VaultDocument {
     pub fn finish_passcode_change(
         &mut self,
         change: &mut PasscodeChange,
+        session: &SelectedWallet,
         new: &Passcode,
         attempt: &mut Attempt,
     ) -> Result<SelectedWallet, MultiWalletError> {
         attempt.claim(self.store, AttemptKind::Duplicate)?;
         let selected = change.selection;
         let i = self.check_selection(selected)?;
-        if change.document_generation != self.generation {
+        if change.used
+            || change.document_generation != self.generation
+            || session.selection != selected
+        {
             return Err(MultiWalletError::StaleSelection);
         }
-        let plaintext = change
-            .plaintext
-            .as_ref()
-            .ok_or(MultiWalletError::StaleSelection)?;
         let candidate = self.keys(new).and_then(|keys| {
             let found = self.probe(&keys)?;
             Ok((keys, found))
@@ -988,6 +988,9 @@ impl VaultDocument {
             attempt.valid_credential();
             return Err(MultiWalletError::DuplicatePasscode);
         }
+        // No entropy lives in PasscodeChange while native waits for new PIN input.
+        // The current session key reopens only this authenticated action-local snapshot.
+        let plaintext = self.reopen(session)?;
         let generation = self
             .generation
             .checked_add(1)
@@ -1002,13 +1005,13 @@ impl VaultDocument {
             selected.wallet,
             slot_generation,
             key.try_into().expect("fixed subkey"),
-            plaintext,
+            &plaintext,
         )?;
         let mut owned = zero_box();
         owned.copy_from_slice(key);
         self.slots[i] = replacement;
         self.generation = generation;
-        change.plaintext = None;
+        change.used = true;
         Ok(SelectedWallet {
             selection: self.selection(i),
             key: owned,

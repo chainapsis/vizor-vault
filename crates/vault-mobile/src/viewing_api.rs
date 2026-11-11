@@ -131,7 +131,7 @@ enum ClosingKind {
 
 #[derive(Default)]
 pub(super) struct ViewingOwner {
-    wallet: Option<vault_core::multi_wallet::SelectedWallet>,
+    wallet: Option<Arc<vault_core::multi_wallet::SelectedWallet>>,
     wallet_epoch: u64,
     wallet_transition: bool,
     wallet_worker: std::sync::Weak<()>,

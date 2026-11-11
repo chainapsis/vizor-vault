@@ -2,8 +2,8 @@
 
 use super::*;
 use vault_core::multi_wallet::{
-    Attempt, CommittedDocument, MultiWalletError, Passcode, PendingWrite, RootRecord,
-    SelectedWallet, UnlockedWallet, VaultDocument, WalletPlaintext, WalletSelection,
+    Attempt, CommittedDocument, MultiWalletError, Passcode, PasscodeChange, PendingWrite,
+    RootRecord, SelectedWallet, UnlockedWallet, VaultDocument, WalletPlaintext, WalletSelection,
 };
 
 pub struct SwitchTicket {
@@ -104,7 +104,7 @@ pub fn commit_switch(
     if !owner.wallet_transition || owner.wallet_epoch != ticket.epoch {
         return VaultNativeStatus::ViewingStale;
     }
-    owner.wallet = Some(selected);
+    owner.wallet = Some(Arc::new(selected));
     owner.base_ready = Some(identity);
     owner.wallet_transition = false;
     owner.generation = owner.generation.wrapping_add(1);
@@ -249,9 +249,43 @@ pub fn commit_passcode_change(
         Some(value) => value,
         None => return VaultNativeStatus::Internal,
     };
-    owner.wallet = Some(replacement);
+    owner.wallet = Some(Arc::new(replacement));
     owner.wallet_epoch = epoch;
     VaultNativeStatus::Ok
+}
+
+/// Called only after native input has collected and confirmed the new PIN and read a fresh root.
+/// Keep the existing session key alive only as a drained worker, never copy the key or entropy
+/// into the input-screen authorization. Lock revokes publication and waits for this claim.
+pub fn finish_passcode_change(
+    action: &WalletAction,
+    document: &mut VaultDocument,
+    change: &mut PasscodeChange,
+    new: &Passcode,
+    attempt: &mut Attempt,
+) -> Result<SelectedWallet, MultiWalletError> {
+    let marker = Arc::new(());
+    let session = {
+        let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+        if !matches_action(&owner, action) || owner.wallet_worker.strong_count() != 0 {
+            return Err(MultiWalletError::StaleSelection);
+        }
+        let session = Arc::clone(
+            owner
+                .wallet
+                .as_ref()
+                .ok_or(MultiWalletError::StaleSelection)?,
+        );
+        owner.wallet_worker = Arc::downgrade(&marker);
+        session
+    };
+    let result = document.finish_passcode_change(change, &session, new, attempt);
+    drop(session);
+    drop(marker);
+    if !action_is_current(action) {
+        return Err(MultiWalletError::StaleSelection);
+    }
+    result
 }
 
 /// A fresh-root read claim. Its entropy is dropped BEFORE the final drain marker.
@@ -463,9 +497,14 @@ mod tests {
             .unwrap();
         budget.complete(old_attempt, clock(3)).unwrap();
         let mut new_attempt = reserve(&mut budget, &root, AttemptKind::Duplicate, 4);
-        let replacement = doc
-            .finish_passcode_change(&mut change, &pin(b"345678"), &mut new_attempt)
-            .unwrap();
+        let replacement = finish_passcode_change(
+            &action,
+            &mut doc,
+            &mut change,
+            &pin(b"345678"),
+            &mut new_attempt,
+        )
+        .unwrap();
         budget.complete(new_attempt, clock(4)).unwrap();
         assert!(!replacement.confirmed_by(&old_commit));
         assert!(matches!(
@@ -480,6 +519,47 @@ mod tests {
         let read = read_selected(&doc).unwrap();
         assert!(read.is_current());
         drop(read);
+        assert_eq!(lock(), VaultNativeStatus::Ok);
+    }
+
+    #[test]
+    fn passcode_change_waiting_for_input_is_revoked_by_lock_and_switch() {
+        let _serial = crate::global_c_abi_test_guard();
+        let (root, mut doc, mut budget) = fixture();
+        let ticket = begin_switch().unwrap();
+        let opened = open(&mut doc, &mut budget, &root, b"123456", 2);
+        assert_eq!(
+            commit_switch(ticket, opened, &receipt(&doc, &root)),
+            VaultNativeStatus::Ok
+        );
+        let action = begin_action().unwrap();
+        let mut attempt = reserve(&mut budget, &root, AttemptKind::Change, 3);
+        let mut change = doc
+            .begin_passcode_change(action.selection, &pin(b"123456"), &mut attempt)
+            .unwrap();
+        budget.complete(attempt, clock(3)).unwrap();
+        assert_eq!(lock(), VaultNativeStatus::Ok);
+        assert!(!action_is_current(&action));
+        let ticket = begin_switch().unwrap();
+        let opened = open(&mut doc, &mut budget, &root, b"234567", 4);
+        assert_eq!(
+            commit_switch(ticket, opened, &receipt(&doc, &root)),
+            VaultNativeStatus::Ok
+        );
+        let before = doc.slot_record(0).unwrap().to_vec();
+        let mut attempt = reserve(&mut budget, &root, AttemptKind::Duplicate, 5);
+        assert!(matches!(
+            finish_passcode_change(
+                &action,
+                &mut doc,
+                &mut change,
+                &pin(b"345678"),
+                &mut attempt
+            ),
+            Err(MultiWalletError::StaleSelection)
+        ));
+        assert_eq!(doc.slot_record(0).unwrap(), before);
+        budget.abandon().unwrap();
         assert_eq!(lock(), VaultNativeStatus::Ok);
     }
 }

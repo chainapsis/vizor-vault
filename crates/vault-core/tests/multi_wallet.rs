@@ -200,7 +200,7 @@ fn passcode_change_keeps_old_selection_until_write_ack_and_preserves_other_walle
     budget.complete(attempt, clock(3)).unwrap();
     let mut attempt = reserve(&mut budget, &root, AttemptKind::Duplicate, 4);
     let replacement = doc
-        .finish_passcode_change(&mut change, &pin(b"345678"), &mut attempt)
+        .finish_passcode_change(&mut change, &old_selection, &pin(b"345678"), &mut attempt)
         .unwrap();
     budget.complete(attempt, clock(4)).unwrap();
     assert!(old_selection.confirmed_by(&old_ack));

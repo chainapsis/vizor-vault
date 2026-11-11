@@ -157,9 +157,12 @@ wallet's PIN; it zeroes only that slot, preserving other slot records byte for
 byte. It never removes the root or calls the old whole-wallet removal path.
 
 PIN change verifies the old target credential and the new duplicate candidate
-as separate budgeted probes. Its action-local `PasscodeChange` holds plaintext
-until a valid new candidate can be prepared; native cancellation/lock must drop
-it. A changed document generation invalidates this preparation. Presentation
+as separate budgeted probes. Its action-local `PasscodeChange` holds only identity,
+generation and consumption state, never entropy or a key while input is awaited.
+After the new PIN is confirmed, a fresh authenticated snapshot is reopened with
+the still-current session slot key for that action. Lock/switch invalidates its
+mobile action epoch; an already-running worker drains its selected-key reference.
+A changed document generation invalidates this preparation. Presentation
 rewrite also authenticates a fresh root and advances the target slot generation.
 
 These are detached in-memory candidates. The native single writer must verify
