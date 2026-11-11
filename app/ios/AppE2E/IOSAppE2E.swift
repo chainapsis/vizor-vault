@@ -4895,8 +4895,9 @@ private final class IOSAppE2EAuthentication {
         presenter = retirement
       case let pin as IOSWalletPINViewController:
         presenter = pin
-      case let recovery as IOSRecoveryViewController
-        where recovery.presentedViewController != nil:
+      case let recovery as IOSRecoveryViewController:
+        // The PIN dismisses before the protected setup read starts. Its
+        // recovery parent remains the exact synthetic authentication presenter.
         presenter = recovery
       default:
         return nil

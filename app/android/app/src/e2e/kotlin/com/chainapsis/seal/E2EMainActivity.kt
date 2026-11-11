@@ -1702,6 +1702,7 @@ class E2EMainActivity : MainActivity() {
                         storageOwner,
                         testKeys,
                         AndroidWalletFiles(testRoot.resolve("multi-wallet")),
+                        native = native,
                         wallet = observedWallet,
                     )
                 },
