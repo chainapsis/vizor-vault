@@ -1,3 +1,5 @@
+import 'package:vault/data/wallet_selection_session.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -102,6 +104,7 @@ void _validateCaptureDestination(String directory, String source) {
 }
 
 void main() {
+  WalletSelectionSession.observe('0100000000000000');
   TestWidgetsFlutterBinding.ensureInitialized();
   const capture = bool.fromEnvironment('PROFILE_CONTINUITY_CAPTURE');
   const source = String.fromEnvironment('VAULT_CAPTURE_SOURCE_REVISION');
@@ -166,6 +169,9 @@ void main() {
           messenger.setMockMethodCallHandler(channel, (call) async {
             if (call.method == 'networkState') {
               return {'version': 1, 'network': network, 'epoch': epoch};
+            }
+            if (call.method == 'walletSelectionSession') {
+              return {'version': 1, 'session': '0100000000000000'};
             }
             if (call.method == 'networkSwitch') {
               networkAck = Completer<Object?>();

@@ -120,9 +120,10 @@ void main() {
         if (call.method == 'vaultAvatarRead') {
           expect(call.arguments, {'version': 1});
           return {
-            'version': 1,
+            'version': 2,
             'network': kSignerNetwork == 'mainnet' ? 0 : 1,
             'avatar': null,
+            'session': '0100000000000000',
           };
         }
         methods.add(call.method);

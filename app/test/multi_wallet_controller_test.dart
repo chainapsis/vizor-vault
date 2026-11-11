@@ -1,9 +1,15 @@
+import 'package:vault/data/account_avatar.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/ui/copy/app_messages.dart';
+
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/phrase_service.dart';
+import 'package:vault/data/retirement_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 
@@ -123,6 +129,7 @@ void main() {
       expect(rig.app.stage, AppStage.storageBlocked);
       expect(rig.app.hasLockedVault, isFalse);
       expect(rig.app.custodyFault, isNull);
+      expect(rig.app.storageProblem.kind.name, 'cleanupUncertain');
       expect(rig.vault.authenticatedInspections, 1);
       rig.vault.onLock = null;
       await rig.app.inspectStorage();
@@ -146,6 +153,70 @@ void main() {
       expect(rig.app.accountNameAvailable, isFalse);
     },
   );
+
+  test('adding Welcome Back returns to numeric entry without exposing a former wallet', () async {
+    await rig.app.refreshInventory();
+    await rig.app.addWallet();
+    rig.vault.onEntry = () async => const VaultEntryCancelled();
+    await rig.app.goBack();
+    expect(rig.app.walletEntryState, WalletEntryState.closed);
+    expect(rig.app.stage, AppStage.storageBlocked);
+    expect(rig.app.hasLockedVault, isFalse);
+    expect(rig.vault.authenticatedInspections, 2);
+  });
+
+  test('Lock clears old network diagnostics and late avatar read', () async {
+    await rig.app.refreshInventory();
+    rig.app.networkMessage = AppMessage.custodyCleanupUncertain;
+    rig.app.networkFailure = const NativeFailure('vault_storage');
+    rig.app.networkTargetLabel = AppNetworkTarget.testnet;
+    final avatar = Completer<AccountAvatar?>();
+    rig.avatars.onLoad = () => avatar.future;
+    final reading = rig.app.refreshAccountAvatar();
+    rig.vault.onEntry = () async => const VaultEntryCancelled();
+    await rig.app.lockWallet();
+    avatar.complete(AccountAvatar.profile15);
+    await reading;
+    expect(rig.app.accountAvatar, isNull);
+    expect(rig.app.networkMessage, isNull);
+    expect(rig.app.networkFailure, isNull);
+    expect(rig.app.networkTargetLabel, isNull);
+  });
+
+  test(
+    'successful Add enters the new selected wallet without a second PIN entry',
+    () async {
+      await rig.app.refreshInventory();
+      await rig.app.addWallet();
+      rig.recovery.onLaunch = () async {
+        rig.names.stored = AccountDisplayName.fromLocalInput('Added');
+        return RecoveryOutcome.completed;
+      };
+      await rig.app.beginRestore();
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.walletEntryState, WalletEntryState.opened);
+      expect(rig.app.accountDisplayName.customLabel, 'Added');
+    },
+  );
+
+  test('removed terminal returns to numeric entry after background when a slot remains', () async {
+    await rig.app.refreshInventory();
+    rig.retirement.onLaunch = (_) async => RetirementStatus.removed;
+    rig.app.openRetirement();
+    await rig.app.launchRetirement();
+    expect(rig.app.stage, AppStage.walletRemoved);
+    final entries = rig.vault.authenticatedInspections;
+    final entry = Completer<VaultEntryResult>();
+    rig.vault.onEntry = () => entry.future;
+    rig.app.onLifecycle(AppLifecycleState.paused);
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await settle();
+    await settle();
+    expect(rig.vault.authenticatedInspections, entries + 1);
+    expect(rig.app.hasLockedVault, isFalse);
+    entry.complete(const VaultEntryCancelled());
+    await settle();
+  });
 
   test(
     'capacity refusal has no old Home and Done requires a new entry',
@@ -183,15 +254,38 @@ void main() {
       entry.complete(VaultEntryOpened(occupied()));
       await pending;
       expect(rig.app.hasLockedVault, isTrue);
+      rig.vault.onEntry = () async => const VaultEntryCancelled();
       rig.walletSelections.retire(1);
       expect(rig.app.accountNameAvailable, isFalse);
       expect(rig.app.hasLockedVault, isFalse);
-      rig.vault.onEntry = () async => const VaultEntryCancelled();
-      rig.app.onLifecycle(AppLifecycleState.resumed);
       await settle();
       await settle();
       expect(rig.vault.walletLocks, 1);
       expect(rig.app.hasLockedVault, isFalse);
+    },
+  );
+
+  test(
+    'foreground native retirement queues entry until a private owner settles',
+    () async {
+      await rig.app.refreshInventory();
+      final finish = Completer<PhraseOutcome>();
+      rig.phrase.onLaunch = () => finish.future;
+      rig.app.openPhraseView();
+      rig.app.acknowledgePhrase(true);
+      final showing = rig.app.launchPhraseView();
+      await settle();
+      rig.vault.onEntry = () async => const VaultEntryCancelled();
+      rig.walletSelections.retire(1);
+      await settle();
+      expect(rig.app.hasLockedVault, isFalse);
+      finish.complete(PhraseOutcome.cancelled);
+      await showing;
+      await settle();
+      await settle();
+      expect(rig.vault.walletLocks, 1);
+      expect(rig.vault.authenticatedInspections, 2);
+      expect(rig.app.stage, AppStage.storageBlocked);
     },
   );
 
@@ -200,11 +294,10 @@ void main() {
     rig.vault.onEntry = () => entry.future;
     final pending = rig.app.refreshInventory();
     await settle();
+    rig.vault.onEntry = () async => const VaultEntryCancelled();
     rig.walletSelections.retire(1);
     entry.complete(VaultEntryOpened(occupied()));
     await settle();
-    rig.vault.onEntry = () async => const VaultEntryCancelled();
-    rig.app.onLifecycle(AppLifecycleState.resumed);
     await pending;
     await settle();
     expect(rig.app.hasLockedVault, isFalse);

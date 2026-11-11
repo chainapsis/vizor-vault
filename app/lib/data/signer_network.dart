@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 import 'native_service.dart';
+import 'wallet_selection_session.dart';
 import 'native_outcome.dart';
 import 'native_support_diagnostic.dart';
 
@@ -40,7 +41,7 @@ final class NetworkActivationUncertain extends NativeFailure {
 }
 
 abstract interface class NetworkService {
-  Future<RuntimeNetworkState> switchTo(int target);
+  Future<RuntimeNetworkState> switchTo(int target, {String? session});
   Future<RuntimeNetworkState> refresh();
 }
 
@@ -53,14 +54,17 @@ final class PlatformNetworkService implements NetworkService {
   }
 
   @override
-  Future<RuntimeNetworkState> switchTo(int target) async {
+  Future<RuntimeNetworkState> switchTo(int target, {String? session}) async {
     final source = _selected;
     if (!const {1, 2}.contains(target) || target == source.network) {
       throw const NativeFailure('vault_network_mismatch');
     }
     try {
       final reply = await _channel.invokeMethod<Object?>('networkSwitch', {
-        'version': 1,
+        'version': 2,
+        'session': WalletSelectionSession.parse(
+          session ?? WalletSelectionSession.latest,
+        ),
         'target': target,
       });
       RuntimeNetworkState result;

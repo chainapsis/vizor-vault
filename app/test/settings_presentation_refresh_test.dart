@@ -1,3 +1,5 @@
+import 'package:vault/data/wallet_selection_session.dart';
+
 import 'dart:async';
 import 'dart:ui' show SemanticsAction, Tristate;
 
@@ -66,6 +68,7 @@ final class _HeldQr implements QrAutoCloseService {
 }
 
 void main() {
+  WalletSelectionSession.observe('0100000000000000');
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('com.chainapsis.seal/native');
   for (final tiled in [false, true]) {
@@ -169,6 +172,9 @@ void main() {
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method == 'networkState') {
           return {'version': 1, 'network': 1, 'epoch': epoch};
+        }
+        if (call.method == 'walletSelectionSession') {
+          return {'version': 1, 'session': '0100000000000000'};
         }
         if (call.method == 'networkSwitch') return nativeReply.future;
         if (call.method == 'appVersion') {
@@ -418,6 +424,9 @@ void main() {
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method == 'networkState') {
           return {'version': 1, 'network': network, 'epoch': nativeEpoch};
+        }
+        if (call.method == 'walletSelectionSession') {
+          return {'version': 1, 'session': '0100000000000000'};
         }
         if (call.method == 'networkSwitch') {
           network = 2;

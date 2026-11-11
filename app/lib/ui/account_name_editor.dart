@@ -54,6 +54,7 @@ final class AccountNameEditor extends StatefulWidget {
 
 class _AccountNameEditorState extends State<AccountNameEditor> {
   late final TextEditingController _text;
+  late final AccountNameEdit _editSession;
   bool _saving = false;
   String? _error;
 
@@ -66,6 +67,7 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
   @override
   void initState() {
     super.initState();
+    _editSession = widget.controller.beginEdit();
     _text = TextEditingController(
       text: widget.controller.value.customLabel ?? '',
     )..addListener(_inputChanged);
@@ -91,14 +93,14 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
   }
 
   Future<void> _save() async {
-    if (_busy) return;
+    if (!mounted || _busy) return;
     setState(() {
       _saving = true;
       _error = null;
     });
     widget.onSavingChanged?.call(true);
     try {
-      await widget.controller.saveLocalInput(_text.text);
+      await widget.controller.saveLocalInput(_text.text, edit: _editSession);
       if (!mounted) return;
       await WidgetsBinding.instance.endOfFrame;
       if (mounted) widget.onFinished(true);

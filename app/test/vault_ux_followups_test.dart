@@ -91,7 +91,7 @@ final class _CaptureNetwork implements NetworkService {
   );
 
   @override
-  Future<RuntimeNetworkState> switchTo(int target) async =>
+  Future<RuntimeNetworkState> switchTo(int target, {String? session}) async =>
       throw const NativeFailure('vault_expired');
 }
 

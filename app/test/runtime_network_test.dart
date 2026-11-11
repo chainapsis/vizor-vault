@@ -1,3 +1,4 @@
+import 'package:vault/data/wallet_selection_session.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_icon.dart';
 import 'package:vault/ui/copy/vault_copy.dart';
@@ -22,6 +23,7 @@ import 'support/retirement_fakes.dart';
 import 'support/uiux_round1_capture.dart' show precacheVisibleImages;
 
 void main() {
+  WalletSelectionSession.observe('0100000000000000');
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('com.chainapsis.seal/native');
   late int network, epoch;
@@ -40,6 +42,9 @@ void main() {
       calls.add(call);
       if (call.method == 'networkState') {
         return {'version': 1, 'network': network, 'epoch': epoch};
+      }
+      if (call.method == 'walletSelectionSession') {
+        return {'version': 1, 'session': '0100000000000000'};
       }
       if (call.method == 'networkSwitch') {
         if (switchReply != null) return switchReply!(call);

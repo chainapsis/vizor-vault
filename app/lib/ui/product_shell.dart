@@ -81,9 +81,71 @@ ButtonStyle? _settingsBackStyle(
   );
 }
 
-class ProductShell extends StatefulWidget {
+/// All wallet-owned routes live below this boundary. Replacing its Navigator
+/// disposes sheets, dialogs and pushed pages in the first locked frame, without
+/// asking a saving PopScope to authorize departure or retaining an exit animation.
+class ProductShell extends StatelessWidget {
   const ProductShell({
     super.key,
+    required this.controller,
+    this.cameraBuilder,
+    this.connectionState,
+    this.applicationSettingsService =
+        const PlatformApplicationSettingsService(),
+  });
+  final AppController controller;
+  final CameraBuilder? cameraBuilder;
+  final ConnectionStateController? connectionState;
+  final ApplicationSettingsService applicationSettingsService;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, _) => _WalletRouteBoundary(
+      key: ValueKey(controller.walletPresentationEpoch),
+      allowApplicationBack:
+          controller.stage == AppStage.welcome &&
+          controller.walletEntryState != WalletEntryState.adding,
+      child: _ProductShellPage(
+        controller: controller,
+        cameraBuilder: cameraBuilder,
+        connectionState: connectionState,
+        applicationSettingsService: applicationSettingsService,
+      ),
+    ),
+  );
+}
+
+class _WalletRouteBoundary extends StatefulWidget {
+  const _WalletRouteBoundary({
+    super.key,
+    required this.child,
+    required this.allowApplicationBack,
+  });
+  final bool allowApplicationBack;
+  final Widget child;
+  @override
+  State<_WalletRouteBoundary> createState() => _WalletRouteBoundaryState();
+}
+
+class _WalletRouteBoundaryState extends State<_WalletRouteBoundary> {
+  final _navigator = GlobalKey<NavigatorState>();
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: widget.allowApplicationBack,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) unawaited(_navigator.currentState?.maybePop());
+    },
+    child: Navigator(
+      key: _navigator,
+      onGenerateRoute: (_) =>
+          MaterialPageRoute<void>(builder: (_) => widget.child),
+    ),
+  );
+}
+
+class _ProductShellPage extends StatefulWidget {
+  const _ProductShellPage({
     required this.controller,
     this.cameraBuilder,
     this.connectionState,
@@ -97,10 +159,10 @@ class ProductShell extends StatefulWidget {
   final ApplicationSettingsService applicationSettingsService;
 
   @override
-  State<ProductShell> createState() => _ProductShellState();
+  State<_ProductShellPage> createState() => _ProductShellPageState();
 }
 
-class _ProductShellState extends State<ProductShell> {
+class _ProductShellPageState extends State<_ProductShellPage> {
   RecoveryMode _setupMode = RecoveryMode.create;
   late int _seenSetupSerial;
   int _entrySerial = 0;
@@ -116,7 +178,7 @@ class _ProductShellState extends State<ProductShell> {
   }
 
   @override
-  void didUpdateWidget(covariant ProductShell oldWidget) {
+  void didUpdateWidget(covariant _ProductShellPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, controller)) {
       oldWidget.controller.removeListener(_observeSetup);
@@ -318,7 +380,9 @@ class _ProductShellState extends State<ProductShell> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
     builder: (context, _) => PopScope(
-      canPop: controller.stage == AppStage.welcome,
+      canPop:
+          controller.stage == AppStage.welcome &&
+          controller.walletEntryState != WalletEntryState.adding,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_goBack());
       },
@@ -351,6 +415,9 @@ class _ProductShellState extends State<ProductShell> {
               binding: controller.setupInterruptionReceipt,
               onRendered: controller.acknowledgeSetupInterruption,
               child: WelcomeScreen(
+                onBack: controller.walletEntryState == WalletEntryState.adding
+                    ? () => unawaited(controller.goBack())
+                    : null,
                 onCreate: () => _begin(RecoveryMode.create),
                 onRestore: () => _begin(RecoveryMode.restore),
                 notice: AppCopy.optional(
@@ -472,14 +539,16 @@ class StorageScreen extends StatelessWidget {
                 : const SizedBox.shrink(),
             supplement:
                 loading ||
-                    (controller.inventory?.recoveryEligible != true &&
+                    ((controller.inventory?.recoveryEligible != true ||
+                            locked) &&
                         !problem.canInspect)
                 ? null
                 : VaultSurface(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Column(
                       children: [
-                        if (controller.inventory?.recoveryEligible == true) ...[
+                        if (!locked &&
+                            controller.inventory?.recoveryEligible == true) ...[
                           VaultListRow(
                             label: ShellCopy.viewRecoveryWords,
                             semanticsIdentifier: VaultSemanticIds.phraseEntry,
@@ -490,7 +559,8 @@ class StorageScreen extends StatelessWidget {
                           ),
                         ],
                         if (problem.canInspect) ...[
-                          if (controller.inventory?.recoveryEligible == true)
+                          if (!locked &&
+                              controller.inventory?.recoveryEligible == true)
                             const Divider(height: 1),
                           VaultListRow(
                             label: locked
@@ -1999,6 +2069,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
   );
 
   Future<void> _showNetworkSheet() async {
+    final presentationEpoch = controller.walletPresentationEpoch;
+    final String? session;
+    try {
+      session = await controller.captureNetworkEdit();
+    } catch (_) {
+      return;
+    }
+    if (!mounted || presentationEpoch != controller.walletPresentationEpoch) {
+      return;
+    }
     final target = await showVaultDetailsSheet<bool>(
       context,
       title: ShellCopy.network,
@@ -2053,7 +2133,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!mounted || target == null || target == (kSignerNetwork == 'testnet')) {
       return;
     }
-    await controller.switchNetwork(target);
+    await controller.switchNetwork(
+      target,
+      session: session,
+      presentationEpoch: presentationEpoch,
+    );
   }
 
   Widget _qrAutoCloseControl(BuildContext context) {
@@ -2484,8 +2568,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   value: visuals.hasVault
                       ? ShellCopy.passcodeAndDevicePasscode
                       : visuals.protectionLabel,
+                  // The explanation is unchanged while its revised copy is held.
                   onTap: () => _showProtection(context),
                 ),
+                if (visuals.hasVault) ...[
+                  // The uncertain-change result copy is awaiting approval.
+                  // Keep this dependent entry unavailable until it is resolved.
+                  const VaultListRow(
+                    label: ShellCopy.changePasscode,
+                    showChevron: false,
+                    semanticsIdentifier:
+                        VaultSemanticIds.settingsChangePasscode,
+                  ),
+                  VaultListRow(
+                    label: ShellCopy.lockWallet,
+                    semanticsIdentifier: VaultSemanticIds.settingsLockWallet,
+                    showChevron: false,
+                    onTap: controller.canManageWallet
+                        ? () => unawaited(controller.lockWallet())
+                        : null,
+                  ),
+                ],
                 _qrAutoCloseSetting(context),
                 if (controller.qrAutoClose.message case final message?)
                   Padding(
@@ -2508,21 +2611,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]),
               if (visuals.hasVault) ...[
                 _group(context, null, [
-                  // The uncertain-change result copy is awaiting approval.
-                  // Keep this dependent entry unavailable until it is resolved.
-                  const VaultListRow(
-                    label: ShellCopy.changePasscode,
-                    semanticsIdentifier:
-                        VaultSemanticIds.settingsChangePasscode,
-                  ),
-                  VaultListRow(
-                    label: ShellCopy.lockWallet,
-                    semanticsIdentifier: VaultSemanticIds.settingsLockWallet,
-                    showChevron: controller.canManageWallet,
-                    onTap: controller.canManageWallet
-                        ? () => unawaited(controller.lockWallet())
-                        : null,
-                  ),
                   VaultListRow(
                     label: ShellCopy.viewRecoveryWords,
                     semanticsIdentifier: VaultSemanticIds.phraseEntry,

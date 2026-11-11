@@ -170,6 +170,7 @@ void main() {
       while (names.loads == 0) {
         await Future<void>.delayed(Duration.zero);
       }
+      app.onLifecycle(AppLifecycleState.paused);
       walletSelections.retire(1);
       pending.complete(AccountDisplayName.fromLocalInput('Old vault'));
       await refreshing;
@@ -190,6 +191,7 @@ void main() {
       expect(app.homeAccountLabel, 'Main');
 
       vault.onEntry = () async => VaultEntryOpened(lockedInventory());
+      app.onLifecycle(AppLifecycleState.paused);
       walletSelections.retire(1);
 
       expect(app.homeAccountLabel, isNull);

@@ -1,3 +1,5 @@
+import 'package:vault/data/wallet_selection_session.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -107,6 +109,9 @@ class _Rig {
           'network': 1,
           'epoch': signerNetworkState.epoch + 1,
         };
+      }
+      if (call.method == 'walletSelectionSession') {
+        return {'version': 1, 'session': '0100000000000000'};
       }
       if (call.method == 'networkSwitch') {
         networkAck = Completer<Object?>();
@@ -252,6 +257,7 @@ void _validateCaptureDestination(String directory, String source) {
 }
 
 void main() {
+  WalletSelectionSession.observe('0100000000000000');
   const capture = bool.fromEnvironment('NAME_DISPLAY_CAPTURE');
   const source = String.fromEnvironment('VAULT_CAPTURE_SOURCE_REVISION');
   final captures = <Map<String, Object?>>[];

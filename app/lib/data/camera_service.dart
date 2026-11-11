@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
 
+import 'privacy_events.dart';
+
 abstract interface class CameraService {
   Future<bool> requestPermission();
 }
@@ -8,6 +10,13 @@ class PlatformCameraService implements CameraService {
   static const channel = MethodChannel('com.chainapsis.seal/camera');
 
   @override
-  Future<bool> requestPermission() async =>
-      await channel.invokeMethod<bool>('permission') == true;
+  Future<bool> requestPermission() async {
+    final events = PlatformPrivacyEvents.instance;
+    events.beginCameraPermissionRequest();
+    try {
+      return await channel.invokeMethod<bool>('permission') == true;
+    } finally {
+      events.endCameraPermissionRequest();
+    }
+  }
 }

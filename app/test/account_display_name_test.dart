@@ -175,7 +175,9 @@ void main() {
       await settle();
       controller.invalidate();
       read.complete(null);
-      await Future.wait([loading, saving, clearing]);
+      await loading;
+      await expectLater(saving, throwsStateError);
+      await expectLater(clearing, throwsStateError);
       expect(store.saveCalls, 0);
       expect(store.clearCalls, 0);
       expect(controller.value, AccountDisplayName.defaultAccount0);

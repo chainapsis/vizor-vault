@@ -59,6 +59,17 @@ abstract interface class AccountDisplayNameStore {
   Future<void> clear();
 }
 
+/// Native adapters freeze the exact selected session when an editor opens.
+abstract interface class SelectedAccountNameStore {
+  AccountDisplayNameStore bindSelection();
+}
+
+final class AccountNameEdit {
+  const AccountNameEdit._(this.generation, this.store);
+  final int generation;
+  final AccountDisplayNameStore store;
+}
+
 /// Coordinates display-name reads and mutations without exposing uncommitted
 /// input as the current account name.
 final class AccountDisplayNameController extends ChangeNotifier {
@@ -74,6 +85,12 @@ final class AccountDisplayNameController extends ChangeNotifier {
 
   AccountDisplayName get value => _committed;
   bool get busy => _pendingOperations != 0;
+  AccountNameEdit beginEdit() => AccountNameEdit._(
+    _sessionGeneration,
+    _store is SelectedAccountNameStore
+        ? (_store as SelectedAccountNameStore).bindSelection()
+        : _store,
+  );
 
   Future<void> load() {
     final generation = ++_loadGeneration;
@@ -85,27 +102,37 @@ final class AccountDisplayNameController extends ChangeNotifier {
     });
   }
 
-  Future<void> saveLocalInput(String input) {
+  Future<void> saveLocalInput(String input, {AccountNameEdit? edit}) {
+    final captured = edit ?? beginEdit();
+    if (_disposed || captured.generation != _sessionGeneration) {
+      return Future.error(StateError('Wallet edit session retired'));
+    }
     final next = AccountDisplayName.fromLocalInput(input);
     ++_loadGeneration;
-    final session = _sessionGeneration;
     return _enqueue(() async {
-      if (_disposed || session != _sessionGeneration) return;
-      if (next.isDefault) {
-        await _store.clear();
-      } else {
-        await _store.save(next);
+      if (_disposed || captured.generation != _sessionGeneration) {
+        throw StateError('Wallet edit session retired');
       }
-      if (!_disposed && session == _sessionGeneration) _publish(next);
+      if (next.isDefault) {
+        await captured.store.clear();
+      } else {
+        await captured.store.save(next);
+      }
+      if (!_disposed && captured.generation == _sessionGeneration) {
+        _publish(next);
+      }
     });
   }
 
   Future<void> clear() {
+    final selectedStore = beginEdit().store;
     ++_loadGeneration;
     final session = _sessionGeneration;
     return _enqueue(() async {
-      if (_disposed || session != _sessionGeneration) return;
-      await _store.clear();
+      if (_disposed || session != _sessionGeneration) {
+        throw StateError('Wallet edit session retired');
+      }
+      await selectedStore.clear();
       if (!_disposed && session == _sessionGeneration) {
         _publish(AccountDisplayName.defaultAccount0);
       }

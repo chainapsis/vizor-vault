@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'native_service.dart';
 import 'presentation_preferences_service.dart' show PresentationNetwork;
 import 'signer_network.dart';
+import 'wallet_selection_session.dart';
 
 enum AccountAvatar {
   profile01('01'),
@@ -42,9 +43,22 @@ abstract interface class AccountAvatarStore {
   Future<void> save(AccountAvatar avatar);
 }
 
+abstract interface class SelectedAvatarStore {
+  AccountAvatarStore bindSelection();
+}
+
 /// Native generation-bound display metadata. No Flutter persistence or cache.
-final class PlatformAccountAvatarStore implements AccountAvatarStore {
-  PlatformAccountAvatarStore({this.expectedNetwork});
+final class PlatformAccountAvatarStore
+    implements AccountAvatarStore, SelectedAvatarStore {
+  PlatformAccountAvatarStore({this.expectedNetwork, this.selectedSession});
+  final String? selectedSession;
+  @override
+  AccountAvatarStore bindSelection() => PlatformAccountAvatarStore(
+    expectedNetwork: expectedNetwork,
+    selectedSession: WalletSelectionSession.parse(
+      WalletSelectionSession.latest,
+    ),
+  );
   final PresentationNetwork? expectedNetwork;
   static const _channel = MethodChannel('com.chainapsis.seal/native');
   PresentationNetwork get _network =>
@@ -57,7 +71,7 @@ final class PlatformAccountAvatarStore implements AccountAvatarStore {
   Future<AccountAvatar?> load() async {
     final expected = _network;
     final selection = signerNetworkState;
-    final value = await _invoke('vaultAvatarRead', const {'version': 1});
+    final value = await _invoke('vaultAvatarRead', const {'version': 2});
     if (expectedNetwork == null && !identical(selection, signerNetworkState)) {
       throw const NativeFailure('vault_network_mismatch');
     }
@@ -69,7 +83,10 @@ final class PlatformAccountAvatarStore implements AccountAvatarStore {
     final expected = _network;
     final selection = signerNetworkState;
     final value = await _invoke('vaultAvatarWrite', {
-      'version': 1,
+      'version': 2,
+      'session': WalletSelectionSession.parse(
+        selectedSession ?? WalletSelectionSession.latest,
+      ),
       'avatar': avatar.id,
     });
     if (expectedNetwork == null && !identical(selection, signerNetworkState)) {
@@ -82,10 +99,12 @@ final class PlatformAccountAvatarStore implements AccountAvatarStore {
 
   AccountAvatar? _parse(Object? value, PresentationNetwork expected) {
     if (value is! Map ||
-        value.length != 3 ||
-        !value.keys.every(const {'version', 'network', 'avatar'}.contains) ||
+        value.length != 4 ||
+        !value.keys.every(
+          const {'version', 'network', 'avatar', 'session'}.contains,
+        ) ||
         value['version'] is! int ||
-        value['version'] != 1 ||
+        value['version'] != 2 ||
         value['network'] is! int ||
         !const {0, 1}.contains(value['network'])) {
       throw const NativeFailure('invalid_avatar_response');
@@ -93,6 +112,7 @@ final class PlatformAccountAvatarStore implements AccountAvatarStore {
     if (value['network'] != expected.wireValue || expected != _network) {
       throw const NativeFailure('vault_network_mismatch');
     }
+    WalletSelectionSession.observe(value['session']);
     final id = value['avatar'];
     if (id == null) return null;
     if (id is! String ||

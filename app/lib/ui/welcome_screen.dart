@@ -10,6 +10,7 @@ import 'copy/screen_copy.dart';
 import 'copy/model_copy.dart';
 import 'design_tokens.dart';
 import 'vault_components.dart';
+import 'vault_icon.dart';
 import 'scroll_affordance.dart';
 import 'vault_semantic_ids.dart';
 import 'vault_identified_semantics.dart';
@@ -19,12 +20,14 @@ class WelcomeScreen extends StatelessWidget {
     required this.onCreate,
     required this.onRestore,
     this.notice,
+    this.onBack,
     this.onReviewExposure,
     super.key,
   });
   final VoidCallback onCreate, onRestore;
   final String? notice;
   final VoidCallback? onReviewExposure;
+  final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
@@ -243,6 +246,19 @@ class WelcomeScreen extends StatelessWidget {
                 ),
               ),
             ),
+            if (onBack != null)
+              Positioned(
+                top: 0,
+                left: 0,
+                child: SafeArea(
+                  child: IconButton(
+                    tooltip: ScreenCopy.back,
+                    color: Colors.white,
+                    onPressed: onBack,
+                    icon: const VaultIcon(VaultGlyph.back),
+                  ),
+                ),
+              ),
           ],
         ),
       ),

@@ -120,6 +120,7 @@ class AccountAvatarPicker extends StatefulWidget {
 class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
   AccountAvatar? _draft;
   late int _contextVersion;
+  late final Future<void> Function(AccountAvatar) _saveSelection;
   bool _saving = false;
   String? _error;
   double? _cachedPixelRatio;
@@ -135,6 +136,7 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
     super.initState();
     _draft = widget.controller.value;
     _contextVersion = widget.controller.contextVersion;
+    _saveSelection = widget.controller.beginEdit();
     widget.controller.addListener(_changed);
   }
 
@@ -179,7 +181,7 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
       _error = null;
     });
     try {
-      await widget.controller.save(draft);
+      await _saveSelection(draft);
       if (mounted) widget.onFinished(true);
     } catch (_) {
       if (mounted) {

@@ -1,3 +1,6 @@
+import 'package:flutter/services.dart';
+import 'package:vault/data/privacy_events.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -24,6 +27,22 @@ import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/unified_scan_fakes.dart';
+
+Future<void> _armNativePermissionTicket() async {
+  final events = PlatformPrivacyEvents.instance;
+  events.beginCameraPermissionRequest();
+  const codec = StandardMethodCodec();
+  Object? ack;
+  await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .handlePlatformMessage(
+        'com.chainapsis.seal/native',
+        codec.encodeMethodCall(
+          const MethodCall('cameraPermissionTicketArmed', {'version': 1}),
+        ),
+        (bytes) => ack = codec.decodeEnvelope(bytes!),
+      );
+  expect(ack, {'version': 1, 'accepted': true});
+}
 
 Future<void> _flush([int count = 6]) async {
   for (var i = 0; i < count; i++) {
@@ -174,6 +193,8 @@ void main() {
         final opening = rig.app.openUnifiedScan();
         await _flush();
         expect(rig.app.unified.phase, UnifiedScanPhase.permission);
+        await _armNativePermissionTicket();
+        addTearDown(PlatformPrivacyEvents.instance.endCameraPermissionRequest);
         rig.app.onLifecycle(AppLifecycleState.inactive);
         rig.app.onLifecycle(AppLifecycleState.paused);
         if (retired) rig.walletSelections.retire(1);
@@ -241,6 +262,10 @@ void main() {
             opening = rig.app.addresses.start();
           }
           await _flush();
+          await _armNativePermissionTicket();
+          addTearDown(
+            PlatformPrivacyEvents.instance.endCameraPermissionRequest,
+          );
           rig.app.onLifecycle(AppLifecycleState.inactive);
           rig.app.onLifecycle(AppLifecycleState.paused);
           if (retired) rig.walletSelections.retire(1);

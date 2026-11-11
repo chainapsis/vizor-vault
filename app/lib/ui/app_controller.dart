@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import '../data/account_service.dart';
 import '../data/account_display_name.dart';
 import '../data/account_avatar.dart';
+import '../data/wallet_selection_session.dart';
 import 'account_avatar_controller.dart';
 import '../data/address_service.dart';
 import '../data/camera_service.dart';
@@ -236,7 +237,7 @@ final class _UnavailableAccountDisplayNameStore
 }
 
 final class _ObservedAccountDisplayNameStore
-    implements AccountDisplayNameStore {
+    implements AccountDisplayNameStore, SelectedAccountNameStore {
   _ObservedAccountDisplayNameStore(
     this._delegate,
     this._onMutationFailure,
@@ -246,6 +247,15 @@ final class _ObservedAccountDisplayNameStore
   final AccountDisplayNameStore _delegate;
   final VoidCallback _onMutationFailure;
   final int Function() _sessionEpoch;
+
+  @override
+  AccountDisplayNameStore bindSelection() => _ObservedAccountDisplayNameStore(
+    _delegate is SelectedAccountNameStore
+        ? (_delegate as SelectedAccountNameStore).bindSelection()
+        : _delegate,
+    _onMutationFailure,
+    _sessionEpoch,
+  );
 
   @override
   Future<AccountDisplayName?> load() => _delegate.load();
@@ -382,7 +392,18 @@ class AppController extends ChangeNotifier {
               }
               _lastNativeWalletRetirement = event.epoch;
               _retireWalletForBackground();
-              setActive(false);
+              // Let any lifecycle event already queued with native retirement
+              // settle first. A foreground-only retirement still needs entry,
+              // without waiting for a resumed transition that will never arrive.
+              scheduleMicrotask(() {
+                if (_disposed || !_active || !_restartAfterBackground) return;
+                _restartAfterBackground = false;
+                _pendingInventory ??= (
+                  reason: _InventoryReason.coldEntry,
+                  authenticate: false,
+                );
+                unawaited(_drainInventory());
+              });
             });
   }
 
@@ -717,7 +738,18 @@ class AppController extends ChangeNotifier {
       !addresses.hasOwner &&
       stage == AppStage.shell;
 
-  Future<void> switchNetwork(bool testnet) async {
+  Future<String?> captureNetworkEdit() => _network is PlatformNetworkService
+      ? WalletSelectionSession.capture()
+      : Future.value(null);
+
+  Future<void> switchNetwork(
+    bool testnet, {
+    String? session,
+    int? presentationEpoch,
+  }) async {
+    if (presentationEpoch != null && presentationEpoch != _walletEntryEpoch) {
+      return;
+    }
     final target = testnet ? 2 : 1;
     if (!canSwitchNetwork || target == signerNetworkState.network) return;
     final lease = _beginOperation(PrivateOperationKind.network);
@@ -738,7 +770,7 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     var committed = false;
     try {
-      final selected = await _network.switchTo(target);
+      final selected = await _network.switchTo(target, session: session);
       committed = true;
       if (!_active && !_disposed) await (_resume ??= Completer<void>()).future;
       if (_disposed ||
@@ -1105,7 +1137,8 @@ class AppController extends ChangeNotifier {
         currentInspectionCode ?? entryInspection?.classificationCode;
     final primaryPhraseCode = _phraseSupportCode(_phraseAttemptFailure?.code);
     final primaryPhraseDiagnostic = _phraseAttemptFailure?.diagnostic;
-    if (_setupCleanupFault ||
+    if (_walletLockPending ||
+        _setupCleanupFault ||
         requests.hasCleanupFault ||
         addresses.hasCleanupFault) {
       return VaultProblem.cleanup(
@@ -1468,7 +1501,14 @@ class AppController extends ChangeNotifier {
   Future<void> addWallet() => _lockAndEnterWallet(add: true);
 
   Future<void> closeWalletFull() async {
-    if (_disposed || !_active || busy || stage != AppStage.walletFull) return;
+    if (_disposed ||
+        !_active ||
+        busy ||
+        (stage != AppStage.walletFull &&
+            !(stage == AppStage.welcome &&
+                _walletEntryState == WalletEntryState.adding))) {
+      return;
+    }
     _walletEntryState = WalletEntryState.closed;
     _walletLockPending = true;
     _dispatch(AppEvent.walletEntryClosed);
@@ -1508,6 +1548,9 @@ class AppController extends ChangeNotifier {
     retirementMessage = null;
     recoveryMessage = null;
     _clearUnifiedScanFailure();
+    networkMessage = null;
+    networkFailure = null;
+    networkTargetLabel = null;
     section = AppSection.home;
   }
 
@@ -2575,6 +2618,7 @@ class AppController extends ChangeNotifier {
   }
 
   bool get _cameraPermissionOwnsPresentation =>
+      PlatformPrivacyEvents.instance.hasCameraPermissionTicket &&
       _privateOwner.current != null &&
       _privateOwner.current!.phase != PrivateOperationPhase.closing &&
       (unified.phase == UnifiedScanPhase.permission ||
@@ -3695,6 +3739,11 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> goBack() async {
+    if (stage == AppStage.welcome &&
+        _walletEntryState == WalletEntryState.adding) {
+      await closeWalletFull();
+      return;
+    }
     if (stage == AppStage.walletFull) {
       await closeWalletFull();
       return;

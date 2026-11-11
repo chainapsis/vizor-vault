@@ -78,7 +78,23 @@ final class AccountAvatarController extends ChangeNotifier {
     }
   }
 
-  Future<void> save(AccountAvatar avatar) async {
+  Future<void> Function(AccountAvatar) beginEdit() {
+    final version = _contextVersion;
+    final store = _store is SelectedAvatarStore
+        ? (_store as SelectedAvatarStore).bindSelection()
+        : _store;
+    return (avatar) =>
+        save(avatar, expectedSession: version, selectedStore: store);
+  }
+
+  Future<void> save(
+    AccountAvatar avatar, {
+    int? expectedSession,
+    AccountAvatarStore? selectedStore,
+  }) async {
+    if (expectedSession != null && expectedSession != _contextVersion) {
+      throw const NativeFailure('vault_inactive');
+    }
     if ((!available && !replacementRequired) || _loading || _saving) {
       throw const NativeFailure('vault_unavailable');
     }
@@ -87,7 +103,12 @@ final class AccountAvatarController extends ChangeNotifier {
     _saving = true;
     _notify();
     try {
-      await _store.save(avatar);
+      final bound =
+          selectedStore ??
+          (_store is SelectedAvatarStore
+              ? (_store as SelectedAvatarStore).bindSelection()
+              : _store);
+      await bound.save(avatar);
       if (!_current(version)) throw const NativeFailure('vault_inactive');
       _value = avatar;
       _available = true;

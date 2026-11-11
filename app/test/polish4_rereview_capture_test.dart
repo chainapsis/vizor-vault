@@ -1,3 +1,4 @@
+import 'package:vault/data/wallet_selection_session.dart';
 import 'package:vault/ui/task_components.dart';
 
 import 'dart:convert';
@@ -517,6 +518,7 @@ void _writeManifest() {
 }
 
 void main() {
+  WalletSelectionSession.observe('0100000000000000');
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   if (!_captureEnabled) {
     testWidgets(

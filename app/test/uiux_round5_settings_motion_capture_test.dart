@@ -1,3 +1,5 @@
+import 'package:vault/data/wallet_selection_session.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -119,6 +121,9 @@ Future<Object?> _platform(MethodCall call) async {
   if (call.method == 'networkState') {
     return {'version': 1, 'network': _network, 'epoch': _epoch};
   }
+  if (call.method == 'walletSelectionSession') {
+    return {'version': 1, 'session': '0100000000000000'};
+  }
   if (call.method == 'networkSwitch') {
     _networkCalls++;
     _pendingNetwork = Completer<Object?>();
@@ -198,6 +203,7 @@ Map<String, Object?> _renderState(WidgetTester tester, AppController app) {
 }
 
 void main() {
+  WalletSelectionSession.observe('0100000000000000');
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   if (!_enabled) {
     testWidgets(

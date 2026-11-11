@@ -1,3 +1,5 @@
+import 'package:vault/data/wallet_selection_session.dart';
+
 import 'dart:async';
 import 'dart:ui' show SemanticsAction;
 
@@ -74,6 +76,7 @@ class RowsAppearanceStore implements AppAppearanceStore {
 }
 
 void main() {
+  WalletSelectionSession.observe('0100000000000000');
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
 
@@ -352,6 +355,9 @@ void main() {
     ) async {
       if (call.method == 'networkState') {
         return {'version': 1, 'network': network, 'epoch': epoch};
+      }
+      if (call.method == 'walletSelectionSession') {
+        return {'version': 1, 'session': '0100000000000000'};
       }
       if (call.method == 'networkSwitch') {
         network = (call.arguments as Map)['target'] as int;

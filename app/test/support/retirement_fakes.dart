@@ -29,6 +29,6 @@ class RemovalNetworkService implements NetworkService {
   }
 
   @override
-  Future<RuntimeNetworkState> switchTo(int target) =>
+  Future<RuntimeNetworkState> switchTo(int target, {String? session}) =>
       throw UnimplementedError();
 }

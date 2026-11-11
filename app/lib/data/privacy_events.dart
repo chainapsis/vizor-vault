@@ -166,6 +166,21 @@ class PlatformPrivacyEvents
     implements CredentialHandoffEvents, WalletSelectionEvents {
   PlatformPrivacyEvents._() {
     _channel.setMethodCallHandler((call) async {
+      if (call.method == 'cameraPermissionTicketArmed') {
+        final args = call.arguments;
+        final accepted =
+            _cameraPermissionRequesting &&
+            !hasCameraPermissionTicket &&
+            args is Map &&
+            args.length == 1 &&
+            args['version'] is int &&
+            args['version'] == 1;
+        if (accepted) {
+          _cameraPermissionDeadline =
+              _cameraClock.elapsed + const Duration(seconds: 5);
+        }
+        return {'version': 1, 'accepted': accepted};
+      }
       if (call.method == 'privacyRevoked') {
         final event = PrivacyRevocation.parse(call.arguments);
         if (event != null) _events.add(event);
@@ -186,6 +201,22 @@ class PlatformPrivacyEvents
       return null;
     });
   }
+  final _cameraClock = Stopwatch()..start();
+  bool _cameraPermissionRequesting = false;
+  Duration? _cameraPermissionDeadline;
+  bool get hasCameraPermissionTicket =>
+      _cameraPermissionRequesting &&
+      _cameraPermissionDeadline != null &&
+      _cameraClock.elapsed < _cameraPermissionDeadline!;
+  void beginCameraPermissionRequest() {
+    _cameraPermissionRequesting = true;
+  }
+
+  void endCameraPermissionRequest() {
+    _cameraPermissionRequesting = false;
+    _cameraPermissionDeadline = null;
+  }
+
   static final instance = PlatformPrivacyEvents._();
   static const _channel = MethodChannel('com.chainapsis.seal/native');
   final _events = StreamController<PrivacyRevocation>.broadcast(sync: true);

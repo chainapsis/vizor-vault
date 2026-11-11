@@ -1,3 +1,5 @@
+import 'package:vault/data/wallet_selection_session.dart';
+
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -17,6 +19,7 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   Matcher failure(String code) =>
       throwsA(isA<NativeFailure>().having((e) => e.code, 'code', code));
+  setUp(() => WalletSelectionSession.observe('0100000000000000'));
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
   test('fifteen stable local IDs and bounded bundled paths only', () {
@@ -56,17 +59,18 @@ void main() {
         AccountAvatar? selected;
         messenger.setMockMethodCallHandler(channel, (call) async {
           if (call.method == 'vaultAvatarRead') {
-            expect(call.arguments, {'version': 1});
+            expect(call.arguments, {'version': 2});
           } else {
             expect(call.method, 'vaultAvatarWrite');
             final args = call.arguments as Map;
-            expect(args.keys.toSet(), {'version', 'avatar'});
+            expect(args.keys.toSet(), {'version', 'avatar', 'session'});
             selected = AccountAvatar.fromId(args['avatar'] as String);
           }
           return {
-            'version': 1,
+            'version': 2,
             'network': network.wireValue,
             'avatar': selected?.id,
+            'session': '0100000000000000',
           };
         });
         expect(await store.load(), isNull);
@@ -84,21 +88,57 @@ void main() {
     for (final reply in <Object?>[
       null,
       {},
-      {'version': true, 'network': 0, 'avatar': '01'},
-      {'version': 1.0, 'network': 0, 'avatar': '01'},
-      {'version': 2, 'network': 0, 'avatar': '01'},
-      {'version': 1, 'network': false, 'avatar': '01'},
-      {'version': 1, 'network': 2, 'avatar': '01'},
-      {'version': 1, 'network': 0, 'avatar': 1},
-      {'version': 1, 'network': 0, 'avatar': ''},
-      {'version': 1, 'network': 0, 'avatar': '01', 'path': 'secret'},
+      {
+        'version': true,
+        'network': 0,
+        'avatar': '01',
+        'session': '0100000000000000',
+      },
+      {
+        'version': 2.0,
+        'network': 0,
+        'avatar': '01',
+        'session': '0100000000000000',
+      },
+      {
+        'version': 3,
+        'network': 0,
+        'avatar': '01',
+        'session': '0100000000000000',
+      },
+      {
+        'version': 2,
+        'network': false,
+        'avatar': '01',
+        'session': '0100000000000000',
+      },
+      {
+        'version': 2,
+        'network': 2,
+        'avatar': '01',
+        'session': '0100000000000000',
+      },
+      {'version': 2, 'network': 0, 'avatar': 1, 'session': '0100000000000000'},
+      {'version': 2, 'network': 0, 'avatar': '', 'session': '0100000000000000'},
+      {
+        'version': 2,
+        'network': 0,
+        'avatar': '01',
+        'path': 'secret',
+        'session': '0100000000000000',
+      },
     ]) {
       messenger.setMockMethodCallHandler(channel, (_) async => reply);
       await expectLater(store.load(), failure('invalid_avatar_response'));
     }
     messenger.setMockMethodCallHandler(
       channel,
-      (_) async => {'version': 1, 'network': 1, 'avatar': '01'},
+      (_) async => {
+        'version': 2,
+        'network': 1,
+        'avatar': '01',
+        'session': '0100000000000000',
+      },
     );
     await expectLater(store.load(), failure('vault_network_mismatch'));
   });
@@ -111,14 +151,24 @@ void main() {
       for (final id in ['x', '00', '16', 'next', 'future-x', '../01']) {
         messenger.setMockMethodCallHandler(channel, (call) async {
           expect(call.method, 'vaultAvatarRead');
-          return {'version': 1, 'network': 0, 'avatar': id};
+          return {
+            'version': 2,
+            'network': 0,
+            'avatar': id,
+            'session': '0100000000000000',
+          };
         });
         expect(await store.load(), isNull);
       }
       for (final id in ['x' * 9, 'a\u0000', 'é']) {
         messenger.setMockMethodCallHandler(
           channel,
-          (_) async => {'version': 1, 'network': 0, 'avatar': id},
+          (_) async => {
+            'version': 2,
+            'network': 0,
+            'avatar': id,
+            'session': '0100000000000000',
+          },
         );
         await expectLater(store.load(), failure('invalid_avatar_response'));
       }
@@ -131,7 +181,12 @@ void main() {
     for (final reply in [null, '06']) {
       messenger.setMockMethodCallHandler(
         channel,
-        (_) async => {'version': 1, 'network': 0, 'avatar': reply},
+        (_) async => {
+          'version': 2,
+          'network': 0,
+          'avatar': reply,
+          'session': '0100000000000000',
+        },
       );
       await expectLater(
         store.save(AccountAvatar.profile03),
@@ -167,9 +222,10 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     await verifyNativeSignerNetwork();
     pending.complete({
-      'version': 1,
+      'version': 2,
       'network': original.network - 1,
       'avatar': '06',
+      'session': '0100000000000000',
     });
     await expectLater(read, failure('vault_network_mismatch'));
   });

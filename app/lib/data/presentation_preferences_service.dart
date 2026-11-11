@@ -1,4 +1,5 @@
 import 'signer_network.dart';
+import 'wallet_selection_session.dart';
 
 import 'package:flutter/services.dart';
 
@@ -53,8 +54,17 @@ final class PlatformPresentationActivityService
 ///
 /// Native storage is authoritative. This adapter intentionally keeps no cache
 /// and sends no vault identity or generation supplied by Flutter.
-final class PlatformAccountDisplayNameStore implements AccountDisplayNameStore {
-  PlatformAccountDisplayNameStore({this.expectedNetwork});
+final class PlatformAccountDisplayNameStore
+    implements AccountDisplayNameStore, SelectedAccountNameStore {
+  PlatformAccountDisplayNameStore({this.expectedNetwork, this.selectedSession});
+  final String? selectedSession;
+  @override
+  AccountDisplayNameStore bindSelection() => PlatformAccountDisplayNameStore(
+    expectedNetwork: expectedNetwork,
+    selectedSession: WalletSelectionSession.parse(
+      WalletSelectionSession.latest,
+    ),
+  );
 
   static const _channel = MethodChannel('com.chainapsis.seal/native');
   final PresentationNetwork? expectedNetwork;
@@ -66,7 +76,7 @@ final class PlatformAccountDisplayNameStore implements AccountDisplayNameStore {
 
   @override
   Future<AccountDisplayName?> load() async {
-    final reply = await _invoke('vaultPresentationRead', const {'version': 1});
+    final reply = await _invoke('vaultPresentationRead', const {'version': 2});
     final name = _parseReply(reply);
     if (name == null) return null;
     return _parseName(name);
@@ -79,7 +89,10 @@ final class PlatformAccountDisplayNameStore implements AccountDisplayNameStore {
       throw const NativeFailure('invalid_account_display_name');
     }
     final reply = await _invoke('vaultPresentationWrite', {
-      'version': 1,
+      'version': 2,
+      'session': WalletSelectionSession.parse(
+        selectedSession ?? WalletSelectionSession.latest,
+      ),
       'name': requested,
     });
     if (_parseReply(reply) != requested) {
@@ -89,8 +102,11 @@ final class PlatformAccountDisplayNameStore implements AccountDisplayNameStore {
 
   @override
   Future<void> clear() async {
-    final reply = await _invoke('vaultPresentationWrite', const {
-      'version': 1,
+    final reply = await _invoke('vaultPresentationWrite', {
+      'version': 2,
+      'session': WalletSelectionSession.parse(
+        selectedSession ?? WalletSelectionSession.latest,
+      ),
       'name': '',
     });
     if (_parseReply(reply) != null) {
@@ -118,12 +134,12 @@ final class PlatformAccountDisplayNameStore implements AccountDisplayNameStore {
 
   String? _parseReply(Object? value) {
     if (value is! Map ||
-        value.length != 3 ||
+        value.length != 4 ||
         !value.keys.every(
-          const {'version', 'network', 'accountName'}.contains,
+          const {'version', 'network', 'accountName', 'session'}.contains,
         ) ||
         value['version'] is! int ||
-        value['version'] != 1 ||
+        value['version'] != 2 ||
         value['network'] is! int) {
       throw const NativeFailure('invalid_presentation_response');
     }
@@ -138,6 +154,7 @@ final class PlatformAccountDisplayNameStore implements AccountDisplayNameStore {
     if (network != _currentNetwork) {
       throw const NativeFailure('vault_network_mismatch');
     }
+    WalletSelectionSession.observe(value['session']);
     final name = value['accountName'];
     if (name != null && name is! String) {
       throw const NativeFailure('invalid_presentation_response');

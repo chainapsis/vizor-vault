@@ -81,13 +81,23 @@ void main() {
           if (call.method == 'vaultAvatarRead') {
             if (readError != null) throw PlatformException(code: readError);
             // Both native codecs publish null for absent/unlisted catalog IDs.
-            return {'version': 1, 'network': 0, 'avatar': saved};
+            return {
+              'version': 2,
+              'network': 0,
+              'avatar': saved,
+              'session': '0100000000000000',
+            };
           }
           if (call.method == 'vaultAvatarWrite') {
             writes++;
             if (failWrites) throw PlatformException(code: 'vault_storage');
             saved = (call.arguments as Map)['avatar'] as String;
-            return {'version': 1, 'network': 0, 'avatar': saved};
+            return {
+              'version': 2,
+              'network': 0,
+              'avatar': saved,
+              'session': '0100000000000000',
+            };
           }
           if (call.method == 'appVersion') {
             return {
