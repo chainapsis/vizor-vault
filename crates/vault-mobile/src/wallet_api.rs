@@ -371,6 +371,21 @@ fn clear_claim(epoch: u64) {
 // Retire every detached transition, including wrong-command and failed publication
 // paths. A pending ticket contains no wallet entropy and stays exact-token owned.
 fn retire_claim(epoch: u64, handle: [u8; 32], entry: Entry) -> Result<bool, MultiWalletError> {
+    if matches!(
+        &entry,
+        Entry::Prepared(Prepared {
+            publication: Publication::Changed(..) | Publication::Removal(_),
+            ..
+        })
+    ) {
+        // Rust cannot distinguish pre-write cancellation from a durable native
+        // write whose ACK has not arrived. Invalidate the former selected key,
+        // and require authenticated storage reconciliation instead of claiming
+        // that no mutation happened.
+        drop(entry);
+        let _ = selection::lock();
+        return Err(MultiWalletError::InvalidDocument);
+    }
     let ticket = match entry {
         Entry::Cancelling(ticket) => Some(ticket),
         Entry::Prepared(Prepared {
@@ -1596,6 +1611,52 @@ mod tests {
                 selection::begin_setup().is_ok(),
                 "discarded removal must not leave transition set"
             );
+        }
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn pre_ack_mutation_cancel_and_wrong_stage_lock_the_old_selection() {
+        let _serial = crate::global_c_abi_test_guard();
+        for command in [10, 3] {
+            for removal in [false, true] {
+                call(6, [&[]; 8]);
+                let root = call(0, [&[]; 8]).extra;
+                let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+                let (added, done) =
+                    round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+                assert_eq!(done.code, OK);
+                let staged = if removal {
+                    staged_action(&root, &added.doc, &added.counter, b"012345", 5, &[])
+                } else {
+                    call(
+                        12,
+                        [
+                            &root,
+                            &added.doc,
+                            &added.counter,
+                            &[],
+                            b"Public fixture",
+                            &[],
+                            &[],
+                            &[2],
+                        ],
+                    )
+                };
+                assert_eq!(staged.code, PENDING);
+                assert!(staged.doc != added.doc);
+                // Native may already have published these bytes before cancel reaches Rust.
+                let failed = call(command, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+                assert_eq!(
+                    failed.code, STORAGE,
+                    "post-write status cannot be harmless cancellation"
+                );
+                assert!(
+                    selection::begin_action().is_err(),
+                    "a former selected key must be invalidated"
+                );
+                assert!(call(5, [&root, &added.doc, &[], &[], &[], &[], &[], &[]]).code != OK);
+            }
         }
         call(6, [&[]; 8]);
     }
