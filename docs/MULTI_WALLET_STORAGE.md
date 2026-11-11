@@ -261,6 +261,12 @@ Native must not report removal success while Pending. Reusing a completed remova
 receipt is rejected. The removed UI itself is a phase-three concern and does not
 depend on the number of other wallets.
 
+Native ABI probe, ACK and exact cancellation claims register a worker before
+moving a secret owner out of the gate. A full Lock waits for every such worker.
+During an exact owned selection switch, the current thread's new-selection ACK
+material does not wait for itself; other workers still block publication. These
+markers are thread-bound and live until the detached secret owner has dropped.
+
 Fresh-root read claims retain operation-local entropy until worker completion;
 their payload drops before the drain marker. Cancellation immediately revokes
 publication and blocks a new wallet until these workers erase their owners.

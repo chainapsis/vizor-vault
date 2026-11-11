@@ -97,20 +97,32 @@ struct Prepared {
     counter: Vec<u8>,
     publication: Publication,
 }
-struct Worker;
+thread_local! {
+    static CURRENT_WORKERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// Claims never move threads: the local depth identifies only the new selection's
+// own ACK work, which must not wait for itself during its owned switch drain.
+struct Worker(std::marker::PhantomData<std::rc::Rc<()>>);
 impl Worker {
     fn begin() -> Self {
         WORKERS.fetch_add(1, Ordering::AcqRel);
-        Self
+        CURRENT_WORKERS.with(|depth| depth.set(depth.get() + 1));
+        Self(std::marker::PhantomData)
     }
 }
 impl Drop for Worker {
     fn drop(&mut self) {
+        CURRENT_WORKERS.with(|depth| depth.set(depth.get() - 1));
         WORKERS.fetch_sub(1, Ordering::AcqRel);
     }
 }
 pub(crate) fn workers_pending() -> bool {
     WORKERS.load(Ordering::Acquire) != 0
+}
+
+pub(crate) fn other_workers_pending_for_switch() -> bool {
+    WORKERS.load(Ordering::Acquire) > CURRENT_WORKERS.with(std::cell::Cell::get)
 }
 
 pub(crate) fn invalidate_pending() {
@@ -296,7 +308,7 @@ fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     Ok(result)
 }
 
-fn claim(handle: &[u8]) -> Result<(u64, [u8; 32], Entry), MultiWalletError> {
+fn claim(handle: &[u8]) -> Result<(Worker, u64, [u8; 32], Entry), MultiWalletError> {
     let mut gate = gate()?;
     if gate.busy {
         return Err(MultiWalletError::AttemptInProgress);
@@ -308,9 +320,12 @@ fn claim(handle: &[u8]) -> Result<(u64, [u8; 32], Entry), MultiWalletError> {
     {
         return Err(MultiWalletError::InvalidAttempt);
     }
+    // Increment under the gate before detaching any secret owner. Invalidation
+    // cannot observe an empty gate and zero workers while this claim is live.
+    let worker = Worker::begin();
     let (token, entry) = gate.entry.take().ok_or(MultiWalletError::InvalidAttempt)?;
     gate.busy = true;
-    Ok((gate.epoch, token, entry))
+    Ok((worker, gate.epoch, token, entry))
 }
 fn publish(epoch: u64, token: [u8; 32], entry: Entry) -> Result<(), MultiWalletError> {
     let mut gate = gate()?;
@@ -330,12 +345,11 @@ fn clear_claim(epoch: u64) {
 }
 
 fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
-    let (epoch, handle, entry) = claim(f[6])?;
+    let (_worker, epoch, handle, entry) = claim(f[6])?;
     let result = (|| {
         let Entry::Reserved(mut reserved) = entry else {
             return Err(MultiWalletError::InvalidAttempt);
         };
-        let _worker = Worker::begin();
         if reserved.snapshot != f[1] {
             return Err(MultiWalletError::StaleSelection);
         }
@@ -445,7 +459,7 @@ fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
 }
 
 fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
-    let (epoch, handle, entry) = claim(f[6])?;
+    let (_worker, epoch, handle, entry) = claim(f[6])?;
     let result = (|| {
         let Entry::Prepared(mut prepared) = entry else {
             return Err(MultiWalletError::InvalidAttempt);
@@ -576,6 +590,7 @@ fn finish_addition(
     f: [&[u8]; 8],
     draft: Option<crate::VaultNativeToken>,
 ) -> Result<Vec<u8>, MultiWalletError> {
+    let _worker = Worker::begin();
     let (epoch, handle, mut auth) = {
         let mut gate = gate()?;
         if gate.busy || gate.entry.is_some() {
@@ -596,7 +611,6 @@ fn finish_addition(
         (gate.epoch, handle, auth)
     };
     let result = (|| {
-        let _worker = Worker::begin();
         if auth.deadline <= Instant::now()
             || auth.document != f[1]
             || auth.counter != f[2]
@@ -689,14 +703,15 @@ fn cancel(handle: &[u8]) -> Result<Vec<u8>, MultiWalletError> {
             .as_ref()
             .is_some_and(|(token, _)| handle == token)
         {
+            let worker = Worker::begin();
             let (token, entry) = gate.entry.take().ok_or(MultiWalletError::InvalidAttempt)?;
             gate.busy = true;
-            Some((gate.epoch, token, entry))
+            Some((worker, gate.epoch, token, entry))
         } else {
             None
         }
     };
-    if let Some((epoch, handle, entry)) = entry {
+    if let Some((_worker, epoch, handle, entry)) = entry {
         let ticket = match entry {
             Entry::Cancelling(ticket) => Some(ticket),
             Entry::Prepared(Prepared {
@@ -1264,6 +1279,46 @@ mod tests {
             }
         }
         call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn lock_waits_for_claimed_ack_material_outside_gate() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        call(6, [&[]; 8]);
+        let now = clock();
+        let reserved = call(
+            2,
+            [&root, &added.doc, &added.counter, &[], &[], &now, &[], &[1]],
+        );
+        let prepared = call(
+            3,
+            [
+                &root,
+                &added.doc,
+                &reserved.counter,
+                b"012345",
+                &[],
+                &now,
+                &reserved.token,
+                &[],
+            ],
+        );
+        assert_eq!(prepared.code, PENDING);
+        // Freeze at the actual claim boundary, before ACK begins deriving/publishing.
+        let (worker, _, _, claimed) = claim(&prepared.token).unwrap();
+        assert_eq!(
+            call(6, [&[]; 8]).code,
+            PENDING,
+            "Lock must drain the detached ACK entropy owner"
+        );
+        drop(claimed);
+        drop(worker);
+        assert_eq!(call(6, [&[]; 8]).code, OK);
     }
 
     #[test]

@@ -1468,7 +1468,13 @@ fn invalidate_viewing(switch_epoch: Option<u64>) -> VaultNativeStatus {
             != 0;
         let pending = detached_round_payload
             || scan_pending
-            || crate::wallet_api::workers_pending()
+            || if switch_epoch.is_some() {
+                // This exact switch may contain its own new-wallet ACK material;
+                // only other workers belong to the outgoing drain.
+                crate::wallet_api::other_workers_pending_for_switch()
+            } else {
+                crate::wallet_api::workers_pending()
+            }
             || owner.wallet_worker.strong_count() != 0
             || owner.export_worker_claims != 0
             || owner.round_worker_claims != 0
