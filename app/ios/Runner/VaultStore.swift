@@ -2274,11 +2274,21 @@ final class IOSVaultCoordinator {
     let target: IOSVaultNetwork
     let owner: IOSVaultStorageGate.Owner
     let sourceEpoch: UInt64
+    let selectionSession: IOSWalletSelectionSession
+    let current: () -> Bool
     let deadline: TimeInterval
     var token: VaultNativeToken?
     var generation: Data?
-    init(target: IOSVaultNetwork, owner: IOSVaultStorageGate.Owner, epoch: UInt64, deadline: TimeInterval) {
-      self.target = target; self.owner = owner; sourceEpoch = epoch; self.deadline = deadline
+    init(
+      target: IOSVaultNetwork,
+      owner: IOSVaultStorageGate.Owner,
+      epoch: UInt64,
+      selectionSession: IOSWalletSelectionSession,
+      current: @escaping () -> Bool,
+      deadline: TimeInterval
+    ) {
+      self.target = target; self.owner = owner; sourceEpoch = epoch
+      self.selectionSession = selectionSession; self.current = current; self.deadline = deadline
     }
     deinit {
       if token != nil { withUnsafeMutableBytes(of: &token!) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
@@ -2413,16 +2423,30 @@ final class IOSVaultCoordinator {
 
   /// Stage a target namespace under the existing custody root. The old network
   /// and its viewing identity remain selected until the final native commit.
-  func switchNetwork(_ target: IOSVaultNetwork, diagnostics: IOSPhraseDiagnosticTrace? = nil,
-                     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+  func switchNetwork(
+    _ target: IOSVaultNetwork,
+    expectedSelectionSession: IOSWalletSelectionSession,
+    current: @escaping () -> Bool,
+    diagnostics: IOSPhraseDiagnosticTrace? = nil,
+    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
     precondition(Thread.isMainThread)
     guard target != .selected else { completion(.failure(.invalidInput)); return }
+    do {
+      guard current(), try store.multiWallet.selectionSession() == expectedSelectionSession else {
+        throw IOSVaultFailure.cancelled
+      }
+    } catch {
+      completion(.failure((error as? IOSVaultFailure) ?? .storage)); return
+    }
     guard !isBusy, !hasCleanupFault, lifetime.admissionFailure == nil else { completion(.failure(.busy)); return }
     let root: IOSVaultStorageGate.Owner
     do { root = try storageGate.reserveOwner() }
     catch { completion(.failure((error as? IOSVaultFailure) ?? .busy)); return }
     diagnostics?.mark("inventory")
-    let scope = NetworkActivation(target: target, owner: root, epoch: vault_network_state().epoch, deadline: now() + 120)
+    let scope = NetworkActivation(
+      target: target, owner: root, epoch: vault_network_state().epoch,
+      selectionSession: expectedSelectionSession, current: current, deadline: now() + 120)
     networkActivation = scope
     let use: IOSVaultStorageGate.Use
     do { use = try root.acquireUse() }
@@ -2432,10 +2456,13 @@ final class IOSVaultCoordinator {
     worker.async {
       let staged: Result<(IOSVaultInventoryObservation, Data?), IOSVaultFailure>
       do {
-        if !use.isCurrent { throw IOSVaultFailure.cancelled }
+        if !use.isCurrent || !scope.current() { throw IOSVaultFailure.cancelled }
         // Bind the current base cache to metadata read by native code only.
         let source = currentStore.multiWallet.observation()
         if source.state == .locked && self.sessions.viewingStatus() == 0 {
+          guard try currentStore.multiWallet.selectionSession() == scope.selectionSession else {
+            throw IOSVaultFailure.cancelled
+          }
           let binding = try currentStore.multiWallet.selectedBinding()
           let status = binding.withUnsafeBytes {
             vault_network_bind_current($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
@@ -2443,6 +2470,9 @@ final class IOSVaultCoordinator {
           guard status == 0 else { throw IOSVaultFailure.unavailable }
         }
         guard source.state == .locked, self.sessions.viewingStatus() == 0 else { throw IOSVaultFailure.custodyCorrupt }
+        guard try currentStore.multiWallet.selectionSession() == scope.selectionSession else {
+          throw IOSVaultFailure.cancelled
+        }
         staged = .success((source, try currentStore.multiWallet.selectedBinding()))
       } catch { staged = .failure((error as? IOSVaultFailure) ?? .storage) }
       DispatchQueue.main.async {
@@ -2451,7 +2481,7 @@ final class IOSVaultCoordinator {
         let finish: (Result<Void, IOSVaultFailure>) -> Void = { outcome in
           self.finishNetworkActivation(scope, outcome: outcome, diagnostics: diagnostics, completion: completion)
         }
-        guard scope.owner.isCurrent, self.lifetime.admissionFailure == nil,
+        guard scope.owner.isCurrent, scope.current(), self.lifetime.admissionFailure == nil,
               self.now() < scope.deadline, vault_network_state().epoch == scope.sourceEpoch else {
           finish(.failure(.cancelled)); return
         }
@@ -2490,7 +2520,8 @@ final class IOSVaultCoordinator {
     var outcome = outcome
     if case .success = outcome {
       do {
-        guard scope.owner.isCurrent, lifetime.admissionFailure == nil, now() < scope.deadline,
+        guard scope.owner.isCurrent, scope.current(), lifetime.admissionFailure == nil,
+              now() < scope.deadline,
               vault_network_state().epoch == scope.sourceEpoch, let token = scope.token,
               scope.generation != nil else { throw IOSVaultFailure.cancelled }
         let targetStore = store

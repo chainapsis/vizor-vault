@@ -777,16 +777,28 @@ enum IOSPresentationRequest {
           isVersionOne(source["version"]) else { return nil }
     return strictBoolean(source["enabled"])
   }
-  static func write(_ value: Any?) -> String? {
-    guard let source = value as? [String: Any], Set(source.keys) == ["version", "name"],
-          isVersionOne(source["version"]),
-          let name = source["name"] as? String else { return nil }
-    return IOSVaultAccountName.canonical(name)
+  static func selectedRead(_ value: Any?) -> Bool {
+    guard let source = value as? [String: Any], Set(source.keys) == ["version"],
+          isVersionTwo(source["version"]) else { return false }
+    return true
   }
-  static func avatarWrite(_ value: Any?) -> IOSVaultAvatar? {
-    guard let source = value as? [String: Any], Set(source.keys) == ["version", "avatar"],
-          isVersionOne(source["version"]), let raw = source["avatar"] as? String else { return nil }
-    return IOSVaultAvatar(rawValue: raw)
+  static func selectedWrite(_ value: Any?) -> (String, IOSWalletSelectionSession)? {
+    guard let source = value as? [String: Any],
+          Set(source.keys) == ["version", "session", "name"],
+          isVersionTwo(source["version"]), let name = source["name"] as? String,
+          let canonical = IOSVaultAccountName.canonical(name),
+          let session = (source["session"] as? String).flatMap(IOSWalletSelectionSession.init(wire:))
+    else { return nil }
+    return (canonical, session)
+  }
+  static func selectedAvatarWrite(_ value: Any?) -> (IOSVaultAvatar, IOSWalletSelectionSession)? {
+    guard let source = value as? [String: Any],
+          Set(source.keys) == ["version", "session", "avatar"],
+          isVersionTwo(source["version"]), let raw = source["avatar"] as? String,
+          let avatar = IOSVaultAvatar(rawValue: raw),
+          let session = (source["session"] as? String).flatMap(IOSWalletSelectionSession.init(wire:))
+    else { return nil }
+    return (avatar, session)
   }
   static func beginQR(_ value: Any?) -> (String, Bool)? {
     guard let source = value as? [String: Any], Set(source.keys) == ["version", "id", "boostBrightness"],
@@ -806,6 +818,12 @@ enum IOSPresentationRequest {
           CFGetTypeID(number) != CFBooleanGetTypeID(),
           !CFNumberIsFloatType(number) else { return false }
     return number.int64Value == 1
+  }
+  private static func isVersionTwo(_ value: Any?) -> Bool {
+    guard let number = value as? NSNumber,
+          CFGetTypeID(number) != CFBooleanGetTypeID(),
+          !CFNumberIsFloatType(number) else { return false }
+    return number.int64Value == 2
   }
   private static func strictBoolean(_ value: Any?) -> Bool? {
     guard let number = value as? NSNumber,
@@ -952,6 +970,7 @@ struct IOSAvatarContext: Equatable {
   let kind: Kind
   let foreground: IOSLifecycleGate.Ticket
   let admission: IOSRustAdmission.Ticket
+  let session: IOSWalletSelectionSession?
 }
 
 /// Bounded display metadata; hidden reads never obtain the base store or inventory.
@@ -978,8 +997,8 @@ final class IOSVaultAvatarChannel {
   func handle(method: String, arguments: Any?, completion: @escaping Completion) -> Bool {
     guard method == "vaultAvatarRead" || method == "vaultAvatarWrite" else { return false }
     let writing = method == "vaultAvatarWrite"
-    let requested = writing ? IOSPresentationRequest.avatarWrite(arguments) : nil
-    guard writing ? requested != nil : IOSPresentationRequest.read(arguments) else {
+    let requested = writing ? IOSPresentationRequest.selectedAvatarWrite(arguments) : nil
+    guard writing ? requested != nil : IOSPresentationRequest.selectedRead(arguments) else {
       completion(.failure(.invalid)); return true
     }
     do {
@@ -994,6 +1013,10 @@ final class IOSVaultAvatarChannel {
         if writing { completion(.failure(.unavailable)) }
         else { completion(.success(reply(context, avatar: nil))) }
         return true
+      }
+      guard let session = context.session,
+            !writing || requested?.1 == session else {
+        observation.close(); completion(.failure(.unavailable)); return true
       }
       let selectedStore: IOSVaultPresentationStore
       let generation: Data?
@@ -1015,7 +1038,7 @@ final class IOSVaultAvatarChannel {
                 guard identity?.generation == generation else { throw IOSPresentationFailure.unavailable }
                 let bound = try identity ?? selectedStore.bootstrapExisting()
                 let avatar: IOSVaultAvatar?
-                if let requested { avatar = try selectedStore.writeAvatar(identity: bound, value: requested) }
+                if let requested { avatar = try selectedStore.writeAvatar(identity: bound, value: requested.0) }
                 else { avatar = try selectedStore.readAvatar(identity: bound) }
                 return (avatar, bound.generation)
               }
@@ -1035,6 +1058,7 @@ final class IOSVaultAvatarChannel {
   }
 
   private func reply(_ context: IOSAvatarContext, avatar: IOSVaultAvatar?) -> [String: Any] {
-    ["version": 1, "network": context.network == .mainnet ? 0 : 1, "avatar": avatar?.rawValue ?? NSNull()]
+    ["version": 2, "network": context.network == .mainnet ? 0 : 1,
+     "avatar": avatar?.rawValue ?? NSNull(), "session": context.session?.wire ?? NSNull()]
   }
 }

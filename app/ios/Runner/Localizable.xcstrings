@@ -359,7 +359,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%d of 6"
+            "value": "%d of 6 digits entered"
           }
         }
       }

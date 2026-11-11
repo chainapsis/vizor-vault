@@ -7775,7 +7775,7 @@ final class VaultTests: XCTestCase {
     XCTAssertNoThrow(try gate.acquireObservation().close())
   }
 
-  func testVaultInspectV2ReturnsExactCancellationAndSetupFooterResults() throws {
+  func testVaultInspectV2UnlockHasNoCancellationAndReturnsExactSetupFooterResult() throws {
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
       testKeychain: SyntheticVaultKeychain(),
@@ -7837,15 +7837,15 @@ final class VaultTests: XCTestCase {
       return try XCTUnwrap(response)
     }
 
-    let cancelled = try invokeAndTap(identifier: "native.wallet.pin.cancel")
-    XCTAssertEqual(Set(cancelled.keys), ["version", "status"])
-    XCTAssertEqual(cancelled["version"] as? Int, 2)
-    XCTAssertEqual(cancelled["status"] as? String, "cancelled")
-
     let setup = try invokeAndTap(identifier: "native.wallet.pin.setup")
     XCTAssertEqual(Set(setup.keys), ["version", "status"])
     XCTAssertEqual(setup["version"] as? Int, 2)
     XCTAssertEqual(setup["status"] as? String, "setup")
+    onMain {
+      XCTAssertNil(NativeRecoveryTestUI.descendants(presenter.view)
+        .compactMap { $0 as? UIControl }
+        .first { $0.accessibilityIdentifier == "native.wallet.pin.cancel" })
+    }
   }
 
   func testPassiveVaultInventoryReturnsLockedStorageWithoutViewingAuthority() {
@@ -8868,10 +8868,22 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(reply.extraCount, 32)
       return try reply.withExtra { Data(buffer: $0) }
     }
+    func selectionSession() throws -> IOSWalletSelectionSession {
+      let reply = try IOSWalletNative.call(15)
+      defer { reply.close() }
+      XCTAssertEqual(reply.outcome, IOSWalletOutcome.ok.rawValue)
+      XCTAssertEqual(reply.extraCount, 8)
+      return try reply.withExtra { try IOSWalletSelectionSession(Data($0)) }
+    }
     func switchNetwork(_ target: IOSVaultNetwork) {
       let finished = expectation(description: "coordinator switched to \(target.label)")
+      let session: IOSWalletSelectionSession
+      do { session = try selectionSession() }
+      catch { XCTFail("Selection session was unavailable before switch: \(error)"); return }
       onMain {
-        coordinator.switchNetwork(target) { result in
+        coordinator.switchNetwork(
+          target, expectedSelectionSession: session, current: { true }
+        ) { result in
           XCTAssertNil(result.failure)
           finished.fulfill()
         }
@@ -8900,6 +8912,65 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.phraseWrites, 1)
     XCTAssertEqual(keychain.readPolicies.count, setupReads + 2,
       "An ordinary protected read must remain valid after the cached return")
+  }
+
+  func testNetworkSwitchRejectsSessionCapturedBeforePresentationEpochChanges() throws {
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(),
+      admission: admission, sessions: FaultVaultSessions(), testMultiWallet: store)
+    onMain { coordinator.didBecomeActive() }
+    let stale = try store.selectionSession()
+    _ = try store.updateSelectedPresentation(
+      name: "Advanced session", avatar: 2, expectedSession: stale,
+      context: LAContext(), current: { true })
+    XCTAssertNotEqual(try store.selectionSession(), stale)
+    let originalNetwork = IOSVaultNetwork.selected
+    let target: IOSVaultNetwork = originalNetwork == .mainnet ? .testnet : .mainnet
+    let rejected = expectation(description: "stale selection session rejected before begin")
+    onMain {
+      coordinator.switchNetwork(
+        target, expectedSelectionSession: stale, current: { true }
+      ) { result in
+        XCTAssertEqual(result.failure, .cancelled)
+        rejected.fulfill()
+      }
+    }
+    wait(for: [rejected], timeout: 2)
+    XCTAssertEqual(IOSVaultNetwork.selected, originalNetwork)
+  }
+
+  func testNetworkTokenBindingRejectsStaleTokenAtTerminalCheck() throws {
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let binding = try store.selectedBinding()
+    XCTAssertEqual(binding.withUnsafeBytes {
+      vault_network_bind_current($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+    }, 0)
+    let target: IOSVaultNetwork = IOSVaultNetwork.selected == .mainnet ? .testnet : .mainnet
+    let begun = binding.withUnsafeBytes {
+      vault_network_switch_begin(
+        target.rawValue, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+    }
+    XCTAssertEqual(begun.status, 0)
+    let token = withUnsafeBytes(of: begun.token) { Data($0) }
+    XCTAssertThrowsError(try store.selectionSession()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
+    }
+    XCTAssertEqual(try store.selectedBinding(networkToken: token), binding)
+    XCTAssertEqual(vault_network_switch_cancel(begun.token), 0)
+    XCTAssertThrowsError(try store.selectedBinding(networkToken: token)) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
+    }
   }
 
   func testNativeAddressStatusOneDoesNotClassifyValidCustodyAsCorrupt() {

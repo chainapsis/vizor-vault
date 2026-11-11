@@ -107,21 +107,35 @@ final class IOSWalletPINViewController: UIViewController {
     header.axis = .horizontal
     header.alignment = .bottom
     header.translatesAutoresizingMaskIntoConstraints = false
-    let close = UIButton(type: .custom)
-    IOSRecoveryStyle.configureCloseButton(close)
-    close.accessibilityLabel = purpose == .unlock ? IOSNativeCopy.cancel : IOSNativeCopy.walletPINBack
-    close.accessibilityIdentifier = purpose == .unlock
-      ? "native.wallet.pin.cancel" : "native.wallet.pin.back"
-    close.addAction(UIAction { [weak self] _ in self?.finish(.failure(.cancelled)) }, for: .touchUpInside)
-    close.widthAnchor.constraint(equalToConstant: 44).isActive = true
-    close.heightAnchor.constraint(equalToConstant: 44).isActive = true
+    let leading: UIView
+    if purpose == .unlock {
+      let spacer = UIView()
+      spacer.isAccessibilityElement = false
+      spacer.widthAnchor.constraint(equalToConstant: 44).isActive = true
+      leading = spacer
+    } else {
+      let back = UIButton(type: .custom)
+      back.setImage(IOSVaultIcon.back.image, for: .normal)
+      back.imageView?.contentMode = .scaleAspectFit
+      back.imageView?.widthAnchor.constraint(equalToConstant: 20).isActive = true
+      back.imageView?.heightAnchor.constraint(equalToConstant: 20).isActive = true
+      back.tintColor = IOSRecoveryStyle.buttonFill
+      back.accessibilityLabel = IOSNativeCopy.walletPINBack
+      back.accessibilityIdentifier = "native.wallet.pin.back"
+      back.addAction(
+        UIAction { [weak self] _ in self?.finish(.failure(.cancelled)) },
+        for: .touchUpInside)
+      back.widthAnchor.constraint(equalToConstant: 44).isActive = true
+      back.heightAnchor.constraint(equalToConstant: 44).isActive = true
+      leading = back
+    }
     let title = IOSNativeTextLabel(size: 15, weight: "Medium", lineHeight: 20)
     title.text = purpose.title
     title.textAlignment = .center
     title.textColor = IOSRecoveryStyle.secondary
     let balance = UIView()
     balance.widthAnchor.constraint(equalToConstant: 44).isActive = true
-    header.addArrangedSubview(close)
+    header.addArrangedSubview(leading)
     header.addArrangedSubview(title)
     header.addArrangedSubview(balance)
     view.addSubview(header)
@@ -143,7 +157,8 @@ final class IOSWalletPINViewController: UIViewController {
     column.addArrangedSubview(prompt)
     let detailText = purpose == .delete
       ? IOSNativeCopy.walletPINDeleteDetail(
-        walletName: walletName ?? IOSNativeCopy.walletPINDefaultWalletName)
+        walletName: walletName.flatMap { $0.isEmpty ? nil : $0 }
+          ?? IOSNativeCopy.walletPINDefaultWalletName)
       : purpose.detail
     if let detailText {
       let detail = IOSNativeTextLabel(size: 16, weight: "Regular", lineHeight: 24)
@@ -578,7 +593,8 @@ final class IOSWalletPINAttemptFlow {
     precondition(Thread.isMainThread)
     switch result {
     case .success(let value) where value.outcome == .mismatch:
-      present(feedback: .mismatch)
+      present(feedback: value.delayMilliseconds > 0
+        ? .delayed(milliseconds: value.delayMilliseconds) : .mismatch)
     case .success(let value) where value.outcome == .duplicate && purpose == .set:
       present(feedback: .duplicate)
     case .success(let value) where value.outcome == .delayed:
@@ -866,7 +882,11 @@ final class IOSWalletPasscodeChangeFlow {
         self.authorization = value.continuation
         self.presentNewPIN()
       case .success(let value) where value.outcome == .mismatch:
-        self.present(.unlock, feedback: .mismatch, handler: self.receivedOldPIN)
+        self.present(
+          .unlock,
+          feedback: value.delayMilliseconds > 0
+            ? .delayed(milliseconds: value.delayMilliseconds) : .mismatch,
+          handler: self.receivedOldPIN)
       case .success(let value) where value.outcome == .delayed:
         self.present(
           .unlock, feedback: .delayed(milliseconds: value.delayMilliseconds),

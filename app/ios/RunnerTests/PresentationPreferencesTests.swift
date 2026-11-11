@@ -324,12 +324,25 @@ final class PresentationPreferencesTests: XCTestCase {
 
   func testStrictRequestParsersAcceptFoundationCodecTypesWithoutCoercion() {
     let id = String(repeating: "a", count: 64)
+    let session = "abcdef0102030405"
     XCTAssertTrue(IOSPresentationRequest.read(["version": 1]))
     XCTAssertFalse(IOSPresentationRequest.read(["version": true]))
     XCTAssertFalse(IOSPresentationRequest.read(["version": 1.0]))
     XCTAssertFalse(IOSPresentationRequest.read(["version": 1, "extra": 1]))
-    XCTAssertEqual(IOSPresentationRequest.write(["version": 1, "name": "Local"]), "Local")
-    XCTAssertNil(IOSPresentationRequest.write(["version": 1, "name": "Local", "approved": true]))
+    XCTAssertTrue(IOSPresentationRequest.selectedRead(["version": 2]))
+    XCTAssertFalse(IOSPresentationRequest.selectedRead(["version": 1]))
+    XCTAssertEqual(
+      IOSPresentationRequest.selectedWrite(
+        ["version": 2, "name": "Local", "session": session])?.0,
+      "Local")
+    XCTAssertEqual(
+      IOSPresentationRequest.selectedWrite(
+        ["version": 2, "name": "Local", "session": session])?.1.wire,
+      session)
+    XCTAssertNil(IOSPresentationRequest.selectedWrite(
+      ["version": 1, "name": "Local", "session": session]))
+    XCTAssertNil(IOSPresentationRequest.selectedWrite(
+      ["version": 2, "name": "Local", "session": session.uppercased()]))
     XCTAssertEqual(IOSPresentationRequest.beginQR(["version": 1, "id": id, "boostBrightness": true])?.0, id)
     XCTAssertNil(IOSPresentationRequest.beginQR(["version": 1, "id": id, "boostBrightness": 1]))
 
@@ -342,7 +355,10 @@ final class PresentationPreferencesTests: XCTestCase {
     let codec = FlutterStandardMessageCodec.sharedInstance()
     func roundTrip(_ value: Any) -> Any? { codec.decode(codec.encode(value)) }
     XCTAssertTrue(IOSPresentationRequest.read(roundTrip(["version": 1])))
-    XCTAssertEqual(IOSPresentationRequest.write(roundTrip(["version": 1, "name": "Local"])), "Local")
+    XCTAssertTrue(IOSPresentationRequest.selectedRead(roundTrip(["version": 2])))
+    XCTAssertEqual(IOSPresentationRequest.selectedWrite(roundTrip([
+      "version": 2, "name": "Local", "session": session,
+    ]))?.1.wire, session)
     XCTAssertEqual(
       IOSPresentationRequest.beginQR(roundTrip([
         "version": 1, "id": id, "boostBrightness": true,
@@ -406,6 +422,7 @@ private final class FakeEffects: IOSQrPresentationEffects {
 
 
 private final class AvatarChannelFixture {
+  static let session = try! IOSWalletSelectionSession(Data([1, 2, 3, 4, 5, 6, 7, 8]))
   let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   let admission = IOSRustAdmission(), gate = IOSVaultStorageGate(), lifecycle = IOSLifecycleGate()
   let store: IOSVaultPresentationStore
@@ -428,9 +445,10 @@ private final class AvatarChannelFixture {
   deinit { try? FileManager.default.removeItem(at: root) }
   func setContext(network: IOSVaultNetwork = .mainnet, epoch: UInt64 = 1, kind: IOSAvatarContext.Kind = .base) {
     context = IOSAvatarContext(network: network, networkEpoch: epoch, kind: kind,
-      foreground: lifecycle.ticketIfActive()!, admission: admission.ticket())
+      foreground: lifecycle.ticketIfActive()!, admission: admission.ticket(),
+      session: kind == .base ? Self.session : nil)
   }
-  @discardableResult func call(_ method: String = "vaultAvatarRead", _ arguments: Any = ["version": 1]) -> Bool {
+  @discardableResult func call(_ method: String = "vaultAvatarRead", _ arguments: Any = ["version": 2]) -> Bool {
     channel.handle(method: method, arguments: arguments) { [unowned self] in outcomes.append($0) }
   }
   func finish() { jobs.removeFirst()(); replies.removeFirst()() }
@@ -453,10 +471,14 @@ final class AvatarChannelTests: XCTestCase {
     try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
     fixture.call(); fixture.finish()
     if case .failure(.storage)? = fixture.outcomes.last {} else { XCTFail("Expected storage failure") }
-    fixture.call("vaultAvatarWrite", ["version": 1, "avatar": "15"]); fixture.finish()
+    fixture.call("vaultAvatarWrite", [
+      "version": 2, "avatar": "15", "session": AvatarChannelFixture.session.wire,
+    ]); fixture.finish()
     if case .failure(.storage)? = fixture.outcomes.last {} else { XCTFail("Expected storage failure") }
     try FileManager.default.removeItem(at: path)
-    fixture.call("vaultAvatarWrite", ["version": 1, "avatar": "15"]); fixture.finish()
+    fixture.call("vaultAvatarWrite", [
+      "version": 2, "avatar": "15", "session": AvatarChannelFixture.session.wire,
+    ]); fixture.finish()
     XCTAssertEqual(try fixture.outcomes.last?.get()["avatar"] as? String, "15")
     XCTAssertEqual(try Data(contentsOf: fixture.root.appendingPathComponent("account-name.v1")), name)
   }
@@ -464,10 +486,14 @@ final class AvatarChannelTests: XCTestCase {
     let fixture = try AvatarChannelFixture()
     XCTAssertFalse(fixture.call("other"))
     for arguments: [String: Any] in [
-      ["version": true, "avatar": "01"], ["version": 1.0, "avatar": "01"],
-      ["version": 1, "avatar": "../01"], ["version": 1, "avatar": ""],
-      ["version": 1, "avatar": NSNull()], ["version": 1, "avatar": "other"],
-      ["version": 1, "avatar": "01", "network": 0],
+      ["version": true, "avatar": "01", "session": AvatarChannelFixture.session.wire],
+      ["version": 2.0, "avatar": "01", "session": AvatarChannelFixture.session.wire],
+      ["version": 1, "avatar": "01", "session": AvatarChannelFixture.session.wire],
+      ["version": 2, "avatar": "../01", "session": AvatarChannelFixture.session.wire],
+      ["version": 2, "avatar": "", "session": AvatarChannelFixture.session.wire],
+      ["version": 2, "avatar": NSNull(), "session": AvatarChannelFixture.session.wire],
+      ["version": 2, "avatar": "other", "session": AvatarChannelFixture.session.wire],
+      ["version": 2, "avatar": "01", "session": "0102030405060708", "network": 0],
     ] {
       XCTAssertTrue(fixture.call("vaultAvatarWrite", arguments))
       if case .failure(.invalid)? = fixture.outcomes.last {} else { XCTFail("Expected invalid arguments") }
@@ -475,17 +501,34 @@ final class AvatarChannelTests: XCTestCase {
     XCTAssertEqual(fixture.storeCalls, 0); XCTAssertEqual(fixture.inventoryCalls, 0)
   }
 
+  func testStaleSessionRejectsBeforeAnyStoreOrInventoryWork() throws {
+    let fixture = try AvatarChannelFixture()
+    XCTAssertTrue(fixture.call("vaultAvatarWrite", [
+      "version": 2, "avatar": "03", "session": "0807060504030201",
+    ]))
+    if case .failure(.unavailable)? = fixture.outcomes.last {} else {
+      XCTFail("A stale selected-wallet session must reject")
+    }
+    XCTAssertEqual(fixture.storeCalls, 0)
+    XCTAssertEqual(fixture.inventoryCalls, 0)
+    XCTAssertTrue(fixture.jobs.isEmpty)
+  }
+
   func testAllFifteenChoicesAcknowledgeOnlyAfterPersistenceAndShareTheBaseGenerationAcrossNetworks() throws {
     let fixture = try AvatarChannelFixture()
     for avatar in IOSVaultAvatar.allCases {
-      fixture.call("vaultAvatarWrite", ["version": 1, "avatar": avatar.rawValue])
+      fixture.call("vaultAvatarWrite", [
+        "version": 2, "avatar": avatar.rawValue,
+        "session": AvatarChannelFixture.session.wire,
+      ])
       let before = fixture.outcomes.count
       XCTAssertEqual(fixture.jobs.count, 1); XCTAssertFalse(fixture.gate.hasForeignOwner(nil))
       XCTAssertThrowsError(try fixture.gate.reserveRemoval())
       fixture.finish(); XCTAssertEqual(fixture.outcomes.count, before + 1)
       let reply = try fixture.outcomes.last!.get()
-      XCTAssertEqual(Set(reply.keys), ["version", "network", "avatar"])
-      XCTAssertEqual(reply["version"] as? Int, 1); XCTAssertEqual(reply["network"] as? Int, 0)
+      XCTAssertEqual(Set(reply.keys), ["version", "network", "avatar", "session"])
+      XCTAssertEqual(reply["version"] as? Int, 2); XCTAssertEqual(reply["network"] as? Int, 0)
+      XCTAssertEqual(reply["session"] as? String, AvatarChannelFixture.session.wire)
       XCTAssertEqual(reply["avatar"] as? String, avatar.rawValue)
       fixture.setContext(network: .testnet, epoch: 2)
       fixture.call(); fixture.finish()
@@ -501,7 +544,9 @@ final class AvatarChannelTests: XCTestCase {
     let fixture = try AvatarChannelFixture(); fixture.setContext(network: .testnet, kind: .hidden)
     fixture.call(); let value = try fixture.outcomes.last!.get()
     XCTAssertTrue(value["avatar"] is NSNull); XCTAssertEqual(value["network"] as? Int, 1)
-    fixture.call("vaultAvatarWrite", ["version": 1, "avatar": "01"])
+    fixture.call("vaultAvatarWrite", [
+      "version": 2, "avatar": "01", "session": AvatarChannelFixture.session.wire,
+    ])
     if case .failure(.unavailable)? = fixture.outcomes.last {} else { XCTFail("Hidden write must fail") }
     fixture.context = nil; fixture.call()
     if case .failure(.unavailable)? = fixture.outcomes.last {} else { XCTFail("Unavailable must fail") }
@@ -514,7 +559,9 @@ final class AvatarChannelTests: XCTestCase {
       let fixture = try AvatarChannelFixture()
       let identity = try XCTUnwrap(fixture.store.openExisting())
       _ = try fixture.store.writeAvatar(identity: identity, value: .profile01)
-      fixture.call("vaultAvatarWrite", ["version": 1, "avatar": "03"])
+      fixture.call("vaultAvatarWrite", [
+        "version": 2, "avatar": "03", "session": AvatarChannelFixture.session.wire,
+      ])
       fixture.jobs.removeFirst()()
       switch mutation {
       case 0: fixture.setContext(kind: .hidden)
@@ -532,7 +579,9 @@ final class AvatarChannelTests: XCTestCase {
 
   func testLateGenerationDoesNotMutateTheReplacementAndInventoryFailureRemainsPresentationOnly() throws {
     let fixture = try AvatarChannelFixture()
-    fixture.call("vaultAvatarWrite", ["version": 1, "avatar": "03"])
+    fixture.call("vaultAvatarWrite", [
+      "version": 2, "avatar": "03", "session": AvatarChannelFixture.session.wire,
+    ])
     fixture.jobs.removeFirst()()
     let replacement = IOSVaultPresentationStore(directory: fixture.root, random: { Data(repeating: 2, count: 32) })
     let identity = try replacement.bindFresh(); _ = try replacement.writeAvatar(identity: identity, value: .profile06)

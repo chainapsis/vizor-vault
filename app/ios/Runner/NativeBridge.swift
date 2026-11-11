@@ -820,7 +820,13 @@ final class NativeBridge {
     avatar: UInt8?,
     completion: @escaping (Result<IOSWalletPresentation, IOSVaultFailure>) -> Void
   ) {
-    updateSelectedWalletPresentation(name: name, avatar: avatar, completion: completion)
+    do {
+      updateSelectedWalletPresentation(
+        name: name, avatar: avatar,
+        expectedSession: try multiWallet.selectionSession(), completion: completion)
+    } catch {
+      completion(.failure((error as? IOSVaultFailure) ?? .storage))
+    }
   }
 
   var testRecoveryAdmissionHasFault: Bool { recoveryAdmission.hasFault }
@@ -3128,17 +3134,19 @@ final class NativeBridge {
         }
       }
     case "vaultPresentationRead":
-      guard IOSPresentationRequest.read(call.arguments) else {
+      guard IOSPresentationRequest.selectedRead(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid presentation read.")); return
       }
       do {
         let (context, presentation) = try selectedWalletPresentationForRead()
         let name = IOSAccountNameChannelValue.encode(presentation?.name)
+        let session: Any = presentation.map { $0.session.wire as Any } ?? NSNull()
         #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
         IOSAppE2E.recordPresentationName(operation: "read", name: presentation?.name)
         #endif
-        result(["version": 1, "network": context.network == .mainnet ? 0 : 1,
-                "accountName": name])
+        result(["version": 2, "network": context.network == .mainnet ? 0 : 1,
+                "accountName": name,
+                "session": session])
       }
       catch IOSVaultFailure.unavailable {
         result(Self.flutterError(code: "vault_unavailable", message: "Account name is unavailable now."))
@@ -3165,20 +3173,32 @@ final class NativeBridge {
         result(Self.flutterError(code: "vault_unavailable", message: "Setup metadata is unavailable now."))
       } catch { result(Self.flutterError(code: "vault_storage", message: "Setup metadata could not be read.")) }
     case "vaultPresentationWrite":
-      guard let name = IOSPresentationRequest.write(call.arguments) else {
+      guard let request = IOSPresentationRequest.selectedWrite(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid account name.")); return
       }
-      updateSelectedWalletPresentation(name: name, avatar: nil) { outcome in
+      updateSelectedWalletPresentation(
+        name: request.0, avatar: nil, expectedSession: request.1
+      ) { outcome in
         switch outcome {
         case .success(let saved):
           #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
           IOSAppE2E.recordPresentationName(operation: "write", name: saved.name)
           #endif
-          result(["version": 1, "network": IOSVaultNetwork.selected == .mainnet ? 0 : 1,
-                  "accountName": IOSAccountNameChannelValue.encode(saved.name)])
+          result(["version": 2, "network": IOSVaultNetwork.selected == .mainnet ? 0 : 1,
+                  "accountName": IOSAccountNameChannelValue.encode(saved.name),
+                  "session": saved.session.wire])
         case .failure(let failure):
           result(Self.flutterError(code: failure.channelCode, message: "Account name could not be saved."))
         }
+      }
+    case "walletSelectionSession":
+      guard IOSPresentationRequest.read(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet selection session request.")); return
+      }
+      do {
+        result(["version": 1, "session": try multiWallet.selectionSession().wire])
+      } catch {
+        result(Self.flutterError(code: "vault_inactive", message: "Wallet selection is unavailable now."))
       }
     case "beginQrPresentation":
       guard let request = IOSPresentationRequest.beginQR(call.arguments) else {
@@ -3203,8 +3223,10 @@ final class NativeBridge {
       }
       result(networkStateResponse())
     case "networkSwitch":
-      guard let args = call.arguments as? [String: Any], args.count == 2,
-            args["version"] as? Int == 1, let value = args["target"] as? UInt32,
+      guard let args = call.arguments as? [String: Any], args.count == 3,
+            args["version"] as? Int == 2, let value = args["target"] as? UInt32,
+            let expectedSession = (args["session"] as? String)
+              .flatMap(IOSWalletSelectionSession.init(wire:)),
             let target = IOSVaultNetwork(rawValue: value), target != .selected else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid network selection.")); return
       }
@@ -3215,8 +3237,27 @@ final class NativeBridge {
             self.responseDisplayId == nil else {
         result(Self.flutterError(code: "vault_busy", message: "Finish the current step before switching networks.")); return
       }
+      let foreground = lifecycleGate.ticketIfActive()
+      let mutation: UInt64
+      multiWalletMutationLock.lock(); mutation = multiWalletMutationEpoch
+      multiWalletMutationLock.unlock()
+      let current = { [weak self] in
+        guard let self, let foreground, self.lifecycleGate.isCurrent(foreground) else { return false }
+        self.multiWalletMutationLock.lock(); defer { self.multiWalletMutationLock.unlock() }
+        return self.multiWalletMutationEpoch == mutation
+      }
+      do {
+        guard current(), try multiWallet.selectedPresentation().session == expectedSession else {
+          throw IOSVaultFailure.cancelled
+        }
+      } catch {
+        result(Self.flutterError(code: "vault_inactive", message: "Wallet selection changed.")); return
+      }
       let diagnostics = IOSPhraseDiagnosticTrace()
-      vault.switchNetwork(target, diagnostics: diagnostics) { outcome in
+      vault.switchNetwork(
+        target, expectedSelectionSession: expectedSession, current: current,
+        diagnostics: diagnostics
+      ) { outcome in
         switch outcome {
         case .success:
           result(self.networkStateResponse())
@@ -3509,7 +3550,7 @@ final class NativeBridge {
     guard let network = IOSVaultNetwork(rawValue: selected.network), selected.epoch > 0,
           rustAdmission.isCurrent(ticket), lifecycleGate.isCurrent(foreground) else { return nil }
     return IOSAvatarContext(network: network, networkEpoch: selected.epoch, kind: kind,
-      foreground: foreground, admission: ticket)
+      foreground: foreground, admission: ticket, session: nil)
   }
 
   private func selectedWalletPresentationForRead() throws
@@ -3527,9 +3568,9 @@ final class NativeBridge {
   ) -> Bool {
     guard call.method == "vaultAvatarRead" || call.method == "vaultAvatarWrite" else { return false }
     let requested = call.method == "vaultAvatarWrite"
-      ? IOSPresentationRequest.avatarWrite(call.arguments) : nil
+      ? IOSPresentationRequest.selectedAvatarWrite(call.arguments) : nil
     guard call.method == "vaultAvatarWrite"
-      ? requested != nil : IOSPresentationRequest.read(call.arguments) else {
+      ? requested != nil : IOSPresentationRequest.selectedRead(call.arguments) else {
       result(Self.flutterError(code: "invalid_argument", message: "Profile image is unavailable now."))
       return true
     }
@@ -3539,24 +3580,27 @@ final class NativeBridge {
     }
     guard context.kind == .base else {
       if call.method == "vaultAvatarRead" {
-        result(["version": 1, "network": context.network == .mainnet ? 0 : 1, "avatar": NSNull()])
+        result(["version": 2, "network": context.network == .mainnet ? 0 : 1,
+                "avatar": NSNull(), "session": NSNull()])
       } else {
         result(Self.flutterError(code: "vault_unavailable", message: "Profile image is unavailable now."))
       }
       return true
     }
     if let requested {
-      guard let avatar = UInt8(requested.rawValue) else {
+      guard let avatar = UInt8(requested.0.rawValue) else {
         result(Self.flutterError(code: "invalid_argument", message: "Profile image is unavailable now."))
         return true
       }
-      updateSelectedWalletPresentation(name: nil, avatar: avatar) { outcome in
+      updateSelectedWalletPresentation(
+        name: nil, avatar: avatar, expectedSession: requested.1
+      ) { outcome in
         switch outcome {
         case .success(let presentation):
           let avatarValue: Any = presentation.avatar == 0
             ? NSNull() : String(format: "%02d", presentation.avatar)
-          result(["version": 1, "network": context.network == .mainnet ? 0 : 1,
-                  "avatar": avatarValue])
+          result(["version": 2, "network": context.network == .mainnet ? 0 : 1,
+                  "avatar": avatarValue, "session": presentation.session.wire])
         case .failure(let failure):
           result(Self.flutterError(code: failure.channelCode, message: "Profile image is unavailable now."))
         }
@@ -3567,8 +3611,8 @@ final class NativeBridge {
       let presentation = try multiWallet.selectedPresentation()
       let avatarValue: Any = presentation.avatar == 0
         ? NSNull() : String(format: "%02d", presentation.avatar)
-      result(["version": 1, "network": context.network == .mainnet ? 0 : 1,
-              "avatar": avatarValue])
+      result(["version": 2, "network": context.network == .mainnet ? 0 : 1,
+              "avatar": avatarValue, "session": presentation.session.wire])
     } catch {
       result(Self.flutterError(code: "vault_storage", message: "Profile image is unavailable now."))
     }
@@ -3578,6 +3622,7 @@ final class NativeBridge {
   private func updateSelectedWalletPresentation(
     name: String?,
     avatar: UInt8?,
+    expectedSession: IOSWalletSelectionSession,
     completion: @escaping (Result<IOSWalletPresentation, IOSVaultFailure>) -> Void
   ) {
     precondition(Thread.isMainThread)
@@ -3602,13 +3647,14 @@ final class NativeBridge {
       do {
         guard current() else { throw IOSVaultFailure.cancelled }
         let existing = try self.multiWallet.selectedPresentation()
+        guard existing.session == expectedSession else { throw IOSVaultFailure.cancelled }
         let context = LAContext()
         defer { context.invalidate() }
         context.touchIDAuthenticationAllowableReuseDuration = 0
         context.localizedReason = IOSNativeCopy.unlockWalletAuthenticationReason
         outcome = .success(try self.multiWallet.updateSelectedPresentation(
           name: name ?? existing.name, avatar: avatar ?? existing.avatar,
-          context: context, current: current))
+          expectedSession: expectedSession, context: context, current: current))
       } catch { outcome = .failure((error as? IOSVaultFailure) ?? .storage) }
       DispatchQueue.main.async {
         if case .failure(.storage) = outcome { use.block() }

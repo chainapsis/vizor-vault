@@ -2,7 +2,7 @@ import CoreText
 import UIKit
 
 enum IOSVaultIcon: String, CaseIterable {
-  case check, close, info, lock, trash, warning
+  case back, check, close, info, lock, trash, warning
 
   var image: UIImage {
     guard let image = UIImage(named: "VaultIcon_\(rawValue)") else {
