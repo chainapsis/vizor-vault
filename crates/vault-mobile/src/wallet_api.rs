@@ -826,7 +826,11 @@ fn finish_addition(
     let result = (|| {
         if auth.deadline <= Instant::now()
             || auth.document != f[1]
-            || auth.counter != f[2]
+            // An exact active addition already owns its authenticated, durably
+            // settled checkpoint. Losing auxiliary bytes does not revoke that
+            // authorization or grant another probe. A different present checkpoint
+            // still indicates a conflicting write and must fail closed.
+            || (!f[2].is_empty() && auth.counter != f[2])
             || !selection::setup_is_current(&auth.ticket)
         {
             return Err(MultiWalletError::StaleSelection);
@@ -1047,6 +1051,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             gate.entry_deadline = Some(Instant::now() + SESSION_TIMEOUT);
             drop(gate);
             let result = (|| {
+                let action = selection::begin_presentation_action(f[6])?;
                 let root = RootRecord::from_protected_record(f[0])?;
                 let mut document = VaultDocument::open(&root, f[1])?;
                 let name = std::str::from_utf8(f[4]).map_err(|_| MultiWalletError::InvalidInput)?;
@@ -1056,7 +1061,6 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 if name.len() > 128 || name.chars().any(char::is_control) || *avatar > 15 {
                     return Err(MultiWalletError::InvalidInput);
                 }
-                let action = selection::begin_presentation_action(f[6])?;
                 let replacement =
                     selection::rewrite_presentation(&action, &mut document, name, *avatar)?;
                 let write = document.prepare_write(&root)?;
@@ -2856,6 +2860,68 @@ mod tests {
         assert_eq!(shown.code, OK);
         assert_eq!(&shown.extra[132..141], b"\x02\x012026-11");
         assert!(!crate::vault_api::has_draft(Instant::now()));
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn addition_continuation_recovers_only_an_absent_auxiliary_checkpoint() {
+        let _serial = crate::global_c_abi_test_guard();
+        for absent in [true, false] {
+            call(6, [&[]; 8]);
+            let root = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let prepared = staged_action(&root, &empty, &[], b"012345", 6, &[]);
+            let authorized = call(
+                4,
+                [
+                    &[],
+                    &prepared.doc,
+                    &prepared.counter,
+                    &[],
+                    &[],
+                    &[],
+                    &prepared.token,
+                    &[],
+                ],
+            );
+            assert_eq!(authorized.code, OK);
+            let other = [9; 128];
+            let supplied: &[u8] = if absent { &[] } else { &other };
+            let staged = call(
+                9,
+                [
+                    &root,
+                    &prepared.doc,
+                    supplied,
+                    &[],
+                    material().as_slice(),
+                    &[],
+                    &authorized.token,
+                    &[],
+                ],
+            );
+            if absent {
+                assert_eq!(staged.code, PENDING);
+                assert_eq!(staged.counter, prepared.counter);
+                let done = call(
+                    4,
+                    [
+                        &[],
+                        &staged.doc,
+                        &staged.counter,
+                        &[],
+                        &[],
+                        &[],
+                        &staged.token,
+                        &[],
+                    ],
+                );
+                assert_eq!(done.code, OK);
+                assert_eq!(call(11, [&[]; 8]).code, OK);
+            } else {
+                assert_eq!(staged.code, STALE);
+            }
+        }
         call(6, [&[]; 8]);
     }
 
