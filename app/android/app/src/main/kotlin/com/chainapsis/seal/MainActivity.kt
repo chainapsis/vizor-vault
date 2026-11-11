@@ -55,6 +55,14 @@ internal fun shouldLockWalletForLifecycle(
     cameraPermissionTransition: Boolean,
 ): Boolean = !credentialTransition && !cameraPermissionTransition
 
+internal fun dispatchWalletSystemBack(
+    unlockVisible: Boolean,
+    background: () -> Unit,
+    close: () -> Unit,
+) {
+    if (unlockVisible) background() else close()
+}
+
 internal fun androidVaultChannelCode(code: VaultFailureCode): String = when (code) {
     VaultFailureCode.WALLET_FULL -> "vault_wallet_full"
     VaultFailureCode.AUTHENTICATION_REQUIRED -> "vault_authentication_required"
@@ -1129,7 +1137,15 @@ open class MainActivity : FlutterActivity() {
         walletFlow=flow;walletFlowId=id;walletFlowKind=kind
         scope.committed=true
         flow.present()
-        if(Build.VERSION.SDK_INT>=33)retirementBack=RecoveryBack.register(this){flow.close()}
+        if(Build.VERSION.SDK_INT>=33)retirementBack=RecoveryBack.register(this){handleWalletFlowBack(flow)}
+    }
+
+    private fun handleWalletFlowBack(flow: AndroidWalletFlow) {
+        dispatchWalletSystemBack(
+            unlockVisible = walletFlow === flow && walletFlowKind == 1,
+            background = { moveTaskToBack(true) },
+            close = flow::close,
+        )
     }
     internal fun presentRetirement(id:String,completion:(Result<VaultRetirementOutcome>)->Unit) {
         val name=try{WalletPresentation.read().name}catch(error:Exception){completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE)));return}
@@ -1406,7 +1422,7 @@ open class MainActivity : FlutterActivity() {
     @android.annotation.SuppressLint("GestureBackNavigation")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        walletFlow?.let { it.close(); return }
+        walletFlow?.let { handleWalletFlowBack(it); return }
         retirementFlow?.let { it.cancel {}; return }
         passphraseOverlay?.let { it.close(); return }
         phraseOverlay?.let { it.close(); return }

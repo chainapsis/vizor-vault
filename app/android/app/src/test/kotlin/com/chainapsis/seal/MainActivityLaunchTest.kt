@@ -139,6 +139,27 @@ class MainActivityLaunchTest {
         storage.reserveRemoval().close()
     }
 
+    @Test fun unlockSystemBackBackgroundsWithoutDeliveringACancelledEntry() {
+        var backgrounds = 0
+        var delivered: Map<String, Any>? = null
+
+        dispatchWalletSystemBack(
+            unlockVisible = true,
+            background = { backgrounds++ },
+            close = { delivered = VaultInspectContract.cancelled() },
+        )
+
+        assertEquals(1, backgrounds)
+        assertNull(delivered)
+
+        dispatchWalletSystemBack(
+            unlockVisible = false,
+            background = { fail("Setup and delete Back must keep their close behavior") },
+            close = { delivered = VaultInspectContract.cancelled() },
+        )
+        assertEquals(VaultInspectContract.cancelled(), delivered)
+    }
+
     @Test fun anotherNativeOperationDropsThePendingSetupNotice() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
         ReflectionHelpers.setField(activity, "pendingSetupInterruption", RecoverySetupInterruption.INTERRUPTED)
