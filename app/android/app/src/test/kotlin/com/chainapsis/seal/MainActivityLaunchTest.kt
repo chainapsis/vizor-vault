@@ -94,6 +94,27 @@ class MainActivityLaunchTest {
         }
     }
 
+    @Test fun passiveOccupiedInventoryRemainsALockedVersionOneObservation() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val locked = AndroidVaultInventory(
+            VaultInventoryState.LOCKED,
+            AndroidVaultProfile.STRONGBOX,
+            recoveryEligible = true,
+        )
+        assertEquals(locked.wire(), activity.inventoryWithSetupInterruption(locked))
+    }
+
+    @Test fun lifecycleRetirementEventIsExactPositiveAndCredentialOverlaysDoNotStartIt() {
+        val first = nextWalletSelectionRetiredEvent()
+        val second = nextWalletSelectionRetiredEvent()
+        assertEquals(setOf("version", "epoch"), first.keys)
+        assertEquals(1, first["version"])
+        assertTrue((first["epoch"] as Long) > 0)
+        assertTrue((second["epoch"] as Long) > (first["epoch"] as Long))
+        assertFalse(shouldLockWalletForLifecycle(credentialTransition = true))
+        assertTrue(shouldLockWalletForLifecycle(credentialTransition = false))
+    }
+
     @Test fun anotherNativeOperationDropsThePendingSetupNotice() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
         ReflectionHelpers.setField(activity, "pendingSetupInterruption", RecoverySetupInterruption.INTERRUPTED)

@@ -524,6 +524,194 @@ class RecoveryInputPresentationTest {
         }
     }
 
+    @Test fun unlockFooterWaitsForExactIdleCleanupBeforeRequestingSetup() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = activityController.get()
+        val fontAssets = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        var cleanup: ((Result<Unit>) -> Unit)? = null
+        var setup: Result<Unit>? = null
+        var completed = false
+        val overlay = WalletPasscodeOverlay(
+            activity,
+            WalletPasscodePurpose.UNLOCK,
+            { pin, _ ->
+                pin.fill(0)
+                fail("The idle footer must not submit a PIN")
+            },
+            { done -> cleanup = done },
+            { completed = true },
+            setupCompleted = { setup = it },
+        )
+        try {
+            overlay.present(parent)
+            val footer = descendants(overlay).filterIsInstance<Button>().single {
+                it.text == activity.getString(R.string.native_wallet_create_or_restore)
+            }
+            assertTrue(footer.isEnabled)
+            footer.performClick()
+            assertNotNull(cleanup)
+            assertNull(setup)
+            assertFalse(completed)
+            assertSame(parent, overlay.parent)
+
+            cleanup!!(Result.success(Unit))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(setup!!.isSuccess)
+            assertFalse(completed)
+            assertNull(overlay.parent)
+        } finally {
+            overlay.close()
+            shadowOf(Looper.getMainLooper()).idle()
+            activityController.pause().stop().destroy()
+            check(fontAssets.delete())
+        }
+    }
+
+    @Test fun unlockFooterRemainsCompleteAtCompactTwoHundredPercentText() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = activityController.get()
+        val fontAssets = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
+        @Suppress("DEPRECATION")
+        activity.resources.updateConfiguration(
+            Configuration(activity.resources.configuration).apply { fontScale = 2f },
+            activity.resources.displayMetrics,
+        )
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        val overlay = WalletPasscodeOverlay(
+            activity,
+            WalletPasscodePurpose.UNLOCK,
+            { pin, done ->
+                pin.fill(0)
+                done(Result.success(ByteArray(0)))
+            },
+            { done -> done(Result.success(Unit)) },
+            {},
+            setupCompleted = {},
+        )
+        try {
+            overlay.present(parent)
+            measureAndLayout(overlay, 320, 740)
+            val footer = descendants(overlay).filterIsInstance<Button>().single {
+                it.text == activity.getString(R.string.native_wallet_create_or_restore)
+            }
+            assertTrue(footer.lineCount in 1..2)
+            repeat(footer.lineCount) { line ->
+                assertEquals(0, footer.layout.getEllipsisCount(line))
+            }
+            assertTrue(
+                footer.layout.getLineBottom(footer.lineCount - 1) <=
+                    footer.height - footer.compoundPaddingBottom,
+            )
+            assertTrue(footer.bottom <= overlay.height)
+        } finally {
+            overlay.close()
+            shadowOf(Looper.getMainLooper()).idle()
+            activityController.pause().stop().destroy()
+            check(fontAssets.delete())
+        }
+    }
+
+    @Test fun unlockFooterDrainsInFlightProtectedReadAndRejectsItsLateCallback() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = activityController.get()
+        val fontAssets = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        var attemptReply: ((Result<ByteArray?>) -> Unit)? = null
+        var cleanup: ((Result<Unit>) -> Unit)? = null
+        var setup: Result<Unit>? = null
+        var completed = false
+        val overlay = WalletPasscodeOverlay(
+            activity,
+            WalletPasscodePurpose.UNLOCK,
+            { pin, done ->
+                assertEquals(6, pin.size)
+                attemptReply = done
+            },
+            { done -> cleanup = done },
+            { completed = true },
+            setupCompleted = { setup = it },
+        )
+        try {
+            overlay.present(parent)
+            val buttons = descendants(overlay).filterIsInstance<Button>()
+            for (digit in 1..6) buttons.single { it.text == digit.toString() }.performClick()
+            assertNotNull(attemptReply)
+
+            buttons.single {
+                it.text == activity.getString(R.string.native_wallet_create_or_restore)
+            }.performClick()
+            assertNotNull(cleanup)
+            assertNull(setup)
+
+            val late = byteArrayOf(41, 42, 43)
+            attemptReply!!(Result.success(late))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(late.all { it == 0.toByte() })
+            assertNull(setup)
+            assertFalse(completed)
+
+            cleanup!!(Result.success(Unit))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(setup!!.isSuccess)
+            assertFalse(completed)
+            assertNull(overlay.parent)
+        } finally {
+            overlay.close()
+            shadowOf(Looper.getMainLooper()).idle()
+            activityController.pause().stop().destroy()
+            check(fontAssets.delete())
+        }
+    }
+
+    @Test fun setupFooterIsAbsentFromSetChangeAndDeletePINPurposes() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = activityController.get()
+        val fontAssets = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        try {
+            for (purpose in listOf(
+                WalletPasscodePurpose.SET,
+                WalletPasscodePurpose.OLD_PASSCODE,
+                WalletPasscodePurpose.DELETE,
+            )) {
+                val overlay = WalletPasscodeOverlay(
+                    activity,
+                    purpose,
+                    { pin, done ->
+                        pin.fill(0)
+                        done(Result.success(ByteArray(0)))
+                    },
+                    { done -> done(Result.success(Unit)) },
+                    {},
+                    "Public fixture",
+                    {},
+                )
+                overlay.present(parent)
+                assertTrue(descendants(overlay).filterIsInstance<Button>().none {
+                    it.text == activity.getString(R.string.native_wallet_create_or_restore)
+                })
+                overlay.close()
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+        } finally {
+            activityController.pause().stop().destroy()
+            check(fontAssets.delete())
+        }
+    }
+
     @Test fun nativeEntryKeepsTheCoverOpaqueAndCancelsWithoutRetainingOutgoingContent() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         try {
@@ -753,8 +941,7 @@ class RecoveryInputPresentationTest {
                 VaultAuthReason.PHRASE_REVEAL to
                     "View your recovery phrase on this device.",
                 VaultAuthReason.PASSPHRASE_OPEN to "Open this passphrase wallet.",
-                VaultAuthReason.WALLET_CHANGE to
-                    "Use your screen lock to protect this wallet on this phone.",
+                VaultAuthReason.WALLET_CHANGE to "Unlock your wallet.",
                 VaultAuthReason.WALLET_REMOVAL to
                     activity.getString(R.string.native_auth_retirement),
             )

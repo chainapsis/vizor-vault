@@ -42,6 +42,27 @@ internal fun vaultLauncherIntent(component: ComponentName): Intent = Intent(Inte
     addCategory(Intent.CATEGORY_LAUNCHER)
 }
 
+private val walletSelectionRetirementEpoch = java.util.concurrent.atomic.AtomicLong(0)
+
+internal fun nextWalletSelectionRetiredEvent(): Map<String, Any> {
+    val epoch = walletSelectionRetirementEpoch.incrementAndGet()
+    check(epoch > 0)
+    return linkedMapOf<String, Any>("version" to 1, "epoch" to epoch)
+}
+
+internal fun shouldLockWalletForLifecycle(credentialTransition: Boolean): Boolean =
+    !credentialTransition
+
+internal fun androidVaultChannelCode(code: VaultFailureCode): String = when (code) {
+    VaultFailureCode.WALLET_FULL -> "vault_wallet_full"
+    VaultFailureCode.AUTHENTICATION_REQUIRED -> "vault_authentication_required"
+    VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED -> "one_time_address_verification_disabled"
+    VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE -> "one_time_address_verification_setting_unavailable"
+    VaultFailureCode.UNSUPPORTED_REQUEST -> "vault_unsupported_request"
+    VaultFailureCode.UNSUPPORTED_VERSION -> "vault_unsupported_version"
+    else -> "vault_${code.name.lowercase(java.util.Locale.ROOT)}"
+}
+
 internal fun publishQrWithLifetime(
     lifetime: AndroidQrLifetime,
     now: () -> Long,
@@ -128,6 +149,7 @@ open class MainActivity : FlutterActivity() {
 
     override fun onNewIntent(intent: Intent) {
         pendingSetupInterruption = null
+        vaultInspectEpoch += 1
         super.onNewIntent(vaultLauncherIntent(componentName))
     }
 
@@ -258,6 +280,10 @@ open class MainActivity : FlutterActivity() {
     private fun lockWalletForLifecycle() {
         val admission = AndroidWalletLockAdmission.process
         val ticket = admission.begin() ?: return
+        val retired = nextWalletSelectionRetiredEvent()
+        runOnUiThread {
+            accountChannel?.invokeMethod("walletSelectionRetired", retired)
+        }
         walletLockDraining.set(true)
         val locked = try {
             WalletNative.lock()
@@ -266,6 +292,7 @@ open class MainActivity : FlutterActivity() {
         }
         if (locked) {
             admission.complete(ticket, true)
+            AndroidViewingBootstrapState.removed()
             walletLockDraining.set(false)
             return
         }
@@ -278,6 +305,8 @@ open class MainActivity : FlutterActivity() {
             }.getOrDefault(false)
             admission.complete(ticket, clean)
             runOnUiThread {
+                if (clean) AndroidViewingBootstrapState.removed()
+                else AndroidViewingBootstrapState.invalidated()
                 walletLockDraining.set(!clean)
             }
         }
@@ -286,6 +315,7 @@ open class MainActivity : FlutterActivity() {
         (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive == true
     private fun cancelCredentialForScreenOff() {
         isForeground = false
+        vaultInspectEpoch += 1
         frozenPreview.clearAll()
         // Every native credential intent is revoked, even without a QR-setting request.
         credentialHandoff.screenLocked()
@@ -383,6 +413,7 @@ open class MainActivity : FlutterActivity() {
             channel = { accountChannel },
             foreground = { isForeground },
             onRevoked = {
+                vaultInspectEpoch += 1
                 qrPreferenceEpoch += 1
                 qrAutoClose.cancelAll()
                 qrPreferenceTicket = null
@@ -588,6 +619,7 @@ open class MainActivity : FlutterActivity() {
     private var walletFlow:AndroidWalletFlow?=null
     private var walletFlowId:String?=null
     private var walletFlowKind:Int?=null
+    private var vaultInspectEpoch=0L
     private var phraseOverlay: AndroidPhraseOverlay? = null
     private var passphraseOverlay: AndroidPassphraseOverlay? = null
     private var retirementFlow: AndroidVaultRetirementFlow? = null
@@ -1069,7 +1101,7 @@ open class MainActivity : FlutterActivity() {
         return true
     }
 
-    private fun presentWalletAction(kind:Int,id:String=randomPrivateId(),walletName:String?=null,completion:(Result<Unit>)->Unit) {
+    private fun presentWalletAction(kind:Int,id:String=randomPrivateId(),walletName:String?=null,completion:(Result<AndroidWalletFlowOutcome>)->Unit) {
         if(!isForeground||custodyBusy||custodyFault||walletFlow!=null){completion(Result.failure(VaultFailure(VaultFailureCode.BUSY)));return}
         val scope=try{reserveScope(ScopeKind.WALLET,id)}catch(error:Exception){completion(Result.failure(error));return}
         lateinit var flow:AndroidWalletFlow
@@ -1968,10 +2000,8 @@ open class MainActivity : FlutterActivity() {
                                         !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket))
                                         result.error("vault_inactive", "Vault inventory was interrupted.", null)
                                     else if (inventory.state == VaultInventoryState.LOCKED) {
-                                        val failure = nativeVault.viewingInventoryFailure()
                                         pendingSetupInterruption = null
-                                        if (failure == null) result.success(inventory.wire())
-                                        else result.error(vaultChannelCode(failure), "Vault access is unavailable.", null)
+                                        result.success(inventory.wire())
                                     } else result.success(inventoryWithSetupInterruption(inventory))
                                 }
                             }
@@ -1981,7 +2011,6 @@ open class MainActivity : FlutterActivity() {
                         if(!PresentationRequest.read(call.arguments))result.error("invalid_argument","Invalid wallet lock request.",null)
                         else if(!isForeground||custodyBusy||custodyFault)result.error("vault_busy","Wallet lock is unavailable now.",null)
                         else {
-                            AndroidViewingBootstrapState.invalidated()
                             probeExecutor.execute {
                                 val outcome=runCatching{
                                     val deadline=android.os.SystemClock.elapsedRealtime()+120_000
@@ -1989,7 +2018,7 @@ open class MainActivity : FlutterActivity() {
                                     while(!locked&&android.os.SystemClock.elapsedRealtime()<deadline){Thread.sleep(10);locked=WalletNative.lock()}
                                     if(!locked)throw VaultFailure(VaultFailureCode.STORAGE)
                                 }
-                                runOnUiThread{outcome.fold({result.success(mapOf("version" to 1,"status" to "locked"))},{result.error("vault_storage","Wallet lock did not complete.",null)})}
+                                runOnUiThread{outcome.fold({AndroidViewingBootstrapState.removed();result.success(mapOf("version" to 1,"status" to "locked"))},{AndroidViewingBootstrapState.invalidated();result.error("vault_storage","Wallet lock did not complete.",null)})}
                             }
                         }
                     }
@@ -2005,7 +2034,7 @@ open class MainActivity : FlutterActivity() {
                         else result.success(mapOf("version" to 1,"id" to id,"status" to "cancelled"))
                     }
                     "vaultInspect" -> {
-                        if (call.arguments != null) result.error("invalid_argument", "Vault inspection takes no arguments.", null)
+                        if (!VaultInspectContract.accepts(call.arguments)) result.error("invalid_argument", "Invalid vault inspection request.", null)
                         else inspectVaultWithViewing(result)
                     }
                     "nativeCall" -> {
@@ -2202,7 +2231,11 @@ open class MainActivity : FlutterActivity() {
         isForeground = false
         if (!screenIsInteractive()) cancelCredentialForScreenOff()
         val credentialTransition = credentialHandoff.paused()
-        if(!credentialTransition){lockWalletForLifecycle();walletFlow?.close()}
+        if (shouldLockWalletForLifecycle(credentialTransition)) {
+            vaultInspectEpoch += 1
+            lockWalletForLifecycle()
+            walletFlow?.close()
+        }
         qrPresentation.revokeAll()
         if (!credentialTransition || !credentialHandoff.preservesRetirementOverlay) retirementFlow?.cancel {}
         val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || passphraseOverlay != null || phraseStarting || phraseFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
@@ -2226,7 +2259,10 @@ open class MainActivity : FlutterActivity() {
         isForeground = false
         if (!screenIsInteractive()) cancelCredentialForScreenOff()
         val credentialTransition = credentialHandoff.stopped()
-        if(!credentialTransition){lockWalletForLifecycle();walletFlow?.close()}
+        if (shouldLockWalletForLifecycle(credentialTransition)) {
+            lockWalletForLifecycle()
+            walletFlow?.close()
+        }
         qrPresentation.revokeAll()
         if (!credentialTransition || !credentialHandoff.preservesRetirementOverlay) retirementFlow?.cancel {}
         val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || passphraseOverlay != null || phraseStarting || phraseFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
@@ -2245,6 +2281,7 @@ open class MainActivity : FlutterActivity() {
 
     override fun onUserLeaveHint() {
         isForeground = false
+        vaultInspectEpoch += 1
         frozenPreview.clearAll()
         qrPreferenceEpoch += 1
         qrAutoClose.cancelAll()
@@ -2257,6 +2294,7 @@ open class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         isForeground = false
+        vaultInspectEpoch += 1
         frozenPreview.clearAll()
         if (screenOffReceiverRegistered) {
             unregisterReceiver(screenOffReceiver)
@@ -2811,48 +2849,113 @@ open class MainActivity : FlutterActivity() {
             result.error("vault_busy", "Vault inspection is unavailable now.", null)
             return
         }
+        val requestEpoch = ++vaultInspectEpoch
         val ticket = rustAdmission.ticket()
         val storageTicket = AndroidVaultStorageGate.process.observationTicket()
         probeExecutor.execute {
             val inventory = inspectNativeInventory()
+            val readiness = if (inventory.state == VaultInventoryState.LOCKED) {
+                inspectVaultNativeEntry()
+            } else null
             runOnUiThread {
-                if (!isForeground || custodyBusy || !rustAdmission.isCurrent(ticket) || storageTicket == null ||
+                if (!isForeground || requestEpoch != vaultInspectEpoch || custodyBusy ||
+                    !rustAdmission.isCurrent(ticket) || storageTicket == null ||
                     !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket)) {
                     result.error("vault_inactive", "Vault inspection was interrupted.", null)
                     return@runOnUiThread
                 }
                 if (inventory.state != VaultInventoryState.LOCKED) {
-                    result.success(inventory.wire())
+                    result.success(VaultInspectContract.observed(inventory))
                     return@runOnUiThread
                 }
-                if (nativeVault.viewingInventoryFailure() == null) {
-                    result.success(inventory.wire())
-                    return@runOnUiThread
-                }
-                presentWalletAction(1) { outcome ->
-                    val failure = outcome.exceptionOrNull() as? VaultFailure
-                    if (outcome.isFailure) {
-                        result.error(vaultChannelCode(failure?.code ?: VaultFailureCode.NATIVE),
-                            "Vault inspection did not complete.", failure?.diagnostic?.wire())
-                    } else {
-                        probeExecutor.execute {
-                            val refreshed = inspectNativeInventory()
-                            runOnUiThread { result.success(refreshed.wire()) }
+                val nativeEntry = checkNotNull(readiness)
+                when (nativeEntry.first) {
+                    VaultInspectContract.NativeEntry.OPENED -> {
+                        result.success(VaultInspectContract.opened(inventory))
+                        return@runOnUiThread
+                    }
+                    VaultInspectContract.NativeEntry.UNAVAILABLE -> {
+                        result.error(vaultChannelCode(checkNotNull(nativeEntry.second)),
+                            "Vault inspection did not complete.", null)
+                        return@runOnUiThread
+                    }
+                    VaultInspectContract.NativeEntry.LOCK_THEN_UNLOCK -> {
+                        lockVaultInspectSelection(requestEpoch, result) {
+                            presentVaultInspectUnlock(requestEpoch, result)
                         }
+                        return@runOnUiThread
+                    }
+                    VaultInspectContract.NativeEntry.UNLOCK -> Unit
+                }
+                presentVaultInspectUnlock(requestEpoch, result)
+            }
+        }
+    }
+
+    private fun inspectVaultNativeEntry(): Pair<VaultInspectContract.NativeEntry, VaultFailureCode?> {
+        val viewingFailure = nativeVault.viewingInventoryFailure()
+        val selectedWalletReady = runCatching {
+            WalletPresentation.binding().also { it.fill(0) }
+        }.isSuccess
+        return VaultInspectContract.nativeEntry(viewingFailure, selectedWalletReady) to viewingFailure
+    }
+
+    private fun lockVaultInspectSelection(
+        requestEpoch: Long,
+        result: MethodChannel.Result,
+        completion: () -> Unit,
+    ) {
+        probeExecutor.execute {
+            val locked = releaseWalletFlowNative(ByteArray(0), lockSelectedWallet = true)
+            runOnUiThread {
+                if (!isForeground || requestEpoch != vaultInspectEpoch || custodyBusy) {
+                    result.error("vault_inactive", "Vault inspection was interrupted.", null)
+                } else if (locked.isFailure) {
+                    result.error("vault_storage", "Vault inspection did not complete.", null)
+                } else completion()
+            }
+        }
+    }
+
+    private fun presentVaultInspectUnlock(requestEpoch: Long, result: MethodChannel.Result) {
+        presentWalletAction(1) { outcome ->
+            if (!isForeground || requestEpoch != vaultInspectEpoch) {
+                result.error("vault_inactive", "Vault inspection was interrupted.", null)
+                return@presentWalletAction
+            }
+            val failure = outcome.exceptionOrNull() as? VaultFailure
+            if (outcome.isFailure) {
+                if (failure?.code == VaultFailureCode.CANCELLED && isForeground) {
+                    result.success(VaultInspectContract.cancelled())
+                } else result.error(vaultChannelCode(failure?.code ?: VaultFailureCode.NATIVE),
+                    "Vault inspection did not complete.", failure?.diagnostic?.wire())
+            } else if (outcome.getOrNull() == AndroidWalletFlowOutcome.SETUP) {
+                if (isForeground) result.success(VaultInspectContract.setup())
+                else result.error("vault_inactive", "Vault inspection was interrupted.", null)
+            } else {
+                val refreshedTicket = rustAdmission.ticket()
+                val refreshedStorageTicket = AndroidVaultStorageGate.process.observationTicket()
+                probeExecutor.execute {
+                    val refreshed = inspectNativeInventory()
+                    val refreshedEntry = if (refreshed.state == VaultInventoryState.LOCKED) {
+                        inspectVaultNativeEntry().first
+                    } else null
+                    runOnUiThread {
+                        if (!isForeground || requestEpoch != vaultInspectEpoch || custodyBusy ||
+                            !rustAdmission.isCurrent(refreshedTicket) || refreshedStorageTicket == null ||
+                            !AndroidVaultStorageGate.process.isObservationCurrent(refreshedStorageTicket)) {
+                            result.error("vault_inactive", "Vault inspection was interrupted.", null)
+                        } else if (refreshed.state != VaultInventoryState.LOCKED ||
+                            refreshedEntry != VaultInspectContract.NativeEntry.OPENED) {
+                            result.error("vault_unavailable", "Vault inspection did not complete.", null)
+                        } else result.success(VaultInspectContract.opened(refreshed))
                     }
                 }
             }
         }
     }
 
-    private fun vaultChannelCode(code: VaultFailureCode): String = when (code) {
-        VaultFailureCode.AUTHENTICATION_REQUIRED -> "vault_authentication_required"
-        VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED -> "one_time_address_verification_disabled"
-        VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE -> "one_time_address_verification_setting_unavailable"
-        VaultFailureCode.UNSUPPORTED_REQUEST -> "vault_unsupported_request"
-        VaultFailureCode.UNSUPPORTED_VERSION -> "vault_unsupported_version"
-        else -> "vault_${code.name.lowercase(java.util.Locale.ROOT)}"
-    }
+    private fun vaultChannelCode(code: VaultFailureCode): String = androidVaultChannelCode(code)
 
     private fun vaultChannelMessage(code: VaultFailureCode, fallback: String): String = when (code) {
         VaultFailureCode.UNSUPPORTED_REQUEST ->

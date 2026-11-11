@@ -56,6 +56,7 @@ final class IOSWalletPINViewController: UIViewController {
   private let walletName: String?
   private let feedback: IOSWalletPINFeedback
   private var completion: Completion?
+  private var setupAction: (() -> Void)?
   private let pin = IOSWalletPIN()
   private let shield = UIView()
   private let indicators = UIStackView()
@@ -77,11 +78,13 @@ final class IOSWalletPINViewController: UIViewController {
     purpose: IOSWalletPINPurpose,
     walletName: String? = nil,
     feedback: IOSWalletPINFeedback = .none,
+    setupAction: (() -> Void)? = nil,
     completion: @escaping Completion
   ) {
     self.purpose = purpose
     self.walletName = walletName
     self.feedback = feedback
+    self.setupAction = purpose == .unlock ? setupAction : nil
     self.completion = completion
     super.init(nibName: nil, bundle: nil)
     modalPresentationStyle = .fullScreen
@@ -105,6 +108,8 @@ final class IOSWalletPINViewController: UIViewController {
     let close = UIButton(type: .custom)
     IOSRecoveryStyle.configureCloseButton(close)
     close.accessibilityLabel = purpose == .unlock ? IOSNativeCopy.cancel : IOSNativeCopy.walletPINBack
+    close.accessibilityIdentifier = purpose == .unlock
+      ? "native.wallet.pin.cancel" : "native.wallet.pin.back"
     close.addAction(UIAction { [weak self] _ in self?.finish(.failure(.cancelled)) }, for: .touchUpInside)
     close.widthAnchor.constraint(equalToConstant: 44).isActive = true
     close.heightAnchor.constraint(equalToConstant: 44).isActive = true
@@ -212,7 +217,23 @@ final class IOSWalletPINViewController: UIViewController {
     zeroRow.addArrangedSubview(erase)
     keypad.addArrangedSubview(zeroRow)
     let keypadFooter = UIView()
-    keypadFooter.heightAnchor.constraint(equalToConstant: 44).isActive = true
+    keypadFooter.heightAnchor.constraint(equalToConstant: 52).isActive = true
+    if purpose == .unlock, setupAction != nil {
+      let setup = UIButton(type: .system)
+      setup.translatesAutoresizingMaskIntoConstraints = false
+      setup.setTitle(IOSNativeCopy.walletPINSetup, for: .normal)
+      setup.titleLabel?.font = IOSRecoveryStyle.font(15, "Medium")
+      setup.setTitleColor(IOSRecoveryStyle.secondary, for: .normal)
+      setup.accessibilityLabel = IOSNativeCopy.walletPINSetup
+      setup.accessibilityIdentifier = "native.wallet.pin.setup"
+      setup.addAction(UIAction { [weak self] _ in self?.requestSetup() }, for: .touchUpInside)
+      keypadFooter.addSubview(setup)
+      NSLayoutConstraint.activate([
+        setup.centerXAnchor.constraint(equalTo: keypadFooter.centerXAnchor),
+        setup.centerYAnchor.constraint(equalTo: keypadFooter.centerYAnchor),
+        setup.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+      ])
+    }
     let keypadArea = UIStackView(arrangedSubviews: [keypad, keypadFooter])
     keypadArea.axis = .vertical
     keypadArea.spacing = 0
@@ -353,6 +374,20 @@ final class IOSWalletPINViewController: UIViewController {
     guard !closed, !displayIsSafe() else { return }
     finish(.failure(.screenCaptureActive))
   }
+  private func requestSetup() {
+    guard !closed, let action = setupAction else { return }
+    closed = true
+    countdownTimer?.invalidate()
+    countdownTimer = nil
+    countdownDeadline = nil
+    pin.erase()
+    shield.isHidden = false
+    observers.forEach(NotificationCenter.default.removeObserver)
+    observers.removeAll()
+    setupAction = nil
+    completion = nil
+    dismiss(animated: false, completion: action)
+  }
   private func finish(_ result: Result<IOSWalletPIN, IOSVaultFailure>) {
     guard !closed else { return }
     closed = true
@@ -364,6 +399,7 @@ final class IOSWalletPINViewController: UIViewController {
     observers.removeAll()
     let callback = completion
     completion = nil
+    setupAction = nil
     if case .failure = result { pin.erase() }
     dismiss(animated: false) { callback?(result) }
   }
@@ -385,6 +421,7 @@ final class IOSWalletPINAttemptFlow {
   typealias Attempt = (IOSWalletPIN, @escaping () -> Bool) throws -> IOSWalletAttemptResult
   typealias Presenter = (IOSWalletPINViewController) throws -> Void
   typealias Completion = (Result<IOSWalletAttemptResult, IOSVaultFailure>) -> Void
+  typealias SetupCompletion = (Result<Void, IOSVaultFailure>) -> Void
 
   private let purpose: IOSWalletPINPurpose
   private let walletName: String?
@@ -392,11 +429,15 @@ final class IOSWalletPINAttemptFlow {
   private let presenter: Presenter
   private let attempt: Attempt
   private let revokedSuccessCleanup: (() throws -> Void)?
+  private let setupCleanup: (() throws -> Void)?
   private let lock = NSLock()
   private var generation: UInt64 = 0
   private var running = false
   private var closed = false
   private var completion: Completion?
+  private var setupCompletion: SetupCompletion?
+  private var setupRequested = false
+  private var setupCleanupRunning = false
   private var cleanupWaiters: [() -> Void] = []
   private var cancellationResultWaiters: [Completion] = []
   private weak var controller: IOSWalletPINViewController?
@@ -407,7 +448,8 @@ final class IOSWalletPINAttemptFlow {
     worker: DispatchQueue,
     presenter: @escaping Presenter,
     attempt: @escaping Attempt,
-    revokedSuccessCleanup: (() throws -> Void)? = nil
+    revokedSuccessCleanup: (() throws -> Void)? = nil,
+    setupCleanup: (() throws -> Void)? = nil
   ) {
     self.purpose = purpose
     self.walletName = walletName
@@ -415,13 +457,21 @@ final class IOSWalletPINAttemptFlow {
     self.presenter = presenter
     self.attempt = attempt
     self.revokedSuccessCleanup = revokedSuccessCleanup
+    self.setupCleanup = purpose == .unlock ? setupCleanup : nil
   }
 
-  func start(completion: @escaping Completion) {
+  func start(
+    setupCompletion: SetupCompletion? = nil,
+    completion: @escaping Completion
+  ) {
     precondition(Thread.isMainThread)
     lock.lock()
-    guard !closed, self.completion == nil else { lock.unlock(); completion(.failure(.busy)); return }
+    guard !closed, self.completion == nil,
+          setupCompletion == nil || setupCleanup != nil else {
+      lock.unlock(); completion(.failure(.busy)); return
+    }
     self.completion = completion
+    self.setupCompletion = setupCompletion
     lock.unlock()
     present(feedback: .none)
   }
@@ -434,13 +484,30 @@ final class IOSWalletPINAttemptFlow {
     let ticket = generation
     lock.unlock()
     let controller = IOSWalletPINViewController(
-      purpose: purpose, walletName: walletName, feedback: feedback
+      purpose: purpose, walletName: walletName, feedback: feedback,
+      setupAction: setupCleanup == nil ? nil : { [weak self] in
+        self?.requestSetup(ticket: ticket)
+      }
     ) { [weak self] result in
       self?.received(result, ticket: ticket)
     }
     self.controller = controller
     do { try presenter(controller) }
     catch { finish(.failure((error as? IOSVaultFailure) ?? .inactive), ticket: ticket) }
+  }
+
+  private func requestSetup(ticket: UInt64) {
+    precondition(Thread.isMainThread)
+    lock.lock()
+    guard !closed, generation == ticket, setupCleanup != nil else {
+      lock.unlock(); return
+    }
+    setupRequested = true
+    closed = true
+    generation &+= 1
+    let running = running
+    lock.unlock()
+    if !running { beginSetupCleanup(after: nil) }
   }
 
   func cancel(completion: (() -> Void)? = nil) {
@@ -527,6 +594,7 @@ final class IOSWalletPINAttemptFlow {
     generation &+= 1
     let callback = completion
     completion = nil
+    setupCompletion = nil
     let waiters = cleanupWaiters
     cleanupWaiters.removeAll()
     let resultWaiters = cancellationResultWaiters
@@ -541,6 +609,11 @@ final class IOSWalletPINAttemptFlow {
     precondition(Thread.isMainThread)
     lock.lock()
     guard !running else { lock.unlock(); return }
+    if setupRequested {
+      lock.unlock()
+      beginSetupCleanup(after: nil)
+      return
+    }
     let callback = completion
     completion = nil
     let waiters = cleanupWaiters
@@ -560,6 +633,11 @@ final class IOSWalletPINAttemptFlow {
     precondition(Thread.isMainThread)
     lock.lock()
     guard !running else { lock.unlock(); return }
+    if setupRequested {
+      lock.unlock()
+      beginSetupCleanup(after: outcome)
+      return
+    }
     if case .success(let value) = outcome,
        value.outcome == .ok,
        let revokedSuccessCleanup {
@@ -605,6 +683,62 @@ final class IOSWalletPINAttemptFlow {
     resultWaiters.forEach { $0(result) }
     waiters.forEach { $0() }
   }
+
+  private func beginSetupCleanup(
+    after outcome: Result<IOSWalletAttemptResult, IOSVaultFailure>?
+  ) {
+    precondition(Thread.isMainThread)
+    lock.lock()
+    guard setupRequested, !running, !setupCleanupRunning,
+          let setupCleanup else { lock.unlock(); return }
+    setupCleanupRunning = true
+    lock.unlock()
+    worker.async { [weak self] in
+      guard let self else { return }
+      let result: Result<Void, IOSVaultFailure>
+      do {
+        try setupCleanup()
+        if case .failure(.storage)? = outcome { result = .failure(.storage) }
+        else { result = .success(()) }
+      } catch {
+        result = .failure((error as? IOSVaultFailure) ?? .storage)
+      }
+      DispatchQueue.main.async { self.finishSetupCleanup(result) }
+    }
+  }
+
+  private func finishSetupCleanup(_ result: Result<Void, IOSVaultFailure>) {
+    precondition(Thread.isMainThread)
+    lock.lock()
+    guard setupCleanupRunning else { lock.unlock(); return }
+    setupCleanupRunning = false
+    let callback = setupCompletion
+    setupCompletion = nil
+    completion = nil
+    let waiters = cleanupWaiters
+    cleanupWaiters.removeAll()
+    let resultWaiters = cancellationResultWaiters
+    cancellationResultWaiters.removeAll()
+    lock.unlock()
+    callback?(result)
+    let cancellation: Result<IOSWalletAttemptResult, IOSVaultFailure>
+    switch result {
+    case .success: cancellation = .failure(.cancelled)
+    case .failure(let failure): cancellation = .failure(failure)
+    }
+    resultWaiters.forEach { $0(cancellation) }
+    waiters.forEach { $0() }
+  }
+
+  #if DEBUG
+  func testRequestSetup() {
+    precondition(Thread.isMainThread)
+    lock.lock()
+    let ticket = generation
+    lock.unlock()
+    requestSetup(ticket: ticket)
+  }
+  #endif
 }
 
 /// Native-only old PIN -> new PIN -> confirmation transaction. The old-PIN

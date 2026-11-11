@@ -7,14 +7,52 @@ import android.view.ViewGroup
 import java.nio.ByteBuffer
 import java.util.concurrent.Executor
 
+internal fun releaseWalletFlowNative(
+    authorization: ByteArray,
+    lockSelectedWallet: Boolean,
+    cancelAuthorization: (ByteArray) -> Boolean = WalletNative::cancel,
+    lockWallet: () -> Boolean = WalletNative::lock,
+    now: () -> Long = android.os.SystemClock::elapsedRealtime,
+    pause: (Long) -> Unit = Thread::sleep,
+): Result<Unit> = runCatching {
+    val authorizationReleased = runCatching { cancelAuthorization(authorization) }.getOrDefault(false)
+    var walletLocked = true
+    if (lockSelectedWallet) {
+        val deadline = now() + 120_000
+        walletLocked = runCatching(lockWallet).getOrDefault(false)
+        while (!walletLocked && now() < deadline) {
+            pause(10)
+            walletLocked = runCatching(lockWallet).getOrDefault(false)
+        }
+        if (walletLocked) AndroidViewingBootstrapState.removed()
+    }
+    if (!authorizationReleased || !walletLocked) throw VaultFailure(VaultFailureCode.STORAGE)
+}.also { authorization.fill(0) }
+
 /** Exact native owner for one unlock/change/delete presentation, not a Flutter PIN API. */
+internal enum class AndroidWalletFlowOutcome { COMPLETED, SETUP }
+
+internal fun publishWalletFlowBootstrapOutcome(
+    purpose: Int,
+    outcome: Result<AndroidWalletFlowOutcome>,
+) {
+    if (purpose != 1) return
+    when (outcome.getOrNull()) {
+        AndroidWalletFlowOutcome.COMPLETED -> AndroidViewingBootstrapState.ready()
+        AndroidWalletFlowOutcome.SETUP -> Unit
+        null -> if ((outcome.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.STORAGE) {
+            AndroidViewingBootstrapState.invalidated()
+        }
+    }
+}
+
 internal class AndroidWalletFlow(
     private val activity: Activity,
     private val coordinator: AndroidVaultCoordinator,
     private val worker: Executor,
     private val purpose: Int,
     private val walletName: String? = null,
-    private val completion: (Result<Unit>) -> Unit,
+    private val completion: (Result<AndroidWalletFlowOutcome>) -> Unit,
 ) : AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
     private var overlay: WalletPasscodeOverlay? = null
@@ -35,6 +73,12 @@ internal class AndroidWalletFlow(
             5 -> WalletPasscodePurpose.DELETE
             else -> WalletPasscodePurpose.UNLOCK
         }
+        val setupCompletion: ((Result<Unit>) -> Unit)? = if (kind == 1) {
+            { result ->
+                overlay = null
+                if (!terminal) finish(result.map { AndroidWalletFlowOutcome.SETUP })
+            }
+        } else null
         val next = WalletPasscodeOverlay(activity, screen, { pin, reply ->
             coordinator.walletAction(kind, pin, authorization) { result ->
                 val packet = result.getOrNull()
@@ -92,8 +136,8 @@ internal class AndroidWalletFlow(
             result.getOrNull()?.fill(0)
             if (result.isSuccess && kind == 3 && !closing) {
                 show(4)
-            } else finish(result.map { Unit })
-        }, walletName)
+            } else finish(result.map { AndroidWalletFlowOutcome.COMPLETED })
+        }, walletName, setupCompletion)
         overlay = next
         next.present(activity.findViewById<ViewGroup>(android.R.id.content))
     }
@@ -103,21 +147,7 @@ internal class AndroidWalletFlow(
             val owned = authorization
             authorization = ByteArray(0)
             worker.execute {
-                val released = runCatching {
-                    if (!WalletNative.cancel(owned)) throw VaultFailure(VaultFailureCode.STORAGE)
-                    if (purpose == 1) {
-                        val deadline = android.os.SystemClock.elapsedRealtime() + 120_000
-
-                        var locked =
-                            WalletNative.lock()
-                        while (!locked && android.os.SystemClock.elapsedRealtime() < deadline) {
-                            Thread.sleep(10)
-                            locked = WalletNative.lock()
-                        }
-                        if (!locked) throw VaultFailure(VaultFailureCode.STORAGE)
-                    }
-                }
-                owned.fill(0)
+                val released = releaseWalletFlowNative(owned, purpose == 1)
                 main.post {
                     done(
                         if (cleanup.isSuccess && released.isSuccess) Result.success(Unit) else Result.failure(
@@ -154,7 +184,7 @@ internal class AndroidWalletFlow(
         close {}
     }
 
-    private fun finish(result: Result<Unit>) {
+    private fun finish(result: Result<AndroidWalletFlowOutcome>) {
         if (terminal || finalizing) return
         finalizing = true
         // Successful old-PIN authorization is carried only by this exact owner.
@@ -169,9 +199,9 @@ internal class AndroidWalletFlow(
             main.post {
                 if (terminal) return@post
                 terminal = true
-                if (result.isSuccess && purpose == 1) AndroidViewingBootstrapState.ready()
                 val outcome =
                     if (cleared.isSuccess) result else Result.failure(VaultFailure(VaultFailureCode.STORAGE))
+                publishWalletFlowBootstrapOutcome(purpose, outcome)
                 completion(outcome)
                 val callbacks = waiters.toList()
                 waiters.clear()

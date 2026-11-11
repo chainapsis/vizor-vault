@@ -42,13 +42,13 @@ class MultiWalletInstrumentation : Instrumentation() {
             check(targetContext.packageName == "com.chainapsis.seal.e2e")
             location = java.io.File(
                 targetContext.noBackupFilesDir,
-                "multi-wallet-phase2-${System.nanoTime()}"
+                "multi-wallet-phase3-${System.nanoTime()}"
             ).apply { mkdirs() }
             nativeFlow()
             coordinatorFreshRoot()
             keypad()
             val report =
-                JSONObject().put("schema", "vault.native.multi-wallet.phase2.v1").put("rows", rows)
+                JSONObject().put("schema", "vault.native.multi-wallet.phase3.v1").put("rows", rows)
                     .put(
                         "notEstablished",
                         JSONArray(
@@ -582,7 +582,10 @@ class MultiWalletInstrumentation : Instrumentation() {
                                 check(pin.size == 6)
                                 done(Result.success(ByteArray(0)))
                             },
-                            { done -> done(Result.success(Unit)) }, {}, "Public fixture"
+                            { done -> done(Result.success(Unit)) }, {}, "Public fixture",
+                            if (purpose == WalletPasscodePurpose.UNLOCK) {
+                                { result -> check(result.isSuccess) }
+                            } else null,
                         ).also { it.present(parent) }
 
                     val set = screen(WalletPasscodePurpose.SET)
@@ -594,6 +597,18 @@ class MultiWalletInstrumentation : Instrumentation() {
                     set.close()
                     val unlock = screen(WalletPasscodePurpose.UNLOCK)
                     capture(unlock, "unlock")
+                    val footer = descendants(unlock).filterIsInstance<Button>().single {
+                        it.text == activity.getString(R.string.native_wallet_create_or_restore)
+                    }
+                    check(footer.lineCount in 1..2)
+                    repeat(footer.lineCount) { line ->
+                        check(footer.layout.getEllipsisCount(line) == 0)
+                    }
+                    check(
+                        footer.layout.getLineBottom(footer.lineCount - 1) <=
+                            footer.height - footer.compoundPaddingBottom
+                    )
+                    check(footer.bottom <= unlock.height)
                     unlock.showFeedback(VaultFailure(VaultFailureCode.PASSCODE_MISMATCH))
                     capture(
                         unlock,

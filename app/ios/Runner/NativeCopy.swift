@@ -82,6 +82,7 @@ enum IOSNativeCopy {
   static var walletPINDuplicate: String { text("native_multi_wallet_pin_duplicate") }
   static var walletPINBack: String { text("native_multi_wallet_pin_back") }
   static var walletPINDelete: String { text("native_multi_wallet_pin_delete") }
+  static var walletPINSetup: String { text("native_multi_wallet_pin_setup") }
   static func walletPINProgress(_ count: Int) -> String {
     format("native_multi_wallet_pin_progress", count)
   }

@@ -65,6 +65,7 @@ internal class WalletPasscodeOverlay(
     private val cancelAccepted: ((Result<Unit>) -> Unit) -> Unit,
     private val completed: (Result<ByteArray?>) -> Unit,
     private val walletName: String? = null,
+    private val setupCompleted: ((Result<Unit>) -> Unit)? = null,
 ) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
     private val style = NativeVizorStyle(context)
     private val input = WalletPasscode()
@@ -327,10 +328,41 @@ internal class WalletPasscodeOverlay(
             LinearLayout.LayoutParams(-1, 0, 1f)
         )
         column.addView(keypad, LinearLayout.LayoutParams(-1, -2))
-        column.addView(
-            View(context),
-            LinearLayout.LayoutParams(-1, dp(44))
-        )
+        val setup = setupCompleted
+        if (purpose == WalletPasscodePurpose.UNLOCK && setup != null) {
+            column.addView(
+                Button(context).apply {
+                    setText(R.string.native_wallet_create_or_restore)
+                    isAllCaps = false
+                    includeFontPadding = false
+                    setPadding(dp(12), dp(6), dp(12), dp(6))
+                    minimumHeight = dp(44)
+                    minHeight = dp(44)
+                    maxLines = 2
+                    gravity = Gravity.CENTER
+                    typeface = android.graphics.Typeface.createFromAsset(
+                        activity.assets,
+                        "flutter_assets/assets/fonts/Geist-Medium.ttf",
+                    )
+                    setTextColor(style.heading)
+                    textSize = 15f
+                    background = nativeRecoveryControl(
+                        android.graphics.Color.TRANSPARENT,
+                        style.heading,
+                        dp(NativeUiRadii.PILL).toFloat(),
+                        dp(2),
+                    )
+                    backgroundTintList = null
+                    stateListAnimator = null
+                    elevation = 0f
+                    filterTouchesWhenObscured = true
+                    setOnClickListener { requestSetup(setup) }
+                },
+                LinearLayout.LayoutParams(-1, -2),
+            )
+        } else {
+            column.addView(View(context), LinearLayout.LayoutParams(-1, dp(44)))
+        }
         addView(column, LayoutParams(-1, -1))
         setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
@@ -502,7 +534,20 @@ internal class WalletPasscodeOverlay(
         }
     }
 
-    private fun finish(result: Result<ByteArray?>) {
+    private fun requestSetup(deliver: (Result<Unit>) -> Unit) {
+        if (!active) return
+        active = false
+        conceal()
+        handler.removeCallbacks(tick)
+        cancelAccepted { cleanup ->
+            handler.post { finish(cleanup.map { null }, deliver) }
+        }
+    }
+
+    private fun finish(
+        result: Result<ByteArray?>,
+        setupDelivery: ((Result<Unit>) -> Unit)? = null,
+    ) {
         if (!finished.compareAndSet(false, true)) {
             result.getOrNull()?.fill(0)
             return
@@ -519,6 +564,7 @@ internal class WalletPasscodeOverlay(
             view.importantForAccessibility = importance
         }
         hiddenSiblings.clear()
-        completed(result)
+        if (setupDelivery == null) completed(result)
+        else setupDelivery(result.map { Unit })
     }
 }
