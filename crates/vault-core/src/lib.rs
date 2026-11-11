@@ -33,6 +33,9 @@ pub mod spend_v2;
 pub mod transparent_inputs;
 pub mod verified_facts;
 
+#[cfg(feature = "native-vault")]
+pub mod multi_wallet;
+
 #[cfg(test)]
 mod operation_candidate;
 

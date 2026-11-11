@@ -131,6 +131,10 @@ enum ClosingKind {
 
 #[derive(Default)]
 pub(super) struct ViewingOwner {
+    wallet: Option<vault_core::multi_wallet::SelectedWallet>,
+    wallet_epoch: u64,
+    wallet_transition: bool,
+    wallet_worker: std::sync::Weak<()>,
     network: network::ViewingNetworkState,
     pub(super) generation: u64,
     pending: Option<PendingInstall>,
@@ -392,6 +396,9 @@ fn expire_base(owner: &mut ViewingOwner, now: Instant) -> bool {
 }
 
 pub(super) fn selected_identity(owner: &ViewingOwner) -> Option<Arc<VaultProcessViewingIdentity>> {
+    if owner.wallet_transition {
+        return None;
+    }
     owner
         .active_hidden
         .as_ref()
@@ -400,7 +407,8 @@ pub(super) fn selected_identity(owner: &ViewingOwner) -> Option<Arc<VaultProcess
 }
 
 pub(super) fn selection_mutation_pending(owner: &ViewingOwner) -> bool {
-    owner.pending.is_some()
+    owner.wallet_transition
+        || owner.pending.is_some()
         || owner.pending_hidden.is_some()
         || owner.closing_hidden.is_some()
         || network::mutation_pending(owner)
@@ -1371,6 +1379,10 @@ pub extern "C" fn vault_passphrase_context_close_commit(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_viewing_invalidate() -> VaultNativeStatus {
+    invalidate_viewing(None)
+}
+
+fn invalidate_viewing(switch_epoch: Option<u64>) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
     if cleanup_if_poisoned() {
         return VaultNativeStatus::Internal;
@@ -1379,6 +1391,18 @@ pub extern "C" fn vault_viewing_invalidate() -> VaultNativeStatus {
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let mut owner = healthy_lock()?;
         let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
+        if let Some(epoch) = switch_epoch {
+            if !owner.wallet_transition || owner.wallet_epoch != epoch {
+                return Err(VaultNativeStatus::ViewingStale);
+            }
+        } else {
+            owner.wallet = None;
+            owner.wallet_epoch = owner
+                .wallet_epoch
+                .checked_add(1)
+                .ok_or(VaultNativeStatus::Internal)?;
+            owner.wallet_transition = false;
+        }
         round_api::preflight_lifecycle_retirement(&owner, &session)?;
         network::invalidate_active(&mut owner);
         let changed = owner.pending.is_some()
@@ -1443,6 +1467,7 @@ pub extern "C" fn vault_viewing_invalidate() -> VaultNativeStatus {
             != 0;
         let pending = detached_round_payload
             || scan_pending
+            || owner.wallet_worker.strong_count() != 0
             || owner.export_worker_claims != 0
             || owner.round_worker_claims != 0
             || !round_api::finish_lifecycle_retirement(&mut owner, expected);
@@ -1462,6 +1487,8 @@ pub extern "C" fn vault_viewing_invalidate() -> VaultNativeStatus {
     .unwrap_or(Err(VaultNativeStatus::Internal))
     .unwrap_or_else(|status| status)
 }
+
+pub mod wallet_selection;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_viewing_status() -> VaultNativeStatus {

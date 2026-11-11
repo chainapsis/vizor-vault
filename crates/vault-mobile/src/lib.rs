@@ -81,6 +81,7 @@ pub use vault_api::{
     vault_custody_render_account, vault_custody_restore, vault_custody_validate,
     vault_custody_words,
 };
+pub use viewing_api::wallet_selection;
 pub use viewing_api::{
     VaultPassphraseContextBeginResult, VaultPassphraseContextCloseResult,
     VaultPassphraseContextStateResult, VaultViewingInstallResult,

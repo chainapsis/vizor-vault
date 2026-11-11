@@ -1216,9 +1216,14 @@ fn verify_inventory() {
         provenance["captureHeadAfterCasesBeforeProvenancePublication"]
     );
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // Bind frozen captures to their actual generating lockfile. Later native
+    // storage dependencies must neither rewrite historical provenance nor
+    // invalidate unchanged reference PCZT/signature interoperability tests.
     assert_eq!(
         provenance["cargoLockSha256"],
-        hex(&Sha256::digest(read(workspace.join("Cargo.lock"))))
+        hex(&Sha256::digest(read(
+            root.parent().unwrap().join("signing-round-capture.lock")
+        )))
     );
     let publication: Value = serde_json::from_slice(&read(
         workspace.join("fixtures/protocol-v1-publication.json"),

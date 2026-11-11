@@ -12,9 +12,11 @@ default = []
 # must construct authorization through their native, operation-bound boundary.
 test-authorization = []
 # Privileged direct-native surface. Only the mobile owner enables this feature.
-native-vault = ["dep:getrandom", "dep:bip39", "dep:subtle"]
+native-vault = ["dep:getrandom", "dep:bip39", "dep:subtle", "dep:argon2", "dep:chacha20poly1305"]
 
 [dependencies]
+argon2 = { version = "=0.5.3", default-features = false, features = ["zeroize"], optional = true }
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc", "zeroize"], optional = true }
 blake2b_simd = { version = "=1.0.5", default-features = false }
 zcash_spec = { version = "=0.2.1", default-features = false }
 bip39 = { version = "=2.2.2", default-features = false, features = ["zeroize", "alloc"], optional = true }

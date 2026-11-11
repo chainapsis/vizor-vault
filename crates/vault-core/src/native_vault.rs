@@ -623,6 +623,17 @@ impl VaultDraft {
 }
 
 impl VaultMaterial {
+    pub(crate) fn into_multi_wallet_entropy(self) -> Box<Zeroizing<[u8; 32]>> {
+        self.entropy
+    }
+
+    pub(crate) fn from_multi_wallet_entropy(
+        entropy: Box<Zeroizing<[u8; 32]>>,
+        network: NetworkId,
+    ) -> Self {
+        Self { entropy, network }
+    }
+
     pub const fn network(&self) -> NetworkId {
         self.network
     }

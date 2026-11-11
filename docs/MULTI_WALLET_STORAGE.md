@@ -1,0 +1,260 @@
+# Native multi-wallet storage contract
+
+This is the phase-one Rust contract. It is not a deployed format or a claim that
+the Swift/Kotlin stores, OS authentication, or Flutter flows are connected.
+The existing single-record app paths remain unchanged until their separately
+authorized replacement. There is no old-record import, migration, or fallback.
+QR messages, PCZTs, protocol hashes and BIP-39 passphrase derivation are unchanged.
+
+## Authorities and lifetime
+
+Native authenticated key access supplies a `RootRecord` for one protected action.
+It is a distinct type and encoding, never a seed payload or an input to the old
+80-byte seed validator. The root key must be read with fresh OS authorization for
+signing and phrase viewing. Rust cannot prove OS authorization or filesystem
+durability; the platform adapter owns those facts.
+
+`RootRecord`, `Passcode`, `WalletPlaintext`, selected keys and temporary derived
+keys own stable boxed zeroizing allocations. They have no Debug, Clone, serde,
+or raw-secret getter. Argon2 uses an explicitly owned zeroizing block workspace;
+the dependency's zeroize feature and ChaCha20-Poly1305 zeroize feature are enabled.
+This covers owned memory, not every compiler register or upstream temporary.
+
+The root, unsealed document, PIN candidates and plaintext entropy are
+operation-local. Only the chosen slot key and non-spending viewing identity may
+survive in an unlocked session. Retire the key at Lock, phone lock and selection
+change. A fresh root read is still necessary to recover the inner ciphertext.
+Do not cache both an unsealed slot and its selected key between actions.
+
+All integers below are unsigned big-endian. Length, reserved-byte and closed-tag
+checks are mandatory. Unknown encodings and authentication failures are storage
+errors, never empty storage or a passcode mismatch.
+
+## Protected root record: 64 bytes
+
+| Offset | Bytes | Meaning |
+| --- | --- | --- |
+| 0 | 8 | ASCII `VVMROOT1` |
+| 8 | 2 | Format 1 |
+| 10 | 6 | Zero reserved bytes |
+| 16 | 16 | Random nonzero store id |
+| 32 | 32 | Random nonzero root key |
+
+Generation fills the secret allocation directly with the platform RNG. The
+record relies on authenticated native protected storage, and its root must
+authenticate the separate document. A valid-looking root with a wrong key does
+not open that document. No mnemonic, seed fingerprint, account commitment or
+transaction network is encoded here. Native storage identities for this record
+must be separate from the old single-seed identities.
+
+## Storage document: 1,652 bytes
+
+Public header: 276 bytes. Encrypted body: 1,360 bytes. Final AEAD tag: 16 bytes.
+The public header is the exact outer AAD. The outer cipher is
+ChaCha20-Poly1305 with the root key and a fresh 12-byte CSPRNG nonce. RNG failure
+is terminal for preparation; there is no deterministic or constant-nonce fallback.
+
+| Header offset | Bytes | Meaning |
+| --- | --- | --- |
+| 0 | 8 | ASCII `VVMSTORE` |
+| 8 | 2 | Format 1 |
+| 10 | 2 | Zero reserved bytes |
+| 12 | 16 | Store id, equal to the authenticated root |
+| 28 | 8 | Document generation |
+| 36 | 16 | Random store-specific Argon2 salt |
+| 52 | 4 | Argon2 memory KiB |
+| 56 | 4 | Argon2 iterations |
+| 60 | 4 | Argon2 lanes |
+| 64 | 200 | Five slot metadata records, 40 bytes each |
+| 264 | 12 | Outer nonce |
+
+There is **no last-action field**. Zero occupied slots choose Welcome; one or
+more choose the passcode screen. `startup_hint` exposes an explicitly
+unauthenticated UI hint for pre-authentication rendering. It cannot authorize
+initialization or writes. In particular, a header claiming zero occupancy must
+not cause a valid existing file to be overwritten. Authenticate and classify
+the store before any mutation. Missing or malformed files are not an empty hint.
+
+The five inner ciphertexts occupy the body in slot order, 272 bytes each.
+
+### Slot metadata: 40 bytes
+
+| Relative offset | Bytes | Meaning |
+| --- | --- | --- |
+| 0 | 1 | Occupied: 0 or 1 |
+| 1 | 3 | Zero reserved bytes |
+| 4 | 16 | Random nonzero wallet id when occupied |
+| 20 | 8 | Slot generation |
+| 28 | 12 | Inner nonce |
+
+An empty slot has zero wallet id, nonce and ciphertext. Its generation is retained
+and incremented on deletion/reuse. An occupied slot has a positive generation;
+wallet ids are unique among occupied slots. Generation increments are checked;
+overflow fails rather than wrapping. Document generation increases on add,
+delete, PIN change and presentation rewrite, but not on an ordinary unlock.
+
+### Inner plaintext: 256 bytes
+
+| Relative offset | Bytes | Meaning |
+| --- | --- | --- |
+| 0 | 32 | BIP-39 entropy |
+| 32 | 2 | UTF-8 name length, 0 through 128 |
+| 34 | 128 | Name followed by zero padding; no control characters |
+| 162 | 1 | Avatar: 0 default, 1 through 15 catalog entries |
+| 163 | 1 | Confirmed/restored material marker, exactly 1 |
+| 164 | 1 | Setup origin: 0 unknown, 1 created, 2 restored |
+| 165 | 1 | Month present: 0 or 1 |
+| 166 | 7 | Optional ASCII `YYYY-MM`; zero when absent |
+| 173 | 83 | Zero reserved bytes |
+
+Plaintext is constructed only from already confirmed/restored `VaultMaterial`.
+It is not serialized through Dart. Its conversion back to material is explicit
+and uses the native-selected transaction network, not an encoded QR or store
+network. BIP-39 passphrase derivation continues to use the existing implementation.
+
+### PIN key derivation and inner AEAD
+
+PIN input is exactly six ASCII digits; leading zeroes are significant. No Unicode
+or keyboard normalization is performed.
+
+One Argon2id v0x13 invocation produces 160 bytes. Its associated data is the
+16-byte `VVSlotKeys-v1` label padded with three NUL bytes, followed by the 16-byte
+store id. Salt is the document's 16-byte random salt. Disjoint output ranges
+`[32*i, 32*(i+1))` define the five slot subkey domains. This uses Argon2's standard
+variable-length output; it adds no handwritten hash, curve primitive, or HKDF.
+
+The inner AAD is ASCII `vault.multi-wallet.slot.v1` plus NUL, store id, one-byte
+slot index, and the exact 40-byte slot metadata. ChaCha20-Poly1305 encrypts the
+256-byte payload with that slot subkey and fresh 12-byte CSPRNG nonce, producing
+256 bytes plus its complete 16-byte tag. Rewrites always obtain a new nonce.
+
+All occupied slots are checked, without selecting the first match. Zero
+authenticating slots means mismatch; exactly one valid payload is success;
+multiple matches mean a storage invariant error. An authenticated but malformed
+payload is also a storage error. Occupancy itself is intentionally public.
+Fixed traversal is not a claim of measured constant-time UI behavior.
+
+Provisional constants are centralized in `multi_wallet`:
+
+- Memory 65,536 KiB, iterations 3, lanes 1, output 160 bytes.
+- Only this exact parameter tuple is admitted. Files cannot request arbitrary
+  memory/work factors before being authenticated.
+- Memory/pass choices use RFC9106's constrained-memory recommendation as a
+  starting point, with one lane to bound mobile CPU parallelism. This is **not**
+  the RFC's exact recommended tuple and is **not** calibrated on either phone.
+  The user/Claude measurement must choose the final constants before delivery.
+
+Reference: [RFC9106](https://www.rfc-editor.org/rfc/rfc9106.html). Direct new pins
+are Argon2 0.5.3 and the already-resolved ChaCha20-Poly1305 0.11.0. They are optional
+under `native-vault`; the independent default signer graph does not gain them.
+
+## Mutations and durable publication
+
+Add checks every occupied slot for duplicate PINs, then uses only an empty slot.
+Duplicate recovery entropy with another PIN is allowed. Capacity is five.
+Remove must verify the target wallet id and slot generation and that exact
+wallet's PIN; it zeroes only that slot, preserving other slot records byte for
+byte. It never removes the root or calls the old whole-wallet removal path.
+
+PIN change verifies the old target credential and the new duplicate candidate
+as separate budgeted probes. Its action-local `PasscodeChange` holds plaintext
+until a valid new candidate can be prepared; native cancellation/lock must drop
+it. A changed document generation invalidates this preparation. Presentation
+rewrite also authenticates a fresh root and advances the target slot generation.
+
+These are detached in-memory candidates. The native single writer must verify
+the expected store/document generation and selection action under its commit
+gate, then write temp -> fsync -> replace -> directory fsync -> readback.
+`PendingWrite::acknowledge` requires exact readback and yields a
+`CommittedDocument`. Its content commitment binds all header metadata (with a
+zero placeholder outer nonce) and inner ciphertexts, not just a generation number.
+This prevents two divergent same-generation candidates sharing an ACK.
+`open_committed` may be used for an unchanged authenticated on-disk snapshot;
+unlock no longer requires rewriting a last-action preference.
+
+No new live selected key may be published before its exact content commitment
+has been confirmed. Rust verifies bytes/ownership; native must actually execute
+the durability protocol and fence Lock/late callbacks around the commit point.
+Unknown commit results block further mutation until verified. Initial root/file
+creation and reinstall-orphan classification remain phase-two responsibilities.
+
+## Global attempt policy
+
+`AttemptBudget` is pure logic, not an OS authentication substitute. Native calls
+`begin` only after successful OS authorization. OS cancellation before then
+changes nothing. `begin` conservatively reserves one guess and returns an
+`AttemptReservation`, which cannot probe. Native durably publishes its encrypted
+checkpoint and supplies exact readback to `acknowledge_reserved` to obtain the
+single-use `Attempt`. All unlock, duplicate, change and delete probes use it.
+
+A successful existing credential refunds only its own reservation, never old
+failures. An available duplicate candidate is a no-match probe and remains
+charged even if adding/changing the wallet succeeds. Refunding those probes
+would create an unlimited duplicate-check oracle. Historical failures decrease
+only with elapsed time. An interrupted reservation remains charged on restart.
+
+Provisional delay table: failures 1-5 add no wait, 6 adds 60 seconds, 7 adds five
+minutes, 8 adds fifteen minutes, and 9+ add one hour. One historical failure
+decays per elapsed hour. Delay is reserved before the probe. These values are
+central constants, not device measurements or a six-digit PIN strength claim.
+
+The native clock supplies milliseconds including sleep and a boot identity
+stable across process restarts. A new boot restarts the last checkpoint's
+remaining wait and discards unpersisted decay credit. Clock regression and
+arithmetic overflow fail closed. A missing record with occupied wallets starts
+at the maximum delay, never a fresh zero budget; a corrupt record is a storage
+error. Only genuinely empty storage may start fresh.
+
+Permit states distinguish reserved, claimed, finishing and revoked. A reserved cancellation
+may be conservatively abandoned and persisted; a claimed worker cannot be
+abandoned to release another probe. It must drain and settle. After KDF, result
+publication/mutation atomically transitions claimed to finishing, competing with
+budget-drop revocation. If revocation wins, no result or mutation is published.
+If finishing wins, cancellation must drain/settle that operation; it cannot revoke
+an already granted publication boundary. The native selection epoch still fences
+late UI/file publication. Settlement must be persisted before reporting results.
+
+### Attempt checkpoint: 128 bytes
+
+Twelve random nonce bytes precede 100 encrypted bytes and a 16-byte tag. The root
+key authenticates it with AAD `vault.multi-wallet.attempts.v1` (no trailing NUL).
+
+| Plaintext offset | Bytes | Meaning |
+| --- | --- | --- |
+| 0 | 8 | ASCII `VVMTRY01` |
+| 8 | 16 | Store id |
+| 24 | 16 | Boot identity |
+| 40 | 8 | Last observed milliseconds |
+| 48 | 4 | Historical/reserved failure count |
+| 52 | 8 | Last decay checkpoint |
+| 60 | 8 | Blocked-until milliseconds |
+| 68 | 8 | Reservation revision |
+| 76 | 1 | Pending reservation: 0 or 1 |
+| 77 | 23 | Zero reserved bytes |
+
+After authenticated restart a pending reservation stays charged, but no old
+permit can be reissued. This does not prevent malicious filesystem rollback by
+a compromised OS; that adversary is excluded. Native excludes counters, store,
+temp files and journals from backup/transfer in phase two.
+
+## Native Rust selection boundary
+
+The Rust-only `wallet_selection` API introduces no new C/JNI symbols yet.
+`begin_switch` drops the old selected key, advances a selection epoch, blocks
+publication, and discards the recovery draft. `poll_switch` reuses full existing
+viewing/session/round/scan/export retirement and waits for fresh-root read claims.
+The new wallet can publish only after exact document ACK and full drain.
+
+Action tickets bind the selected wallet/slot generation, selection epoch, network
+and activation epoch. A late result after Lock/switch/network change is stale.
+`prepare_remove` returns a pending write with that ticket; `commit_remove` consumes
+the exact ACK and retires the live owner, returning Pending until all claims drain.
+Native must not report removal success while Pending. Reusing a completed removal
+receipt is rejected. The removed UI itself is a phase-three concern and does not
+depend on the number of other wallets.
+
+Fresh-root read claims retain operation-local entropy until worker completion;
+their payload drops before the drain marker. Cancellation immediately revokes
+publication and blocks a new wallet until these workers erase their owners.
+Swift/Kotlin will additionally retire camera UI, native modals, OS prompts and
+platform request owners in phase two. Rust tests do not establish those facts.

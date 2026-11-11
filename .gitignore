@@ -43,6 +43,7 @@ artifacts/
 !/docs/PRODUCT_ACCEPTANCE.md
 !/docs/PRODUCT_UX.md
 !/docs/CORE_TRANSACTION_CONTRACT.md
+!/docs/MULTI_WALLET_STORAGE.md
 !/docs/TRANSPARENT_OPERATIONS.md
 !/docs/GOVERNANCE.md
 !/docs/BUILD.md
