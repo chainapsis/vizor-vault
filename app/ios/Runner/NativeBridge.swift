@@ -214,6 +214,7 @@ final class NativeBridge {
   private let multiWalletMutationLock = NSLock()
   private var multiWalletMutationEpoch: UInt64 = 1
   private var multiWalletBackgroundLockPending = false
+  private var multiWalletBackgroundLockAttemptInFlight = false
   private var multiWalletForegroundResumePending = false
   private var multiWalletCleanupFault = false
   private let retirements: IOSVaultRetirementRegistry
@@ -812,6 +813,11 @@ final class NativeBridge {
     return multiWalletBackgroundLockPending
   }
 
+  var testMultiWalletBackgroundLockHasCleanupFault: Bool {
+    precondition(Thread.isMainThread)
+    return multiWalletCleanupFault
+  }
+
   private var testPresentationSafe: (() -> Bool)?
   private var testCameraAuthorized: (() -> Bool)?
   private var testInventory: (() -> IOSVaultInventory)?
@@ -823,6 +829,7 @@ final class NativeBridge {
   private var testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)?
   var testMultiWalletBackgroundLock: (() throws -> Void)?
   var testMultiWalletBackgroundLockDidFinish: (() -> Void)?
+  var testMultiWalletBackgroundLockDeadline: (() -> TimeInterval)?
   var testRootReadInactivityDecision: ((Bool) -> Void)?
   var testUnifiedSelectedCleanupObserver: ((IOSUnifiedScanCommand.Selection, String, Bool) -> Void)?
   init(testVault: IOSVaultCoordinator, admission: IOSRustAdmission,
@@ -1080,14 +1087,33 @@ final class NativeBridge {
 
   private func lockMultiWalletAfterBackground() {
     precondition(Thread.isMainThread)
-    guard !multiWalletBackgroundLockPending else { return }
+    guard !multiWalletBackgroundLockPending else {
+      startMultiWalletBackgroundLockAttemptIfIdle()
+      return
+    }
     multiWalletBackgroundLockPending = true
-    let deadline = IOSMonotonicClock.now() + 120
     walletAttempt?.cancel()
     walletPasscodeChange?.cancel()
     multiWalletMutationLock.lock()
     multiWalletMutationEpoch &+= 1
     multiWalletMutationLock.unlock()
+    startMultiWalletBackgroundLockAttemptIfIdle()
+  }
+
+  /// Retains the process-local selection admission fence until command 6
+  /// actually drains. This command cannot publish custody files, so a timeout
+  /// remains a retryable selection drain rather than a global storage fault.
+  private func startMultiWalletBackgroundLockAttemptIfIdle() {
+    precondition(Thread.isMainThread)
+    guard multiWalletBackgroundLockPending,
+          !multiWalletBackgroundLockAttemptInFlight else { return }
+    multiWalletBackgroundLockAttemptInFlight = true
+    #if DEBUG
+    let deadline = testMultiWalletBackgroundLockDeadline?() ??
+      (IOSMonotonicClock.now() + 120)
+    #else
+    let deadline = IOSMonotonicClock.now() + 120
+    #endif
     func attempt() {
       rustQueue.async { [weak self] in
         guard let self else { return }
@@ -1099,6 +1125,7 @@ final class NativeBridge {
           try self.multiWallet.lock()
           #endif
           DispatchQueue.main.async {
+            self.multiWalletBackgroundLockAttemptInFlight = false
             self.multiWalletBackgroundLockPending = false
             let resume = self.multiWalletForegroundResumePending &&
               self.lifecycleGate.ticketIfActive() != nil
@@ -1111,14 +1138,17 @@ final class NativeBridge {
         } catch IOSVaultFailure.busy where IOSMonotonicClock.now() < deadline {
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { attempt() }
         } catch {
-          // A failed actual-background lock is a custody cleanup failure.
+          let retryableDrain = (error as? IOSVaultFailure) == .busy
           DispatchQueue.main.async {
-            self.multiWalletBackgroundLockPending = false
-            self.multiWalletForegroundResumePending = false
-            self.multiWalletCleanupFault = true
+            self.multiWalletBackgroundLockAttemptInFlight = false
+            // Keep only the selection-admission fence. Foreground activation
+            // retries the exact command-6 drain; no custody file write occurred.
+            let retry = retryableDrain && self.multiWalletForegroundResumePending &&
+              self.lifecycleGate.ticketIfActive() != nil
             #if DEBUG
             self.testMultiWalletBackgroundLockDidFinish?()
             #endif
+            if retry { self.startMultiWalletBackgroundLockAttemptIfIdle() }
           }
         }
       }
@@ -1763,6 +1793,7 @@ final class NativeBridge {
     preferenceDelivery?()
     guard !multiWalletBackgroundLockPending else {
       multiWalletForegroundResumePending = true
+      startMultiWalletBackgroundLockAttemptIfIdle()
       return
     }
     resumeCustodyAfterBackgroundLock()
