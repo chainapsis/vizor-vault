@@ -9,6 +9,7 @@ internal class AndroidCameraPermissionGate(private val gate: AndroidVaultStorage
     private class Pending(val ticket: Ticket, val owner: AndroidVaultStorageGate.Owner,
         var reply: ((Result<Boolean>) -> Unit)?) {
         var launched = false
+        var userLeaveHintConsumed = false
         var awaitingResume = false
         var deferred: Result<Boolean>? = null
         var revoked = false
@@ -44,6 +45,14 @@ internal class AndroidCameraPermissionGate(private val gate: AndroidVaultStorage
         val current = pending?.takeIf { it.launched && !it.revoked } ?: return@synchronized false
         current.launched = false
         current.awaitingResume = true
+        true
+    }
+
+    fun consumeExpectedUserLeaveHint(): Boolean = synchronized(lock) {
+        val current = pending?.takeIf {
+            it.launched && !it.revoked && !it.awaitingResume && !it.userLeaveHintConsumed
+        } ?: return@synchronized false
+        current.userLeaveHintConsumed = true
         true
     }
 

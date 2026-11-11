@@ -2294,6 +2294,10 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onUserLeaveHint() {
+        if (cameraPermission.consumeExpectedUserLeaveHint()) {
+            super.onUserLeaveHint()
+            return
+        }
         isForeground = false
         cameraPermission.background()
         vaultInspectEpoch += 1

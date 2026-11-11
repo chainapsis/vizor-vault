@@ -116,6 +116,28 @@ class MainActivityLaunchTest {
         assertTrue(shouldLockWalletForLifecycle(credentialTransition = false, cameraPermissionTransition = false))
     }
 
+    @Test fun expectedPermissionHintDoesNotExemptARealStopFromWalletLock() {
+        val storage = AndroidVaultStorageGate()
+        val permission = AndroidCameraPermissionGate(storage)
+        val ticket = permission.reserve {}
+        assertTrue(permission.markLaunched(ticket.requestCode))
+        assertTrue(permission.consumeExpectedUserLeaveHint())
+
+        assertTrue(shouldLockWalletForLifecycle(
+            credentialTransition = false,
+            cameraPermissionTransition = false,
+        ))
+        permission.background()
+        try {
+            storage.reserveRemoval()
+            fail("The OS permission callback still owns its exact custody ticket")
+        } catch (failure: VaultFailure) {
+            assertEquals(VaultFailureCode.BUSY, failure.code)
+        }
+        assertTrue(permission.complete(ticket.requestCode, false))
+        storage.reserveRemoval().close()
+    }
+
     @Test fun anotherNativeOperationDropsThePendingSetupNotice() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
         ReflectionHelpers.setField(activity, "pendingSetupInterruption", RecoverySetupInterruption.INTERRUPTED)

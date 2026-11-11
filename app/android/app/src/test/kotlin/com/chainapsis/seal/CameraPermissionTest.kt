@@ -29,6 +29,26 @@ class CameraPermissionTest {
         storage.reserveRemoval().close()
     }
 
+    @Test fun exactLaunchedPromptConsumesOnlyItsFirstUserLeaveHintBeforePause() {
+        val storage = AndroidVaultStorageGate()
+        val permission = AndroidCameraPermissionGate(storage)
+        val replies = mutableListOf<Result<Boolean>>()
+        val ticket = permission.reserve(replies::add)
+
+        assertFalse(permission.consumeExpectedUserLeaveHint())
+        assertTrue(permission.markLaunched(ticket.requestCode))
+        assertTrue(permission.consumeExpectedUserLeaveHint())
+        assertFalse(permission.consumeExpectedUserLeaveHint())
+        assertTrue(permission.pauseForSystemPrompt())
+        assertFalse(permission.consumeExpectedUserLeaveHint())
+        assertTrue(permission.complete(ticket.requestCode, true))
+        assertTrue(replies.isEmpty())
+        assertTrue(permission.resumeFromSystemPrompt())
+        assertEquals(listOf(true), replies.map { it.getOrThrow() })
+        assertFalse(permission.consumeExpectedUserLeaveHint())
+        storage.reserveRemoval().close()
+    }
+
     @Test fun secondPauseRevokesTheConsumedPromptAuthority() {
         val storage = AndroidVaultStorageGate()
         val permission = AndroidCameraPermissionGate(storage)
