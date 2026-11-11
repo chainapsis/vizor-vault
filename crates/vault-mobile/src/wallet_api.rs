@@ -94,6 +94,7 @@ enum Publication {
     Failure(MultiWalletError, Option<Authorization>),
 }
 struct Prepared {
+    remaining_delay_ms: u64,
     original_document: Vec<u8>,
     document: Vec<u8>,
     counter: Vec<u8>,
@@ -614,11 +615,13 @@ fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             Publication::Removal(removal) => removal.bytes().to_vec(),
             _ => reserved.snapshot,
         };
-        let result = response(PENDING, 0, handle, &counter, &staged, &[]);
+        let remaining_delay_ms = reserved.budget.remaining_delay_ms();
+        let result = response(PENDING, remaining_delay_ms, handle, &counter, &staged, &[]);
         publish(
             epoch,
             handle,
             Entry::Prepared(Prepared {
+                remaining_delay_ms,
                 original_document,
                 document: staged,
                 counter,
@@ -751,7 +754,14 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 }
                 clear_claim(epoch);
                 let (code, wait) = outcome(&error);
-                return Ok(response(code, wait, token, &[], &[], &[]));
+                return Ok(response(
+                    code,
+                    wait.max(prepared.remaining_delay_ms),
+                    token,
+                    &[],
+                    &[],
+                    &[],
+                ));
             }
             Publication::Removal(removal) => {
                 let mut removal = removal.acknowledge(f[1])?;
@@ -857,6 +867,7 @@ fn finish_addition(
             epoch,
             handle,
             Entry::Prepared(Prepared {
+                remaining_delay_ms: 0,
                 original_document: f[1].to_vec(),
                 document: bytes,
                 counter: auth.counter,
@@ -1012,6 +1023,14 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             &[],
             &selection::binding(network_read_token(f[6])?)?,
         )),
+        15 => Ok(response(
+            OK,
+            0,
+            EMPTY_TOKEN,
+            &[],
+            &[],
+            &selection::session()?,
+        )),
         11 => {
             let value = selection::presentation()?;
             Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], value.as_slice()))
@@ -1037,8 +1056,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 if name.len() > 128 || name.chars().any(char::is_control) || *avatar > 15 {
                     return Err(MultiWalletError::InvalidInput);
                 }
-                let action =
-                    selection::begin_action().map_err(|_| MultiWalletError::StaleSelection)?;
+                let action = selection::begin_presentation_action(f[6])?;
                 let replacement =
                     selection::rewrite_presentation(&action, &mut document, name, *avatar)?;
                 let write = document.prepare_write(&root)?;
@@ -1048,6 +1066,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     epoch,
                     handle,
                     Entry::Prepared(Prepared {
+                        remaining_delay_ms: 0,
                         original_document: f[1].to_vec(),
                         document: bytes.clone(),
                         counter: f[2].to_vec(),
@@ -1124,6 +1143,7 @@ mod tests {
     use super::*;
     struct Reply {
         code: u32,
+        wait: u64,
         token: Vec<u8>,
         counter: Vec<u8>,
         doc: Vec<u8>,
@@ -1156,6 +1176,7 @@ mod tests {
         };
         Reply {
             code,
+            wait: u64::from_be_bytes(bytes[4..12].try_into().unwrap()),
             token,
             counter: next(),
             doc: next(),
@@ -1473,6 +1494,23 @@ mod tests {
         assert_eq!(cached.status, VaultNativeStatus::Ok);
         assert_eq!(cached.requires_read, 0);
         assert_eq!(
+            call(
+                5,
+                [
+                    &root,
+                    &added.doc,
+                    &[],
+                    &[],
+                    &[],
+                    &[],
+                    &cached.token.bytes,
+                    &[]
+                ]
+            )
+            .code,
+            STALE
+        );
+        assert_eq!(
             call(13, [&[], &[], &[], &[], &[], &[], &cached.token.bytes, &[]]).code,
             OK
         );
@@ -1762,6 +1800,11 @@ mod tests {
                     [&[], &checked.doc, &disk, &[], &[], &[], &checked.token, &[]],
                 );
                 assert_eq!(done.code, MISMATCH);
+                assert_eq!(
+                    done.wait,
+                    if offset == 4 { 60_000 } else { 0 },
+                    "the triggering wrong PIN carries its committed remaining wait"
+                );
             }
             let now = at(boot, start);
             let delayed = call(2, [&root, &added.doc, &disk, &[], &[], &now, &[], &[1]]);
@@ -2203,7 +2246,7 @@ mod tests {
                         &[],
                         b"Public fixture",
                         &[],
-                        &[],
+                        &call(15, [&[]; 8]).extra,
                         &[2],
                     ],
                 )
@@ -2275,7 +2318,7 @@ mod tests {
                             &[],
                             b"Public fixture",
                             &[],
-                            &[],
+                            &call(15, [&[]; 8]).extra,
                             &[2],
                         ],
                     )
@@ -2315,7 +2358,7 @@ mod tests {
                 &[],
                 b"Public fixture",
                 &[],
-                &[],
+                &call(15, [&[]; 8]).extra,
                 &[2],
             ],
         );
@@ -2462,7 +2505,7 @@ mod tests {
                 &[],
                 b"name\t",
                 &[],
-                &[],
+                &call(15, [&[]; 8]).extra,
                 &[2],
             ],
         );
@@ -2741,7 +2784,7 @@ mod tests {
                 &[],
                 &[],
                 &clock,
-                &[],
+                &call(15, [&[]; 8]).extra,
                 &[6],
             ],
         );
@@ -2811,8 +2854,41 @@ mod tests {
         assert_eq!(done.code, OK);
         let shown = call(11, [&[]; 8]);
         assert_eq!(shown.code, OK);
-        assert_eq!(&shown.extra[132..], b"\x02\x012026-11");
+        assert_eq!(&shown.extra[132..141], b"\x02\x012026-11");
         assert!(!crate::vault_api::has_draft(Instant::now()));
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn stale_editor_session_cannot_mutate_even_the_same_reopened_slot() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let old = call(15, [&[]; 8]).extra;
+        assert_eq!(old.len(), 8);
+        assert_eq!(&call(11, [&[]; 8]).extra[141..], old.as_slice());
+        call(6, [&[]; 8]);
+        let (_, done) = round(&root, &added.doc, &added.counter, b"012345", &[], 1, &[]);
+        assert_eq!(done.code, OK);
+        assert_ne!(call(15, [&[]; 8]).extra, old);
+        let stale = call(
+            12,
+            [
+                &root,
+                &added.doc,
+                &added.counter,
+                &[],
+                b"Old",
+                &[],
+                &old,
+                &[1],
+            ],
+        );
+        assert_eq!(stale.code, STALE);
+        assert_eq!(call(11, [&[]; 8]).extra[0], 0);
         call(6, [&[]; 8]);
     }
 
@@ -2844,7 +2920,7 @@ mod tests {
                 &[],
                 b"Public fixture",
                 &[],
-                &[],
+                &call(15, [&[]; 8]).extra,
                 &[3],
             ],
         );

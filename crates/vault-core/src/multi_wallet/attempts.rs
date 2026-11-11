@@ -121,6 +121,12 @@ impl AttemptBudget {
         self.failures
     }
 
+    /// Remaining conservative wait at the last authenticated clock checkpoint.
+    /// Read-only: publishing a wrong-PIN result does not reserve another probe.
+    pub fn remaining_delay_ms(&self) -> u64 {
+        self.blocked_until.saturating_sub(self.clock.milliseconds)
+    }
+
     fn advance(&mut self, now: Clock) -> Result<(), MultiWalletError> {
         if now.boot != self.clock.boot || now.milliseconds < self.clock.milliseconds {
             let remaining = self.blocked_until.saturating_sub(self.clock.milliseconds);

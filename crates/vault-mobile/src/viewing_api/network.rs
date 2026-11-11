@@ -77,6 +77,7 @@ struct PendingSwitch {
     opened_at: Instant,
     source_epoch: u64,
     source_generation: u64,
+    source_wallet_epoch: u64,
     target: NetworkId,
     custody_generation: [u8; 32],
     identity: Option<Arc<VaultProcessViewingIdentity>>,
@@ -90,6 +91,7 @@ pub(super) struct ViewingNetworkState {
     active_custody_generation: Option<[u8; 32]>,
     caches: [Option<CachedBase>; 2],
     pending: Option<PendingSwitch>,
+    expired: Option<Zeroizing<[u8; HANDLE_BYTES]>>,
 }
 
 pub(super) fn cache_installed(owner: &mut ViewingOwner) {
@@ -101,6 +103,17 @@ pub(super) fn cache_installed(owner: &mut ViewingOwner) {
             custody_generation,
             identity: Arc::clone(identity),
         });
+    }
+}
+
+pub(super) fn expire_pending(owner: &mut ViewingOwner) {
+    if let Some(pending) = owner.network.pending.as_mut()
+        && pending.opened_at.elapsed() >= INSTALL_TIMEOUT
+    {
+        pending.cancelled = true;
+        if !pending.preparing {
+            owner.network.expired = owner.network.pending.take().map(|value| value.token);
+        }
     }
 }
 
@@ -274,11 +287,13 @@ pub unsafe extern "C" fn vault_network_switch_begin(
         let requires_read =
             identity.is_none() || (owner.active_hidden.is_some() && hidden_identity.is_none());
         let token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
+        owner.network.expired = None;
         owner.network.pending = Some(PendingSwitch {
             token: Zeroizing::new(token),
             opened_at: Instant::now(),
             source_epoch: ACTIVATION_EPOCH.load(Ordering::Acquire),
             source_generation: owner.generation,
+            source_wallet_epoch: owner.wallet_epoch,
             target,
             custody_generation: generation,
             identity,
@@ -325,6 +340,7 @@ fn check_pending(
     if pending.cancelled
         || pending.source_epoch != ACTIVATION_EPOCH.load(Ordering::Acquire)
         || pending.source_generation != owner.generation
+        || pending.source_wallet_epoch != owner.wallet_epoch
     {
         return Err(VaultNativeStatus::ViewingStale);
     }
@@ -336,8 +352,16 @@ fn check_pending(
 
 /// Only the exact, live network intent may inspect the selected slot while its
 /// activation is pending. Other wallet actions retain the ordinary mutation fence.
+pub(super) fn permits_selected_binding(owner: &ViewingOwner, token: VaultNativeToken) -> bool {
+    check_pending(owner, token).is_ok()
+}
+
 pub(super) fn permits_selected_read(owner: &ViewingOwner, token: VaultNativeToken) -> bool {
-    check_pending(owner, token).is_ok_and(|pending| !pending.preparing)
+    check_pending(owner, token).is_ok_and(|pending| {
+        !pending.preparing
+            && (pending.identity.is_none()
+                || (owner.active_hidden.is_some() && pending.hidden_identity.is_none()))
+    })
 }
 
 struct PreparationGuard {
@@ -455,7 +479,16 @@ pub unsafe extern "C" fn vault_network_switch_prepare(
         pending.preparing = false;
         guard.completed = true;
         if let Err(status) = check_pending(&owner, token) {
-            owner.network.pending = None;
+            if owner
+                .network
+                .pending
+                .as_ref()
+                .is_some_and(|pending| pending.opened_at.elapsed() >= INSTALL_TIMEOUT)
+            {
+                owner.network.expired = owner.network.pending.take().map(|value| value.token);
+            } else {
+                owner.network.pending = None;
+            }
             return Err(status);
         }
         let (identity, hidden_identity) = identities?;
@@ -476,6 +509,17 @@ pub extern "C" fn vault_network_switch_cancel(token: VaultNativeToken) -> VaultN
     }
     catch_unwind(|| {
         let mut owner = healthy_lock()?;
+        if owner.network.pending.is_none()
+            && owner
+                .network
+                .expired
+                .as_ref()
+                .is_some_and(|old| **old == token.bytes)
+        {
+            owner.network.expired = None;
+            return Ok(VaultNativeStatus::Ok);
+        }
+
         let pending = owner
             .network
             .pending
@@ -785,6 +829,28 @@ mod tests {
     }
 
     #[test]
+    fn pending_network_binding_rejects_a_replaced_wallet_session() {
+        let _guard = crate::global_c_abi_test_guard();
+        let _mainnet = install_mainnet();
+        let target = begin(NetworkId::Testnet, &[1; 32]);
+        {
+            let mut owner = owner().lock().unwrap();
+            owner.wallet_epoch += 1;
+        }
+        let owner = healthy_lock().unwrap();
+        assert_eq!(
+            check_pending(&owner, target.token).err(),
+            Some(VaultNativeStatus::ViewingStale)
+        );
+        assert!(!permits_selected_binding(&owner, target.token));
+        drop(owner);
+        assert_eq!(
+            vault_network_switch_cancel(target.token),
+            VaultNativeStatus::Ok
+        );
+    }
+
+    #[test]
     fn network_expired_staging_does_not_change_the_prior_context() {
         let _guard = crate::global_c_abi_test_guard();
         let _mainnet = install_mainnet();
@@ -800,7 +866,7 @@ mod tests {
             .opened_at = Instant::now() - INSTALL_TIMEOUT;
         assert_eq!(
             vault_network_switch_commit(target.token),
-            VaultNativeStatus::Expired
+            VaultNativeStatus::InvalidLease
         );
         assert_eq!(
             vault_network_switch_cancel(target.token),
@@ -808,6 +874,13 @@ mod tests {
         );
         assert_eq!(vault_network_state().epoch, epoch);
         assert_eq!(vault_viewing_status(), VaultNativeStatus::Ok);
+        assert!(owner().lock().unwrap().network.pending.is_none());
+        let fresh = begin(NetworkId::Testnet, &[1; 32]);
+        assert_eq!(fresh.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            vault_network_switch_cancel(fresh.token),
+            VaultNativeStatus::Ok
+        );
     }
 
     #[test]

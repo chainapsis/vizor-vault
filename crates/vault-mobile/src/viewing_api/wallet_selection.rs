@@ -220,7 +220,9 @@ fn action_scope_is_current(owner: &ViewingOwner, scope: ReadScope) -> bool {
                 && owner.active_hidden.is_none()
                 && !network::mutation_pending(owner)
                 && owner.pending_hidden.as_ref().is_some_and(|pending| {
-                    *pending.token == token.bytes && pending.authorization.is_some()
+                    *pending.token == token.bytes
+                        && pending.authorization.is_some()
+                        && pending.opened_at.elapsed() < INSTALL_TIMEOUT
                 })
         }
         ReadScope::Ordinary => !selection_mutation_pending(owner),
@@ -426,13 +428,28 @@ pub fn finish_passcode_change(
 /// Presentation is selected-wallet scoped and never contains entropy. It is cleared with
 /// the selected key; callers cannot read another slot or a hidden-wallet alias.
 pub(crate) fn binding(token: Option<VaultNativeToken>) -> Result<[u8; 32], MultiWalletError> {
-    let action = begin_scoped_action(token).map_err(|_| MultiWalletError::StaleSelection)?;
+    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    let permitted = match token {
+        Some(token) => {
+            !selection_transition_pending(&owner)
+                && network::permits_selected_binding(&owner, token)
+        }
+        None => !selection_mutation_pending(&owner),
+    };
+    if !permitted {
+        return Err(MultiWalletError::StaleSelection);
+    }
+    let selected = owner
+        .wallet
+        .as_ref()
+        .ok_or(MultiWalletError::StaleSelection)?
+        .selection();
     let mut bytes = [0; 32];
-    bytes[..16].copy_from_slice(&action.selection.store_id());
-    bytes[16..].copy_from_slice(&action.selection.wallet_id());
+    bytes[..16].copy_from_slice(&selected.store_id());
+    bytes[16..].copy_from_slice(&selected.wallet_id());
     Ok(bytes)
 }
-pub(crate) fn presentation() -> Result<Zeroizing<[u8; 141]>, MultiWalletError> {
+pub(crate) fn presentation() -> Result<Zeroizing<[u8; 149]>, MultiWalletError> {
     let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
     if selection_mutation_pending(&owner) || owner.active_hidden.is_some() {
         return Err(MultiWalletError::StaleSelection);
@@ -441,7 +458,27 @@ pub(crate) fn presentation() -> Result<Zeroizing<[u8; 141]>, MultiWalletError> {
         .wallet
         .as_ref()
         .ok_or(MultiWalletError::StaleSelection)?;
-    Ok(Zeroizing::new(*wallet.presentation()))
+    let mut bytes = Zeroizing::new([0; 149]);
+    bytes[..141].copy_from_slice(wallet.presentation());
+    bytes[141..].copy_from_slice(&owner.wallet_epoch.to_le_bytes());
+    Ok(bytes)
+}
+
+/// A process-local selection session, not a wallet identifier. Hidden viewing contexts
+/// share the selected slot but never permit presentation mutation.
+pub(crate) fn session() -> Result<[u8; 8], MultiWalletError> {
+    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    if selection_mutation_pending(&owner) || owner.wallet.is_none() {
+        return Err(MultiWalletError::StaleSelection);
+    }
+    Ok(owner.wallet_epoch.to_le_bytes())
+}
+pub(crate) fn begin_presentation_action(expected: &[u8]) -> Result<WalletAction, MultiWalletError> {
+    let action = begin_action().map_err(|_| MultiWalletError::StaleSelection)?;
+    if expected != action.epoch.to_le_bytes() {
+        return Err(MultiWalletError::StaleSelection);
+    }
+    Ok(action)
 }
 
 pub(crate) fn rewrite_presentation(

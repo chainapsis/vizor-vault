@@ -88,6 +88,7 @@ pub(super) struct HiddenAuthorization {
 }
 
 struct PendingHiddenContext {
+    opened_at: Instant,
     token: Zeroizing<[u8; HANDLE_BYTES]>,
     target_generation: u64,
     authorization: Option<Arc<HiddenAuthorization>>,
@@ -335,7 +336,19 @@ pub(super) fn owner() -> &'static Mutex<ViewingOwner> {
 pub(super) fn healthy_lock()
 -> Result<std::sync::MutexGuard<'static, ViewingOwner>, VaultNativeStatus> {
     crate::ensure_custody_healthy()?;
-    owner().lock().map_err(|_| VaultNativeStatus::Internal)
+    let mut guard = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
+    if guard
+        .pending_hidden
+        .as_ref()
+        .is_some_and(|pending| pending.opened_at.elapsed() >= INSTALL_TIMEOUT)
+    {
+        // Revoke the authorization as well as read admission. In-flight workers
+        // keep their own bounded claim but cannot publish through a retired token.
+        guard.pending_hidden = None;
+        guard.generation = guard.generation.wrapping_add(1);
+    }
+    network::expire_pending(&mut guard);
+    Ok(guard)
 }
 
 pub(super) fn is_poisoned() -> bool {
@@ -908,6 +921,7 @@ pub extern "C" fn vault_passphrase_context_begin() -> VaultPassphraseContextBegi
         }
         let target_generation = owner.generation.wrapping_add(1);
         owner.pending_hidden = Some(PendingHiddenContext {
+            opened_at: Instant::now(),
             token: Zeroizing::new(token),
             target_generation,
             authorization: None,
@@ -1808,6 +1822,33 @@ mod tests {
                 second.len(),
             )
         }
+    }
+
+    #[test]
+    fn expired_passphrase_scope_retires_authorization_before_a_protected_read() {
+        let _serial = crate::global_c_abi_test_guard();
+        reset_for_test();
+        let payload = payload();
+        crate::install_viewing_for_test(&payload);
+        let begun = vault_passphrase_context_begin();
+        assert_eq!(begun.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            submit(begun.context, b"public fixture", b"public fixture"),
+            VaultNativeStatus::Ok
+        );
+        {
+            let mut owner = healthy_lock().unwrap();
+            owner.pending_hidden.as_mut().unwrap().opened_at = Instant::now() - INSTALL_TIMEOUT;
+        }
+        let owner = healthy_lock().unwrap();
+        assert!(owner.pending_hidden.is_none());
+        assert!(owner.base_ready.is_some());
+        drop(owner);
+        assert_eq!(
+            submit(begun.context, b"a", b"a"),
+            VaultNativeStatus::ViewingStale
+        );
+        reset_for_test();
     }
 
     fn open_hidden(payload: &[u8], first: &[u8], second: &[u8]) -> VaultNativeToken {
