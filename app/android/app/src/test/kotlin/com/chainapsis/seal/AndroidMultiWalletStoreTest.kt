@@ -366,6 +366,28 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
+    @Test
+    fun networkEntryForwardsOnlyItsExactTokenToTheSelectedWalletRead() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val networkToken = ByteArray(32) { 0x24 }
+        fixture.native.networkPreparation = { token, payload ->
+            assertArrayEquals(networkToken, token)
+            assertArrayEquals(fixture.native.expected, payload)
+            0
+        }
+
+        fixture.finishRead(fixture.store.prepareNetworkEntry(networkToken)).fill(0)
+        fixture.finishRead(fixture.store.preparePhraseReveal(ByteArray(32) { 0x31 })).fill(0)
+        fixture.finishRead(fixture.store.prepareSigning(ByteArray(32) { 0x32 })).fill(0)
+
+        assertEquals(3, fixture.wallet.selectedReadNetworkTokens.size)
+        assertArrayEquals(networkToken, fixture.wallet.selectedReadNetworkTokens[0])
+        assertTrue(fixture.wallet.selectedReadNetworkTokens[1].isEmpty())
+        assertTrue(fixture.wallet.selectedReadNetworkTokens[2].isEmpty())
+        fixture.close()
+    }
+
     private fun activeLifetime(): AndroidVaultLifetime = AndroidVaultLifetime { 1_000 }.also {
         it.resume()
     }
@@ -377,7 +399,8 @@ class AndroidMultiWalletStoreTest {
 
     private inner class Fixture(private val directory: Path) : AutoCloseable {
         val keys = SoftwareRootKeys()
-        val wallet = ScriptedWalletNative()
+        val native = SyntheticVaultNative()
+        val wallet = ScriptedWalletNative(native.expected)
         private val gate = AndroidVaultStorageGate()
         private val owner = gate.reserveOwner()
         var files = files(directory)
@@ -434,6 +457,17 @@ class AndroidMultiWalletStoreTest {
             }
         }
 
+        fun finishRead(prepared: VaultProtectedRead): ByteArray {
+            val lifetime = activeLifetime()
+            val ticket = lifetime.reserve()
+            return try {
+                prepared.finish(prepared.cipher, lifetime, ticket)
+            } finally {
+                lifetime.cancel(ticket)
+                prepared.close()
+            }
+        }
+
         fun expectActionFailure(code: VaultFailureCode, kind: Int) {
             expect(code) { finishAction(kind) }
         }
@@ -451,6 +485,7 @@ class AndroidMultiWalletStoreTest {
             owner,
             keys,
             files,
+            native,
             wallet = wallet,
             clock = { CLOCK.copyOf() },
             lockAdmission = WalletLockAdmission(),
@@ -512,7 +547,7 @@ class AndroidMultiWalletStoreTest {
         )
     }
 
-    private class ScriptedWalletNative : WalletNativeClient {
+    private class ScriptedWalletNative(private val selectedPayload: ByteArray) : WalletNativeClient {
         val root = ByteArray(64) { index -> (index + 1).toByte() }
         val nextCounter = ByteArray(128) { 0x31 }
         var nextReserveOutcome = 0
@@ -527,6 +562,7 @@ class AndroidMultiWalletStoreTest {
         var lastReserveCounter: ByteArray? = null
         var lastCancelProof: ByteArray? = null
         var requireProofForCancel = false
+        val selectedReadNetworkTokens = mutableListOf<ByteArray>()
         private var generation = 0
 
         override fun call(command: Int, vararg supplied: ByteArray): WalletReply = when (command) {
@@ -543,6 +579,10 @@ class AndroidMultiWalletStoreTest {
             }
             3 -> prepare(supplied)
             4 -> acknowledge()
+            5 -> {
+                selectedReadNetworkTokens.add(supplied.getOrNull(6)?.copyOf() ?: ByteArray(0))
+                reply(extra = selectedPayload.copyOf())
+            }
             8 -> reply(outcome = validationOutcome)
             else -> throw AssertionError("Unexpected wallet command $command")
         }

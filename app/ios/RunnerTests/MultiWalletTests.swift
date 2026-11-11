@@ -2058,6 +2058,50 @@ final class MultiWalletTests: XCTestCase {
       "An exact unchanged-document proof must avoid locking the old selection")
   }
 
+  func testPendingOrCancelledNetworkReadNeverBecomesCustodyCorruption() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-network-read-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = IOSMultiWalletStore(
+      files: files(directory), roots: IOSWalletRootStore(keychain: MultiWalletRoot64Keychain()))
+    try store.prepareEmptyStore()
+    var indices = Data(repeating: 0, count: 48)
+    indices[47] = 102
+    let draft = indices.withUnsafeBytes { vault_custody_restore($0.baseAddress, $0.count) }
+    assertOK(try store.addDraft(
+      pin: pin([1, 2, 3, 4, 5, 6]), draftToken: draft.lease,
+      answers: .restoredDraft(), metadata: Data([2]) + Data("2026-11".utf8),
+      context: LAContext(), current: { true }))
+    let binding = try store.selectedBinding()
+    XCTAssertEqual(binding.withUnsafeBytes {
+      vault_network_bind_current($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+    }, 0)
+    let target: UInt32 = vault_network_state().network == 1 ? 2 : 1
+    let pending = binding.withUnsafeBytes {
+      vault_network_switch_begin(target, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+    }
+    XCTAssertEqual(pending.status, 0)
+    let token = withUnsafeBytes(of: pending.token) { Data($0) }
+    var bodies = 0
+    XCTAssertThrowsError(try store.withSelectedPayload(context: LAContext(), current: { true }) { _ in
+      bodies += 1
+    }) { XCTAssertEqual($0 as? IOSVaultFailure, .cancelled) }
+    XCTAssertNoThrow(try store.withSelectedPayload(
+      context: LAContext(), current: { true }, networkToken: token) { _ in bodies += 1 })
+    XCTAssertEqual(vault_network_switch_cancel(pending.token), 0)
+    XCTAssertThrowsError(try store.withSelectedPayload(
+      context: LAContext(), current: { true }, networkToken: token) { _ in bodies += 1
+    }) { XCTAssertEqual($0 as? IOSVaultFailure, .cancelled) }
+    XCTAssertNoThrow(try store.withSelectedPayload(context: LAContext(), current: { true }) { _ in
+      bodies += 1
+    })
+    XCTAssertEqual(bodies, 2)
+    XCTAssertEqual(try store.selectedBinding(), binding,
+      "A definitely-unwritten stale read must leave the selected wallet usable")
+  }
+
   func testSelectedPayloadHandoffEndsAfterKeychainCopyAndBorrowedPayloadLivesThroughBody() throws {
     XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
     defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }

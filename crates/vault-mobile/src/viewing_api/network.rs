@@ -334,6 +334,12 @@ fn check_pending(
     Ok(pending)
 }
 
+/// Only the exact, live network intent may inspect the selected slot while its
+/// activation is pending. Other wallet actions retain the ordinary mutation fence.
+pub(super) fn permits_selected_read(owner: &ViewingOwner, token: VaultNativeToken) -> bool {
+    check_pending(owner, token).is_ok_and(|pending| !pending.preparing)
+}
+
 struct PreparationGuard {
     token: VaultNativeToken,
     completed: bool,

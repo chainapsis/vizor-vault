@@ -1332,8 +1332,8 @@ final class IOSMultiWalletStore {
     }
   }
 
-  func selectedBinding() throws -> Data {
-    let reply = try IOSWalletNative.call(13)
+  func selectedBinding(networkToken: Data = Data()) throws -> Data {
+    let reply = try IOSWalletNative.call(13, token: networkToken)
     defer { reply.close() }
     guard reply.outcome == IOSWalletOutcome.ok.rawValue, reply.extraCount == 32 else {
       throw reply.outcome == IOSWalletOutcome.stale.rawValue ? IOSVaultFailure.cancelled : .storage
@@ -1347,6 +1347,7 @@ final class IOSMultiWalletStore {
     context: LAContext,
     current: @escaping () -> Bool,
     protectedReadCompleted: () -> Void = {},
+    networkToken: Data = Data(),
     _ body: (UnsafeBufferPointer<UInt8>) throws -> T
   ) throws -> T {
     let snapshot = try files.snapshot()
@@ -1355,10 +1356,14 @@ final class IOSMultiWalletStore {
       context: context, protectedReadCompleted: protectedReadCompleted
     ) { root in
       guard current() else { throw IOSVaultFailure.cancelled }
-      let selected = try IOSWalletNative.call(5, root: root, document: document)
+      let selected = try IOSWalletNative.call(5, root: root, document: document, token: networkToken)
       defer { selected.close() }
-      guard selected.outcome == IOSWalletOutcome.ok.rawValue,
-            selected.extraCount == IOSVaultQueries.payloadBytes else {
+      // Revoked selection authority is not evidence of damaged custody on disk.
+      guard let outcome = IOSWalletOutcome(rawValue: selected.outcome) else {
+        throw IOSVaultFailure.native
+      }
+      guard outcome == .ok else { throw Self.failure(for: outcome) }
+      guard selected.extraCount == IOSVaultQueries.payloadBytes else {
         throw IOSVaultFailure.custodyCorrupt
       }
       return try selected.withExtra { payload in

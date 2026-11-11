@@ -1178,8 +1178,15 @@ private final class IOSVaultStore {
         endRead()
       }
       do {
+        let networkToken: Data
+        if case .networkEntry(let token) = intent {
+          networkToken = withUnsafeBytes(of: token) { Data($0) }
+        } else {
+          networkToken = Data()
+        }
         return try multiWallet.withSelectedPayload(
-          context: context, current: isCurrent, protectedReadCompleted: finishRead
+          context: context, current: isCurrent, protectedReadCompleted: finishRead,
+          networkToken: networkToken
         ) { payload in
           diagnostics?.mark("protected-postcheck")
           diagnostics?.mark("protected-payload")
@@ -2485,7 +2492,8 @@ final class IOSVaultCoordinator {
         let observed = targetStore.multiWallet.observation()
         if let generation = scope.generation {
           guard observed.state == .locked,
-                try targetStore.multiWallet.selectedBinding() == generation
+                try targetStore.multiWallet.selectedBinding(
+                  networkToken: withUnsafeBytes(of: token) { Data($0) }) == generation
           else { throw IOSVaultFailure.custodyCorrupt }
         } else if observed.state != .empty { throw IOSVaultFailure.custodyCorrupt }
         let status = admission.transition { vault_network_switch_commit(token) }

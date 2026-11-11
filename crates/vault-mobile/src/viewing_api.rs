@@ -407,11 +407,14 @@ pub(super) fn selected_identity(owner: &ViewingOwner) -> Option<Arc<VaultProcess
 }
 
 pub(super) fn selection_mutation_pending(owner: &ViewingOwner) -> bool {
+    selection_transition_pending(owner) || network::mutation_pending(owner)
+}
+
+pub(super) fn selection_transition_pending(owner: &ViewingOwner) -> bool {
     owner.wallet_transition
         || owner.pending.is_some()
         || owner.pending_hidden.is_some()
         || owner.closing_hidden.is_some()
-        || network::mutation_pending(owner)
 }
 
 pub(super) fn snapshot() -> Result<ViewingSnapshot, VaultNativeStatus> {

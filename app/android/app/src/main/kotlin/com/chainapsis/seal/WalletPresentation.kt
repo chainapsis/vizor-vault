@@ -53,7 +53,10 @@ internal class WalletPresentation(
             return WalletPresentation(name.takeIf { it.isNotEmpty() }, avatar, origin, month)
         }
 
-        fun binding(): ByteArray = WalletNative.call(13).use {
+        fun binding(networkToken: ByteArray = ByteArray(0)): ByteArray = WalletNative.call(
+            13, ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0),
+            ByteArray(0), networkToken
+        ).use {
             if (it.outcome != 0 || it.extra.size != 32) throw walletRefusal(it)
             it.extra.copyOf()
         }

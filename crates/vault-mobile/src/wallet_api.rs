@@ -179,6 +179,18 @@ fn fields(bytes: &[u8]) -> Result<[&[u8]; 8], MultiWalletError> {
     }
     Ok(fields)
 }
+fn network_read_token(bytes: &[u8]) -> Result<Option<crate::VaultNativeToken>, MultiWalletError> {
+    if bytes.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(crate::VaultNativeToken {
+            bytes: bytes
+                .try_into()
+                .map_err(|_| MultiWalletError::InvalidInput)?,
+        }))
+    }
+}
+
 fn clock(bytes: &[u8]) -> Result<Clock, MultiWalletError> {
     if bytes.len() != 24 {
         return Err(MultiWalletError::InvalidInput);
@@ -942,7 +954,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let _worker = Worker::begin();
             let root = RootRecord::from_protected_record(f[0])?;
             let doc = VaultDocument::open(&root, f[1])?;
-            let read = selection::read_selected(&doc)?;
+            let read = selection::read_selected_for_network(&doc, network_read_token(f[6])?)?;
             let payload = read.canonical_payload()?;
             Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], payload.as_slice()))
         }
@@ -997,7 +1009,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             EMPTY_TOKEN,
             &[],
             &[],
-            &selection::binding()?,
+            &selection::binding(network_read_token(f[6])?)?,
         )),
         11 => {
             let value = selection::presentation()?;
@@ -1234,6 +1246,160 @@ mod tests {
             (staged, done)
         } else {
             (prepared, committed)
+        }
+    }
+    #[test]
+    fn network_switch_reads_and_binding_require_the_exact_pending_token() {
+        let _serial = crate::global_c_abi_test_guard();
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let binding = call(13, [&[]; 8]).extra;
+        // SAFETY: Public native fixture metadata remains immutable for each bounded call.
+        assert_eq!(
+            unsafe { crate::vault_network_bind_current(binding.as_ptr(), binding.len()) },
+            VaultNativeStatus::Ok
+        );
+        let pending =
+            unsafe { crate::vault_network_switch_begin(2, binding.as_ptr(), binding.len()) };
+        assert_eq!(pending.status, VaultNativeStatus::Ok);
+        assert_eq!(pending.requires_read, 1);
+        let token = pending.token.bytes;
+        assert_eq!(
+            call(5, [&root, &added.doc, &[], &[], &[], &[], &[], &[]]).code,
+            STALE
+        );
+        assert_eq!(call(13, [&[]; 8]).code, STALE);
+        assert_eq!(
+            call(5, [&root, &added.doc, &[], &[], &[], &[], &[7; 32], &[]]).code,
+            STALE
+        );
+        let selected = call(5, [&root, &added.doc, &[], &[], &[], &[], &token, &[]]);
+        assert_eq!(
+            selected.code, OK,
+            "the exact network intent must be able to read its selected wallet"
+        );
+        assert_eq!(selected.extra.len(), 80);
+        let bound = call(13, [&[], &[], &[], &[], &[], &[], &token, &[]]);
+        assert_eq!(
+            call(13, [&[], &[], &[], &[], &[], &[], &[7; 32], &[]]).code,
+            STALE
+        );
+        assert_eq!(
+            call(13, [&[], &[], &[], &[], &[], &[], &[7; 31], &[]]).code,
+            INVALID
+        );
+        assert_eq!(
+            call(5, [&root, &added.doc, &[], &[], &[], &[], &[7; 31], &[]]).code,
+            INVALID
+        );
+        assert_eq!(call(11, [&[]; 8]).code, STALE);
+        assert_eq!(bound.code, OK);
+        assert_eq!(bound.extra.as_slice(), binding.as_slice());
+        assert_eq!(
+            unsafe {
+                crate::vault_network_switch_prepare(
+                    pending.token,
+                    selected.extra.as_ptr(),
+                    selected.extra.len(),
+                )
+            },
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            call(13, [&[], &[], &[], &[], &[], &[], &token, &[]]).code,
+            OK
+        );
+        assert_eq!(
+            crate::vault_network_switch_commit(pending.token),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(crate::selected_network(), NetworkId::Testnet);
+        assert_eq!(
+            call(5, [&root, &added.doc, &[], &[], &[], &[], &token, &[]]).code,
+            STALE
+        );
+        assert_eq!(
+            call(13, [&[], &[], &[], &[], &[], &[], &token, &[]]).code,
+            STALE
+        );
+        assert_eq!(call(13, [&[]; 8]).code, OK);
+        // Returning to the already authorized network needs no fresh payload read,
+        // but still proves the same selected wallet under its exact pending intent.
+        // SAFETY: The fixture binding remains immutable throughout this bounded call.
+        let cached =
+            unsafe { crate::vault_network_switch_begin(1, binding.as_ptr(), binding.len()) };
+        assert_eq!(cached.status, VaultNativeStatus::Ok);
+        assert_eq!(cached.requires_read, 0);
+        assert_eq!(
+            call(13, [&[], &[], &[], &[], &[], &[], &cached.token.bytes, &[]]).code,
+            OK
+        );
+        assert_eq!(
+            crate::vault_network_switch_commit(cached.token),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(crate::selected_network(), NetworkId::Mainnet);
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+    #[test]
+    fn cancelled_network_read_claim_and_lock_never_preserve_payload_authority() {
+        let _serial = crate::global_c_abi_test_guard();
+        for lock in [false, true] {
+            let root_bytes = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root_bytes, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let (added, done) = round(
+                &root_bytes,
+                &empty,
+                &[],
+                b"012345",
+                material().as_slice(),
+                6,
+                &[],
+            );
+            assert_eq!(done.code, OK);
+            let binding = call(13, [&[]; 8]).extra;
+            // SAFETY: The public fixture binding remains valid and unchanged for each call.
+            assert_eq!(
+                unsafe { crate::vault_network_bind_current(binding.as_ptr(), binding.len()) },
+                VaultNativeStatus::Ok
+            );
+            let target = if crate::selected_network() == NetworkId::Mainnet {
+                2
+            } else {
+                1
+            };
+            // SAFETY: The fixture metadata remains immutable for the bounded call.
+            let pending = unsafe {
+                crate::vault_network_switch_begin(target, binding.as_ptr(), binding.len())
+            };
+            assert_eq!(pending.status, VaultNativeStatus::Ok);
+            let root = RootRecord::from_protected_record(&root_bytes).unwrap();
+            let doc = VaultDocument::open(&root, &added.doc).unwrap();
+            let read = selection::read_selected_for_network(&doc, Some(pending.token)).unwrap();
+            assert!(read.canonical_payload().is_ok());
+            if lock {
+                // An in-flight plaintext owner holds the drain, but loses authority immediately.
+                assert_eq!(call(6, [&[]; 8]).code, PENDING);
+            } else {
+                assert_eq!(
+                    crate::vault_network_switch_cancel(pending.token),
+                    VaultNativeStatus::Ok
+                );
+            }
+            assert!(!read.is_current());
+            assert!(read.canonical_payload().is_err());
+            drop(read);
+            assert_eq!(
+                call(
+                    13,
+                    [&[], &[], &[], &[], &[], &[], &pending.token.bytes, &[]]
+                )
+                .code,
+                STALE
+            );
+            assert_eq!(call(6, [&[]; 8]).code, OK);
         }
     }
     #[test]

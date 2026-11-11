@@ -288,6 +288,14 @@ native-only; no PIN, root or transient seed payload is accepted by or returned
 through a Flutter channel. Outcome 7 means pending, never success. The C header
 defines the closed command and outcome values.
 
+Selected-payload read (command 5) and selected-identity binding (command 13)
+accept the exact network-switch token in field 6 only for the existing pending
+network activation. Ordinary calls leave it empty and remain blocked by that
+activation. A wrong, expired, cancelled or post-commit token is stale; a malformed
+token is invalid. The scoped claim still checks selected slot, full document,
+selection epoch, source network and activation epoch before and after deriving
+its transient payload. No mutation or presentation read gains this exception.
+
 A native authenticated read precedes reserving a guess. The reservation is
 fsynced and read back before probing. The settlement and candidate document are
 then written and read back before ACK can publish a selection or changed key.
@@ -402,5 +410,5 @@ Unconfirmed Lock is a retryable local fence, not evidence of damaged storage.
 
 Name, avatar and setup provenance belong to the selected encrypted slot. Theme,
 Home image, Experimental one-time verification and QR auto-close remain app-wide
-preferences. Network choice is process-local and resets to Mainnet when the
-selected wallet is locked; it is neither slot metadata nor a QR-supplied value.
+preferences. Network choice is process-local and survives selected-wallet Lock;
+only a cold process starts on Mainnet. It is neither slot metadata nor a QR-supplied value.

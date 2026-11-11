@@ -608,11 +608,15 @@ internal class AndroidMultiWalletStore(
         return result
     }
 
-    private fun selectedRead(body: (ByteArray) -> ByteArray): VaultProtectedRead =
+    private fun selectedRead(
+        networkToken: ByteArray = ByteArray(0),
+        body: (ByteArray) -> ByteArray
+    ): VaultProtectedRead =
         readOperation { root ->
             val document =
                 files.snapshot().document ?: throw VaultFailure(VaultFailureCode.CUSTODY_MISSING)
-            wallet.call(5, root, document).use { selected ->
+            wallet.call(5, root, document, ByteArray(0), ByteArray(0), ByteArray(0),
+                ByteArray(0), networkToken).use { selected ->
                 if (selected.outcome != 0 || selected.extra.size != 80) throw walletRefusal(selected)
                 if (native.validate(selected.extra) != 0) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
                 body(selected.extra)
@@ -656,7 +660,7 @@ internal class AndroidMultiWalletStore(
     }
 
     override fun prepareNetworkEntry(token: ByteArray) =
-        selectedRead {
+        selectedRead(networkToken = token) {
             checkStatus(native.networkPrepare(token, it))
             ByteArray(0)
         }

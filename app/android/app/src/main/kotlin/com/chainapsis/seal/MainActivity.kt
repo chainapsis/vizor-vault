@@ -683,7 +683,7 @@ open class MainActivity : FlutterActivity() {
                 val observed = inspectOwnedNativeInventory(scope.owner)
                 val expected = generation ?: throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
                 if (observed.state != VaultInventoryState.LOCKED ||
-                    !WalletPresentation.binding().contentEquals(expected)) {
+                    !WalletPresentation.binding(checkNotNull(token)).contentEquals(expected)) {
                     throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
                 }
                 val status = rustAdmission.transition { NativeBridge.networkSwitchCommit(checkNotNull(token)) }
