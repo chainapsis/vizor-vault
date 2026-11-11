@@ -4,11 +4,17 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /// A system prompt reserves custody without creating a private native session.
 /// Reporting background interruption does not prove that the prompt is gone.
-internal class AndroidCameraPermissionGate(private val gate: AndroidVaultStorageGate) {
+internal class AndroidCameraPermissionGate(
+    private val gate: AndroidVaultStorageGate,
+    private val now: () -> Long = {
+        java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime())
+    },
+) {
     class Ticket internal constructor(val requestCode: Int)
     private class Pending(val ticket: Ticket, val owner: AndroidVaultStorageGate.Owner,
         var reply: ((Result<Boolean>) -> Unit)?) {
         var launched = false
+        var armedUntil = 0L
         var userLeaveHintConsumed = false
         var awaitingResume = false
         var deferred: Result<Boolean>? = null
@@ -33,16 +39,27 @@ internal class AndroidCameraPermissionGate(private val gate: AndroidVaultStorage
         } catch (failure: Throwable) { owner.close(); throw failure }
     }
 
-    fun markLaunched(requestCode: Int): Boolean = synchronized(lock) {
+    fun arm(requestCode: Int): Boolean = synchronized(lock) {
         val current = pending?.takeIf {
             it.ticket.requestCode == requestCode && !it.revoked && !it.launched && !it.awaitingResume
+        } ?: return@synchronized false
+        current.armedUntil = now() + ARM_WINDOW_MS
+        true
+    }
+
+    fun markLaunched(requestCode: Int): Boolean = synchronized(lock) {
+        val current = pending?.takeIf {
+            it.ticket.requestCode == requestCode && !it.revoked && !it.launched && !it.awaitingResume &&
+                it.armedUntil > now()
         } ?: return@synchronized false
         current.launched = true
         true
     }
 
     fun pauseForSystemPrompt(): Boolean = synchronized(lock) {
-        val current = pending?.takeIf { it.launched && !it.revoked } ?: return@synchronized false
+        val current = pending?.takeIf {
+            it.launched && !it.revoked && it.armedUntil > now()
+        } ?: return@synchronized false
         current.launched = false
         current.awaitingResume = true
         true
@@ -50,7 +67,8 @@ internal class AndroidCameraPermissionGate(private val gate: AndroidVaultStorage
 
     fun consumeExpectedUserLeaveHint(): Boolean = synchronized(lock) {
         val current = pending?.takeIf {
-            it.launched && !it.revoked && !it.awaitingResume && !it.userLeaveHintConsumed
+            it.launched && !it.revoked && !it.awaitingResume && !it.userLeaveHintConsumed &&
+                it.armedUntil > now()
         } ?: return@synchronized false
         current.userLeaveHintConsumed = true
         true
@@ -92,6 +110,23 @@ internal class AndroidCameraPermissionGate(private val gate: AndroidVaultStorage
     fun fail(requestCode: Int): Boolean =
         finish(requestCode, Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE)), deferUntilResume = false)
 
+    fun expire(requestCode: Int): Boolean {
+        val delivery = synchronized(lock) {
+            val current = pending?.takeIf {
+                it.ticket.requestCode == requestCode && !it.awaitingResume && it.armedUntil > 0 &&
+                    it.armedUntil <= now()
+            } ?: return false
+            pending = null
+            Delivery(
+                current.owner,
+                current.reply.also { current.reply = null },
+                Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE)),
+            )
+        }
+        deliver(delivery)
+        return true
+    }
+
     private fun finish(requestCode: Int, outcome: Result<Boolean>, deferUntilResume: Boolean): Boolean {
         val delivery = synchronized(lock) {
             val current = pending?.takeIf { it.ticket.requestCode == requestCode } ?: return false
@@ -122,5 +157,6 @@ internal class AndroidCameraPermissionGate(private val gate: AndroidVaultStorage
     companion object {
         // No wrap/reuse in a process: an old OS callback cannot close a new prompt.
         private val requestCodes = AtomicInteger(0x5e00)
+        internal const val ARM_WINDOW_MS = 5_000L
     }
 }

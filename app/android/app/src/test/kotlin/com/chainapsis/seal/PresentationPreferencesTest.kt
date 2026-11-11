@@ -58,6 +58,38 @@ class PresentationPreferencesTest {
         assertNull(PresentationRequest.write(mapOf("version" to 1, "name" to "Local", "approved" to true)))
         assertEquals(id to true, PresentationRequest.beginQr(mapOf("version" to 1, "id" to id, "boostBrightness" to true)))
         assertNull(PresentationRequest.beginQr(mapOf("version" to 1, "id" to id, "boostBrightness" to 1)))
+        assertTrue(PresentationRequest.slotRead(mapOf("version" to 2)))
+        assertFalse(PresentationRequest.slotRead(mapOf("version" to 1)))
+        assertEquals(
+            "Local" to "0807060504030201",
+            PresentationRequest.slotWrite(
+                mapOf("version" to 2, "name" to "Local", "session" to "0807060504030201"),
+            ),
+        )
+        assertNull(PresentationRequest.slotWrite(
+            mapOf("version" to 2, "name" to "Local", "session" to "080706050403020A"),
+        ))
+        assertArrayEquals(
+            byteArrayOf(8, 7, 6, 5, 4, 3, 2, 1),
+            PresentationRequest.sessionBytes("0807060504030201"),
+        )
+        assertEquals(
+            "0807060504030201",
+            PresentationRequest.session(
+                mapOf("version" to 2, "target" to 2, "session" to "0807060504030201"),
+                setOf("version", "target", "session"),
+            ),
+        )
+        assertNull(PresentationRequest.session(
+            mapOf("version" to 2, "target" to 2, "session" to "0807060504030201", "extra" to true),
+            setOf("version", "target", "session"),
+        ))
+        assertEquals(
+            "03" to "0807060504030201",
+            VaultAvatarId.writeV2(
+                mapOf("version" to 2, "avatar" to "03", "session" to "0807060504030201"),
+            ),
+        )
     }
 
     @Test fun freshBindingMakesInterruptedOldAliasUnusable() {

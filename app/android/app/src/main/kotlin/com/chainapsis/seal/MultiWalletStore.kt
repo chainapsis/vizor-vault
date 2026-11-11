@@ -66,9 +66,18 @@ internal class AndroidMultiWalletStore(
     private val wallet: WalletNativeClient = WalletNative,
     private val clock: () -> ByteArray = { wallet.clock(context) },
     private val lockAdmission: WalletLockAdmission = AndroidWalletLockAdmission.process,
+    private val deviceSecure: () -> Boolean = {
+        context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true
+    },
 ) : VaultProtectedStore {
     private fun acquireUse(): AndroidVaultStorageGate.Use =
         lockAdmission.admit { owner.acquireUse() }
+
+    private fun selectedSession(): ByteArray = wallet.call(15).use { reply ->
+        if (reply.outcome != 0 || reply.extra.size != 8 ||
+            reply.extra.all { it == 0.toByte() }) throw walletRefusal(reply)
+        reply.extra.copyOf()
+    }
 
     private fun discardUnclaimedRoot(expected: ByteArray) {
         files.removeUnclaimedRoot(expected) {
@@ -79,6 +88,7 @@ internal class AndroidMultiWalletStore(
     }
 
     private fun requireKey(profile: AndroidVaultProfile): VaultWrappingKey {
+        if (!deviceSecure()) throw VaultFailure(VaultFailureCode.AUTHENTICATION_UNAVAILABLE)
         val key = keys.load(AndroidVaultStorageForm.bound(profile, VaultNetwork.MAINNET))
         if (!AndroidVaultPolicy.accepts(profile, key.observation)) throw VaultFailure(
             VaultFailureCode.UNAVAILABLE
@@ -266,10 +276,11 @@ internal class AndroidMultiWalletStore(
     }
 
     private fun cancelPreparedMutation(token: ByteArray, originalDocument: ByteArray): Boolean {
-        val proved = files.cancelPreparedMutation(originalDocument) { proof ->
-            wallet.cancel(token, proof)
-        }
-        return proved ?: wallet.cancel(token)
+        val proof = files.preparedMutationCancellationProof(originalDocument)
+            ?: return wallet.cancel(token)
+        return try {
+            wallet.cancel(token, proof) && files.confirmPreparedMutationCancelled(proof)
+        } finally { proof.fill(0) }
     }
 
     private fun acknowledge(
@@ -689,12 +700,17 @@ internal class AndroidMultiWalletStore(
         }
     }
 
-    override fun preparePresentation(name: ByteArray, avatar: Int): VaultProtectedRead {
-        if (name.size > 128 || avatar !in 0..15) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+    override fun preparePresentation(name: ByteArray, avatar: Int, session: ByteArray): VaultProtectedRead {
+        if (name.size > 128 || avatar !in 0..15 || session.size != 8) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         val use = acquireUse()
 
         val bytes = name.copyOf()
+        val expectedSession = session.copyOf()
         try {
+            val observedSession = selectedSession()
+            try {
+                if (!observedSession.contentEquals(expectedSession)) throw VaultFailure(VaultFailureCode.CANCELLED)
+            } finally { observedSession.fill(0) }
             val (cipher, envelope) = prepareRootRead()
             return object : VaultProtectedRead {
                 override val cipher = cipher
@@ -715,6 +731,10 @@ internal class AndroidMultiWalletStore(
 
                     val root = rootAfterAuth(authenticated, cipher, envelope)
                     try {
+                        val before = selectedSession()
+                        try {
+                            if (!before.contentEquals(expectedSession)) throw VaultFailure(VaultFailureCode.CANCELLED)
+                        } finally { before.fill(0) }
                         val snapshot = files.snapshot()
                         reconcileAuthenticated(root, snapshot)
                         wallet.call(
@@ -725,7 +745,7 @@ internal class AndroidMultiWalletStore(
                             ByteArray(0),
                             bytes,
                             ByteArray(0),
-                            ByteArray(0),
+                            expectedSession,
                             byteArrayOf(avatar.toByte())
                         ).use { prepared ->
                             if (prepared.outcome != 7) throw walletRefusal(prepared)
@@ -735,7 +755,12 @@ internal class AndroidMultiWalletStore(
                                         snapshot,
                                         prepared.document,
                                         prepared.counter
-                                    ) { owner.isCurrent && lifetime.isActive(ticket) }.also {
+                                    ) {
+                                        if (!owner.isCurrent || !lifetime.isActive(ticket)) return@commit false
+                                        val currentSession = selectedSession()
+                                        try { currentSession.contentEquals(expectedSession) }
+                                        finally { currentSession.fill(0) }
+                                    }.also {
                                         changed.set(!prepared.document.contentEquals(snapshot.document))
                                     }
                                 }
@@ -768,17 +793,20 @@ internal class AndroidMultiWalletStore(
                     } finally {
                         root.fill(0)
                         bytes.fill(0)
+                        expectedSession.fill(0)
                     }
                 }
 
                 override fun close() {
                     bytes.fill(0)
+                    expectedSession.fill(0)
                     envelope.close()
                     use.close()
                 }
             }
         } catch (error: Exception) {
             bytes.fill(0)
+            expectedSession.fill(0)
             use.close()
             throw error
         }

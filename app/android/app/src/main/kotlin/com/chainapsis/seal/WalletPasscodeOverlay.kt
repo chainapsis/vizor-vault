@@ -178,11 +178,11 @@ internal class WalletPasscodeOverlay(
                 )
         }
         val headerRow = NativeVizorHeader(context, header, close)
-        if (purpose == WalletPasscodePurpose.SET) {
+        if (purpose == WalletPasscodePurpose.SET || purpose == WalletPasscodePurpose.DELETE) {
             close.setImageResource(R.drawable.vault_icon_back)
             close.contentDescription = resources.getString(R.string.native_wallet_back)
             close.setOnClickListener {
-                if (first != null && !running) {
+                if (purpose == WalletPasscodePurpose.SET && first != null && !running) {
                     input.close()
                     first?.fill(0)
                     first = null
@@ -195,6 +195,8 @@ internal class WalletPasscodeOverlay(
                 close,
                 LayoutParams(dp(44), dp(44), Gravity.START or Gravity.CENTER_VERTICAL)
             )
+        } else if (purpose == WalletPasscodePurpose.UNLOCK) {
+            headerRow.removeView(close)
         }
         column.addView(headerRow, LinearLayout.LayoutParams(-1, -2))
         val scroll = NativeEdgeFadeScrollView(context, style.ground).apply {

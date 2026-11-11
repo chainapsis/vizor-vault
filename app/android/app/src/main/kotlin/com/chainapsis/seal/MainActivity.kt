@@ -290,6 +290,9 @@ open class MainActivity : FlutterActivity() {
         val locked = try {
             WalletNative.lock()
         } catch (_: Exception) {
+            admission.complete(ticket, false)
+            walletLockDraining.set(true)
+            AndroidViewingBootstrapState.invalidated()
             return
         }
         if (locked) {
@@ -298,7 +301,7 @@ open class MainActivity : FlutterActivity() {
             walletLockDraining.set(false)
             return
         }
-        probeExecutor.execute {
+        try { probeExecutor.execute {
             val deadline=android.os.SystemClock.elapsedRealtime()+120_000
             val clean=runCatching{
                 var complete=false
@@ -311,6 +314,10 @@ open class MainActivity : FlutterActivity() {
                 else AndroidViewingBootstrapState.invalidated()
                 walletLockDraining.set(!clean)
             }
+        } } catch (_: java.util.concurrent.RejectedExecutionException) {
+            admission.complete(ticket, false)
+            walletLockDraining.set(true)
+            AndroidViewingBootstrapState.invalidated()
         }
     }
     private fun screenIsInteractive(): Boolean =
@@ -647,7 +654,7 @@ open class MainActivity : FlutterActivity() {
     private var unifiedPrivacyId: String? = null
     private var reviewPrivacyCover: android.view.View? = null
     private val custodyFault get() = currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || nativeVault.hasCleanupFault || reviewScans.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
-    private val custodyUnavailable get() = walletFlow != null || walletLockDraining.get() || AndroidVaultStorageGate.process.hasForeignOwner(nativeScope?.owner) || AndroidVaultStorageGate.process.removalPending || AndroidVaultStorageGate.process.hasCleanupFault || nativeVault.isBusy || recoveryStarting || recoveryOverlay != null || phraseStarting || phraseOverlay != null || passphraseOverlay != null || accountRevealId != null || accountDisplayId != null || recoveryFault || phraseFault || nativeVault.hasCleanupFault
+    private val custodyUnavailable get() = walletFlow != null || walletLockDraining.get() || AndroidWalletLockAdmission.process.isDraining() || AndroidVaultStorageGate.process.hasForeignOwner(nativeScope?.owner) || AndroidVaultStorageGate.process.removalPending || AndroidVaultStorageGate.process.hasCleanupFault || nativeVault.isBusy || recoveryStarting || recoveryOverlay != null || phraseStarting || phraseOverlay != null || passphraseOverlay != null || accountRevealId != null || accountDisplayId != null || recoveryFault || phraseFault || nativeVault.hasCleanupFault
     private val custodyBusy get() = frozenPreview.hasOwner || custodyUnavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || reviewPrivacyId != null ||
         addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || unifiedScans.hasOwner || unifiedPrivacyId != null
     internal open fun recoveryCustodyFault(): Boolean = custodyFault
@@ -666,17 +673,22 @@ open class MainActivity : FlutterActivity() {
         return mapOf("version" to 1, "network" to network, "epoch" to epoch)
     }
 
-    private fun switchNetwork(target: VaultNetwork, result: MethodChannel.Result) {
+    private fun switchNetwork(target: VaultNetwork, expectedSession: ByteArray, result: MethodChannel.Result) {
         if (!isForeground || custodyBusy || nativeScope != null || cameraAdmissions.hasOwner || responseDisplayId != null) {
+            expectedSession.fill(0)
             result.error(if (isForeground) "vault_busy" else "vault_inactive", "Finish the current step before switching networks.", null)
             return
         }
         val scope = try { reserveScope(ScopeKind.NETWORK, randomPrivateId()) }
-            catch (_: Exception) { result.error("vault_busy", "Finish the current step before switching networks.", null); return }
+            catch (_: Exception) { expectedSession.fill(0); result.error("vault_busy", "Finish the current step before switching networks.", null); return }
         val epoch = runtimeNetworkState()["epoch"] as Long
         val deadline = android.os.SystemClock.elapsedRealtime() + 120_000
         var token: ByteArray? = null
         var generation: ByteArray? = null
+        fun sessionCurrent(): Boolean = runCatching {
+            val current = WalletPresentation.selectionSessionBytes()
+            try { current.contentEquals(expectedSession) } finally { current.fill(0) }
+        }.getOrDefault(false)
         fun current() = nativeScope === scope && scope.owner.isCurrent && isForeground &&
             android.os.SystemClock.elapsedRealtime() < deadline && runtimeNetworkState()["epoch"] == epoch
         fun finish(failure: Throwable?) {
@@ -701,6 +713,7 @@ open class MainActivity : FlutterActivity() {
                 owned.fill(0); token = null
             }
             generation?.fill(0)
+            expectedSession.fill(0)
             if (!released) terminal = VaultFailure(VaultFailureCode.STORAGE)
             val error = terminal
             if (error != null) {
@@ -720,6 +733,7 @@ open class MainActivity : FlutterActivity() {
         probeExecutor.execute {
             val staged = runCatching {
                 if (!scope.owner.isCurrent) throw VaultFailure(VaultFailureCode.CANCELLED)
+                if (!sessionCurrent()) throw VaultFailure(VaultFailureCode.CANCELLED)
                 val observed = inspectOwnedNativeInventory(scope.owner)
                 if (observed.state != VaultInventoryState.LOCKED || NativeBridge.viewingStatus() != 0) {
                     throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
@@ -1947,12 +1961,24 @@ open class MainActivity : FlutterActivity() {
                     "networkSwitch" -> {
                         val args = call.arguments as? Map<*, *>
                         val target = (args?.get("target") as? Int)?.let { runCatching { VaultNetwork.fromWire(it) }.getOrNull() }
-                        if (args == null || args.size != 2 || args["version"] != 1 || target == null || target == VaultNetwork.selected()) {
+                        val session = PresentationRequest.session(args, setOf("version", "target", "session"))
+                        val sessionBytes = session?.let(PresentationRequest::sessionBytes)
+                        if (args == null || target == null || sessionBytes == null || target == VaultNetwork.selected()) {
                             result.error("invalid_argument", "Invalid network selection.", null)
-                        } else switchNetwork(target, result)
+                        } else switchNetwork(target, sessionBytes, result)
+                    }
+                    "walletSelectionSession" -> {
+                        val args = call.arguments as? Map<*, *>
+                        if (args == null || args.keys != setOf("version") || args["version"] !is Int || args["version"] != 1) {
+                            result.error("invalid_argument", "Invalid wallet selection session request.", null)
+                        } else try {
+                            result.success(mapOf("version" to 1, "session" to WalletPresentation.selectionSession()))
+                        } catch (error: Exception) {
+                            result.error(vaultChannelCode(AndroidVaultStore.failureCode(error)), "Wallet selection is unavailable now.", null)
+                        }
                     }
                     "vaultPresentationRead" -> {
-                        if (!PresentationRequest.read(call.arguments)) result.error("invalid_argument", "Invalid presentation read.", null)
+                        if (!PresentationRequest.slotRead(call.arguments)) result.error("invalid_argument", "Invalid presentation read.", null)
                         else readPresentation(result)
                     }
                     "notePresentationActivity" -> {
@@ -1963,9 +1989,9 @@ open class MainActivity : FlutterActivity() {
                         else readSetupMetadata(result)
                     }
                     "vaultPresentationWrite" -> {
-                        val name = PresentationRequest.write(call.arguments)
-                        if (name == null) result.error("invalid_argument", "Invalid account name.", null)
-                        else writePresentation(name, result)
+                        val request = PresentationRequest.slotWrite(call.arguments)
+                        if (request == null) result.error("invalid_argument", "Invalid account name.", null)
+                        else writePresentation(request.first, request.second, result)
                     }
                     "beginQrPresentation" -> {
                         val request = PresentationRequest.beginQr(call.arguments)
@@ -2090,11 +2116,46 @@ open class MainActivity : FlutterActivity() {
                         return@setMethodCallHandler
                     }
                     try {
-                        if (!cameraPermission.markLaunched(ticket.requestCode)) {
+                        if (!cameraPermission.arm(ticket.requestCode)) {
                             cameraPermission.fail(ticket.requestCode)
-                        } else {
-                            requestPermissions(arrayOf(Manifest.permission.CAMERA), ticket.requestCode)
+                            return@setMethodCallHandler
                         }
+                        accountHandler.postDelayed(
+                            { cameraPermission.expire(ticket.requestCode) },
+                            AndroidCameraPermissionGate.ARM_WINDOW_MS,
+                        )
+                        val reply = object : MethodChannel.Result {
+                            override fun success(value: Any?) {
+                                val accepted = value as? Map<*, *>
+                                if (accepted?.keys != setOf("version", "accepted") ||
+                                    accepted["version"] !is Int || accepted["version"] != 1 ||
+                                    accepted["accepted"] != true ||
+                                    !cameraPermission.markLaunched(ticket.requestCode)) {
+                                    cameraPermission.fail(ticket.requestCode)
+                                    return
+                                }
+                                try {
+                                    requestPermissions(arrayOf(Manifest.permission.CAMERA), ticket.requestCode)
+                                } catch (_: Exception) {
+                                    cameraPermission.fail(ticket.requestCode)
+                                }
+                            }
+
+                            override fun error(code: String, message: String?, details: Any?) {
+                                cameraPermission.fail(ticket.requestCode)
+                            }
+
+                            override fun notImplemented() {
+                                cameraPermission.fail(ticket.requestCode)
+                            }
+                        }
+                        val channel = accountChannel
+                        if (channel == null) cameraPermission.fail(ticket.requestCode)
+                        else channel.invokeMethod(
+                            "cameraPermissionTicketArmed",
+                            mapOf("version" to 1),
+                            reply,
+                        )
                     }
                     catch (_: Exception) {
                         cameraPermission.fail(ticket.requestCode)
@@ -2219,6 +2280,7 @@ open class MainActivity : FlutterActivity() {
         super.onResume()
         if (!screenIsInteractive()) cancelCredentialForScreenOff()
         isForeground = true
+        if (AndroidWalletLockAdmission.process.isDraining()) lockWalletForLifecycle()
         nativeVault.resume()
         val cameraPermissionReturn = cameraPermission.resumeFromSystemPrompt()
         credentialHandoff.resumed()
@@ -2465,42 +2527,46 @@ open class MainActivity : FlutterActivity() {
     private fun readPresentation(result:MethodChannel.Result) {
         if(!isForeground||custodyFault||custodyBusy){result.error("vault_inactive","Account name is unavailable now.",null);return}
         try {
-            val name=WalletPresentation.readForContext(nativeVault.passphraseContextKind())?.name
-            result.success(mapOf("version" to 1,"network" to presentationNetwork(),"accountName" to name))
+            val selected=WalletPresentation.readForContext(nativeVault.passphraseContextKind())
+            result.success(mapOf("version" to 2,"network" to presentationNetwork(),"accountName" to selected?.name,"session" to selected?.session))
         }catch(_:Exception){result.error("vault_storage","Account name could not be read.",null)}
     }
-    private fun writeSlotPresentation(name:String,avatar:Int,result:MethodChannel.Result,avatarResult:Boolean=false) {
+    private fun writeSlotPresentation(name:String,avatar:Int,session:String,result:MethodChannel.Result,avatarResult:Boolean=false) {
         if(!isForeground||custodyFault||custodyBusy||nativeVault.passphraseContextKind()!=AndroidPassphraseContextKind.BASE){result.error("vault_unavailable","Account name is unavailable now.",null);return}
-        val scope=try{reserveScope(ScopeKind.WALLET,randomPrivateId())}catch(_:Exception){result.error("vault_busy","Account name is unavailable now.",null);return}
+        val expectedSession=PresentationRequest.sessionBytes(session)
+        if(expectedSession==null){result.error("invalid_argument","Invalid account session.",null);return}
+        val selected=try{WalletPresentation.read()}catch(_:Exception){expectedSession.fill(0);result.error("vault_storage","Account settings could not be read.",null);return}
+        if(selected.session!=session){expectedSession.fill(0);result.error("vault_cancelled","Account settings changed. Open them again.",null);return}
+        val scope=try{reserveScope(ScopeKind.WALLET,randomPrivateId())}catch(_:Exception){expectedSession.fill(0);result.error("vault_busy","Account name is unavailable now.",null);return}
         val bytes=name.toByteArray(Charsets.UTF_8)
         scope.committed=true
-        try{nativeVault.writeWalletPresentation(bytes,avatar){outcome->
+        try{nativeVault.writeWalletPresentation(bytes,avatar,expectedSession){outcome->
             outcome.getOrNull()?.fill(0)
             finishScope(scope,verifiedCustodyCleanup(outcome,nativeVault.hasCleanupFault)) {
                 if(outcome.isFailure)result.error(vaultChannelCode((outcome.exceptionOrNull() as? VaultFailure)?.code?:VaultFailureCode.STORAGE),"Account settings could not be saved.",null)
-                else try{val stored=WalletPresentation.read();result.success(mapOf("version" to 1,"network" to presentationNetwork(),(if(avatarResult)"avatar" else "accountName") to (if(avatarResult)stored.avatarId else stored.name)))}
+                else try{val stored=WalletPresentation.read();result.success(mapOf("version" to 2,"network" to presentationNetwork(),"session" to stored.session,(if(avatarResult)"avatar" else "accountName") to (if(avatarResult)stored.avatarId else stored.name)))}
                 catch(_:Exception){result.error("vault_storage","Account settings could not be read.",null)}
             }
-        }}finally{bytes.fill(0)}
+        }}finally{bytes.fill(0);expectedSession.fill(0)}
     }
-    private fun writePresentation(name:String,result:MethodChannel.Result) {
-        try{writeSlotPresentation(name,WalletPresentation.read().avatar,result)}
+    private fun writePresentation(name:String,session:String,result:MethodChannel.Result) {
+        try{writeSlotPresentation(name,WalletPresentation.read().avatar,session,result)}
         catch(_:Exception){result.error("vault_storage","Account name could not be saved.",null)}
     }
     private fun handleWalletAvatar(call:MethodCall,result:MethodChannel.Result):Boolean {
         if(call.method !in setOf("vaultAvatarRead","vaultAvatarWrite"))return false
         val writing=call.method=="vaultAvatarWrite"
-        val avatar=if(writing)VaultAvatarId.write(call.arguments)else null
-        if(if(writing)avatar==null else !PresentationRequest.read(call.arguments)){result.error("invalid_argument","Invalid profile image request.",null);return true}
+        val writeRequest=if(writing)VaultAvatarId.writeV2(call.arguments)else null
+        if(if(writing)writeRequest==null else !PresentationRequest.slotRead(call.arguments)){result.error("invalid_argument","Invalid profile image request.",null);return true}
         if(!isForeground||custodyFault||custodyBusy){result.error("vault_unavailable","Profile image is unavailable now.",null);return true}
         try {
             if(nativeVault.passphraseContextKind()==AndroidPassphraseContextKind.PASSPHRASE) {
                 if(writing)result.error("vault_unavailable","Profile image is unavailable now.",null)
-                else result.success(mapOf("version" to 1,"network" to presentationNetwork(),"avatar" to null))
+                else result.success(mapOf("version" to 2,"network" to presentationNetwork(),"avatar" to null,"session" to null))
             }else {
                 val selected=WalletPresentation.read()
-                if(writing)writeSlotPresentation(selected.name?:"",VaultAvatarId.parse(checkNotNull(avatar))!!.ordinal+1,result,true)
-                else result.success(mapOf("version" to 1,"network" to presentationNetwork(),"avatar" to selected.avatarId))
+                if(writing)writeSlotPresentation(selected.name?:"",VaultAvatarId.parse(checkNotNull(writeRequest).first)!!.ordinal+1,writeRequest.second,result,true)
+                else result.success(mapOf("version" to 2,"network" to presentationNetwork(),"avatar" to selected.avatarId,"session" to selected.session))
             }
         }catch(_:Exception){result.error("vault_storage","Profile image could not be accessed.",null)}
         return true
@@ -2904,6 +2970,16 @@ open class MainActivity : FlutterActivity() {
                         }
                         return@runOnUiThread
                     }
+                    VaultInspectContract.NativeEntry.LOCK_THEN_UNAVAILABLE -> {
+                        lockVaultInspectSelection(requestEpoch, result) {
+                            result.error(
+                                vaultChannelCode(checkNotNull(nativeEntry.second)),
+                                "Device unlock is unavailable. Check your device lock, then try again.",
+                                null,
+                            )
+                        }
+                        return@runOnUiThread
+                    }
                     VaultInspectContract.NativeEntry.UNLOCK -> Unit
                 }
                 presentVaultInspectUnlock(requestEpoch, result)
@@ -2912,11 +2988,17 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun inspectVaultNativeEntry(): Pair<VaultInspectContract.NativeEntry, VaultFailureCode?> {
-        val viewingFailure = nativeVault.viewingInventoryFailure()
+        val deviceSecure = getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true
+        val viewingFailure = if (deviceSecure) nativeVault.viewingInventoryFailure()
+            else VaultFailureCode.AUTHENTICATION_UNAVAILABLE
         val selectedWalletReady = runCatching {
             WalletPresentation.binding().also { it.fill(0) }
         }.isSuccess
-        return VaultInspectContract.nativeEntry(viewingFailure, selectedWalletReady) to viewingFailure
+        return VaultInspectContract.nativeEntry(
+            viewingFailure,
+            selectedWalletReady,
+            AndroidWalletLockAdmission.process.isDraining(),
+        ) to viewingFailure
     }
 
     private fun lockVaultInspectSelection(

@@ -103,6 +103,21 @@ class VaultInspectContractTest {
                 selectedWalletReady = false,
             ),
         )
+        assertEquals(
+            VaultInspectContract.NativeEntry.LOCK_THEN_UNAVAILABLE,
+            VaultInspectContract.nativeEntry(
+                viewingFailure = VaultFailureCode.AUTHENTICATION_UNAVAILABLE,
+                selectedWalletReady = true,
+            ),
+        )
+        assertEquals(
+            VaultInspectContract.NativeEntry.UNAVAILABLE,
+            VaultInspectContract.nativeEntry(
+                viewingFailure = null,
+                selectedWalletReady = true,
+                lockDrainPending = true,
+            ),
+        )
     }
 
     @Test fun fullWalletUsesTheUnifiedNewABICode() {

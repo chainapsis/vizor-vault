@@ -154,6 +154,70 @@ class MultiWalletTest {
         }
     }
 
+    @Test fun counterReadRetriesOnceBeforeTreatingAnExistingRecordAsMissing() {
+        val path = Files.createTempDirectory("wallet-counter-retry")
+        val normal = files(path)
+        val id = ByteArray(16) { 5 }
+        normal.prepareRoot(id)
+        normal.finishRoot(id)
+        normal.createDocument(document(id), id)
+        val expected = ByteArray(128) { 9 }
+        normal.checkpoint(normal.snapshot(), expected) { true }
+
+        var failures = 1
+        val retrying = AndroidWalletFiles(
+            path,
+            inspect = { file, size ->
+                if (file.fileName.toString() == "attempts.bin" && failures-- > 0) {
+                    throw java.io.IOException("injected first read")
+                }
+                inspectJvmVaultTemporary(file, size)
+            },
+            requireCurrent = ::requireCurrentJvmVaultTemporary,
+            protect = { file, directory ->
+                Files.setPosixFilePermissions(
+                    file,
+                    PosixFilePermissions.fromString(if (directory) "rwx------" else "rw-------"),
+                )
+            },
+            sync = { FileChannel.open(it, READ).use { channel -> channel.force(true) } },
+            identify = ::identifyJvmWalletFile,
+        )
+        assertArrayEquals(expected, retrying.snapshot().counter)
+    }
+
+    @Test fun preparedCancellationWaitDoesNotOwnTheGlobalWriterLock() {
+        val path = Files.createTempDirectory("wallet-cancel-lock")
+        val writer = files(path)
+        val id = ByteArray(16) { 6 }
+        writer.prepareRoot(id)
+        writer.finishRoot(id)
+        val original = document(id)
+        writer.createDocument(original, id)
+
+        val proof = writer.preparedMutationCancellationProof(original)!!
+        val waiting = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val executor = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val cancellation = executor.submit<Boolean> {
+                waiting.countDown()
+                release.await()
+                writer.confirmPreparedMutationCancelled(proof)
+            }
+            assertTrue(waiting.await(1, java.util.concurrent.TimeUnit.SECONDS))
+            val snapshot = executor.submit<AndroidWalletFiles.Snapshot> { writer.snapshot() }
+                .get(1, java.util.concurrent.TimeUnit.SECONDS)
+            assertArrayEquals(original, snapshot.document)
+            release.countDown()
+            assertTrue(cancellation.get(1, java.util.concurrent.TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+            proof.fill(0)
+        }
+    }
+
     @Test
     fun pinBufferBoundsErasureAndExactConfirmation() {
         val pin =
@@ -214,7 +278,10 @@ class MultiWalletTest {
 
     @Test
     fun hiddenPresentationNeverReadsBaseSlotAndUnavailableIsNotDefault() {
-        val selected = WalletPresentation("Public fixture", 0, 1, "2026-11")
+        val selected = WalletPresentation(
+            "Public fixture", 0, 1, "2026-11",
+            byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8),
+        )
         var reads = 0
         val read = {
             reads++
@@ -236,21 +303,27 @@ class MultiWalletTest {
 
     @Test
     fun presentationContainsNoEntropyAndRequiresCanonicalFields() {
-        val bytes = ByteArray(141)
+        val bytes = ByteArray(149)
         bytes[1] = 4
         "Test".encodeToByteArray()
             .copyInto(bytes, 2)
         bytes[130] = 3
         bytes[131] = 1
         bytes[132] = 1
+        byteArrayOf(8, 7, 6, 5, 4, 3, 2, 1).copyInto(bytes, 141)
         val info = WalletPresentation.decode(bytes)
         assertEquals(
             "Test",
             info.name
         )
         assertEquals("03", info.avatarId)
+        assertEquals("0807060504030201", info.session)
         bytes[130] = 16
         expect(VaultFailureCode.CORRUPT) { WalletPresentation.decode(bytes) }
+        bytes[130] = 3
+        bytes.fill(0, 141, 149)
+        expect(VaultFailureCode.CORRUPT) { WalletPresentation.decode(bytes) }
+        expect(VaultFailureCode.CORRUPT) { WalletPresentation.decode(ByteArray(141)) }
     }
 
     @Test
@@ -267,7 +340,10 @@ class MultiWalletTest {
         expect(VaultFailureCode.BUSY) { admission.admit { Unit } }
         admission.complete(second, false)
         expect(VaultFailureCode.BUSY) { admission.admit { Unit } }
-        admission.complete(second, true)
+        val retry = checkNotNull(admission.begin())
+        assertSame(second, retry)
+        admission.complete(retry, true)
+        admission.admit { Unit }
         admission.admit { Unit }
     }
 }

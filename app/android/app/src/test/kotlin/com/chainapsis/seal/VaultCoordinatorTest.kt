@@ -4187,7 +4187,7 @@ private fun AndroidVaultStore.coordinatorFixture():VaultProtectedStore {
         override fun prepareNetworkEntry(token:ByteArray)=record.prepareNetworkEntry(token)
         override fun prepareViewingInstall(token:ByteArray)=record.prepareViewingInstall(token)
         override fun preparePassphraseOpen(token:ByteArray)=record.preparePassphraseOpen(token)
-        override fun preparePresentation(name:ByteArray,avatar:Int):VaultProtectedRead=error("No multi-wallet operation in single-record fixture")
+        override fun preparePresentation(name:ByteArray,avatar:Int,session:ByteArray):VaultProtectedRead=error("No multi-wallet operation in single-record fixture")
         override fun prepareWalletAction(kind:Int,passcode:ByteArray,authorization:ByteArray):VaultProtectedRead=error("No multi-wallet operation in single-record fixture")
     }
 }

@@ -8,9 +8,13 @@ internal class WalletPresentation(
     val name: String?,
     val avatar: Int,
     val origin: Int,
-    val month: String?
+    val month: String?,
+    private val sessionBytes: ByteArray,
 ) {
+    init { require(sessionBytes.size == 8) }
     val avatarId: String? get() = if (avatar == 0) null else VaultAvatarId.entries[avatar - 1].wire
+    val session: String get() = sessionBytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    fun copySessionBytes(): ByteArray = sessionBytes.copyOf()
 
     companion object {
         /** Hidden wallets have their own default presentation, never the base-slot alias. */
@@ -29,7 +33,7 @@ internal class WalletPresentation(
         }
 
         fun decode(bytes: ByteArray): WalletPresentation {
-            if (bytes.size != 141) throw VaultFailure(VaultFailureCode.CORRUPT)
+            if (bytes.size != 149) throw VaultFailure(VaultFailureCode.CORRUPT)
             val length = ByteBuffer.wrap(bytes, 0, 2).short.toInt() and 0xffff
             if (length > 128 || bytes.copyOfRange(2 + length, 130)
                     .any { it != 0.toByte() }
@@ -50,7 +54,21 @@ internal class WalletPresentation(
             if (month != null && !VaultSetupMonth.isCanonical(month)) throw VaultFailure(
                 VaultFailureCode.CORRUPT
             )
-            return WalletPresentation(name.takeIf { it.isNotEmpty() }, avatar, origin, month)
+            val session = bytes.copyOfRange(141, 149)
+            if (session.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.CORRUPT)
+            return WalletPresentation(name.takeIf { it.isNotEmpty() }, avatar, origin, month, session)
+        }
+
+        fun selectionSessionBytes(): ByteArray = WalletNative.call(15).use {
+            if (it.outcome != 0 || it.extra.size != 8 || it.extra.all { byte -> byte == 0.toByte() }) {
+                throw walletRefusal(it)
+            }
+            it.extra.copyOf()
+        }
+
+        fun selectionSession(): String = selectionSessionBytes().let { bytes ->
+            try { bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) } }
+            finally { bytes.fill(0) }
         }
 
         fun binding(networkToken: ByteArray = ByteArray(0)): ByteArray = WalletNative.call(

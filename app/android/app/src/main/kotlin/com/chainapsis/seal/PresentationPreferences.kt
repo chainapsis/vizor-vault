@@ -44,6 +44,8 @@ internal object VaultAccountName {
 }
 
 internal object PresentationRequest {
+    private val sessionPattern = Regex("^[0-9a-f]{16}$")
+
     fun read(arguments: Any?): Boolean {
         val source = arguments as? Map<*, *> ?: return false
         return source.keys == setOf("version") && source["version"] is Int && source["version"] == 1
@@ -53,6 +55,30 @@ internal object PresentationRequest {
         val source = arguments as? Map<*, *> ?: return null
         if (source.keys != setOf("version", "name") || source["version"] !is Int || source["version"] != 1) return null
         return (source["name"] as? String)?.let(VaultAccountName::canonical)
+    }
+
+    fun slotRead(arguments: Any?): Boolean {
+        val source = arguments as? Map<*, *> ?: return false
+        return source.keys == setOf("version") && source["version"] is Int && source["version"] == 2
+    }
+
+    fun slotWrite(arguments: Any?): Pair<String, String>? {
+        val source = arguments as? Map<*, *> ?: return null
+        if (source.keys != setOf("version", "name", "session") ||
+            source["version"] !is Int || source["version"] != 2) return null
+        val name = (source["name"] as? String)?.let(VaultAccountName::canonical) ?: return null
+        val session = (source["session"] as? String)?.takeIf(sessionPattern::matches) ?: return null
+        return name to session
+    }
+
+    fun session(arguments: Any?, expectedKeys: Set<String>): String? {
+        val source = arguments as? Map<*, *> ?: return null
+        if (source.keys != expectedKeys || source["version"] !is Int || source["version"] != 2) return null
+        return (source["session"] as? String)?.takeIf(sessionPattern::matches)
+    }
+
+    fun sessionBytes(value: String): ByteArray? = value.takeIf(sessionPattern::matches)?.let { hex ->
+        ByteArray(8) { index -> hex.substring(index * 2, index * 2 + 2).toInt(16).toByte() }
     }
 
     fun beginQr(arguments: Any?): Pair<String, Boolean>? {

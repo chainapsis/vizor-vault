@@ -138,12 +138,20 @@ internal class WalletLockAdmission {
     private val lock = Any()
     private var generation = 0L
     private var draining: Ticket? = null
+    private var inFlight = false
 
     fun begin(): Ticket? = synchronized(lock) {
-        if (draining != null) {
+        val current = draining
+        if (current != null && inFlight) {
             null
+        } else if (current != null) {
+            inFlight = true
+            current
         } else {
-            Ticket(++generation).also { draining = it }
+            Ticket(++generation).also {
+                draining = it
+                inFlight = true
+            }
         }
     }
 
@@ -153,6 +161,9 @@ internal class WalletLockAdmission {
         }
         if (succeeded) {
             draining = null
+            inFlight = false
+        } else {
+            inFlight = false
         }
     }
 
@@ -252,7 +263,7 @@ internal class AndroidWalletFiles(
         val bytes = try {
             read(counterPath, 128)
         } catch (_: Exception) {
-            null
+            try { read(counterPath, 128) } catch (_: Exception) { null }
         }
         return CounterObservation(bytes, identity)
     }
@@ -485,23 +496,27 @@ internal class AndroidWalletFiles(
     fun latchUncertainty() = synchronized(LOCK) { uncertain = true }
     fun hasCustodyUncertainty(): Boolean = synchronized(LOCK) { uncertain }
 
-    fun cancelPreparedMutation(
-        originalDocument: ByteArray,
-        cancel: (ByteArray) -> Boolean,
-    ): Boolean? = synchronized(LOCK) {
+    fun preparedMutationCancellationProof(originalDocument: ByteArray): ByteArray? = synchronized(LOCK) {
         val current = try {
             read(documentPath, 1652)
         } catch (_: Exception) {
             return@synchronized null
         } ?: return@synchronized null
-        try {
-            if (!current.contentEquals(originalDocument)) return@synchronized null
-            val cancelled = cancel(current)
-            if (cancelled) uncertain = false
-            cancelled
-        } finally {
+        if (!current.contentEquals(originalDocument)) {
             current.fill(0)
+            return@synchronized null
         }
+        current
+    }
+
+    fun confirmPreparedMutationCancelled(proof: ByteArray): Boolean = synchronized(LOCK) {
+        val current = try { read(documentPath, 1652) } catch (_: Exception) { return@synchronized false }
+            ?: return@synchronized false
+        try {
+            if (!current.contentEquals(proof)) return@synchronized false
+            uncertain = false
+            true
+        } finally { current.fill(0) }
     }
     private fun requireAvailable() {
         if (uncertain) throw VaultFailure(VaultFailureCode.STORAGE)

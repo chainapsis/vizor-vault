@@ -120,7 +120,7 @@
     <string name="native_retirement_pane">Remove wallet</string>
     <string name="native_retirement_remove">Remove wallet</string>
     <string name="native_retirement_scope">Only this phone’s copy is removed. Any other copies are unchanged. Restoring a passphrase wallet also needs its exact passphrase.</string>
-    <string name="native_retirement_title">Remove wallet from this phone</string>
+    <string name="native_retirement_title">Remove wallet</string>
     <string name="native_retirement_unlock">Unlock your phone to remove this wallet.</string>
     <string name="native_wallet_finishing_message">Finishing on this phone…</string>
     <string name="native_wallet_finishing_title">Finishing this step</string>

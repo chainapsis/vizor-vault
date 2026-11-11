@@ -18,6 +18,16 @@ internal enum class VaultAvatarId(val wire: String) {
                 source["version"] !is Int || source["version"] != 1) return null
             return (source["avatar"] as? String)?.let(::parse)?.wire
         }
+
+        fun writeV2(arguments: Any?): Pair<String, String>? {
+            val source = arguments as? Map<*, *> ?: return null
+            val session = PresentationRequest.session(
+                source,
+                setOf("version", "avatar", "session"),
+            ) ?: return null
+            val avatar = (source["avatar"] as? String)?.let(::parse)?.wire ?: return null
+            return avatar to session
+        }
     }
 }
 

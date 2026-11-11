@@ -44,7 +44,7 @@ class MultiWalletCoordinatorTest {
                 }
             }
             override fun prepareCreation(profile: AndroidVaultProfile, passcode: ByteArray): VaultProtectedCreation = error("wrong operation")
-            override fun preparePresentation(name: ByteArray, avatar: Int): VaultProtectedRead = error("wrong operation")
+            override fun preparePresentation(name: ByteArray, avatar: Int, session: ByteArray): VaultProtectedRead = error("wrong operation")
             override fun preparePhraseReveal(handle: ByteArray): VaultProtectedRead = error("wrong operation")
             override fun prepareSigning(lease: ByteArray): VaultProtectedRead = error("wrong operation")
             override fun prepareSharedSpendSigning(lease: ByteArray): VaultProtectedRead = error("wrong operation")

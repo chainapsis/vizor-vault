@@ -490,7 +490,7 @@ internal class AndroidVaultCoordinator(
             val viewing: AndroidViewingInstallOwner,
             val authenticationRetry: (VaultFailureCode, () -> Boolean) -> Unit,
         ) : Intent
-        class Presentation(val name:ByteArray,val avatar:Int):Intent
+        class Presentation(val name:ByteArray,val avatar:Int,val session:ByteArray):Intent
         class Wallet(val kind:Int,val passcode:ByteArray,val authorization:ByteArray):Intent
         class ViewingInstall(val viewing: AndroidViewingInstallOwner) : Intent
         class NetworkEntry(val token: ByteArray) : Intent
@@ -515,7 +515,7 @@ internal class AndroidVaultCoordinator(
             when (this) {
                 is Create -> { passcode.fill(0);draft.fill(0); answers.fill(0) }
                 is Wallet -> {passcode.fill(0);authorization.fill(0)}
-                is Presentation -> name.fill(0)
+                is Presentation -> { name.fill(0); session.fill(0) }
                 is ViewingInstall -> Unit
                 is NetworkEntry -> token.fill(0)
                 is Sign -> lease.fill(0)
@@ -841,10 +841,15 @@ internal class AndroidVaultCoordinator(
             completion, deadline = deadline)
     }
 
-    fun writeWalletPresentation(name:ByteArray,avatar:Int,completion:(Result<ByteArray?>)->Unit):Boolean {
+    fun writeWalletPresentation(
+        name: ByteArray,
+        avatar: Int,
+        session: ByteArray,
+        completion: (Result<ByteArray?>) -> Unit,
+    ):Boolean {
         scheduler.requireMain()
-        if(name.size>128||avatar !in 0..15){completion(Result.failure(VaultFailure(VaultFailureCode.INVALID_INPUT)));return false}
-        return start(Intent.Presentation(name.copyOf(),avatar),completion)
+        if(name.size>128||avatar !in 0..15||session.size!=8){completion(Result.failure(VaultFailure(VaultFailureCode.INVALID_INPUT)));return false}
+        return start(Intent.Presentation(name.copyOf(),avatar,session.copyOf()),completion)
     }
     fun walletAction(kind:Int,passcode:ByteArray,authorization:ByteArray=ByteArray(0),completion:(Result<ByteArray?>)->Unit):Boolean {
         scheduler.requireMain()
@@ -1816,7 +1821,7 @@ internal class AndroidVaultCoordinator(
                 val store = store(reservation.owner)
                 val prepared = when (intent) {
                     is Intent.Create -> store.prepareCreation(intent.profile,intent.passcode)
-                    is Intent.Presentation -> store.preparePresentation(intent.name,intent.avatar)
+                    is Intent.Presentation -> store.preparePresentation(intent.name,intent.avatar,intent.session)
                     is Intent.Wallet -> store.prepareWalletAction(intent.kind,intent.passcode,intent.authorization)
                     is Intent.ViewingInstall -> store.prepareViewingInstall(intent.viewing.copyToken())
                     is Intent.NetworkEntry -> store.prepareNetworkEntry(intent.token)

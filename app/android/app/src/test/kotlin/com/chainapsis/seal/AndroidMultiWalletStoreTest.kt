@@ -413,6 +413,59 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
+    @Test fun missingDeviceCredentialRefusesProtectedReadBeforeKeyLookup() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val reads = fixture.keys.protectedLoads
+        fixture.setDeviceSecure(false)
+
+        fixture.expectActionFailure(VaultFailureCode.AUTHENTICATION_UNAVAILABLE, kind = 1)
+
+        assertEquals(reads, fixture.keys.protectedLoads)
+        fixture.close()
+    }
+
+    @Test fun presentationRejectsAStaleSessionBeforeProtectedKeyRead() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val reads = fixture.keys.protectedLoads
+        val stale = fixture.wallet.selectionSession.copyOf().also { it[0]++ }
+
+        expect(VaultFailureCode.CANCELLED) {
+            fixture.store.preparePresentation("Name".encodeToByteArray(), 3, stale)
+        }
+
+        assertEquals(reads, fixture.keys.protectedLoads)
+        fixture.close()
+    }
+
+    @Test fun presentationBindsCommandTwelveAndDurableCommitToTheCapturedSession() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val session = fixture.wallet.selectionSession.copyOf()
+        fixture.wallet.changeDocument = true
+
+        fixture.finishRead(fixture.store.preparePresentation("Name".encodeToByteArray(), 3, session))
+
+        assertArrayEquals(session, fixture.wallet.lastPresentationSession)
+        fixture.close()
+    }
+
+    @Test fun lockAndSameSlotReopenEpochChangeRejectsPresentationBeforeDurableCommit() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val session = fixture.wallet.selectionSession.copyOf()
+        fixture.wallet.changeDocument = true
+        fixture.wallet.afterPresentationPrepare = { fixture.wallet.selectionSession[0]++ }
+
+        expect(VaultFailureCode.CANCELLED) {
+            fixture.finishRead(fixture.store.preparePresentation("Name".encodeToByteArray(), 3, session))
+        }
+
+        assertArrayEquals(session, fixture.wallet.lastPresentationSession)
+        fixture.close()
+    }
+
     private fun activeLifetime(): AndroidVaultLifetime = AndroidVaultLifetime { 1_000 }.also {
         it.resume()
     }
@@ -430,11 +483,18 @@ class AndroidMultiWalletStoreTest {
         private val owner = gate.reserveOwner()
         var files = files(directory)
             private set
+        var deviceSecure = true
+            private set
         var store = createStore()
             private set
 
         fun replaceFiles(stage: (WalletWriteStage) -> Unit) {
             files = files(directory, stage)
+            store = createStore()
+        }
+
+        fun setDeviceSecure(value: Boolean) {
+            deviceSecure = value
             store = createStore()
         }
 
@@ -514,6 +574,7 @@ class AndroidMultiWalletStoreTest {
             wallet = wallet,
             clock = { CLOCK.copyOf() },
             lockAdmission = WalletLockAdmission(),
+            deviceSecure = { deviceSecure },
         )
 
         override fun close() {
@@ -595,6 +656,9 @@ class AndroidMultiWalletStoreTest {
         var lockCount = 0
         var lastReserveCounter: ByteArray? = null
         var lastCancelProof: ByteArray? = null
+        var lastPresentationSession: ByteArray? = null
+        val selectionSession = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
+        var afterPresentationPrepare: (() -> Unit)? = null
         var requireProofForCancel = false
         val selectedReadNetworkTokens = mutableListOf<ByteArray>()
         private var generation = 0
@@ -619,6 +683,17 @@ class AndroidMultiWalletStoreTest {
             }
             7 -> reply(extra = byteArrayOf(1))
             8 -> reply(outcome = validationOutcome)
+            12 -> {
+                lastPresentationSession?.fill(0)
+                lastPresentationSession = supplied[6].copyOf()
+                if (!supplied[6].contentEquals(selectionSession)) reply(outcome = 6)
+                else {
+                    busy = true
+                    generation++
+                    prepare(supplied).also { afterPresentationPrepare?.invoke() }
+                }
+            }
+            15 -> reply(extra = selectionSession.copyOf())
             else -> throw AssertionError("Unexpected wallet command $command")
         }
 

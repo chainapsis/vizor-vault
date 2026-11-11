@@ -49,7 +49,7 @@ internal interface VaultProtectedStore {
     fun prepareNetworkEntry(token: ByteArray): VaultProtectedRead
     fun prepareViewingInstall(token: ByteArray): VaultProtectedRead
     fun preparePassphraseOpen(token: ByteArray): VaultProtectedRead
-    fun preparePresentation(name: ByteArray, avatar: Int): VaultProtectedRead
+    fun preparePresentation(name: ByteArray, avatar: Int, session: ByteArray): VaultProtectedRead
     fun prepareWalletAction(
         kind: Int,
         passcode: ByteArray,

@@ -9,12 +9,36 @@ class CameraPermissionTest {
         catch (failure: VaultFailure) { assertEquals(VaultFailureCode.BUSY, failure.code) }
     }
 
+    @Test fun onlyAnArmedUnexpiredTicketCanLaunchOrOwnLifecycleHints() {
+        val storage = AndroidVaultStorageGate()
+        var now = 1_000L
+        val permission = AndroidCameraPermissionGate(storage) { now }
+        val first = permission.reserve {}
+
+        assertFalse(permission.markLaunched(first.requestCode))
+        assertTrue(permission.arm(first.requestCode))
+        assertTrue(permission.markLaunched(first.requestCode))
+        assertTrue(permission.consumeExpectedUserLeaveHint())
+        assertTrue(permission.complete(first.requestCode, false))
+
+        val expired = permission.reserve {}
+        assertTrue(permission.arm(expired.requestCode))
+        now += AndroidCameraPermissionGate.ARM_WINDOW_MS
+        assertFalse(permission.markLaunched(expired.requestCode))
+        assertFalse(permission.consumeExpectedUserLeaveHint())
+        assertFalse(permission.pauseForSystemPrompt())
+        assertTrue(permission.expire(expired.requestCode))
+        assertFalse(permission.fail(expired.requestCode))
+        storage.reserveRemoval().close()
+    }
+
     @Test fun exactLaunchedPromptPauseDefersItsCallbackUntilResume() {
         val storage = AndroidVaultStorageGate()
         val permission = AndroidCameraPermissionGate(storage)
         val replies = mutableListOf<Result<Boolean>>()
         val ticket = permission.reserve(replies::add)
 
+        assertTrue(permission.arm(ticket.requestCode))
         assertFalse(permission.pauseForSystemPrompt())
         assertFalse(permission.markLaunched(ticket.requestCode + 1))
         assertTrue(permission.markLaunched(ticket.requestCode))
@@ -35,6 +59,7 @@ class CameraPermissionTest {
         val replies = mutableListOf<Result<Boolean>>()
         val ticket = permission.reserve(replies::add)
 
+        assertTrue(permission.arm(ticket.requestCode))
         assertFalse(permission.consumeExpectedUserLeaveHint())
         assertTrue(permission.markLaunched(ticket.requestCode))
         assertTrue(permission.consumeExpectedUserLeaveHint())
@@ -54,6 +79,7 @@ class CameraPermissionTest {
         val permission = AndroidCameraPermissionGate(storage)
         val replies = mutableListOf<Result<Boolean>>()
         val ticket = permission.reserve(replies::add)
+        assertTrue(permission.arm(ticket.requestCode))
         assertTrue(permission.markLaunched(ticket.requestCode))
         assertTrue(permission.pauseForSystemPrompt())
         assertTrue(permission.complete(ticket.requestCode, true))
@@ -74,6 +100,7 @@ class CameraPermissionTest {
         val permission = AndroidCameraPermissionGate(storage)
         val replies = mutableListOf<Result<Boolean>>()
         val ticket = permission.reserve(replies::add)
+        assertTrue(permission.arm(ticket.requestCode))
         assertTrue(permission.markLaunched(ticket.requestCode))
         assertTrue(permission.pauseForSystemPrompt())
         assertTrue(permission.complete(ticket.requestCode, true))
@@ -93,6 +120,7 @@ class CameraPermissionTest {
         val permission = AndroidCameraPermissionGate(storage)
         val replies = mutableListOf<Result<Boolean>>()
         val ticket = permission.reserve(replies::add)
+        assertTrue(permission.arm(ticket.requestCode))
         assertTrue(permission.markLaunched(ticket.requestCode))
         assertTrue(permission.pauseForSystemPrompt())
         assertTrue(permission.resumeFromSystemPrompt())
@@ -108,6 +136,7 @@ class CameraPermissionTest {
         val storage = AndroidVaultStorageGate()
         val permission = AndroidCameraPermissionGate(storage)
         val old = permission.reserve {}
+        assertTrue(permission.arm(old.requestCode))
         assertTrue(permission.markLaunched(old.requestCode))
         assertTrue(permission.fail(old.requestCode))
 

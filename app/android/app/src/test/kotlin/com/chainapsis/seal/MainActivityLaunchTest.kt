@@ -120,6 +120,7 @@ class MainActivityLaunchTest {
         val storage = AndroidVaultStorageGate()
         val permission = AndroidCameraPermissionGate(storage)
         val ticket = permission.reserve {}
+        assertTrue(permission.arm(ticket.requestCode))
         assertTrue(permission.markLaunched(ticket.requestCode))
         assertTrue(permission.consumeExpectedUserLeaveHint())
 

@@ -8,6 +8,7 @@ internal object VaultInspectContract {
         OPENED,
         UNLOCK,
         LOCK_THEN_UNLOCK,
+        LOCK_THEN_UNAVAILABLE,
         UNAVAILABLE,
     }
 
@@ -35,8 +36,12 @@ internal object VaultInspectContract {
     fun nativeEntry(
         viewingFailure: VaultFailureCode?,
         selectedWalletReady: Boolean,
+        lockDrainPending: Boolean = false,
     ): NativeEntry = when {
+        lockDrainPending -> NativeEntry.UNAVAILABLE
         viewingFailure == null && selectedWalletReady -> NativeEntry.OPENED
+        viewingFailure == VaultFailureCode.AUTHENTICATION_UNAVAILABLE && selectedWalletReady ->
+            NativeEntry.LOCK_THEN_UNAVAILABLE
         viewingFailure == null || selectedWalletReady -> NativeEntry.LOCK_THEN_UNLOCK
         mayPresentUnlock(checkNotNull(viewingFailure)) -> NativeEntry.UNLOCK
         else -> NativeEntry.UNAVAILABLE

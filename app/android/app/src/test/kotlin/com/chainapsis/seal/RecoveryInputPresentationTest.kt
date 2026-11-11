@@ -524,6 +524,82 @@ class RecoveryInputPresentationTest {
         }
     }
 
+    @Test fun unlockHasNoCloseWhileDeleteUsesBackAndTheCanonicalDefaultLabel() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = activityController.get()
+        val fontAssets = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        try {
+            fun overlay(purpose: WalletPasscodePurpose, name: String? = null) = WalletPasscodeOverlay(
+                activity,
+                purpose,
+                { pin, done -> pin.fill(0); done(Result.success(ByteArray(0))) },
+                { done -> done(Result.success(Unit)) },
+                {},
+                name,
+            ).also { it.present(parent) }
+
+            val unlock = overlay(WalletPasscodePurpose.UNLOCK)
+            assertTrue(descendants(unlock).filterIsInstance<ImageButton>().isEmpty())
+            unlock.close()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            val deletion = overlay(WalletPasscodePurpose.DELETE)
+            val back = descendants(deletion).filterIsInstance<ImageButton>().single()
+            assertEquals(activity.getString(R.string.native_wallet_back), back.contentDescription)
+            assertTrue(descendants(deletion).filterIsInstance<TextView>().any {
+                it.text == activity.getString(R.string.native_wallet_remove_body, "Account 0")
+            })
+            assertTrue(descendants(deletion).filterIsInstance<TextView>().any {
+                it.text == activity.getString(R.string.native_retirement_title)
+            })
+            deletion.close()
+            shadowOf(Looper.getMainLooper()).idle()
+        } finally {
+            activityController.pause().stop().destroy()
+            check(fontAssets.delete())
+        }
+    }
+
+    @Test fun wrongPasscodeDelayIsVisibleFromThatAttemptAndKeepsTheBoardFormat() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = activityController.get()
+        val fontAssets = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        val overlay = WalletPasscodeOverlay(
+            activity,
+            WalletPasscodePurpose.UNLOCK,
+            { pin, done ->
+                pin.fill(0)
+                done(Result.failure(VaultFailure(VaultFailureCode.PASSCODE_DELAYED, waitMs = 3_600_000)))
+            },
+            { done -> done(Result.success(Unit)) },
+            {},
+        )
+        try {
+            overlay.present(parent)
+            val buttons = descendants(overlay).filterIsInstance<Button>()
+            for (digit in 1..6) buttons.single { it.text == digit.toString() }.performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertTrue(descendants(overlay).filterIsInstance<TextView>().any {
+                it.text == "Try again in 60:00"
+            })
+            assertTrue(buttons.filter { it.text.toString().toIntOrNull() != null }.all { !it.isEnabled })
+        } finally {
+            overlay.close()
+            shadowOf(Looper.getMainLooper()).idle()
+            activityController.pause().stop().destroy()
+            check(fontAssets.delete())
+        }
+    }
+
     @Test fun unlockFooterWaitsForExactIdleCleanupBeforeRequestingSetup() {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = activityController.get()
