@@ -295,6 +295,12 @@ activation. A wrong, expired, cancelled or post-commit token is stale; a malform
 token is invalid. The scoped claim still checks selected slot, full document,
 selection epoch, source network and activation epoch before and after deriving
 its transient payload. No mutation or presentation read gains this exception.
+Command 5 also accepts the exact native passphrase-context token after matching
+passphrase submission. This scope permits only the selected payload read needed
+to prepare that hidden context; command 13 and all mutations remain blocked.
+The token is not authority before submission, after cancel/commit, or after Lock.
+Other selection/network transitions still block it. A retained read loses its
+payload authority immediately on token retirement or Lock, before worker drain.
 
 A native authenticated read precedes reserving a guess. The reservation is
 fsynced and read back before probing. The settlement and candidate document are
