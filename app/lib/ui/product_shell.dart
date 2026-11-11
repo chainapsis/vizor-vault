@@ -44,6 +44,7 @@ import 'phrase_screen.dart';
 import 'passphrase_wallet_badge.dart';
 import 'recovery_guide.dart';
 import 'retirement_screen.dart';
+import 'multi_wallet_screen.dart';
 import 'scroll_affordance.dart';
 import 'vault_problem.dart';
 import 'vault_problem_details.dart';
@@ -306,6 +307,7 @@ class _ProductShellState extends State<ProductShell> {
       !controller.accountNames.busy &&
       switch (controller.stage) {
         AppStage.checklist ||
+        AppStage.walletFull ||
         AppStage.protection ||
         AppStage.recoveryGuide => true,
         AppStage.shell => controller.section == AppSection.settings,
@@ -324,6 +326,7 @@ class _ProductShellState extends State<ProductShell> {
         enabled: _allowsIosEdgeBack,
         onBack: () => unawaited(_goBack()),
         child: VaultPageTransition(
+          key: ValueKey(controller.walletPresentationEpoch),
           identity: _pageIdentity,
           retainOutgoing: _ordinaryPage,
           animate: _ordinaryPage && _entrySerial == 0,
@@ -378,6 +381,10 @@ class _ProductShellState extends State<ProductShell> {
             AppStage.retirement => RetirementScreen(
               controller: controller,
               accountName: controller.accountDisplayName,
+            ),
+            AppStage.walletRemoved => const WalletRemovedScreen(),
+            AppStage.walletFull => WalletFullScreen(
+              onDone: () => unawaited(controller.closeWalletFull()),
             ),
             AppStage.shell => VaultEntryTransition(
               completionSerial: _entrySerial,
@@ -2474,7 +2481,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 VaultListRow(
                   label: ShellCopy.protectedBy,
                   semanticsIdentifier: VaultSemanticIds.settingsProtection,
-                  value: visuals.protectionLabel,
+                  value: visuals.hasVault
+                      ? ShellCopy.passcodeAndDevicePasscode
+                      : visuals.protectionLabel,
                   onTap: () => _showProtection(context),
                 ),
                 _qrAutoCloseSetting(context),
@@ -2499,6 +2508,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]),
               if (visuals.hasVault) ...[
                 _group(context, null, [
+                  // The uncertain-change result copy is awaiting approval.
+                  // Keep this dependent entry unavailable until it is resolved.
+                  const VaultListRow(
+                    label: ShellCopy.changePasscode,
+                    semanticsIdentifier:
+                        VaultSemanticIds.settingsChangePasscode,
+                  ),
+                  VaultListRow(
+                    label: ShellCopy.lockWallet,
+                    semanticsIdentifier: VaultSemanticIds.settingsLockWallet,
+                    showChevron: controller.canManageWallet,
+                    onTap: controller.canManageWallet
+                        ? () => unawaited(controller.lockWallet())
+                        : null,
+                  ),
                   VaultListRow(
                     label: ShellCopy.viewRecoveryWords,
                     semanticsIdentifier: VaultSemanticIds.phraseEntry,
@@ -2525,6 +2549,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 ? controller.closePassphraseWallet()
                                 : controller.openPassphraseWallet(),
                           )
+                        : null,
+                  ),
+                  VaultListRow(
+                    label: ShellCopy.addAnotherWallet,
+                    semanticsIdentifier: VaultSemanticIds.settingsAddWallet,
+                    showChevron: controller.canManageWallet,
+                    onTap: controller.canManageWallet
+                        ? () => unawaited(controller.addWallet())
                         : null,
                   ),
                 ]),
@@ -2568,7 +2600,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               if (visuals.retirementVisible)
                 _group(context, null, [
                   VaultListRow(
-                    label: ShellCopy.removeWalletFromThisPhone,
+                    label: ShellCopy.removeThisWallet,
                     semanticsIdentifier: VaultSemanticIds.retirementEntry,
                     destructive: true,
                     showChevron: visuals.retirementAction,

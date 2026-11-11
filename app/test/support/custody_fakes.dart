@@ -2,8 +2,20 @@ import 'dart:async';
 
 import 'package:vault/data/account_service.dart';
 import 'package:vault/data/native_service.dart';
+import 'package:vault/data/privacy_events.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/vault_service.dart';
+
+class RecordingWalletSelectionEvents implements WalletSelectionEvents {
+  final events = StreamController<WalletSelectionRetirement>.broadcast(
+    sync: true,
+  );
+  @override
+  Stream<WalletSelectionRetirement> get walletSelectionsRetired =>
+      events.stream;
+  void retire(int epoch) => events.add(WalletSelectionRetirement(epoch));
+  Future<void> close() => events.close();
+}
 
 class RecordingAccountService implements AccountService {
   final privacy = StreamController<String>.broadcast(sync: true);
@@ -39,6 +51,23 @@ class MemoryVaultService implements VaultService {
   bool? recoveryEligible;
   Future<VaultInventory> Function()? onInventory;
   Future<VaultInventory> Function()? onInspect;
+  Future<VaultEntryResult> Function()? onEntry;
+  Future<void> Function()? onLock;
+  Future<PasscodeChangeOutcome> Function(String)? onChangePasscode;
+  Future<PasscodeChangeOutcome> Function(String)? onCancelPasscodeChange;
+  int walletLocks = 0;
+  @override
+  Future<void> lockWallet() async {
+    walletLocks++;
+    await onLock?.call();
+  }
+
+  @override
+  Future<PasscodeChangeOutcome> changePasscode(String id) async =>
+      await onChangePasscode?.call(id) ?? PasscodeChangeOutcome.cancelled;
+  @override
+  Future<PasscodeChangeOutcome> cancelPasscodeChange(String id) async =>
+      await onCancelPasscodeChange?.call(id) ?? PasscodeChangeOutcome.cancelled;
   bool setupInterrupted = false;
   int setupInterruptionAcknowledgements = 0;
   Future<void> Function()? onAcknowledgeSetupInterruption;
@@ -55,14 +84,24 @@ class MemoryVaultService implements VaultService {
   @override
   Future<void> verifyNetwork() async => await onVerifyNetwork?.call();
   @override
-  Future<VaultInventory> inspect() async {
+  Future<VaultEntryResult> inspect() async {
     authenticatedInspections++;
-    return onInspect == null ? await inventory() : await onInspect!();
+    if (onEntry != null) return onEntry!();
+    final observed = onInspect == null
+        ? await _readInventory()
+        : await onInspect!();
+    return observed.state == VaultState.locked
+        ? VaultEntryOpened(observed)
+        : VaultEntryObserved(observed);
   }
 
   @override
   Future<VaultInventory> inventory() async {
     inspections++;
+    return _readInventory();
+  }
+
+  Future<VaultInventory> _readInventory() async {
     if (onInventory != null) return onInventory!();
     return VaultInventory.fromNative({
       'version': 1,

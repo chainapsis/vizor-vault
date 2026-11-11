@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 
 import 'native_outcome.dart';
 import 'native_service.dart';
+import 'privacy_events.dart';
 import 'signer_network.dart';
 
 enum VaultState { empty, locked, missing, inconsistent, corrupt, unavailable }
@@ -153,10 +154,75 @@ class VaultInventory {
   final bool recoveryEligible;
 }
 
+sealed class VaultEntryResult {
+  const VaultEntryResult();
+
+  static VaultEntryResult fromNative(Map<String, dynamic> source) {
+    if (source['version'] is! int || source['version'] != 2) {
+      throw const NativeFailure('invalid_vault_entry_result');
+    }
+    switch (source['status']) {
+      case 'opened':
+      case 'observed':
+        if (source.length != 3 ||
+            !source.keys.every(
+              const {'version', 'status', 'inventory'}.contains,
+            ) ||
+            source['inventory'] is! Map) {
+          throw const NativeFailure('invalid_vault_entry_result');
+        }
+        final inventory = VaultInventory.fromNative(
+          Map<String, dynamic>.from(source['inventory'] as Map),
+        );
+        final opened = source['status'] == 'opened';
+        if (opened != (inventory.state == VaultState.locked)) {
+          throw const NativeFailure('invalid_vault_entry_result');
+        }
+        return opened
+            ? VaultEntryOpened(inventory)
+            : VaultEntryObserved(inventory);
+      case 'setup':
+      case 'cancelled':
+        if (source.length != 2 ||
+            !source.keys.every(const {'version', 'status'}.contains)) {
+          throw const NativeFailure('invalid_vault_entry_result');
+        }
+        return source['status'] == 'setup'
+            ? const VaultEntrySetup()
+            : const VaultEntryCancelled();
+      default:
+        throw const NativeFailure('invalid_vault_entry_result');
+    }
+  }
+}
+
+final class VaultEntryOpened extends VaultEntryResult {
+  const VaultEntryOpened(this.inventory);
+  final VaultInventory inventory;
+}
+
+final class VaultEntryObserved extends VaultEntryResult {
+  const VaultEntryObserved(this.inventory);
+  final VaultInventory inventory;
+}
+
+final class VaultEntrySetup extends VaultEntryResult {
+  const VaultEntrySetup();
+}
+
+final class VaultEntryCancelled extends VaultEntryResult {
+  const VaultEntryCancelled();
+}
+
+enum PasscodeChangeOutcome { changed, cancelled }
+
 abstract interface class VaultService {
   Future<void> verifyNetwork();
   Future<VaultInventory> inventory();
-  Future<VaultInventory> inspect();
+  Future<VaultEntryResult> inspect();
+  Future<void> lockWallet();
+  Future<PasscodeChangeOutcome> changePasscode(String id);
+  Future<PasscodeChangeOutcome> cancelPasscodeChange(String id);
   Future<void> acknowledgeSetupInterruption();
 }
 
@@ -170,7 +236,91 @@ class PlatformVaultService implements VaultService {
   Future<VaultInventory> inventory() => _observe('vaultInventory');
 
   @override
-  Future<VaultInventory> inspect() => _observe('vaultInspect');
+  Future<VaultEntryResult> inspect() async {
+    try {
+      final result = await _channel.invokeMapMethod<String, dynamic>(
+        'vaultInspect',
+        const {'version': 2},
+      );
+      if (result == null) {
+        throw const NativeFailure('invalid_vault_entry_result');
+      }
+      return VaultEntryResult.fromNative(result);
+    } on NativeFailure {
+      rethrow;
+    } on PlatformException catch (error) {
+      throw NativeFailureInfo.fromPlatform(error, NativeOperation.inventory);
+    } catch (_) {
+      throw const NativeFailure('invalid_vault_entry_result');
+    }
+  }
+
+  @override
+  Future<void> lockWallet() async {
+    try {
+      final result = await _channel.invokeMapMethod<String, dynamic>(
+        'lockVaultWallet',
+        const {'version': 1},
+      );
+      if (result == null ||
+          result.length != 2 ||
+          !result.keys.every(const {'version', 'status'}.contains) ||
+          result['version'] is! int ||
+          result['version'] != 1 ||
+          result['status'] != 'locked') {
+        throw const NativeFailure('wallet_lock_unconfirmed');
+      }
+    } on NativeFailure {
+      rethrow;
+    } on PlatformException catch (error) {
+      throw NativeFailureInfo.fromPlatform(error, NativeOperation.inventory);
+    } catch (_) {
+      // An uncertain acknowledgement cannot restore the former selected UI.
+      throw const NativeFailure('wallet_lock_unconfirmed');
+    }
+  }
+
+  @override
+  Future<PasscodeChangeOutcome> changePasscode(String id) =>
+      _passcodeAction('launchVaultPasscodeChange', id);
+
+  @override
+  Future<PasscodeChangeOutcome> cancelPasscodeChange(String id) =>
+      _passcodeAction('cancelVaultPasscodeChange', id);
+
+  Future<PasscodeChangeOutcome> _passcodeAction(
+    String method,
+    String id,
+  ) async {
+    if (!isPrivateOperationId(id)) {
+      throw const NativeFailure('invalid_passcode_change_id');
+    }
+    try {
+      final result = await _channel.invokeMapMethod<String, dynamic>(method, {
+        'version': 1,
+        'id': id,
+      });
+      if (result == null ||
+          result.length != 3 ||
+          !result.keys.every(const {'version', 'id', 'status'}.contains) ||
+          result['version'] is! int ||
+          result['version'] != 1 ||
+          result['id'] != id) {
+        throw const NativeFailure('invalid_passcode_change_result');
+      }
+      return switch (result['status']) {
+        'changed' => PasscodeChangeOutcome.changed,
+        'cancelled' => PasscodeChangeOutcome.cancelled,
+        _ => throw const NativeFailure('invalid_passcode_change_result'),
+      };
+    } on NativeFailure {
+      rethrow;
+    } on PlatformException catch (error) {
+      throw NativeFailureInfo.fromPlatform(error, NativeOperation.passphrase);
+    } catch (_) {
+      throw const NativeFailure('invalid_passcode_change_result');
+    }
+  }
 
   @override
   Future<void> acknowledgeSetupInterruption() async {

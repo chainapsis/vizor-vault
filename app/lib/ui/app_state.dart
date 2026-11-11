@@ -12,6 +12,8 @@ enum AppStage {
   phraseView,
   recoveryGuide,
   retirement,
+  walletRemoved,
+  walletFull,
 }
 
 enum AppEvent {
@@ -45,6 +47,9 @@ enum AppEvent {
   closeBlockedRetirement,
   closeGuideRetirement,
   retirementVerified,
+  walletEntryClosed,
+  walletSetup,
+  walletCapacityReached,
   backToWelcome,
   backToChecklist,
   backToProtection,
@@ -88,7 +93,19 @@ final class AppState {
                 _stage == AppStage.welcome
             ? AppStage.shell
             : _stage,
-      AppEvent.storageFault => AppStage.storageBlocked,
+      AppEvent.storageFault when _stage != AppStage.walletRemoved =>
+        AppStage.storageBlocked,
+      AppEvent.walletEntryClosed => AppStage.loading,
+      AppEvent.walletSetup
+          when const {
+            AppStage.loading,
+            AppStage.storageBlocked,
+            AppStage.shell,
+          }.contains(_stage) =>
+        AppStage.welcome,
+      AppEvent.walletCapacityReached
+          when _stage == AppStage.protection || _stage == AppStage.shell =>
+        AppStage.walletFull,
       AppEvent.beginSetup when _stage == AppStage.welcome => AppStage.checklist,
       AppEvent.inspectProtection when _stage == AppStage.checklist =>
         AppStage.protection,
@@ -153,7 +170,7 @@ final class AppState {
       AppEvent.closeGuideRetirement when _stage == AppStage.retirement =>
         AppStage.recoveryGuide,
       AppEvent.retirementVerified when _stage == AppStage.retirement =>
-        AppStage.welcome,
+        AppStage.walletRemoved,
       AppEvent.backToWelcome
           when _stage == AppStage.checklist ||
               _stage == AppStage.recoveryGuide =>

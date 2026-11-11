@@ -38,6 +38,17 @@ abstract final class ShellCopy {
   static const troubleUnlocking = 'Trouble unlocking?';
   static const reviewRecoverySteps = 'Review recovery steps';
   static const unlockWallet = 'Unlock wallet';
+  static const changePasscode = 'Change passcode';
+  static const lockWallet = 'Lock wallet';
+  static const addAnotherWallet = 'Add another wallet';
+  static const removeThisWallet = 'Remove this wallet';
+  static const passcodeAndDevicePasscode = 'Passcode and device passcode';
+  static const walletRemoved = 'Wallet removed';
+  static const closeVaultAndOpenAgain = 'Close Vizor Vault and open it again.';
+  static const newWallet = 'New wallet';
+  static const cannotAddWallet = 'Can’t add a wallet';
+  static const walletCapacityReached =
+      'This phone holds as many wallets as it can. Remove a wallet first.';
   static const checkAgain = 'Check again';
   static const prepareThisPhone = 'Prepare this phone';
   static const setAScreenLock = 'Set a screen lock';

@@ -13,7 +13,12 @@ enum RecoveryProfile {
   final String wireId;
 }
 
-enum RecoveryOutcome { completed, cancelled, cancelledAfterBackupExhaustion }
+enum RecoveryOutcome {
+  completed,
+  cancelled,
+  cancelledAfterBackupExhaustion,
+  capacityReached,
+}
 
 abstract interface class RecoveryService {
   Future<RecoveryOutcome> launch(RecoveryMode mode, RecoveryProfile profile);
@@ -48,6 +53,9 @@ class PlatformRecoveryService implements RecoveryService {
     } on NativeFailure {
       rethrow;
     } on PlatformException catch (error) {
+      if (error.code == 'vault_wallet_full') {
+        return RecoveryOutcome.capacityReached;
+      }
       if (error.code == 'vault_backup_exhausted' &&
           mode != RecoveryMode.restore) {
         return RecoveryOutcome.cancelledAfterBackupExhaustion;
@@ -65,6 +73,7 @@ class PlatformRecoveryService implements RecoveryService {
         'vault_storage',
         'vault_native',
         'vault_not_empty',
+        'vault_wallet_full',
         'vault_recovery_interrupted',
         'vault_screen_capture_active',
         'vault_recovery_screenshot_exposure',

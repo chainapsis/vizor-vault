@@ -68,6 +68,7 @@ final class AccountDisplayNameController extends ChangeNotifier {
   AccountDisplayName _committed = AccountDisplayName.defaultAccount0;
   Future<void> _tail = Future<void>.value();
   int _loadGeneration = 0;
+  int _sessionGeneration = 0;
   int _pendingOperations = 0;
   bool _disposed = false;
 
@@ -87,22 +88,36 @@ final class AccountDisplayNameController extends ChangeNotifier {
   Future<void> saveLocalInput(String input) {
     final next = AccountDisplayName.fromLocalInput(input);
     ++_loadGeneration;
+    final session = _sessionGeneration;
     return _enqueue(() async {
+      if (_disposed || session != _sessionGeneration) return;
       if (next.isDefault) {
         await _store.clear();
       } else {
         await _store.save(next);
       }
-      if (!_disposed) _publish(next);
+      if (!_disposed && session == _sessionGeneration) _publish(next);
     });
   }
 
   Future<void> clear() {
     ++_loadGeneration;
+    final session = _sessionGeneration;
     return _enqueue(() async {
+      if (_disposed || session != _sessionGeneration) return;
       await _store.clear();
-      if (!_disposed) _publish(AccountDisplayName.defaultAccount0);
+      if (!_disposed && session == _sessionGeneration) {
+        _publish(AccountDisplayName.defaultAccount0);
+      }
     });
+  }
+
+  /// Ends only this process's presentation; it never edits a stored wallet.
+  void invalidate() {
+    ++_loadGeneration;
+    ++_sessionGeneration;
+    _committed = AccountDisplayName.defaultAccount0;
+    _notify();
   }
 
   Future<void> _enqueue(Future<void> Function() operation) {
@@ -129,6 +144,7 @@ final class AccountDisplayNameController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     ++_loadGeneration;
+    ++_sessionGeneration;
     super.dispose();
   }
 }

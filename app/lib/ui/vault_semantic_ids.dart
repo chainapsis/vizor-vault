@@ -32,6 +32,9 @@ abstract final class VaultSemanticIds {
       'vault.settings.profile_image.cancel';
   static const settingsTheme = 'vault.settings.theme';
   static const settingsProtection = 'vault.settings.protection';
+  static const settingsChangePasscode = 'vault.settings.change_passcode';
+  static const settingsLockWallet = 'vault.settings.lock_wallet';
+  static const settingsAddWallet = 'vault.settings.add_wallet';
   static const settingsNetwork = 'vault.settings.network';
   static const settingsNetworkMainnet = 'vault.settings.network.mainnet';
   static const settingsNetworkTestnetOption =

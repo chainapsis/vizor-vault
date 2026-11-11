@@ -13,8 +13,11 @@ Repository: [chainapsis/vizor-offline-wallet-poc](https://github.com/chainapsis/
 The repository contains a Rust transaction-review/signing core, bounded CBOR/UR
 transport, a Flutter app and native Android/iOS custody and presentation
 components. The online companion lives in a separate private repository.
-Custody uses only current device-passcode version-3 records bound to one network;
-the app has no compatibility or migration path for earlier protected-item formats.
+Custody uses one device-protected root and up to five encrypted recovery-word
+wallet slots, each opened by its own six-digit passcode. Native OS authorization
+is still required for signing and phrase viewing. The current unreleased format
+has no compatibility or migration path for earlier protected-item formats. See
+[the multi-wallet contract](docs/MULTI_WALLET_STORAGE.md).
 
 Recorded host and Android/iOS software checkpoints cover ordinary signing and
 basic wallet flows with synthetic custody and injected decoded camera input.

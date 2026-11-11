@@ -65,28 +65,27 @@ formal release claim; physical acceptance is reported separately.
 
 ## Explicit wallet removal authorization
 
-Opening removal instructions or its native final confirmation does not authenticate.
-The native **Remove wallet** action starts one fresh passcode-only OS prompt: iOS
-uses a new `LAContext` and `.devicePasscode` access control; Android permits only
-`DEVICE_CREDENTIAL`. This authorization does not read a seed, decrypt a key or
-reuse another action's success. The prompt has the existing 120-second action cap.
+Opening removal instructions or its native confirmation does not authorize deletion.
+The native flow re-enters the currently selected wallet's six-digit passcode,
+with the shared durable attempt budget and fresh OS protected-root access.
+Another slot's valid passcode cannot remove the selected slot. The mutation
+binds wallet ID, slot generation and document generation, and preserves every
+other slot byte. The root key is not deleted when one wallet is removed.
 
-The exact native removal flow retains its original prepared storage identity and
-reservation. Every explicit retry creates a new one-use permit. Authentication
-cancellation, denial, unavailability or timeout deletes nothing and restores the
-same confirmation only after prompt cleanup and active presentation. Expected
-credential inactivity remains covered. Actual background, screen lock, departure
-or replacement revokes the pending permit. A result arriving before foreground
-restoration cannot commit. The serial worker atomically consumes the unrevoked
-permit immediately before existing verified deletion; cancellation that precedes
-that boundary wins, and deletion already committed must drain to its truthful
-terminal receipt. Prompt, dispatch and UI callbacks never run under that fence.
+Native confirmation, exact writer/ACK ownership, foreground and cleanup fences
+remain authoritative. Cancellation before commit removes nothing; a durable
+commit must drain to its truthful terminal receipt. Lost or uncertain writes
+never claim cancellation. Dart accepts only the exact removed receipt and
+shows the same close-and-reopen screen regardless of remaining occupancy.
+It neither enumerates slots nor infers successful removal from an empty hint.
+No locked/forgotten slot can be deleted without first opening and re-entering
+its own passcode. Physical authentication, durability and deletion assurance
+remain separately unverified.
 
-Key/file/expectation removal order, verified absence, held-resource closure and
-native dismissal barriers remain mandatory. Uncertain worker dispatch or cleanup
-blocks storage rather than claiming cancellation or successful removal. Dart
-cannot supply removal authentication. Synthetic native tests do not establish
-physical removal or actual device-passcode success; those gates remain open.
+The detailed current protected-root, encrypted-slot and retry contract is
+[MULTI_WALLET_STORAGE.md](MULTI_WALLET_STORAGE.md). Historical single-seed record
+layouts and creation journals described below are not read, migrated or used
+as fallback by this unreleased multi-wallet format.
 
 ## Assets and trust assumptions
 

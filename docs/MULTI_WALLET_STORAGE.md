@@ -1,9 +1,10 @@
 # Native multi-wallet storage contract
 
 This is the Rust and native storage contract. Swift/Kotlin adapters use the
-separate protected root and slot document; Flutter startup/settings integration
-is a separately gated phase. This is not a deployed format, a physical-device
-acceptance claim, or a claim that the complete UI flow is connected. Production
+separate protected root and slot document. Flutter startup, explicit wallet Lock,
+addition and selected-slot removal use the strict native entry contract below.
+Passcode-change presentation is held pending approval of its uncertain-result
+copy. This is not a deployed format or a physical-device acceptance claim. Production
 native custody no longer reads the old single-record seed. There is no old-record
 import, migration, or fallback. QR messages, PCZTs, protocol hashes and BIP-39
 passphrase derivation are unchanged.
@@ -364,3 +365,42 @@ A selected session checks the complete authenticated document commitment in Rust
 including changes to another slot. Matching only the chosen slot generation is
 insufficient. Malformed native inputs and presentation fields use outcome 8;
 corrupt/authentication-failed custody documents continue to use storage outcome 5.
+
+## Flutter entry and presentation boundary
+
+`vaultInventory` is a strict version-one public storage observation. Occupied
+admissible storage is `locked`, not an authenticated session. `vaultInspect`
+accepts only `{version: 2}` and returns one exact tagged result:
+
+- `opened` plus the version-one locked inventory, only after native confirms
+  both the selected slot key and its live viewing identity.
+- `observed` plus a non-locked inventory. No keypad is offered when device
+  credentials or the protected key are unavailable.
+- `setup`, only after the unlock-only **Create or restore a wallet** action
+  clears its input, drains the native owner and confirms full Lock.
+- `cancelled`, a drained deliberate dismissal that requires explicit retry.
+
+No result exposes slot count, names, IDs, passcodes or secret material to Dart.
+Welcome remains unchanged with no entry button when no slot is occupied.
+Settings **Add another wallet** locks first and reuses Welcome/create/restore;
+cancellation does not reopen the prior wallet. Full capacity uses the approved
+capacity screen and returns to passcode entry. **Lock wallet** clears all old
+wallet presentation before another native entry.
+
+An exact selected-slot removal receipt shows **Wallet removed** and **Close
+Vizor Vault and open it again.** without observing remaining slots. It has no
+Back or setup action. Actual background and subsequent entry restart the public
+startup decision. A cancelled/absent/uncertain receipt never proves removal.
+
+A native full-screen controller can pause Flutter without backgrounding the app.
+Native `walletSelectionRetired` notifications carry only `{version: 1, epoch}`
+with a positive process-local monotonic epoch. They are sent when the existing
+native lifecycle authority starts selection retirement, never on mere modal
+presentation. Dart rejects late publications, hides old wallet metadata and
+requires an exact full Lock before re-entry. Duplicate epochs are ignored.
+Unconfirmed Lock is a retryable local fence, not evidence of damaged storage.
+
+Name, avatar and setup provenance belong to the selected encrypted slot. Theme,
+Home image, Experimental one-time verification and QR auto-close remain app-wide
+preferences. Network choice is process-local and resets to Mainnet when the
+selected wallet is locked; it is neither slot metadata nor a QR-supplied value.

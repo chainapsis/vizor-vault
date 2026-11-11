@@ -101,6 +101,28 @@ abstract interface class CredentialHandoffEvents {
   Stream<CredentialHandoffEvent> get credentialHandoffs;
 }
 
+final class WalletSelectionRetirement {
+  const WalletSelectionRetirement(this.epoch);
+  final int epoch;
+
+  static WalletSelectionRetirement? parse(Object? value) {
+    if (value is! Map ||
+        value.length != 2 ||
+        !value.keys.every(const {'version', 'epoch'}.contains) ||
+        value['version'] is! int ||
+        value['version'] != 1 ||
+        value['epoch'] is! int ||
+        (value['epoch'] as int) < 1) {
+      return null;
+    }
+    return WalletSelectionRetirement(value['epoch'] as int);
+  }
+}
+
+abstract interface class WalletSelectionEvents {
+  Stream<WalletSelectionRetirement> get walletSelectionsRetired;
+}
+
 String newPrivateOperationId() {
   final random = Random.secure();
   return hexBytes(
@@ -140,7 +162,8 @@ class PrivacyRevocation {
 
 /// The sole incoming handler for the shared native channel. Services subscribe
 /// by purpose and controllers match the exact current operation before hiding.
-class PlatformPrivacyEvents implements CredentialHandoffEvents {
+class PlatformPrivacyEvents
+    implements CredentialHandoffEvents, WalletSelectionEvents {
   PlatformPrivacyEvents._() {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'privacyRevoked') {
@@ -156,6 +179,9 @@ class PlatformPrivacyEvents implements CredentialHandoffEvents {
         final event = CredentialHandoffEvent.parse(call.arguments);
         if (event != null) _credentialHandoffs.add(event);
         return {'version': 1, 'accepted': event?.accepted ?? false};
+      } else if (call.method == 'walletSelectionRetired') {
+        final event = WalletSelectionRetirement.parse(call.arguments);
+        if (event != null) _walletSelectionsRetired.add(event);
       }
       return null;
     });
@@ -170,6 +196,8 @@ class PlatformPrivacyEvents implements CredentialHandoffEvents {
   );
   final _credentialHandoffs =
       StreamController<CredentialHandoffEvent>.broadcast(sync: true);
+  final _walletSelectionsRetired =
+      StreamController<WalletSelectionRetirement>.broadcast(sync: true);
 
   Stream<String> forOperation(PrivateOperation kind) => _events.stream
       .where((event) => event.kind == kind)
@@ -185,4 +213,8 @@ class PlatformPrivacyEvents implements CredentialHandoffEvents {
   @override
   Stream<CredentialHandoffEvent> get credentialHandoffs =>
       _credentialHandoffs.stream;
+
+  @override
+  Stream<WalletSelectionRetirement> get walletSelectionsRetired =>
+      _walletSelectionsRetired.stream;
 }

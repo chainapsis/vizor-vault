@@ -148,22 +148,115 @@ void main() {
     expect((await PlatformVaultService().inventory()).state, VaultState.empty);
   });
 
-  test(
-    'deliberate inspection uses its separate argument-free channel method',
-    () async {
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        expect(call.method, 'vaultInspect');
-        expect(call.arguments, isNull);
-        return {
+  test('deliberate entry uses its strict version-two channel method', () async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'vaultInspect');
+      expect(call.arguments, {'version': 2});
+      return {
+        'version': 2,
+        'status': 'opened',
+        'inventory': {
           'version': 1,
           'state': 'locked',
           'profile': 'ios-keychain-device-passcode',
           'recoveryEligible': true,
-        };
-      });
-      expect((await PlatformVaultService().inspect()).state, VaultState.locked);
+        },
+      };
+    });
+    expect(
+      ((await PlatformVaultService().inspect()) as VaultEntryOpened)
+          .inventory
+          .state,
+      VaultState.locked,
+    );
+  });
+
+  test(
+    'entry variants admit only exact current, non-secret envelopes',
+    () async {
+      for (final status in ['setup', 'cancelled']) {
+        messenger.setMockMethodCallHandler(
+          channel,
+          (_) async => {'version': 2, 'status': status},
+        );
+        final value = await PlatformVaultService().inspect();
+        expect(
+          status == 'setup'
+              ? value is VaultEntrySetup
+              : value is VaultEntryCancelled,
+          isTrue,
+        );
+      }
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => {
+          'version': 2,
+          'status': 'observed',
+          'inventory': inventoryFor(VaultState.unavailable),
+        },
+      );
+      expect(await PlatformVaultService().inspect(), isA<VaultEntryObserved>());
+      for (final value in <Object?>[
+        null,
+        inventoryFor(VaultState.locked),
+        {'version': 1, 'status': 'cancelled'},
+        {'version': 2.0, 'status': 'cancelled'},
+        {'version': 2, 'status': 'setup', 'slots': 2},
+        {
+          'version': 2,
+          'status': 'cancelled',
+          'inventory': inventoryFor(VaultState.locked),
+        },
+        {
+          'version': 2,
+          'status': 'opened',
+          'inventory': inventoryFor(VaultState.empty),
+        },
+        {
+          'version': 2,
+          'status': 'observed',
+          'inventory': inventoryFor(VaultState.locked),
+        },
+        {
+          'version': 2,
+          'status': 'opened',
+          'inventory': inventoryFor(VaultState.locked),
+          'root': [],
+        },
+        {
+          'version': 2,
+          'status': 'ready',
+          'inventory': inventoryFor(VaultState.locked),
+        },
+      ]) {
+        messenger.setMockMethodCallHandler(channel, (_) async => value);
+        await expectLater(
+          PlatformVaultService().inspect(),
+          throwsA(isA<NativeFailure>()),
+        );
+      }
     },
   );
+
+  test('pure Lock requires an exact ACK and never treats a lost reply as storage corruption', () async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'lockVaultWallet');
+      expect(call.arguments, {'version': 1});
+      return {'version': 1, 'status': 'locked'};
+    });
+    await PlatformVaultService().lockWallet();
+    for (final reply in [
+      null,
+      {'version': 1, 'status': 'pending'},
+      {'version': 1, 'status': 'locked', 'extra': true},
+    ]) {
+      messenger.setMockMethodCallHandler(channel, (_) async => reply);
+      await expectLater(
+        PlatformVaultService().lockWallet(),
+        fails('wallet_lock_unconfirmed'),
+      );
+    }
+  });
 
   test('inspection codes accept only fixed values bound to a failed state', () {
     for (final code in VaultInspectionCode.values) {

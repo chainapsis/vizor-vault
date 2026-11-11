@@ -10,6 +10,8 @@ enum PrivateOperationKind {
   address,
   unifiedScan,
   retirement,
+  walletLock,
+  passcodeChange,
 }
 
 enum PrivateOperationPhase { opening, nativeOwned, closing, settled }

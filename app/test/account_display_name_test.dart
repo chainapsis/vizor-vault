@@ -152,6 +152,49 @@ void main() {
       controller.dispose();
     });
 
+    test(
+      'wallet retirement invalidates late name reads and publications',
+      () async {
+        final read = Completer<AccountDisplayName?>();
+        store.onLoad = () => read.future;
+        final loading = controller.load();
+        await settle();
+        controller.invalidate();
+        read.complete(AccountDisplayName.fromLocalInput('Old wallet'));
+        await loading;
+        expect(controller.value, AccountDisplayName.defaultAccount0);
+      },
+    );
+
+    test('queued mutations never start against a different wallet', () async {
+      final read = Completer<AccountDisplayName?>();
+      store.onLoad = () => read.future;
+      final loading = controller.load();
+      final saving = controller.saveLocalInput('Old wallet');
+      final clearing = controller.clear();
+      await settle();
+      controller.invalidate();
+      read.complete(null);
+      await Future.wait([loading, saving, clearing]);
+      expect(store.saveCalls, 0);
+      expect(store.clearCalls, 0);
+      expect(controller.value, AccountDisplayName.defaultAccount0);
+    });
+
+    test(
+      'in-flight old mutation cannot publish after wallet retirement',
+      () async {
+        final write = Completer<void>();
+        store.onSave = (_) => write.future;
+        final saving = controller.saveLocalInput('Old wallet');
+        await settle();
+        controller.invalidate();
+        write.complete();
+        await saving;
+        expect(controller.value, AccountDisplayName.defaultAccount0);
+      },
+    );
+
     test('loads a vault-scoped alias exactly once', () async {
       store.stored = AccountDisplayName.fromLocalInput('Cold vault');
 

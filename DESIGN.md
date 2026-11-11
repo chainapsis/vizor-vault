@@ -275,3 +275,20 @@ Tile pressed tint covers the whole16-point card at6% #141818 in light or8% white
 Guidance priority is unavailable, busy, scan failure, unconfirmed response, connection warning, then introduction; use existing truthful copy. The glass card is #14181874%, blur14, radius16,14/16 padding,20-point icon and15/22 white text. Busy dims only the art55% and disables all three actions. Unavailable replaces Scan with the existing Check wallet action. At320/200% artwork is260 high and guidance moves to a normal panel card above stacked tiles; overflow uses existing edge fades, never a scrollbar.
 
 Appearance adds Home image as its last row with24×32/r6 thumbnail and a full-row press target. The separate image-picker screen uses actual read-only Home previews at0.64 centre and0.55/55% neighbours with16 spacing, applied26-point check,15/500 name and18-point current dot pill/6-point other dots. Swipe or neighbour tap changes the draft, Save56-point pill persists it, and Back discards it. Reduced motion changes instantly. Each card exposes only its name and position, not duplicated Home actions. The selected ID is a non-secret app-level preference in the same native store and lifetime as Theme, under vault_ui_home_art. It is independent of wallet identity, network, account QR, requests and signatures. An absent preference uses letter; restoring or changing a wallet does not reset it. Save succeeds only after native storage confirms the exact selection, and Dart publishes that acknowledged value once. Home-image access does not recolor windows or change native UI, authentication, custody, camera or QR behavior.
+
+## Multi-wallet entry and completion
+
+Use the approved native six-digit keypad for an occupied store; an empty store
+keeps Welcome without an unlock action. The unlock-only footer is **Create or
+restore a wallet**. Settings adds **Change passcode**, **Lock wallet**, and
+**Add another wallet**, with **Remove this wallet** as the selected-slot action.
+Change-passcode presentation remains unavailable until uncertain-result copy is
+approved; native mutation readiness does not authorize provisional UI copy.
+Wallet-specific names and avatars clear immediately on Lock and are loaded only
+after confirmed entry. App-wide appearance preferences are unchanged.
+
+Exact removal uses the plain **Wallet removed** status and **Close Vizor Vault
+and open it again.** body, without Back, actions, or remaining-slot information.
+Full capacity uses **Cannot add a wallet** and the approved five-wallet
+explanation with Done/back returning to native entry. These screens use existing
+Vault status-title sizing, edge fades, tokens and accessible controls.

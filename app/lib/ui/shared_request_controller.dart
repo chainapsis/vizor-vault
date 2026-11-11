@@ -2122,10 +2122,38 @@ final class SharedRequestController extends ChangeNotifier {
     if (!canAcceptVerifiedRetirement) {
       throw const NativeFailure('vault_storage');
     }
-    ++_generation;
     _custodyFault = null;
+    acceptVerifiedWalletLock();
+  }
+
+  /// Discards presentation from the former wallet only after exact terminal
+  /// cleanup and a native full-selection Lock acknowledgement.
+  void acceptVerifiedWalletLock() {
+    if (!canAcceptVerifiedRetirement) {
+      throw const NativeFailure('vault_storage');
+    }
+    ++_generation;
+    _clearBudget();
+    _retainedResponseTimer?.cancel();
+    _retainedResponseTimer = null;
+    _retainedResponseDeadline = null;
+    _retainedResponseLifetime = null;
+    _hasUnconfirmedResponse = false;
+    _hasUnconfirmedVotingSignature = false;
+    _signedResponseExpired = false;
+    _responseCompletedNormally = false;
+    _review = null;
+    _response = null;
+    _responseSource?.close();
+    _responseSource = null;
+    _supportDiagnostic = null;
+    _responseFailureBoundary = null;
+    _responseFailureCode = null;
+    _inactiveEvent = null;
+    uniqueFragments = 0;
+    expectedFragments = 0;
     message = null;
-    phase = RequestPhase.idle;
+    phase = _custodyFault == null ? RequestPhase.idle : RequestPhase.blocked;
     _notify();
   }
 
