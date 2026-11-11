@@ -6935,26 +6935,21 @@ final class VaultTests: XCTestCase {
   }
 
   func testOnlyCurrentIdentityIsQueriedWhenObsoleteCustodyCoexists() throws {
-    let keychain = NetworkVaultKeychain()
+    let legacyKeychain = NetworkVaultKeychain()
     let current = IOSVaultIdentity.bound
     let obsolete = IOSVaultIdentity(service: "com.chainapsis.seal.vault.v2",
       account: current.account, marker: Data("obsolete-user-presence".utf8))
     let previous = Data(repeating: 7, count: 80)
-    keychain.seed(obsolete, previous)
-    keychain.seed(current, CurrentCustodyFixture.mainnetRecord)
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let directory = root.appendingPathComponent("vault-v1", isDirectory: true)
-    let protection = SyntheticVaultFileProtection()
-    let bytes = IOSVaultExpectationCodec.encode(.selected)
-    try CurrentCustodyFixture.writeMarker(bytes, in: directory, protection: protection)
-    let marker = IOSFileVaultExpectations(testDirectory: directory, testProtection: protection)
-    XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("vault.expected")), bytes)
-    XCTAssertEqual(try marker.readForm(), .bound(.mainnet))
-    let observed = IOSVaultInventory.observe(keychain: keychain, expectations: marker)
-    XCTAssertEqual(observed.state, .locked)
-    XCTAssertNil(observed.issue)
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
+    legacyKeychain.seed(obsolete, previous)
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: legacyKeychain, testExpectations: SyntheticVaultExpectations(),
+      sessions: FaultVaultSessions(), testMultiWallet: store)
+    XCTAssertEqual(store.observation().state, .locked)
     let ready = expectation(description: "current vault opens alongside an unqueried older item")
     onMain {
       coordinator.didBecomeActive()
@@ -6966,10 +6961,9 @@ final class VaultTests: XCTestCase {
     }
     wait(for: [ready], timeout: 8)
     XCTAssertNotNil(export(coordinator))
-    XCTAssertEqual(keychain.data(obsolete), previous)
-    XCTAssertTrue(keychain.queriedIdentities.allSatisfy {
-      IOSVaultIdentity.known.map(NetworkVaultKeychain.key).contains($0)
-    })
+    XCTAssertEqual(legacyKeychain.data(obsolete), previous)
+    XCTAssertTrue(legacyKeychain.queriedIdentities.isEmpty,
+      "Current multi-wallet inspection must not discover obsolete single-record identities")
   }
 
   func testObsoleteCustodyIsOutsideInventoryAndDoesNotBlockRestoration() throws {
