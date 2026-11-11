@@ -5107,9 +5107,14 @@ final class VaultTests: XCTestCase {
 
   func testPhrasePublicationRechecksCaptureAfterRenderingBeforeUnshielding() throws {
     for captureCheck in [4, 5] {
-      let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-      onMain { coordinator.didBecomeActive() }; create(coordinator)
+      let sessions = FaultVaultSessions()
+      let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+      defer {
+        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      onMain { coordinator.didBecomeActive() }
+      let setupReads = keychain.readPolicies.count
       let done = expectation(description: "capture changed during render fails closed")
       var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?, checks = 0
       onMain {
@@ -5128,15 +5133,20 @@ final class VaultTests: XCTestCase {
       }
       wait(for: [done], timeout: 8)
       XCTAssertGreaterThanOrEqual(checks, captureCheck); XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
+      XCTAssertEqual(keychain.readPolicies.count, setupReads + 1)
       onMain { window.isHidden = true; previous?.makeKey() }
     }
   }
 
   func testPhraseCaptureUnknownDuringProtectedReadStaysShieldedUntilSafe() throws {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let sessions = FaultVaultSessions()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let setupReads = keychain.readPolicies.count
     let reading = expectation(description: "protected copy blocked")
     let resume = DispatchSemaphore(value: 0)
     let focused = expectation(description: "words focused after capture becomes safe")
@@ -5208,14 +5218,19 @@ final class VaultTests: XCTestCase {
     }
     wait(for: [done], timeout: 8)
     XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 1)
     onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
   }
 
   func testPhraseOwnerInvalidationWhileCaptureUnknownRetiresBeforeDisplay() throws {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let sessions = FaultVaultSessions()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let setupReads = keychain.readPolicies.count
     let reading = expectation(description: "protected copy blocked")
     let resume = DispatchSemaphore(value: 0)
     let neverFocused = expectation(description: "invalidated words never focused")
@@ -5269,14 +5284,19 @@ final class VaultTests: XCTestCase {
     wait(for: [neverFocused], timeout: 0.2)
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 1)
     onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
   }
 
   func testPhraseCaptureDetectedDuringProtectedReadCancelsAfterExactDrain() throws {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let sessions = FaultVaultSessions()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let setupReads = keychain.readPolicies.count
     let reading = expectation(description: "protected copy blocked")
     let resume = DispatchSemaphore(value: 0)
     let done = expectation(description: "captured phrase read drained")
@@ -5309,14 +5329,19 @@ final class VaultTests: XCTestCase {
     wait(for: [done], timeout: 8)
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 1)
     onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
   }
 
   func testVisiblePhraseAlwaysCancelsOnStaleProtectedReadHandoff() throws {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let sessions = FaultVaultSessions()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let setupReads = keychain.readPolicies.count
     let visible = expectation(description: "phrase words visible")
     let done = expectation(description: "visible phrase cancelled")
     var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
@@ -5347,14 +5372,19 @@ final class VaultTests: XCTestCase {
     wait(for: [done], timeout: 8)
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 1)
     onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
   }
 
   func testVisiblePhraseScreenshotReportsExposureAfterConcealingAndReleasingWake() throws {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let sessions = FaultVaultSessions()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let setupReads = keychain.readPolicies.count
     let visible = expectation(description: "phrase words visible")
     let done = expectation(description: "visible phrase exposure delivered after cleanup")
     done.assertForOverFulfill = true
@@ -5401,6 +5431,7 @@ final class VaultTests: XCTestCase {
     wait(for: [done], timeout: 8)
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 1)
     onMain {
       XCTAssertEqual(completions, 1)
       window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
