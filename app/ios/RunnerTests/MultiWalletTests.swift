@@ -2058,6 +2058,24 @@ final class MultiWalletTests: XCTestCase {
       "An exact unchanged-document proof must avoid locking the old selection")
   }
 
+  func testTypedRootAuthenticationFailuresRetainTheFixedSupportVocabulary() {
+    let cases: [(IOSVaultFailure, String)] = [
+      (.authenticationCancelled, "cancelled"),
+      (.authenticationFailed, "auth-failed"),
+      (.authenticationLocked, "denied"),
+      (.authenticationTimeout, "expired"),
+      (.authenticationUnavailable, "unavailable"),
+    ]
+    for (failure, expected) in cases {
+      let trace = IOSPhraseDiagnosticTrace()
+      trace.mark("protected-read")
+      trace.fail(failure.diagnosticReason)
+      XCTAssertEqual(trace.wire?["reason"] as? String, expected)
+      XCTAssertNil(trace.wire?["osStatus"])
+      XCTAssertNil(trace.wire?["nativeStatus"])
+    }
+  }
+
   func testPendingOrCancelledNetworkReadNeverBecomesCustodyCorruption() throws {
     XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
     defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
