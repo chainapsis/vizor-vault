@@ -234,7 +234,23 @@ fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     if gate.busy || gate.entry.is_some() || gate.addition.is_some() || workers_pending() {
         return Err(MultiWalletError::AttemptInProgress);
     }
-    let reservation = budget.begin(kind, now, &root)?;
+    let reservation = match budget.begin(kind, now, &root) {
+        Ok(reservation) => reservation,
+        Err(MultiWalletError::Delayed(remaining)) => {
+            // restore/begin may have rebased this wait after reboot or clock rollback.
+            // Native must durably publish the new clock before reporting the delay;
+            // otherwise every retry restores the old boot and restarts the wait.
+            return Ok(response(
+                DELAYED,
+                remaining,
+                EMPTY_TOKEN,
+                &budget.seal(&root)?,
+                &[],
+                &[],
+            ));
+        }
+        Err(error) => return Err(error),
+    };
     let operation = match f[7] {
         [1] => {
             Operation::Open(selection::begin_setup().map_err(|_| MultiWalletError::StaleSelection)?)
@@ -859,7 +875,20 @@ mod tests {
         extra: Zeroizing<Vec<u8>>,
     }
     fn call(command: u32, f: [&[u8]; 8]) -> Reply {
-        let bytes = Zeroizing::new(execute(command, f).unwrap_or_else(refused));
+        let mut input = Zeroizing::new(Vec::new());
+        for field in f {
+            input.extend_from_slice(&(field.len() as u32).to_be_bytes());
+            input.extend_from_slice(field);
+        }
+        // SAFETY: This owned, immutable bounded input remains live until the C ABI returns.
+        let result = unsafe { vault_wallet_call(command, input.as_ptr(), input.len()) };
+        assert_eq!(result.status, VaultNativeStatus::Ok);
+        // SAFETY: A successful ABI result owns this allocation until its paired free below.
+        let bytes = Zeroizing::new(unsafe {
+            std::slice::from_raw_parts(result.response.data, result.response.len).to_vec()
+        });
+        // SAFETY: This exact allocation came from the successful C ABI call and is freed once.
+        unsafe { crate::vault_mobile_free(result.response) };
         let code = u32::from_be_bytes(bytes[..4].try_into().unwrap());
         let token = bytes[12..44].to_vec();
         let mut cursor = 44;
@@ -965,6 +994,107 @@ mod tests {
             (prepared, committed)
         }
     }
+    #[test]
+    fn abi_persists_restarted_delay_before_reporting_reboot_or_clock_rollback() {
+        use std::io::Write;
+        let _serial = crate::global_c_abi_test_guard();
+        fn at(boot: u8, milliseconds: u64) -> [u8; 24] {
+            let mut bytes = [boot; 24];
+            bytes[16..].copy_from_slice(&milliseconds.to_be_bytes());
+            bytes
+        }
+        fn persist(path: &std::path::Path, bytes: &[u8]) -> Vec<u8> {
+            let temporary = path.with_extension("tmp");
+            let mut file = std::fs::File::create(&temporary).unwrap();
+            file.write_all(bytes).unwrap();
+            file.sync_all().unwrap();
+            drop(file);
+            std::fs::rename(&temporary, path).unwrap();
+            std::fs::File::open(path.parent().unwrap())
+                .unwrap()
+                .sync_all()
+                .unwrap();
+            std::fs::read(path).unwrap()
+        }
+        for (case, boot, start) in [("reboot", 2, 10), ("rollback", 1, 4)] {
+            call(6, [&[]; 8]);
+            let root = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+            assert_eq!(done.code, OK);
+            call(6, [&[]; 8]);
+            let directory =
+                std::env::temp_dir().join(format!("vault-delay-{}-{case}", std::process::id()));
+            std::fs::create_dir_all(&directory).unwrap();
+            let path = directory.join("attempts.bin");
+            let mut disk = persist(&path, &added.counter);
+            for offset in 0..5 {
+                let now = at(1, 1_000 + offset);
+                let reserved = call(2, [&root, &added.doc, &disk, &[], &[], &now, &[], &[1]]);
+                assert_eq!(reserved.code, OK);
+                disk = persist(&path, &reserved.counter);
+                let checked = call(
+                    3,
+                    [
+                        &root,
+                        &added.doc,
+                        &disk,
+                        b"999999",
+                        &[],
+                        &now,
+                        &reserved.token,
+                        &[],
+                    ],
+                );
+                assert_eq!(checked.code, PENDING);
+                disk = persist(&path, &checked.counter);
+                let done = call(
+                    4,
+                    [&[], &checked.doc, &disk, &[], &[], &[], &checked.token, &[]],
+                );
+                assert_eq!(done.code, MISMATCH);
+            }
+            let now = at(boot, start);
+            let delayed = call(2, [&root, &added.doc, &disk, &[], &[], &now, &[], &[1]]);
+            assert_eq!(delayed.code, DELAYED);
+            assert_eq!(
+                delayed.counter.len(),
+                128,
+                "{case}: changed clock checkpoint must be durably published"
+            );
+            disk = persist(&path, &delayed.counter);
+            let now = at(boot, start + 60_000);
+            let reserved = call(2, [&root, &added.doc, &disk, &[], &[], &now, &[], &[1]]);
+            assert_eq!(
+                reserved.code, OK,
+                "{case}: waiting once must admit a new attempt"
+            );
+            disk = persist(&path, &reserved.counter);
+            let checked = call(
+                3,
+                [
+                    &root,
+                    &added.doc,
+                    &disk,
+                    b"012345",
+                    &[],
+                    &now,
+                    &reserved.token,
+                    &[],
+                ],
+            );
+            assert_eq!(checked.code, PENDING);
+            disk = persist(&path, &checked.counter);
+            let done = call(
+                4,
+                [&[], &checked.doc, &disk, &[], &[], &[], &checked.token, &[]],
+            );
+            assert_eq!(done.code, OK);
+            call(6, [&[]; 8]);
+            std::fs::remove_dir_all(directory).unwrap();
+        }
+    }
+
     #[test]
     fn native_add_change_delete_use_durable_acks_and_fresh_root_reads() {
         let _serial = crate::global_c_abi_test_guard();
