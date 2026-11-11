@@ -742,7 +742,7 @@ private final class RetirementTestPresenter: UIViewController {
 }
 
 final class VaultTests: XCTestCase {
-  private func actualMultiWalletStore()
+  private func actualMultiWalletStore(installWallet: Bool = true)
     throws -> (IOSMultiWalletStore, SyntheticWalletRootKeychain, URL) {
     XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
     let directory = FileManager.default.temporaryDirectory
@@ -763,6 +763,7 @@ final class VaultTests: XCTestCase {
     let store = IOSMultiWalletStore(
       files: files, roots: IOSWalletRootStore(keychain: rootKeychain))
     try store.prepareEmptyStore()
+    guard installWallet else { return (store, rootKeychain, directory) }
 
     let pin = IOSWalletPIN()
     [UInt8(1), 2, 3, 4, 5, 6].forEach { XCTAssertTrue(pin.append($0)) }
@@ -9588,7 +9589,14 @@ final class VaultTests: XCTestCase {
 
   func testNativeRecoveryControlsRestoreExportAndSignTheOriginalRequest() throws {
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+      sessions: sessions, testMultiWallet: store)
     let done = expectation(description: "native restore controls protect the fixture")
     let shown = expectation(description: "native recovery presented")
     var ui: NativeRecoveryTestUI?
@@ -9596,11 +9604,32 @@ final class VaultTests: XCTestCase {
     onMain {
       coordinator.didBecomeActive()
       let root = try! coordinator.storageGate.reserveOwner()
+      weak var presented: IOSRecoveryViewController?
+      let committer = IOSMultiWalletRecoveryCommitter(
+        store: store, storageOwner: root,
+        worker: DispatchQueue(label: "vault-tests-native-restore-root64"),
+        presentPIN: { purpose, feedback, completion in
+          guard let recovery = presented, recovery.presentedViewController == nil else {
+            throw IOSVaultFailure.inactive
+          }
+          let keypad = IOSWalletPINViewController(
+            purpose: purpose, feedback: feedback, completion: completion)
+          recovery.present(keypad, animated: false) {
+            // Fixed public fixture PIN, through the real native controls only.
+            for digit in 1...6 {
+              let key = NativeRecoveryTestUI.descendants(keypad.view).compactMap { $0 as? UIButton }
+                .first { $0.title(for: .normal) == String(digit) }
+              XCTAssertNotNil(key)
+              key?.sendActions(for: .touchUpInside)
+            }
+          }
+          return keypad
+        })
       let controller = IOSRecoveryViewController(testMode: .restore,
-        committer: IOSRecoveryVaultCommitter(coordinator: coordinator,
-          storageOwner: root), capture: { .safe }) { result in
+        committer: committer, capture: { .safe }) { result in
           XCTAssertNil(result.failure); root.close(); done.fulfill()
         }
+      presented = controller
       do {
         ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
       } catch { failure = error; controller.close() }
@@ -9802,11 +9831,16 @@ final class VaultTests: XCTestCase {
   }
 
   func testFailedRespondedLeaseCleanupErasesRetainedHandleAndLatchesStorageFault() {
-    let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    let fixture: (IOSVaultCoordinator, SyntheticWalletRootKeychain, URL)
+    do { fixture = try actualMultiWalletCoordinator(sessions: sessions) }
+    catch { XCTFail("Failed to create actual multi-wallet fixture: \(error)"); return }
+    let (coordinator, _, directory) = fixture
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
     onMain { coordinator.didBecomeActive() }
-    create(coordinator)
     let done = expectation(description: "native response owned")
     let reviewed = reviewedSigningOperation()
     onMain { coordinator.finishSigning(binding: reviewed.binding, deadline: reviewed.deadline) { result in

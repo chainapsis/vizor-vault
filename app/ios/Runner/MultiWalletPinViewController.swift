@@ -87,7 +87,9 @@ final class IOSWalletPINViewController: UIViewController {
     self.setupAction = purpose == .unlock ? setupAction : nil
     self.completion = completion
     super.init(nibName: nil, bundle: nil)
-    modalPresentationStyle = .fullScreen
+    // A PIN covers its owning recovery/removal controller without dismissing it.
+    // Actual background and capture still revoke through the existing observers.
+    modalPresentationStyle = .overFullScreen
     isModalInPresentation = true
   }
   required init?(coder: NSCoder) { nil }
