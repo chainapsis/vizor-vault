@@ -284,7 +284,12 @@ class MultiWalletInstrumentation : Instrumentation() {
                 check(binding.contentEquals(WalletPresentation.binding()))
             }
             record("production-presentation-writes-through-durable-ack") {
-                val prepared = store.preparePresentation("Public fixture".encodeToByteArray(), 3)
+                val session = WalletPresentation.selectionSessionBytes()
+                val prepared = try {
+                    store.preparePresentation("Public fixture".encodeToByteArray(), 3, session)
+                } finally {
+                    session.fill(0)
+                }
                 val lifetime = AndroidVaultLifetime().also { it.resume() }
                 val ticket = lifetime.reserve()
                 try {
