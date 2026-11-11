@@ -7,8 +7,10 @@ import hashlib
 import json
 from pathlib import Path
 import runpy
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -107,6 +109,25 @@ class SigningUiGateTest(unittest.TestCase):
         for platform in ("android", "ios"):
             ids = {item["id"] for item in self.cases[f"{platform}-voting-completion"]["invocations"]}
             self.assertEqual(ids, {"voting-single", "voting-multi"})
+
+    def test_run_case_cli_delimiter_does_not_reach_the_fixed_adapter(self):
+        observed = []
+
+        def capture(args, case):
+            command = GATE["adapter_command"](case, args.adapter_output, args.adapter_arguments)
+            observed.append(command)
+
+        arguments = [
+            "verify-signing-ui-gate.py", "run-case", "--case", self.case["id"],
+            "--adapter-output", "/tmp/unused-adapter", "--output", "/tmp/unused-receipts",
+            "--", *self.adapter_arguments(self.case),
+        ]
+        with mock.patch.object(sys, "argv", arguments), mock.patch.dict(
+            GATE["main"].__globals__, {"run_case": capture}
+        ):
+            self.assertEqual(GATE["main"](), 0)
+        self.assertEqual(len(observed), 1)
+        self.assertNotIn("--", observed[0])
 
     def test_ios_batch_selects_the_terminal_continuation_case(self):
         batch = self.cases["ios-batch-completion"]

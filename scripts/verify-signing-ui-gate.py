@@ -543,6 +543,10 @@ def main() -> int:
         elif args.action == "run-case":
             if args.case not in cases:
                 raise GateError("unknown signing UI case")
+            # argparse keeps the shell delimiter for REMAINDER. It is not a
+            # platform argument; nested delimiters remain forbidden below.
+            if args.adapter_arguments[:1] == ["--"]:
+                args.adapter_arguments = args.adapter_arguments[1:]
             run_case(args, cases[args.case])
         elif args.action == "run-all":
             run_all(args, cases)
