@@ -140,11 +140,16 @@ typedef struct VaultNativeFinishResult {
  * wait u64 BE, token[32], then counter/document/extra as u32-BE-length fields.
  * Commands: 0 root,1 empty,2 reserve,3 probe,4 durable ACK,5 fresh read,6 lock,7 hint,
  * 8 validate root/document,9 finish checked add,10 cancel exact authority,
- * 11 selected presentation cache,12 fresh-root presentation write,13 selection binding.
+ * 11 selected presentation cache,12 fresh-root presentation write,13 selection binding,
+ * 14 stage draft addition (consume original draft only after exact durable ACK).
+ * Command 8 optionally validates counter field 2 with clock field 5 before reconciliation.
  * Outcome: 0 ok,1 mismatch,2 unavailable PIN,3 full,4 delay,5 storage,6 stale,
  * 7 pending (never user success),8 invalid input. Free with vault_mobile_free.
  * Kind: 1 unlock,3 old PIN,4 new PIN,5 selected-wallet delete,6 check new PIN.
  * Command 9 field 7: optional setup origin byte (0/1/2) plus YYYY-MM bytes.
+ * Command 14: root,document,counter,answers6-or-empty,draft-token32,empty,
+ * checked-addition-token32,origin(1 created/dice or2 restored)+optional YYYY-MM.
+ * Creation uses14, not a consuming material export before durable write.
  * Command 11 extra: slot plaintext bytes 32..173 (141 bytes, no entropy).
  * Command 12 fields: root,document,counter,empty,name UTF8,empty,empty,avatar byte.
  * Command 13 extra: store id[16] + selected wallet id[16], never other slots.

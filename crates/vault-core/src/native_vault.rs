@@ -597,6 +597,35 @@ impl VaultDraft {
         bool::from(expected.as_slice().ct_eq(answers))
     }
 
+    /// Makes one operation-local copy for atomic slot storage. The original draft
+    /// remains owned until the platform's exact durable document acknowledgement.
+    pub fn prepare_confirmed_storage(&self, answers: &[u16]) -> Result<VaultMaterial, VaultError> {
+        if self.origin != VaultDraftOrigin::Created
+            || !self.confirmation_verified
+            || answers.len() != CONFIRMATION_COUNT
+            || !self.answers_match(&*self.material.word_indices()?, answers)
+        {
+            return Err(VaultError::InvalidConfirmation);
+        }
+        Ok(self.copy_storage_material())
+    }
+
+    pub fn prepare_restored_storage(&self) -> Result<VaultMaterial, VaultError> {
+        if self.origin != VaultDraftOrigin::Restored {
+            return Err(VaultError::InvalidDraftProvenance);
+        }
+        Ok(self.copy_storage_material())
+    }
+
+    fn copy_storage_material(&self) -> VaultMaterial {
+        let mut entropy = Box::new(Zeroizing::new([0; 32]));
+        entropy.copy_from_slice(self.material.entropy.as_slice());
+        VaultMaterial {
+            entropy,
+            network: self.material.network,
+        }
+    }
+
     /// The final transfer remains consuming and independently rechecks answers.
     pub fn confirm(self, answers: &[u16]) -> Result<VaultMaterial, VaultError> {
         if (self.origin == VaultDraftOrigin::Created && !self.confirmation_verified)
@@ -1596,6 +1625,55 @@ mod tests {
             entropy_draft.complete_restore(),
             Err(VaultError::InvalidDraftProvenance)
         ));
+    }
+
+    #[test]
+    fn prepared_storage_material_requires_approval_and_does_not_consume_draft() {
+        let words = synthetic_words();
+        let mut created =
+            VaultDraft::from_entropy_for_network(Zeroizing::new([0; 32]), NetworkId::Mainnet)
+                .unwrap();
+        let answers = Zeroizing::new(
+            created
+                .confirmation_positions()
+                .map(|position| words[position as usize]),
+        );
+        assert!(matches!(
+            created.prepare_confirmed_storage(answers.as_slice()),
+            Err(VaultError::InvalidConfirmation)
+        ));
+        assert!(matches!(
+            created.prepare_restored_storage(),
+            Err(VaultError::InvalidDraftProvenance)
+        ));
+        created.check_confirmation(answers.as_slice()).unwrap();
+        let snapshot = created
+            .prepare_confirmed_storage(answers.as_slice())
+            .unwrap();
+        assert_eq!(*created.word_indices().unwrap(), words);
+        let mut wrong = Zeroizing::new(*answers);
+        wrong[0] ^= 1;
+        assert!(matches!(
+            created.prepare_confirmed_storage(wrong.as_slice()),
+            Err(VaultError::InvalidConfirmation)
+        ));
+        let completed = created.confirm(answers.as_slice()).unwrap();
+        assert_eq!(
+            *snapshot.protected_payload().unwrap(),
+            *completed.protected_payload().unwrap()
+        );
+        let restored = VaultDraft::restore_for_network(&words, NetworkId::Mainnet).unwrap();
+        assert!(matches!(
+            restored.prepare_confirmed_storage(answers.as_slice()),
+            Err(VaultError::InvalidConfirmation)
+        ));
+        let snapshot = restored.prepare_restored_storage().unwrap();
+        assert_eq!(*restored.word_indices().unwrap(), words);
+        let completed = restored.complete_restore().unwrap();
+        assert_eq!(
+            *snapshot.protected_payload().unwrap(),
+            *completed.protected_payload().unwrap()
+        );
     }
 
     #[test]

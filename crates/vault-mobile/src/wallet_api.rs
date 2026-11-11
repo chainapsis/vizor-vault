@@ -64,16 +64,22 @@ struct Reserved {
     operation: Operation,
 }
 struct Proof {
+    draft: Option<crate::VaultNativeToken>,
     pending: Option<PendingWrite>,
     committed: Option<CommittedDocument>,
 }
 impl Proof {
     fn acknowledge(self, bytes: &[u8]) -> Result<CommittedDocument, MultiWalletError> {
-        match (self.pending, self.committed) {
+        let committed = match (self.pending, self.committed) {
             (Some(write), None) => write.acknowledge(bytes),
             (None, Some(committed)) => Ok(committed),
             _ => Err(MultiWalletError::InvalidDocument),
+        }?;
+        if let Some(token) = self.draft {
+            crate::vault_api::commit_wallet_storage(token)
+                .map_err(|_| MultiWalletError::StaleSelection)?;
         }
+        Ok(committed)
     }
 }
 enum Publication {
@@ -345,6 +351,7 @@ fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     ticket,
                     opened,
                     Proof {
+                        draft: None,
                         pending: None,
                         committed: Some(committed),
                     },
@@ -379,6 +386,7 @@ fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     auth.action,
                     replacement,
                     Proof {
+                        draft: None,
                         pending: Some(document.prepare_write(&root)?),
                         committed: None,
                     },
@@ -564,7 +572,10 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     result
 }
 
-fn finish_addition(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
+fn finish_addition(
+    f: [&[u8]; 8],
+    draft: Option<crate::VaultNativeToken>,
+) -> Result<Vec<u8>, MultiWalletError> {
     let (epoch, handle, mut auth) = {
         let mut gate = gate()?;
         if gate.busy || gate.entry.is_some() {
@@ -616,6 +627,10 @@ fn finish_addition(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             };
             plaintext.set_setup(origin, month)?;
         }
+        if let Some(token) = draft {
+            crate::vault_api::wallet_storage_is_current(token)
+                .map_err(|_| MultiWalletError::StaleSelection)?;
+        }
         let opened = document.finish_add(&mut auth.prepared, plaintext)?;
         let ticket = auth.ticket;
         let write = document.prepare_write(&root)?;
@@ -631,6 +646,7 @@ fn finish_addition(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     ticket,
                     opened,
                     Proof {
+                        draft,
                         pending: Some(write),
                         committed: None,
                     },
@@ -759,7 +775,27 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 u8::from(hint.screen() == vault_core::multi_wallet::StartupScreen::Passcode);
             Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[occupied]))
         }
-        9 => finish_addition(f),
+        9 => finish_addition(f, None),
+        14 => {
+            // The original draft snapshot and its account derivation are secret work
+            // too. Keep Lock/drain blocked until this entire operation-local copy drops.
+            let _worker = Worker::begin();
+            let bytes: [u8; 32] = f[4]
+                .try_into()
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
+            let token = crate::VaultNativeToken { bytes };
+            let restored = match f[7].first() {
+                Some(1) => false,
+                Some(2) => true,
+                _ => return Err(MultiWalletError::InvalidDocument),
+            };
+            let payload = crate::vault_api::prepare_wallet_storage(token, restored, f[3])
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
+            let mut fields = f;
+            fields[3] = &[];
+            fields[4] = payload.as_slice();
+            finish_addition(fields, Some(token))
+        }
         10 => cancel(f[6]),
         13 => Ok(response(
             OK,
@@ -808,6 +844,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                             action,
                             replacement,
                             Proof {
+                                draft: None,
                                 pending: Some(write),
                                 committed: None,
                             },
@@ -823,8 +860,15 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         }
         8 => {
             let root = RootRecord::from_protected_record(f[0])?;
-            if !f[1].is_empty() {
-                VaultDocument::open(&root, f[1])?;
+            let occupied = if f[1].is_empty() {
+                false
+            } else {
+                VaultDocument::open(&root, f[1])?.occupied() != 0
+            };
+            if !f[2].is_empty() {
+                // Validation never publishes the locally advanced budget. The actual
+                // reserve still returns the checkpoint that native must durably store.
+                AttemptBudget::restore(&root, Some(f[2]), occupied, clock(f[5])?)?;
             }
             Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[]))
         }
@@ -1096,6 +1140,133 @@ mod tests {
     }
 
     #[test]
+    fn draft_addition_keeps_original_until_exact_durable_ack() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        crate::vault_api::reset_draft();
+        let root = call(0, [&[]; 8]).extra;
+        let doc = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let mut indices = [0; 48];
+        indices[47] = 102;
+        // SAFETY: This immutable public-fixture word packet has exactly 24 u16 indices.
+        let draft = unsafe { crate::vault_custody_restore(indices.as_ptr(), indices.len()) };
+        assert_eq!(draft.status, VaultNativeStatus::Ok);
+        let now = clock();
+        let mut counter = Vec::new();
+        for disposition in ["cancel", "invalid-readback", "commit"] {
+            let reserved = call(2, [&root, &doc, &counter, &[], &[], &now, &[], &[6]]);
+            assert_eq!(reserved.code, OK);
+            counter = reserved.counter;
+            let checked = call(
+                3,
+                [
+                    &root,
+                    &doc,
+                    &counter,
+                    b"012345",
+                    &[],
+                    &now,
+                    &reserved.token,
+                    &[],
+                ],
+            );
+            assert_eq!(checked.code, PENDING);
+            counter = checked.counter;
+            let authorized = call(
+                4,
+                [
+                    &[],
+                    &checked.doc,
+                    &counter,
+                    &[],
+                    &[],
+                    &[],
+                    &checked.token,
+                    &[],
+                ],
+            );
+            assert_eq!(authorized.code, OK);
+            let staged = call(
+                14,
+                [
+                    &root,
+                    &doc,
+                    &counter,
+                    &[],
+                    &draft.lease.bytes,
+                    &[],
+                    &authorized.token,
+                    &[2],
+                ],
+            );
+            assert_eq!(staged.code, PENDING);
+            let words = crate::vault_custody_words(draft.lease);
+            assert_eq!(
+                words.status,
+                VaultNativeStatus::Ok,
+                "staging is not consumption"
+            );
+            // SAFETY: Free the exact allocation returned by the native words primitive once.
+            unsafe { crate::vault_mobile_free(words.response) };
+            if disposition == "cancel" {
+                assert_eq!(
+                    call(10, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]).code,
+                    OK
+                );
+            } else if disposition == "invalid-readback" {
+                let mut invalid = staged.doc.clone();
+                invalid[30] ^= 1;
+                let refused = call(
+                    4,
+                    [
+                        &[],
+                        &invalid,
+                        &staged.counter,
+                        &[],
+                        &[],
+                        &[],
+                        &staged.token,
+                        &[],
+                    ],
+                );
+                assert_ne!(refused.code, OK);
+                let words = crate::vault_custody_words(draft.lease);
+                assert_eq!(
+                    words.status,
+                    VaultNativeStatus::Ok,
+                    "invalid readback cannot consume draft"
+                );
+                // SAFETY: Free this exact successful native words result once.
+                unsafe { crate::vault_mobile_free(words.response) };
+            } else {
+                let done = call(
+                    4,
+                    [
+                        &[],
+                        &staged.doc,
+                        &staged.counter,
+                        &[],
+                        &[],
+                        &[],
+                        &staged.token,
+                        &[],
+                    ],
+                );
+                assert_eq!(done.code, OK);
+                let words = crate::vault_custody_words(draft.lease);
+                assert_ne!(
+                    words.status,
+                    VaultNativeStatus::Ok,
+                    "exact ACK consumes the original draft"
+                );
+                // SAFETY: Native failure buffers are also owned by this one result.
+                unsafe { crate::vault_mobile_free(words.response) };
+            }
+        }
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
     fn native_add_change_delete_use_durable_acks_and_fresh_root_reads() {
         let _serial = crate::global_c_abi_test_guard();
         call(6, [&[]; 8]);
@@ -1104,6 +1275,34 @@ mod tests {
         let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
         let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
         assert_eq!(done.code, OK);
+        let now = clock();
+        assert_eq!(
+            call(
+                8,
+                [&root, &added.doc, &added.counter, &[], &[], &now, &[], &[]]
+            )
+            .code,
+            OK
+        );
+        let mut corrupt_counter = added.counter.clone();
+        corrupt_counter[20] ^= 1;
+        assert_ne!(
+            call(
+                8,
+                [
+                    &root,
+                    &added.doc,
+                    &corrupt_counter,
+                    &[],
+                    &[],
+                    &now,
+                    &[],
+                    &[]
+                ]
+            )
+            .code,
+            OK
+        );
         let read = call(5, [&root, &added.doc, &[], &[], &[], &[], &[], &[]]);
         assert_eq!(read.code, OK);
         assert!(read.extra.as_slice() == material().as_slice());

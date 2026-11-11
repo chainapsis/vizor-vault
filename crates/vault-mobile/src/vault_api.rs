@@ -520,6 +520,59 @@ pub(super) fn has_draft(now: Instant) -> bool {
     .unwrap_or(true)
 }
 
+/// Snapshot only an already-approved current draft. The bounded entropy copy
+/// belongs to this one storage operation; expensive account derivation holds no mutex.
+pub(super) fn prepare_wallet_storage(
+    token: VaultNativeToken,
+    restored: bool,
+    answers: &[u8],
+) -> Result<Zeroizing<[u8; PAYLOAD_BYTES]>, VaultNativeStatus> {
+    let material = with_draft(|owner| {
+        let PendingDraftState::Backup { draft, provenance } =
+            &owner.current(token, Instant::now())?.state
+        else {
+            return Err(VaultNativeStatus::BindingMismatch);
+        };
+        if restored {
+            if *provenance != BackupProvenance::Restored || !answers.is_empty() {
+                return Err(VaultNativeStatus::BindingMismatch);
+            }
+            draft
+                .prepare_restored_storage()
+                .map_err(|_| VaultNativeStatus::BindingMismatch)
+        } else {
+            if *provenance == BackupProvenance::Restored || answers.len() != CONFIRMATION_COUNT * 2
+            {
+                return Err(VaultNativeStatus::BindingMismatch);
+            }
+            let words = decode_words(answers, CONFIRMATION_COUNT)?;
+            draft
+                .prepare_confirmed_storage(&words)
+                .map_err(|_| VaultNativeStatus::BindingMismatch)
+        }
+    })??;
+    let payload = material
+        .protected_payload()
+        .map_err(|_| VaultNativeStatus::Internal)?;
+    wallet_storage_is_current(token)?;
+    Ok(payload)
+}
+
+pub(super) fn wallet_storage_is_current(token: VaultNativeToken) -> Result<(), VaultNativeStatus> {
+    with_draft(|owner| owner.current(token, Instant::now()).map(|_| ()))?
+}
+
+/// Called only after exact authenticated document readback. Taking this stable
+/// owner erases the original draft outside the mutex; pre-ACK failures do not.
+pub(super) fn commit_wallet_storage(token: VaultNativeToken) -> Result<(), VaultNativeStatus> {
+    let retired = with_draft(|owner| {
+        owner.current(token, Instant::now())?;
+        owner.pending.take().ok_or(VaultNativeStatus::InvalidLease)
+    })??;
+    drop(retired);
+    Ok(())
+}
+
 fn derive_confirmed_payload(
     draft: VaultDraft,
     answers: &[u16],

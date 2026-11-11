@@ -205,8 +205,12 @@ central constants, not device measurements or a six-digit PIN strength claim.
 The native clock supplies milliseconds including sleep and a boot identity
 stable across process restarts. A new boot restarts the last checkpoint's
 remaining wait and discards unpersisted decay credit. A same-boot clock regression
-uses the same conservative restart; arithmetic overflow fails closed. A missing record with occupied wallets starts
-at the maximum delay, never a fresh zero budget; a corrupt record is a storage
+uses the same conservative restart; arithmetic overflow fails closed. A delayed
+ABI result carries the advanced encrypted checkpoint: native must publish it
+durably before showing the wait. In particular reboot/clock-regression
+rebasing cannot remain an in-memory-only change that restarts on every retry.
+A missing record with occupied wallets starts at the maximum delay, never a
+fresh zero budget; a corrupt record is a storage
 error. Only genuinely empty storage may start fresh.
 
 Permit states distinguish reserved, claimed, finishing and revoked. A reserved cancellation
@@ -276,8 +280,15 @@ A native authenticated read precedes reserving a guess. The reservation is
 fsynced and read back before probing. The settlement and candidate document are
 then written and read back before ACK can publish a selection or changed key.
 New-wallet duplicate checks retain the recovery draft and only a derived slot
-key until the candidate is accepted; only then is the draft consumed and the
-new slot committed. Full capacity is terminal and discards the unused draft.
+key until the candidate is accepted. Production creation stages an approved
+current draft through native command 14, without consuming it. One bounded
+zeroizing material copy exists for that storage operation only, and account
+material derivation runs outside the draft mutex. An exact authenticated
+post-fsync document ACK consumes the original draft; cancellation, authentication
+denial, staging failure and wrong readback before that ACK leave it retryable.
+Actual background/reset still discards the draft. Full capacity is terminal and
+discards the unused draft. The native add operation uses one fresh-root read for
+the duplicate check and staged addition, with no root kept during PIN input.
 
 A failed PIN does not start a selection transition. A successful open/add starts
 its transition at durable ACK, drains old owners and then publishes. Exact-token
