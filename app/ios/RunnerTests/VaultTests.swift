@@ -5551,11 +5551,13 @@ final class VaultTests: XCTestCase {
   }
 
   func testPhraseGridMovesFocusAfterOldDeadlineAndSuppressesLateFocusAfterClose() throws {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now,
-      sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: clock.now() + 300)
+    let sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions, now: clock.now)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
     let shown = expectation(description: "phrase presented")
     let firstFocused = expectation(description: "first phrase page focused")
     let lateFocus = expectation(description: "closed phrase must not move screen focus")
