@@ -860,8 +860,8 @@ private enum IOSSigningRoundE2E {
     Thread.isMainThread && scans == 2 && (profile == .twoRound || profile == .hiddenContext)
   }
   // Setup starts on Mainnet; the real Settings switch derives Testnet with
-  // one protected read. Opening a hidden wallet adds one more protected read.
-  private static var setupProtectedReads: Int { usesHiddenContext ? 2 : 1 }
+  // one protected read after the real Root64 setup read. Opening a hidden wallet adds one more.
+  private static var setupProtectedReads: Int { usesHiddenContext ? 3 : 2 }
   private static var usesSingleReview: Bool {
     profile == .ordinary || profile == .votingSingle || profile == .votingMulti
   }
@@ -3166,8 +3166,29 @@ enum IOSAppE2E {
         writeEvidence()
       }
     let admission = IOSRustAdmission()
+    // This excluded signing catalog uses the production root/document/selected-slot
+    // transaction. Only its OS Keychain/authentication adapter is synthetic.
+    let multiWallet: IOSMultiWalletStore
+    if IOSSigningRoundE2E.enabled {
+      let directory = IOSWalletFiles.forApp().directory
+      if FileManager.default.fileExists(atPath: directory.path) {
+        try! FileManager.default.removeItem(at: directory)
+      }
+      let files = IOSWalletFiles(directory: directory, testProtectionVerification: { location in
+        let attributes = try FileManager.default.attributesOfItem(atPath: location.path)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: location.path, isDirectory: &isDirectory),
+              (attributes[.posixPermissions] as? NSNumber)?.intValue ==
+                (isDirectory.boolValue ? 0o700 : 0o600),
+              try location.resourceValues(forKeys: [.isExcludedFromBackupKey])
+                .isExcludedFromBackup == true else { throw IOSVaultFailure.corrupt }
+      })
+      multiWallet = IOSMultiWalletStore(files: files, roots: IOSWalletRootStore(keychain: keychain))
+    } else {
+      multiWallet = IOSMultiWalletStore()
+    }
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: activeExpectations(), admission: admission,
-      sessions: IOSAppE2ESessions())
+      sessions: IOSAppE2ESessions(), testMultiWallet: multiWallet)
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
       testCapabilities: {
         ["platform": "ios", "status": "available", "physicalValidation": false,
@@ -3175,6 +3196,7 @@ enum IOSAppE2E {
          "profiles": [["id": "ios-keychain-device-passcode", "status": "available",
                        "reason": "Excluded Simulator test adapter."]]]
       }, testInventoryObservation: {
+        if IOSSigningRoundE2E.enabled { return multiWallet.observation() }
         let observation = IOSVaultInventory.observe(keychain: keychain, expectations: activeExpectations())
         let inventory = observation.state
         let removals = keychain.removals
@@ -3190,7 +3212,8 @@ enum IOSAppE2E {
           }
         }
         return observation
-      })
+      }, testWalletAuthenticationAvailable: IOSSigningRoundE2E.enabled ? { true } : nil,
+      testMultiWallet: multiWallet)
     IOSSigningFaultE2E.configureRuntimeSnapshot { bridge.appE2ERuntimeSnapshot() }
     IOSSigningRoundE2E.configureFinalHomeSnapshot { bridge.appE2ERuntimeSnapshot() }
     IOSUnifiedScanE2E.configure { bridge.appE2ERuntimeSnapshot() }
@@ -4475,7 +4498,15 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   private let lock = NSLock()
   private var records: [String: Data] = [:]
   private var attributesByAccount: [String: [String: Any]] = [:]
-  private var selectedAccount: String { IOSVaultIdentity.bound.account }
+  private var selectedAccount: String {
+    IOSSigningRoundE2E.enabled ? IOSWalletRootIdentity.bound.account : IOSVaultIdentity.bound.account
+  }
+  private var queryIdentity: [String: Any] {
+    IOSSigningRoundE2E.enabled ? IOSWalletRootQueries.identity() : IOSVaultQueries.identity()
+  }
+  private var payloadBytes: Int {
+    IOSSigningRoundE2E.enabled ? IOSWalletRootQueries.recordBytes : IOSVaultQueries.payloadBytes
+  }
   private var record: Data? {
     get { records[selectedAccount] }
     set { records[selectedAccount] = newValue }
@@ -4491,6 +4522,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   private let persistedFixture: URL?
 
   init() {
+    if IOSSigningRoundE2E.enabled { persistedFixture = nil; return }
     if iosRuntimeNetworkE2E {
       let url = Self.runtimeWalletFixture
       persistedFixture = url
@@ -4581,8 +4613,8 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     guard let value = values.removeValue(forKey: kSecValueData as String),
           CFGetTypeID(value as CFTypeRef) == CFDataGetTypeID() else { return errSecParam }
     let bytes = value as! CFData
-    guard CFDataGetLength(bytes) == 80, let pointer = CFDataGetBytePtr(bytes) else { return errSecParam }
-    records[account] = Data(bytes: pointer, count: 80)
+    guard CFDataGetLength(bytes) == payloadBytes, let pointer = CFDataGetBytePtr(bytes) else { return errSecParam }
+    records[account] = Data(bytes: pointer, count: payloadBytes)
     values.removeValue(forKey: kSecUseAuthenticationContext as String)
     values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
     attributesByAccount[account] = values
@@ -4602,7 +4634,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     let dataRequested = values[kSecReturnData as String] as? Bool == true
     let inventory = attributesRequested && !dataRequested
     let matchesIdentity = attributes.map { attributes in
-      IOSVaultQueries.identity().keys.allSatisfy { key in
+      queryIdentity.keys.allSatisfy { key in
         (values[key] as? NSObject)?.isEqual(attributes[key]) == true
       }
     } ?? false
@@ -4645,8 +4677,8 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
 
   func delete(_ query: CFDictionary) -> OSStatus {
     let values = query as! [String: Any]
-    precondition(Set(values.keys) == Set(IOSVaultQueries.identity().keys).union([kSecUseAuthenticationContext as String]))
-    precondition(IOSVaultQueries.identity().allSatisfy { (values[$0.key] as? NSObject)?.isEqual($0.value) == true })
+    precondition(Set(values.keys) == Set(queryIdentity.keys).union([kSecUseAuthenticationContext as String]))
+    precondition(queryIdentity.allSatisfy { (values[$0.key] as? NSObject)?.isEqual($0.value) == true })
     let context = values[kSecUseAuthenticationContext as String] as! LAContext
     precondition(context.interactionNotAllowed && context.touchIDAuthenticationAllowableReuseDuration == 0)
     lock.lock(); defer { lock.unlock() }

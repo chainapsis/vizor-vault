@@ -4750,6 +4750,15 @@ final class AppFlowUITests: XCTestCase {
       XCTAssertEqual(unchanged.value as? String, "abandon")
     }
     tap(identifier: "vault.native.recovery.restore")
+    if signingRoundProfile != nil {
+      // Public fixture PIN only: exercise the real native set/confirm controls.
+      // The app-target Keychain adapter is excluded from product builds.
+      wait("Set a passcode")
+      for digit in 1...6 { app.buttons[String(digit)].tap() }
+      wait("Enter it again")
+      for digit in 1...6 { app.buttons[String(digit)].tap() }
+      authenticate("Allow")
+    }
     waitForLockedHome()
     if captureDesign { recordDesignScreen("vault-persisted-home.png") }
   }

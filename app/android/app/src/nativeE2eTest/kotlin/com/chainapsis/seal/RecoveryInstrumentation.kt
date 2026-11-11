@@ -23,6 +23,9 @@ import org.json.JSONArray
 /// Separate actual Flutter recovery/account/review and native component lanes.
 /// Synthetic custody and a virtual scene do not establish OS authentication or physical camera behavior.
 class RecoveryInstrumentation : Instrumentation() {
+    // Public test-only wallet passcode for the fixed abandon/art recovery fixture.
+    private val publicTestWalletPasscode = listOf(1, 2, 3, 4, 5, 6)
+
     private fun fullAddressLabel(address: String): String {
         val value = address.trim()
         val prefixes = listOf("zregtestsapling1", "ztestsapling1", "texregtest1", "uregtest1",
@@ -3233,10 +3236,13 @@ class RecoveryInstrumentation : Instrumentation() {
         Files.deleteIfExists(root.resolve("vault/vault.expected"))
         Files.deleteIfExists(root.resolve("key-marker"))
         val activity = startActivitySync(
-            fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            fixtureIntent()
+                .putExtra("vaultMultiWalletStoreMode", true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as E2EMainActivity
         currentActivity = activity
         waitForIdleSync()
+        check(activity.multiWalletStoreMode)
 
         stage = "signing-round public fixture restoration"
         verifyAppNavigation(activity)
@@ -9434,6 +9440,40 @@ class RecoveryInstrumentation : Instrumentation() {
             }
         }
         click(activity, R.id.vault_native_recovery_primary)
+        if (activity.multiWalletStoreMode) {
+            enterPublicTestWalletPasscode(activity)
+        }
+    }
+
+    private fun enterPublicTestWalletPasscode(activity: E2EMainActivity) {
+        await {
+            descendants(activity.window.decorView)
+                .filterIsInstance<WalletPasscodeOverlay>()
+                .singleOrNull()?.isShown == true
+        }
+        listOf(R.string.native_wallet_set, R.string.native_wallet_confirm).forEach { title ->
+            mainNow {
+                val overlay = descendants(activity.window.decorView)
+                    .filterIsInstance<WalletPasscodeOverlay>()
+                    .single { it.isShown }
+                check(descendants(overlay).filterIsInstance<TextView>().any {
+                    it.text.toString() == activity.getString(title)
+                })
+                val keys = descendants(overlay).filterIsInstance<Button>()
+                    .filter { it.isShown && it.isEnabled }
+                    .toList()
+                publicTestWalletPasscode.forEach { digit ->
+                    val key = keys.single { it.text.toString() == digit.toString() }
+                    check(key.performClick())
+                }
+            }
+            waitForIdleSync()
+        }
+        await {
+            descendants(activity.window.decorView).none {
+                it is WalletPasscodeOverlay && it.isShown
+            }
+        }
     }
 
     private fun showRecoveryKeyboard(activity: E2EMainActivity) {
