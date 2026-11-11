@@ -744,7 +744,7 @@ internal class AndroidMultiWalletStore(
                             snapshot.counter ?: ByteArray(0),
                             ByteArray(0),
                             bytes,
-                            ByteArray(0),
+                            if (snapshot.counter == null) clock() else ByteArray(0),
                             expectedSession,
                             byteArrayOf(avatar.toByte())
                         ).use { prepared ->

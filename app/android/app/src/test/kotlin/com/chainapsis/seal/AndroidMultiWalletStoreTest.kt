@@ -451,6 +451,20 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
+    @Test fun presentationSuppliesBootClockOnlyWhenAttemptCheckpointIsMissing() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val session = fixture.wallet.selectionSession.copyOf()
+
+        fixture.finishRead(fixture.store.preparePresentation("First".encodeToByteArray(), 3, session))
+
+        assertArrayEquals(CLOCK, fixture.wallet.lastPresentationClock)
+        assertEquals(128, fixture.files.snapshot().counter?.size)
+        fixture.finishRead(fixture.store.preparePresentation("Second".encodeToByteArray(), 3, session))
+        assertTrue(fixture.wallet.lastPresentationClock!!.isEmpty())
+        fixture.close()
+    }
+
     @Test fun lockAndSameSlotReopenEpochChangeRejectsPresentationBeforeDurableCommit() {
         val fixture = fixture()
         fixture.installRootAndDocument()
@@ -657,6 +671,7 @@ class AndroidMultiWalletStoreTest {
         var lastReserveCounter: ByteArray? = null
         var lastCancelProof: ByteArray? = null
         var lastPresentationSession: ByteArray? = null
+        var lastPresentationClock: ByteArray? = null
         val selectionSession = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
         var afterPresentationPrepare: (() -> Unit)? = null
         var requireProofForCancel = false
@@ -686,6 +701,8 @@ class AndroidMultiWalletStoreTest {
             12 -> {
                 lastPresentationSession?.fill(0)
                 lastPresentationSession = supplied[6].copyOf()
+                lastPresentationClock?.fill(0)
+                lastPresentationClock = supplied[5].copyOf()
                 if (!supplied[6].contentEquals(selectionSession)) reply(outcome = 6)
                 else {
                     busy = true
