@@ -609,14 +609,14 @@ internal class AndroidMultiWalletStore(
     }
 
     private fun selectedRead(
-        networkToken: ByteArray = ByteArray(0),
+        readIntent: ByteArray = ByteArray(0),
         body: (ByteArray) -> ByteArray
     ): VaultProtectedRead =
         readOperation { root ->
             val document =
                 files.snapshot().document ?: throw VaultFailure(VaultFailureCode.CUSTODY_MISSING)
             wallet.call(5, root, document, ByteArray(0), ByteArray(0), ByteArray(0),
-                ByteArray(0), networkToken).use { selected ->
+                ByteArray(0), readIntent).use { selected ->
                 if (selected.outcome != 0 || selected.extra.size != 80) throw walletRefusal(selected)
                 if (native.validate(selected.extra) != 0) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
                 body(selected.extra)
@@ -660,7 +660,7 @@ internal class AndroidMultiWalletStore(
     }
 
     override fun prepareNetworkEntry(token: ByteArray) =
-        selectedRead(networkToken = token) {
+        selectedRead(readIntent = token) {
             checkStatus(native.networkPrepare(token, it))
             ByteArray(0)
         }
@@ -677,7 +677,7 @@ internal class AndroidMultiWalletStore(
         }
     }
 
-    override fun preparePassphraseOpen(token: ByteArray) = selectedRead { payload ->
+    override fun preparePassphraseOpen(token: ByteArray) = selectedRead(readIntent = token) { payload ->
         direct(payload) {
             checkStatus(
                 native.passphrasePrepare(

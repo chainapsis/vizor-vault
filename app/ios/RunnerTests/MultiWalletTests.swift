@@ -2107,10 +2107,10 @@ final class MultiWalletTests: XCTestCase {
       bodies += 1
     }) { XCTAssertEqual($0 as? IOSVaultFailure, .cancelled) }
     XCTAssertNoThrow(try store.withSelectedPayload(
-      context: LAContext(), current: { true }, networkToken: token) { _ in bodies += 1 })
+      context: LAContext(), current: { true }, readIntent: token) { _ in bodies += 1 })
     XCTAssertEqual(vault_network_switch_cancel(pending.token), 0)
     XCTAssertThrowsError(try store.withSelectedPayload(
-      context: LAContext(), current: { true }, networkToken: token) { _ in bodies += 1
+      context: LAContext(), current: { true }, readIntent: token) { _ in bodies += 1
     }) { XCTAssertEqual($0 as? IOSVaultFailure, .cancelled) }
     XCTAssertNoThrow(try store.withSelectedPayload(context: LAContext(), current: { true }) { _ in
       bodies += 1

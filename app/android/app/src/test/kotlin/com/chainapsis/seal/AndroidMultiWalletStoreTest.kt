@@ -388,6 +388,19 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
+    @Test
+    fun passphraseReadForwardsItsNativeIntentButOrdinaryReadsDoNot() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val token = ByteArray(32) { 0x26 }
+        fixture.finishRead(fixture.store.preparePassphraseOpen(token)).fill(0)
+        fixture.finishRead(fixture.store.preparePhraseReveal(ByteArray(32) { 0x31 })).fill(0)
+        assertEquals(2, fixture.wallet.selectedReadNetworkTokens.size)
+        assertArrayEquals(token, fixture.wallet.selectedReadNetworkTokens[0])
+        assertTrue(fixture.wallet.selectedReadNetworkTokens[1].isEmpty())
+        fixture.close()
+    }
+
     private fun activeLifetime(): AndroidVaultLifetime = AndroidVaultLifetime { 1_000 }.also {
         it.resume()
     }

@@ -1178,15 +1178,20 @@ private final class IOSVaultStore {
         endRead()
       }
       do {
-        let networkToken: Data
+        let readIntent: Data
         if case .networkEntry(let token) = intent {
-          networkToken = withUnsafeBytes(of: token) { Data($0) }
+          readIntent = withUnsafeBytes(of: token) { Data($0) }
+        } else if case .passphrase(let owner) = intent {
+          guard let token = owner.withSubmittedToken({ token in
+            withUnsafeBytes(of: token) { Data($0) }
+          }) else { return failed(.cancelled) }
+          readIntent = token
         } else {
-          networkToken = Data()
+          readIntent = Data()
         }
         return try multiWallet.withSelectedPayload(
           context: context, current: isCurrent, protectedReadCompleted: finishRead,
-          networkToken: networkToken
+          readIntent: readIntent
         ) { payload in
           diagnostics?.mark("protected-postcheck")
           diagnostics?.mark("protected-payload")

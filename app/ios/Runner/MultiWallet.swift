@@ -1347,7 +1347,7 @@ final class IOSMultiWalletStore {
     context: LAContext,
     current: @escaping () -> Bool,
     protectedReadCompleted: () -> Void = {},
-    networkToken: Data = Data(),
+    readIntent: Data = Data(),
     _ body: (UnsafeBufferPointer<UInt8>) throws -> T
   ) throws -> T {
     let snapshot = try files.snapshot()
@@ -1356,7 +1356,7 @@ final class IOSMultiWalletStore {
       context: context, protectedReadCompleted: protectedReadCompleted
     ) { root in
       guard current() else { throw IOSVaultFailure.cancelled }
-      let selected = try IOSWalletNative.call(5, root: root, document: document, token: networkToken)
+      let selected = try IOSWalletNative.call(5, root: root, document: document, token: readIntent)
       defer { selected.close() }
       // Revoked selection authority is not evidence of damaged custody on disk.
       guard let outcome = IOSWalletOutcome(rawValue: selected.outcome) else {

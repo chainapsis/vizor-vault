@@ -954,7 +954,8 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let _worker = Worker::begin();
             let root = RootRecord::from_protected_record(f[0])?;
             let doc = VaultDocument::open(&root, f[1])?;
-            let read = selection::read_selected_for_network(&doc, network_read_token(f[6])?)?;
+            let read =
+                selection::read_selected_for_protected_intent(&doc, network_read_token(f[6])?)?;
             let payload = read.canonical_payload()?;
             Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], payload.as_slice()))
         }
@@ -1246,6 +1247,145 @@ mod tests {
             (staged, done)
         } else {
             (prepared, committed)
+        }
+    }
+    #[test]
+    fn passphrase_payload_read_requires_the_exact_submitted_native_intent() {
+        let _serial = crate::global_c_abi_test_guard();
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let begun = crate::vault_passphrase_context_begin();
+        assert_eq!(begun.status, VaultNativeStatus::Ok);
+        let token = begun.context.bytes;
+        assert_eq!(
+            call(5, [&root, &added.doc, &[], &[], &[], &[], &token, &[]]).code,
+            STALE
+        );
+        // SAFETY: These public fixture bytes remain unchanged during each bounded call.
+        assert_eq!(
+            unsafe {
+                crate::vault_passphrase_context_submit(
+                    begun.context,
+                    b"hidden".as_ptr(),
+                    6,
+                    b"hidden".as_ptr(),
+                    6,
+                )
+            },
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            call(5, [&root, &added.doc, &[], &[], &[], &[], &[], &[]]).code,
+            STALE
+        );
+        assert_eq!(
+            call(5, [&root, &added.doc, &[], &[], &[], &[], &[7; 32], &[]]).code,
+            STALE
+        );
+        assert_eq!(
+            call(5, [&root, &added.doc, &[], &[], &[], &[], &[7; 31], &[]]).code,
+            INVALID
+        );
+        // A protected read token is not authority for presentation or a network binding.
+        assert_eq!(
+            call(13, [&[], &[], &[], &[], &[], &[], &token, &[]]).code,
+            STALE
+        );
+        assert_eq!(call(11, [&[]; 8]).code, STALE);
+        let selected = call(5, [&root, &added.doc, &[], &[], &[], &[], &token, &[]]);
+        assert_eq!(
+            selected.code, OK,
+            "the exact submitted passphrase owner must read its wallet"
+        );
+        assert_eq!(selected.extra.len(), 80);
+        // SAFETY: The selected native packet is retained through this bounded prepare call.
+        assert_eq!(
+            unsafe {
+                crate::vault_custody_passphrase_context_prepare(
+                    begun.context,
+                    selected.extra.as_ptr(),
+                    selected.extra.len(),
+                )
+            },
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            crate::vault_passphrase_context_commit(begun.context),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            call(5, [&root, &added.doc, &[], &[], &[], &[], &token, &[]]).code,
+            STALE
+        );
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+    #[test]
+    fn cancelled_or_locked_passphrase_read_cannot_keep_payload_authority() {
+        let _serial = crate::global_c_abi_test_guard();
+        for lock in [false, true] {
+            let root_bytes = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root_bytes, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let (added, done) = round(
+                &root_bytes,
+                &empty,
+                &[],
+                b"012345",
+                material().as_slice(),
+                6,
+                &[],
+            );
+            assert_eq!(done.code, OK);
+            let begun = crate::vault_passphrase_context_begin();
+            assert_eq!(begun.status, VaultNativeStatus::Ok);
+            // SAFETY: These public fixture bytes remain immutable for the call.
+            assert_eq!(
+                unsafe {
+                    crate::vault_passphrase_context_submit(
+                        begun.context,
+                        b"hidden".as_ptr(),
+                        6,
+                        b"hidden".as_ptr(),
+                        6,
+                    )
+                },
+                VaultNativeStatus::Ok
+            );
+            let root = RootRecord::from_protected_record(&root_bytes).unwrap();
+            let doc = VaultDocument::open(&root, &added.doc).unwrap();
+            let read =
+                selection::read_selected_for_protected_intent(&doc, Some(begun.context)).unwrap();
+            assert!(read.canonical_payload().is_ok());
+            if lock {
+                assert_eq!(call(6, [&[]; 8]).code, PENDING);
+            } else {
+                assert_eq!(
+                    crate::vault_passphrase_context_cancel(begun.context),
+                    VaultNativeStatus::Ok
+                );
+            }
+            assert!(!read.is_current());
+            assert!(read.canonical_payload().is_err());
+            drop(read);
+            assert_eq!(
+                call(
+                    5,
+                    [
+                        &root_bytes,
+                        &added.doc,
+                        &[],
+                        &[],
+                        &[],
+                        &[],
+                        &begun.context.bytes,
+                        &[]
+                    ]
+                )
+                .code,
+                STALE
+            );
+            assert_eq!(call(6, [&[]; 8]).code, OK);
         }
     }
     #[test]

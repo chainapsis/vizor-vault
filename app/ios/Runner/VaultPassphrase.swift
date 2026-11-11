@@ -101,6 +101,15 @@ final class IOSPassphraseContextOwner {
     return status
   }
 
+  func withSubmittedToken<T>(_ body: (VaultNativeToken) -> T) -> T? {
+    lock.lock()
+    guard phase == .submitted else { lock.unlock(); return nil }
+    var borrowed = token
+    lock.unlock()
+    defer { withUnsafeMutableBytes(of: &borrowed) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    return body(borrowed)
+  }
+
   func commit(_ body: (VaultNativeToken) -> UInt32) -> Bool {
     lock.lock()
     guard phase == .prepared else { lock.unlock(); return false }

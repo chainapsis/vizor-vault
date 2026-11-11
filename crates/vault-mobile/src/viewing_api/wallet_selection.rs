@@ -45,10 +45,16 @@ pub(crate) fn setup_is_current(ticket: &SetupTicket) -> bool {
 pub(crate) fn commit_setup_switch(ticket: SetupTicket) -> Result<SwitchTicket, VaultNativeStatus> {
     start_switch(None, false, Some(ticket))
 }
+#[derive(Clone, Copy)]
+enum ReadScope {
+    Ordinary,
+    Network(VaultNativeToken),
+    Passphrase(VaultNativeToken),
+}
 pub struct WalletAction {
     epoch: u64,
     selection: WalletSelection,
-    network_token: Option<VaultNativeToken>,
+    read_scope: ReadScope,
     network: NetworkId,
     activation: u64,
 }
@@ -202,18 +208,29 @@ pub fn begin_action() -> Result<WalletAction, VaultNativeStatus> {
     begin_scoped_action(None)
 }
 
-fn action_scope_is_current(owner: &ViewingOwner, token: Option<VaultNativeToken>) -> bool {
-    match token {
-        Some(token) => {
+fn action_scope_is_current(owner: &ViewingOwner, scope: ReadScope) -> bool {
+    match scope {
+        ReadScope::Network(token) => {
             !selection_transition_pending(owner) && network::permits_selected_read(owner, token)
         }
-        None => !selection_mutation_pending(owner),
+        ReadScope::Passphrase(token) => {
+            !owner.wallet_transition
+                && owner.pending.is_none()
+                && owner.closing_hidden.is_none()
+                && owner.active_hidden.is_none()
+                && !network::mutation_pending(owner)
+                && owner.pending_hidden.as_ref().is_some_and(|pending| {
+                    *pending.token == token.bytes && pending.authorization.is_some()
+                })
+        }
+        ReadScope::Ordinary => !selection_mutation_pending(owner),
     }
 }
 
 fn begin_scoped_action(token: Option<VaultNativeToken>) -> Result<WalletAction, VaultNativeStatus> {
+    let scope = token.map_or(ReadScope::Ordinary, ReadScope::Network);
     let owner = healthy_lock()?;
-    if !action_scope_is_current(&owner, token) {
+    if !action_scope_is_current(&owner, scope) {
         return Err(VaultNativeStatus::Pending);
     }
     let selected = owner
@@ -223,7 +240,7 @@ fn begin_scoped_action(token: Option<VaultNativeToken>) -> Result<WalletAction, 
     Ok(WalletAction {
         epoch: owner.wallet_epoch,
         selection: selected.selection(),
-        network_token: token,
+        read_scope: scope,
         network: crate::selected_network(),
         activation: network::activation_epoch(),
     })
@@ -245,7 +262,7 @@ pub fn action_is_current(action: &WalletAction) -> bool {
     healthy_lock().is_ok_and(|owner| matches_action(&owner, action))
 }
 fn matches_action(owner: &ViewingOwner, action: &WalletAction) -> bool {
-    action_scope_is_current(owner, action.network_token)
+    action_scope_is_current(owner, action.read_scope)
         && owner.wallet_epoch == action.epoch
         && crate::selected_network() == action.network
         && network::activation_epoch() == action.activation
@@ -475,8 +492,38 @@ pub(crate) fn read_selected_for_network(
     document: &VaultDocument,
     token: Option<VaultNativeToken>,
 ) -> Result<WalletRead, MultiWalletError> {
+    read_selected_scoped(
+        document,
+        token.map_or(ReadScope::Ordinary, ReadScope::Network),
+    )
+}
+
+/// Only payload reads may use the exact submitted hidden-context intent.
+/// Binding and mutation actions remain ordinary or network-scoped only.
+pub(crate) fn read_selected_for_protected_intent(
+    document: &VaultDocument,
+    token: Option<VaultNativeToken>,
+) -> Result<WalletRead, MultiWalletError> {
+    let scope = match token {
+        None => ReadScope::Ordinary,
+        Some(token) => {
+            let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+            if network::permits_selected_read(&owner, token) {
+                ReadScope::Network(token)
+            } else {
+                ReadScope::Passphrase(token)
+            }
+        }
+    };
+    read_selected_scoped(document, scope)
+}
+
+fn read_selected_scoped(
+    document: &VaultDocument,
+    scope: ReadScope,
+) -> Result<WalletRead, MultiWalletError> {
     let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    if !action_scope_is_current(&owner, token) || owner.wallet_worker.strong_count() != 0 {
+    if !action_scope_is_current(&owner, scope) || owner.wallet_worker.strong_count() != 0 {
         return Err(MultiWalletError::StaleSelection);
     }
     let selected = owner
@@ -486,7 +533,7 @@ pub(crate) fn read_selected_for_network(
     let action = WalletAction {
         epoch: owner.wallet_epoch,
         selection: selected.selection(),
-        network_token: token,
+        read_scope: scope,
         network: crate::selected_network(),
         activation: network::activation_epoch(),
     };
