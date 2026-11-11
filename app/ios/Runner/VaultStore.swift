@@ -116,7 +116,7 @@ protocol IOSVaultKeychain {
   func delete(_ query: CFDictionary) -> OSStatus
 }
 
-private struct IOSSystemVaultKeychain: IOSVaultKeychain {
+struct IOSSystemVaultKeychain: IOSVaultKeychain {
   func add(_ query: CFDictionary) -> OSStatus { SecItemAdd(query, nil) }
   func delete(_ query: CFDictionary) -> OSStatus { SecItemDelete(query) }
 
@@ -603,7 +603,7 @@ enum IOSVaultInventory: String {
 }
 
 /// Owns exactly one Rust allocation; secret buffers are freed and wiped by Rust.
-fileprivate final class IOSNativeVaultBuffer {
+final class IOSNativeVaultBuffer {
   let status: UInt32
   private let lock = NSLock()
   private var allocation: VaultMobileBuffer
@@ -645,7 +645,7 @@ fileprivate final class IOSNativeVaultBuffer {
     return body(UnsafeBufferPointer(start: pointer, count: allocation.len))
   }
 
-  func publicResult(maximumBytes: Int = 70 * 1024) -> Result<IOSVaultReadResult, IOSVaultFailure> {
+  fileprivate func publicResult(maximumBytes: Int = 70 * 1024) -> Result<IOSVaultReadResult, IOSVaultFailure> {
     guard status == 0 else {
       guard allocation.data == nil, allocation.len == 0 else { return .failure(.native) }
       switch status {
@@ -999,11 +999,13 @@ private final class IOSVaultStore {
   fileprivate let keychain: IOSVaultKeychain
   private let sessions: IOSVaultNativeSessions
   fileprivate let expectations: IOSVaultExpectations
+  fileprivate let multiWallet: IOSMultiWalletStore
   let network: IOSVaultNetwork
 
   init() {
     keychain = IOSSystemVaultKeychain(); sessions = IOSDirectVaultSessions()
     expectations = IOSFileVaultExpectations.forApp()
+    multiWallet = IOSMultiWalletStore()
     self.network = .mainnet
   }
 
@@ -1011,6 +1013,7 @@ private final class IOSVaultStore {
   init(testKeychain: IOSVaultKeychain, sessions: IOSVaultNativeSessions, expectations: IOSVaultExpectations) {
     keychain = testKeychain; self.sessions = sessions
     self.expectations = expectations
+    multiWallet = IOSMultiWalletStore(roots: IOSWalletRootStore(keychain: testKeychain))
     self.network = .mainnet
   }
   #endif
@@ -1020,8 +1023,8 @@ private final class IOSVaultStore {
   }
 
   func inspectProtectedMetadata(context: LAContext) -> Result<IOSVaultInventoryObservation, IOSVaultFailure> {
-    IOSVaultInventory.observeAuthenticated(keychain: keychain, expectations: expectations, context: context,
-                                           network: network)
+    context.invalidate()
+    return .success(multiWallet.observation())
   }
 
   func prepareRemoval() throws -> IOSPreparedVaultExpectationRemoval {
@@ -1136,7 +1139,7 @@ private final class IOSVaultStore {
     intent: IOSVaultReadIntent,
     admission: IOSRustAdmission,
     admissionTicket: IOSRustAdmission.Ticket,
-    isCurrent: () -> Bool,
+    isCurrent: @escaping () -> Bool,
     beginRead: () -> Bool,
     endRead: () -> Void,
     now: @escaping () -> TimeInterval,
@@ -1159,82 +1162,35 @@ private final class IOSVaultStore {
     }
     let phrase: Bool
     if case .phrase = intent { phrase = true } else { phrase = false }
-    let form: IOSVaultExpectationForm
-    let identity: IOSVaultIdentity
-    let expectedIdentities: Set<IOSVaultIdentity>
-    do {
-      let observed = try IOSVaultStorage.withLock { try expectations.readForm() }
-      guard let observed else { return failed(.custodyMissing) }
-      form = observed
-      switch observed {
-      case .bound(network): identity = .bound
-      default:
-        _ = try IOSVaultExpectationBinding.present(observed, network: network)
-        return failed(.networkMismatch)
-      }
-      expectedIdentities = [identity]
-      let present = try IOSVaultStorage.withLock { try IOSVaultQueries.presentIdentities(keychain, network: network) }
-      guard present == expectedIdentities else {
-        return failed(.custodyCorrupt)
-      }
-    } catch let failure as IOSVaultFailure { return failed(failure.custodyReadFailure) }
-    catch { return failed(.unavailable) }
     return autoreleasepool {
       guard beginRead() else { return failed(.cancelled) }
       diagnostics?.mark("protected-read")
-      let (status, object) = keychain.copy(IOSVaultQueries.retrieval(context: context, identity: identity))
-      endRead()
-      guard status == errSecSuccess else {
-        if case .signingRoundFinish = intent { diagnostics?.failKeychain(status) }
-        let failure: IOSVaultFailure
-        switch intent {
-        case .sharedSpendFinish, .signingRoundFinish:
-          failure = IOSVaultFailure.signingAuthentication(status) ?? IOSVaultFailure.keychain(status).custodyReadFailure
-        default: failure = IOSVaultFailure.keychain(status).custodyReadFailure
-        }
-        return failed(failure, reason: IOSVaultFailure.keychainDiagnosticReason(status))
+      var readEnded = false
+      func finishRead() {
+        guard !readEnded else { return }
+        readEnded = true
+        endRead()
       }
-      diagnostics?.mark("protected-postcheck")
-      guard isCurrent() else { return failed(.cancelled) }
       do {
-        guard try IOSVaultStorage.withLock({
-          let currentForm = try expectations.readForm()
-          let currentIdentities = try IOSVaultQueries.presentIdentities(keychain, network: network)
-          return currentForm == form && currentIdentities == expectedIdentities
-        }) else { return failed(.custodyCorrupt) }
-      } catch let failure as IOSVaultFailure { return failed(failure.custodyReadFailure) }
-      catch { return failed(.unavailable) }
-      diagnostics?.mark("protected-attributes")
-      guard let object, CFGetTypeID(object) == CFDictionaryGetTypeID() else {
-        return failed(.custodyCorrupt, reason: IOSVaultInspectionIssue.attributesInvalid.rawValue)
-      }
-      let protectedResult = unsafeBitCast(object, to: CFDictionary.self)
-      let validated = IOSVaultInventory.validateAttributes(
-        protectedResult, identity: identity, requireData: true)
-      guard validated.failure == nil, let value = validated.data else {
-        return failed(
-          .custodyCorrupt,
-          reason: validated.failure?.rawValue ?? IOSVaultInspectionIssue.attributesInvalid.rawValue)
-      }
-      // The returned dictionary retains this OS-managed CFData. Borrow it
-      // without bridging the secret into Swift Data; Rust clears its own copy
-      // before this autorelease scope and the fresh LAContext are released.
-      diagnostics?.mark("protected-payload")
-      guard CFDataGetLength(value) == IOSVaultQueries.payloadBytes,
-            let pointer = CFDataGetBytePtr(value) else { return failed(.custodyCorrupt) }
-      // Validate the authenticated record before any purpose-specific primitive.
-      // Generic native status codes after this point cannot prove key corruption.
-      if case .signingRoundFinish = intent { diagnostics?.mark("signing-custody-validate") }
-      let custodyStatus = vault_custody_validate(pointer, IOSVaultQueries.payloadBytes)
-      switch custodyStatus {
-      case 0: break
-      case 1:
-        diagnostics?.fail("corrupt", nativeStatus: custodyStatus)
-        return failed(.custodyCorrupt)
-      default:
-        diagnostics?.fail("native", nativeStatus: custodyStatus)
-        return failed(.native)
-      }
+        return try multiWallet.withSelectedPayload(context: context, current: isCurrent) { payload in
+          defer { finishRead() }
+          diagnostics?.mark("protected-postcheck")
+          diagnostics?.mark("protected-payload")
+          guard payload.count == IOSVaultQueries.payloadBytes,
+                let pointer = payload.baseAddress else { return failed(.custodyCorrupt) }
+          // Only the ephemeral selected-wallet payload enters the existing seed
+          // validator. The protected multi-wallet root never reaches it.
+          if case .signingRoundFinish = intent { diagnostics?.mark("signing-custody-validate") }
+          let custodyStatus = vault_custody_validate(pointer, IOSVaultQueries.payloadBytes)
+          switch custodyStatus {
+          case 0: break
+          case 1:
+            diagnostics?.fail("corrupt", nativeStatus: custodyStatus)
+            return failed(.custodyCorrupt)
+          default:
+            diagnostics?.fail("native", nativeStatus: custodyStatus)
+            return failed(.native)
+          }
       // The complete canonical Mainnet custody record passed. Phrase viewing
       // needs no derived account; other purposes use native-selected derivation.
       let targetEntry: Bool
@@ -1494,7 +1450,15 @@ private final class IOSVaultStore {
       let buffer = IOSNativeVaultBuffer(result)
       guard isCurrent() else { return .failure(.cancelled) }
       if case .sign = intent { return buffer.publicResult(maximumBytes: 1536) }
-      return buffer.publicResult()
+          return buffer.publicResult()
+        }
+      } catch let failure as IOSVaultFailure {
+        finishRead()
+        return failed(failure.custodyReadFailure)
+      } catch {
+        finishRead()
+        return failed(.storage)
+      }
     }
   }
 
@@ -1865,7 +1829,7 @@ final class IOSVaultLifetime {
   }
 }
 
-private final class IOSVaultAnswers {
+final class IOSVaultAnswers {
   private let lock = NSLock()
   private let pointer: UnsafeMutablePointer<UInt8>
   private let count: Int
@@ -1879,6 +1843,10 @@ private final class IOSVaultAnswers {
   }
 
   static func restoredDraft() -> IOSVaultAnswers { IOSVaultAnswers(restored: ()) }
+
+  var additionMetadata: Data {
+    Data([restored ? 2 : 1]) + Data(IOSVaultSetupMonth.local().utf8)
+  }
 
   init?(_ source: UnsafeRawBufferPointer) {
     guard source.count == 6, let base = source.baseAddress else { return nil }
@@ -2427,7 +2395,6 @@ final class IOSVaultCoordinator {
     let use: IOSVaultStorageGate.Use
     do { use = try root.acquireUse() }
     catch { networkActivation = nil; root.close(); completion(.failure(.busy)); return }
-    let currentNetwork = IOSVaultNetwork.mainnet
     let currentStore = store
     let targetStore = store
     worker.async {
@@ -2435,16 +2402,16 @@ final class IOSVaultCoordinator {
       do {
         if !use.isCurrent { throw IOSVaultFailure.cancelled }
         // Bind the current base cache to metadata read by native code only.
-        let source = IOSVaultInventory.observe(keychain: currentStore.keychain,
-          expectations: currentStore.expectations, network: currentNetwork)
+        let source = currentStore.multiWallet.observation()
         if source.state == .locked && self.sessions.viewingStatus() == 0 {
-          let identity = try IOSVaultPresentationStore.forApp().bootstrapExisting()
-          let status = identity.generation.withUnsafeBytes { vault_network_bind_current($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
+          let binding = try currentStore.multiWallet.selectedBinding()
+          let status = binding.withUnsafeBytes {
+            vault_network_bind_current($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+          }
           guard status == 0 else { throw IOSVaultFailure.unavailable }
         }
         guard source.state == .locked, self.sessions.viewingStatus() == 0 else { throw IOSVaultFailure.custodyCorrupt }
-        let identity = try IOSVaultPresentationStore.forApp().bootstrapExisting()
-        staged = .success((source, identity.generation))
+        staged = .success((source, try currentStore.multiWallet.selectedBinding()))
       } catch { staged = .failure((error as? IOSVaultFailure) ?? .storage) }
       DispatchQueue.main.async {
         use.close()
@@ -2495,11 +2462,10 @@ final class IOSVaultCoordinator {
               vault_network_state().epoch == scope.sourceEpoch, let token = scope.token,
               scope.generation != nil else { throw IOSVaultFailure.cancelled }
         let targetStore = store
-        let observed = IOSVaultInventory.observe(keychain: targetStore.keychain,
-          expectations: targetStore.expectations, network: .mainnet)
+        let observed = targetStore.multiWallet.observation()
         if let generation = scope.generation {
           guard observed.state == .locked,
-                try IOSVaultPresentationStore.forApp().bootstrapExisting().generation == generation
+                try targetStore.multiWallet.selectedBinding() == generation
           else { throw IOSVaultFailure.custodyCorrupt }
         } else if observed.state != .empty { throw IOSVaultFailure.custodyCorrupt }
         let status = admission.transition { vault_network_switch_commit(token) }

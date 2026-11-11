@@ -1,0 +1,963 @@
+import Darwin
+import Foundation
+import LocalAuthentication
+import Security
+
+/// Secret bytes never bridge to Swift String/Data or a Flutter channel.
+final class IOSWalletBytes {
+  let pointer: UnsafeMutablePointer<UInt8>
+  let count: Int
+  init(count: Int) {
+    self.count = count; pointer = .allocate(capacity: max(1,count))
+    pointer.initialize(repeating: 0, count: max(1,count))
+  }
+  func withBytes<T>(_ body: (UnsafeBufferPointer<UInt8>) throws -> T) rethrows -> T {
+    try body(UnsafeBufferPointer(start:pointer,count:count))
+  }
+  func erase() { _ = memset_s(pointer,max(1,count),0,max(1,count)) }
+  deinit { erase(); pointer.deallocate() }
+}
+
+/// Borrows the Rust-owned packet. Only ciphertext, a private token and numeric status are copied.
+final class IOSWalletReply {
+  private var buffer: VaultMobileBuffer
+  let outcome: UInt32
+  let waitMs: UInt64
+  let token: Data
+  private let ranges: [Range<Int>]
+  init(_ result: VaultNativeFinishResult) throws {
+    var allocation = result.response
+    guard result.status == 0, let pointer = allocation.data, (56...4096).contains(allocation.len) else {
+      vault_mobile_free(allocation); throw IOSVaultFailure.native
+    }
+    func u32(_ at:Int) -> UInt32 { (0..<4).reduce(0) { ($0 << 8) | UInt32(pointer[at+$1]) } }
+    let outcome = u32(0)
+    guard outcome <= 8 else { vault_mobile_free(allocation); throw IOSVaultFailure.native }
+    var cursor=44, ranges:[Range<Int>]=[]
+    for _ in 0..<3 {
+      guard cursor+4 <= allocation.len else { vault_mobile_free(allocation); throw IOSVaultFailure.native }
+      let n=Int(u32(cursor));cursor+=4
+      guard n <= allocation.len-cursor else { vault_mobile_free(allocation); throw IOSVaultFailure.native }
+      ranges.append(cursor..<cursor+n);cursor+=n
+    }
+    guard cursor == allocation.len else { vault_mobile_free(allocation); throw IOSVaultFailure.native }
+    self.outcome=outcome;self.waitMs=(0..<8).reduce(0) { ($0 << 8) | UInt64(pointer[4+$1]) }
+    self.token=Data(bytes:pointer.advanced(by:12),count:32);self.ranges=ranges
+    self.buffer=allocation
+    allocation=VaultMobileBuffer(data:nil,len:0)
+  }
+  var counter: Data { publicBytes(0) }
+  var document: Data { publicBytes(1) }
+  var hasToken: Bool { token.contains { $0 != 0 } }
+  var extraCount: Int { ranges[2].count }
+  private func publicBytes(_ field:Int) -> Data {
+    guard let p=buffer.data else { return Data() }
+    return Data(bytes:p.advanced(by:ranges[field].lowerBound),count:ranges[field].count)
+  }
+  func withExtra<T>(_ body:(UnsafeBufferPointer<UInt8>) throws -> T) throws -> T {
+    guard let p=buffer.data else { throw IOSVaultFailure.cancelled }
+    return try body(UnsafeBufferPointer(start:p.advanced(by:ranges[2].lowerBound),count:ranges[2].count))
+  }
+  func close() { let owned=buffer;buffer=VaultMobileBuffer(data:nil,len:0);vault_mobile_free(owned) }
+  deinit { close() }
+}
+
+struct IOSWalletPresentation: Equatable {
+  let name: String
+  let avatar: UInt8
+  let confirmed: Bool
+  let origin: UInt8
+  let month: String?
+
+  init(_ bytes: UnsafeBufferPointer<UInt8>) throws {
+    guard bytes.count == 141 else { throw IOSVaultFailure.corrupt }
+    let nameCount = Int(UInt16(bytes[0]) << 8 | UInt16(bytes[1]))
+    guard nameCount <= IOSVaultAccountName.maxUTF8Bytes,
+          bytes[(2 + nameCount)..<130].allSatisfy({ $0 == 0 }),
+          let decoded = String(bytes: bytes[2..<(2 + nameCount)], encoding: .utf8),
+          IOSVaultAccountName.canonical(decoded) == decoded,
+          (0...15).contains(bytes[130]), bytes[131] <= 1,
+          bytes[132] <= 2, bytes[133] <= 1 else {
+      throw IOSVaultFailure.corrupt
+    }
+    let decodedMonth: String?
+    if bytes[133] == 1 {
+      let value = String(bytes: bytes[134..<141], encoding: .ascii)
+      guard let value, IOSVaultSetupMonth.isCanonical(value) else {
+        throw IOSVaultFailure.corrupt
+      }
+      decodedMonth = value
+    } else {
+      guard bytes[134..<141].allSatisfy({ $0 == 0 }) else { throw IOSVaultFailure.corrupt }
+      decodedMonth = nil
+    }
+    name = decoded
+    avatar = bytes[130]
+    confirmed = bytes[131] == 1
+    origin = bytes[132]
+    month = decodedMonth
+  }
+}
+
+enum IOSWalletOutcome: UInt32 {
+  case ok = 0
+  case mismatch = 1
+  case duplicate = 2
+  case full = 3
+  case delayed = 4
+  case storage = 5
+  case stale = 6
+  case pending = 7
+  case invalid = 8
+}
+
+enum IOSWalletAttemptKind: UInt8 {
+  case unlock = 1
+  case add = 6
+  case oldPasscode = 3
+  case newPasscode = 4
+  case delete = 5
+}
+
+enum IOSWalletNative {
+  static func call(_ command:UInt32, root:UnsafeBufferPointer<UInt8> = .init(start:nil,count:0),
+                   document:Data=Data(),counter:Data=Data(),pin:UnsafeBufferPointer<UInt8> = .init(start:nil,count:0),
+                   material:UnsafeBufferPointer<UInt8> = .init(start:nil,count:0), clock:Data=Data(),token:Data=Data(),kind:Data=Data()) throws -> IOSWalletReply {
+    try document.withUnsafeBytes { d in try counter.withUnsafeBytes { c in try clock.withUnsafeBytes { t in try token.withUnsafeBytes { h in try kind.withUnsafeBytes { k in
+      let fields=[root, d.bindMemory(to:UInt8.self),c.bindMemory(to:UInt8.self),pin,material,t.bindMemory(to:UInt8.self),h.bindMemory(to:UInt8.self),k.bindMemory(to:UInt8.self)]
+      let count=32+fields.reduce(0){$0+$1.count}
+      guard count <= 4096 else { throw IOSVaultFailure.invalidInput }
+      let input=IOSWalletBytes(count:count);var offset=0
+      for field in fields {
+        let n=UInt32(field.count)
+        for shift in [24,16,8,0] { input.pointer[offset]=UInt8(truncatingIfNeeded:n >> shift);offset+=1 }
+        if let p=field.baseAddress, field.count>0 { input.pointer.advanced(by:offset).update(from:p,count:field.count) }
+        offset+=field.count
+      }
+      return try input.withBytes { try IOSWalletReply(vault_wallet_call(command,$0.baseAddress,$0.count)) }
+    } } } } }
+  }
+  static func clock() throws -> Data {
+    var boot=timeval(), size=MemoryLayout<timeval>.size
+    var mib:[Int32]=[CTL_KERN,KERN_BOOTTIME]
+    guard sysctl(&mib,2,&boot,&size,nil,0)==0,size==MemoryLayout<timeval>.size,boot.tv_sec>=0,boot.tv_usec>=0 else { throw IOSVaultFailure.unavailable }
+    var info=mach_timebase_info_data_t()
+    guard mach_timebase_info(&info)==KERN_SUCCESS,info.denom>0 else { throw IOSVaultFailure.unavailable }
+    let ticks=mach_continuous_time(),denom=UInt64(info.denom),numer=UInt64(info.numer)
+    let (whole,overflow)=(ticks/denom).multipliedReportingOverflow(by:numer)
+    let remainder=(ticks%denom)*numer/denom
+    let (nanos,addOverflow)=whole.addingReportingOverflow(remainder)
+    guard !overflow,!addOverflow else { throw IOSVaultFailure.storage }
+    var bytes=Data()
+    for value in [UInt64(boot.tv_sec),UInt64(boot.tv_usec),nanos/1_000_000] {
+      var big=value.bigEndian;withUnsafeBytes(of:&big){bytes.append(contentsOf:$0)}
+    }
+    return bytes
+  }
+  static func lock() -> UInt32 { (try? call(6).outcome) ?? 5 }
+}
+
+enum IOSWalletOrphanState: Equatable { case absent,rootOnly,documentOnly,both,prepareOnly }
+enum IOSWalletWriteStage { case written,fileSynced,replaced,directorySynced,readBack }
+
+/// Ciphertext-only single writer. A fresh root is authenticated outside this lock.
+final class IOSWalletFiles {
+  static let documentBytes = 1_652
+  static let counterBytes = 128
+  struct Snapshot: Equatable { let document:Data?;let counter:Data? }
+  struct CommitReceipt {
+    let snapshot: Snapshot
+    let documentChanged: Bool
+  }
+  let directory:URL
+  private static let lock=NSRecursiveLock()
+  private static var uncertainDirectories = Set<String>()
+  #if DEBUG
+  var testStage:((IOSWalletWriteStage)throws->Void)?
+  private let testProtectionVerification: ((URL) throws -> Void)?
+  #endif
+  #if DEBUG
+  init(
+    directory: URL,
+    testProtectionVerification: ((URL) throws -> Void)? = nil
+  ) {
+    self.directory = directory
+    self.testProtectionVerification = testProtectionVerification
+  }
+  #else
+  init(directory: URL) { self.directory = directory }
+  #endif
+  static func forApp() -> IOSWalletFiles {
+    IOSWalletFiles(directory:FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("vault-root-v1",isDirectory:true))
+  }
+  private func locked<T>(_ body:()throws->T) rethrows ->T { Self.lock.lock();defer{Self.lock.unlock()};return try body() }
+  private var uncertain: Bool { Self.uncertainDirectories.contains(directory.standardizedFileURL.path) }
+  private func latchUncertainty() { Self.uncertainDirectories.insert(directory.standardizedFileURL.path) }
+  private func clearUncertainty() { Self.uncertainDirectories.remove(directory.standardizedFileURL.path) }
+  private func url(_ name:String)->URL {directory.appendingPathComponent(name)}
+  private func verifyProtection(_ location: URL) throws {
+    #if DEBUG
+    if let testProtectionVerification {
+      try testProtectionVerification(location)
+      return
+    }
+    #endif
+    let attributes = try FileManager.default.attributesOfItem(atPath: location.path)
+    let protection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue
+      ?? (attributes[.protectionKey] as? String)
+    guard protection == FileProtectionType.complete.rawValue else { throw IOSVaultFailure.corrupt }
+    var checked = location
+    checked.removeAllCachedResourceValues()
+    guard try checked.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true
+    else { throw IOSVaultFailure.corrupt }
+  }
+  private func read(_ name:String,_ size:Int)throws->Data? {
+    let fd=open(url(name).path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC)
+    if fd<0 { if errno==ENOENT{return nil};throw IOSVaultFailure.storage }
+    defer{Darwin.close(fd)}
+    var st=stat()
+    guard fstat(fd,&st)==0,st.st_mode&S_IFMT==S_IFREG,st.st_uid==getuid(),st.st_nlink==1,st.st_mode&0o077==0,st.st_size==size else{throw IOSVaultFailure.corrupt}
+    try verifyProtection(url(name))
+    var bytes=Data(count:size)
+    try bytes.withUnsafeMutableBytes{b in
+      var offset=0
+      while offset<size { let n=Darwin.read(fd,b.baseAddress!.advanced(by:offset),size-offset);guard n>0 else{throw IOSVaultFailure.storage};offset+=n }
+    }
+    return bytes
+  }
+  func snapshot()throws->Snapshot {try locked{Snapshot(document:try read("wallets.bin",Self.documentBytes),counter:try read("attempts.bin",Self.counterBytes))}}
+  func classify(rootPresent:Bool)throws->IOSWalletOrphanState {try locked{
+    let doc=try read("wallets.bin",Self.documentBytes),pending=try journal()
+    if rootPresent{return doc==nil ? .rootOnly:.both};if doc != nil{return .documentOnly};return pending==nil ? .absent:.prepareOnly
+  }}
+  private func journal()throws->Data? {
+    guard let bytes=try read("root.prepare",25) else{return nil}
+    guard bytes.prefix(8)==Data("VVMINIT1".utf8),bytes[8]<=1,bytes.suffix(16).contains(where:{$0 != 0}) else{throw IOSVaultFailure.corrupt}
+    return bytes
+  }
+  func prepareRoot(storeId:Data)throws {try locked{
+    guard !uncertain,storeId.count==16,storeId.contains(where:{$0 != 0}),try read("wallets.bin",Self.documentBytes)==nil else{throw IOSVaultFailure.storage}
+    try replace("root.prepare",Data("VVMINIT1".utf8)+Data([0])+storeId,expected:try journal())
+  }}
+  func finishRoot(storeId:Data)throws {try locked{
+    guard !uncertain,var old=try journal(),old.suffix(16)==storeId else{throw IOSVaultFailure.storage}
+    let previous=old;old[8]=1;try replace("root.prepare",old,expected:previous)
+  }}
+  func finishRootIfPresent(storeId:Data)throws {try locked{
+    guard !uncertain,storeId.count==16,storeId.contains(where:{$0 != 0}),
+          try read("wallets.bin",Self.documentBytes)==nil else{throw IOSVaultFailure.storage}
+    guard var old=try journal() else{return}
+    guard old.suffix(16)==storeId else{throw IOSVaultFailure.storage}
+    if old[8]==0 {let previous=old;old[8]=1;try replace("root.prepare",old,expected:previous)}
+  }}
+  func clearPrepareOnly(rootPresent:Bool)throws {try locked{
+    guard !rootPresent,try read("wallets.bin",Self.documentBytes)==nil else{throw IOSVaultFailure.storage}
+    if try journal() != nil {guard unlink(url("root.prepare").path)==0 else{throw IOSVaultFailure.storage};try syncDirectory()}
+  }}
+  func createDocument(_ bytes:Data,storeId:Data)throws {try locked{
+    guard !uncertain,bytes.count==Self.documentBytes,bytes.subdata(in:12..<28)==storeId else{throw IOSVaultFailure.storage}
+    if let pending=try journal(){guard pending[8]==1,pending.suffix(16)==storeId else{throw IOSVaultFailure.storage}}
+    try replace("wallets.bin",bytes,expected:nil)
+    if try journal() != nil {guard unlink(url("root.prepare").path)==0 else{latchUncertainty();throw IOSVaultFailure.storage};try syncDirectory()}
+  }}
+  private func requireSnapshot(_ expected:Snapshot)throws {
+    guard try read("wallets.bin",1652)==expected.document,try read("attempts.bin",128)==expected.counter else{throw IOSVaultFailure.storage}
+  }
+  func checkpoint(_ expected:Snapshot,bytes:Data,current:()->Bool)throws->Snapshot {try locked{
+    guard !uncertain,bytes.count==128,current() else{throw IOSVaultFailure.cancelled};try requireSnapshot(expected)
+    try replace("attempts.bin",bytes,expected:expected.counter);return try snapshot()
+  }}
+  func commit(_ expected:Snapshot,document:Data,counter:Data,current:()->Bool)throws->CommitReceipt {try locked{
+    guard !uncertain,document.count==1652,counter.count==128,current() else{throw IOSVaultFailure.cancelled};try requireSnapshot(expected)
+    try replace("attempts.bin",counter,expected:expected.counter)
+    let changesDocument = document != expected.document
+    guard current() else {
+      // The settled counter is authoritative, but no custody document mutation began.
+      // A cancelled mismatch/old-PIN attempt therefore remains a genuine cancellation.
+      throw IOSVaultFailure.cancelled
+    }
+    if changesDocument {
+      do {
+        try replace("wallets.bin",document,expected:expected.document)
+        guard current() else { throw IOSVaultFailure.storage }
+      } catch {
+        // Once document replacement starts, no caller may classify the result as a
+        // cancellation or mutate again before an authenticated exact reread.
+        latchUncertainty()
+        throw IOSVaultFailure.storage
+      }
+    }
+    return CommitReceipt(snapshot:try snapshot(),documentChanged:changesDocument)
+  }}
+  func latchCommittedMutationUncertainty() { locked { latchUncertainty() } }
+  func reconcileAuthenticated(_ expected:Snapshot,authenticated:Bool)throws {try locked{
+    guard authenticated else{throw IOSVaultFailure.storage};try requireSnapshot(expected);clearUncertainty()
+  }}
+  func startupHint() throws -> Bool {
+    try locked {
+      guard let document = try read("wallets.bin", Self.documentBytes) else { return false }
+      let reply = try IOSWalletNative.call(7, document: document)
+      defer { reply.close() }
+      guard reply.outcome == IOSWalletOutcome.ok.rawValue, reply.extraCount == 1 else {
+        throw IOSVaultFailure.corrupt
+      }
+      return try reply.withExtra { $0[0] == 1 }
+    }
+  }
+  private func mark(_ stage:IOSWalletWriteStage)throws {
+    #if DEBUG
+    try testStage?(stage)
+    #endif
+  }
+  private func protect(_ location:URL)throws {
+    try FileManager.default.setAttributes([.protectionKey:FileProtectionType.complete,.posixPermissions:location==directory ? 0o700:0o600],ofItemAtPath:location.path)
+    var location=location;var values=URLResourceValues();values.isExcludedFromBackup=true;try location.setResourceValues(values)
+    try verifyProtection(location)
+  }
+  private func syncDirectory()throws {
+    let fd=open(directory.path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);guard fd>=0 else{throw IOSVaultFailure.storage};defer{Darwin.close(fd)}
+    var st=stat();guard fstat(fd,&st)==0,st.st_mode&S_IFMT==S_IFDIR,fsync(fd)==0 else{throw IOSVaultFailure.storage}
+  }
+  private func replace(_ name:String,_ bytes:Data,expected:Data?)throws {
+    let temporary=url(".wallet-\(UUID().uuidString).tmp")
+    do {
+      try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.protectionKey:FileProtectionType.complete,.posixPermissions:0o700]);try protect(directory)
+      guard try read(name,bytes.count)==expected else{throw IOSVaultFailure.storage}
+      let fd=open(temporary.path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0o600)
+      guard fd>=0 else{throw IOSVaultFailure.storage};defer{Darwin.close(fd);_ = unlink(temporary.path)}
+      try protect(temporary)
+      try bytes.withUnsafeBytes{b in var offset=0;while offset<b.count{let n=Darwin.write(fd,b.baseAddress!.advanced(by:offset),b.count-offset);guard n>0 else{throw IOSVaultFailure.storage};offset+=n}}
+      try mark(.written);guard fsync(fd)==0 else{throw IOSVaultFailure.storage};try mark(.fileSynced)
+      guard try read(name,bytes.count)==expected,rename(temporary.path,url(name).path)==0 else{throw IOSVaultFailure.storage};try mark(.replaced)
+      try syncDirectory();try mark(.directorySynced)
+      guard try read(name,bytes.count)==bytes else{throw IOSVaultFailure.storage};try mark(.readBack)
+    } catch {latchUncertainty();throw error}
+  }
+}
+
+struct IOSWalletRootIdentity: Equatable {
+  static let bound = IOSWalletRootIdentity()
+  let service = "com.chainapsis.seal.wallet-root.v1"
+  let account = "multi-wallet-root"
+  let marker = Data("vizor-vault/multi-wallet-root/v1/64/device-passcode".utf8)
+}
+
+enum IOSWalletRootQueries {
+  static let recordBytes = 64
+  static func identity(_ value: IOSWalletRootIdentity = .bound) -> [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: value.service,
+      kSecAttrAccount as String: value.account,
+      kSecAttrSynchronizable as String: false,
+      kSecUseDataProtectionKeychain as String: true,
+    ]
+  }
+  static func addition(_ value: CFData, context: LAContext) -> CFDictionary? {
+    guard let access = SecAccessControlCreateWithFlags(
+      nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .devicePasscode, nil
+    ) else { return nil }
+    var query = identity()
+    query[kSecAttrAccessControl as String] = access
+    query[kSecAttrGeneric as String] = IOSWalletRootIdentity.bound.marker
+    query[kSecValueData as String] = value
+    query[kSecUseAuthenticationContext as String] = context
+    return query as CFDictionary
+  }
+  static func retrieval(context: LAContext, returnData: Bool) -> CFDictionary {
+    var query = identity()
+    query[kSecMatchLimit as String] = kSecMatchLimitOne
+    query[kSecReturnAttributes as String] = true
+    query[kSecReturnData as String] = returnData
+    query[kSecUseAuthenticationContext as String] = context
+    return query as CFDictionary
+  }
+  static func removal(context: LAContext) -> CFDictionary {
+    var query = identity()
+    query[kSecUseAuthenticationContext as String] = context
+    return query as CFDictionary
+  }
+  static func validate(_ attributes: CFDictionary, requireData: Bool) throws -> CFData? {
+    func value(_ key: CFString) -> CFTypeRef? {
+      guard let raw = CFDictionaryGetValue(attributes, Unmanaged.passUnretained(key).toOpaque()) else { return nil }
+      return unsafeBitCast(raw, to: CFTypeRef.self)
+    }
+    func equals(_ actual: CFTypeRef?, _ expected: CFTypeRef, _ type: CFTypeID) -> Bool {
+      guard let actual, CFGetTypeID(actual) == type else { return false }
+      return CFEqual(actual, expected)
+    }
+    let identity = IOSWalletRootIdentity.bound
+    guard equals(value(kSecAttrService), identity.service as CFString, CFStringGetTypeID()),
+          equals(value(kSecAttrAccount), identity.account as CFString, CFStringGetTypeID()),
+          equals(value(kSecAttrAccessible), kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, CFStringGetTypeID()),
+          equals(value(kSecAttrGeneric), identity.marker as CFData, CFDataGetTypeID()),
+          value(kSecAttrAccessControl).map({ CFGetTypeID($0) == SecAccessControlGetTypeID() }) == true
+    else { throw IOSVaultFailure.custodyCorrupt }
+    if let synchronizable = value(kSecAttrSynchronizable) {
+      guard CFGetTypeID(synchronizable) == CFBooleanGetTypeID(),
+            !CFBooleanGetValue(unsafeBitCast(synchronizable, to: CFBoolean.self))
+      else { throw IOSVaultFailure.custodyCorrupt }
+    }
+    guard requireData else {
+      guard value(kSecValueData) == nil else { throw IOSVaultFailure.custodyCorrupt }
+      return nil
+    }
+    guard let raw = value(kSecValueData), CFGetTypeID(raw) == CFDataGetTypeID() else {
+      throw IOSVaultFailure.custodyCorrupt
+    }
+    let data = unsafeBitCast(raw, to: CFData.self)
+    guard CFDataGetLength(data) == recordBytes else { throw IOSVaultFailure.custodyCorrupt }
+    return data
+  }
+}
+
+final class IOSWalletRootStore {
+  let keychain: IOSVaultKeychain
+  let protectedReadHandoff: IOSWalletRootReadHandoff
+  init(
+    keychain: IOSVaultKeychain = IOSSystemVaultKeychain(),
+    protectedReadHandoff: IOSWalletRootReadHandoff = IOSWalletRootReadHandoff()
+  ) {
+    self.keychain = keychain
+    self.protectedReadHandoff = protectedReadHandoff
+  }
+
+  func present() throws -> Bool {
+    let context = LAContext()
+    context.interactionNotAllowed = true
+    context.touchIDAuthenticationAllowableReuseDuration = 0
+    defer { context.invalidate() }
+    let (status, object) = keychain.copy(IOSWalletRootQueries.retrieval(context: context, returnData: false))
+    switch status {
+    case errSecItemNotFound: return false
+    case errSecInteractionNotAllowed: return true
+    case errSecSuccess:
+      guard let object, CFGetTypeID(object) == CFDictionaryGetTypeID() else { throw IOSVaultFailure.custodyCorrupt }
+      _ = try IOSWalletRootQueries.validate(unsafeBitCast(object, to: CFDictionary.self), requireData: false)
+      return true
+    default: throw IOSVaultFailure.keychain(status).custodyReadFailure
+    }
+  }
+
+  func add(_ reply: IOSWalletReply) throws -> Data {
+    guard reply.outcome == IOSWalletOutcome.ok.rawValue, reply.extraCount == IOSWalletRootQueries.recordBytes else {
+      throw IOSVaultFailure.storage
+    }
+    return try reply.withExtra { root in
+      guard root.count == IOSWalletRootQueries.recordBytes,
+            let pointer = root.baseAddress,
+            let value = CFDataCreateWithBytesNoCopy(nil, pointer, root.count, kCFAllocatorNull)
+      else { throw IOSVaultFailure.storage }
+      let storeId = Data(bytes: pointer.advanced(by: 16), count: 16)
+      let context = LAContext()
+      context.interactionNotAllowed = true
+      context.touchIDAuthenticationAllowableReuseDuration = 0
+      defer { context.invalidate() }
+      guard let query = IOSWalletRootQueries.addition(value, context: context) else {
+        throw IOSVaultFailure.authenticationUnavailable
+      }
+      let status = keychain.add(query)
+      guard status == errSecSuccess else { throw IOSVaultFailure.keychain(status) }
+      return storeId
+    }
+  }
+
+  func removeUnclaimed() throws {
+    let context = LAContext()
+    context.interactionNotAllowed = true
+    context.touchIDAuthenticationAllowableReuseDuration = 0
+    defer { context.invalidate() }
+    let status = keychain.delete(IOSWalletRootQueries.removal(context: context))
+    guard status == errSecSuccess || status == errSecItemNotFound else { throw IOSVaultFailure.storage }
+  }
+
+  func withFreshRoot<T>(context: LAContext, _ body: (UnsafeBufferPointer<UInt8>) throws -> T) throws -> T {
+    defer { context.invalidate() }
+    let (status, object) = protectedReadHandoff.withProtectedRead {
+      keychain.copy(IOSWalletRootQueries.retrieval(context: context, returnData: true))
+    }
+    guard status == errSecSuccess else {
+      throw (IOSVaultFailure.signingAuthentication(status) ?? IOSVaultFailure.keychain(status)).custodyReadFailure
+    }
+    guard let object, CFGetTypeID(object) == CFDictionaryGetTypeID() else { throw IOSVaultFailure.custodyCorrupt }
+    let dictionary = unsafeBitCast(object, to: CFDictionary.self)
+    guard let data = try IOSWalletRootQueries.validate(dictionary, requireData: true),
+          let pointer = CFDataGetBytePtr(data) else { throw IOSVaultFailure.custodyCorrupt }
+    let root = UnsafeBufferPointer(start: pointer, count: IOSWalletRootQueries.recordBytes)
+    let checked = try IOSWalletNative.call(8, root: root)
+    defer { checked.close() }
+    guard checked.outcome == IOSWalletOutcome.ok.rawValue else { throw IOSVaultFailure.custodyCorrupt }
+    return try body(root)
+  }
+}
+
+/// Tracks only the synchronous protected Root64 Keychain copy. A queued wallet
+/// operation or a visible PIN/recovery flow is deliberately not a lifecycle
+/// handoff. The count covers the exact interval in which an OS authentication
+/// prompt may make the app temporarily inactive.
+final class IOSWalletRootReadHandoff {
+  private let lock = NSLock()
+  private var reads = 0
+
+  var isInFlight: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return reads > 0
+  }
+
+  func withProtectedRead<T>(_ body: () throws -> T) rethrows -> T {
+    lock.lock()
+    reads += 1
+    lock.unlock()
+    defer {
+      lock.lock()
+      reads -= 1
+      lock.unlock()
+    }
+    return try body()
+  }
+}
+
+/// Fixed six-byte ASCII storage. UIKit renders only bullets, never the digits.
+final class IOSWalletPIN {
+  static let count = 6
+  private let bytes = IOSWalletBytes(count: count)
+  private(set) var length = 0
+  var isComplete: Bool { length == Self.count }
+  func append(_ digit: UInt8) -> Bool {
+    guard length < Self.count, digit < 10 else { return false }
+    bytes.pointer[length] = 48 + digit
+    length += 1
+    return true
+  }
+  func removeLast() {
+    guard length > 0 else { return }
+    length -= 1
+    bytes.pointer[length] = 0
+  }
+  func matches(_ other: IOSWalletPIN) -> Bool {
+    guard isComplete, other.isComplete else { return false }
+    var difference: UInt8 = 0
+    for index in 0..<Self.count { difference |= bytes.pointer[index] ^ other.bytes.pointer[index] }
+    return difference == 0
+  }
+  func withBytes<T>(_ body: (UnsafeBufferPointer<UInt8>) throws -> T) rethrows -> T {
+    precondition(isComplete)
+    return try bytes.withBytes(body)
+  }
+  func erase() { bytes.erase(); length = 0 }
+  deinit { erase() }
+}
+
+struct IOSWalletAttemptResult {
+  let outcome: IOSWalletOutcome
+  let delayMilliseconds: UInt64
+  /// Nonzero only after old-PIN authorization for a change.
+  let continuation: Data
+}
+
+/// Owns the native reserve -> durable counter -> probe -> durable files -> ACK sequence.
+/// It never presents UI and never returns before Rust has accepted the exact readback.
+final class IOSMultiWalletStore {
+  let files: IOSWalletFiles
+  let roots: IOSWalletRootStore
+  private let ackDeadline: TimeInterval = 120
+
+  init(files: IOSWalletFiles = .forApp(), roots: IOSWalletRootStore = IOSWalletRootStore()) {
+    self.files = files
+    self.roots = roots
+  }
+
+  var hasProtectedRootReadInFlight: Bool { roots.protectedReadHandoff.isInFlight }
+
+  private func acknowledge(
+    _ receipt: IOSWalletFiles.CommitReceipt,
+    token: Data,
+    current: () -> Bool
+  ) throws -> IOSWalletAttemptResult {
+    let committed = receipt.snapshot
+    guard let document = committed.document, let counter = committed.counter else {
+      if receipt.documentChanged { files.latchCommittedMutationUncertainty() }
+      throw IOSVaultFailure.storage
+    }
+    let deadline = IOSMonotonicClock.now() + ackDeadline
+    do {
+      while true {
+        guard current() else {
+          throw receipt.documentChanged ? IOSVaultFailure.storage : .cancelled
+        }
+        let acknowledged = try IOSWalletNative.call(
+          4, document: document, counter: counter, token: token)
+        guard let outcome = IOSWalletOutcome(rawValue: acknowledged.outcome) else {
+          acknowledged.close(); throw IOSVaultFailure.storage
+        }
+        if outcome == .pending {
+          acknowledged.close()
+          guard IOSMonotonicClock.now() < deadline else { throw IOSVaultFailure.storage }
+          Thread.sleep(forTimeInterval: 0.01)
+          continue
+        }
+        let result = IOSWalletAttemptResult(
+          outcome: outcome, delayMilliseconds: acknowledged.waitMs,
+          continuation: acknowledged.hasToken ? acknowledged.token : Data())
+        acknowledged.close()
+        if receipt.documentChanged, outcome != .ok { throw IOSVaultFailure.storage }
+        return result
+      }
+    } catch {
+      if receipt.documentChanged {
+        files.latchCommittedMutationUncertainty()
+        throw IOSVaultFailure.storage
+      }
+      throw error
+    }
+  }
+
+  func state() throws -> IOSWalletOrphanState {
+    try files.classify(rootPresent: roots.present())
+  }
+
+  func observation() -> IOSVaultInventoryObservation {
+    do {
+      switch try state() {
+      case .absent: return IOSVaultInventoryObservation(.empty)
+      case .both:
+        return try files.startupHint()
+          ? IOSVaultInventoryObservation(.locked, recoveryEligible: true)
+          : IOSVaultInventoryObservation(.empty)
+      case .rootOnly: return IOSVaultInventoryObservation(.empty)
+      case .documentOnly: return IOSVaultInventoryObservation(.missing, .keychainMissing)
+      case .prepareOnly: return IOSVaultInventoryObservation(.empty)
+      }
+    } catch let failure as IOSVaultFailure {
+      return IOSVaultInventoryObservation(failure == .corrupt ? .corrupt : .unavailable)
+    } catch {
+      return IOSVaultInventoryObservation(.unavailable)
+    }
+  }
+
+  /// Creates only the root and authenticated empty document. Adding wallet material
+  /// remains a separate durable attempt and cannot be published by this method.
+  func prepareEmptyStore() throws {
+    switch try state() {
+    case .both: return
+    case .prepareOnly:
+      try files.clearPrepareOnly(rootPresent: false)
+    case .rootOnly:
+      let context = LAContext()
+      context.touchIDAuthenticationAllowableReuseDuration = 0
+      try reconcileRootOnly(context: context)
+      return
+    case .documentOnly:
+      throw IOSVaultFailure.custodyMissing
+    case .absent: break
+    }
+    let generated = try IOSWalletNative.call(0)
+    defer { generated.close() }
+    let storeId = try generated.withExtra { root -> Data in
+      guard root.count == IOSWalletRootQueries.recordBytes, let base = root.baseAddress else {
+        throw IOSVaultFailure.storage
+      }
+      return Data(bytes: base.advanced(by: 16), count: 16)
+    }
+    try files.prepareRoot(storeId: storeId)
+    let installed = try roots.add(generated)
+    guard installed == storeId else { throw IOSVaultFailure.storage }
+    try files.finishRoot(storeId: storeId)
+    let empty = try generated.withExtra { root in
+      try IOSWalletNative.call(1, root: root)
+    }
+    defer { empty.close() }
+    guard empty.outcome == IOSWalletOutcome.ok.rawValue,
+          empty.document.count == IOSWalletFiles.documentBytes else { throw IOSVaultFailure.storage }
+    try files.createDocument(empty.document, storeId: storeId)
+  }
+
+  /// Reconciles a root whose Keychain add completed before empty-document commit.
+  /// The caller supplies a fresh authenticated context; no file lock spans the prompt.
+  func reconcileRootOnly(context: LAContext) throws {
+    guard try state() == .rootOnly else { return }
+    let before = try files.snapshot()
+    try roots.withFreshRoot(context: context) { root in
+      let checked = try IOSWalletNative.call(8, root: root)
+      defer { checked.close() }
+      guard checked.outcome == IOSWalletOutcome.ok.rawValue else { throw IOSVaultFailure.custodyCorrupt }
+      let storeId = Data(bytes: root.baseAddress!.advanced(by: 16), count: 16)
+      try files.finishRootIfPresent(storeId: storeId)
+      let empty = try IOSWalletNative.call(1, root: root)
+      defer { empty.close() }
+      guard empty.outcome == IOSWalletOutcome.ok.rawValue else { throw IOSVaultFailure.storage }
+      guard try files.snapshot() == before else { throw IOSVaultFailure.storage }
+      try files.createDocument(empty.document, storeId: storeId)
+    }
+  }
+
+  func perform(
+    kind: IOSWalletAttemptKind,
+    pin: IOSWalletPIN,
+    material: UnsafeBufferPointer<UInt8> = .init(start: nil, count: 0),
+    continuation: Data = Data(),
+    context: LAContext,
+    current: @escaping () -> Bool
+  ) throws -> IOSWalletAttemptResult {
+    guard pin.isComplete, current() else { throw IOSVaultFailure.cancelled }
+    let initial = try files.snapshot()
+    guard let document = initial.document else { throw IOSVaultFailure.custodyMissing }
+    var pendingToken = Data()
+    do {
+      return try roots.withFreshRoot(context: context) { root in
+      guard current() else { throw IOSVaultFailure.cancelled }
+      let validated = try IOSWalletNative.call(8, root: root, document: document)
+      defer { validated.close() }
+      guard validated.outcome == IOSWalletOutcome.ok.rawValue else { throw IOSVaultFailure.custodyCorrupt }
+      try files.reconcileAuthenticated(initial, authenticated: true)
+      let clock = try IOSWalletNative.clock()
+      let kindField = Data([kind.rawValue])
+      let reserved = try IOSWalletNative.call(
+        2, root: root, document: document, counter: initial.counter ?? Data(),
+        clock: clock, token: continuation, kind: kindField)
+      defer { reserved.close() }
+      guard let reserveOutcome = IOSWalletOutcome(rawValue: reserved.outcome) else {
+        throw IOSVaultFailure.storage
+      }
+      if reserveOutcome == .delayed, !reserved.counter.isEmpty {
+        // Missing-counter recovery is itself durable before the delay is shown.
+        _ = try files.checkpoint(initial, bytes: reserved.counter, current: current)
+        return IOSWalletAttemptResult(outcome: .delayed,
+          delayMilliseconds: reserved.waitMs, continuation: Data())
+      }
+      guard reserveOutcome == .ok, reserved.hasToken,
+            reserved.counter.count == IOSWalletFiles.counterBytes else {
+        return IOSWalletAttemptResult(outcome: reserveOutcome,
+          delayMilliseconds: reserved.waitMs, continuation: reserved.token)
+      }
+      pendingToken = reserved.token
+      let reservedSnapshot = try files.checkpoint(initial, bytes: reserved.counter, current: current)
+      guard current() else { throw IOSVaultFailure.cancelled }
+      let prepared = try pin.withBytes { pinBytes in
+        try IOSWalletNative.call(
+          3, root: root, document: document, counter: reservedSnapshot.counter ?? Data(),
+          pin: pinBytes, material: material, clock: try IOSWalletNative.clock(),
+          token: reserved.token)
+      }
+      defer { prepared.close() }
+      guard prepared.outcome == IOSWalletOutcome.pending.rawValue,
+            prepared.counter.count == IOSWalletFiles.counterBytes,
+            prepared.document.count == IOSWalletFiles.documentBytes,
+            prepared.hasToken else { throw IOSVaultFailure.storage }
+      pendingToken = prepared.token
+      let committed = try files.commit(
+        reservedSnapshot, document: prepared.document, counter: prepared.counter, current: current)
+      let result = try acknowledge(committed, token: prepared.token, current: current)
+      pendingToken.removeAll(keepingCapacity: false)
+      return result
+      }
+    } catch {
+      guard !pendingToken.isEmpty else { throw error }
+      do { try releasePending(pendingToken) }
+      catch { throw IOSVaultFailure.storage }
+      throw error
+    }
+  }
+
+  /// Completes an addition from the exact authorization returned by kind-6.
+  /// The recovery draft is consumed by the caller immediately before this method,
+  /// so material is operation-local and never spans PIN UI.
+  func finishAddition(
+    authorization: Data,
+    material: UnsafeBufferPointer<UInt8>,
+    metadata: Data,
+    context: LAContext,
+    current: @escaping () -> Bool
+  ) throws -> IOSWalletAttemptResult {
+    guard authorization.count == 32, authorization.contains(where: { $0 != 0 }),
+          material.count == IOSVaultQueries.payloadBytes, current() else {
+      throw IOSVaultFailure.cancelled
+    }
+    let initial = try files.snapshot()
+    guard let document = initial.document, let counter = initial.counter else {
+      throw IOSVaultFailure.custodyMissing
+    }
+    guard metadata.count == 8, [UInt8(1), 2].contains(metadata[0]),
+          IOSVaultSetupMonth.isCanonical(String(bytes: metadata.dropFirst(), encoding: .ascii) ?? "")
+    else { throw IOSVaultFailure.invalidInput }
+    var pendingToken = Data()
+    do {
+      return try roots.withFreshRoot(context: context) { root in
+      guard current() else { throw IOSVaultFailure.cancelled }
+      let validated = try IOSWalletNative.call(8, root: root, document: document)
+      defer { validated.close() }
+      guard validated.outcome == IOSWalletOutcome.ok.rawValue else {
+        throw IOSVaultFailure.custodyCorrupt
+      }
+      try files.reconcileAuthenticated(initial, authenticated: true)
+      let prepared = try IOSWalletNative.call(
+        9, root: root, document: document, counter: counter,
+        material: material, token: authorization, kind: metadata)
+      defer { prepared.close() }
+      guard let outcome = IOSWalletOutcome(rawValue: prepared.outcome) else {
+        throw IOSVaultFailure.storage
+      }
+      guard outcome == .pending, prepared.hasToken,
+            prepared.counter.count == IOSWalletFiles.counterBytes,
+            prepared.document.count == IOSWalletFiles.documentBytes else {
+        return IOSWalletAttemptResult(
+          outcome: outcome, delayMilliseconds: prepared.waitMs,
+          continuation: prepared.hasToken ? prepared.token : Data())
+      }
+      pendingToken = prepared.token
+      let committed = try files.commit(
+        initial, document: prepared.document, counter: prepared.counter,
+        current: current)
+      let result = try acknowledge(committed, token: prepared.token, current: current)
+      pendingToken.removeAll(keepingCapacity: false)
+      return result
+      }
+    } catch {
+      guard !pendingToken.isEmpty else { throw error }
+      do { try releasePending(pendingToken) }
+      catch { throw IOSVaultFailure.storage }
+      throw error
+    }
+  }
+
+  /// Releases only the exact pending reservation. A busy native worker is
+  /// drained before cleanup is reported as complete.
+  func releasePending(_ token: Data) throws {
+    guard token.count == 32, token.contains(where: { $0 != 0 }) else {
+      throw IOSVaultFailure.invalidInput
+    }
+    let deadline = IOSMonotonicClock.now() + ackDeadline
+    while true {
+      let released = try IOSWalletNative.call(10, token: token)
+      guard let outcome = IOSWalletOutcome(rawValue: released.outcome) else {
+        released.close(); throw IOSVaultFailure.storage
+      }
+      released.close()
+      if outcome == .ok { return }
+      guard outcome == .pending, IOSMonotonicClock.now() < deadline else {
+        throw IOSVaultFailure.storage
+      }
+      Thread.sleep(forTimeInterval: 0.01)
+    }
+  }
+
+  func selectedPresentation() throws -> IOSWalletPresentation {
+    let reply = try IOSWalletNative.call(11)
+    defer { reply.close() }
+    guard reply.outcome == IOSWalletOutcome.ok.rawValue, reply.extraCount == 141 else {
+      throw reply.outcome == IOSWalletOutcome.stale.rawValue ? IOSVaultFailure.cancelled : .storage
+    }
+    return try reply.withExtra(IOSWalletPresentation.init)
+  }
+
+  func updateSelectedPresentation(
+    name: String,
+    avatar: UInt8,
+    context: LAContext,
+    current: @escaping () -> Bool
+  ) throws -> IOSWalletPresentation {
+    guard IOSVaultAccountName.canonical(name) == name, (0...15).contains(avatar), current() else {
+      throw IOSVaultFailure.invalidInput
+    }
+    let nameBytes = Array(name.utf8)
+    let initial = try files.snapshot()
+    guard let document = initial.document, let counter = initial.counter else {
+      throw IOSVaultFailure.custodyMissing
+    }
+    var pendingToken = Data()
+    do {
+      return try roots.withFreshRoot(context: context) { root in
+        guard current() else { throw IOSVaultFailure.cancelled }
+        let validated = try IOSWalletNative.call(8, root: root, document: document)
+        defer { validated.close() }
+        guard validated.outcome == IOSWalletOutcome.ok.rawValue else {
+          throw IOSVaultFailure.custodyCorrupt
+        }
+        try files.reconcileAuthenticated(initial, authenticated: true)
+        let prepared = try nameBytes.withUnsafeBufferPointer { nameBuffer in
+          var avatar = avatar
+          return try withUnsafeBytes(of: &avatar) { avatarBytes in
+            try IOSWalletNative.call(
+              12, root: root, document: document, counter: counter,
+              material: nameBuffer,
+              kind: Data(avatarBytes))
+          }
+        }
+        defer { prepared.close() }
+        guard prepared.outcome == IOSWalletOutcome.pending.rawValue, prepared.hasToken,
+              prepared.counter.count == IOSWalletFiles.counterBytes,
+              prepared.document.count == IOSWalletFiles.documentBytes else {
+          throw IOSVaultFailure.storage
+        }
+        pendingToken = prepared.token
+        let committed = try files.commit(
+          initial, document: prepared.document, counter: prepared.counter, current: current)
+        let acknowledged = try acknowledge(committed, token: prepared.token, current: current)
+        guard acknowledged.outcome == .ok else { throw IOSVaultFailure.storage }
+        pendingToken.removeAll(keepingCapacity: false)
+        return try selectedPresentation()
+      }
+    } catch {
+      guard !pendingToken.isEmpty else { throw error }
+      do { try releasePending(pendingToken) }
+      catch { throw IOSVaultFailure.storage }
+      throw error
+    }
+  }
+
+  func selectedBinding() throws -> Data {
+    let reply = try IOSWalletNative.call(13)
+    defer { reply.close() }
+    guard reply.outcome == IOSWalletOutcome.ok.rawValue, reply.extraCount == 32 else {
+      throw reply.outcome == IOSWalletOutcome.stale.rawValue ? IOSVaultFailure.cancelled : .storage
+    }
+    return try reply.withExtra { Data($0) }
+  }
+
+  /// A fresh root read produces one ephemeral canonical 80-byte payload for the
+  /// existing signing/phrase primitives. The root itself is never validated as seed.
+  func withSelectedPayload<T>(
+    context: LAContext,
+    current: @escaping () -> Bool,
+    _ body: (UnsafeBufferPointer<UInt8>) throws -> T
+  ) throws -> T {
+    let snapshot = try files.snapshot()
+    guard let document = snapshot.document else { throw IOSVaultFailure.custodyMissing }
+    return try roots.withFreshRoot(context: context) { root in
+      guard current() else { throw IOSVaultFailure.cancelled }
+      let selected = try IOSWalletNative.call(5, root: root, document: document)
+      defer { selected.close() }
+      guard selected.outcome == IOSWalletOutcome.ok.rawValue,
+            selected.extraCount == IOSVaultQueries.payloadBytes else {
+        throw IOSVaultFailure.custodyCorrupt
+      }
+      return try selected.withExtra { payload in
+        guard current() else { throw IOSVaultFailure.cancelled }
+        let result = try body(payload)
+        guard current() else { throw IOSVaultFailure.cancelled }
+        return result
+      }
+    }
+  }
+
+  func lock() throws {
+    let reply = try IOSWalletNative.call(6)
+    defer { reply.close() }
+    guard reply.outcome == IOSWalletOutcome.ok.rawValue else {
+      throw reply.outcome == IOSWalletOutcome.pending.rawValue ? IOSVaultFailure.busy : .storage
+    }
+  }
+
+  static func failure(for outcome: IOSWalletOutcome) -> IOSVaultFailure {
+    switch outcome {
+    case .mismatch: return .denied
+    case .duplicate: return .alreadyExists
+    case .full: return .resourceLimit
+    case .delayed: return .busy
+    case .storage, .stale, .pending: return .storage
+    case .invalid: return .invalidInput
+    case .ok: return .native
+    }
+  }
+}

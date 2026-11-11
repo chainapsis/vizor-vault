@@ -118,6 +118,31 @@ final class IOSLifecycleGate {
   }
 }
 
+/// Resolves display-only selected-wallet reads without consulting the base
+/// multi-wallet store while a passphrase-derived wallet is active. A missing
+/// current context remains an explicit failure rather than an empty value.
+enum IOSSelectedWalletPresentationRead {
+  static func resolve<Value>(
+    context: IOSAvatarContext?,
+    loadBase: () throws -> Value
+  ) throws -> Value? {
+    guard let context else { throw IOSVaultFailure.unavailable }
+    switch context.kind {
+    case .base: return try loadBase()
+    case .hidden: return nil
+    }
+  }
+}
+
+/// The Flutter contract represents the default account name as null. The
+/// native wallet document stores that same state as an empty string.
+enum IOSAccountNameChannelValue {
+  static func encode(_ value: String?) -> Any {
+    guard let value, !value.isEmpty else { return NSNull() }
+    return value
+  }
+}
+
 /// Non-secret Flutter entry point into the process-wide Rust mobile session owner.
 ///
 /// Payloads stay as bounded UTF-8 JSON bytes. This bridge deliberately exposes
@@ -180,6 +205,15 @@ final class NativeBridge {
   private let captureCleanupRegistry = IOSCaptureCleanupRegistry()
   private let rustAdmission: IOSRustAdmission
   let vault: IOSVaultCoordinator
+  private let multiWallet: IOSMultiWalletStore
+  private var walletAttempt: IOSWalletPINAttemptFlow?
+  private var walletAttemptKind: IOSWalletAttemptKind?
+  private var walletAttemptRequestId: String?
+  private var walletPasscodeChange: IOSWalletPasscodeChangeFlow?
+  private var walletPasscodeChangeRequestId: String?
+  private let multiWalletMutationLock = NSLock()
+  private var multiWalletMutationEpoch: UInt64 = 1
+  private var multiWalletCleanupFault = false
   private let retirements: IOSVaultRetirementRegistry
   private var retirementActiveObserver: NSObjectProtocol?
   private var storageGate: IOSVaultStorageGate { vault.storageGate }
@@ -218,7 +252,6 @@ final class NativeBridge {
                           message: "The experimental setting could not be saved or checked.")
     }
   }
-  private var presentationIdentity: IOSVaultPresentationIdentity?
   private var qrPreferenceEpoch: UInt64 = 1
   private var qrPreferenceRequestId: String?
   private var qrPreferenceHandoffId: String?
@@ -298,12 +331,6 @@ final class NativeBridge {
       return session
     })
   private var qrPresentation: IOSQrPresentationController<IOSSceneQrPresentationEffects>?
-  private lazy var avatarChannel = IOSVaultAvatarChannel(
-    capture: { [unowned self] in self.avatarContext() }, admission: rustAdmission,
-    gate: storageGate, inventoryLocked: { [unowned self] in self.inspectVaultInventory() == .locked },
-    store: { [unowned self] in self.presentationStore },
-    worker: { [unowned self] work in self.rustQueue.async(execute: DispatchWorkItem(block: work)) },
-    main: { work in DispatchQueue.main.async(execute: work) })
   private let idlePreferences = IOSIdlePreferenceController.shared
   private lazy var requestKeepAwake = IOSRequestKeepAwakeController(idle: idlePreferences)
   private var accountStorageOwner: IOSVaultStorageGate.Owner?
@@ -660,7 +687,7 @@ final class NativeBridge {
   static let accountDisplayClosed = Notification.Name("com.chainapsis.seal.accountDisplayClosed")
   static let accountDisplayRevoked = Notification.Name("com.chainapsis.seal.accountDisplayRevoked")
   private var custodyUnavailable: Bool {
-    scanPreviewPresentation.hasWork || vault.isBusy || vault.hasCleanupFault || storageGate.removalPending || cameraPermission.isPending ||
+    multiWalletCleanupFault || scanPreviewPresentation.hasWork || vault.isBusy || vault.hasCleanupFault || storageGate.removalPending || cameraPermission.isPending ||
       recoveryAdmission.unavailable || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal ||
       reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
   }
@@ -671,7 +698,7 @@ final class NativeBridge {
     case ready(IOSLifecycleGate.Ticket)
   }
   private var vaultObservationAvailability: VaultObservationAvailability {
-    if vault.hasCleanupFault || recoveryAdmission.hasFault || phraseAdmission.hasFault ||
+    if multiWalletCleanupFault || vault.hasCleanupFault || recoveryAdmission.hasFault || phraseAdmission.hasFault ||
        passphraseAdmission.hasFault || reviewScans.hasCleanupFault || sharedSpends.hasCleanupFault ||
        signingRounds.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault {
       return .fault
@@ -739,6 +766,7 @@ final class NativeBridge {
     let admission = IOSRustAdmission()
     rustAdmission = admission
     vault = IOSVaultCoordinator(admission: admission)
+    multiWallet = IOSMultiWalletStore()
     retirements = .process
   }
 
@@ -751,6 +779,28 @@ final class NativeBridge {
     registerSigningRoundHiddenResult(value)
   }
 
+  func testInstallWalletAttempt(
+    _ flow: IOSWalletPINAttemptFlow,
+    kind: IOSWalletAttemptKind,
+    requestId: String
+  ) {
+    precondition(Thread.isMainThread)
+    precondition(walletAttempt == nil && walletPasscodeChange == nil)
+    walletAttempt = flow
+    walletAttemptKind = kind
+    walletAttemptRequestId = requestId
+  }
+
+  func testInstallWalletPasscodeChange(
+    _ flow: IOSWalletPasscodeChangeFlow,
+    requestId: String
+  ) {
+    precondition(Thread.isMainThread)
+    precondition(walletAttempt == nil && walletPasscodeChange == nil)
+    walletPasscodeChange = flow
+    walletPasscodeChangeRequestId = requestId
+  }
+
   private var testPresentationSafe: (() -> Bool)?
   private var testCameraAuthorized: (() -> Bool)?
   private var testInventory: (() -> IOSVaultInventory)?
@@ -760,6 +810,8 @@ final class NativeBridge {
   private var testGenericResult: ((Data?) -> Data?)?
   private var testGenericReset: (() -> Bool)?
   private var testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)?
+  var testMultiWalletBackgroundLock: (() throws -> Void)?
+  var testRootReadInactivityDecision: ((Bool) -> Void)?
   var testUnifiedSelectedCleanupObserver: ((IOSUnifiedScanCommand.Selection, String, Bool) -> Void)?
   init(testVault: IOSVaultCoordinator, admission: IOSRustAdmission,
        testPresentationSafe: (() -> Bool)? = nil, testCameraAuthorized: (() -> Bool)? = nil,
@@ -768,8 +820,10 @@ final class NativeBridge {
        testBeforeGenericDispatch: (() -> Void)? = nil, testGenericResult: ((Data?) -> Data?)? = nil,
        testGenericReset: (() -> Bool)? = nil,
        testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)? = nil,
-       testRetirements: IOSVaultRetirementRegistry = IOSVaultRetirementRegistry()) {
+       testRetirements: IOSVaultRetirementRegistry = IOSVaultRetirementRegistry(),
+       testMultiWallet: IOSMultiWalletStore = IOSMultiWalletStore()) {
     vault = testVault
+    multiWallet = testMultiWallet
     retirements = testRetirements
     rustAdmission = admission
     self.testPresentationSafe = testPresentationSafe
@@ -819,7 +873,7 @@ final class NativeBridge {
     if let testInventoryObservation { return testInventoryObservation() }
     if let testInventory { return IOSVaultInventoryObservation(testInventory()) }
     #endif
-    return IOSVaultInventory.observe()
+    return multiWallet.observation()
   }
 
   private var cameraAuthorizationStatus: AVAuthorizationStatus {
@@ -868,8 +922,20 @@ final class NativeBridge {
     let native: IOSRecoveryNative = directNative
     #endif
     weak var presented: IOSRecoveryViewController?
+    let committer = IOSMultiWalletRecoveryCommitter(
+      store: multiWallet, storageOwner: root, worker: rustQueue,
+      presentPIN: { purpose, feedback, completion in
+        guard let recovery = presented, recovery.viewIfLoaded?.window != nil,
+              recovery.presentedViewController == nil, !recovery.isBeingDismissed else {
+          throw IOSVaultFailure.inactive
+        }
+        let controller = IOSWalletPINViewController(
+          purpose: purpose, feedback: feedback, completion: completion)
+        recovery.present(controller, animated: false)
+        return controller
+      })
     let controller = IOSRecoveryViewController(mode: mode, native: native,
-      committer: IOSRecoveryVaultCommitter(coordinator: vault, storageOwner: root),
+      committer: committer,
       cleanupFailure: { [recoveryAdmission] in root.block(); recoveryAdmission.latchFault() }) { [weak self] result in
         guard let self else { root.abandon(); completion(.failure(.storage)); return }
         if self.recoveryPresenter === presented { self.recoveryPresenter = nil }
@@ -882,6 +948,137 @@ final class NativeBridge {
     recoveryPresenter = controller
     presentedOwner = true
     presenter.present(controller, animated: false)
+  }
+
+  private func beginWalletAttempt(
+    kind: IOSWalletAttemptKind,
+    purpose: IOSWalletPINPurpose,
+    requestId: String? = nil,
+    walletName: String? = nil,
+    from presenter: UIViewController,
+    completion: @escaping (Result<IOSWalletAttemptResult, IOSVaultFailure>) -> Void
+  ) {
+    precondition(Thread.isMainThread)
+    guard walletAttempt == nil, lifecycleGate.ticketIfActive() != nil,
+          presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
+          !presenter.isBeingDismissed, !presenter.isBeingPresented else {
+      completion(.failure(.busy)); return
+    }
+    let owner: IOSVaultStorageGate.Owner
+    let use: IOSVaultStorageGate.Use
+    do {
+      owner = try storageGate.reserveOwner()
+      do { use = try owner.acquireUse() } catch { owner.close(); throw error }
+    } catch {
+      completion(.failure((error as? IOSVaultFailure) ?? .storage)); return
+    }
+    let store = multiWallet
+    let revokedSuccessCleanup: (() throws -> Void)? = kind == .unlock
+      ? { try store.lock() }
+      : nil
+    let flow = IOSWalletPINAttemptFlow(
+      purpose: purpose,
+      walletName: walletName,
+      worker: rustQueue,
+      presenter: { controller in
+        guard presenter.viewIfLoaded?.window != nil,
+              presenter.presentedViewController == nil,
+              !presenter.isBeingDismissed else { throw IOSVaultFailure.inactive }
+        presenter.present(controller, animated: false)
+      },
+      attempt: { pin, current in
+        guard use.isCurrent, current() else { throw IOSVaultFailure.cancelled }
+        let context = LAContext()
+        defer { context.invalidate() }
+        context.touchIDAuthenticationAllowableReuseDuration = 0
+        return try store.perform(
+          kind: kind, pin: pin, context: context,
+          current: { use.isCurrent && current() })
+      },
+      revokedSuccessCleanup: revokedSuccessCleanup)
+    walletAttempt = flow
+    walletAttemptKind = kind
+    walletAttemptRequestId = requestId
+    flow.start { [weak self, weak flow] result in
+      guard let self else { use.block(); use.close(); owner.close(); return }
+      if self.walletAttempt === flow {
+        self.walletAttempt = nil
+        self.walletAttemptKind = nil
+        self.walletAttemptRequestId = nil
+      }
+      use.close(); owner.close()
+      completion(result)
+    }
+  }
+
+  private func beginWalletPasscodeChange(
+    requestId: String,
+    from presenter: UIViewController,
+    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
+    precondition(Thread.isMainThread)
+    guard walletAttempt == nil, walletPasscodeChange == nil,
+          lifecycleGate.ticketIfActive() != nil,
+          presenter.viewIfLoaded?.window != nil,
+          presenter.presentedViewController == nil, !presenter.isBeingDismissed else {
+      completion(.failure(.busy)); return
+    }
+    let owner: IOSVaultStorageGate.Owner
+    let use: IOSVaultStorageGate.Use
+    do {
+      owner = try storageGate.reserveOwner()
+      do { use = try owner.acquireUse() } catch { owner.close(); throw error }
+    } catch {
+      completion(.failure((error as? IOSVaultFailure) ?? .storage)); return
+    }
+    let flow = IOSWalletPasscodeChangeFlow(
+      store: multiWallet, worker: rustQueue,
+      presenter: { controller in
+        guard use.isCurrent, presenter.viewIfLoaded?.window != nil,
+              presenter.presentedViewController == nil, !presenter.isBeingDismissed else {
+          throw IOSVaultFailure.inactive
+        }
+        presenter.present(controller, animated: false)
+      })
+    walletPasscodeChange = flow
+    walletPasscodeChangeRequestId = requestId
+    flow.start { [weak self, weak flow] outcome in
+      guard let self else { use.block(); use.close(); owner.close(); return }
+      if self.walletPasscodeChange === flow {
+        self.walletPasscodeChange = nil
+        self.walletPasscodeChangeRequestId = nil
+      }
+      use.close(); owner.close(); completion(outcome)
+    }
+  }
+
+  private func lockMultiWalletAfterBackground() {
+    precondition(Thread.isMainThread)
+    let deadline = IOSMonotonicClock.now() + 120
+    walletAttempt?.cancel()
+    walletPasscodeChange?.cancel()
+    multiWalletMutationLock.lock()
+    multiWalletMutationEpoch &+= 1
+    multiWalletMutationLock.unlock()
+    func attempt() {
+      rustQueue.async { [weak self] in
+        guard let self else { return }
+        do {
+          #if DEBUG
+          if let lock = self.testMultiWalletBackgroundLock { try lock() }
+          else { try self.multiWallet.lock() }
+          #else
+          try self.multiWallet.lock()
+          #endif
+        } catch IOSVaultFailure.busy where IOSMonotonicClock.now() < deadline {
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { attempt() }
+        } catch {
+          // A failed actual-background lock is a custody cleanup failure.
+          DispatchQueue.main.async { self.multiWalletCleanupFault = true }
+        }
+      }
+    }
+    attempt()
   }
 
   func submitScanFrame(
@@ -1449,6 +1646,7 @@ final class NativeBridge {
     // Invalidate protected retrieval before waiting on Rust. Authentication runs
     // on its own worker, so this queue never waits on a Keychain prompt.
     vault.didEnterBackground(allowIdleReset: !externalOwner)
+    lockMultiWalletAfterBackground()
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     let recordSigningRoundBackgroundDrain = {
       var passphraseContext = vault_passphrase_context_status()
@@ -1489,12 +1687,17 @@ final class NativeBridge {
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
     let externalOwner = phraseAdmission.unavailable || passphraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault || cameraAdmissions.hasOwner
     revokeAccountDisplay(cancelPending: false)
-    recoveryPresenter?.interrupt()
+    let rootReadHandoff = multiWallet.hasProtectedRootReadInFlight
+    if !rootReadHandoff { recoveryPresenter?.interrupt() }
+    #if DEBUG
+    testRootReadInactivityDecision?(rootReadHandoff)
+    #endif
     // Only an expected protected Keychain read may survive temporary inactivity.
     // The privacy cover stays visible; actual background always resets everything.
     closeGenericCamera()
     let preferenceHandoff = qrPreferenceHandoffId != nil || retirements.hasCredentialHandoff
-    let handoff = vault.willResignActive(allowIdleReset: !externalOwner && !preferenceHandoff)
+    let handoff = vault.willResignActive(
+      allowIdleReset: !externalOwner && !preferenceHandoff && !rootReadHandoff)
     phrasePresenter?.willResignActive(protectedReadHandoff: handoff)
     passphrasePresenter?.willResignActive(protectedReadHandoff: handoff)
     reviewScans.interrupt(protectedReadHandoff: handoff)
@@ -1618,15 +1821,7 @@ final class NativeBridge {
         !["qrAutoCloseRead", "qrAutoCloseSet", "qrAutoCloseCancel", "appVersion"].contains(call.method) {
       result(Self.flutterError(code: "vault_busy", message: "Finish changing the QR setting first.")); return
     }
-    if (call.method == "vaultAvatarRead" || call.method == "vaultAvatarWrite"),
-       avatarChannel.handle(method: call.method, arguments: call.arguments, completion: { outcome in
-      switch outcome {
-      case .success(let value): result(value)
-      case .failure(let failure):
-        let code = failure == .invalid ? "invalid_argument" : failure == .unavailable ? "vault_unavailable" : "vault_storage"
-        result(Self.flutterError(code: code, message: "Profile image is unavailable now."))
-      }
-    }) { return }
+    if handleSelectedWalletAvatar(call, result: result) { return }
     switch call.method {
     case "appAppearanceRead", "appAppearanceWrite":
       guard let command = IOSAppAppearanceCommand.parse(method: call.method, arguments: call.arguments) else {
@@ -1830,82 +2025,110 @@ final class NativeBridge {
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet removal request.")); return
       }
-      if call.method == "launchVaultRetirement", vault.passphraseContextKind() == .passphrase {
-        vault.closePassphraseContext { completion in
-          switch completion {
-          case .success: self.handle(call, result: result)
-          case .failure:
-            result(Self.flutterError(code: "vault_storage", message: "Passphrase wallet cleanup was not confirmed."))
-          }
-        }
-        return
-      }
-      let diagnostics = retirements.diagnostics(for: id) ?? IOSRetirementDiagnosticTrace()
-      let reply: IOSVaultRetirementFlow.Completion = { outcome in
-        switch outcome {
-        case .success(let status):
-          if status == .cancelled, let diagnostic = diagnostics.wire {
-            result(Self.flutterError(code: "vault_cancelled", message: "Wallet removal was cancelled.",
-              diagnostic: diagnostic)); return
-          }
-          if status == .removed {
-            self.qrPresentation?.revokeAll()
-            self.responseDisplayId = nil
-            self.accountDisplayId = nil
-            self.presentationIdentity = nil
-            do { try self.presentationStore.clear() }
-            catch {
-              diagnostics.fail(.presentationClear)
-              result(Self.flutterError(code: "vault_storage", message: "Local account settings were not cleared.",
-                diagnostic: diagnostics.wire)); return
+      if call.method == "cancelVaultRetirement" {
+        guard let flow = walletAttempt, case .delete? = walletAttemptKind,
+              walletAttemptRequestId == id else {
+          retirements.cancel(id: id) { outcome in
+            switch outcome {
+            case .success(let status):
+              result(["version": 1, "id": id,
+                      "status": status == .cancelled ? "cancelled" : "absent"])
+            case .failure(let failure):
+              result(Self.flutterError(
+                code: failure.channelCode,
+                message: "Wallet removal closure was not confirmed."))
             }
           }
-          #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-          IOSAppE2E.retirementReceipt(id: id, status: status)
-          #endif
-          result(["version": 1, "id": id, "status": status.rawValue])
+          return
+        }
+        flow.cancel { result(["version": 1, "id": id, "status": "cancelled"]) }
+        return
+      }
+      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault,
+            !recoveryAdmission.hasFault, !phraseAdmission.hasFault, !passphraseAdmission.hasFault,
+            !custodyUnavailable, !cameraAdmissions.hasOwner, !genericWork.hasOwner,
+            let presenter = recoveryPresentationSource() else {
+        result(Self.flutterError(code: "vault_busy", message: "Wallet removal is unavailable now.")); return
+      }
+      let selectedName: String
+      do { selectedName = try multiWallet.selectedPresentation().name }
+      catch {
+        result(Self.flutterError(code: "vault_storage", message: "The selected wallet is unavailable.")); return
+      }
+      beginWalletAttempt(
+        kind: .delete, purpose: .delete, requestId: id,
+        walletName: selectedName, from: presenter
+      ) { outcome in
+        switch outcome {
+        case .success(let attempt) where attempt.outcome == .ok:
+          self.qrPresentation?.revokeAll()
+          self.responseDisplayId = nil
+          self.accountDisplayId = nil
+          result(["version": 1, "id": id, "status": "removed"])
+        case .success(let attempt):
+          let failure = IOSMultiWalletStore.failure(for: attempt.outcome)
+          result(Self.flutterError(code: failure.channelCode,
+            message: "The selected wallet was not removed."))
         case .failure(let failure):
-          let code: String
-          switch failure { case .busy, .inactive: code = failure.channelCode; default: code = "vault_storage" }
-          if code == "vault_storage" { diagnostics.fail(.admission) }
-          result(Self.flutterError(code: code, message: "Wallet removal was not confirmed.", diagnostic: diagnostics.wire))
+          result(Self.flutterError(code: failure.channelCode,
+            message: "The selected wallet was not removed."))
         }
       }
-      if call.method == "cancelVaultRetirement" { retirements.cancel(id: id, completion: reply); return }
-      retirements.launch(id: id, create: {
-        guard !self.vault.hasCleanupFault, !self.reviewScans.hasCleanupFault, !self.addressScans.hasCleanupFault,
-              !self.recoveryAdmission.hasFault, !self.phraseAdmission.hasFault, !self.passphraseAdmission.hasFault else { throw IOSVaultFailure.storage }
-        guard !self.custodyUnavailable, !self.cameraAdmissions.hasOwner, !self.genericWork.hasOwner else {
-          throw IOSVaultFailure.busy
+    case "launchVaultPasscodeChange", "cancelVaultPasscodeChange":
+      guard let id = IOSAccountReveal.parse(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid passcode change request.")); return
+      }
+      if call.method == "cancelVaultPasscodeChange" {
+        guard let flow = walletPasscodeChange,
+              walletPasscodeChangeRequestId == id else {
+          result(["version": 1, "id": id, "status": "cancelled"]); return
         }
-        guard self.lifecycleGate.ticketIfActive() != nil, self.accountDisplayIsSafe,
-              let presenter = self.recoveryPresentationSource(), presenter.presentedViewController == nil,
-              presenter.viewIfLoaded?.window != nil, !presenter.isBeingPresented,
-              !presenter.isBeingDismissed else { throw IOSVaultFailure.inactive }
-        let controller = IOSRetirementViewController(diagnostics: diagnostics), coordinator = self.vault
-        let authenticate: (@escaping (IOSQrAutoCloseCredentialResult) -> Void) -> () -> Void
-        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-        authenticate = IOSAppE2E.authenticateRetirementFixture
-        #else
-        authenticate = { IOSDeviceCredentialPrompt.authenticate(
-          reason: IOSNativeCopy.retirementAuthenticationReason, completion: $0) }
-        #endif
-        return IOSVaultRetirementFlow(id: id, gate: self.storageGate, diagnostics: diagnostics,
-          applicationActive: { UIApplication.shared.applicationState == .active },
-          foreground: { [weak self] in self?.lifecycleGate.ticketIfActive() != nil },
-          presentationCurrent: { controller.presentationIsCurrent },
-          prepare: { removal in
-            let prepared = try coordinator.prepareRetirement(removal, diagnostics: diagnostics)
-            #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-            IOSAppE2E.retirementPrepared(id: id)
-            #endif
-            return prepared
-          }, perform: { try coordinator.performRetirement($0, prepared: $1, diagnostics: diagnostics) },
-          finalize: { try coordinator.confirmRetirement($0, diagnostics: diagnostics) },
-          present: { confirm, cancel in try controller.present(from: presenter, confirm: confirm, cancel: cancel) },
-          disable: controller.disable, dismiss: controller.dismissVerified,
-          authenticationBusy: controller.setAuthenticating, authenticationFailure: controller.setAuthenticationFailure, authenticate: authenticate)
-      }, completion: reply)
+        flow.cancel { result(["version": 1, "id": id, "status": "cancelled"]) }
+        return
+      }
+      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault,
+            !addressScans.hasCleanupFault, !recoveryAdmission.hasFault,
+            !phraseAdmission.hasFault, !passphraseAdmission.hasFault,
+            !custodyUnavailable, !cameraAdmissions.hasOwner, !genericWork.hasOwner,
+            let presenter = recoveryPresentationSource() else {
+        result(Self.flutterError(code: "vault_busy", message: "Passcode change is unavailable now.")); return
+      }
+      beginWalletPasscodeChange(requestId: id, from: presenter) { outcome in
+        switch outcome {
+        case .success:
+          result(["version": 1, "id": id, "status": "changed"])
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "Passcode change did not complete."))
+        }
+      }
+    case "lockVaultWallet":
+      guard IOSPresentationRequest.read(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet lock request.")); return
+      }
+      guard lifecycleGate.ticketIfActive() != nil, !custodyUnavailable,
+            !hasPrivatePresentation, !cameraAdmissions.hasOwner, !genericWork.hasOwner,
+            walletAttempt == nil, walletPasscodeChange == nil,
+            responseDisplayId == nil else {
+        result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
+      }
+      let deadline = IOSMonotonicClock.now() + 120
+      func lockAfterDrain() {
+        self.rustQueue.async {
+          do {
+            try self.multiWallet.lock()
+            DispatchQueue.main.async { result(["version": 1, "status": "locked"]) }
+          } catch IOSVaultFailure.busy where IOSMonotonicClock.now() < deadline {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { lockAfterDrain() }
+          } catch {
+            let failure = (error as? IOSVaultFailure) ?? .storage
+            DispatchQueue.main.async {
+              result(Self.flutterError(
+                code: failure.channelCode, message: "Wallet lock did not complete."))
+            }
+          }
+        }
+      }
+      lockAfterDrain()
     case "startVaultAddressScan":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid address scan.")); return
@@ -2649,23 +2872,14 @@ final class NativeBridge {
           guard !self.custodyUnavailable else {
             result(Self.flutterError(code: "vault_busy", message: "Recovery is unavailable now.")); return
           }
-          guard inventory == .empty else {
-            result(Self.flutterError(code: "vault_not_empty", message: "Vault setup requires empty storage.")); return
-          }
-          do {
-            try self.presentationStore.clear()
-            self.presentationIdentity = nil
-          } catch {
-            result(Self.flutterError(code: "vault_storage", message: "Local account settings could not be prepared.")); return
+          guard inventory == .empty || inventory == .locked else {
+            result(Self.flutterError(code: "vault_unavailable", message: "Wallet setup requires usable storage.")); return
           }
           guard let presenter = self.recoveryPresentationSource() else {
             result(Self.flutterError(code: "vault_inactive", message: "Recovery presentation is unavailable.")); return
           }
           self.presentRecovery(mode: launch.mode, from: presenter, storageOwner: root) { completion in
             if let value = IOSRecoveryLaunch.completed(completion) {
-              let origin: IOSVaultSetupOrigin = launch.isCreation ? .created : .restored
-              let setup = try? IOSVaultSetupMetadata(origin: origin, month: IOSVaultSetupMonth.local())
-              self.presentationIdentity = try? self.presentationStore.bindFresh(setup: setup)
               result(value)
             }
             else {
@@ -2682,11 +2896,16 @@ final class NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid presentation read.")); return
       }
       do {
-        let name = try readPresentationName()
+        let (context, presentation) = try selectedWalletPresentationForRead()
+        let name = IOSAccountNameChannelValue.encode(presentation?.name)
         #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-        IOSAppE2E.recordPresentationName(operation: "read", name: name)
+        IOSAppE2E.recordPresentationName(operation: "read", name: presentation?.name)
         #endif
-        result(try presentationResponse(name: name))
+        result(["version": 1, "network": context.network == .mainnet ? 0 : 1,
+                "accountName": name])
+      }
+      catch IOSVaultFailure.unavailable {
+        result(Self.flutterError(code: "vault_unavailable", message: "Account name is unavailable now."))
       }
       catch { result(Self.flutterError(code: "vault_storage", message: "Account name could not be read.")) }
     case "vaultSetupMetadataRead":
@@ -2694,27 +2913,37 @@ final class NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid setup metadata read.")); return
       }
       do {
-        let metadata = try presentationStore.readSetup(identity: currentPresentationIdentity())
+        let (context, metadata) = try selectedWalletPresentationForRead()
+        let origin: Any
+        switch metadata?.origin {
+        case 1?: origin = "created"
+        case 2?: origin = "restored"
+        default: origin = NSNull()
+        }
+        let month: Any = metadata?.month.map { $0 as Any } ?? NSNull()
         result([
-          "version": 1, "network": IOSVaultNetwork.selected == .mainnet ? 0 : 1,
-          "origin": metadata.map { ($0.origin == .created ? "created" : "restored") as Any } ?? NSNull(),
-          "month": metadata.map { $0.month as Any } ?? NSNull(),
+          "version": 1, "network": context.network == .mainnet ? 0 : 1,
+          "origin": origin, "month": month,
         ])
+      } catch IOSVaultFailure.unavailable {
+        result(Self.flutterError(code: "vault_unavailable", message: "Setup metadata is unavailable now."))
       } catch { result(Self.flutterError(code: "vault_storage", message: "Setup metadata could not be read.")) }
     case "vaultPresentationWrite":
       guard let name = IOSPresentationRequest.write(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid account name.")); return
       }
-      do {
-        let identity = try currentPresentationIdentity()
-        let saved = try presentationStore.writeName(identity: identity, value: name)
-        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-        IOSAppE2E.recordPresentationName(operation: "write", name: saved)
-        #endif
-        result(try presentationResponse(name: saved))
-      } catch let failure as IOSPresentationFailure where failure == .invalid {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid account name."))
-      } catch { result(Self.flutterError(code: "vault_storage", message: "Account name could not be saved.")) }
+      updateSelectedWalletPresentation(name: name, avatar: nil) { outcome in
+        switch outcome {
+        case .success(let saved):
+          #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+          IOSAppE2E.recordPresentationName(operation: "write", name: saved.name)
+          #endif
+          result(["version": 1, "network": IOSVaultNetwork.selected == .mainnet ? 0 : 1,
+                  "accountName": IOSAccountNameChannelValue.encode(saved.name)])
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "Account name could not be saved."))
+        }
+      }
     case "beginQrPresentation":
       guard let request = IOSPresentationRequest.beginQR(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid QR presentation request.")); return
@@ -2754,7 +2983,6 @@ final class NativeBridge {
       vault.switchNetwork(target, diagnostics: diagnostics) { outcome in
         switch outcome {
         case .success:
-          self.presentationIdentity = nil
           result(self.networkStateResponse())
         case .failure(let failure):
           result(Self.flutterError(code: failure.channelCode, message: "The network could not be changed.", diagnostic: diagnostics.wire))
@@ -2778,9 +3006,18 @@ final class NativeBridge {
         result(Self.flutterError(code: "vault_busy", message: "Vault inspection is unavailable now.",
           diagnostic: diagnostics.wire)); return
       }
-      vault.inspectInventory(diagnostics: diagnostics) { outcome in
+      guard let presenter = recoveryPresentationSource() else {
+        result(Self.flutterError(code: "vault_inactive", message: "Vault unlock presentation is unavailable.")); return
+      }
+      beginWalletAttempt(kind: .unlock, purpose: .unlock, from: presenter) { outcome in
         switch outcome {
-        case .success(let observation): result(observation.wire)
+        case .success(let attempt) where attempt.outcome == .ok:
+          result(self.multiWallet.observation().wire)
+        case .success(let attempt):
+          let failure = IOSMultiWalletStore.failure(for: attempt.outcome)
+          diagnostics.fail(failure.diagnosticReason)
+          result(Self.flutterError(code: failure.channelCode, message: "Vault unlock did not complete.",
+            diagnostic: diagnostics.wire))
         case .failure(let failure):
           result(Self.flutterError(code: failure.channelCode, message: "Vault inspection did not complete.",
             diagnostic: diagnostics.wire))
@@ -2985,23 +3222,108 @@ final class NativeBridge {
       foreground: foreground, admission: ticket)
   }
 
-  private func currentPresentationIdentity() throws -> IOSVaultPresentationIdentity {
-    guard lifecycleGate.ticketIfActive() != nil, inspectVaultInventory() == .locked else {
-      throw IOSPresentationFailure.unavailable
+  private func selectedWalletPresentationForRead() throws
+    -> (IOSAvatarContext, IOSWalletPresentation?) {
+    guard let context = avatarContext() else { throw IOSVaultFailure.unavailable }
+    let presentation = try IOSSelectedWalletPresentationRead.resolve(context: context) {
+      try multiWallet.selectedPresentation()
     }
-    if let presentationIdentity, presentationIdentity.network == .mainnet { return presentationIdentity }
-    let identity = try presentationStore.bootstrapExisting()
-    presentationIdentity = identity
-    return identity
+    return (context, presentation)
   }
 
-  private func readPresentationName() throws -> String? {
-    try presentationStore.readName(identity: currentPresentationIdentity())
+  private func handleSelectedWalletAvatar(
+    _ call: FlutterMethodCall,
+    result: @escaping FlutterResult
+  ) -> Bool {
+    guard call.method == "vaultAvatarRead" || call.method == "vaultAvatarWrite" else { return false }
+    let requested = call.method == "vaultAvatarWrite"
+      ? IOSPresentationRequest.avatarWrite(call.arguments) : nil
+    guard call.method == "vaultAvatarWrite"
+      ? requested != nil : IOSPresentationRequest.read(call.arguments) else {
+      result(Self.flutterError(code: "invalid_argument", message: "Profile image is unavailable now."))
+      return true
+    }
+    guard let context = avatarContext() else {
+      result(Self.flutterError(code: "vault_unavailable", message: "Profile image is unavailable now."))
+      return true
+    }
+    guard context.kind == .base else {
+      if call.method == "vaultAvatarRead" {
+        result(["version": 1, "network": context.network == .mainnet ? 0 : 1, "avatar": NSNull()])
+      } else {
+        result(Self.flutterError(code: "vault_unavailable", message: "Profile image is unavailable now."))
+      }
+      return true
+    }
+    if let requested {
+      guard let avatar = UInt8(requested.rawValue) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Profile image is unavailable now."))
+        return true
+      }
+      updateSelectedWalletPresentation(name: nil, avatar: avatar) { outcome in
+        switch outcome {
+        case .success(let presentation):
+          let avatarValue: Any = presentation.avatar == 0
+            ? NSNull() : String(format: "%02d", presentation.avatar)
+          result(["version": 1, "network": context.network == .mainnet ? 0 : 1,
+                  "avatar": avatarValue])
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "Profile image is unavailable now."))
+        }
+      }
+      return true
+    }
+    do {
+      let presentation = try multiWallet.selectedPresentation()
+      let avatarValue: Any = presentation.avatar == 0
+        ? NSNull() : String(format: "%02d", presentation.avatar)
+      result(["version": 1, "network": context.network == .mainnet ? 0 : 1,
+              "avatar": avatarValue])
+    } catch {
+      result(Self.flutterError(code: "vault_storage", message: "Profile image is unavailable now."))
+    }
+    return true
   }
 
-  private func presentationResponse(name: String?) throws -> [String: Any] {
-    ["version": 1, "network": IOSVaultNetwork.selected == .mainnet ? 0 : 1,
-     "accountName": name ?? NSNull()]
+  private func updateSelectedWalletPresentation(
+    name: String?,
+    avatar: UInt8?,
+    completion: @escaping (Result<IOSWalletPresentation, IOSVaultFailure>) -> Void
+  ) {
+    precondition(Thread.isMainThread)
+    let owner: IOSVaultStorageGate.Owner
+    let use: IOSVaultStorageGate.Use
+    do {
+      owner = try storageGate.reserveOwner()
+      do { use = try owner.acquireUse() } catch { owner.close(); throw error }
+    } catch {
+      completion(.failure((error as? IOSVaultFailure) ?? .storage)); return
+    }
+    multiWalletMutationLock.lock()
+    let ticket = multiWalletMutationEpoch
+    multiWalletMutationLock.unlock()
+    let current = { [weak self] in
+      guard let self, use.isCurrent else { return false }
+      self.multiWalletMutationLock.lock(); defer { self.multiWalletMutationLock.unlock() }
+      return self.multiWalletMutationEpoch == ticket
+    }
+    rustQueue.async {
+      let outcome: Result<IOSWalletPresentation, IOSVaultFailure>
+      do {
+        guard current() else { throw IOSVaultFailure.cancelled }
+        let existing = try self.multiWallet.selectedPresentation()
+        let context = LAContext()
+        defer { context.invalidate() }
+        context.touchIDAuthenticationAllowableReuseDuration = 0
+        outcome = .success(try self.multiWallet.updateSelectedPresentation(
+          name: name ?? existing.name, avatar: avatar ?? existing.avatar,
+          context: context, current: current))
+      } catch { outcome = .failure((error as? IOSVaultFailure) ?? .storage) }
+      DispatchQueue.main.async {
+        if case .failure(.storage) = outcome { use.block() }
+        use.close(); owner.close(); completion(outcome)
+      }
+    }
   }
 
   private func resetGenericNative() -> Bool {

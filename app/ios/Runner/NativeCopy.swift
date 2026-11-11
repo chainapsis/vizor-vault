@@ -63,6 +63,32 @@ enum IOSNativeCopy {
     text("native_passphrase_unlock_cancelled")
   }
 
+  static var walletPINUnlockTitle: String { text("native_multi_wallet_pin_unlock_title") }
+  static var walletPINNewWalletTitle: String { text("native_multi_wallet_pin_new_wallet_title") }
+  static var walletPINDeleteTitle: String { text("native_multi_wallet_pin_delete_title") }
+  static var walletPINUnlockPrompt: String { text("native_multi_wallet_pin_unlock_prompt") }
+  static var walletPINSetPrompt: String { text("native_multi_wallet_pin_set_prompt") }
+  static var walletPINConfirmPrompt: String { text("native_multi_wallet_pin_confirm_prompt") }
+  static var walletPINDeletePrompt: String { text("native_multi_wallet_pin_delete_prompt") }
+  static var walletPINSetDetail: String { text("native_multi_wallet_pin_set_detail") }
+  static var walletPINConfirmDetail: String { text("native_multi_wallet_pin_confirm_detail") }
+  static var walletPINDefaultWalletName: String {
+    text("native_multi_wallet_pin_default_wallet_name")
+  }
+  static func walletPINDeleteDetail(walletName: String) -> String {
+    format("native_multi_wallet_pin_delete_detail", walletName)
+  }
+  static var walletPINMismatch: String { text("native_multi_wallet_pin_mismatch") }
+  static var walletPINDuplicate: String { text("native_multi_wallet_pin_duplicate") }
+  static var walletPINBack: String { text("native_multi_wallet_pin_back") }
+  static var walletPINDelete: String { text("native_multi_wallet_pin_delete") }
+  static func walletPINProgress(_ count: Int) -> String {
+    format("native_multi_wallet_pin_progress", count)
+  }
+  static func walletPINRetryCountdown(minutes: Int, seconds: Int) -> String {
+    format("native_multi_wallet_pin_retry_countdown", minutes, seconds)
+  }
+
   static var writeDownRecoveryWords: String { text("native_recovery_write_title") }
   static var writeDownRecoveryWordsDetail: String {
     text("native_recovery_write_body")

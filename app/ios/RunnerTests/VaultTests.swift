@@ -1633,6 +1633,81 @@ final class VaultTests: XCTestCase {
     XCTAssertTrue(expected.present); XCTAssertFalse(gate.hasCleanupFault)
   }
 
+  func testMultiWalletCancellationRequiresExactLaunchIdAndLockRequiresIdle() {
+    let currentId = String(repeating: "a", count: 64)
+    let staleId = String(repeating: "b", count: 64)
+
+    do {
+      let coordinator = IOSVaultCoordinator(
+        testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
+      let bridge = NativeBridge(testVault: coordinator, admission: IOSRustAdmission())
+      let messenger = NativeBridgeTestMessenger()
+      let terminal = expectation(description: "exact delete flow cancelled")
+      var completed = false
+      var flow: IOSWalletPINAttemptFlow!
+      onMain {
+        bridge.configure(messenger: messenger, presenter: { nil })
+        bridge.didBecomeActive()
+        flow = IOSWalletPINAttemptFlow(
+          purpose: .delete,
+          worker: DispatchQueue(label: "multi-wallet-delete-id-test"),
+          presenter: { _ in },
+          attempt: { _, _ in XCTFail("Cancellation before input cannot run a worker"); throw IOSVaultFailure.storage })
+        flow.start { result in
+          if case .failure(.cancelled) = result { completed = true; terminal.fulfill() }
+          else { XCTFail("Expected exact delete cancellation") }
+        }
+        bridge.testInstallWalletAttempt(flow, kind: .delete, requestId: currentId)
+      }
+
+      let stale = bridgeCall(
+        messenger, "cancelVaultRetirement", ["version": 1, "id": staleId]) as? [String: Any]
+      XCTAssertEqual(stale?["status"] as? String, "absent")
+      onMain { XCTAssertFalse(completed) }
+      XCTAssertEqual(
+        (bridgeCall(messenger, "lockVaultWallet", ["version": 1]) as? FlutterError)?.code,
+        "vault_busy")
+      let cancelled = bridgeCall(
+        messenger, "cancelVaultRetirement", ["version": 1, "id": currentId]) as? [String: Any]
+      XCTAssertEqual(cancelled?["status"] as? String, "cancelled")
+      wait(for: [terminal], timeout: 2)
+    }
+
+    do {
+      let coordinator = IOSVaultCoordinator(
+        testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
+      let bridge = NativeBridge(testVault: coordinator, admission: IOSRustAdmission())
+      let messenger = NativeBridgeTestMessenger()
+      let terminal = expectation(description: "exact passcode flow cancelled")
+      var completed = false
+      var flow: IOSWalletPasscodeChangeFlow!
+      onMain {
+        bridge.configure(messenger: messenger, presenter: { nil })
+        bridge.didBecomeActive()
+        flow = IOSWalletPasscodeChangeFlow(
+          worker: DispatchQueue(label: "multi-wallet-passcode-id-test"),
+          presenter: { _ in },
+          oldAttempt: { _, _, _ in XCTFail("Cancellation before input cannot run a worker"); throw IOSVaultFailure.storage },
+          newAttempt: { _, _, _ in XCTFail("Cancellation before input cannot run a worker"); throw IOSVaultFailure.storage },
+          release: { _ in })
+        flow.start { result in
+          if case .failure(.cancelled) = result { completed = true; terminal.fulfill() }
+          else { XCTFail("Expected exact passcode-change cancellation") }
+        }
+        bridge.testInstallWalletPasscodeChange(flow, requestId: currentId)
+      }
+
+      let stale = bridgeCall(
+        messenger, "cancelVaultPasscodeChange", ["version": 1, "id": staleId]) as? [String: Any]
+      XCTAssertEqual(stale?["status"] as? String, "cancelled")
+      onMain { XCTAssertFalse(completed) }
+      let cancelled = bridgeCall(
+        messenger, "cancelVaultPasscodeChange", ["version": 1, "id": currentId]) as? [String: Any]
+      XCTAssertEqual(cancelled?["status"] as? String, "cancelled")
+      wait(for: [terminal], timeout: 2)
+    }
+  }
+
   func testRetirementChannelRefusesLiveTypedReviewWithoutClearingIt() throws {
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), admission: admission)
