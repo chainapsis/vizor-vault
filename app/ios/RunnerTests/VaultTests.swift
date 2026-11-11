@@ -1779,9 +1779,17 @@ final class VaultTests: XCTestCase {
     let messenger = NativeBridgeTestMessenger()
     onMain { bridge.configure(messenger: messenger, presenter: { nil }) }
     for method in ["launchVaultRetirement", "cancelVaultRetirement"] {
-      let reply = bridgeCall(messenger, method, ["version": 1, "id": id]) as? [String: Any]
-      XCTAssertEqual(Set(reply?.keys.map { $0 } ?? []), ["version", "id", "status"])
-      XCTAssertEqual(reply?["id"] as? String, id); XCTAssertEqual(reply?["status"] as? String, "cancelled")
+      let result = bridgeCall(messenger, method, ["version": 1, "id": id])
+      if method == "launchVaultRetirement" {
+        // Selected-slot removal requires its own fresh native PIN presentation;
+        // an unrelated registry-only cancellation cannot authorize that launch.
+        XCTAssertEqual((result as? FlutterError)?.code, "vault_busy")
+      } else {
+        let reply = result as? [String: Any]
+        XCTAssertEqual(Set(reply?.keys.map { $0 } ?? []), ["version", "id", "status"])
+        XCTAssertEqual(reply?["id"] as? String, id)
+        XCTAssertEqual(reply?["status"] as? String, "cancelled")
+      }
       for invalid in [["version": true, "id": id], ["version": 1.0, "id": id],
                       ["version": 1, "id": id, "approved": true], ["version": 1, "id": "bad"]] as [[String: Any]] {
         XCTAssertEqual((bridgeCall(messenger, method, invalid) as? FlutterError)?.code, "invalid_argument")
