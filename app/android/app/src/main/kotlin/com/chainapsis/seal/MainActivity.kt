@@ -256,8 +256,21 @@ open class MainActivity : FlutterActivity() {
     }
     private val walletLockDraining=java.util.concurrent.atomic.AtomicBoolean(false)
     private fun lockWalletForLifecycle() {
-        val locked=try{WalletNative.lock()}catch(_:Exception){recoveryFault=true;return}
-        if(locked||!walletLockDraining.compareAndSet(false,true))return
+        val admission = AndroidWalletLockAdmission.process
+        val ticket = admission.begin() ?: return
+        walletLockDraining.set(true)
+        val locked = try {
+            WalletNative.lock()
+        } catch (_: Exception) {
+            recoveryFault = true
+            nativeScope?.owner?.block()
+            return
+        }
+        if (locked) {
+            admission.complete(ticket, true)
+            walletLockDraining.set(false)
+            return
+        }
         probeExecutor.execute {
             val deadline=android.os.SystemClock.elapsedRealtime()+120_000
             val clean=runCatching{
@@ -265,7 +278,14 @@ open class MainActivity : FlutterActivity() {
                 while(!complete&&android.os.SystemClock.elapsedRealtime()<deadline){Thread.sleep(10);complete=WalletNative.lock()}
                 complete
             }.getOrDefault(false)
-            runOnUiThread{walletLockDraining.set(false);if(!clean){recoveryFault=true;nativeScope?.owner?.block()}}
+            admission.complete(ticket, clean)
+            runOnUiThread {
+                walletLockDraining.set(!clean)
+                if (!clean) {
+                    recoveryFault = true
+                    nativeScope?.owner?.block()
+                }
+            }
         }
     }
     private fun screenIsInteractive(): Boolean =

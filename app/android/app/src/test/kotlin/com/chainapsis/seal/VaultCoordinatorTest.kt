@@ -419,6 +419,8 @@ class VaultCoordinatorTest {
         val cameras = CameraAdmissionRegistry()
         val handoff = RecordingCredentialHandoff()
         val handoffPhases = mutableListOf<String>()
+        var retryableCreationFailures = 0
+        var creationPrepareCount = 0
         private val exactHandoff: AndroidCredentialHandoff by lazy {
             AndroidCredentialHandoff(
                 channel = { null }, foreground = { foreground }, now = scheduler::now,
@@ -434,7 +436,52 @@ class VaultCoordinatorTest {
         val sharedSpendAborts = mutableListOf<ByteArray>()
         val sharedSpendRollbacks = mutableListOf<ByteArray>()
         val coordinator: AndroidVaultCoordinator = AndroidVaultCoordinator(
-            store = { exact -> check(exact === owner); store.coordinatorFixture() },
+            store = { exact ->
+                check(exact === owner)
+                val base = store.coordinatorFixture()
+                object : VaultProtectedStore by base {
+                    override fun prepareCreation(
+                        profile: AndroidVaultProfile,
+                        passcode: ByteArray
+                    ): VaultProtectedCreation {
+                        creationPrepareCount++
+                        val prepared = base.prepareCreation(profile, passcode)
+                        if (retryableCreationFailures == 0) return prepared
+                        return object : VaultProtectedCreation by prepared {
+                            private var retryable = false
+                            override val retryableFailure get() = retryable
+
+                            override fun confirmAndPersist(
+                                authenticated: Cipher?,
+                                token: ByteArray,
+                                answers: ByteArray,
+                                lifetime: AndroidVaultLifetime,
+                                ticket: AndroidVaultLifetime.Ticket,
+                                viewingToken: ByteArray?
+                            ): ByteArray {
+                                retryableCreationFailures--
+                                retryable = true
+                                throw VaultFailure(VaultFailureCode.STORAGE)
+                            }
+
+                            override fun completeRestoreAndPersist(
+                                authenticated: Cipher?,
+                                token: ByteArray,
+                                lifetime: AndroidVaultLifetime,
+                                ticket: AndroidVaultLifetime.Ticket,
+                                viewingToken: ByteArray?
+                            ): ByteArray = confirmAndPersist(
+                                authenticated,
+                                token,
+                                ByteArray(0),
+                                lifetime,
+                                ticket,
+                                viewingToken
+                            )
+                        }
+                    }
+                }
+            },
             admission = admission,
             authenticator = auth,
             scheduler = scheduler,
@@ -3880,6 +3927,30 @@ class VaultCoordinatorTest {
             assertEquals(if (restored) 1 else 0, f.native.restores)
             assertFalse(retry())
         }
+    }
+
+    @Test fun reconciledCreationPrecommitFailureRetainsDraftForFreshProtectedRetry() {
+        val f = fixture()
+        f.retryableCreationFailures = 1
+        f.create()
+        f.scheduler.drain()
+        f.success()
+
+        assertTrue(f.results.isEmpty())
+        assertTrue(f.coordinator.isBusy)
+        assertEquals(1, f.creationPrepareCount)
+        assertEquals(VaultFailureCode.STORAGE, f.creationRetries.single().first)
+        assertTrue(f.sessions.abortedDrafts.isEmpty())
+
+        assertTrue(f.creationRetries.single().second())
+        f.scheduler.drain()
+        assertEquals(2, f.creationPrepareCount)
+        assertEquals(2, f.auth.prompts.size)
+        f.success()
+
+        assertTrue(f.results.single().isSuccess)
+        assertTrue(f.sessions.abortedDrafts.isEmpty())
+        assertEquals(1, f.native.confirmations)
     }
 
     @Test fun creationRetryActionsAreBoundToTheirExactPromptAttempt() {

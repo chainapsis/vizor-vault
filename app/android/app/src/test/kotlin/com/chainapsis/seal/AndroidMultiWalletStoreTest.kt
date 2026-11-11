@@ -1,0 +1,476 @@
+package com.chainapsis.seal
+
+import android.app.Activity
+import android.os.Build
+import android.security.keystore.KeyProperties
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption.READ
+import java.nio.file.attribute.PosixFilePermissions
+import javax.crypto.Cipher
+import javax.crypto.spec.SecretKeySpec
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class AndroidMultiWalletStoreTest {
+    private lateinit var activityController: ActivityController<Activity>
+    private lateinit var activity: Activity
+
+    @Before
+    fun setUp() {
+        activityController = Robolectric.buildActivity(Activity::class.java).setup()
+        activity = activityController.get()
+    }
+
+    @After
+    fun tearDown() {
+        activityController.pause().stop().destroy()
+    }
+
+    @Test
+    fun checkpointFailureCancelsTheProductionReservationAndTheNextAttemptIsNotBusy() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        var failCheckpoint = true
+        fixture.replaceFiles {
+            if (failCheckpoint && it == WalletWriteStage.WRITTEN) {
+                failCheckpoint = false
+                throw java.io.IOException("checkpoint fault")
+            }
+        }
+
+        expectAnyFailure { fixture.finishAction(kind = 1) }
+
+        assertEquals(1, fixture.wallet.cancelCount)
+        assertFalse(fixture.wallet.busy)
+        val packet = fixture.finishAction(kind = 1)
+        assertEquals(0, ByteBuffer.wrap(packet).int)
+        packet.fill(0)
+        fixture.close()
+    }
+
+    @Test
+    fun delayedProductionAttemptPersistsItsSealedCounterBeforeReportingTheWait() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        fixture.wallet.nextReserveOutcome = 4
+        fixture.wallet.nextWaitMs = 60_000
+        val expected = fixture.wallet.nextCounter.copyOf()
+
+        fixture.expectActionFailure(VaultFailureCode.PASSCODE_DELAYED, kind = 1)
+
+        assertArrayEquals(expected, fixture.files.snapshot().counter)
+        assertEquals(0, fixture.wallet.cancelCount)
+        assertFalse(fixture.wallet.busy)
+        fixture.close()
+    }
+
+    @Test
+    fun documentCommitFollowedByAStaleAckIsStorageUncertaintyNotCancellation() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        fixture.wallet.changeDocument = true
+        fixture.wallet.ackOutcome = 6
+
+        val prepared = fixture.store.prepareWalletAction(5, PIN.copyOf(), ByteArray(0))
+        val lifetime = activeLifetime()
+        val ticket = lifetime.reserve()
+        try {
+            expect(VaultFailureCode.STORAGE) {
+                prepared.finish(prepared.cipher, lifetime, ticket)
+            }
+            assertTrue(prepared.durableMutation)
+            assertEquals(1, fixture.wallet.lockCount)
+            assertEquals(1, fixture.files.snapshot().document!![64].toInt())
+        } finally {
+            lifetime.cancel(ticket)
+            prepared.close()
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun definitiveAckRemainsSuccessWhenLifecycleCancellationArrivesAfterTheAckCall() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        fixture.wallet.changeDocument = true
+        val lifetime = activeLifetime()
+        fixture.wallet.afterAck = { lifetime.background() }
+        val prepared = fixture.store.prepareWalletAction(5, PIN.copyOf(), ByteArray(0))
+        val ticket = lifetime.reserve()
+
+        val packet = try {
+            prepared.finish(prepared.cipher, lifetime, ticket)
+        } finally {
+            prepared.close()
+        }
+
+        assertEquals(0, ByteBuffer.wrap(packet).int)
+        assertEquals(0, fixture.wallet.lockCount)
+        packet.fill(0)
+        fixture.close()
+    }
+
+    @Test
+    fun unusableUnclaimedRootIsRemovedButACommittedDocumentIsNeverOverwritten() {
+        val fixture = fixture()
+        fixture.installRootOnly()
+        fixture.wallet.validationOutcome = 5
+        val creation = fixture.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf())
+        val lifetime = activeLifetime()
+        val ticket = lifetime.reserve()
+        try {
+            expect(VaultFailureCode.STORAGE) {
+                creation.completeRestoreAndPersist(
+                    creation.cipher,
+                    ByteArray(32) { 9 },
+                    lifetime,
+                    ticket,
+                )
+            }
+        } finally {
+            lifetime.cancel(ticket)
+            creation.close()
+        }
+
+        assertFalse(fixture.keys.contains())
+        assertEquals(null, fixture.files.rootRecord())
+        fixture.wallet.validationOutcome = 0
+        fixture.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).use {
+            assertNotNull(it.cipher)
+        }
+
+        fixture.installRootAndDocument()
+        fixture.wallet.validationOutcome = 5
+        val protected = fixture.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf())
+        val protectedLifetime = activeLifetime()
+        val protectedTicket = protectedLifetime.reserve()
+        try {
+            expect(VaultFailureCode.STORAGE) {
+                protected.completeRestoreAndPersist(
+                    protected.cipher,
+                    ByteArray(32) { 8 },
+                    protectedLifetime,
+                    protectedTicket,
+                )
+            }
+        } finally {
+            protectedLifetime.cancel(protectedTicket)
+            protected.close()
+        }
+        assertTrue(fixture.keys.contains())
+        assertNotNull(fixture.files.rootRecord())
+        assertNotNull(fixture.files.snapshot().document)
+        fixture.close()
+    }
+
+    @Test
+    fun firstWriterFailureCanBeReconciledAndRetriedInTheSameProcess() {
+        val fixture = fixture()
+        var failFirstWrite = true
+        fixture.replaceFiles {
+            if (failFirstWrite && it == WalletWriteStage.WRITTEN) {
+                failFirstWrite = false
+                throw java.io.IOException("first write fault")
+            }
+        }
+
+        expectAnyFailure {
+            fixture.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf())
+        }
+
+        fixture.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).use {
+            assertNotNull(it.cipher)
+        }
+        assertFalse(fixture.keys.contains())
+        assertEquals(WalletOrphanState.ABSENT, fixture.files.classify(false))
+        fixture.close()
+    }
+
+    private fun activeLifetime(): AndroidVaultLifetime = AndroidVaultLifetime { 1_000 }.also {
+        it.resume()
+    }
+
+    private fun fixture(): Fixture {
+        val directory = Files.createTempDirectory("production-multi-wallet-store")
+        return Fixture(directory)
+    }
+
+    private inner class Fixture(private val directory: Path) : AutoCloseable {
+        val keys = SoftwareRootKeys()
+        val wallet = ScriptedWalletNative()
+        private val gate = AndroidVaultStorageGate()
+        private val owner = gate.reserveOwner()
+        var files = files(directory)
+            private set
+        var store = createStore()
+            private set
+
+        fun replaceFiles(stage: (WalletWriteStage) -> Unit) {
+            files = files(directory, stage)
+            store = createStore()
+        }
+
+        fun installRootOnly() {
+            val key = keys.install()
+            val root = wallet.root.copyOf()
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+                init(Cipher.ENCRYPT_MODE, key.key)
+                updateAAD(WalletRootEnvelope.aad(AndroidVaultProfile.TEE))
+            }
+            val ciphertext = cipher.doFinal(root)
+            val record = WalletRootEnvelope(
+                AndroidVaultProfile.TEE,
+                cipher.iv.copyOf(),
+                ciphertext,
+            ).use { it.encode() }
+            try {
+                files.createRootRecord(record)
+            } finally {
+                root.fill(0)
+                record.fill(0)
+            }
+        }
+
+        fun installRootAndDocument() {
+            if (files.rootRecord() == null) {
+                installRootOnly()
+            }
+            val id = wallet.root.copyOfRange(16, 32)
+            val document = ByteArray(1652).also { id.copyInto(it, 12) }
+            files.createDocument(document, id)
+            document.fill(0)
+            id.fill(0)
+        }
+
+        fun finishAction(kind: Int): ByteArray {
+            val prepared = store.prepareWalletAction(kind, PIN.copyOf(), ByteArray(0))
+            val lifetime = activeLifetime()
+            val ticket = lifetime.reserve()
+            return try {
+                prepared.finish(prepared.cipher, lifetime, ticket)
+            } finally {
+                lifetime.cancel(ticket)
+                prepared.close()
+            }
+        }
+
+        fun expectActionFailure(code: VaultFailureCode, kind: Int) {
+            expect(code) { finishAction(kind) }
+        }
+
+        private fun createStore() = AndroidMultiWalletStore(
+            activity,
+            owner,
+            keys,
+            files,
+            wallet = wallet,
+            clock = { CLOCK.copyOf() },
+            lockAdmission = WalletLockAdmission(),
+        )
+
+        override fun close() {
+            owner.close()
+        }
+    }
+
+    private class SoftwareRootKeys : MultiWalletRootKeys {
+        private var value: VaultWrappingKey? = null
+
+        fun install(): VaultWrappingKey = value ?: wrappingKey().also { value = it }
+
+        override fun contains(): Boolean = value != null
+
+        override fun generate(profile: AndroidVaultProfile): VaultWrappingKey {
+            if (value != null) throw VaultFailure(VaultFailureCode.ALREADY_EXISTS)
+            return wrappingKey(profile).also { value = it }
+        }
+
+        override fun load(): VaultWrappingKey =
+            value ?: throw VaultFailure(VaultFailureCode.MISSING)
+
+        override fun load(form: AndroidVaultStorageForm): VaultWrappingKey = load()
+
+        override fun deleteCreated(key: VaultWrappingKey) {
+            if (value === key) value = null
+        }
+
+        override fun deleteFixed() {
+            value = null
+        }
+
+        override fun requireAbsent() {
+            if (value != null) throw VaultFailure(VaultFailureCode.STORAGE)
+        }
+
+        private fun wrappingKey(
+            profile: AndroidVaultProfile = AndroidVaultProfile.TEE,
+        ): VaultWrappingKey = VaultWrappingKey(
+            SecretKeySpec(ByteArray(32) { 0x5A }, "AES"),
+            VaultKeyObservation(
+                apiLevel = Build.VERSION_CODES.S,
+                securityLevel = profile.keyLevel,
+                keySize = 256,
+                purposes = AndroidVaultPolicy.PURPOSES,
+                blockModes = setOf(KeyProperties.BLOCK_MODE_GCM),
+                encryptionPaddings = setOf(KeyProperties.ENCRYPTION_PADDING_NONE),
+                generated = true,
+                nonExportable = true,
+                authenticationRequired = true,
+                authenticationTypes = AndroidVaultPolicy.AUTHENTICATION_TYPES,
+                authenticationValiditySeconds = 0,
+                hardwareAuthentication = true,
+                onBodyReuse = false,
+            ),
+        )
+    }
+
+    private class ScriptedWalletNative : WalletNativeClient {
+        val root = ByteArray(64) { index -> (index + 1).toByte() }
+        val nextCounter = ByteArray(128) { 0x31 }
+        var nextReserveOutcome = 0
+        var nextWaitMs = 0L
+        var validationOutcome = 0
+        var ackOutcome = 0
+        var changeDocument = false
+        var afterAck: (() -> Unit)? = null
+        var busy = false
+        var cancelCount = 0
+        var lockCount = 0
+        private var generation = 0
+
+        override fun call(command: Int, vararg supplied: ByteArray): WalletReply = when (command) {
+            0 -> reply(extra = root.copyOf())
+            1 -> {
+                val id = supplied[0].copyOfRange(16, 32)
+                reply(document = ByteArray(1652).also { id.copyInto(it, 12) })
+            }
+
+            2 -> reserve()
+            3 -> prepare(supplied)
+            4 -> acknowledge()
+            8 -> reply(outcome = validationOutcome)
+            else -> throw AssertionError("Unexpected wallet command $command")
+        }
+
+        override fun clock(context: android.content.Context): ByteArray = CLOCK.copyOf()
+
+        override fun cancel(token: ByteArray): Boolean {
+            cancelCount++
+            busy = false
+            return true
+        }
+
+        override fun lock(): Boolean {
+            lockCount++
+            busy = false
+            return true
+        }
+
+        private fun reserve(): WalletReply {
+            if (busy) return reply(outcome = 7)
+            val outcome = nextReserveOutcome.also { nextReserveOutcome = 0 }
+            if (outcome != 0) {
+                return reply(
+                    outcome = outcome,
+                    waitMs = nextWaitMs,
+                    counter = nextCounter.copyOf(),
+                )
+            }
+            busy = true
+            generation++
+            return reply(
+                token = token(generation),
+                counter = nextCounter.copyOf(),
+            )
+        }
+
+        private fun prepare(supplied: Array<out ByteArray>): WalletReply {
+            if (!busy) return reply(outcome = 7)
+            val document = supplied[1].copyOf()
+            if (changeDocument) {
+                document[64] = 1
+            }
+            return reply(
+                outcome = 7,
+                token = token(generation + 100),
+                counter = ByteArray(128) { 0x32 },
+                document = document,
+            )
+        }
+
+        private fun acknowledge(): WalletReply {
+            val outcome = ackOutcome
+            if (outcome != 7) busy = false
+            afterAck?.also { afterAck = null }?.invoke()
+            return reply(outcome = outcome)
+        }
+
+        private fun token(value: Int) = ByteArray(32).also { it[31] = value.toByte() }
+
+        private fun reply(
+            outcome: Int = 0,
+            waitMs: Long = 0,
+            token: ByteArray = ByteArray(32),
+            counter: ByteArray = ByteArray(0),
+            document: ByteArray = ByteArray(0),
+            extra: ByteArray = ByteArray(0),
+        ) = WalletReply(outcome, waitMs, token, counter, document, extra)
+    }
+
+    private fun files(
+        path: Path,
+        stage: (WalletWriteStage) -> Unit = {},
+    ) = AndroidWalletFiles(
+        path,
+        stage,
+        ::inspectJvmVaultTemporary,
+        ::requireCurrentJvmVaultTemporary,
+        { file, directory ->
+            Files.setPosixFilePermissions(
+                file,
+                PosixFilePermissions.fromString(if (directory) "rwx------" else "rw-------"),
+            )
+        },
+        { FileChannel.open(it, READ).use { channel -> channel.force(true) } },
+    )
+
+    private fun expect(code: VaultFailureCode, action: () -> Unit) {
+        try {
+            action()
+            fail("Expected $code")
+        } catch (failure: VaultFailure) {
+            assertEquals(code, failure.code)
+        }
+    }
+
+    private fun expectAnyFailure(action: () -> Unit) {
+        try {
+            action()
+            fail("Expected a bounded failure")
+        } catch (_: Exception) {
+            // The production coordinator maps writer IO failures to STORAGE.
+        }
+    }
+
+    companion object {
+        private val PIN = byteArrayOf(48, 49, 50, 51, 52, 53)
+        private val CLOCK = ByteArray(24) { 1 }
+    }
+}

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Insets
+import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
@@ -475,6 +476,54 @@ class RecoveryInputPresentationTest {
         }
     }
 
+    @Test fun walletDigitKeysRemainTalkBackOperableWithoutPublishingDigitActivationEvents() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = activityController.get()
+        val fontAssets = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        val overlay = WalletPasscodeOverlay(
+            activity,
+            WalletPasscodePurpose.UNLOCK,
+            { pin, completed ->
+                pin.fill(0)
+                completed(Result.success(ByteArray(0)))
+            },
+            { completed -> completed(Result.success(Unit)) },
+            {},
+        )
+        try {
+            overlay.present(parent)
+            val one = descendants(overlay).filterIsInstance<Button>().single { it.text.toString() == "1" }
+            val node = one.createAccessibilityNodeInfo()
+            assertNull(node.text)
+            assertEquals("1", node.contentDescription)
+            assertTrue(node.isClickable)
+
+            val event = android.view.accessibility.AccessibilityEvent.obtain(
+                android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED,
+            )
+            event.text.add("1")
+            event.contentDescription = "1"
+            one.accessibilityDelegate.onInitializeAccessibilityEvent(one, event)
+            assertTrue(event.text.isEmpty())
+            assertEquals(activity.getString(R.string.native_wallet_enter), event.contentDescription)
+            if (Build.VERSION.SDK_INT >= 34) {
+                assertTrue(one.isAccessibilityDataSensitive)
+                assertTrue(event.isAccessibilityDataSensitive)
+                assertTrue(node.isAccessibilityDataSensitive)
+            }
+            event.recycle()
+        } finally {
+            overlay.close()
+            shadowOf(Looper.getMainLooper()).idle()
+            activityController.pause().stop().destroy()
+            check(fontAssets.delete())
+        }
+    }
+
     @Test fun nativeEntryKeepsTheCoverOpaqueAndCancelsWithoutRetainingOutgoingContent() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         try {
@@ -704,6 +753,10 @@ class RecoveryInputPresentationTest {
                 VaultAuthReason.PHRASE_REVEAL to
                     "View your recovery phrase on this device.",
                 VaultAuthReason.PASSPHRASE_OPEN to "Open this passphrase wallet.",
+                VaultAuthReason.WALLET_CHANGE to
+                    "Use your screen lock to protect this wallet on this phone.",
+                VaultAuthReason.WALLET_REMOVAL to
+                    activity.getString(R.string.native_auth_retirement),
             )
             assertEquals(VaultAuthReason.entries.toSet(), expected.keys)
             expected.forEach { (reason, copy) ->

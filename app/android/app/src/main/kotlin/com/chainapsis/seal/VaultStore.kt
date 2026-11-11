@@ -64,6 +64,8 @@ internal interface VaultKeys {
     fun deleteCreated(key: VaultWrappingKey)
 }
 
+internal interface MultiWalletRootKeys : VaultKeys, VaultRemovalKeys
+
 /// Only the fixed canonical Mainnet alias participates in custody operations.
 internal object VaultKeyAliases {
     const val bound = "vizor_offline_mainnet_custody_key"
@@ -74,7 +76,9 @@ internal object VaultKeyAliases {
     }
 }
 
-internal class SystemVaultKeys(private val ALIAS: String = VaultKeyAliases.bound) : VaultKeys, VaultRemovalKeys {
+internal class SystemVaultKeys(
+    private val ALIAS: String = VaultKeyAliases.bound,
+) : MultiWalletRootKeys {
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     override fun contains(): Boolean = store.containsAlias(ALIAS)

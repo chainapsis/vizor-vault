@@ -21,6 +21,8 @@ internal enum class VaultAuthReason(val resourceId: Int) {
     SIGN_TRANSACTIONS(R.string.native_auth_sign_transactions),
     PHRASE_REVEAL(R.string.native_auth_phrase_reveal),
     PASSPHRASE_OPEN(R.string.native_auth_passphrase_open),
+    WALLET_CHANGE(R.string.native_auth_create),
+    WALLET_REMOVAL(R.string.native_auth_retirement),
 }
 
 internal object VaultAuthPrompt {
@@ -464,6 +466,7 @@ internal class AndroidVaultCoordinator(
     },
     private val nativeAccess: VaultNativeAccess = DirectVaultNativeAccess,
     private val credentialHandoff: CredentialHandoff = NoCredentialHandoff,
+    private val walletAuthorizationCancel: (ByteArray) -> Boolean = WalletNative::cancel,
 ) : SharedSpendProtectedAccess {
     private enum class Phase {
         INPUT,
@@ -562,6 +565,7 @@ internal class AndroidVaultCoordinator(
         // erases bytes already delivered to its completion callback.
         var response: ByteArray? = null
         val prepared = AtomicReference<AutoCloseable?>()
+        val walletAuthorization = AtomicReference<ByteArray?>()
     }
 
     private val lifetime = AndroidVaultLifetime { scheduler.now() }
@@ -1360,6 +1364,41 @@ internal class AndroidVaultCoordinator(
         }
     }
 
+    private fun creationStorageRetry(current: Operation, failure: VaultFailure) {
+        val intent = current.intent as? Intent.Create ?: return
+        if (operation !== current || current.phase != Phase.RUNNING) return
+        current.phase = Phase.AUTH_RETRY_READY
+        val prepared = current.prepared.getAndSet(null)
+        scheduler.worker {
+            val closed = runCatching { prepared?.close() }
+            scheduler.main {
+                if (operation !== current) return@main
+                if (closed.isFailure) {
+                    retire(current, VaultFailure(VaultFailureCode.STORAGE))
+                    return@main
+                }
+                val retry = retry@{
+                    scheduler.requireMain()
+                    if (operation !== current || current.phase != Phase.AUTH_RETRY_READY) {
+                        return@retry false
+                    }
+                    activeFailure(current.ticket)?.let {
+                        retire(current, it)
+                        return@retry false
+                    }
+                    current.phase = Phase.PREPARING
+                    prepare(current)
+                    true
+                }
+                try {
+                    intent.authenticationRetry(failure.code, retry)
+                } catch (error: Exception) {
+                    retire(current, stableFailure(error))
+                }
+            }
+        }
+    }
+
     private fun creationAuthenticationRetry(current: Operation, failure: VaultFailureCode) {
         val intent = current.intent as? Intent.Create ?: return
         if (operation !== current || current.phase != Phase.AUTHENTICATING) return
@@ -1954,6 +1993,7 @@ internal class AndroidVaultCoordinator(
                     else -> throw VaultFailure(VaultFailureCode.CANCELLED)
                 }
             }
+            captureWalletAuthorization(current, result.getOrNull())
             scheduler.main {
                 if (operation !== current) { result.getOrNull()?.fill(0); return@main }
                 val inactive = activeFailure(current.ticket)
@@ -1964,7 +2004,11 @@ internal class AndroidVaultCoordinator(
                 val failure = result.exceptionOrNull()
                 if (failure != null) {
                     val stable=stableFailure(failure)
-                    if(current.intent is Intent.Create && stable.code in setOf(VaultFailureCode.PASSCODE_UNAVAILABLE,VaultFailureCode.PASSCODE_DELAYED) &&
+                    if (current.intent is Intent.Create && ownedPrepared is VaultProtectedCreation &&
+                        stable.code == VaultFailureCode.STORAGE && ownedPrepared.retryableFailure &&
+                        !ownedPrepared.durableMutation
+                    ) creationStorageRetry(current, stable)
+                    else if(current.intent is Intent.Create && stable.code in setOf(VaultFailureCode.PASSCODE_UNAVAILABLE,VaultFailureCode.PASSCODE_DELAYED) &&
                         ownedPrepared is VaultProtectedCreation && !ownedPrepared.durableMutation)creationPasscodeRetry(current,stable)
                     else retire(current,stable)
                     return@main
@@ -2162,9 +2206,13 @@ internal class AndroidVaultCoordinator(
         cleanupsPending++
         fun finished() {
             cleanupsPending--
+            val authorization = current.walletAuthorization.getAndSet(null)
             try {
                 callback?.invoke(if (cleanupFault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else result)
-            } finally { notifyCleanupWaiters() }
+            } finally {
+                authorization?.fill(0)
+                notifyCleanupWaiters()
+            }
         }
         try {
             scheduler.worker {
@@ -2247,6 +2295,15 @@ internal class AndroidVaultCoordinator(
         try { scheduler.worker {
             val cleanup = runCatching {
                 prepared?.close()
+                current.walletAuthorization.getAndSet(null)?.let { authorization ->
+                    try {
+                        if (!walletAuthorizationCancel(authorization)) {
+                            throw VaultFailure(VaultFailureCode.STORAGE)
+                        }
+                    } finally {
+                        authorization.fill(0)
+                    }
+                }
                 if (rollbackAuthentication && !rollbackNativeAuthorization(current.intent)) {
                     throw VaultFailure(VaultFailureCode.STORAGE)
                 }
@@ -2285,6 +2342,20 @@ internal class AndroidVaultCoordinator(
             runCatching { cleanupCompletion?.invoke(cleanupResult()) }
             notifyCleanupWaiters()
             runCatching { callback?.invoke(Result.failure(VaultFailure(VaultFailureCode.STORAGE, failure?.diagnostic))) }
+        }
+    }
+
+    private fun captureWalletAuthorization(current: Operation, packet: ByteArray?) {
+        val intent = current.intent as? Intent.Wallet ?: return
+        if (intent.kind != 3 || packet == null || packet.size != 44) return
+        val source = ByteBuffer.wrap(packet)
+        if (source.int != 0) return
+        source.long
+        val authorization = ByteArray(32).also(source::get)
+        if (authorization.all { it == 0.toByte() } ||
+            !current.walletAuthorization.compareAndSet(null, authorization)
+        ) {
+            authorization.fill(0)
         }
     }
 
@@ -2437,7 +2508,12 @@ internal class AndroidVaultCoordinator(
     }
 
     private fun reason(intent: Intent): VaultAuthReason = when (intent) {
-        is Intent.Wallet, is Intent.Presentation -> VaultAuthReason.VIEWING_INSTALL
+        is Intent.Wallet -> when (intent.kind) {
+            3, 4 -> VaultAuthReason.WALLET_CHANGE
+            5 -> VaultAuthReason.WALLET_REMOVAL
+            else -> VaultAuthReason.VIEWING_INSTALL
+        }
+        is Intent.Presentation -> VaultAuthReason.VIEWING_INSTALL
         is Intent.Create -> VaultAuthReason.CREATE
         is Intent.ViewingInstall -> VaultAuthReason.VIEWING_INSTALL
         is Intent.NetworkEntry -> VaultAuthReason.NETWORK_ENTRY

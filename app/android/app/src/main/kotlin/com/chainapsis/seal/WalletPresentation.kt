@@ -4,33 +4,57 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 
 /** Nonsecret selected-slot cache. No file alias or account list can leak another wallet. */
-internal class WalletPresentation(val name:String?,val avatar:Int,val origin:Int,val month:String?) {
-    val avatarId:String? get()=if(avatar==0)null else VaultAvatarId.entries[avatar-1].wire
+internal class WalletPresentation(
+    val name: String?,
+    val avatar: Int,
+    val origin: Int,
+    val month: String?
+) {
+    val avatarId: String? get() = if (avatar == 0) null else VaultAvatarId.entries[avatar - 1].wire
+
     companion object {
         /** Hidden wallets have their own default presentation, never the base-slot alias. */
-        fun readForContext(kind:AndroidPassphraseContextKind,read:()->WalletPresentation=::read):WalletPresentation? = when(kind) {
-            AndroidPassphraseContextKind.BASE->read()
-            AndroidPassphraseContextKind.PASSPHRASE->null
-            AndroidPassphraseContextKind.UNAVAILABLE->throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+        fun readForContext(
+            kind: AndroidPassphraseContextKind,
+            read: () -> WalletPresentation = ::read
+        ): WalletPresentation? = when (kind) {
+            AndroidPassphraseContextKind.BASE -> read()
+            AndroidPassphraseContextKind.PASSPHRASE -> null
+            AndroidPassphraseContextKind.UNAVAILABLE -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
         }
-        fun read():WalletPresentation=WalletNative.call(11).use {
-            if(it.outcome!=0)throw walletRefusal(it)
+
+        fun read(): WalletPresentation = WalletNative.call(11).use {
+            if (it.outcome != 0) throw walletRefusal(it)
             decode(it.extra)
         }
-        fun decode(bytes:ByteArray):WalletPresentation {
-            if(bytes.size!=141)throw VaultFailure(VaultFailureCode.CORRUPT)
-            val length=ByteBuffer.wrap(bytes,0,2).short.toInt() and 0xffff
-            if(length>128||bytes.copyOfRange(2+length,130).any{it!=0.toByte()})throw VaultFailure(VaultFailureCode.CORRUPT)
-            val name=Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes,2,length)).toString()
-            if(VaultAccountName.canonical(name)==null)throw VaultFailure(VaultFailureCode.CORRUPT)
-            val avatar=bytes[130].toInt();val origin=bytes[132].toInt();val hasMonth=bytes[133].toInt()
-            if(avatar !in 0..15||bytes[131]!=1.toByte()||origin !in 0..2||hasMonth !in 0..1)throw VaultFailure(VaultFailureCode.CORRUPT)
-            val month=if(hasMonth==1)String(bytes,134,7,Charsets.US_ASCII)else null
-            if(month!=null&&!VaultSetupMonth.isCanonical(month))throw VaultFailure(VaultFailureCode.CORRUPT)
-            return WalletPresentation(name.takeIf{it.isNotEmpty()},avatar,origin,month)
+
+        fun decode(bytes: ByteArray): WalletPresentation {
+            if (bytes.size != 141) throw VaultFailure(VaultFailureCode.CORRUPT)
+            val length = ByteBuffer.wrap(bytes, 0, 2).short.toInt() and 0xffff
+            if (length > 128 || bytes.copyOfRange(2 + length, 130)
+                    .any { it != 0.toByte() }
+            ) throw VaultFailure(VaultFailureCode.CORRUPT)
+            val name = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes, 2, length)).toString()
+            if (VaultAccountName.canonical(name) == null) throw VaultFailure(VaultFailureCode.CORRUPT)
+            val avatar = bytes[130].toInt()
+
+            val origin = bytes[132].toInt()
+
+            val hasMonth = bytes[133].toInt()
+            if (avatar !in 0..15 || bytes[131] != 1.toByte() || origin !in 0..2 || hasMonth !in 0..1) throw VaultFailure(
+                VaultFailureCode.CORRUPT
+            )
+            val month = if (hasMonth == 1) String(bytes, 134, 7, Charsets.US_ASCII) else null
+            if (month != null && !VaultSetupMonth.isCanonical(month)) throw VaultFailure(
+                VaultFailureCode.CORRUPT
+            )
+            return WalletPresentation(name.takeIf { it.isNotEmpty() }, avatar, origin, month)
         }
-        fun binding():ByteArray=WalletNative.call(13).use {
-            if(it.outcome!=0||it.extra.size!=32)throw walletRefusal(it)
+
+        fun binding(): ByteArray = WalletNative.call(13).use {
+            if (it.outcome != 0 || it.extra.size != 32) throw walletRefusal(it)
             it.extra.copyOf()
         }
     }

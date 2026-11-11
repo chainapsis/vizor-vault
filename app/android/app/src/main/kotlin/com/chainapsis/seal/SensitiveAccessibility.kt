@@ -10,14 +10,27 @@ import android.view.accessibility.AccessibilityRecord
 /** Native visual content remains private; AX receives purpose and actions only. */
 internal object SensitiveAccessibility {
     fun protect(view: View, purpose: () -> String) {
-        view.accessibilityDelegate = SecretDelegate(purpose)
+        protect(view, purpose, purpose)
+    }
+
+    fun protect(
+        view: View,
+        nodeDescription: () -> String,
+        eventDescription: () -> String,
+    ) {
+        view.accessibilityDelegate = SecretDelegate(nodeDescription, eventDescription)
         if (Build.VERSION.SDK_INT >= 34) {
-            // This metadata filter is additional protection, not service trust.
+            // Android 14 filters sensitive nodes/events to services declared as
+            // accessibility tools. Older releases have no equivalent OS trust
+            // filter, so the delegate still removes secret event payloads.
             view.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
         }
     }
 
-    private class SecretDelegate(private val purpose: () -> String) : View.AccessibilityDelegate() {
+    private class SecretDelegate(
+        private val nodeDescription: () -> String,
+        private val eventDescription: () -> String,
+    ) : View.AccessibilityDelegate() {
         override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
             super.onInitializeAccessibilityNodeInfo(host, info)
             redactNode(info)
@@ -40,7 +53,10 @@ internal object SensitiveAccessibility {
             redactEvent(event)
         }
 
-        override fun dispatchPopulateAccessibilityEvent(host: View, event: AccessibilityEvent): Boolean {
+        override fun dispatchPopulateAccessibilityEvent(
+            host: View,
+            event: AccessibilityEvent
+        ): Boolean {
             val populated = super.dispatchPopulateAccessibilityEvent(host, event)
             redactEvent(event)
             return populated
@@ -53,7 +69,7 @@ internal object SensitiveAccessibility {
 
         private fun redactNode(info: AccessibilityNodeInfo) {
             info.text = null
-            info.contentDescription = purpose()
+            info.contentDescription = nodeDescription()
             info.hintText = null
             info.stateDescription = null
             info.tooltipText = null
@@ -71,7 +87,7 @@ internal object SensitiveAccessibility {
         private fun redactRecord(record: AccessibilityRecord) {
             record.text.clear()
             record.beforeText = null
-            record.contentDescription = purpose()
+            record.contentDescription = eventDescription()
             record.parcelableData = null
         }
 
@@ -87,5 +103,6 @@ internal object SensitiveAccessibility {
         }
     }
 
-    private val POSITION_ACKNOWLEDGEMENT = Regex("Word (?:[1-9]|1[0-9]|2[0-4]) (?:accepted|replaced)")
+    private val POSITION_ACKNOWLEDGEMENT =
+        Regex("Word (?:[1-9]|1[0-9]|2[0-4]) (?:accepted|replaced)")
 }
