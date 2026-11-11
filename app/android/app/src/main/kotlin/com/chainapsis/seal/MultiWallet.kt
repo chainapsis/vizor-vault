@@ -34,7 +34,7 @@ internal class WalletReply(
 internal interface WalletNativeClient {
     fun call(command: Int, vararg supplied: ByteArray): WalletReply
     fun clock(context: Context): ByteArray
-    fun cancel(token: ByteArray): Boolean
+    fun cancel(token: ByteArray, originalDocument: ByteArray? = null): Boolean
     fun lock(): Boolean
 }
 
@@ -97,14 +97,14 @@ internal object WalletNative : WalletNativeClient {
             .putLong(SystemClock.elapsedRealtime()).array()
     }
 
-    override fun cancel(token: ByteArray): Boolean {
+    override fun cancel(token: ByteArray, originalDocument: ByteArray?): Boolean {
         if (token.size != 32 || token.all { it == 0.toByte() }) return true
         val deadline = SystemClock.elapsedRealtime() + 120_000
         while (SystemClock.elapsedRealtime() < deadline) {
             call(
                 10,
                 ByteArray(0),
-                ByteArray(0),
+                originalDocument ?: ByteArray(0),
                 ByteArray(0),
                 ByteArray(0),
                 ByteArray(0),
@@ -177,6 +177,11 @@ internal object AndroidWalletLockAdmission {
 internal enum class WalletOrphanState { ABSENT, ROOT_ONLY, DOCUMENT_ONLY, BOTH, PREPARE_ONLY }
 internal enum class WalletWriteStage { WRITTEN, FILE_SYNCED, REPLACED, DIRECTORY_SYNCED, READ_BACK }
 
+private fun identifyAndroidWalletFile(path: Path): VaultTemporaryIdentity {
+    val stat = Os.lstat(path.toString())
+    return VaultTemporaryIdentity(stat.st_dev, stat.st_ino)
+}
+
 /** Ciphertext files only. Authentication UI runs before entering this single writer.
  * Any uncertain write blocks mutation until authenticated reread explicitly reconciles it. */
 internal class AndroidWalletFiles(
@@ -191,6 +196,7 @@ internal class AndroidWalletFiles(
         )
     },
     private val sync: (Path) -> Unit = ::syncVaultDirectory,
+    private val identify: (Path) -> VaultTemporaryIdentity = ::identifyAndroidWalletFile,
 ) {
     private var uncertain: Boolean
         get() = synchronized(LOCK) { directory.toAbsolutePath().normalize() in FAULTS }
@@ -206,7 +212,16 @@ internal class AndroidWalletFiles(
     private val preparePath get() = directory.resolve("root.prepare")
     private val rootPath get() = directory.resolve("root.bin")
 
-    class Snapshot(val document: ByteArray?, val counter: ByteArray?)
+    private data class CounterObservation(
+        val bytes: ByteArray?,
+        val identity: VaultTemporaryIdentity?,
+    )
+
+    class Snapshot internal constructor(
+        val document: ByteArray?,
+        val counter: ByteArray?,
+        internal val counterIdentity: VaultTemporaryIdentity?,
+    )
 
     private fun read(path: Path, size: Int): ByteArray? {
         try {
@@ -223,8 +238,61 @@ internal class AndroidWalletFiles(
         }
     }
 
-    fun snapshot(): Snapshot =
-        synchronized(LOCK) { Snapshot(read(documentPath, 1652), read(counterPath, 128)) }
+    private fun observeCounter(): CounterObservation {
+        try {
+            Files.readAttributes(counterPath, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        } catch (_: java.nio.file.NoSuchFileException) {
+            return CounterObservation(null, null)
+        }
+        val identity = try {
+            identify(counterPath)
+        } catch (_: Exception) {
+            throw VaultFailure(VaultFailureCode.STORAGE)
+        }
+        val bytes = try {
+            read(counterPath, 128)
+        } catch (_: Exception) {
+            null
+        }
+        return CounterObservation(bytes, identity)
+    }
+
+    private fun currentCounterMatches(expected: CounterObservation): Boolean {
+        if (expected.identity == null) {
+            return try {
+                Files.readAttributes(counterPath, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+                false
+            } catch (_: java.nio.file.NoSuchFileException) {
+                true
+            }
+        }
+        val currentIdentity = try {
+            identify(counterPath)
+        } catch (_: Exception) {
+            return false
+        }
+        if (currentIdentity != expected.identity) return false
+        val expectedBytes = expected.bytes ?: return true
+        val current = try {
+            read(counterPath, 128)
+        } catch (_: Exception) {
+            return false
+        } ?: return false
+        return try {
+            current.contentEquals(expectedBytes)
+        } finally {
+            current.fill(0)
+        }
+    }
+
+    private fun snapshotLocked(): Snapshot {
+        val counter = observeCounter()
+        return Snapshot(read(documentPath, 1652), counter.bytes, counter.identity)
+    }
+
+    fun snapshot(): Snapshot = synchronized(LOCK) { snapshotLocked() }
+
+    fun document(): ByteArray? = synchronized(LOCK) { read(documentPath, 1652) }
 
     fun rootRecord(): ByteArray? = synchronized(LOCK) { read(rootPath, 103) }
     fun createRootRecord(bytes: ByteArray) = synchronized(LOCK) {
@@ -357,8 +425,8 @@ internal class AndroidWalletFiles(
             requireAvailable()
             requireSnapshot(expected)
             if (bytes.size != 128 || !current()) throw VaultFailure(VaultFailureCode.CANCELLED)
-            replace(counterPath, bytes, expected.counter)
-            Snapshot(read(documentPath, 1652), read(counterPath, 128))
+            replaceCounter(bytes, expected)
+            snapshotLocked()
         }
 
     fun commit(
@@ -373,21 +441,25 @@ internal class AndroidWalletFiles(
             VaultFailureCode.CANCELLED
         )
         // Reservation was already durable. Publish settlement before the optional document.
-        replace(counterPath, counter, expected.counter)
+        replaceCounter(counter, expected)
         if (!current()) {
-            uncertain = true
-            throw VaultFailure(VaultFailureCode.STORAGE)
+            throw VaultFailure(VaultFailureCode.CANCELLED)
         }
-        if (!document.contentEquals(expected.document)) replace(
-            documentPath,
-            document,
-            expected.document
-        )
+        val changesDocument = !document.contentEquals(expected.document)
+        if (changesDocument) replace(documentPath, document, expected.document)
         if (!current()) {
-            uncertain = true
-            throw VaultFailure(VaultFailureCode.STORAGE)
+            if (changesDocument) {
+                uncertain = true
+                throw VaultFailure(VaultFailureCode.STORAGE)
+            }
+            throw VaultFailure(VaultFailureCode.CANCELLED)
         }
-        Snapshot(read(documentPath, 1652), read(counterPath, 128))
+        try {
+            snapshotLocked()
+        } catch (failure: Exception) {
+            if (changesDocument) uncertain = true
+            throw failure
+        }
     }
 
     /** Rust validates the exact current root/document/counter while the writer is held. */
@@ -397,7 +469,7 @@ internal class AndroidWalletFiles(
     ) = synchronized(LOCK) {
         requireSnapshot(expected)
         val document = read(documentPath, 1652)
-        val counter = read(counterPath, 128)
+        val counter = observeCounter().bytes
         try {
             if (!validate(document, counter)) {
                 throw VaultFailure(VaultFailureCode.STORAGE)
@@ -411,14 +483,33 @@ internal class AndroidWalletFiles(
     }
 
     fun latchUncertainty() = synchronized(LOCK) { uncertain = true }
+    fun hasCustodyUncertainty(): Boolean = synchronized(LOCK) { uncertain }
+
+    fun cancelPreparedMutation(
+        originalDocument: ByteArray,
+        cancel: (ByteArray) -> Boolean,
+    ): Boolean? = synchronized(LOCK) {
+        val current = try {
+            read(documentPath, 1652)
+        } catch (_: Exception) {
+            return@synchronized null
+        } ?: return@synchronized null
+        try {
+            if (!current.contentEquals(originalDocument)) return@synchronized null
+            val cancelled = cancel(current)
+            if (cancelled) uncertain = false
+            cancelled
+        } finally {
+            current.fill(0)
+        }
+    }
     private fun requireAvailable() {
         if (uncertain) throw VaultFailure(VaultFailureCode.STORAGE)
     }
 
     private fun requireSnapshot(expected: Snapshot) {
-        if (!same(read(documentPath, 1652), expected.document) || !same(
-                read(counterPath, 128),
-                expected.counter
+        if (!same(read(documentPath, 1652), expected.document) || !currentCounterMatches(
+                CounterObservation(expected.counter, expected.counterIdentity)
             )
         ) throw VaultFailure(VaultFailureCode.STORAGE)
     }
@@ -427,18 +518,24 @@ internal class AndroidWalletFiles(
         if (a == null) b == null else b != null && a.contentEquals(b)
 
     private fun replace(path: Path, bytes: ByteArray, expected: ByteArray?) {
+        replace(path, bytes) { same(read(path, bytes.size), expected) }
+    }
+
+    private fun replaceCounter(bytes: ByteArray, expected: Snapshot) {
+        val observation = CounterObservation(expected.counter, expected.counterIdentity)
+        replace(counterPath, bytes) { currentCounterMatches(observation) }
+    }
+
+    private fun replace(path: Path, bytes: ByteArray, current: () -> Boolean) {
         val temporary = directory.resolve(".wallet-${UUID.randomUUID()}.tmp")
+        var replacementAttempted = false
         try {
             Files.createDirectories(directory)
             val attrs =
                 Files.readAttributes(directory, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
             if (!attrs.isDirectory || attrs.isSymbolicLink) throw VaultFailure(VaultFailureCode.STORAGE)
             protect(directory, true)
-            if (!same(
-                    read(path, bytes.size),
-                    expected
-                )
-            ) throw VaultFailure(VaultFailureCode.STORAGE)
+            if (!current()) throw VaultFailure(VaultFailureCode.STORAGE)
             FileChannel.open(temporary, CREATE_NEW, WRITE, NOFOLLOW_LINKS).use { channel ->
                 protect(temporary, false)
                 val input =
@@ -448,11 +545,8 @@ internal class AndroidWalletFiles(
                 channel.force(true)
                 stage(WalletWriteStage.FILE_SYNCED)
             }
-            if (!same(
-                    read(path, bytes.size),
-                    expected
-                )
-            ) throw VaultFailure(VaultFailureCode.STORAGE)
+            if (!current()) throw VaultFailure(VaultFailureCode.STORAGE)
+            replacementAttempted = true
             Files.move(
                 temporary,
                 path,
@@ -469,10 +563,15 @@ internal class AndroidWalletFiles(
             ) throw VaultFailure(VaultFailureCode.STORAGE)
             stage(WalletWriteStage.READ_BACK)
         } catch (failure: Exception) {
-            uncertain = true
+            if (replacementAttempted && path != counterPath) uncertain = true
             throw failure
         } finally {
-            Files.deleteIfExists(temporary)
+            try {
+                Files.deleteIfExists(temporary)
+            } catch (failure: Exception) {
+                if (replacementAttempted && path != counterPath) uncertain = true
+                throw failure
+            }
         }
     }
 

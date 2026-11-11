@@ -20,7 +20,8 @@ class MultiWalletTest {
                 )
                 Unit
             },
-            { FileChannel.open(it, READ).use { channel -> channel.force(true) } })
+            { FileChannel.open(it, READ).use { channel -> channel.force(true) } },
+            ::identifyJvmWalletFile)
 
     private fun expect(code: VaultFailureCode, action: () -> Unit) {
         try {
@@ -62,7 +63,7 @@ class MultiWalletTest {
     }
 
     @Test
-    fun everyInterruptedWriteLatchesAcrossNewWriterInstancesUntilAuthenticatedReread() {
+    fun onlyAWriteThatReachedTheTargetReplacementLatchesUntilAuthenticatedReread() {
         for (fault in WalletWriteStage.entries) {
             val path = Files.createTempDirectory("wallet-fault")
             val writer =
@@ -73,14 +74,18 @@ class MultiWalletTest {
             } catch (_: java.io.IOException) {
             }
             val next = files(path)
-            expect(VaultFailureCode.STORAGE) { next.prepareRoot(ByteArray(16) { 2 }) }
-            expect(VaultFailureCode.STORAGE) {
-                next.reconcileAuthenticated(next.snapshot()) { _, _ -> false }
+            if (fault in setOf(WalletWriteStage.WRITTEN, WalletWriteStage.FILE_SYNCED)) {
+                next.prepareRoot(ByteArray(16) { 2 })
+            } else {
+                expect(VaultFailureCode.STORAGE) { next.prepareRoot(ByteArray(16) { 2 }) }
+                expect(VaultFailureCode.STORAGE) {
+                    next.reconcileAuthenticated(next.snapshot()) { _, _ -> false }
+                }
+                next.reconcileAuthenticated(next.snapshot()) { document, counter ->
+                    document == null && counter == null
+                }
+                next.prepareRoot(ByteArray(16) { 2 })
             }
-            next.reconcileAuthenticated(next.snapshot()) { document, counter ->
-                document == null && counter == null
-            }
-            next.prepareRoot(ByteArray(16) { 2 })
             assertEquals(WalletOrphanState.PREPARE_ONLY, next.classify(false))
         }
     }
@@ -120,8 +125,11 @@ class MultiWalletTest {
         var active = true
 
         var stopAtReadback = false
+        var readbacks = 0
         val writer = files(path) { stage ->
-            if (stopAtReadback && stage == WalletWriteStage.READ_BACK) active = false
+            if (stopAtReadback && stage == WalletWriteStage.READ_BACK && ++readbacks == 2) {
+                active = false
+            }
         }
         val id = ByteArray(16) { 4 }
         writer.prepareRoot(id)

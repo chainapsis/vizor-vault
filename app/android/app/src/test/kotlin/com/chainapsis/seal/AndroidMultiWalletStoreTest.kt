@@ -66,6 +66,65 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test
+    fun counterOnlyReplacementUncertaintyUsesExactDocumentProofWithoutCustodyFault() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val original = fixture.files.document()!!.copyOf()
+        fixture.wallet.requireProofForCancel = true
+        var failCounterReplacement = true
+        fixture.replaceFiles {
+            if (failCounterReplacement && it == WalletWriteStage.REPLACED) {
+                failCounterReplacement = false
+                throw java.io.IOException("counter replacement uncertainty")
+            }
+        }
+
+        expectAnyFailure { fixture.finishAction(kind = 1) }
+
+        assertArrayEquals(original, fixture.wallet.lastCancelProof)
+        assertFalse(fixture.files.hasCustodyUncertainty())
+        assertEquals(0, fixture.wallet.lockCount)
+        val packet = fixture.finishAction(kind = 1)
+        assertEquals(0, ByteBuffer.wrap(packet).int)
+        packet.fill(0)
+        fixture.close()
+    }
+
+    @Test
+    fun counterOnlyLifecycleCancellationUsesExactProofWithoutProcessStorageFault() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val original = fixture.files.document()!!.copyOf()
+        fixture.wallet.requireProofForCancel = true
+        val lifetime = activeLifetime()
+        var counterReplacements = 0
+        fixture.replaceFiles { stage ->
+            if (stage == WalletWriteStage.REPLACED && ++counterReplacements == 2) {
+                lifetime.background()
+                fixture.retireOwner()
+            }
+        }
+        val prepared = fixture.store.prepareWalletAction(1, PIN.copyOf(), ByteArray(0))
+        val ticket = lifetime.reserve()
+
+        try {
+            expect(VaultFailureCode.CANCELLED) {
+                prepared.finish(prepared.cipher, lifetime, ticket)
+            }
+        } finally {
+            prepared.close()
+        }
+
+        assertArrayEquals(original, fixture.wallet.lastCancelProof)
+        assertArrayEquals(original, fixture.files.document())
+        assertFalse(fixture.files.hasCustodyUncertainty())
+        assertEquals(0, fixture.wallet.lockCount)
+        assertFalse(fixture.wallet.busy)
+        fixture.assertReplacementOwnerAvailable()
+        fixture.close()
+    }
+
+    @Test
     fun delayedProductionAttemptPersistsItsSealedCounterBeforeReportingTheWait() {
         val fixture = fixture()
         fixture.installRootAndDocument()
@@ -78,6 +137,24 @@ class AndroidMultiWalletStoreTest {
         assertArrayEquals(expected, fixture.files.snapshot().counter)
         assertEquals(0, fixture.wallet.cancelCount)
         assertFalse(fixture.wallet.busy)
+        fixture.close()
+    }
+
+    @Test
+    fun unreadableCounterIsAuthenticatedAsMissingAndReplacedBeforeReportingMaximumDelay() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val originalDocument = fixture.files.document()!!.copyOf()
+        Files.write(fixture.files.directory.resolve("attempts.bin"), byteArrayOf(1, 2, 3))
+        fixture.wallet.nextReserveOutcome = 4
+        fixture.wallet.nextWaitMs = 3_600_000
+        val expected = fixture.wallet.nextCounter.copyOf()
+
+        fixture.expectActionFailure(VaultFailureCode.PASSCODE_DELAYED, kind = 1)
+
+        assertTrue(fixture.wallet.lastReserveCounter!!.isEmpty())
+        assertArrayEquals(expected, fixture.files.snapshot().counter)
+        assertArrayEquals(originalDocument, fixture.files.document())
         fixture.close()
     }
 
@@ -103,6 +180,54 @@ class AndroidMultiWalletStoreTest {
             prepared.close()
             fixture.close()
         }
+    }
+
+    @Test
+    fun temporaryDocumentWriteFailureCancelsWithExactOldDocumentAndRemainsRetryable() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val original = fixture.files.document()!!.copyOf()
+        fixture.wallet.changeDocument = true
+        fixture.wallet.requireProofForCancel = true
+        var writes = 0
+        fixture.replaceFiles {
+            if (it == WalletWriteStage.WRITTEN && ++writes == 3) {
+                throw java.io.IOException("document temporary write fault")
+            }
+        }
+
+        expectAnyFailure { fixture.finishAction(kind = 5) }
+
+        assertArrayEquals(original, fixture.wallet.lastCancelProof)
+        assertArrayEquals(original, fixture.files.document())
+        assertFalse(fixture.files.hasCustodyUncertainty())
+        assertEquals(0, fixture.wallet.lockCount)
+        fixture.replaceFiles {}
+        val packet = fixture.finishAction(kind = 5)
+        assertEquals(0, ByteBuffer.wrap(packet).int)
+        packet.fill(0)
+        fixture.close()
+    }
+
+    @Test
+    fun possibleDocumentReplacementWithoutExactOldProofRemainsStorageFault() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        fixture.wallet.changeDocument = true
+        fixture.wallet.requireProofForCancel = true
+        var replacements = 0
+        fixture.replaceFiles {
+            if (it == WalletWriteStage.REPLACED && ++replacements == 3) {
+                throw java.io.IOException("document replacement uncertainty")
+            }
+        }
+
+        fixture.expectActionFailure(VaultFailureCode.STORAGE, kind = 5)
+
+        assertEquals(null, fixture.wallet.lastCancelProof)
+        assertTrue(fixture.files.hasCustodyUncertainty())
+        assertEquals(1, fixture.wallet.lockCount)
+        fixture.close()
     }
 
     @Test
@@ -203,6 +328,44 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
+    @Test
+    fun inventoryAdmitsSetupForUnusableUnclaimedRootWithoutDeletingIt() {
+        val fixture = fixture()
+        val unusableRoot = ByteArray(103) { 0x41 }
+        fixture.files.createRootRecord(unusableRoot)
+        Files.write(fixture.files.directory.resolve("attempts.bin"), byteArrayOf(1, 2, 3))
+
+        val inventory = AndroidMultiWalletStore.inventory(
+            fixture.files,
+            fixture.keys,
+            fixture.wallet,
+        )
+
+        assertEquals(VaultInventoryState.EMPTY, inventory.state)
+        assertArrayEquals(unusableRoot, fixture.files.rootRecord())
+        fixture.close()
+    }
+
+    @Test
+    fun inventoryNeverTreatsAnOccupiedStoreWithAnUnusableRootAsSetupEligible() {
+        val fixture = fixture()
+        val unusableRoot = ByteArray(103) { 0x41 }
+        fixture.files.createRootRecord(unusableRoot)
+        val storeId = ByteArray(16) { 0x22 }
+        fixture.files.createDocument(ByteArray(1652).also { storeId.copyInto(it, 12) }, storeId)
+
+        val inventory = AndroidMultiWalletStore.inventory(
+            fixture.files,
+            fixture.keys,
+            fixture.wallet,
+        )
+
+        assertEquals(VaultInventoryState.UNAVAILABLE, inventory.state)
+        assertArrayEquals(unusableRoot, fixture.files.rootRecord())
+        assertNotNull(fixture.files.document())
+        fixture.close()
+    }
+
     private fun activeLifetime(): AndroidVaultLifetime = AndroidVaultLifetime { 1_000 }.also {
         it.resume()
     }
@@ -273,6 +436,14 @@ class AndroidMultiWalletStoreTest {
 
         fun expectActionFailure(code: VaultFailureCode, kind: Int) {
             expect(code) { finishAction(kind) }
+        }
+
+        fun retireOwner() {
+            owner.close()
+        }
+
+        fun assertReplacementOwnerAvailable() {
+            gate.reserveOwner().close()
         }
 
         private fun createStore() = AndroidMultiWalletStore(
@@ -353,6 +524,9 @@ class AndroidMultiWalletStoreTest {
         var busy = false
         var cancelCount = 0
         var lockCount = 0
+        var lastReserveCounter: ByteArray? = null
+        var lastCancelProof: ByteArray? = null
+        var requireProofForCancel = false
         private var generation = 0
 
         override fun call(command: Int, vararg supplied: ByteArray): WalletReply = when (command) {
@@ -362,7 +536,11 @@ class AndroidMultiWalletStoreTest {
                 reply(document = ByteArray(1652).also { id.copyInto(it, 12) })
             }
 
-            2 -> reserve()
+            2 -> {
+                lastReserveCounter?.fill(0)
+                lastReserveCounter = supplied[2].copyOf()
+                reserve()
+            }
             3 -> prepare(supplied)
             4 -> acknowledge()
             8 -> reply(outcome = validationOutcome)
@@ -371,8 +549,11 @@ class AndroidMultiWalletStoreTest {
 
         override fun clock(context: android.content.Context): ByteArray = CLOCK.copyOf()
 
-        override fun cancel(token: ByteArray): Boolean {
+        override fun cancel(token: ByteArray, originalDocument: ByteArray?): Boolean {
             cancelCount++
+            lastCancelProof?.fill(0)
+            lastCancelProof = originalDocument?.copyOf()
+            if (requireProofForCancel && originalDocument == null) return false
             busy = false
             return true
         }
@@ -449,6 +630,7 @@ class AndroidMultiWalletStoreTest {
             )
         },
         { FileChannel.open(it, READ).use { channel -> channel.force(true) } },
+        ::identifyJvmWalletFile,
     )
 
     private fun expect(code: VaultFailureCode, action: () -> Unit) {

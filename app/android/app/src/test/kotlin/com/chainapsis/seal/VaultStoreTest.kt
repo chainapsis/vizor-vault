@@ -71,6 +71,11 @@ internal fun requireCurrentJvmVaultTemporary(path: Path, inspection: VaultTempor
     if (inspection.identity != VaultTemporaryIdentity(device, inode)) throw VaultFailure(VaultFailureCode.STORAGE)
 }
 
+internal fun identifyJvmWalletFile(path: Path): VaultTemporaryIdentity = VaultTemporaryIdentity(
+    (Files.getAttribute(path, "unix:dev", java.nio.file.LinkOption.NOFOLLOW_LINKS) as Number).toLong(),
+    (Files.getAttribute(path, "unix:ino", java.nio.file.LinkOption.NOFOLLOW_LINKS) as Number).toLong(),
+)
+
 private fun jvmPendingCreations(
     directory: Path,
     sync: (Path) -> Unit = {},

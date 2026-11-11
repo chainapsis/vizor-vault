@@ -21,7 +21,7 @@ internal enum class VaultAuthReason(val resourceId: Int) {
     SIGN_TRANSACTIONS(R.string.native_auth_sign_transactions),
     PHRASE_REVEAL(R.string.native_auth_phrase_reveal),
     PASSPHRASE_OPEN(R.string.native_auth_passphrase_open),
-    WALLET_CHANGE(R.string.native_auth_create),
+    WALLET_CHANGE(R.string.native_auth_network_entry),
     WALLET_REMOVAL(R.string.native_auth_retirement),
 }
 
@@ -2513,7 +2513,7 @@ internal class AndroidVaultCoordinator(
             5 -> VaultAuthReason.WALLET_REMOVAL
             else -> VaultAuthReason.VIEWING_INSTALL
         }
-        is Intent.Presentation -> VaultAuthReason.VIEWING_INSTALL
+        is Intent.Presentation -> VaultAuthReason.WALLET_CHANGE
         is Intent.Create -> VaultAuthReason.CREATE
         is Intent.ViewingInstall -> VaultAuthReason.VIEWING_INSTALL
         is Intent.NetworkEntry -> VaultAuthReason.NETWORK_ENTRY

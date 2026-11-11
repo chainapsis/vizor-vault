@@ -45,6 +45,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 "multi-wallet-phase2-${System.nanoTime()}"
             ).apply { mkdirs() }
             nativeFlow()
+            coordinatorFreshRoot()
             keypad()
             val report =
                 JSONObject().put("schema", "vault.native.multi-wallet.phase2.v1").put("rows", rows)
@@ -93,6 +94,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             }
         })
         val keys = InstrumentationRootKeys()
+        var exactOldDocumentCancelProofs = 0
         WalletNative.call(0).use { generated ->
             check(generated.outcome == 0 && generated.extra.size == 64)
             val root = generated.extra
@@ -134,7 +136,10 @@ class MultiWalletInstrumentation : Instrumentation() {
             override fun clock(context: android.content.Context): ByteArray =
                 WalletNative.clock(context)
 
-            override fun cancel(token: ByteArray): Boolean = WalletNative.cancel(token)
+            override fun cancel(token: ByteArray, originalDocument: ByteArray?): Boolean {
+                if (originalDocument != null) exactOldDocumentCancelProofs++
+                return WalletNative.cancel(token, originalDocument)
+            }
 
             override fun lock(): Boolean = WalletNative.lock()
         }
@@ -209,6 +214,28 @@ class MultiWalletInstrumentation : Instrumentation() {
             }
         }
 
+        fun delayedAction(kind: Int, pin: ByteArray): Pair<Int, Long> {
+            val prepared = store.prepareWalletAction(kind, pin, ByteArray(0))
+            val lifetime = AndroidVaultLifetime().also { it.resume() }
+            val ticket = lifetime.reserve()
+            try {
+                val packet = prepared.finish(prepared.cipher, lifetime, ticket)
+                try {
+                    check(packet.size == 44)
+                    val source = ByteBuffer.wrap(packet)
+                    return source.int to source.long
+                } finally {
+                    packet.fill(0)
+                }
+            } catch (failure: VaultFailure) {
+                if (failure.code != VaultFailureCode.PASSCODE_DELAYED) throw failure
+                return 4 to failure.waitMs
+            } finally {
+                lifetime.cancel(ticket)
+                prepared.close()
+            }
+        }
+
         val first = byteArrayOf(48, 49, 50, 51, 52, 53)
         val changed = byteArrayOf(49, 50, 51, 52, 53, 54)
         val draft = draft()
@@ -218,6 +245,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 val failed = finishCreation(draft)
                 step = "draft-precommit-result"
                 check(failed.isFailure)
+                check(exactOldDocumentCancelProofs == 1)
                 val beforeAck = NativeBridge.vaultWords(draft)
                 try {
                     step = "draft-before-ack-live"
@@ -325,6 +353,15 @@ class MultiWalletInstrumentation : Instrumentation() {
                     waitForIdleSync()
                 }
             }
+            record("production-corrupt-counter-recovers-to-durable-maximum-delay") {
+                val originalDocument = writer.document()!!.copyOf()
+                Files.write(writer.directory.resolve("attempts.bin"), byteArrayOf(1, 2, 3))
+                val delayed = delayedAction(1, first)
+                check(delayed.first == 4 && delayed.second == 3_600_000L)
+                check(Files.size(writer.directory.resolve("attempts.bin")) == 128L)
+                check(originalDocument.contentEquals(writer.document()))
+                originalDocument.fill(0)
+            }
         } finally {
             first.fill(0)
             changed.fill(0)
@@ -332,6 +369,101 @@ class MultiWalletInstrumentation : Instrumentation() {
             owner.close()
             WalletNative.lock()
         }
+    }
+
+    private fun coordinatorFreshRoot() {
+        record("e2e-activity-coordinator-creates-first-wallet-through-production-store") {
+            step = "coordinator-fresh-root-start"
+            check(WalletNative.lock())
+            val activity = startActivitySync(
+                Intent(targetContext, E2EMainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra("vaultMultiWalletStoreMode", true)
+            ) as E2EMainActivity
+            runOnMainSync {
+                activity.presentRecovery(
+                    AndroidRecoverySession.Mode.RESTORE,
+                    AndroidVaultProfile.STRONGBOX,
+                ) {}
+            }
+            val words = ByteArray(48).also { it[47] = 102 }
+            val draftPacket = try {
+                NativeBridge.vaultRestore(words)
+            } finally {
+                words.fill(0)
+            }
+            val draft = try {
+                check(draftPacket.size == 36 && ByteBuffer.wrap(draftPacket).int == 0)
+                draftPacket.copyOfRange(4, 36)
+            } finally {
+                draftPacket.fill(0)
+            }
+            val pin = byteArrayOf(48, 49, 50, 51, 52, 53)
+            var completion: Result<ByteArray?>? = null
+            try {
+                step = "coordinator-submit-first-wallet"
+                runOnMainSync {
+                    check(
+                        activity.nativeVault.completeRestoredDraft(
+                            AndroidVaultProfile.STRONGBOX,
+                            pin,
+                            draft,
+                            android.os.SystemClock.elapsedRealtime() + 300_000,
+                            { _, retry -> retry() },
+                        ) { completion = it }
+                    )
+                }
+                awaitCondition("coordinator-auth-prompt-or-terminal") {
+                    activity.testAuth.dialog?.isShowing == true || completion != null
+                }
+                completion?.getOrThrow()
+                runOnMainSync {
+                    activity.testAuth.dialog
+                        ?.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                        ?.performClick()
+                }
+                awaitCondition("coordinator-first-wallet-completion") { completion != null }
+                val outcome = checkNotNull(completion)
+                outcome.getOrThrow()?.fill(0)
+
+                step = "coordinator-durable-order"
+                val events = activity.multiWalletCommandSnapshot()
+                val duplicate = events.indexOf("duplicate-check-6")
+                val draftWrite = events.indexOf("draft-14")
+                val duplicateAck = events.indices.firstOrNull {
+                    it > duplicate && it < draftWrite && events[it] == "ack-4"
+                } ?: -1
+                val draftAck = events.indices.firstOrNull {
+                    it > draftWrite && events[it] == "ack-4"
+                } ?: -1
+                check(
+                    duplicate >= 0 && duplicateAck > duplicate &&
+                            draftWrite > duplicateAck && draftAck > draftWrite
+                ) {
+                    "unexpected command order $events"
+                }
+                val directory = activity.testRoot.resolve("multi-wallet")
+                check(Files.isRegularFile(directory.resolve("root.bin")))
+                check(Files.isRegularFile(directory.resolve("wallets.bin")))
+                check(Files.isRegularFile(directory.resolve("attempts.bin")))
+                check(activity.inspectNativeInventory().state == VaultInventoryState.LOCKED)
+            } finally {
+                pin.fill(0)
+                draft.fill(0)
+                runOnMainSync { activity.finish() }
+                waitForIdleSync()
+                WalletNative.lock()
+            }
+        }
+    }
+
+    private fun awaitCondition(name: String, condition: () -> Boolean) {
+        val deadline = android.os.SystemClock.elapsedRealtime() + 30_000
+        while (!condition() && android.os.SystemClock.elapsedRealtime() < deadline) {
+            waitForIdleSync()
+            android.os.SystemClock.sleep(10)
+        }
+        check(condition()) { "Timed out waiting for $name" }
     }
 
     private class InstrumentationRootKeys : MultiWalletRootKeys {

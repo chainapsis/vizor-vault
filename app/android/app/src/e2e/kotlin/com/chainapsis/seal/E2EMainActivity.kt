@@ -216,7 +216,7 @@ internal class E2EAppFaultCounters {
 internal class E2EVaultKeys(
     private val path: Path,
     private val onProtectedRead: () -> Unit = {},
-) : VaultKeys, VaultRemovalKeys {
+) : MultiWalletRootKeys {
     var cleanupNoop = false
     @Volatile var beforeRemoval: (() -> Unit)? = null
     private val observation = VaultKeyObservation(36, 2, 256, 3, setOf("GCM"), setOf("NoPadding"),
@@ -547,6 +547,9 @@ internal class E2EDirectDiceWordRelay {
 
 class E2EMainActivity : MainActivity() {
     internal val creationMode by lazy { intent.getBooleanExtra("vaultCreationMode", false) }
+    internal val multiWalletStoreMode by lazy {
+        intent.getBooleanExtra("vaultMultiWalletStoreMode", false)
+    }
     internal val directDiceLane by lazy { intent.getBooleanExtra("vaultDirectDiceLane", false) }
     internal val walkthroughR3 by lazy { intent.getBooleanExtra("vaultWalkthroughR3", false) }
     private val directDiceRelay = E2EDirectDiceWordRelay()
@@ -554,6 +557,12 @@ class E2EMainActivity : MainActivity() {
     internal val nativePublicDraftRestores = AtomicInteger()
     internal val nativeProductionCreates = AtomicInteger()
     internal val creationModeStoreCommits = AtomicInteger()
+    private val multiWalletCommandEvents = java.util.Collections.synchronizedList(
+        mutableListOf<String>()
+    )
+    internal fun multiWalletCommandSnapshot(): List<String> = synchronized(multiWalletCommandEvents) {
+        multiWalletCommandEvents.toList()
+    }
     internal val appFaultScenario by lazy { AppFaultScenario.parse(intent.getStringExtra("vaultAppFaultScenario")) }
     internal val sourcePartBoundaryScenario by lazy {
         SourcePartBoundaryScenario.parse(intent.getStringExtra("vaultSourcePartBoundaryScenario"))
@@ -1440,6 +1449,13 @@ class E2EMainActivity : MainActivity() {
 
     internal override fun inspectNativeInventory(): AndroidVaultInventory {
         inventoryReads.incrementAndGet()
+        if (multiWalletStoreMode) {
+            return AndroidMultiWalletStore.inventory(
+                AndroidWalletFiles(testRoot.resolve("multi-wallet")),
+                testKeys,
+                WalletNative,
+            ).also { lastInventoryState = it.state }
+        }
         val path = testRoot.resolve("vault/vault.bin")
         return inspectVaultInventory(testKeys, FileVaultExpectations(path.parent), { Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) }, { inspectAndroidVaultHeader(path) }).also { lastInventoryState = it.state }
     }
@@ -1625,6 +1641,79 @@ class E2EMainActivity : MainActivity() {
             override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
             override fun reset() = NativeBridge.resetOwner()
+        }
+        if (multiWalletStoreMode) {
+            val observedWallet = object : WalletNativeClient {
+                override fun call(command: Int, vararg supplied: ByteArray): WalletReply {
+                    when {
+                        command == 2 && supplied.getOrNull(7)?.singleOrNull() == 6.toByte() ->
+                            multiWalletCommandEvents.add("duplicate-check-6")
+                        command == 14 -> multiWalletCommandEvents.add("draft-14")
+                        command == 4 -> multiWalletCommandEvents.add("ack-4")
+                    }
+                    return WalletNative.call(command, *supplied)
+                }
+
+                override fun clock(context: android.content.Context): ByteArray =
+                    WalletNative.clock(context)
+
+                override fun cancel(token: ByteArray, originalDocument: ByteArray?): Boolean =
+                    WalletNative.cancel(token, originalDocument)
+
+                override fun lock(): Boolean = WalletNative.lock()
+            }
+            val testHandoff = object : CredentialHandoff {
+                override fun begin(
+                    purpose: String,
+                    id: String?,
+                    remainingMs: Int,
+                    completion: (Result<CredentialHandoffTicket>) -> Unit,
+                ) {
+                    completion(
+                        Result.success(
+                            CredentialHandoffTicket(
+                                purpose,
+                                id,
+                                "multi-wallet-public-fixture",
+                            )
+                        )
+                    )
+                }
+
+                override fun beginNative(
+                    purpose: String,
+                    remainingMs: Int,
+                    completion: (Result<CredentialHandoffTicket>) -> Unit,
+                ) = begin(purpose, null, remainingMs, completion)
+
+                override fun launched(ticket: CredentialHandoffTicket) = true
+
+                override fun complete(
+                    ticket: CredentialHandoffTicket,
+                    delivery: () -> Unit,
+                ) = delivery()
+
+                override fun revoke(ticket: CredentialHandoffTicket) = Unit
+            }
+            return AndroidVaultCoordinator(
+                { storageOwner ->
+                    AndroidMultiWalletStore(
+                        applicationContext,
+                        storageOwner,
+                        testKeys,
+                        AndroidWalletFiles(testRoot.resolve("multi-wallet")),
+                        wallet = observedWallet,
+                    )
+                },
+                admission,
+                testAuth,
+                E2EVaultScheduler(this),
+                sessions,
+                exactOwner,
+                onAdmission,
+                nativeAccess = native,
+                credentialHandoff = testHandoff,
+            )
         }
         return AndroidVaultCoordinator({ storageOwner ->
             val disk = FileVaultBlobs(testRoot.resolve("vault"), ::publishAndroidVaultFile, ::syncVaultDirectory)

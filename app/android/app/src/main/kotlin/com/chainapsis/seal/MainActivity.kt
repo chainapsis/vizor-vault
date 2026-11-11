@@ -262,8 +262,6 @@ open class MainActivity : FlutterActivity() {
         val locked = try {
             WalletNative.lock()
         } catch (_: Exception) {
-            recoveryFault = true
-            nativeScope?.owner?.block()
             return
         }
         if (locked) {
@@ -281,10 +279,6 @@ open class MainActivity : FlutterActivity() {
             admission.complete(ticket, clean)
             runOnUiThread {
                 walletLockDraining.set(!clean)
-                if (!clean) {
-                    recoveryFault = true
-                    nativeScope?.owner?.block()
-                }
             }
         }
     }
@@ -618,9 +612,11 @@ open class MainActivity : FlutterActivity() {
     private var unifiedPrivacyId: String? = null
     private var reviewPrivacyCover: android.view.View? = null
     private val custodyFault get() = currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || nativeVault.hasCleanupFault || reviewScans.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
-    private val custodyUnavailable get() = walletFlow != null || AndroidVaultStorageGate.process.hasForeignOwner(nativeScope?.owner) || AndroidVaultStorageGate.process.removalPending || AndroidVaultStorageGate.process.hasCleanupFault || nativeVault.isBusy || recoveryStarting || recoveryOverlay != null || phraseStarting || phraseOverlay != null || passphraseOverlay != null || accountRevealId != null || accountDisplayId != null || recoveryFault || phraseFault || nativeVault.hasCleanupFault
+    private val custodyUnavailable get() = walletFlow != null || walletLockDraining.get() || AndroidVaultStorageGate.process.hasForeignOwner(nativeScope?.owner) || AndroidVaultStorageGate.process.removalPending || AndroidVaultStorageGate.process.hasCleanupFault || nativeVault.isBusy || recoveryStarting || recoveryOverlay != null || phraseStarting || phraseOverlay != null || passphraseOverlay != null || accountRevealId != null || accountDisplayId != null || recoveryFault || phraseFault || nativeVault.hasCleanupFault
     private val custodyBusy get() = frozenPreview.hasOwner || custodyUnavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || reviewPrivacyId != null ||
         addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || unifiedScans.hasOwner || unifiedPrivacyId != null
+    internal open fun recoveryCustodyFault(): Boolean = custodyFault
+    internal open fun recoveryCustodyBusy(): Boolean = custodyBusy
     @Volatile private var isForeground = false
     private val cameraPermission = AndroidCameraPermissionGate(AndroidVaultStorageGate.process)
 
@@ -1142,11 +1138,11 @@ open class MainActivity : FlutterActivity() {
             completion,
         )
 
-    internal fun presentRecovery(
+    internal open fun presentRecovery(
         mode: AndroidRecoverySession.Mode, profile: AndroidVaultProfile, completion: (Result<Unit>) -> Unit,
     ) {
         if (!isForeground) { completion(Result.failure(VaultFailure(VaultFailureCode.INACTIVE))); return }
-        if (custodyFault) {
+        if (recoveryCustodyFault()) {
             completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return
         }
         if (custodyBusy) { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
@@ -1170,7 +1166,8 @@ open class MainActivity : FlutterActivity() {
             scope.committed = true
             rustAdmission.transition {
                 cameraAdmissions.invalidate()?.invoke()
-                if (!NativeBridge.resetOwner() || !WalletNative.lock()) throw VaultFailure(VaultFailureCode.STORAGE)
+                if (!NativeBridge.resetOwner()) throw VaultFailure(VaultFailureCode.STORAGE)
+                if (!WalletNative.lock()) throw VaultFailure(VaultFailureCode.BUSY)
             }
             val ownerTicket = rustAdmission.ticket()
             val recoveryNative = createRecoveryNative {
@@ -1197,6 +1194,59 @@ open class MainActivity : FlutterActivity() {
             presentationFailure = Result.failure(VaultFailure(code))
             if (presented != null) presented.close() else report(presentationFailure)
         } finally { recoveryStarting = false }
+    }
+
+    internal fun handleRecoveryLaunch(arguments: Any?, result: MethodChannel.Result) {
+        val launch = RecoveryLaunch.parse(arguments)
+        if (launch == null) {
+            result.error("invalid_argument", "Invalid recovery launch.", null)
+            return
+        }
+        if (!isForeground) {
+            result.error("vault_inactive", "Recovery is unavailable now.", null)
+            return
+        }
+        if (recoveryCustodyFault()) {
+            result.error("vault_storage", "Recovery cleanup was not confirmed.", null)
+            return
+        }
+        if (recoveryCustodyBusy()) {
+            result.error("vault_busy", "Recovery is unavailable now.", null)
+            return
+        }
+        val ticket = rustAdmission.ticket()
+        val storageTicket = AndroidVaultStorageGate.process.observationTicket()
+        probeExecutor.execute {
+            val inventory = inspectNativeInventory()
+            runOnUiThread {
+                when {
+                    recoveryCustodyFault() ->
+                        result.error("vault_storage", "Recovery cleanup was not confirmed.", null)
+                    !isForeground || !rustAdmission.isCurrent(ticket) || storageTicket == null ||
+                        !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket) ->
+                        result.error("vault_inactive", "Recovery was interrupted.", null)
+                    recoveryCustodyBusy() ->
+                        result.error("vault_busy", "Recovery is unavailable now.", null)
+                    inventory.state !in setOf(VaultInventoryState.EMPTY, VaultInventoryState.LOCKED) ->
+                        result.error("vault_storage", "Vault storage could not be opened.", null)
+                    else -> presentRecovery(launch.mode, launch.profile) { completion ->
+                        val value = RecoveryLaunch.completed(completion)
+                        if (value != null) {
+                            presentationIdentity = null
+                            result.success(value)
+                        } else {
+                            val code = (completion.exceptionOrNull() as? VaultFailure)?.code
+                                ?: VaultFailureCode.NATIVE
+                            result.error(
+                                "vault_${code.name.lowercase(java.util.Locale.ROOT)}",
+                                "Recovery did not complete.",
+                                (completion.exceptionOrNull() as? VaultFailure)?.diagnostic?.wire(),
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     internal fun presentPhrase(id: String, completion: (Result<Unit>) -> Unit) {
@@ -1852,42 +1902,7 @@ open class MainActivity : FlutterActivity() {
                         }
                     }
                     "launchRecovery" -> {
-                        val launch = RecoveryLaunch.parse(call.arguments)
-                        if (launch == null) result.error("invalid_argument", "Invalid recovery launch.", null)
-                        else if (!isForeground) result.error("vault_inactive", "Recovery is unavailable now.", null)
-                        else if (custodyFault) result.error("vault_storage", "Recovery cleanup was not confirmed.", null)
-                        else if (custodyBusy) result.error("vault_busy", "Recovery is unavailable now.", null)
-                        else {
-                            val ticket = rustAdmission.ticket()
-                            val storageTicket = AndroidVaultStorageGate.process.observationTicket()
-                            probeExecutor.execute {
-                                val inventory = inspectNativeInventory()
-                                runOnUiThread {
-                                    when {
-                                        custodyFault ->
-                                            result.error("vault_storage", "Recovery cleanup was not confirmed.", null)
-                                        !isForeground || !rustAdmission.isCurrent(ticket) || storageTicket == null ||
-                                            !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket) ->
-                                            result.error("vault_inactive", "Recovery was interrupted.", null)
-                                        custodyBusy -> result.error("vault_busy", "Recovery is unavailable now.", null)
-                                        inventory.state !in setOf(VaultInventoryState.EMPTY,VaultInventoryState.LOCKED) ->
-                                            result.error("vault_storage", "Vault storage could not be opened.", null)
-                                        else -> presentRecovery(launch.mode, launch.profile) { completion ->
-                                            val value = RecoveryLaunch.completed(completion)
-                                            if (value != null) {
-                                                presentationIdentity=null
-                                                result.success(value)
-                                            }
-                                            else {
-                                                val code = (completion.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
-                                                result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Recovery did not complete.",
-                                                    (completion.exceptionOrNull() as? VaultFailure)?.diagnostic?.wire())
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        handleRecoveryLaunch(call.arguments, result)
                     }
                     "networkState" -> {
                         if (call.arguments != null) result.error("invalid_argument", "Network inspection takes no arguments.", null)
