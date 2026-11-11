@@ -953,7 +953,7 @@ class VaultCoordinatorTest {
         f.scheduler.drain()
 
         assertTrue(cleanup!!.isSuccess)
-        assertEquals(VaultFailureCode.CANCELLED, (final!!.exceptionOrNull() as VaultFailure).code)
+        assertEquals(VaultFailureCode.AUTHENTICATION_CANCELLED, (final!!.exceptionOrNull() as VaultFailure).code)
         assertEquals(1, f.sessions.passphraseCancels)
         assertEquals(0, f.sessions.passphraseCommits)
         assertFalse(f.coordinator.isBusy)
@@ -1813,7 +1813,7 @@ class VaultCoordinatorTest {
         f.scheduler.drain()
 
         assertEquals(
-            VaultFailureCode.CANCELLED,
+            VaultFailureCode.AUTHENTICATION_CANCELLED,
             (result.single().exceptionOrNull() as VaultFailure).code,
         )
         assertTrue(f.sharedSpendRollbacks.isEmpty())
