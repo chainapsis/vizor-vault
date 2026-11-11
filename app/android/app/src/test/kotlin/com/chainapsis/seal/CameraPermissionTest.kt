@@ -9,6 +9,97 @@ class CameraPermissionTest {
         catch (failure: VaultFailure) { assertEquals(VaultFailureCode.BUSY, failure.code) }
     }
 
+    @Test fun exactLaunchedPromptPauseDefersItsCallbackUntilResume() {
+        val storage = AndroidVaultStorageGate()
+        val permission = AndroidCameraPermissionGate(storage)
+        val replies = mutableListOf<Result<Boolean>>()
+        val ticket = permission.reserve(replies::add)
+
+        assertFalse(permission.pauseForSystemPrompt())
+        assertFalse(permission.markLaunched(ticket.requestCode + 1))
+        assertTrue(permission.markLaunched(ticket.requestCode))
+        assertTrue(permission.pauseForSystemPrompt())
+        assertTrue(permission.complete(ticket.requestCode, true))
+        assertTrue(replies.isEmpty())
+        busy { storage.reserveRemoval() }
+
+        assertTrue(permission.resumeFromSystemPrompt())
+        assertFalse(permission.resumeFromSystemPrompt())
+        assertEquals(listOf(true), replies.map { it.getOrThrow() })
+        storage.reserveRemoval().close()
+    }
+
+    @Test fun secondPauseRevokesTheConsumedPromptAuthority() {
+        val storage = AndroidVaultStorageGate()
+        val permission = AndroidCameraPermissionGate(storage)
+        val replies = mutableListOf<Result<Boolean>>()
+        val ticket = permission.reserve(replies::add)
+        assertTrue(permission.markLaunched(ticket.requestCode))
+        assertTrue(permission.pauseForSystemPrompt())
+        assertTrue(permission.complete(ticket.requestCode, true))
+
+        assertFalse(permission.pauseForSystemPrompt())
+        permission.background()
+        assertFalse(permission.resumeFromSystemPrompt())
+        assertEquals(1, replies.size)
+        assertEquals(
+            VaultFailureCode.INACTIVE,
+            (replies.single().exceptionOrNull() as VaultFailure).code,
+        )
+        storage.reserveRemoval().close()
+    }
+
+    @Test fun actualBackgroundRevokesADeferredPermissionResult() {
+        val storage = AndroidVaultStorageGate()
+        val permission = AndroidCameraPermissionGate(storage)
+        val replies = mutableListOf<Result<Boolean>>()
+        val ticket = permission.reserve(replies::add)
+        assertTrue(permission.markLaunched(ticket.requestCode))
+        assertTrue(permission.pauseForSystemPrompt())
+        assertTrue(permission.complete(ticket.requestCode, true))
+
+        permission.background()
+        assertFalse(permission.resumeFromSystemPrompt())
+        assertEquals(1, replies.size)
+        assertEquals(
+            VaultFailureCode.INACTIVE,
+            (replies.single().exceptionOrNull() as VaultFailure).code,
+        )
+        storage.reserveRemoval().close()
+    }
+
+    @Test fun resumedPromptKeepsExclusionUntilItsLaterCallback() {
+        val storage = AndroidVaultStorageGate()
+        val permission = AndroidCameraPermissionGate(storage)
+        val replies = mutableListOf<Result<Boolean>>()
+        val ticket = permission.reserve(replies::add)
+        assertTrue(permission.markLaunched(ticket.requestCode))
+        assertTrue(permission.pauseForSystemPrompt())
+        assertTrue(permission.resumeFromSystemPrompt())
+        assertTrue(replies.isEmpty())
+        busy { storage.reserveRemoval() }
+
+        assertTrue(permission.complete(ticket.requestCode, true))
+        assertEquals(listOf(true), replies.map { it.getOrThrow() })
+        storage.reserveRemoval().close()
+    }
+
+    @Test fun staleLaunchAndCallbackCannotPreserveOrReleaseAReplacement() {
+        val storage = AndroidVaultStorageGate()
+        val permission = AndroidCameraPermissionGate(storage)
+        val old = permission.reserve {}
+        assertTrue(permission.markLaunched(old.requestCode))
+        assertTrue(permission.fail(old.requestCode))
+
+        val current = permission.reserve {}
+        assertFalse(permission.markLaunched(old.requestCode))
+        assertFalse(permission.pauseForSystemPrompt())
+        assertFalse(permission.complete(old.requestCode, true))
+        busy { storage.reserveRemoval() }
+        assertTrue(permission.complete(current.requestCode, false))
+        storage.reserveRemoval().close()
+    }
+
     @Test fun backgroundReportsOnceButDuplicateRequestsCannotReleaseTheSystemPrompt() {
         val storage = AndroidVaultStorageGate()
         val permission = AndroidCameraPermissionGate(storage)

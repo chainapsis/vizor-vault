@@ -7,7 +7,18 @@ import java.util.concurrent.atomic.AtomicInteger
 internal class AndroidCameraPermissionGate(private val gate: AndroidVaultStorageGate) {
     class Ticket internal constructor(val requestCode: Int)
     private class Pending(val ticket: Ticket, val owner: AndroidVaultStorageGate.Owner,
-        var reply: ((Result<Boolean>) -> Unit)?)
+        var reply: ((Result<Boolean>) -> Unit)?) {
+        var launched = false
+        var awaitingResume = false
+        var deferred: Result<Boolean>? = null
+        var revoked = false
+    }
+    private class Delivery(
+        val owner: AndroidVaultStorageGate.Owner,
+        val reply: ((Result<Boolean>) -> Unit)?,
+        val outcome: Result<Boolean>?,
+        val closeOwner: Boolean = true,
+    )
     private val lock = Any()
     private var pending: Pending? = null
 
@@ -21,24 +32,76 @@ internal class AndroidCameraPermissionGate(private val gate: AndroidVaultStorage
         } catch (failure: Throwable) { owner.close(); throw failure }
     }
 
+    fun markLaunched(requestCode: Int): Boolean = synchronized(lock) {
+        val current = pending?.takeIf {
+            it.ticket.requestCode == requestCode && !it.revoked && !it.launched && !it.awaitingResume
+        } ?: return@synchronized false
+        current.launched = true
+        true
+    }
+
+    fun pauseForSystemPrompt(): Boolean = synchronized(lock) {
+        val current = pending?.takeIf { it.launched && !it.revoked } ?: return@synchronized false
+        current.launched = false
+        current.awaitingResume = true
+        true
+    }
+
+    fun resumeFromSystemPrompt(): Boolean {
+        val delivery = synchronized(lock) {
+            val current = pending?.takeIf { it.awaitingResume && !it.revoked }
+                ?: return false
+            current.awaitingResume = false
+            val outcome = current.deferred ?: return true
+            pending = null
+            Delivery(current.owner, current.reply.also { current.reply = null }, outcome)
+        }
+        deliver(delivery)
+        return true
+    }
+
     fun background() {
-        val reply = synchronized(lock) { pending?.let { it.reply.also { _ -> it.reply = null } } }
-        runCatching { reply?.invoke(Result.failure(VaultFailure(VaultFailureCode.INACTIVE))) }
+        val delivery = synchronized(lock) {
+            val current = pending ?: return@synchronized null
+            current.revoked = true
+            val reply = current.reply.also { current.reply = null }
+            if (current.deferred == null) {
+                Delivery(current.owner, reply, Result.failure(VaultFailure(VaultFailureCode.INACTIVE)),
+                    closeOwner = false)
+            } else {
+                pending = null
+                Delivery(current.owner, reply, Result.failure(VaultFailure(VaultFailureCode.INACTIVE)))
+            }
+        } ?: return
+        runCatching { delivery.reply?.invoke(checkNotNull(delivery.outcome)) }
+        if (delivery.closeOwner) delivery.owner.close()
     }
 
     fun complete(requestCode: Int, granted: Boolean): Boolean =
-        finish(requestCode, Result.success(granted))
+        finish(requestCode, Result.success(granted), deferUntilResume = true)
 
     fun fail(requestCode: Int): Boolean =
-        finish(requestCode, Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE)))
+        finish(requestCode, Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE)), deferUntilResume = false)
 
-    private fun finish(requestCode: Int, outcome: Result<Boolean>): Boolean {
-        val current = synchronized(lock) {
-            pending?.takeIf { it.ticket.requestCode == requestCode }?.also { pending = null }
-        } ?: return false
-        try { runCatching { current.reply?.invoke(outcome) } }
-        finally { current.reply = null; current.owner.close() }
+    private fun finish(requestCode: Int, outcome: Result<Boolean>, deferUntilResume: Boolean): Boolean {
+        val delivery = synchronized(lock) {
+            val current = pending?.takeIf { it.ticket.requestCode == requestCode } ?: return false
+            if (current.deferred != null) return false
+            if (deferUntilResume && current.awaitingResume && !current.revoked) {
+                current.deferred = outcome
+                return true
+            }
+            pending = null
+            Delivery(current.owner, current.reply.also { current.reply = null },
+                if (current.revoked) null else outcome)
+        }
+        deliver(delivery)
         return true
+    }
+
+    private fun deliver(delivery: Delivery) {
+        try { runCatching { delivery.outcome?.let { delivery.reply?.invoke(it) } } }
+        finally { if (delivery.closeOwner) delivery.owner.close() }
     }
 
     fun destroy() {

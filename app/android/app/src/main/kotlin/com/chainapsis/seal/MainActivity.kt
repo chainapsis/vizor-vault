@@ -50,8 +50,10 @@ internal fun nextWalletSelectionRetiredEvent(): Map<String, Any> {
     return linkedMapOf<String, Any>("version" to 1, "epoch" to epoch)
 }
 
-internal fun shouldLockWalletForLifecycle(credentialTransition: Boolean): Boolean =
-    !credentialTransition
+internal fun shouldLockWalletForLifecycle(
+    credentialTransition: Boolean,
+    cameraPermissionTransition: Boolean,
+): Boolean = !credentialTransition && !cameraPermissionTransition
 
 internal fun androidVaultChannelCode(code: VaultFailureCode): String = when (code) {
     VaultFailureCode.WALLET_FULL -> "vault_wallet_full"
@@ -315,6 +317,7 @@ open class MainActivity : FlutterActivity() {
         (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive == true
     private fun cancelCredentialForScreenOff() {
         isForeground = false
+        cameraPermission.background()
         vaultInspectEpoch += 1
         frozenPreview.clearAll()
         // Every native credential intent is revoked, even without a QR-setting request.
@@ -2086,7 +2089,13 @@ open class MainActivity : FlutterActivity() {
                         result.error(code, "Camera request could not start.", null)
                         return@setMethodCallHandler
                     }
-                    try { requestPermissions(arrayOf(Manifest.permission.CAMERA), ticket.requestCode) }
+                    try {
+                        if (!cameraPermission.markLaunched(ticket.requestCode)) {
+                            cameraPermission.fail(ticket.requestCode)
+                        } else {
+                            requestPermissions(arrayOf(Manifest.permission.CAMERA), ticket.requestCode)
+                        }
+                    }
                     catch (_: Exception) {
                         cameraPermission.fail(ticket.requestCode)
                     }
@@ -2211,10 +2220,11 @@ open class MainActivity : FlutterActivity() {
         if (!screenIsInteractive()) cancelCredentialForScreenOff()
         isForeground = true
         nativeVault.resume()
+        val cameraPermissionReturn = cameraPermission.resumeFromSystemPrompt()
         credentialHandoff.resumed()
         retirementFlow?.resume()
         // Inactivity discards every review, camera and key-access intent.
-        if (!custodyBusy) resetNativeSession()
+        if (!cameraPermissionReturn && !custodyBusy) resetNativeSession()
     }
 
     private fun interruptScanOwners(preserveShared: Boolean = false) {
@@ -2231,7 +2241,9 @@ open class MainActivity : FlutterActivity() {
         isForeground = false
         if (!screenIsInteractive()) cancelCredentialForScreenOff()
         val credentialTransition = credentialHandoff.paused()
-        if (shouldLockWalletForLifecycle(credentialTransition)) {
+        val cameraPermissionTransition = cameraPermission.pauseForSystemPrompt()
+        if (!cameraPermissionTransition) cameraPermission.background()
+        if (shouldLockWalletForLifecycle(credentialTransition, cameraPermissionTransition)) {
             vaultInspectEpoch += 1
             lockWalletForLifecycle()
             walletFlow?.close()
@@ -2248,9 +2260,11 @@ open class MainActivity : FlutterActivity() {
         if (!credentialTransition || !credentialHandoff.preservesRecoveryOverlay) recoveryOverlay?.interrupt()
         if (!credentialTransition || !credentialHandoff.preservesPhraseOverlay) phraseOverlay?.interrupt()
         if (!credentialTransition || !credentialHandoff.preservesPassphraseOverlay) passphraseOverlay?.close()
-        if (!credentialTransition || !credentialHandoff.preservesNativeVault) nativeVault.pause()
+        val preserveNativeVault = cameraPermissionTransition ||
+            credentialTransition && credentialHandoff.preservesNativeVault
+        if (!preserveNativeVault) nativeVault.pause()
         cameraAdmissions.invalidate()?.invoke()
-        if (!ownedReview && (!credentialTransition || !credentialHandoff.preservesNativeVault)) resetNativeSession()
+        if (!ownedReview && !preserveNativeVault) resetNativeSession()
         super.onPause()
     }
 
@@ -2259,7 +2273,7 @@ open class MainActivity : FlutterActivity() {
         isForeground = false
         if (!screenIsInteractive()) cancelCredentialForScreenOff()
         val credentialTransition = credentialHandoff.stopped()
-        if (shouldLockWalletForLifecycle(credentialTransition)) {
+        if (shouldLockWalletForLifecycle(credentialTransition, cameraPermissionTransition = false)) {
             lockWalletForLifecycle()
             walletFlow?.close()
         }
@@ -2281,6 +2295,7 @@ open class MainActivity : FlutterActivity() {
 
     override fun onUserLeaveHint() {
         isForeground = false
+        cameraPermission.background()
         vaultInspectEpoch += 1
         frozenPreview.clearAll()
         qrPreferenceEpoch += 1
