@@ -937,12 +937,12 @@ internal class AndroidMultiWalletStore(
                             root.fill(0)
                         }
                         envelope.use {
-                            val key = keys.load(
+                            val observation = keys.observationForInventory(
                                 AndroidVaultStorageForm.bound(it.profile, VaultNetwork.MAINNET)
                             )
                             if (!AndroidVaultPolicy.accepts(
                                     it.profile,
-                                    key.observation
+                                    observation
                                 )
                             ) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
                             wallet.call(7, ByteArray(0), document).use { hint ->

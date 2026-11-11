@@ -401,6 +401,18 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
+    @Test
+    fun publicInventoryUsesMetadataWithoutLoadingTheProtectedRootKey() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val reads = fixture.keys.protectedLoads
+        val observed = AndroidMultiWalletStore.inventory(fixture.files, fixture.keys, fixture.wallet)
+        assertEquals(VaultInventoryState.LOCKED, observed.state)
+        assertEquals(reads, fixture.keys.protectedLoads)
+        assertEquals(1, fixture.keys.metadataReads)
+        fixture.close()
+    }
+
     private fun activeLifetime(): AndroidVaultLifetime = AndroidVaultLifetime { 1_000 }.also {
         it.resume()
     }
@@ -511,6 +523,8 @@ class AndroidMultiWalletStoreTest {
 
     private class SoftwareRootKeys : MultiWalletRootKeys {
         private var value: VaultWrappingKey? = null
+        var protectedLoads = 0
+        var metadataReads = 0
 
         fun install(): VaultWrappingKey = value ?: wrappingKey().also { value = it }
 
@@ -521,8 +535,15 @@ class AndroidMultiWalletStoreTest {
             return wrappingKey(profile).also { value = it }
         }
 
-        override fun load(): VaultWrappingKey =
-            value ?: throw VaultFailure(VaultFailureCode.MISSING)
+        override fun load(): VaultWrappingKey {
+            protectedLoads += 1
+            return value ?: throw VaultFailure(VaultFailureCode.MISSING)
+        }
+
+        override fun observationForInventory(form: AndroidVaultStorageForm): VaultKeyObservation {
+            metadataReads += 1
+            return value?.observation ?: throw VaultFailure(VaultFailureCode.MISSING)
+        }
 
         override fun load(form: AndroidVaultStorageForm): VaultWrappingKey = load()
 
@@ -596,6 +617,7 @@ class AndroidMultiWalletStoreTest {
                 selectedReadNetworkTokens.add(supplied.getOrNull(6)?.copyOf() ?: ByteArray(0))
                 reply(extra = selectedPayload.copyOf())
             }
+            7 -> reply(extra = byteArrayOf(1))
             8 -> reply(outcome = validationOutcome)
             else -> throw AssertionError("Unexpected wallet command $command")
         }
