@@ -43,8 +43,8 @@ struct IOSRecoveryVaultCommitter: IOSRecoveryCommitter {
 
 /// Recovery remains live for a duplicate-PIN retry. Every terminal result,
 /// including a full store, proceeds through the same exact draft cleanup.
-/// Root reads are fresh for the check and final cmd-9 write; neither root nor
-/// material survives across a PIN screen.
+/// PIN authorization and draft staging share one fresh Root64 read. The draft
+/// remains retryable until durable document readback receives its exact ACK.
 final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   typealias PINPresenter = (
     IOSWalletPINPurpose,
@@ -59,13 +59,20 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     var isCurrent: Bool { lock.lock(); defer { lock.unlock() }; return current }
   }
 
+  private enum AdditionCheck {
+    case completed(IOSWalletAttemptResult)
+    case failed(IOSVaultFailure)
+    case retryablePrecommitStorage
+  }
+
   private let store: IOSMultiWalletStore
   private let storageOwner: IOSVaultStorageGate.Owner
   private let worker: DispatchQueue
   private let presentPIN: PINPresenter
   private let prepareStore: () throws -> Void
-  private let checkPIN: (IOSWalletPIN, @escaping () -> Bool) throws -> IOSWalletAttemptResult
-  private let finishDraft: (IOSVaultAnswers, VaultNativeToken, Data, @escaping () -> Bool) throws -> IOSWalletAttemptResult
+  private let addDraft: (
+    IOSWalletPIN, IOSVaultAnswers, VaultNativeToken, @escaping () -> Bool
+  ) throws -> IOSWalletAttemptResult
   private let cleanupLock: () throws -> Void
   private let abortDraft: (VaultNativeToken) -> UInt32
   private let lifetime = Lifetime()
@@ -92,28 +99,14 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     self.worker = worker
     self.presentPIN = presentPIN
     prepareStore = store.prepareEmptyStore
-    checkPIN = { pin, current in
+    addDraft = { pin, proof, token, current in
       let context = LAContext()
       defer { context.invalidate() }
       context.touchIDAuthenticationAllowableReuseDuration = 0
-      return try store.perform(kind: .add, pin: pin, context: context, current: current)
-    }
-    finishDraft = { proof, token, authorization, current in
-      let material = proof.confirm(token)
-      defer { material.close() }
-      guard material.status == 0 else { throw IOSVaultFailure.native }
-      guard let outcome = material.withBytes({ bytes -> Result<IOSWalletAttemptResult, IOSVaultFailure> in
-        do {
-          let context = LAContext()
-          defer { context.invalidate() }
-          context.touchIDAuthenticationAllowableReuseDuration = 0
-          return .success(try store.finishAddition(
-            authorization: authorization, material: bytes,
-            metadata: proof.additionMetadata, context: context,
-            current: current))
-        } catch { return .failure((error as? IOSVaultFailure) ?? .storage) }
-      }) else { throw IOSVaultFailure.native }
-      return try outcome.get()
+      context.localizedReason = IOSNativeCopy.unlockWalletAuthenticationReason
+      return try store.addDraft(
+        pin: pin, draftToken: token, answers: proof,
+        metadata: proof.additionMetadata, context: context, current: current)
     }
     cleanupLock = store.lock
     abortDraft = vault_custody_abort
@@ -125,8 +118,9 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     worker: DispatchQueue,
     presentPIN: @escaping PINPresenter,
     prepareStore: @escaping () throws -> Void,
-    checkPIN: @escaping (IOSWalletPIN, @escaping () -> Bool) throws -> IOSWalletAttemptResult,
-    finishDraft: @escaping (IOSVaultAnswers, VaultNativeToken, Data, @escaping () -> Bool) throws -> IOSWalletAttemptResult,
+    addDraft: @escaping (
+      IOSWalletPIN, IOSVaultAnswers, VaultNativeToken, @escaping () -> Bool
+    ) throws -> IOSWalletAttemptResult,
     cleanupLock: @escaping () throws -> Void,
     abortDraft: @escaping (VaultNativeToken) -> UInt32 = { _ in 0 }
   ) {
@@ -135,8 +129,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     self.worker = worker
     self.presentPIN = presentPIN
     self.prepareStore = prepareStore
-    self.checkPIN = checkPIN
-    self.finishDraft = finishDraft
+    self.addDraft = addDraft
     self.cleanupLock = cleanupLock
     self.abortDraft = abortDraft
   }
@@ -239,48 +232,54 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     running = true
     worker.async { [weak self] in
       guard let self else { pin.erase(); return }
-      let outcome: Result<IOSWalletAttemptResult, IOSVaultFailure>
+      defer { pin.erase() }
+      let outcome: AdditionCheck
       do {
         guard self.use?.isCurrent == true, self.lifetime.isCurrent else { throw IOSVaultFailure.cancelled }
         let current = { [weak self] in
           self?.lifetime.isCurrent == true && self?.use?.isCurrent == true
         }
-        let checked = try self.checkPIN(pin, current)
-        guard checked.outcome == .ok, checked.continuation.count == 32,
-              checked.continuation.contains(where: { $0 != 0 }) else {
-          outcome = .success(checked); pin.erase()
-          DispatchQueue.main.async { self.checkedAvailability(outcome) }
-          return
-        }
-        pin.erase()
-        guard self.lifetime.isCurrent, self.use?.isCurrent == true,
-              let proof = self.proof, let token = self.token else {
+        guard let proof = self.proof, let token = self.token else {
           throw IOSVaultFailure.cancelled
         }
-        self.consumed = true
-        self.proof = nil
-        self.token = nil
-        outcome = .success(try self.finishDraft(
-          proof, token, checked.continuation,
-          { [weak self] in self?.lifetime.isCurrent == true && self?.use?.isCurrent == true }))
-      } catch { outcome = .failure((error as? IOSVaultFailure) ?? .storage) }
+        let added = try self.addDraft(pin, proof, token, current)
+        if added.outcome == .ok {
+          self.consumed = true
+          self.proof = nil
+          self.token = nil
+        }
+        outcome = .completed(added)
+      } catch IOSWalletDraftAdditionError.retryablePrecommitStorage {
+        outcome = .retryablePrecommitStorage
+      } catch {
+        outcome = .failed((error as? IOSVaultFailure) ?? .storage)
+      }
       DispatchQueue.main.async { self.checkedAvailability(outcome) }
     }
   }
 
-  private func checkedAvailability(_ result: Result<IOSWalletAttemptResult, IOSVaultFailure>) {
+  private func checkedAvailability(_ result: AdditionCheck) {
     precondition(Thread.isMainThread)
     running = false
     switch result {
-    case .success(let value) where value.outcome == .ok:
+    case .completed(let value) where value.outcome == .ok:
       finish(.success(()))
-    case .success(let value) where value.outcome == .duplicate:
+    case .completed(let value) where value.outcome == .duplicate:
       presentSetPIN(feedback: .duplicate)
-    case .success(let value) where value.outcome == .delayed:
+    case .completed(let value) where value.outcome == .delayed:
       presentSetPIN(feedback: .delayed(milliseconds: value.delayMilliseconds))
-    case .success(let value):
+    case .completed(let value):
       finish(.failure(IOSMultiWalletStore.failure(for: value.outcome)))
-    case .failure(let failure): finish(.failure(failure))
+    case .failed(let failure) where failure.isSigningAuthenticationOutcome:
+      // The Rust draft and its confirmation answers are still live because
+      // command 14 was never durably ACKed. Keep this submission open so the
+      // user can retry the same Save with a fresh protected read.
+      presentSetPIN()
+    case .retryablePrecommitStorage:
+      // Exact authenticated readback proved that the candidate document was not
+      // published. Keep the same recovery owner and original Rust draft.
+      presentSetPIN()
+    case .failed(let failure): finish(.failure(failure))
     }
   }
 

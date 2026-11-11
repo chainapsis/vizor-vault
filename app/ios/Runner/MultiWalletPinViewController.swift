@@ -59,13 +59,19 @@ final class IOSWalletPINViewController: UIViewController {
   private let pin = IOSWalletPIN()
   private let shield = UIView()
   private let indicators = UIStackView()
-  private let feedbackLabel = IOSNativeTextLabel(size: 14, weight: "Regular", lineHeight: 20)
+  // Construct font-bearing views only after viewDidLoad registers the bundled
+  // UIKit fonts. Cold unlock can be the first native controller in the process.
+  private lazy var feedbackLabel = IOSNativeTextLabel(
+    size: 14, weight: "Regular", lineHeight: 20)
   private var keypadControls: [UIButton] = []
   private var countdownTimer: Timer?
   private var countdownDeadline: TimeInterval?
   private var observers: [NSObjectProtocol] = []
   private var closed = false
   private weak var attachedScene: UIWindowScene?
+  #if DEBUG
+  var testDisplaySafety: (() -> Bool)?
+  #endif
 
   init(
     purpose: IOSWalletPINPurpose,
@@ -245,6 +251,11 @@ final class IOSWalletPINViewController: UIViewController {
       observers.append(NotificationCenter.default.addObserver(
         forName: UIScreen.capturedDidChangeNotification, object: nil, queue: .main
       ) { [weak self] _ in self?.captureChanged() })
+    } else {
+      registerForTraitChanges([UITraitSceneCaptureState.self]) {
+        (owner: IOSWalletPINViewController, _: UITraitCollection) in
+        owner.captureChanged()
+      }
     }
     beginCountdownIfNeeded()
   }
@@ -330,6 +341,9 @@ final class IOSWalletPINViewController: UIViewController {
     keypadControls.forEach { $0.alpha = enabled ? 1 : 0.32 }
   }
   private func displayIsSafe() -> Bool {
+    #if DEBUG
+    if let testDisplaySafety { return testDisplaySafety() }
+    #endif
     guard UIApplication.shared.applicationState == .active,
           let scene = attachedScene ?? view.window?.windowScene,
           scene.activationState == .foregroundActive else { return false }
@@ -358,6 +372,10 @@ final class IOSWalletPINViewController: UIViewController {
     precondition(Thread.isMainThread)
     finish(.failure(.cancelled))
   }
+
+  #if DEBUG
+  func testCaptureTraitChanged() { captureChanged() }
+  #endif
 }
 
 /// Owns one visible PIN prompt and its exact asynchronous native attempt. A
@@ -380,6 +398,7 @@ final class IOSWalletPINAttemptFlow {
   private var closed = false
   private var completion: Completion?
   private var cleanupWaiters: [() -> Void] = []
+  private var cancellationResultWaiters: [Completion] = []
   private weak var controller: IOSWalletPINViewController?
 
   init(
@@ -428,6 +447,19 @@ final class IOSWalletPINAttemptFlow {
     precondition(Thread.isMainThread)
     lock.lock()
     if let completion { cleanupWaiters.append(completion) }
+    generation &+= 1
+    closed = true
+    let running = running
+    lock.unlock()
+    controller?.interrupt()
+    if !running { finishCancelledCleanup() }
+  }
+
+
+  func cancelReporting(completion: @escaping Completion) {
+    precondition(Thread.isMainThread)
+    lock.lock()
+    cancellationResultWaiters.append(completion)
     generation &+= 1
     closed = true
     let running = running
@@ -497,8 +529,11 @@ final class IOSWalletPINAttemptFlow {
     completion = nil
     let waiters = cleanupWaiters
     cleanupWaiters.removeAll()
+    let resultWaiters = cancellationResultWaiters
+    cancellationResultWaiters.removeAll()
     lock.unlock()
     callback?(result)
+    resultWaiters.forEach { $0(result) }
     waiters.forEach { $0() }
   }
 
@@ -510,8 +545,12 @@ final class IOSWalletPINAttemptFlow {
     completion = nil
     let waiters = cleanupWaiters
     cleanupWaiters.removeAll()
+    let resultWaiters = cancellationResultWaiters
+    cancellationResultWaiters.removeAll()
     lock.unlock()
-    callback?(.failure(.cancelled))
+    let result: Result<IOSWalletAttemptResult, IOSVaultFailure> = .failure(.cancelled)
+    callback?(result)
+    resultWaiters.forEach { $0(result) }
     waiters.forEach { $0() }
   }
 
@@ -553,10 +592,17 @@ final class IOSWalletPINAttemptFlow {
     completion = nil
     let waiters = cleanupWaiters
     cleanupWaiters.removeAll()
+    let resultWaiters = cancellationResultWaiters
+    cancellationResultWaiters.removeAll()
     lock.unlock()
-    if cleanupFailed { callback?(.failure(.storage)) }
-    else if case .failure(.storage) = outcome { callback?(.failure(.storage)) }
-    else { callback?(.failure(.cancelled)) }
+    let result: Result<IOSWalletAttemptResult, IOSVaultFailure>
+    if cleanupFailed { result = .failure(.storage) }
+    else if case .failure(.storage) = outcome { result = .failure(.storage) }
+    else if case .success(let value) = outcome,
+            value.outcome == .ok, revokedSuccessCleanup == nil { result = .success(value) }
+    else { result = .failure(.cancelled) }
+    callback?(result)
+    resultWaiters.forEach { $0(result) }
     waiters.forEach { $0() }
   }
 }
@@ -582,6 +628,7 @@ final class IOSWalletPasscodeChangeFlow {
   private weak var controller: IOSWalletPINViewController?
   private var terminal: ((Result<Void, IOSVaultFailure>) -> Void)?
   private var cleanupWaiters: [() -> Void] = []
+  private var cancellationResultWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
 
   init(
     store: IOSMultiWalletStore,
@@ -594,12 +641,14 @@ final class IOSWalletPasscodeChangeFlow {
       let context = LAContext()
       defer { context.invalidate() }
       context.touchIDAuthenticationAllowableReuseDuration = 0
+      context.localizedReason = IOSNativeCopy.unlockWalletAuthenticationReason
       return try store.perform(kind: .oldPasscode, pin: pin, context: context, current: current)
     }
     newAttempt = { pin, authorization, current in
       let context = LAContext()
       defer { context.invalidate() }
       context.touchIDAuthenticationAllowableReuseDuration = 0
+      context.localizedReason = IOSNativeCopy.unlockWalletAuthenticationReason
       return try store.perform(
         kind: .newPasscode, pin: pin, continuation: authorization,
         context: context, current: current)
@@ -639,6 +688,22 @@ final class IOSWalletPasscodeChangeFlow {
     if !running { cleanupAndFinish(.failure(.cancelled)) }
   }
 
+  func cancelReporting(
+    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
+    precondition(Thread.isMainThread)
+    lock.lock()
+    cancellationResultWaiters.append(completion)
+    closed = true
+    generation &+= 1
+    let running = running
+    lock.unlock()
+    firstNewPIN?.erase()
+    firstNewPIN = nil
+    controller?.interrupt()
+    if !running { cleanupAndFinish(.failure(.cancelled)) }
+  }
+
   private func present(
     _ purpose: IOSWalletPINPurpose,
     feedback: IOSWalletPINFeedback,
@@ -656,7 +721,9 @@ final class IOSWalletPasscodeChangeFlow {
   private func receivedOldPIN(_ result: Result<IOSWalletPIN, IOSVaultFailure>) {
     switch result {
     case .failure(let failure): cleanupAndFinish(.failure(failure))
-    case .success(let pin): run(pin, authorization: Data(), attempt: oldAttempt) { [weak self] result in
+    case .success(let pin): run(
+      pin, authorization: Data(), attempt: oldAttempt, commitsChange: false
+    ) { [weak self] result in
       guard let self else { return }
       switch result {
       case .success(let value) where value.outcome == .ok && value.continuation.count == 32:
@@ -699,7 +766,10 @@ final class IOSWalletPasscodeChangeFlow {
         }
         confirmation.erase()
         self.firstNewPIN = nil
-        self.run(firstNewPIN, authorization: self.authorization, attempt: self.newAttempt) { result in
+        self.run(
+          firstNewPIN, authorization: self.authorization,
+          attempt: self.newAttempt, commitsChange: true
+        ) { result in
           switch result {
           case .success(let value) where value.outcome == .ok:
             self.authorization.removeAll(keepingCapacity: false)
@@ -722,6 +792,7 @@ final class IOSWalletPasscodeChangeFlow {
     _ pin: IOSWalletPIN,
     authorization: Data,
     attempt: @escaping Attempt,
+    commitsChange: Bool,
     completion: @escaping (Result<IOSWalletAttemptResult, IOSVaultFailure>) -> Void
   ) {
     lock.lock()
@@ -740,8 +811,22 @@ final class IOSWalletPasscodeChangeFlow {
         let current = !self.closed && self.generation == ticket
         self.lock.unlock()
         if current { completion(result) }
-        else if case .failure(.storage) = result { self.cleanupAndFinish(.failure(.storage)) }
-        else { self.cleanupAndFinish(.failure(.cancelled)) }
+        else if case .success(let value) = result,
+                value.outcome == .ok, commitsChange {
+          self.authorization.removeAll(keepingCapacity: false)
+          self.cleanupAndFinish(.success(()))
+        } else if case .success(let value) = result,
+                  value.outcome == .ok {
+          // Revocation after old-PIN authentication did not mutate the wallet.
+          // Retain the exact late authorization only long enough for the common
+          // cleanup path to release it, then report cancellation.
+          self.authorization = value.continuation
+          self.cleanupAndFinish(.failure(.cancelled))
+        } else if case .failure(.storage) = result {
+          self.cleanupAndFinish(.failure(.storage))
+        } else {
+          self.cleanupAndFinish(.failure(.cancelled))
+        }
       }
     }
   }
@@ -758,6 +843,8 @@ final class IOSWalletPasscodeChangeFlow {
     closed = true; generation &+= 1
     let callback = terminal; terminal = nil
     let waiters = cleanupWaiters; cleanupWaiters.removeAll()
+    let resultWaiters = cancellationResultWaiters
+    cancellationResultWaiters.removeAll()
     let token = authorization; authorization.removeAll(keepingCapacity: false)
     lock.unlock()
     firstNewPIN?.erase(); firstNewPIN = nil
@@ -766,6 +853,8 @@ final class IOSWalletPasscodeChangeFlow {
       if !token.isEmpty { do { try self.release(token) } catch { cleanupOK = false } }
       DispatchQueue.main.async {
         callback?(cleanupOK ? result : .failure(.storage))
+        let final: Result<Void, IOSVaultFailure> = cleanupOK ? result : .failure(.storage)
+        resultWaiters.forEach { $0(final) }
         waiters.forEach { $0() }
       }
     }

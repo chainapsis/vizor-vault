@@ -113,6 +113,68 @@ private final class SyntheticVaultKeychain: IOSVaultKeychain {
   }
 }
 
+/// Test-only Root64 Keychain for exercising the production multi-wallet read
+/// path. It records the protected-read context but models no OS authentication.
+private final class SyntheticWalletRootKeychain: IOSVaultKeychain {
+  private let lock = NSLock()
+  private var record: Data?
+  private var metadata: [String: Any]?
+  private(set) var readPolicies: [(
+    context: LAContext, noninteractive: Bool, reuse: TimeInterval, reason: String
+  )] = []
+  var onCopy: (() -> Void)?
+
+  func add(_ query: CFDictionary) -> OSStatus {
+    var values = query as! [String: Any]
+    guard let raw = values.removeValue(forKey: kSecValueData as String) else {
+      return errSecParam
+    }
+    let value = raw as! CFData
+    guard CFDataGetLength(value) == IOSWalletRootQueries.recordBytes,
+          let pointer = CFDataGetBytePtr(value) else { return errSecParam }
+    lock.lock()
+    defer { lock.unlock() }
+    guard record == nil else { return errSecDuplicateItem }
+    record = Data(bytes: pointer, count: CFDataGetLength(value))
+    values.removeValue(forKey: kSecUseAuthenticationContext as String)
+    values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
+    metadata = values
+    return errSecSuccess
+  }
+
+  func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
+    let values = query as! [String: Any]
+    let context = values[kSecUseAuthenticationContext as String] as! LAContext
+    lock.lock()
+    guard let record, var metadata,
+          values[kSecAttrService as String] as? String == metadata[kSecAttrService as String] as? String,
+          values[kSecAttrAccount as String] as? String == metadata[kSecAttrAccount as String] as? String else {
+      lock.unlock()
+      return (errSecItemNotFound, nil)
+    }
+    let returnsData = values[kSecReturnData as String] as? Bool == true
+    if returnsData {
+      readPolicies.append((context, context.interactionNotAllowed,
+                           context.touchIDAuthenticationAllowableReuseDuration,
+                           context.localizedReason))
+      metadata[kSecValueData as String] = record as CFData
+    }
+    let hook = returnsData ? onCopy : nil
+    lock.unlock()
+    hook?()
+    return (errSecSuccess, metadata as CFDictionary)
+  }
+
+  func delete(_ query: CFDictionary) -> OSStatus {
+    lock.lock()
+    defer { lock.unlock() }
+    guard record != nil else { return errSecItemNotFound }
+    record = nil
+    metadata = nil
+    return errSecSuccess
+  }
+}
+
 private final class SyntheticVaultExpectations: IOSVaultExpectations {
   var present: Bool
   var readFailure: IOSVaultFailure?
@@ -649,6 +711,59 @@ private final class RetirementTestPresenter: UIViewController {
 }
 
 final class VaultTests: XCTestCase {
+  private func actualMultiWalletCoordinator(
+    sessions: IOSVaultNativeSessions
+  ) throws -> (IOSVaultCoordinator, SyntheticWalletRootKeychain, URL) {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("vault-tests-multi-wallet-\(UUID().uuidString)", isDirectory: true)
+    let files = IOSWalletFiles(directory: directory, testProtectionVerification: { location in
+      let attributes = try FileManager.default.attributesOfItem(atPath: location.path)
+      var isDirectory: ObjCBool = false
+      guard FileManager.default.fileExists(atPath: location.path, isDirectory: &isDirectory),
+            (attributes[.posixPermissions] as? NSNumber)?.intValue ==
+              (isDirectory.boolValue ? 0o700 : 0o600),
+            try location.resourceValues(forKeys: [.isExcludedFromBackupKey])
+              .isExcludedFromBackup == true else {
+        throw IOSVaultFailure.corrupt
+      }
+    })
+    files.testFullSync = { _ in 0 }
+    let rootKeychain = SyntheticWalletRootKeychain()
+    let store = IOSMultiWalletStore(
+      files: files, roots: IOSWalletRootStore(keychain: rootKeychain))
+    try store.prepareEmptyStore()
+
+    let pin = IOSWalletPIN()
+    [UInt8(1), 2, 3, 4, 5, 6].forEach { XCTAssertTrue(pin.append($0)) }
+    let authorization = try store.perform(
+      kind: .add, pin: pin, context: LAContext(), current: { true })
+    XCTAssertEqual(authorization.outcome, .ok)
+    XCTAssertEqual(authorization.continuation.count, 32)
+
+    var indices = Data(repeating: 0, count: 48)
+    indices[47] = 102
+    let draft = indices.withUnsafeBytes { vault_custody_restore($0.baseAddress, $0.count) }
+    XCTAssertEqual(draft.status, 0)
+    let completed = vault_custody_complete_restore(draft.lease)
+    defer { vault_mobile_free(completed.response) }
+    XCTAssertEqual(completed.status, 0)
+    XCTAssertEqual(completed.response.len, IOSVaultQueries.payloadBytes)
+    let payload = UnsafeBufferPointer(
+      start: try XCTUnwrap(completed.response.data), count: completed.response.len)
+    let added = try store.finishAddition(
+      authorization: authorization.continuation, material: payload,
+      metadata: Data([2]) + Data("2026-11".utf8),
+      context: LAContext(), current: { true })
+    XCTAssertEqual(added.outcome, .ok)
+
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(),
+      sessions: sessions, testMultiWallet: store)
+    return (coordinator, rootKeychain, directory)
+  }
+
   private final class FirstFramePreviewLayer: AVCaptureVideoPreviewLayer {
     private var rendering = false
     override var isPreviewing: Bool { rendering }
@@ -4238,10 +4353,14 @@ final class VaultTests: XCTestCase {
   }
 
   func testProtectedPhraseReadUsesFreshContextsExactOwnerAndOnlyIndividualIndices() throws {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
-    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    let sessions = FaultVaultSessions()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let setupReads = keychain.readPolicies.count
     for _ in 0..<2 {
       let words = try XCTUnwrap(revealPhrase(coordinator))
       XCTAssertTrue(coordinator.isBusy)
@@ -4252,15 +4371,10 @@ final class VaultTests: XCTestCase {
       closePhrase(coordinator)
       XCTAssertNil(words.wordIndex(at: 0)); XCTAssertFalse(coordinator.isBusy)
     }
-    XCTAssertEqual(keychain.contexts.count, 2)
-    XCTAssertFalse(keychain.metadataPolicies.isEmpty)
-    XCTAssertTrue(keychain.metadataPolicies.allSatisfy { $0.noninteractive && $0.reuse == 0 })
-    XCTAssertFalse(keychain.contexts[0] === keychain.contexts[1])
-    XCTAssertEqual(Set(keychain.readPolicies.map(\.context)).count, 2)
-    let metadataContexts = Set(keychain.metadataPolicies.map { ObjectIdentifier($0.context) })
-    XCTAssertTrue(keychain.readPolicies.allSatisfy {
+    let phraseReads = keychain.readPolicies.dropFirst(setupReads)
+    XCTAssertEqual(Set(phraseReads.map { ObjectIdentifier($0.context) }).count, 2)
+    XCTAssertTrue(phraseReads.allSatisfy {
       !$0.noninteractive && $0.reuse == 0 && $0.reason == "Authenticate to view your recovery words."
-        && !metadataContexts.contains($0.context)
     })
     XCTAssertEqual(sessions.phraseBegins, 2); XCTAssertEqual(sessions.phraseWrites, 2)
     XCTAssertEqual(sessions.begins, 0); XCTAssertEqual(sessions.resets, 0)
@@ -8046,13 +8160,18 @@ final class VaultTests: XCTestCase {
   }
 
   func testProtectedReadHandoffWithholdsResultUntilActive() {
-    let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    let fixture: (IOSVaultCoordinator, SyntheticWalletRootKeychain, URL)
+    do { fixture = try actualMultiWalletCoordinator(sessions: sessions) }
+    catch { XCTFail("Failed to create actual multi-wallet fixture: \(error)"); return }
+    let (coordinator, keychain, directory) = fixture
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
     onMain { coordinator.didBecomeActive() }
-    create(coordinator)
     let reviewed = reviewedSigningOperation()
-    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    let setupReads = keychain.readPolicies.count
     let reading = expectation(description: "approval protected copy pending")
     let readReturned = expectation(description: "approval protected copy returned")
     let resume = DispatchSemaphore(value: 0)
@@ -8080,7 +8199,7 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
     wait(for: [done], timeout: 8)
     XCTAssertEqual(approvals, 1)
-    XCTAssertEqual(keychain.readPolicies.count, 1)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 1)
     XCTAssertEqual(sessions.beginResults, [0])
     XCTAssertTrue(coordinator.isBusy)
     discard(coordinator)
@@ -8383,14 +8502,19 @@ final class VaultTests: XCTestCase {
 
   func testApprovalOnlyExactProtectedReadCanSurviveInactivityAndBackgroundAlwaysRetires() {
     for background in [false, true] {
-      let keychain = SyntheticVaultKeychain()
       let sessions = FaultVaultSessions()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+      let fixture: (IOSVaultCoordinator, SyntheticWalletRootKeychain, URL)
+      do { fixture = try actualMultiWalletCoordinator(sessions: sessions) }
+      catch { XCTFail("Failed to create actual multi-wallet fixture: \(error)"); return }
+      let (coordinator, keychain, directory) = fixture
+      defer {
+        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+        try? FileManager.default.removeItem(at: directory)
+      }
       let registry = IOSCameraAdmissionRegistry()
       var foreground = true
       let owner = reviewOwner(coordinator, registry: registry, sessions: sessions, foreground: { foreground })
       onMain { coordinator.didBecomeActive() }
-      create(coordinator)
       guard let fields = completedReview(owner, registry: registry) else { return }
       let entered = expectation(description: "fresh protected read awaits authentication")
       let resume = DispatchSemaphore(value: 0)

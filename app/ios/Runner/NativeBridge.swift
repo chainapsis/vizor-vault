@@ -213,6 +213,8 @@ final class NativeBridge {
   private var walletPasscodeChangeRequestId: String?
   private let multiWalletMutationLock = NSLock()
   private var multiWalletMutationEpoch: UInt64 = 1
+  private var multiWalletBackgroundLockPending = false
+  private var multiWalletForegroundResumePending = false
   private var multiWalletCleanupFault = false
   private let retirements: IOSVaultRetirementRegistry
   private var retirementActiveObserver: NSObjectProtocol?
@@ -687,7 +689,7 @@ final class NativeBridge {
   static let accountDisplayClosed = Notification.Name("com.chainapsis.seal.accountDisplayClosed")
   static let accountDisplayRevoked = Notification.Name("com.chainapsis.seal.accountDisplayRevoked")
   private var custodyUnavailable: Bool {
-    multiWalletCleanupFault || scanPreviewPresentation.hasWork || vault.isBusy || vault.hasCleanupFault || storageGate.removalPending || cameraPermission.isPending ||
+    multiWalletBackgroundLockPending || multiWalletCleanupFault || scanPreviewPresentation.hasWork || vault.isBusy || vault.hasCleanupFault || storageGate.removalPending || cameraPermission.isPending ||
       recoveryAdmission.unavailable || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal ||
       reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
   }
@@ -801,6 +803,15 @@ final class NativeBridge {
     walletPasscodeChangeRequestId = requestId
   }
 
+  func testLockMultiWalletForRecoveryEntry() throws {
+    try lockMultiWalletForRecoveryEntry()
+  }
+
+  var testMultiWalletBackgroundLockIsPending: Bool {
+    precondition(Thread.isMainThread)
+    return multiWalletBackgroundLockPending
+  }
+
   private var testPresentationSafe: (() -> Bool)?
   private var testCameraAuthorized: (() -> Bool)?
   private var testInventory: (() -> IOSVaultInventory)?
@@ -811,6 +822,7 @@ final class NativeBridge {
   private var testGenericReset: (() -> Bool)?
   private var testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)?
   var testMultiWalletBackgroundLock: (() throws -> Void)?
+  var testMultiWalletBackgroundLockDidFinish: (() -> Void)?
   var testRootReadInactivityDecision: ((Bool) -> Void)?
   var testUnifiedSelectedCleanupObserver: ((IOSUnifiedScanCommand.Selection, String, Bool) -> Void)?
   init(testVault: IOSVaultCoordinator, admission: IOSRustAdmission,
@@ -876,6 +888,10 @@ final class NativeBridge {
     return multiWallet.observation()
   }
 
+  private func lockMultiWalletForRecoveryEntry() throws {
+    try multiWallet.lock()
+  }
+
   private var cameraAuthorizationStatus: AVAuthorizationStatus {
     #if DEBUG
     if let testCameraAuthorized { return testCameraAuthorized() ? .authorized : .denied }
@@ -903,6 +919,15 @@ final class NativeBridge {
           presenter.presentedViewController == nil, !presenter.isBeingDismissed, !presenter.isBeingPresented
     else { completion(.failure(.busy)); return }
     if let failure = recoveryAdmission.reserve() { completion(.failure(failure)); return }
+    do {
+      // Recovery/addition starts from an explicitly locked wallet selection.
+      // Resetting the generic signing owner does not clear Root64 selection.
+      try lockMultiWalletForRecoveryEntry()
+    } catch {
+      recoveryAdmission.finish(.failure((error as? IOSVaultFailure) ?? .storage))
+      completion(.failure((error as? IOSVaultFailure) ?? .storage))
+      return
+    }
     cameraAdmissions.invalidate()?()
     let cleared = rustAdmission.transition {
       NotificationCenter.default.post(name: Self.custodyAdmission, object: nil)
@@ -991,6 +1016,7 @@ final class NativeBridge {
         let context = LAContext()
         defer { context.invalidate() }
         context.touchIDAuthenticationAllowableReuseDuration = 0
+        context.localizedReason = IOSNativeCopy.unlockWalletAuthenticationReason
         return try store.perform(
           kind: kind, pin: pin, context: context,
           current: { use.isCurrent && current() })
@@ -1054,6 +1080,8 @@ final class NativeBridge {
 
   private func lockMultiWalletAfterBackground() {
     precondition(Thread.isMainThread)
+    guard !multiWalletBackgroundLockPending else { return }
+    multiWalletBackgroundLockPending = true
     let deadline = IOSMonotonicClock.now() + 120
     walletAttempt?.cancel()
     walletPasscodeChange?.cancel()
@@ -1070,11 +1098,28 @@ final class NativeBridge {
           #else
           try self.multiWallet.lock()
           #endif
+          DispatchQueue.main.async {
+            self.multiWalletBackgroundLockPending = false
+            let resume = self.multiWalletForegroundResumePending &&
+              self.lifecycleGate.ticketIfActive() != nil
+            self.multiWalletForegroundResumePending = false
+            if resume { self.resumeCustodyAfterBackgroundLock() }
+            #if DEBUG
+            self.testMultiWalletBackgroundLockDidFinish?()
+            #endif
+          }
         } catch IOSVaultFailure.busy where IOSMonotonicClock.now() < deadline {
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { attempt() }
         } catch {
           // A failed actual-background lock is a custody cleanup failure.
-          DispatchQueue.main.async { self.multiWalletCleanupFault = true }
+          DispatchQueue.main.async {
+            self.multiWalletBackgroundLockPending = false
+            self.multiWalletForegroundResumePending = false
+            self.multiWalletCleanupFault = true
+            #if DEBUG
+            self.testMultiWalletBackgroundLockDidFinish?()
+            #endif
+          }
         }
       }
     }
@@ -1622,6 +1667,7 @@ final class NativeBridge {
     // Close the admission gate before waiting on the Rust queue. A nativeCall
     // already queued for the old generation will be rejected before dispatch.
     lifecycleGate.didBecomeInactive()
+    multiWalletForegroundResumePending = false
     let qrRevoked = qrPresentation?.revokeAll() == true
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: "background") }
@@ -1679,6 +1725,7 @@ final class NativeBridge {
     }
     cameraPermission.willResignActive()
     lifecycleGate.didBecomeInactive()
+    multiWalletForegroundResumePending = false
     let qrRevoked = qrPresentation?.revokeAll() == true
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: "inactive") }
@@ -1714,6 +1761,15 @@ final class NativeBridge {
     let preferenceDelivery = qrPreferenceDelivery
     qrPreferenceDelivery = nil
     preferenceDelivery?()
+    guard !multiWalletBackgroundLockPending else {
+      multiWalletForegroundResumePending = true
+      return
+    }
+    resumeCustodyAfterBackgroundLock()
+  }
+
+  private func resumeCustodyAfterBackgroundLock() {
+    precondition(Thread.isMainThread)
     vault.didBecomeActive()
     retirements.resume()
     cameraPermission.didBecomeActive()
@@ -2041,7 +2097,24 @@ final class NativeBridge {
           }
           return
         }
-        flow.cancel { result(["version": 1, "id": id, "status": "cancelled"]) }
+        flow.cancelReporting { outcome in
+          switch outcome {
+          case .success(let attempt) where attempt.outcome == .ok:
+            self.qrPresentation?.revokeAll()
+            self.responseDisplayId = nil
+            self.accountDisplayId = nil
+            result(["version": 1, "id": id, "status": "removed"])
+          case .success(let attempt):
+            let failure = IOSMultiWalletStore.failure(for: attempt.outcome)
+            result(Self.flutterError(code: failure.channelCode,
+              message: "The selected wallet was not removed."))
+          case .failure(.cancelled):
+            result(["version": 1, "id": id, "status": "cancelled"])
+          case .failure(let failure):
+            result(Self.flutterError(code: failure.channelCode,
+              message: "The selected wallet was not removed."))
+          }
+        }
         return
       }
       guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault,
@@ -2083,7 +2156,17 @@ final class NativeBridge {
               walletPasscodeChangeRequestId == id else {
           result(["version": 1, "id": id, "status": "cancelled"]); return
         }
-        flow.cancel { result(["version": 1, "id": id, "status": "cancelled"]) }
+        flow.cancelReporting { outcome in
+          switch outcome {
+          case .success:
+            result(["version": 1, "id": id, "status": "changed"])
+          case .failure(.cancelled):
+            result(["version": 1, "id": id, "status": "cancelled"])
+          case .failure(let failure):
+            result(Self.flutterError(code: failure.channelCode,
+              message: "Passcode change did not complete."))
+          }
+        }
         return
       }
       guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault,
@@ -3315,6 +3398,7 @@ final class NativeBridge {
         let context = LAContext()
         defer { context.invalidate() }
         context.touchIDAuthenticationAllowableReuseDuration = 0
+        context.localizedReason = IOSNativeCopy.unlockWalletAuthenticationReason
         outcome = .success(try self.multiWallet.updateSelectedPresentation(
           name: name ?? existing.name, avatar: avatar ?? existing.avatar,
           context: context, current: current))

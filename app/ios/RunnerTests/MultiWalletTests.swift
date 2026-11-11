@@ -11,6 +11,8 @@ private final class MultiWalletRoot64Keychain: IOSVaultKeychain {
   private var record: Data?
   private var metadata: [String: Any]?
   var onCopy: (() -> Void)?
+  var protectedCopyFailure: OSStatus?
+  private(set) var protectedCopyCount = 0
 
   var root: Data? { record }
 
@@ -38,7 +40,9 @@ private final class MultiWalletRoot64Keychain: IOSVaultKeychain {
       return (errSecItemNotFound, nil)
     }
     if values[kSecReturnData as String] as? Bool == true {
+      protectedCopyCount += 1
       onCopy?()
+      if let protectedCopyFailure { return (protectedCopyFailure, nil) }
       metadata[kSecValueData as String] = record as CFData
     }
     return (errSecSuccess, metadata as CFDictionary)
@@ -67,7 +71,7 @@ final class MultiWalletTests: XCTestCase {
   /// The Simulator does not expose NSFileProtectionKey. Keep production
   /// verification unchanged while still exercising real modes and backup flags.
   private func files(_ directory: URL) -> IOSWalletFiles {
-    IOSWalletFiles(directory: directory, testProtectionVerification: { location in
+    let files = IOSWalletFiles(directory: directory, testProtectionVerification: { location in
       let attributes = try FileManager.default.attributesOfItem(atPath: location.path)
       var isDirectory: ObjCBool = false
       guard FileManager.default.fileExists(atPath: location.path, isDirectory: &isDirectory),
@@ -76,10 +80,21 @@ final class MultiWalletTests: XCTestCase {
         throw IOSVaultFailure.corrupt
       }
     })
+    files.testFullSync = { _ in 0 }
+    return files
   }
 
   private func descendants(_ view: UIView) -> [UIView] {
     [view] + view.subviews.flatMap(descendants)
+  }
+
+  func testColdUnlockControllerRegistersFontsBeforeConstructingLabels() {
+    let controller = IOSWalletPINViewController(purpose: .unlock) { _ in }
+
+    XCTAssertNoThrow(controller.loadViewIfNeeded())
+    XCTAssertTrue(
+      descendants(controller.view).contains { $0 is IOSNativeTextLabel },
+      "Cold unlock must construct the native label after registering bundled fonts")
   }
 
   private func onMain<T>(_ body: () -> T) -> T {
@@ -100,8 +115,13 @@ final class MultiWalletTests: XCTestCase {
     window.rootViewController = presenter
     window.windowLevel = .normal + 1
     window.makeKeyAndVisible()
-    presenter.present(controller, animated: false)
-    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    var presentationCompleted = false
+    presenter.present(controller, animated: false) { presentationCompleted = true }
+    let deadline = Date().addingTimeInterval(1)
+    while (!presentationCompleted || controller.viewIfLoaded?.window == nil), Date() < deadline {
+      _ = RunLoop.main.run(mode: .default, before: min(deadline, Date().addingTimeInterval(0.01)))
+    }
+    XCTAssertTrue(presentationCompleted)
     XCTAssertNotNil(controller.viewIfLoaded?.window)
     testWindows.append(window)
   }
@@ -208,10 +228,10 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(attempts, 0)
   }
 
-  func testPINAttemptCancellationWaitsForAcceptedWorkerAndSuppressesLateSuccess() {
+  func testPINAttemptCancellationReportsLateDurableMutationAsSuccess() {
     let started = expectation(description: "worker started")
     let delivered = expectation(description: "cancelled result")
-    let drained = expectation(description: "cleanup drained")
+    let cancellationReported = expectation(description: "cancellation reports durable result")
     let allowReturn = DispatchSemaphore(value: 0)
     var presented: IOSWalletPINViewController?
     var cleanupReturned = false
@@ -227,15 +247,19 @@ final class MultiWalletTests: XCTestCase {
       })
 
     flow.start { result in
-      if case .failure(.cancelled) = result { delivered.fulfill() }
-      else { XCTFail("A revoked worker must not publish success") }
+      XCTAssertEqual(try? result.get().outcome, .ok)
+      delivered.fulfill()
     }
     enter([1, 2, 3, 4, 5, 6], in: presented!)
     wait(for: [started], timeout: 1)
-    flow.cancel { cleanupReturned = true; drained.fulfill() }
+    flow.cancelReporting { result in
+      cleanupReturned = true
+      XCTAssertEqual(try? result.get().outcome, .ok)
+      cancellationReported.fulfill()
+    }
     XCTAssertFalse(cleanupReturned)
     allowReturn.signal()
-    wait(for: [delivered, drained], timeout: 2)
+    wait(for: [delivered, cancellationReported], timeout: 2)
     XCTAssertTrue(cleanupReturned)
   }
 
@@ -415,6 +439,24 @@ final class MultiWalletTests: XCTestCase {
     }
   }
 
+  func testFullSyncFailureFailsClosedWithoutFsyncFallback() throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-full-sync-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let files = self.files(directory)
+    var calls = 0
+    files.testFullSync = { _ in calls += 1; return -1 }
+    var document = Data(repeating: 0x71, count: IOSWalletFiles.documentBytes)
+    let storeID = Data(repeating: 0x17, count: 16)
+    document.replaceSubrange(12..<28, with: storeID)
+
+    XCTAssertThrowsError(try files.createDocument(document, storeId: storeID)) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+    }
+    XCTAssertEqual(calls, 1)
+    XCTAssertNil(try files.snapshot().document)
+  }
+
   func testClassifiesAllFiveRootAndDocumentOrphanStates() throws {
     func directory() -> URL {
       FileManager.default.temporaryDirectory
@@ -555,6 +597,59 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(malformedStore.observation().state, .corrupt)
   }
 
+  func testUnusableUnclaimedRootIsReplacedButDocumentIsNeverOverwritten() throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-unusable-root-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let keychain = MultiWalletRoot64Keychain()
+    let files = self.files(directory)
+    let store = IOSMultiWalletStore(files: files, roots: IOSWalletRootStore(keychain: keychain))
+    let generated = try IOSWalletNative.call(0)
+    defer { generated.close() }
+    let storeID = try generated.withExtra {
+      Data(bytes: try XCTUnwrap($0.baseAddress).advanced(by: 16), count: 16)
+    }
+    try files.prepareRoot(storeId: storeID)
+    try files.finishRoot(storeId: storeID)
+    _ = try store.roots.add(generated)
+    let unusableRoot = try XCTUnwrap(keychain.root)
+    keychain.protectedCopyFailure = errSecItemNotFound
+
+    try store.prepareEmptyStore()
+    XCTAssertEqual(try store.state(), .both)
+    XCTAssertNotEqual(keychain.root, unusableRoot)
+
+    let durable = try files.snapshot()
+    let durableRoot = keychain.root
+    keychain.protectedCopyFailure = errSecItemNotFound
+    try store.prepareEmptyStore()
+    XCTAssertEqual(try files.snapshot(), durable)
+    XCTAssertEqual(keychain.root, durableRoot,
+      "A present document must prevent root removal or replacement")
+  }
+
+  func testFailedFirstDocumentWriteRetriesWithAuthenticatedExactRootRead() throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-first-write-retry-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let keychain = MultiWalletRoot64Keychain()
+    let files = self.files(directory)
+    let store = IOSMultiWalletStore(files: files, roots: IOSWalletRootStore(keychain: keychain))
+    var writes = 0
+    files.testStage = { stage in
+      guard case .written = stage else { return }
+      writes += 1
+      if writes == 3 { throw IOSVaultFailure.storage }
+    }
+    XCTAssertThrowsError(try store.prepareEmptyStore())
+    let retainedRoot = try XCTUnwrap(keychain.root)
+    files.testStage = nil
+
+    XCTAssertNoThrow(try store.prepareEmptyStore())
+    XCTAssertEqual(try store.state(), .both)
+    XCTAssertEqual(keychain.root, retainedRoot)
+  }
+
   func testAuthenticatedReadbackReconcilesSharedWriterUncertainty() throws {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("multi-wallet-reconcile-\(UUID().uuidString)", isDirectory: true)
@@ -661,6 +756,19 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(dots.count, 6)
   }
 
+  func testCaptureTraitChangeConcealsAndRetiresPINKeypad() {
+    let retired = expectation(description: "capture retires PIN keypad")
+    let controller = IOSWalletPINViewController(purpose: .unlock) { result in
+      if case .failure(.screenCaptureActive) = result { retired.fulfill() }
+      else { XCTFail("Capture must retire the PIN keypad") }
+    }
+    controller.loadViewIfNeeded()
+    controller.testDisplaySafety = { false }
+    controller.testCaptureTraitChanged()
+    wait(for: [retired], timeout: 1)
+    XCTAssertTrue(controller.view.subviews.last?.accessibilityElementsHidden == true)
+  }
+
   func testPasscodeChangeCancellationReleasesOldAuthorizationAfterWorkerDrain() {
     let oldPrompt = expectation(description: "old PIN")
     let newPrompt = expectation(description: "new PIN")
@@ -691,6 +799,55 @@ final class MultiWalletTests: XCTestCase {
     flow.cancel { drained.fulfill() }
     wait(for: [terminal, drained], timeout: 2)
     XCTAssertEqual(released, authorization)
+  }
+
+  func testPasscodeChangeCancellationDuringOldAuthenticationReleasesLateAuthorization() {
+    let oldPrompt = expectation(description: "old PIN")
+    let workerStarted = expectation(description: "old authentication started")
+    let terminal = expectation(description: "terminal cancellation")
+    let cancellationReported = expectation(description: "cancel reports cancellation")
+    let released = expectation(description: "late old authorization released")
+    let allowReturn = DispatchSemaphore(value: 0)
+    let authorization = Data(repeating: 0xD7, count: 32)
+    var controllers: [IOSWalletPINViewController] = []
+    var releaseCalls = 0
+    let flow = IOSWalletPasscodeChangeFlow(
+      worker: DispatchQueue(label: "multi-wallet-change-old-auth-cancel"),
+      presenter: { controller in
+        controllers.append(controller)
+        oldPrompt.fulfill()
+      },
+      oldAttempt: { _, _, current in
+        workerStarted.fulfill()
+        _ = allowReturn.wait(timeout: .now() + 2)
+        XCTAssertFalse(current())
+        return IOSWalletAttemptResult(
+          outcome: .ok, delayMilliseconds: 0, continuation: authorization)
+      },
+      newAttempt: { _, _, _ in
+        XCTFail("A cancelled old-PIN authentication must not start the new-PIN worker")
+        throw IOSVaultFailure.storage
+      },
+      release: { token in
+        releaseCalls += 1
+        XCTAssertEqual(token, authorization)
+        released.fulfill()
+      })
+    flow.start { outcome in
+      if case .failure(.cancelled) = outcome { terminal.fulfill() }
+      else { XCTFail("Old-PIN authentication alone must never report a changed passcode") }
+    }
+    wait(for: [oldPrompt], timeout: 1)
+    enter([1, 2, 3, 4, 5, 6], in: controllers[0])
+    wait(for: [workerStarted], timeout: 1)
+    flow.cancelReporting { outcome in
+      if case .failure(.cancelled) = outcome { cancellationReported.fulfill() }
+      else { XCTFail("Cancellation must not report a change before the new-PIN commit") }
+    }
+    allowReturn.signal()
+    wait(for: [terminal, cancellationReported, released], timeout: 2)
+    XCTAssertEqual(releaseCalls, 1)
+    XCTAssertEqual(controllers.count, 1)
   }
 
   func testPasscodeChangeCancellationDoesNotHideDurableStorageFailure() {
@@ -735,6 +892,51 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [terminal, drained], timeout: 2)
   }
 
+  func testPasscodeChangeCancellationReportsLateDurableSuccess() {
+    let oldPrompt = expectation(description: "old PIN")
+    let setPrompt = expectation(description: "set PIN")
+    let confirmPrompt = expectation(description: "confirm PIN")
+    let workerStarted = expectation(description: "change worker started")
+    let terminal = expectation(description: "terminal success")
+    let cancellationReported = expectation(description: "cancel reports success")
+    let allowReturn = DispatchSemaphore(value: 0)
+    let authorization = Data(repeating: 0xC7, count: 32)
+    var controllers: [IOSWalletPINViewController] = []
+    let flow = IOSWalletPasscodeChangeFlow(
+      worker: DispatchQueue(label: "multi-wallet-change-late-success"),
+      presenter: { controller in
+        controllers.append(controller)
+        [oldPrompt, setPrompt, confirmPrompt][controllers.count - 1].fulfill()
+      },
+      oldAttempt: { _, _, _ in
+        IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: authorization)
+      },
+      newAttempt: { _, _, current in
+        workerStarted.fulfill()
+        _ = allowReturn.wait(timeout: .now() + 2)
+        XCTAssertFalse(current())
+        return IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: Data())
+      },
+      release: { _ in XCTFail("Committed authorization must not be cancelled") })
+    flow.start { outcome in
+      if case .success = outcome { terminal.fulfill() }
+      else { XCTFail("Durable passcode change must report success") }
+    }
+    wait(for: [oldPrompt], timeout: 1)
+    enter([1, 2, 3, 4, 5, 6], in: controllers[0])
+    wait(for: [setPrompt], timeout: 2)
+    enter([6, 5, 4, 3, 2, 1], in: controllers[1])
+    wait(for: [confirmPrompt], timeout: 1)
+    enter([6, 5, 4, 3, 2, 1], in: controllers[2])
+    wait(for: [workerStarted], timeout: 1)
+    flow.cancelReporting { outcome in
+      if case .success = outcome { cancellationReported.fulfill() }
+      else { XCTFail("Cancellation callback must report the durable change") }
+    }
+    allowReturn.signal()
+    wait(for: [terminal, cancellationReported], timeout: 2)
+  }
+
   func testActualBackgroundInvokesMultiWalletLockToClearSelection() {
     let locked = expectation(description: "multi-wallet selected cache locked")
     let admission = IOSRustAdmission()
@@ -747,7 +949,43 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [locked], timeout: 2)
   }
 
-  func testRecoveryDuplicateRetriesBeforeDraftConsumptionThenFinishesWithAuthorization() {
+  func testForegroundCannotAdmitMultiWalletWorkUntilBackgroundLockDrains() {
+    let lockStarted = expectation(description: "background multi-wallet lock started")
+    let lockFinished = expectation(description: "background multi-wallet lock finished")
+    let allowLockToFinish = DispatchSemaphore(value: 0)
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(admission: admission)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission)
+    var resumeNotifications = 0
+    let resumeObserver = NotificationCenter.default.addObserver(
+      forName: NativeBridge.custodyResumed, object: nil, queue: .main
+    ) { _ in resumeNotifications += 1 }
+    defer { NotificationCenter.default.removeObserver(resumeObserver) }
+    bridge.testMultiWalletBackgroundLockDidFinish = { lockFinished.fulfill() }
+    bridge.testMultiWalletBackgroundLock = {
+      lockStarted.fulfill()
+      _ = allowLockToFinish.wait(timeout: .now() + 2)
+    }
+
+    onMain { bridge.resetSensitiveState() }
+    wait(for: [lockStarted], timeout: 1)
+    onMain {
+      bridge.didBecomeActive()
+      XCTAssertTrue(bridge.testMultiWalletBackgroundLockIsPending,
+        "Foreground must not reopen native wallet admission before the old Root64 lock drains")
+      XCTAssertEqual(resumeNotifications, 0,
+        "Existing custody owners must not resume before the old Root64 lock drains")
+    }
+
+    allowLockToFinish.signal()
+    wait(for: [lockFinished], timeout: 1)
+    onMain {
+      XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
+      XCTAssertEqual(resumeNotifications, 1)
+    }
+  }
+
+  func testRecoveryDuplicateRetriesBeforeDurableDraftAddition() {
     let gate = IOSVaultStorageGate()
     let owner = try! gate.reserveOwner()
     defer { owner.close() }
@@ -756,7 +994,6 @@ final class MultiWalletTests: XCTestCase {
     var controllers: [IOSWalletPINViewController] = []
     var checks = 0
     var finishes = 0
-    var receivedAuthorization = Data()
     let committer = IOSMultiWalletRecoveryCommitter(
       storageOwner: owner,
       worker: DispatchQueue(label: "multi-wallet-recovery-retry"),
@@ -769,21 +1006,14 @@ final class MultiWalletTests: XCTestCase {
         return controller
       },
       prepareStore: {},
-      checkPIN: { _, current in
+      addDraft: { _, _, _, current in
         XCTAssertTrue(current())
         checks += 1
         if checks == 1 {
           XCTAssertEqual(finishes, 0, "Duplicate checking must not consume the draft")
           return IOSWalletAttemptResult(outcome: .duplicate, delayMilliseconds: 0, continuation: Data())
         }
-        return IOSWalletAttemptResult(
-          outcome: .ok, delayMilliseconds: 0,
-          continuation: Data(repeating: 0xA5, count: 32))
-      },
-      finishDraft: { _, _, authorization, current in
-        XCTAssertTrue(current())
         finishes += 1
-        receivedAuthorization = authorization
         return IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: Data())
       },
       cleanupLock: {})
@@ -813,7 +1043,6 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [completed], timeout: 2)
     XCTAssertEqual(checks, 2)
     XCTAssertEqual(finishes, 1)
-    XCTAssertEqual(receivedAuthorization, Data(repeating: 0xA5, count: 32))
   }
 
   func testRecoveryCancellationAbortsDraftLocksSelectionAndDrainsOwnerUse() {
@@ -834,8 +1063,10 @@ final class MultiWalletTests: XCTestCase {
         controller = value; prompt.fulfill(); return value
       },
       prepareStore: {},
-      checkPIN: { _, _ in XCTFail("Cancelled PIN must not probe"); throw IOSVaultFailure.storage },
-      finishDraft: { _, _, _, _ in XCTFail("Cancelled draft must not finish"); throw IOSVaultFailure.storage },
+      addDraft: { _, _, _, _ in
+        XCTFail("Cancelled draft must not be authorized")
+        throw IOSVaultFailure.storage
+      },
       cleanupLock: { locks += 1 },
       abortDraft: { _ in aborts += 1; return 0 })
     let answers = [UInt8](repeating: 2, count: 6)
@@ -857,6 +1088,156 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(locks, 1)
     owner.close()
     XCTAssertNoThrow(try gate.reserveOwner().close())
+  }
+
+  func testRecoveryAuthenticationCancellationKeepsExactDraftRetryable() {
+    let gate = IOSVaultStorageGate()
+    let owner = try! gate.reserveOwner()
+    defer { owner.close() }
+    let prompts = (0..<4).map { expectation(description: "PIN prompt \($0)") }
+    let completed = expectation(description: "recovery completed after auth retry")
+    var controllers: [IOSWalletPINViewController] = []
+    var additions = 0
+    var aborts = 0
+    let committer = IOSMultiWalletRecoveryCommitter(
+      storageOwner: owner,
+      worker: DispatchQueue(label: "multi-wallet-recovery-auth-retry"),
+      presentPIN: { purpose, feedback, completion in
+        let controller = IOSWalletPINViewController(
+          purpose: purpose, feedback: feedback, completion: completion)
+        controllers.append(controller)
+        prompts[controllers.count - 1].fulfill()
+        return controller
+      },
+      prepareStore: {},
+      addDraft: { _, _, _, current in
+        XCTAssertTrue(current())
+        additions += 1
+        if additions == 1 { throw IOSVaultFailure.authenticationCancelled }
+        return IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: Data())
+      },
+      cleanupLock: {},
+      abortDraft: { _ in aborts += 1; return 0 })
+    let answers = [UInt8](repeating: 3, count: 6)
+    XCTAssertTrue(answers.withUnsafeBytes {
+      committer.protectRecovery(
+        token: VaultNativeToken(), answers: $0,
+        deadline: IOSMonotonicClock.now() + 30) { result in
+          if case .failure(let failure) = result { XCTFail("Unexpected failure: \(failure)") }
+          completed.fulfill()
+        }
+    })
+    wait(for: [prompts[0]], timeout: 1)
+    enter([1, 2, 3, 4, 5, 6], in: controllers[0])
+    wait(for: [prompts[1]], timeout: 1)
+    enter([1, 2, 3, 4, 5, 6], in: controllers[1])
+    wait(for: [prompts[2]], timeout: 2)
+    XCTAssertEqual(aborts, 0, "Authentication cancellation must retain the draft")
+    enter([1, 2, 3, 4, 5, 6], in: controllers[2])
+    wait(for: [prompts[3]], timeout: 1)
+    enter([1, 2, 3, 4, 5, 6], in: controllers[3])
+    wait(for: [completed], timeout: 2)
+    XCTAssertEqual(additions, 2)
+    XCTAssertEqual(aborts, 0)
+  }
+
+  func testRecoverySafePrecommitStorageFailureRetriesSameExactDraftOwner() throws {
+    try assertRecoverySafePrecommitStorageFailureRetriesSameExactDraftOwner(failingWrite: 1)
+    try assertRecoverySafePrecommitStorageFailureRetriesSameExactDraftOwner(failingWrite: 4)
+  }
+
+  private func assertRecoverySafePrecommitStorageFailureRetriesSameExactDraftOwner(
+    failingWrite: Int
+  ) throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-recovery-precommit-retry-\(UUID().uuidString)",
+                              isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let walletFiles = files(directory)
+    let keychain = MultiWalletRoot64Keychain()
+    let store = IOSMultiWalletStore(
+      files: walletFiles, roots: IOSWalletRootStore(keychain: keychain))
+    try store.prepareEmptyStore()
+
+    var indices = Data(repeating: 0, count: 48)
+    indices[47] = 102
+    let draft = indices.withUnsafeBytes { vault_custody_restore($0.baseAddress, $0.count) }
+    XCTAssertEqual(draft.status, 0)
+    let exactDraft = withUnsafeBytes(of: draft.lease) { Data($0) }
+    let gate = IOSVaultStorageGate()
+    let owner = try gate.reserveOwner()
+    defer { owner.close() }
+    let prompts = (0..<4).map {
+      expectation(description: "PIN prompt \($0), failing write \(failingWrite)")
+    }
+    let completed = expectation(
+      description: "same draft completed after safe precommit retry \(failingWrite)")
+    var controllers: [IOSWalletPINViewController] = []
+    var writes = 0
+    var failedPrecommit = false
+    var seenDrafts: [Data] = []
+    var aborts = 0
+    walletFiles.testStage = { stage in
+      guard case .written = stage else { return }
+      writes += 1
+      if writes == failingWrite && !failedPrecommit {
+        failedPrecommit = true
+        throw IOSVaultFailure.storage
+      }
+    }
+    let committer = IOSMultiWalletRecoveryCommitter(
+      storageOwner: owner,
+      worker: DispatchQueue(label: "multi-wallet-recovery-precommit-retry"),
+      presentPIN: { purpose, feedback, completion in
+        XCTAssertEqual(purpose, controllers.count.isMultiple(of: 2) ? .set : .confirm)
+        XCTAssertEqual(feedback, .none)
+        let controller = IOSWalletPINViewController(
+          purpose: purpose, feedback: feedback, completion: completion)
+        controllers.append(controller)
+        prompts[controllers.count - 1].fulfill()
+        return controller
+      },
+      prepareStore: {},
+      addDraft: { pin, proof, token, current in
+        seenDrafts.append(withUnsafeBytes(of: token) { Data($0) })
+        let context = LAContext()
+        context.touchIDAuthenticationAllowableReuseDuration = 0
+        context.localizedReason = IOSNativeCopy.unlockWalletAuthenticationReason
+        defer { context.invalidate() }
+        return try store.addDraft(
+          pin: pin, draftToken: token, answers: proof,
+          metadata: proof.additionMetadata, context: context, current: current)
+      },
+      cleanupLock: { try store.lock() },
+      abortDraft: { token in
+        aborts += 1
+        return vault_custody_abort(token)
+      })
+    let answers = IOSVaultAnswers.restoredDraft()
+    XCTAssertTrue(committer.completeRestoredDraft(
+      token: draft.lease, deadline: IOSMonotonicClock.now() + 30) { result in
+        if case .failure(let failure) = result { XCTFail("Unexpected failure: \(failure)") }
+        completed.fulfill()
+      })
+
+    wait(for: [prompts[0]], timeout: 1)
+    enter([1, 2, 3, 4, 5, 6], in: controllers[0])
+    wait(for: [prompts[1]], timeout: 1)
+    enter([1, 2, 3, 4, 5, 6], in: controllers[1])
+    wait(for: [prompts[2]], timeout: 4)
+    XCTAssertTrue(failedPrecommit)
+    XCTAssertEqual(aborts, 0)
+    XCTAssertEqual(seenDrafts, [exactDraft])
+
+    enter([1, 2, 3, 4, 5, 6], in: controllers[2])
+    wait(for: [prompts[3]], timeout: 1)
+    enter([1, 2, 3, 4, 5, 6], in: controllers[3])
+    wait(for: [completed], timeout: 6)
+    XCTAssertEqual(seenDrafts, [exactDraft, exactDraft])
+    XCTAssertEqual(aborts, 0)
+    XCTAssertTrue(try walletFiles.startupHint())
   }
 
   func testActualCABIAndIOSWalletFilesPreserveOtherWalletAfterSelectedDeletion() throws {
@@ -937,27 +1318,103 @@ final class MultiWalletTests: XCTestCase {
       kind: .unlock, pin: secondPIN, context: LAContext(), current: { true })
     assertOK(openedRemaining)
     XCTAssertEqual(keychain.root, originalRoot)
+    let admission = IOSRustAdmission()
+    let bridge = NativeBridge(
+      testVault: IOSVaultCoordinator(admission: admission), admission: admission,
+      testMultiWallet: store)
+    XCTAssertNoThrow(try bridge.testLockMultiWalletForRecoveryEntry())
+    XCTAssertThrowsError(try store.selectedPresentation(),
+      "Recovery entry must explicitly clear the selected Root64 wallet")
+
+    var recoveryIndices = Data(repeating: 0, count: 48)
+    recoveryIndices[47] = 102
+    let recoveryDraft = recoveryIndices.withUnsafeBytes {
+      vault_custody_restore($0.baseAddress, $0.count)
+    }
+    XCTAssertEqual(recoveryDraft.status, 0)
+    let addedAfterEntry = try store.addDraft(
+      pin: pin([3, 1, 4, 1, 5, 9]), draftToken: recoveryDraft.lease,
+      answers: IOSVaultAnswers.restoredDraft(), metadata: metadata,
+      context: LAContext(), current: { true })
+    assertOK(addedAfterEntry)
+    XCTAssertTrue(try walletFiles.startupHint(),
+      "The recovery-entry lock must allow the actual draft addition without a test-only lock")
   }
 
-  func testProtectedRootReadSurvivesTemporaryInactivityButBackgroundStillLocks() throws {
+  func testActualDraftAdditionUsesOneRootReadAndRetriesAfterAuthenticationCancellation() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-draft-add-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let keychain = MultiWalletRoot64Keychain()
+    let store = IOSMultiWalletStore(
+      files: files(directory), roots: IOSWalletRootStore(keychain: keychain))
+    try store.prepareEmptyStore()
+    var indices = Data(repeating: 0, count: 48)
+    indices[47] = 102
+    let draft = indices.withUnsafeBytes { vault_custody_restore($0.baseAddress, $0.count) }
+    XCTAssertEqual(draft.status, 0)
+    let answers = IOSVaultAnswers.restoredDraft()
+    let passcode = pin([1, 2, 3, 4, 5, 6])
+    keychain.protectedCopyFailure = errSecUserCanceled
+
+    XCTAssertThrowsError(try store.addDraft(
+      pin: passcode, draftToken: draft.lease, answers: answers,
+      metadata: Data([2]) + Data("2026-11".utf8), context: LAContext(),
+      current: { true })) { error in
+        XCTAssertEqual(error as? IOSVaultFailure, .authenticationCancelled)
+      }
+    XCTAssertEqual(keychain.protectedCopyCount, 1)
+    keychain.protectedCopyFailure = nil
+
+    let added = try store.addDraft(
+      pin: passcode, draftToken: draft.lease, answers: answers,
+      metadata: Data([2]) + Data("2026-11".utf8), context: LAContext(),
+      current: { true })
+    assertOK(added)
+    XCTAssertEqual(keychain.protectedCopyCount, 2,
+      "Each addition attempt must perform exactly one fresh Root64 read")
+    XCTAssertTrue(try store.files.startupHint())
+  }
+
+  func testSelectedPayloadHandoffEndsAfterKeychainCopyAndBorrowedPayloadLivesThroughBody() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
     let keychain = MultiWalletRoot64Keychain()
     let handoff = IOSWalletRootReadHandoff()
     let roots = IOSWalletRootStore(keychain: keychain, protectedReadHandoff: handoff)
-    let generated = try IOSWalletNative.call(0)
-    defer { generated.close() }
-    XCTAssertEqual(try roots.add(generated).count, 16)
-
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("multi-wallet-root-handoff-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = IOSMultiWalletStore(files: files(directory), roots: roots)
+    try store.prepareEmptyStore()
+    let walletPIN = pin([1, 2, 3, 4, 5, 6])
+    let authorization = try store.perform(
+      kind: .add, pin: walletPIN, context: LAContext(), current: { true })
+    assertOK(authorization)
+    let fixture = try publicFixturePayload()
+    let added = try fixture.withUnsafeBytes { bytes in
+      try store.finishAddition(
+        authorization: authorization.continuation,
+        material: bytes.bindMemory(to: UInt8.self),
+        metadata: Data([2]) + Data("2026-11".utf8),
+        context: LAContext(), current: { true })
+    }
+    assertOK(added)
+    try store.lock()
+    assertOK(try store.perform(
+      kind: .unlock, pin: walletPIN, context: LAContext(), current: { true }))
+
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(admission: admission)
     let bridge = NativeBridge(
       testVault: coordinator, admission: admission, testMultiWallet: store)
     let protectedCopyStarted = expectation(description: "protected Root64 copy started")
+    let rootBodyStarted = expectation(description: "root body started")
     let protectedCopyReturned = expectation(description: "protected Root64 copy returned")
     let allowCopyToReturn = DispatchSemaphore(value: 0)
+    let allowBodyToReturn = DispatchSemaphore(value: 0)
     keychain.onCopy = {
       protectedCopyStarted.fulfill()
       _ = allowCopyToReturn.wait(timeout: .now() + 5)
@@ -967,8 +1424,13 @@ final class MultiWalletTests: XCTestCase {
     var readFailure: Error?
     DispatchQueue.global(qos: .userInitiated).async {
       do {
-        try roots.withFreshRoot(context: LAContext()) { root in
-          XCTAssertEqual(root.count, IOSWalletRootQueries.recordBytes)
+        try store.withSelectedPayload(context: LAContext(), current: { true }) { payload in
+          XCTAssertEqual(payload.count, IOSVaultQueries.payloadBytes)
+          XCTAssertEqual(vault_custody_validate(payload.baseAddress, payload.count), 0)
+          rootBodyStarted.fulfill()
+          _ = allowBodyToReturn.wait(timeout: .now() + 5)
+          XCTAssertEqual(vault_custody_validate(payload.baseAddress, payload.count), 0,
+            "The borrowed selected payload must remain valid through the complete body")
         }
       } catch {
         readFailure = error
@@ -985,6 +1447,12 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(decisions, [true],
       "Only the exact in-flight Root64 Keychain copy receives temporary-inactivity handoff")
     allowCopyToReturn.signal()
+    wait(for: [rootBodyStarted], timeout: 2)
+    XCTAssertFalse(handoff.isInFlight,
+      "Signing and phrase work after the Keychain copy must not retain authentication handoff")
+    onMain { bridge.willResignActive() }
+    XCTAssertEqual(decisions, [true, false])
+    allowBodyToReturn.signal()
     wait(for: [protectedCopyReturned], timeout: 5)
     XCTAssertNil(readFailure)
     XCTAssertFalse(handoff.isInFlight)
@@ -994,7 +1462,7 @@ final class MultiWalletTests: XCTestCase {
       bridge.didBecomeActive()
       bridge.willResignActive()
     }
-    XCTAssertEqual(decisions, [true, false],
+    XCTAssertEqual(decisions, [true, false, false],
       "A completed read, queued work, or retained flow must not broaden the handoff")
 
     let backgroundLocked = expectation(description: "actual background locks multi-wallet selection")

@@ -1010,10 +1010,16 @@ private final class IOSVaultStore {
   }
 
   #if DEBUG
-  init(testKeychain: IOSVaultKeychain, sessions: IOSVaultNativeSessions, expectations: IOSVaultExpectations) {
+  init(
+    testKeychain: IOSVaultKeychain,
+    sessions: IOSVaultNativeSessions,
+    expectations: IOSVaultExpectations,
+    testMultiWallet: IOSMultiWalletStore? = nil
+  ) {
     keychain = testKeychain; self.sessions = sessions
     self.expectations = expectations
-    multiWallet = IOSMultiWalletStore(roots: IOSWalletRootStore(keychain: testKeychain))
+    multiWallet = testMultiWallet ?? IOSMultiWalletStore(
+      roots: IOSWalletRootStore(keychain: testKeychain))
     self.network = .mainnet
   }
   #endif
@@ -1172,8 +1178,9 @@ private final class IOSVaultStore {
         endRead()
       }
       do {
-        return try multiWallet.withSelectedPayload(context: context, current: isCurrent) { payload in
-          defer { finishRead() }
+        return try multiWallet.withSelectedPayload(
+          context: context, current: isCurrent, protectedReadCompleted: finishRead
+        ) { payload in
           diagnostics?.mark("protected-postcheck")
           diagnostics?.mark("protected-payload")
           guard payload.count == IOSVaultQueries.payloadBytes,
@@ -1872,6 +1879,17 @@ final class IOSVaultAnswers {
       : vault_custody_confirm(token, pointer, count))
   }
 
+  func withDraftAnswers<T>(
+    _ body: (UnsafeBufferPointer<UInt8>) throws -> T
+  ) rethrows -> T {
+    lock.lock()
+    defer { lock.unlock() }
+    if restored {
+      return try body(UnsafeBufferPointer(start: nil, count: 0))
+    }
+    return try body(UnsafeBufferPointer(start: pointer, count: count))
+  }
+
   func erase() {
     lock.lock()
     _ = memset_s(pointer, count, 0, count)
@@ -2287,7 +2305,8 @@ final class IOSVaultCoordinator {
        beforeReviewScanAdoption: (() -> Void)? = nil,
        beforeReviewDelivery: (() -> Void)? = nil, beforeScanTransferDrain: (() -> Void)? = nil,
        beforeAddressDelivery: (() -> Void)? = nil,
-       capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)? = nil) {
+       capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)? = nil,
+       testMultiWallet: IOSMultiWalletStore? = nil) {
     self.admission = admission
     self.storageGate = storageGate
     self.now = now
@@ -2300,8 +2319,9 @@ final class IOSVaultCoordinator {
     self.beforeAddressDelivery = beforeAddressDelivery
     self.beforeScanTransferDrain = beforeScanTransferDrain
     self.capturePassphraseAttemptDelivery = capturePassphraseAttemptDelivery
-    store = IOSVaultStore(testKeychain: testKeychain, sessions: nativeSessions,
-                          expectations: testExpectations)
+    store = IOSVaultStore(
+      testKeychain: testKeychain, sessions: nativeSessions,
+      expectations: testExpectations, testMultiWallet: testMultiWallet)
     creationReconciled = reconcileCreationAtStartup()
   }
   #endif
