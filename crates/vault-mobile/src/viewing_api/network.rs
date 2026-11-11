@@ -287,7 +287,6 @@ pub unsafe extern "C" fn vault_network_switch_begin(
         let requires_read =
             identity.is_none() || (owner.active_hidden.is_some() && hidden_identity.is_none());
         let token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
-        owner.network.expired = None;
         owner.network.pending = Some(PendingSwitch {
             token: Zeroizing::new(token),
             opened_at: Instant::now(),
@@ -509,12 +508,11 @@ pub extern "C" fn vault_network_switch_cancel(token: VaultNativeToken) -> VaultN
     }
     catch_unwind(|| {
         let mut owner = healthy_lock()?;
-        if owner.network.pending.is_none()
-            && owner
-                .network
-                .expired
-                .as_ref()
-                .is_some_and(|old| **old == token.bytes)
+        if owner
+            .network
+            .expired
+            .as_ref()
+            .is_some_and(|old| **old == token.bytes)
         {
             owner.network.expired = None;
             return Ok(VaultNativeStatus::Ok);
@@ -846,6 +844,32 @@ mod tests {
         drop(owner);
         assert_eq!(
             vault_network_switch_cancel(target.token),
+            VaultNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn expired_cleanup_cannot_cancel_a_successor_switch() {
+        let _guard = crate::global_c_abi_test_guard();
+        let _mainnet = install_mainnet();
+        let old = begin(NetworkId::Testnet, &[1; 32]);
+        owner()
+            .lock()
+            .unwrap()
+            .network
+            .pending
+            .as_mut()
+            .unwrap()
+            .opened_at = Instant::now() - INSTALL_TIMEOUT;
+        let next = begin(NetworkId::Testnet, &[1; 32]);
+        assert_eq!(next.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            vault_network_switch_cancel(old.token),
+            VaultNativeStatus::Ok
+        );
+        assert!(check_pending(&healthy_lock().unwrap(), next.token).is_ok());
+        assert_eq!(
+            vault_network_switch_cancel(next.token),
             VaultNativeStatus::Ok
         );
     }

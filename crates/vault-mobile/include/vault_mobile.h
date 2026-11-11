@@ -156,7 +156,8 @@ typedef struct VaultNativeFinishResult {
  * Command 12 field 6 must equal the editor-captured selected session epoch.
  * Command 15: selected session epoch only (8-byte little-endian); no input fields.
  * These process-local epochs are not wallet IDs and do not survive Lock/reopen.
- * Command 12 fields: root,document,counter,empty,name UTF8,empty,session8,avatar byte.
+ * Command 12 fields: root,document,counter,empty,name UTF8,clock,session8,avatar byte.
+ * Its clock is required only for conservative recovery of an absent auxiliary counter.
  * Command 13 extra: store id[16] + selected wallet id[16], never other slots.
  * Native owner persists reservation before probe and both staged files before ACK.
  * Existing document/counter bytes must be supplied from post-fsync readback. */

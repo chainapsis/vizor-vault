@@ -1065,6 +1065,14 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     selection::rewrite_presentation(&action, &mut document, name, *avatar)?;
                 let write = document.prepare_write(&root)?;
                 let bytes = write.bytes().to_vec();
+                let counter = if f[2].is_empty() {
+                    // The auxiliary checkpoint is not custody. Rebuild only the
+                    // conservative maximum wait; never grant a fresh probe.
+                    AttemptBudget::restore(&root, None, document.occupied() != 0, clock(f[5])?)?
+                        .seal(&root)?
+                } else {
+                    f[2].to_vec()
+                };
                 let handle = token()?;
                 publish(
                     epoch,
@@ -1073,7 +1081,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                         remaining_delay_ms: 0,
                         original_document: f[1].to_vec(),
                         document: bytes.clone(),
-                        counter: f[2].to_vec(),
+                        counter: counter.clone(),
                         publication: Publication::Changed(
                             action,
                             replacement,
@@ -1085,7 +1093,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                         ),
                     }),
                 )?;
-                Ok(response(PENDING, 0, handle, f[2], &bytes, &[]))
+                Ok(response(PENDING, 0, handle, &counter, &bytes, &[]))
             })();
             if result.is_err() {
                 clear_claim(epoch);
@@ -2249,7 +2257,7 @@ mod tests {
                         &added.counter,
                         &[],
                         b"Public fixture",
-                        &[],
+                        &clock(),
                         &call(15, [&[]; 8]).extra,
                         &[2],
                     ],
@@ -2321,7 +2329,7 @@ mod tests {
                             &added.counter,
                             &[],
                             b"Public fixture",
-                            &[],
+                            &clock(),
                             &call(15, [&[]; 8]).extra,
                             &[2],
                         ],
@@ -2361,7 +2369,7 @@ mod tests {
                 &added.counter,
                 &[],
                 b"Public fixture",
-                &[],
+                &clock(),
                 &call(15, [&[]; 8]).extra,
                 &[2],
             ],
@@ -2508,7 +2516,7 @@ mod tests {
                 &added.counter,
                 &[],
                 b"name\t",
-                &[],
+                &clock(),
                 &call(15, [&[]; 8]).extra,
                 &[2],
             ],
@@ -2638,7 +2646,7 @@ mod tests {
                     &opened.counter,
                     &[],
                     b"Public fixture",
-                    &[],
+                    &clock(),
                     &[],
                     &[2]
                 ]
@@ -2864,6 +2872,63 @@ mod tests {
     }
 
     #[test]
+    fn presentation_write_recovers_missing_attempts_with_maximum_delay() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let session = call(15, [&[]; 8]).extra;
+        let prepared = call(
+            12,
+            [
+                &root,
+                &added.doc,
+                &[],
+                &[],
+                b"Public",
+                &clock(),
+                &session,
+                &[2],
+            ],
+        );
+        assert_eq!(prepared.code, PENDING);
+        assert_eq!(prepared.counter.len(), 128);
+        let done = call(
+            4,
+            [
+                &[],
+                &prepared.doc,
+                &prepared.counter,
+                &[],
+                &[],
+                &[],
+                &prepared.token,
+                &[],
+            ],
+        );
+        assert_eq!(done.code, OK);
+        call(6, [&[]; 8]);
+        let probe = call(
+            2,
+            [
+                &root,
+                &prepared.doc,
+                &prepared.counter,
+                &[],
+                &[],
+                &clock(),
+                &[],
+                &[1],
+            ],
+        );
+        assert_eq!(probe.code, DELAYED);
+        assert_eq!(probe.wait, vault_core::multi_wallet::FAILURE_DECAY_MS);
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
     fn addition_continuation_recovers_only_an_absent_auxiliary_checkpoint() {
         let _serial = crate::global_c_abi_test_guard();
         for absent in [true, false] {
@@ -2948,7 +3013,7 @@ mod tests {
                 &added.counter,
                 &[],
                 b"Old",
-                &[],
+                &clock(),
                 &old,
                 &[1],
             ],
@@ -2985,7 +3050,7 @@ mod tests {
                 &[],
                 &[],
                 b"Public fixture",
-                &[],
+                &clock(),
                 &call(15, [&[]; 8]).extra,
                 &[3],
             ],
