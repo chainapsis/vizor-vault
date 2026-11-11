@@ -976,7 +976,10 @@ void main() {
         await closing;
         await _flush();
 
-        expect(rig.app.stage, AppStage.shell);
+        expect(
+          rig.app.stage,
+          lifecycleClose ? AppStage.loading : AppStage.shell,
+        );
         expect(rig.app.unifiedScanFailureNotice, isNull);
         expect(rig.app.unified.terminalFailure, isNull);
         expect(rig.unified.cancellations, [rig.unified.session.id]);

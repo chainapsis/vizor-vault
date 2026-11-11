@@ -26,8 +26,9 @@ void main() {
   late RecordingPhraseService phrase;
   late RecordingSharedSpendService request;
   late RecordingAddressService address;
+  late RecordingWalletSelectionEvents walletSelections;
   late AppController app;
-  late bool viewingReady;
+  var retirementEpoch = 0;
 
   VaultInventory lockedInventory() => VaultInventory.fromNative({
     'version': 1,
@@ -46,21 +47,14 @@ void main() {
   setUp(() {
     signer = VaultController(CustodyObservationNative());
     vault = MemoryVaultService();
-    viewingReady = false;
-    vault.onInventory = () async {
-      if (!viewingReady) {
-        throw const NativeFailure('vault_authentication_required');
-      }
-      return lockedInventory();
-    };
-    vault.onInspect = () async {
-      viewingReady = true;
-      return lockedInventory();
-    };
+    // Occupancy is public; only the separate native entry can select a wallet.
+    vault.onInventory = () async => lockedInventory();
+    vault.onInspect = () async => lockedInventory();
     account = RecordingAccountService();
     phrase = RecordingPhraseService();
     request = RecordingSharedSpendService()..installChannel();
     address = RecordingAddressService();
+    walletSelections = RecordingWalletSelectionEvents();
     app = AppController(
       signer,
       passphraseService: PassphraseFake(),
@@ -71,6 +65,7 @@ void main() {
       requestCameraService: RequestCamera(),
       addressService: address,
       addressCameraService: RequestCamera(),
+      walletSelectionEvents: walletSelections,
     );
   });
 
@@ -82,7 +77,10 @@ void main() {
     await account.privacy.close();
     await request.dispose();
     await address.privacy.close();
+    await walletSelections.close();
   });
+
+  void retireWalletSelection() => walletSelections.retire(++retirementEpoch);
 
   Future<void> unlock() async {
     await app.refreshInventory();
@@ -250,10 +248,7 @@ void main() {
       'viewing-install',
     );
 
-    vault.onInspect = () async {
-      viewingReady = true;
-      return lockedInventory();
-    };
+    vault.onInspect = () async => lockedInventory();
     await app.inspectStorage();
     expect(app.stage, AppStage.shell);
     expect(app.storageProblem.entryInspectionCode, isNull);
@@ -277,17 +272,21 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(app.storageProblem.entryInspectionCode, isNull);
       app.onLifecycle(AppLifecycleState.paused);
+      retireWalletSelection();
       staleResult.completeError(
         NativeFailure(
           'vault_expired',
           diagnostic: diagnostic('viewing-install', 'expired'),
         ),
       );
+      vault.onInspect = () async => lockedInventory();
       app.onLifecycle(AppLifecycleState.resumed);
       await retry;
       await Future<void>.delayed(Duration.zero);
       expect(app.storageProblem.entryInspectionCode, isNull);
       expect(app.storageProblem.entryInspectionDiagnostic, isNull);
+      expect(vault.walletLocks, 1);
+      expect(vault.authenticatedInspections, 3);
     },
   );
 
@@ -314,38 +313,38 @@ void main() {
     expect(vault.authenticatedInspections, 1);
   });
 
-  test('a ready native process opens without another protected read', () async {
-    viewingReady = true;
-    await app.refreshInventory();
-    expect(app.stage, AppStage.shell);
-    expect(vault.inspections, 1);
-    expect(vault.authenticatedInspections, 0);
-  });
+  test(
+    'a ready native process still supplies one strict opened inspection',
+    () async {
+      await app.refreshInventory();
+      expect(app.stage, AppStage.shell);
+      expect(vault.inspections, 1);
+      expect(vault.authenticatedInspections, 1);
+    },
+  );
 
   for (final failure in ['vault_cancelled', 'vault_denied', 'vault_expired']) {
-    test('cold $failure requires an explicit retry after resume', () async {
-      vault.onInspect = () async => throw NativeFailure(failure);
-      await app.refreshInventory();
-      expect(app.stage, AppStage.storageBlocked);
-      expect(app.storageProblem.title, 'Wallet locked');
-      expect(vault.authenticatedInspections, 1);
+    test(
+      'cold $failure does not prompt-loop without a new foreground',
+      () async {
+        vault.onInspect = () async => throw NativeFailure(failure);
+        await app.refreshInventory();
+        expect(app.stage, AppStage.storageBlocked);
+        expect(app.storageProblem.title, 'Wallet locked');
+        expect(vault.authenticatedInspections, 1);
 
-      app.onLifecycle(AppLifecycleState.inactive);
-      app.onLifecycle(AppLifecycleState.hidden);
-      app.onLifecycle(AppLifecycleState.paused);
-      app.onLifecycle(AppLifecycleState.resumed);
-      await Future<void>.delayed(Duration.zero);
-      expect(app.stage, AppStage.storageBlocked);
-      expect(vault.authenticatedInspections, 1);
+        app.onLifecycle(AppLifecycleState.inactive);
+        app.onLifecycle(AppLifecycleState.resumed);
+        await Future<void>.delayed(Duration.zero);
+        expect(app.stage, AppStage.storageBlocked);
+        expect(vault.authenticatedInspections, 1);
 
-      vault.onInspect = () async {
-        viewingReady = true;
-        return lockedInventory();
-      };
-      await app.inspectStorage();
-      expect(app.stage, AppStage.shell);
-      expect(vault.authenticatedInspections, 2);
-    });
+        vault.onInspect = () async => lockedInventory();
+        await app.inspectStorage();
+        expect(app.stage, AppStage.shell);
+        expect(vault.authenticatedInspections, 2);
+      },
+    );
   }
 
   test('cold prompt completion stays covered until the host resumes', () async {
@@ -355,7 +354,6 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(vault.authenticatedInspections, 1);
     app.onLifecycle(AppLifecycleState.inactive);
-    viewingReady = true;
     result.complete(lockedInventory());
     await Future<void>.delayed(Duration.zero);
     expect(app.stage, AppStage.loading);
@@ -384,33 +382,39 @@ void main() {
   );
 
   test(
-    'an established context never triggers automatic bootstrap again',
+    'an established opened context accepts passive locked inventory',
     () async {
       await unlock();
-      viewingReady = false;
       await app.refreshInventory();
-      expect(app.stage, AppStage.storageBlocked);
-      expect(app.hasLockedVault, isFalse);
+      expect(app.stage, AppStage.shell);
+      expect(app.hasLockedVault, isTrue);
+      expect(vault.inspections, 2);
       expect(vault.authenticatedInspections, 1);
     },
   );
 
-  test('native viewing readiness survives inactivity and background without authentication', () async {
-    await unlock();
-    app.onLifecycle(AppLifecycleState.inactive);
-    app.onLifecycle(AppLifecycleState.resumed);
-    await Future<void>.delayed(Duration.zero);
-    expect(app.stage, AppStage.shell);
-    expect(vault.inspections, 1);
-    app.onLifecycle(AppLifecycleState.hidden);
-    app.onLifecycle(AppLifecycleState.paused);
-    app.onLifecycle(AppLifecycleState.resumed);
-    await Future<void>.delayed(Duration.zero);
-    expect(vault.inspections, 2);
-    expect(app.stage, AppStage.shell);
-    expect(app.hasLockedVault, isTrue);
-    expect(vault.authenticatedInspections, 1);
-  });
+  test(
+    'inactivity preserves selection but actual retirement locks and re-enters',
+    () async {
+      await unlock();
+      app.onLifecycle(AppLifecycleState.inactive);
+      app.onLifecycle(AppLifecycleState.resumed);
+      await Future<void>.delayed(Duration.zero);
+      expect(app.stage, AppStage.shell);
+      expect(vault.inspections, 1);
+      app.onLifecycle(AppLifecycleState.hidden);
+      retireWalletSelection();
+      app.onLifecycle(AppLifecycleState.paused);
+      app.onLifecycle(AppLifecycleState.resumed);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(vault.inspections, 2);
+      expect(app.stage, AppStage.shell);
+      expect(app.hasLockedVault, isTrue);
+      expect(vault.walletLocks, 1);
+      expect(vault.authenticatedInspections, 2);
+    },
+  );
 
   test('an explicit inspection cannot conceal a newly missing vault', () async {
     await unlock();

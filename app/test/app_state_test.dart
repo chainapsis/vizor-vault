@@ -22,12 +22,14 @@ void main() {
     expect(state.stage, AppStage.storageBlocked);
   });
 
-  test('only cold construction can enter loading', () {
+  test('only explicit selection retirement can re-enter loading', () {
     for (final source in AppStage.values) {
       for (final event in AppEvent.values) {
         final state = AppState(source);
         final changed = state.dispatch(event, from: state.stamp);
-        if (changed) expect(state.stage, isNot(AppStage.loading));
+        if (changed && event != AppEvent.walletEntryClosed) {
+          expect(state.stage, isNot(AppStage.loading));
+        }
       }
     }
   });

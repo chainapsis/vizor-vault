@@ -59,18 +59,21 @@ class _Rig {
     app = AppController(
       signer,
       passphraseService: PassphraseFake(),
-      vaultService: MemoryVaultService(
-        state: VaultState.locked,
-        profile: RecoveryProfile.androidStrongBox.wireId,
-      ),
+      vaultService: vault,
       accountService: account,
       accountNow: () => now,
+      walletSelectionEvents: walletSelections,
     );
   }
 
   final signer = VaultController(CustodyObservationNative());
+  final vault = MemoryVaultService(
+    state: VaultState.locked,
+    profile: RecoveryProfile.androidStrongBox.wireId,
+  );
   final account = RecordingAccountService();
   final presentation = _Presentation();
+  final walletSelections = RecordingWalletSelectionEvents();
   Duration now = Duration.zero;
   QrLifetime lifetime = const TimedQrLifetime(Duration(seconds: 120));
   late final AppController app;
@@ -90,6 +93,7 @@ class _Rig {
     app.dispose();
     signer.dispose();
     await account.privacy.close();
+    await walletSelections.close();
   }
 }
 
@@ -117,6 +121,13 @@ Future<void> _pump(WidgetTester tester) async {
   await tester.pump();
   await tester.pump();
 }
+
+VaultInventory _lockedInventory() => VaultInventory.fromNative({
+  'version': 1,
+  'state': VaultState.locked.name,
+  'profile': RecoveryProfile.androidStrongBox.wireId,
+  'recoveryEligible': true,
+});
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -426,7 +437,7 @@ void main() {
   );
 
   testWidgets(
-    'background before the first presented frame preserves connection guidance',
+    'actual background before the first frame clears the old wallet guidance',
     (tester) async {
       final begin = Completer<void>();
       rig.app.connectionIntroductionPending = true;
@@ -440,11 +451,12 @@ void main() {
         await Future<void>.delayed(Duration.zero);
       });
       binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      rig.app.onLifecycle(AppLifecycleState.paused);
+      rig.walletSelections.retire(1);
       await _pump(tester);
 
-      expect(rig.app.connectionIntroductionPending, isTrue);
-      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.connectionIntroductionPending, isFalse);
+      expect(rig.app.stage, AppStage.loading);
+      expect(rig.app.homeAccountLabel, isNull);
       expect(find.byType(QrFramePlayer), findsNothing);
     },
   );
@@ -652,13 +664,30 @@ void main() {
       await _pump(tester);
       final id = rig.account.reveals.single;
       final display = rig.app.accountDisplay!;
+      final entry = Completer<VaultEntryResult>();
+      rig.vault.onEntry = () => entry.future;
       binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      rig.app.onLifecycle(AppLifecycleState.paused);
+      rig.walletSelections.retire(1);
       expect(rig.app.accountDisplayId, isNull);
       expect(display.isClosed, isTrue);
       await _pump(tester);
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       rig.app.onLifecycle(AppLifecycleState.resumed);
+      await tester.runAsync(() async {
+        while (rig.vault.authenticatedInspections < 2) {
+          await Future<void>.delayed(Duration.zero);
+        }
+      });
+      await tester.pump();
+      expect(rig.app.stage, AppStage.loading);
+      expect(rig.app.homeAccountLabel, isNull);
+      expect(find.byType(QrFramePlayer), findsNothing);
+      entry.complete(VaultEntryOpened(_lockedInventory()));
+      await tester.runAsync(() async {
+        while (rig.app.stage != AppStage.shell || rig.app.inventoryBusy) {
+          await Future<void>.delayed(Duration.zero);
+        }
+      });
       await _pump(tester);
       expect(rig.presentation.acquired, [id]);
       expect(rig.presentation.begins, everyElement(id));
@@ -667,6 +696,8 @@ void main() {
       expect(rig.account.cancellations, [id]);
       expect(find.byType(QrFramePlayer), findsNothing);
       expect(find.byType(HomeScreen), findsOneWidget);
+      expect(rig.vault.walletLocks, 1);
+      expect(rig.vault.authenticatedInspections, 2);
     },
   );
 

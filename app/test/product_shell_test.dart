@@ -664,7 +664,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
     await tester.pumpAndSettle();
-    expect(vault.inspections, 2);
+    expect(vault.inspections, 1);
+    expect(vault.authenticatedInspections, 1);
     expect(find.text('Details for support'), findsOneWidget);
   });
 
@@ -2192,7 +2193,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Open connection settings'), findsNothing);
         expect(vault.inspections, inspections);
-        expect(vault.authenticatedInspections, 0);
+        expect(vault.authenticatedInspections, 1);
         expect(app.requests, same(requests));
         expect(service.reads, 1);
         expect(app.stage, AppStage.shell);

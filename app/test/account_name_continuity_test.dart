@@ -414,7 +414,8 @@ void main() {
       r.app.onLifecycle(AppLifecycleState.paused);
       await t.pump();
       expect(r.app.settingsAccountNamePresentation, isNull);
-      expect(r.nameRow(t), isNot('Main'));
+      expect(find.byType(SettingsScreen), findsNothing);
+      expect(find.text('Main'), findsNothing);
       r.app.onLifecycle(AppLifecycleState.detached);
       await t.pump();
       expect(r.app.settingsAccountNamePresentation, isNull);
@@ -513,8 +514,9 @@ void main() {
       await r.finish(t, read);
       expect(r.app.settingsAccountNamePresentation, isNull);
       expect(r.app.accountNameAvailable, isFalse);
-      expect(r.nameRow(t), isNot('Stale'));
-      expect(r.nameRow(t), isNot('Main'));
+      expect(find.byType(SettingsScreen), findsNothing);
+      expect(find.text('Stale'), findsNothing);
+      expect(find.text('Main'), findsNothing);
     },
   );
   testWidgets(

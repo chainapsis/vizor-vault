@@ -31,8 +31,10 @@ void main() {
   late RequestCamera requestCamera;
   late RequestCamera addressCamera;
   late AppController app;
+  late RecordingWalletSelectionEvents walletSelections;
 
   setUp(() {
+    walletSelections = RecordingWalletSelectionEvents();
     native = CustodyObservationNative();
     signer = VaultController(native);
     vault = MemoryVaultService();
@@ -49,6 +51,7 @@ void main() {
       addressService: addresses,
       addressCameraService: addressCamera,
       vaultService: vault,
+      walletSelectionEvents: walletSelections,
       recoveryService: recovery,
       accountService: account,
       phraseService: phrase,
@@ -62,6 +65,7 @@ void main() {
     app.dispose();
     signer.dispose();
     await requests.dispose();
+    await walletSelections.close();
   });
 
   Future<void> prepareSetup() async {
@@ -289,6 +293,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
     }
     app.onLifecycle(AppLifecycleState.inactive);
+    walletSelections.retire(1);
     app.onLifecycle(AppLifecycleState.hidden);
     app.onLifecycle(AppLifecycleState.resumed);
     vault
@@ -522,7 +527,8 @@ void main() {
       );
       await Future<void>.delayed(Duration.zero);
       expect(app.setupCompletionSerial, 0);
-      expect(app.recoveryBusy, isTrue);
+      expect(app.inventoryBusy, isFalse);
+      expect(app.canAttemptRecovery, isFalse);
 
       vault.onInventory = null;
       vault

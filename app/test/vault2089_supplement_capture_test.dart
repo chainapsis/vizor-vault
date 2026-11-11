@@ -83,8 +83,8 @@ const _scenarios = <_Scenario>[
   ),
   (
     id: 'v11-remaining-requests-cancelled',
-    caption: 'V11 remaining requests cancelled on background.',
-    controls: ['Dismiss'],
+    caption: 'Background retires wallet selection and does not reuse an old round notice.',
+    controls: [],
   ),
   (
     id: 'v12-authentication-failed',
@@ -557,14 +557,14 @@ Future<void> _prepare(
       });
       await _pump(tester);
       expect(app.stage, AppStage.shell);
-      expect(app.recoveryMessage, AppMessage.remainingRequestsCancelled);
+      expect(app.recoveryMessage, isNull);
       await tester.pumpWidget(
         _frame(viewport, boundary, ProductShell(controller: app)),
       );
       await _pump(tester);
       expect(
         find.text(AppCopy.message(AppMessage.remainingRequestsCancelled)),
-        findsOneWidget,
+        findsNothing,
       );
       expect(find.byType(HomeScreen), findsOneWidget);
       expect(find.text(_exposureAction), findsNothing);

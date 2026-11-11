@@ -135,7 +135,7 @@ void main() {
             );
             await tester.pumpAndSettle();
             await tester.scrollUntilVisible(
-              find.text('Remove wallet from this phone'),
+              find.text('Remove this wallet'),
               200,
               scrollable: find.descendant(
                 of: find.byType(SettingsScreen),

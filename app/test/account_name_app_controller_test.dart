@@ -73,6 +73,7 @@ void main() {
   late RecordingAccountDisplayNameStore names;
   late UncertainRetirementService retirement;
   late PassphraseFake passphrase;
+  late RecordingWalletSelectionEvents walletSelections;
   late AppController app;
 
   setUp(() {
@@ -86,6 +87,7 @@ void main() {
       ..stored = AccountDisplayName.fromLocalInput('Main');
     retirement = UncertainRetirementService();
     passphrase = PassphraseFake();
+    walletSelections = RecordingWalletSelectionEvents();
     app = AppController(
       signer,
       passphraseService: passphrase,
@@ -96,12 +98,14 @@ void main() {
       accountDisplayNameStore: names,
       addressService: RecordingAddressService(),
       sharedSpendService: RecordingSharedSpendService(),
+      walletSelectionEvents: walletSelections,
     );
   });
 
-  tearDown(() {
+  tearDown(() async {
     app.dispose();
     signer.dispose();
+    await walletSelections.close();
   });
 
   Future<void> settleUntil(bool Function() ready) async {
@@ -166,71 +170,67 @@ void main() {
       while (names.loads == 0) {
         await Future<void>.delayed(Duration.zero);
       }
-      app.onLifecycle(AppLifecycleState.paused);
+      walletSelections.retire(1);
       pending.complete(AccountDisplayName.fromLocalInput('Old vault'));
       await refreshing;
 
-      expect(app.accountNames.value.customLabel, 'Old vault');
+      expect(app.accountNames.value.customLabel, isNull);
       expect(app.accountNameAvailable, isFalse);
       expect(app.accountDisplayName, AccountDisplayName.defaultAccount0);
-      expect(app.homeAccountLabel, 'Account 0');
+      expect(app.homeAccountLabel, isNull);
+      expect(app.hasHomePresentation, isFalse);
       expect(app.hasViewingContext, isFalse);
     },
   );
 
   test(
-    'foreground refresh keeps the verified Home label without granting access',
+    'actual background clears Home identity until fresh opened proof',
     () async {
       await app.refreshInventory();
       expect(app.homeAccountLabel, 'Main');
 
-      final pending = Completer<VaultInventory>();
-      vault.onInventory = () => pending.future;
-      app.onLifecycle(AppLifecycleState.paused);
+      vault.onEntry = () async => VaultEntryOpened(lockedInventory());
+      walletSelections.retire(1);
+
+      expect(app.homeAccountLabel, isNull);
+      expect(app.hasHomePresentation, isFalse);
+      expect(app.hasViewingContext, isFalse);
+
       app.onLifecycle(AppLifecycleState.resumed);
-      while (vault.inspections < 2) {
-        await Future<void>.delayed(Duration.zero);
-      }
+      await settleUntil(
+        () => app.stage == AppStage.shell && app.hasViewingContext,
+      );
 
       expect(app.homeAccountLabel, 'Main');
       expect(app.hasHomePresentation, isTrue);
       expect(app.homeAccessUnavailable, isFalse);
-      expect(app.hasViewingContext, isFalse);
-
-      pending.complete(
-        VaultInventory.fromNative({
-          'version': 1,
-          'state': VaultState.locked.name,
-          'profile': RecoveryProfile.androidStrongBox.wireId,
-          'recoveryEligible': true,
-        }),
-      );
-      while (app.inventoryBusy) {
-        await Future<void>.delayed(Duration.zero);
-      }
-
-      expect(app.homeAccountLabel, 'Main');
-      expect(app.homeAccessUnavailable, isFalse);
       expect(app.hasViewingContext, isTrue);
+      expect(vault.walletLocks, 1);
+      expect(vault.authenticatedInspections, 2);
     },
   );
 
-  test('failed foreground name refresh publishes the access warning', () async {
-    await app.refreshInventory();
-    names.onLoad = () =>
-        Future.error(const NativeFailure('presentation_unavailable'));
+  test(
+    'fresh opened wallet name failure uses fallback without old identity',
+    () async {
+      await app.refreshInventory();
+      names.onLoad = () =>
+          Future.error(const NativeFailure('presentation_unavailable'));
 
-    app.onLifecycle(AppLifecycleState.paused);
-    app.onLifecycle(AppLifecycleState.resumed);
-    while (vault.inspections < 2 || app.inventoryBusy) {
-      await Future<void>.delayed(Duration.zero);
-    }
+      vault.onEntry = () async => VaultEntryOpened(lockedInventory());
+      walletSelections.retire(1);
+      expect(app.homeAccountLabel, isNull);
+      app.onLifecycle(AppLifecycleState.resumed);
+      await settleUntil(
+        () => app.stage == AppStage.shell && !app.inventoryBusy,
+      );
 
-    expect(app.hasViewingContext, isTrue);
-    expect(app.hasHomePresentation, isTrue);
-    expect(app.homeAccessUnavailable, isTrue);
-    expect(app.homeAccountLabel, 'Account 0');
-  });
+      expect(app.hasViewingContext, isTrue);
+      expect(app.hasHomePresentation, isTrue);
+      expect(app.homeAccessUnavailable, isFalse);
+      expect(app.homeAccountLabel, 'Account 0');
+    },
+  );
 
   for (final returnBeforeOldRead in [false, true]) {
     test('inactive foreground observation retries after drain '
@@ -240,8 +240,9 @@ void main() {
       final freshRead = Completer<VaultInventory>();
       vault.onInventory = () =>
           vault.inspections == 2 ? oldRead.future : freshRead.future;
+      vault.onEntry = () async => VaultEntryOpened(lockedInventory());
 
-      app.onLifecycle(AppLifecycleState.paused);
+      walletSelections.retire(1);
       app.onLifecycle(AppLifecycleState.resumed);
       await settleUntil(() => vault.inspections == 2);
       app.onLifecycle(AppLifecycleState.inactive);
@@ -258,27 +259,33 @@ void main() {
       }
       await settleUntil(() => vault.inspections == 3);
 
-      expect(app.homeAccountLabel, 'Main');
-      expect(app.homeAccessUnavailable, isFalse);
+      expect(app.homeAccountLabel, isNull);
+      expect(app.hasHomePresentation, isFalse);
       expect(app.hasViewingContext, isFalse);
-      expect(vault.authenticatedInspections, 0);
+      expect(
+        vault.authenticatedInspections,
+        1,
+        reason: 'The initial ready wallet still has one native entry proof',
+      );
 
       freshRead.complete(lockedInventory());
       await settleUntil(() => app.hasViewingContext && !app.inventoryBusy);
       expect(app.homeAccountLabel, 'Main');
       expect(app.homeAccessUnavailable, isFalse);
       expect(vault.inspections, 3);
+      expect(vault.authenticatedInspections, 2);
     });
   }
 
   test(
-    'fresh failure after an interrupted refresh shows the warning',
+    'fresh name failure after interrupted entry uses the new wallet fallback',
     () async {
       await app.refreshInventory();
       final oldRead = Completer<VaultInventory>();
       vault.onInventory = () async =>
           vault.inspections == 2 ? await oldRead.future : lockedInventory();
-      app.onLifecycle(AppLifecycleState.paused);
+      vault.onEntry = () async => VaultEntryOpened(lockedInventory());
+      walletSelections.retire(1);
       app.onLifecycle(AppLifecycleState.resumed);
       await settleUntil(() => vault.inspections == 2);
       app.onLifecycle(AppLifecycleState.inactive);
@@ -287,9 +294,9 @@ void main() {
       oldRead.complete(lockedInventory());
       app.onLifecycle(AppLifecycleState.resumed);
       await settleUntil(() => vault.inspections == 3 && !app.inventoryBusy);
-      await settleUntil(() => app.homeAccessUnavailable);
       expect(app.stage, AppStage.shell);
       expect(app.hasViewingContext, isTrue);
+      expect(app.homeAccessUnavailable, isFalse);
       expect(app.homeAccountLabel, 'Account 0');
       expect(app.busy, isFalse);
     },
@@ -301,19 +308,17 @@ void main() {
     expect(app.hasPassphraseWallet, isTrue);
     expect(app.homeAccountLabel, 'Account 0');
     expect(app.homeShowsPassphraseBadge, isTrue);
-    final pending = Completer<VaultInventory>();
-    vault.onInventory = () => pending.future;
+    vault.onEntry = () async => VaultEntryOpened(lockedInventory());
 
-    app.onLifecycle(AppLifecycleState.paused);
+    walletSelections.retire(1);
+    expect(app.homeAccountLabel, isNull);
+    expect(app.hasHomePresentation, isFalse);
     // The native hidden session ends on real background, unlike an OS prompt.
     passphrase.selected = WalletContextKind.base;
     app.onLifecycle(AppLifecycleState.resumed);
-    expect(app.hasViewingContext, isFalse);
-    expect(app.homeAccountLabel, 'Main');
-    expect(app.homeAccessUnavailable, isFalse);
-
-    pending.complete(lockedInventory());
-    await settleUntil(() => app.hasViewingContext && !app.inventoryBusy);
+    await settleUntil(
+      () => app.stage == AppStage.shell && app.hasViewingContext,
+    );
     expect(app.hasPassphraseWallet, isFalse);
     expect(app.homeAccountLabel, 'Main');
   });

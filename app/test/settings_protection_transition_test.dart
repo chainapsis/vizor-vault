@@ -196,9 +196,7 @@ void main() {
                 .first;
             final idleGroup = tester.getRect(group());
             final idleRow = tester.getRect(row());
-            final label = profile == RecoveryProfile.iosKeychain
-                ? 'Device passcode'
-                : 'Secure chip';
+            const label = 'Passcode and device passcode';
             void sample() {
               final currentGroup = tester.getRect(group());
               final currentRow = tester.getRect(row());

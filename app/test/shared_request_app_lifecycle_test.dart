@@ -9,7 +9,6 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/copy/app_messages.dart';
 import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
-import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/product_shell.dart';
 
@@ -31,6 +30,13 @@ Future<void> _settleUntil(bool Function() condition) async {
   }
   expect(condition(), isTrue);
 }
+
+VaultInventory _lockedInventory() => VaultInventory.fromNative({
+  'version': 1,
+  'state': VaultState.locked.name,
+  'profile': 'android-strongbox',
+  'recoveryEligible': true,
+});
 
 final class _LifecycleRig {
   _LifecycleRig({bool canonicalRound = false, bool remainingRounds = false}) {
@@ -57,6 +63,7 @@ final class _LifecycleRig {
       requestCameraService: RequestCamera(),
       addressService: address,
       addressCameraService: RequestCamera(),
+      walletSelectionEvents: walletSelections,
       waitForHiddenFrame: () => onHiddenFrame?.call() ?? Future<void>.value(),
     );
   }
@@ -69,6 +76,7 @@ final class _LifecycleRig {
   final account = RecordingAccountService();
   final phrase = RecordingPhraseService();
   final address = RecordingAddressService();
+  final walletSelections = RecordingWalletSelectionEvents();
   late final RecordingSharedSpendService request;
   Future<void> Function()? onHiddenFrame;
   late final AppController app;
@@ -105,6 +113,7 @@ final class _LifecycleRig {
     await account.privacy.close();
     await address.privacy.close();
     await request.dispose();
+    await walletSelections.close();
   }
 }
 
@@ -127,18 +136,22 @@ void main() {
     (phase: RequestPhase.responded, state: AppLifecycleState.detached),
   ]) {
     test(
-      '${scenario.phase.name} ${scenario.state.name} keeps the route owned until exact cleanup, then resumes Home',
+      '${scenario.phase.name} ${scenario.state.name} retires identity before exact cleanup, then opens fresh Home',
       () async {
         final phase = scenario.phase;
         await rig.openAt(phase);
         final id = rig.app.requests.operationId!;
         final hiddenFrame = Completer<void>();
         rig.onHiddenFrame = () => hiddenFrame.future;
+        rig.vault.onEntry = () async => VaultEntryOpened(_lockedInventory());
 
+        rig.walletSelections.retire(1);
         rig.app.onLifecycle(scenario.state);
         await _settle();
 
-        expect(rig.app.stage, AppStage.requestReview);
+        expect(rig.app.stage, AppStage.loading);
+        expect(rig.app.hasLockedVault, isFalse);
+        expect(rig.app.homeAccountLabel, isNull);
         expect(rig.app.requests.phase, RequestPhase.closing);
         expect(rig.app.requests.hasOwner, isTrue);
         expect(rig.request.terminated, [id]);
@@ -153,17 +166,23 @@ void main() {
         rig.app.openAccountReveal();
         rig.app.openAddressCheck();
         await rig.app.openRequestReview();
-        expect(rig.app.stage, AppStage.requestReview);
+        expect(rig.app.stage, AppStage.loading);
         expect(rig.request.starts, [id]);
+        expect(
+          rig.vault.walletLocks,
+          0,
+          reason: 'No wallet owner may open before child cleanup drains',
+        );
 
         rig.app.onLifecycle(AppLifecycleState.resumed);
         await _settle();
         rig.app.openAccountReveal();
         rig.app.openAddressCheck();
         await rig.app.openRequestReview();
-        expect(rig.app.stage, AppStage.requestReview);
+        expect(rig.app.stage, AppStage.loading);
         expect(rig.app.requests.hasOwner, isTrue);
         expect(rig.request.starts, [id]);
+        expect(rig.vault.walletLocks, 0);
 
         hiddenFrame.complete();
         await _settleUntil(
@@ -172,15 +191,14 @@ void main() {
 
         expect(rig.request.terminated, [id]);
         expect(rig.app.section, AppSection.home);
-        if (phase == RequestPhase.responded) {
-          expect(rig.app.requests.hasUnconfirmedResponse, isTrue);
-          expect(
-            rig.app.requests.message,
-            SharedRequestController.unconfirmedResponseMessage,
-          );
-        } else {
-          expect(rig.app.requests.hasUnconfirmedResponse, isFalse);
-        }
+        expect(rig.vault.walletLocks, 1);
+        expect(rig.vault.authenticatedInspections, 2);
+        expect(rig.app.requests.hasUnconfirmedResponse, isFalse);
+        expect(
+          rig.app.requests.message,
+          isNull,
+          reason: 'The newly opened wallet cannot inherit old round notices',
+        );
       },
     );
   }
@@ -281,6 +299,7 @@ void main() {
         throw StateError('cleanup failed');
       };
 
+      rig.walletSelections.retire(1);
       rig.app.onLifecycle(AppLifecycleState.hidden);
       rig.app.onLifecycle(AppLifecycleState.resumed);
       await _settleUntil(() => rig.app.stage == AppStage.storageBlocked);
@@ -401,11 +420,12 @@ void main() {
     },
   );
 
-  test('actual inactive-hidden-paused background reports cancelled remaining rounds', () async {
+  test('actual native retirement clears old remaining-round notice after fresh Lock', () async {
     await rig.dispose();
     rig = _LifecycleRig(canonicalRound: true, remainingRounds: true);
     await rig.app.refreshInventory();
     await rig.openAt(RequestPhase.responded);
+    rig.vault.onEntry = () async => VaultEntryOpened(_lockedInventory());
     expect(rig.app.requests.remainingRoundExitFence, isNotNull);
 
     rig.app.onLifecycle(AppLifecycleState.resumed);
@@ -413,13 +433,16 @@ void main() {
     expect(rig.app.requests.hasOwner, isTrue);
     expect(rig.app.recoveryMessage, isNull);
 
+    rig.walletSelections.retire(1);
     rig.app.onLifecycle(AppLifecycleState.hidden);
     rig.app.onLifecycle(AppLifecycleState.paused);
     rig.app.onLifecycle(AppLifecycleState.resumed);
     await _settleUntil(() => rig.app.stage == AppStage.shell);
 
-    expect(rig.app.recoveryMessage, AppMessage.remainingRequestsCancelled);
+    expect(rig.app.recoveryMessage, isNull);
     expect(rig.app.requests.hasOwner, isFalse);
+    expect(rig.vault.walletLocks, 1);
+    expect(rig.vault.authenticatedInspections, 2);
   });
 
   test(

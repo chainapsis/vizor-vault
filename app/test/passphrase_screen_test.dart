@@ -126,7 +126,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(app.hasViewingContext, isTrue);
       expect(find.text('Check this wallet'), findsNothing);
-      expect(vault.authenticatedInspections, 0);
+      expect(vault.authenticatedInspections, 1);
     });
     for (final derived in [false, true]) {
       testWidgets(

@@ -34,6 +34,7 @@ final class _Rig {
       addressService: address,
       sharedSpendService: request,
       requestCameraService: RequestCamera(),
+      walletSelectionEvents: walletSelections,
     );
   }
 
@@ -46,12 +47,17 @@ final class _Rig {
   final phrase = RecordingPhraseService();
   final address = RecordingAddressService();
   final request = RecordingSharedSpendService();
+  final walletSelections = RecordingWalletSelectionEvents();
+  var retirementEpoch = 0;
   late final AppController app;
+
+  void retireWalletSelection() => walletSelections.retire(++retirementEpoch);
 
   Future<void> start() async {
     await app.refreshInventory();
     expect(app.stage, AppStage.shell);
     expect(vault.inspections, 1);
+    expect(vault.authenticatedInspections, 1);
   }
 
   Future<void> dispose() async {
@@ -60,6 +66,7 @@ final class _Rig {
     await account.privacy.close();
     await address.privacy.close();
     await request.dispose();
+    await walletSelections.close();
   }
 }
 
@@ -76,7 +83,7 @@ void main() {
   tearDown(() => rig.dispose());
 
   testWidgets(
-    'passive busy keeps verified Home and the next foreground coalesces one observation',
+    'background busy retires Home and the next foreground coalesces one observation',
     (tester) async {
       var calls = 0;
       rig.vault.onInventory = () async {
@@ -88,15 +95,16 @@ void main() {
       );
 
       rig.app.onLifecycle(AppLifecycleState.hidden);
+      rig.retireWalletSelection();
       rig.app.onLifecycle(AppLifecycleState.resumed);
       await tester.pump();
       await tester.pump();
 
       expect(calls, 1);
-      expect(rig.app.stage, AppStage.shell);
-      expect(rig.app.inventory?.state, VaultState.locked);
-      expect(find.byType(HomeScreen), findsOneWidget);
-      expect(find.byType(StorageScreen), findsNothing);
+      expect(rig.app.stage, AppStage.loading);
+      expect(rig.app.hasLockedVault, isFalse);
+      expect(find.byType(HomeScreen), findsNothing);
+      expect(rig.vault.walletLocks, 1);
       await tester.pump(const Duration(milliseconds: 20));
       expect(
         calls,
@@ -110,6 +118,7 @@ void main() {
         return resumed.future;
       };
       rig.app.onLifecycle(AppLifecycleState.hidden);
+      rig.retireWalletSelection();
       rig.app.onLifecycle(AppLifecycleState.resumed);
       rig.app.onLifecycle(AppLifecycleState.resumed);
       rig.app.onLifecycle(AppLifecycleState.resumed);
@@ -130,11 +139,13 @@ void main() {
       expect(rig.app.stage, AppStage.shell);
       expect(find.byType(HomeScreen), findsOneWidget);
       expect(find.byType(StorageScreen), findsNothing);
+      expect(rig.vault.walletLocks, 2);
+      expect(rig.vault.authenticatedInspections, 2);
     },
   );
 
   testWidgets(
-    'manual inspect busy is not replayed by a later passive foreground observation',
+    'manual inspect busy does not prompt-loop but a new foreground re-enters once',
     (tester) async {
       rig.vault.onInspect = () =>
           Future.error(const NativeFailure('vault_busy'));
@@ -144,11 +155,14 @@ void main() {
 
       await rig.app.inspectStorage();
       await tester.pump();
-      expect(rig.vault.authenticatedInspections, 1);
+      expect(rig.vault.authenticatedInspections, 2);
       expect(rig.app.stage, AppStage.shell);
       expect(rig.app.inventory?.state, VaultState.locked);
       expect(find.byType(HomeScreen), findsOneWidget);
       expect(find.byType(StorageScreen), findsNothing);
+
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(rig.vault.authenticatedInspections, 2);
 
       rig.vault.onInventory = () async => VaultInventory.fromNative({
         'version': 1,
@@ -156,14 +170,42 @@ void main() {
         'profile': 'android-strongbox',
         'recoveryEligible': true,
       });
+      final reentryStarted = Completer<void>();
+      final reentry = Completer<VaultInventory>();
+      rig.vault.onInspect = () {
+        reentryStarted.complete();
+        return reentry.future;
+      };
       rig.app.onLifecycle(AppLifecycleState.hidden);
+      rig.retireWalletSelection();
       rig.app.onLifecycle(AppLifecycleState.resumed);
+      for (var i = 0; i < 10 && !reentryStarted.isCompleted; i++) {
+        await tester.pump();
+      }
+      expect(
+        reentryStarted.isCompleted,
+        isTrue,
+        reason:
+            'stage=${rig.app.stage} locks=${rig.vault.walletLocks} '
+            'inventory=${rig.vault.inspections} busy=${rig.app.inventoryBusy}',
+      );
+      expect(rig.vault.authenticatedInspections, 3);
+      expect(rig.vault.walletLocks, 1);
+      reentry.complete(
+        VaultInventory.fromNative({
+          'version': 1,
+          'state': 'locked',
+          'profile': 'android-strongbox',
+          'recoveryEligible': true,
+        }),
+      );
       await tester.pump();
       await tester.pump();
 
-      expect(rig.vault.authenticatedInspections, 1);
+      expect(rig.vault.authenticatedInspections, 3);
       expect(rig.vault.inspections, 2);
       expect(rig.app.stage, AppStage.shell);
+      expect(rig.vault.walletLocks, 1);
     },
   );
 

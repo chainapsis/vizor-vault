@@ -903,10 +903,11 @@ void main() {
 
     app.onLifecycle(AppLifecycleState.hidden);
     await tester.runAsync(_flush);
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.text('Cancel remaining requests?'), findsNothing);
-    expect(app.stage, AppStage.shell);
+    expect(app.stage, AppStage.loading);
     expect(app.requests.hasOwner, isFalse);
     expect(service.terminated, [id]);
   });

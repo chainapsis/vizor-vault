@@ -280,7 +280,7 @@ void main() {
   );
 
   test(
-    'confirmed removal reads back empty Mainnet before allowing one new setup',
+    'confirmed selected-slot removal hides every wallet until restart',
     () async {
       final vault = MemoryVaultService(
         state: VaultState.locked,
@@ -301,13 +301,10 @@ void main() {
       };
       app.openRetirement();
       await app.launchRetirement();
-      expect(app.stage, AppStage.welcome);
-      expect(kSignerNetwork, 'mainnet');
+      expect(app.stage, AppStage.walletRemoved);
+      expect(kSignerNetwork, 'testnet');
       expect(app.canSwitchNetwork, isFalse);
-      expect(
-        calls.where((call) => call.method == 'networkState'),
-        hasLength(1),
-      );
+      expect(calls.where((call) => call.method == 'networkState'), isEmpty);
     },
   );
 

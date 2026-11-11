@@ -82,7 +82,7 @@ void main() {
     await app.closePassphraseWallet();
     expect(app.homeAccountLabel, 'Daily spending');
     expect(app.homeShowsPassphraseBadge, isFalse);
-    expect(vault.authenticatedInspections, 0);
+    expect(vault.authenticatedInspections, 1);
   });
 
   test('pending native input blocks routes, duplicate opens and inventory inspection', () async {
@@ -120,30 +120,33 @@ void main() {
     app.setActive(true);
     await opening;
     expect(app.hasPassphraseWallet, isTrue);
-    expect(vault.authenticatedInspections, 0);
+    expect(vault.authenticatedInspections, 1);
   });
 
-  test('native background closure is reflected on warm return without authentication', () async {
-    await app.refreshInventory();
-    await app.openPassphraseWallet();
-    expect(
-      AppCopy.optional(app.passphraseMessage),
-      'Passphrase wallet opened.',
-    );
-    app.setActive(false);
-    // The platform owns actual lifecycle close/drain. This fake supplies its
-    // terminal native selection; Dart never derives or retains a viewing key.
-    passphrase.selected = WalletContextKind.base;
-    app.setActive(true);
-    await Future<void>.delayed(Duration.zero);
-    await app.refreshInventory();
-    expect(app.hasPassphraseWallet, isFalse);
-    expect(
-      AppCopy.optional(app.passphraseMessage),
-      isNot('Passphrase wallet opened.'),
-    );
-    expect(vault.authenticatedInspections, 0);
-  });
+  test(
+    'native closure is reflected after a foreground context refresh',
+    () async {
+      await app.refreshInventory();
+      await app.openPassphraseWallet();
+      expect(
+        AppCopy.optional(app.passphraseMessage),
+        'Passphrase wallet opened.',
+      );
+      app.setActive(false);
+      // The platform owns actual lifecycle close/drain. This fake supplies its
+      // terminal native selection; Dart never derives or retains a viewing key.
+      passphrase.selected = WalletContextKind.base;
+      app.setActive(true);
+      await Future<void>.delayed(Duration.zero);
+      await app.refreshInventory();
+      expect(app.hasPassphraseWallet, isFalse);
+      expect(
+        AppCopy.optional(app.passphraseMessage),
+        isNot('Passphrase wallet opened.'),
+      );
+      expect(vault.authenticatedInspections, 1);
+    },
+  );
 
   test(
     'an opening failure remains visible after a base-context check',
@@ -272,6 +275,6 @@ void main() {
     await oldRefresh;
     expect(app.hasViewingContext, isTrue);
     expect(app.homeAccountLabel, 'Account 0');
-    expect(vault.authenticatedInspections, 0);
+    expect(vault.authenticatedInspections, 2);
   });
 }

@@ -356,11 +356,8 @@ void main() {
       await tester.scrollUntilVisible(find.text('View recovery words'), -180);
       expect(find.text('Recovery backup'), findsNothing);
       expect(find.text('View recovery words'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('Remove wallet from this phone'),
-        180,
-      );
-      expect(find.text('Remove wallet from this phone'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Remove this wallet'), 180);
+      expect(find.text('Remove this wallet'), findsOneWidget);
       await tester.scrollUntilVisible(
         vaultControl(VaultSemanticIds.settingsProtection),
         -180,
@@ -432,6 +429,7 @@ void main() {
       await capture('removal-idle', ['Slide to remove']);
       final receipt = Completer<RetirementStatus>();
       retirement.onLaunch = (_) => receipt.future;
+      retirement.onCancel = (_) async => RetirementStatus.absent;
       final attempt = app.launchRetirement();
       await tester.pump();
       expect(app.retirementBusy, isTrue);
@@ -444,8 +442,8 @@ void main() {
       );
       expect(find.text('Keep wallet'), findsNothing);
       await capture('removal-busy', ['Close']);
-      // Native reports removal, but a fresh inventory still sees custody.
-      receipt.complete(RetirementStatus.removed);
+      // No exact native receipt means deletion remains unconfirmed.
+      receipt.completeError(const NativeFailure('retirement_unconfirmed'));
       await attempt;
       await tester.pumpAndSettle();
       expect(app.canCheckRetirement, isTrue);
@@ -470,7 +468,7 @@ void main() {
       expect(app.inventory?.state, VaultState.locked);
       expect(app.canLaunchRetirement, isFalse);
       expect(find.text('Keep wallet'), findsNothing);
-      vault.onInventory = () =>
+      retirement.onCancel = (_) =>
           Future.error(const NativeFailure('vault_storage'));
       await app.checkRetirementAgain();
       await tester.pumpAndSettle();

@@ -83,6 +83,7 @@ class RetirementRig {
       accountService: account,
       retirementService: retirement,
       networkService: RemovalNetworkService(),
+      walletSelectionEvents: walletSelections,
       sharedSpendService: request,
       requestCameraService: RequestCamera(),
       addressService: address,
@@ -95,6 +96,7 @@ class RetirementRig {
     profile: 'android-strongbox',
   );
   final retirement = RecordingRetirementService();
+  final walletSelections = RecordingWalletSelectionEvents();
   final passphrase = PassphraseFake();
   final names = EditorStore()
     ..stored = AccountDisplayName.fromLocalInput('Main');
@@ -132,6 +134,7 @@ class RetirementRig {
     await account.privacy.close();
     await address.privacy.close();
     await request.dispose();
+    await walletSelections.close();
   }
 }
 
@@ -145,13 +148,13 @@ void main() {
   tearDown(() => rig.dispose());
 
   test(
-    'exact receipt precedes a fresh empty read and semantic clearing',
+    'exact removed receipt clears selected presentation without inventory',
     () async {
       await rig.fault();
       final receipt = Completer<RetirementStatus>();
       rig.retirement.onLaunch = (_) => receipt.future;
-      final proof = Completer<VaultInventory>();
-      rig.vault.onInventory = () => proof.future;
+      rig.vault.onInventory = () =>
+          Future.error(const NativeFailure('inventory_must_not_be_read'));
       final reads = rig.vault.inspections;
       rig.app.openRetirement();
       final pending = rig.app.launchRetirement();
@@ -160,24 +163,14 @@ void main() {
       expect(rig.retirement.launches, hasLength(1));
       expect(rig.vault.inspections, reads);
       receipt.complete(RetirementStatus.removed);
-      await settle();
-      expect(rig.vault.inspections, reads + 1);
-      expect(rig.app.custodyFault, isNotNull);
-      expect(rig.app.stage, AppStage.retirement);
-      proof.complete(
-        VaultInventory.fromNative({
-          'version': 1,
-          'state': 'empty',
-          'recoveryEligible': false,
-        }),
-      );
       await pending;
-      expect(rig.app.stage, AppStage.welcome);
+      expect(rig.vault.inspections, reads);
+      expect(rig.app.stage, AppStage.walletRemoved);
       expect(rig.app.custodyFault, isNull);
-      rig.vault.onInventory = null;
-      rig.empty();
-      await rig.prepare();
-      expect(rig.app.canAttemptRecovery, isTrue);
+      expect(rig.app.inventory, isNull);
+      expect(rig.app.hasViewingContext, isFalse);
+      expect(rig.app.accountNameAvailable, isFalse);
+      expect(rig.app.canCheckRetirement, isFalse);
     },
   );
 
@@ -186,10 +179,11 @@ void main() {
     null,
   ]) {
     test(
-      'removed plus ${state?.name ?? 'observation error'} preserves faults and retries the same receipt',
+      'removed does not inspect ${state?.name ?? 'failing'} remaining storage',
       () async {
         await rig.fault();
         rig.retirement.onLaunch = (_) async => RetirementStatus.removed;
+        final reads = rig.vault.inspections;
         rig.vault.onInventory = () async {
           if (state == null) {
             throw const NativeFailure('vault_inventory_unavailable');
@@ -203,15 +197,11 @@ void main() {
         };
         rig.app.openRetirement();
         await rig.app.launchRetirement();
-        expect(rig.app.stage, AppStage.retirement);
-        expect(rig.app.custodyFault, isNotNull);
-        expect(rig.app.canAttemptRecovery, isFalse);
-        expect(rig.app.canCheckRetirement, isTrue);
-        rig.vault.onInventory = null;
-        rig.empty();
-        await rig.app.checkRetirementAgain();
-        expect(rig.app.stage, AppStage.welcome);
+        expect(rig.vault.inspections, reads);
+        expect(rig.app.stage, AppStage.walletRemoved);
         expect(rig.app.custodyFault, isNull);
+        expect(rig.app.canAttemptRecovery, isFalse);
+        expect(rig.app.canCheckRetirement, isFalse);
         expect(rig.retirement.launches, hasLength(1));
         expect(rig.retirement.cancellations, isEmpty);
       },
@@ -219,17 +209,18 @@ void main() {
   }
 
   test(
-    'a lost launch reply joins the same native id before fresh-empty proof',
+    'a lost launch reply joins the same native id for exact removal proof',
     () async {
       await rig.fault();
-      rig.empty();
+      final reads = rig.vault.inspections;
       rig.retirement.onLaunch = (_) =>
           Future.error(const NativeFailure('invalid_retirement_response'));
       rig.retirement.onCancel = (_) async => RetirementStatus.removed;
       rig.app.openRetirement();
       await rig.app.launchRetirement();
       expect(rig.retirement.cancellations, rig.retirement.launches);
-      expect(rig.app.stage, AppStage.welcome);
+      expect(rig.vault.inspections, reads);
+      expect(rig.app.stage, AppStage.walletRemoved);
       expect(rig.app.custodyFault, isNull);
     },
   );
@@ -260,7 +251,9 @@ void main() {
           );
           rig.retirement.onCancel = (_) async => RetirementStatus.removed;
           await rig.app.checkRetirementAgain();
-          expect(rig.app.stage, AppStage.welcome);
+          expect(rig.app.stage, AppStage.walletRemoved);
+          expect(rig.vault.inspections, reads);
+          expect(rig.app.custodyFault, isNull);
           expect(
             rig.retirement.cancellations.toSet(),
             rig.retirement.launches.toSet(),
@@ -273,46 +266,50 @@ void main() {
     );
   }
 
-  test('native modal lifecycle does not cancel intent and native closure preserves custody', () async {
-    final launch = Completer<RetirementStatus>();
-    rig.retirement.onLaunch = (_) => launch.future;
-    rig.app.openRetirement();
-    final pending = rig.app.launchRetirement();
-    for (final state in [
-      AppLifecycleState.inactive,
-      AppLifecycleState.hidden,
-      AppLifecycleState.paused,
-    ]) {
-      rig.app.onLifecycle(state);
-    }
-    await settle();
-    expect(rig.retirement.cancellations, isEmpty);
-    expect(rig.app.retirementBusy, isTrue);
-    expect(rig.app.stage, AppStage.retirement);
-    launch.complete(RetirementStatus.cancelled);
-    await pending;
-    rig.app.onLifecycle(AppLifecycleState.resumed);
-    await settle();
-    expect(rig.retirement.cancellations, isEmpty);
-    expect(rig.app.inventory?.state, VaultState.locked);
-    expect(
-      AppCopy.optional(rig.app.retirementMessage),
-      contains('Removal cancelled.'),
-    );
-    final reads = rig.vault.inspections;
-    expect(rig.app.hasViewingContext, isFalse);
-    await rig.app.closeRetirement();
-    await settle();
-    expect(rig.vault.inspections, reads + 1);
-    expect(rig.vault.authenticatedInspections, 0);
-    expect(rig.app.stage, AppStage.shell);
-    expect(rig.app.hasViewingContext, isTrue);
-    expect(rig.app.homeAccessUnavailable, isFalse);
-    expect(rig.app.accountNameAvailable, isTrue);
-    expect(rig.app.accountDisplayName, rig.names.stored);
-    expect(rig.app.canEditAccountAvatar, isTrue);
-    expect(rig.app.accountAvatar, rig.avatars.stored);
-  });
+  test(
+    'fullscreen native modal pause is not actual background retirement',
+    () async {
+      final launch = Completer<RetirementStatus>();
+      rig.retirement.onLaunch = (_) => launch.future;
+      final entries = rig.vault.authenticatedInspections;
+      rig.app.openRetirement();
+      final pending = rig.app.launchRetirement();
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]) {
+        rig.app.onLifecycle(state);
+      }
+      await settle();
+      expect(rig.retirement.cancellations, isEmpty);
+      expect(rig.app.retirementBusy, isTrue);
+      expect(rig.app.stage, AppStage.retirement);
+      launch.complete(RetirementStatus.cancelled);
+      await pending;
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await settle();
+      expect(rig.retirement.cancellations, isEmpty);
+      expect(rig.app.inventory?.state, VaultState.locked);
+      expect(
+        AppCopy.optional(rig.app.retirementMessage),
+        contains('Removal cancelled.'),
+      );
+      final reads = rig.vault.inspections;
+      expect(rig.app.hasViewingContext, isTrue);
+      await rig.app.closeRetirement();
+      await settle();
+      expect(rig.vault.inspections, reads);
+      expect(rig.vault.authenticatedInspections, entries);
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.hasViewingContext, isTrue);
+      expect(rig.app.homeAccessUnavailable, isFalse);
+      expect(rig.app.accountNameAvailable, isTrue);
+      expect(rig.app.accountDisplayName, rig.names.stored);
+      expect(rig.app.canEditAccountAvatar, isTrue);
+      expect(rig.app.accountAvatar, rig.avatars.stored);
+    },
+  );
 
   test('native cancellation without background restores presentation without inspection', () async {
     final reads = rig.vault.inspections;
@@ -336,12 +333,11 @@ void main() {
       final reads = rig.vault.inspections;
       rig.app.openRetirement();
       await rig.app.launchRetirement();
-      rig.app.onLifecycle(AppLifecycleState.paused);
+      rig.walletSelections.retire(1);
       rig.app.onLifecycle(AppLifecycleState.resumed);
       await settle();
 
-      await rig.app.closeRetirement();
-      expect(rig.vault.inspections, reads);
+      expect(rig.vault.inspections, reads + 1);
       expect(rig.app.stage, AppStage.storageBlocked);
       expect(rig.app.accountNameAvailable, isFalse);
       expect(rig.app.canEditAccountAvatar, isFalse);
@@ -360,8 +356,11 @@ void main() {
       rig.app.openRetirement();
       final pending = rig.app.launchRetirement();
       final reads = rig.vault.inspections;
+      final entries = rig.vault.authenticatedInspections;
 
-      rig.app.onLifecycle(AppLifecycleState.paused);
+      final selectedEntry = Completer<VaultEntryResult>();
+      rig.vault.onEntry = () => selectedEntry.future;
+      rig.walletSelections.retire(1);
       // Actual background ends the native hidden-wallet selection.
       rig.passphrase.selected = WalletContextKind.base;
       rig.app.onLifecycle(AppLifecycleState.resumed);
@@ -371,12 +370,24 @@ void main() {
       expect(rig.app.accountAvatars.allowed, isFalse);
 
       launch.complete(RetirementStatus.cancelled);
-      await pending;
-      expect(rig.vault.inspections, reads);
-      await rig.app.closeRetirement();
       await settle();
       expect(rig.vault.inspections, reads + 1);
-      expect(rig.vault.authenticatedInspections, 0);
+      expect(rig.vault.authenticatedInspections, entries + 1);
+      expect(rig.app.hasViewingContext, isFalse);
+      expect(rig.app.accountNameAvailable, isFalse);
+      selectedEntry.complete(
+        VaultEntryOpened(
+          VaultInventory.fromNative({
+            'version': 1,
+            'state': 'locked',
+            'profile': 'android-strongbox',
+            'recoveryEligible': true,
+          }),
+        ),
+      );
+      await pending;
+      expect(rig.vault.inspections, reads + 1);
+      expect(rig.vault.authenticatedInspections, entries + 1);
       expect(rig.app.hasPassphraseWallet, isFalse);
       expect(rig.app.homeAccessUnavailable, isFalse);
       expect(rig.app.accountNameAvailable, isTrue);
@@ -390,18 +401,20 @@ void main() {
     test(
       'cancelled removal does not hide a foreground $code failure',
       () async {
+        final receipt = Completer<RetirementStatus>();
+        rig.retirement.onLaunch = (_) => receipt.future;
         rig.app.openRetirement();
-        await rig.app.launchRetirement();
-        rig.app.onLifecycle(AppLifecycleState.paused);
+        final pending = rig.app.launchRetirement();
+        final entries = rig.vault.authenticatedInspections;
+        rig.walletSelections.retire(1);
         rig.app.onLifecycle(AppLifecycleState.resumed);
-        await settle();
         final reads = rig.vault.inspections;
         rig.vault.onInventory = () => Future.error(NativeFailure(code));
 
-        await rig.app.closeRetirement();
-        await settle();
+        receipt.complete(RetirementStatus.cancelled);
+        await pending;
         expect(rig.vault.inspections, reads + 1);
-        expect(rig.vault.authenticatedInspections, 0);
+        expect(rig.vault.authenticatedInspections, entries);
         expect(rig.app.stage, AppStage.storageBlocked);
         expect(rig.app.hasViewingContext, isFalse);
         expect(rig.app.accountNameAvailable, isFalse);
@@ -413,16 +426,17 @@ void main() {
   test(
     'cancellation cannot restore an unavailable native viewing context',
     () async {
+      final receipt = Completer<RetirementStatus>();
+      rig.retirement.onLaunch = (_) => receipt.future;
       rig.app.openRetirement();
-      await rig.app.launchRetirement();
-      rig.app.onLifecycle(AppLifecycleState.paused);
+      final pending = rig.app.launchRetirement();
+      rig.walletSelections.retire(1);
       rig.app.onLifecycle(AppLifecycleState.resumed);
-      await settle();
       rig.passphrase.selected = WalletContextKind.unavailable;
       final reads = rig.vault.inspections;
 
-      await rig.app.closeRetirement();
-      await settle();
+      receipt.complete(RetirementStatus.cancelled);
+      await pending;
       expect(rig.vault.inspections, reads + 1);
       expect(rig.app.hasViewingContext, isFalse);
       expect(rig.app.homeAccessUnavailable, isTrue);
@@ -446,65 +460,54 @@ void main() {
     rig.empty();
     launch.complete(RetirementStatus.removed);
     await pending;
-    expect(rig.app.stage, AppStage.welcome);
-    expect(rig.vault.inspections, reads + 1);
-    expect(rig.retirement.cancellations, isEmpty);
-  });
-
-  test('background preserves native commitment and resume reconciles a missing reply before proof', () async {
-    final launch = Completer<RetirementStatus>();
-    rig.retirement.onLaunch = (_) => launch.future;
-    rig.retirement.onCancel = (_) async => RetirementStatus.removed;
-    rig.app.openRetirement();
-    final pending = rig.app.launchRetirement();
-    final reads = rig.vault.inspections;
-    rig.app.onLifecycle(AppLifecycleState.paused);
-    await settle();
-    expect(rig.retirement.cancellations, isEmpty);
+    expect(rig.app.stage, AppStage.walletRemoved);
     expect(rig.vault.inspections, reads);
-    expect(rig.app.retirementBusy, isTrue);
-    rig.empty();
-    rig.app.onLifecycle(AppLifecycleState.resumed);
-    await pending;
-    expect(rig.retirement.cancellations, rig.retirement.launches);
-    expect(rig.vault.inspections, reads + 1);
-    expect(rig.app.stage, AppStage.welcome);
-    launch.complete(RetirementStatus.removed);
-    await settle();
-    expect(rig.app.stage, AppStage.welcome);
+    expect(rig.retirement.cancellations, isEmpty);
   });
 
   test(
-    'cleanup uncertainty arriving during fresh-empty proof is permanent',
+    'actual background preserves native commitment and reconciles its id',
     () async {
       final launch = Completer<RetirementStatus>();
-      final proof = Completer<VaultInventory>();
       rig.retirement.onLaunch = (_) => launch.future;
       rig.retirement.onCancel = (_) async => RetirementStatus.removed;
-      rig.vault.onInventory = () => proof.future;
       rig.app.openRetirement();
       final pending = rig.app.launchRetirement();
-      final close = rig.app.closeRetirement();
+      final reads = rig.vault.inspections;
+      rig.walletSelections.retire(1);
+      rig.app.onLifecycle(AppLifecycleState.paused);
       await settle();
-      launch.completeError(const NativeFailure('vault_storage'));
+      expect(rig.retirement.cancellations, isEmpty);
+      expect(rig.vault.inspections, reads);
+      expect(rig.app.retirementBusy, isTrue);
+      rig.empty();
+      rig.app.onLifecycle(AppLifecycleState.resumed);
       await settle();
-      proof.complete(
-        VaultInventory.fromNative({
-          'version': 1,
-          'state': 'empty',
-          'recoveryEligible': false,
-        }),
-      );
-      await Future.wait([pending, close]);
-      expect(rig.app.stage, AppStage.retirement);
-      expect(rig.app.storageProblem.kind, VaultProblemKind.cleanupUncertain);
-      expect(rig.app.canCheckRetirement, isFalse);
-      expect(rig.app.canAttemptRecovery, isFalse);
+      final reconciled = List<String>.of(rig.retirement.cancellations);
+      launch.complete(RetirementStatus.removed);
+      await pending;
+      expect(reconciled, rig.retirement.launches);
+      expect(rig.vault.inspections, reads + 1);
+      expect(rig.app.stage, AppStage.welcome);
     },
   );
 
+  test('late launch cleanup fault blocks a queried removed receipt without inventory', () async {
+    rig.retirement.onLaunch = (_) =>
+        Future.error(const NativeFailure('vault_storage'));
+    rig.retirement.onCancel = (_) async => RetirementStatus.removed;
+    final reads = rig.vault.inspections;
+    rig.app.openRetirement();
+    await rig.app.launchRetirement();
+    expect(rig.vault.inspections, reads);
+    expect(rig.app.stage, AppStage.retirement);
+    expect(rig.app.storageProblem.kind, VaultProblemKind.cleanupUncertain);
+    expect(rig.app.canCheckRetirement, isFalse);
+    expect(rig.app.canAttemptRecovery, isFalse);
+  });
+
   test(
-    'successful retirement clears an unverified setup expectation',
+    'unverified setup requires selected-entry proof before retirement',
     () async {
       await rig.dispose();
       rig = RetirementRig();
@@ -517,49 +520,92 @@ void main() {
       rig.retirement.onLaunch = (_) async => RetirementStatus.removed;
       rig.app.openRetirement();
       await rig.app.launchRetirement();
+      expect(rig.retirement.launches, isEmpty);
+      expect(rig.app.stage, AppStage.storageBlocked);
+      rig.vault.state = VaultState.locked;
+      rig.vault.profile = 'android-strongbox';
+      await rig.app.inspectStorage();
+      expect(rig.app.walletEntryState, WalletEntryState.opened);
+      rig.app.openRetirement();
+      await rig.app.launchRetirement();
+      expect(rig.app.stage, AppStage.walletRemoved);
+      rig.empty();
+      rig.walletSelections.retire(1);
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await settle();
       expect(rig.app.stage, AppStage.welcome);
       await rig.prepare();
       expect(rig.app.canAttemptRecovery, isTrue);
     },
   );
 
-  test('background invalidates an already pending empty proof and waits for a fresh resumed read', () async {
-    await rig.fault();
-    final stale = Completer<VaultInventory>();
-    var proofReads = 0;
-    rig.retirement.onLaunch = (_) async => RetirementStatus.removed;
-    rig.vault.onInventory = () {
-      proofReads++;
-      return proofReads == 1
-          ? stale.future
-          : Future.value(
-              VaultInventory.fromNative({
-                'version': 1,
-                'state': 'empty',
-                'recoveryEligible': false,
-              }),
-            );
-    };
-    rig.app.openRetirement();
-    final pending = rig.app.launchRetirement();
-    await settle();
-    expect(proofReads, 1);
-    rig.app.onLifecycle(AppLifecycleState.paused);
-    stale.complete(
-      VaultInventory.fromNative({
-        'version': 1,
-        'state': 'empty',
-        'recoveryEligible': false,
-      }),
-    );
-    await settle();
-    expect(rig.app.custodyFault, isNotNull);
-    expect(proofReads, 1);
-    rig.app.onLifecycle(AppLifecycleState.resumed);
-    await pending;
-    expect(proofReads, 2);
-    expect(rig.app.stage, AppStage.welcome);
-  });
+  test(
+    'contradictory background cancellation and removed receipt fail closed',
+    () async {
+      final receipt = Completer<RetirementStatus>();
+      rig.retirement.onLaunch = (_) => receipt.future;
+      rig.app.openRetirement();
+      final pending = rig.app.launchRetirement();
+      rig.walletSelections.retire(1);
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      receipt.complete(RetirementStatus.removed);
+      await pending;
+      expect(rig.app.stage, AppStage.storageBlocked);
+      expect(rig.app.storageProblem.kind, VaultProblemKind.cleanupUncertain);
+      expect(rig.app.hasViewingContext, isFalse);
+    },
+  );
+
+  test(
+    'actual background after receipt restarts through selected-entry proof',
+    () async {
+      final receipt = Completer<RetirementStatus>();
+      final selectedEntry = Completer<VaultEntryResult>();
+      rig.retirement.onLaunch = (_) => receipt.future;
+      rig.retirement.onCancel = (_) => receipt.future;
+      rig.vault.onEntry = () => selectedEntry.future;
+      rig.app.openRetirement();
+      final pending = rig.app.launchRetirement();
+      final reads = rig.vault.inspections;
+      final entries = rig.vault.authenticatedInspections;
+      rig.walletSelections.retire(1);
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      receipt.complete(RetirementStatus.removed);
+      await settle();
+      expect(rig.app.stage, AppStage.loading);
+      expect(rig.app.hasLockedVault, isFalse);
+      expect(rig.app.accountNameAvailable, isFalse);
+      expect(rig.vault.inspections, reads + 1);
+      expect(rig.vault.authenticatedInspections, entries + 1);
+      selectedEntry.complete(
+        VaultEntryOpened(
+          VaultInventory.fromNative({
+            'version': 1,
+            'state': 'locked',
+            'profile': 'android-strongbox',
+            'recoveryEligible': true,
+          }),
+        ),
+      );
+      await pending;
+      expect(
+        rig.app.stage,
+        AppStage.shell,
+        reason:
+            'problem=${rig.app.storageProblem.kind} '
+            'context=${rig.app.walletEntryState} '
+            'inventory=${rig.app.inventory?.state} '
+            'requestCleanup=${rig.app.requests.hasCleanupFault} '
+            'addressCleanup=${rig.app.addresses.hasCleanupFault} '
+            'message=${rig.app.recoveryMessage}',
+      );
+      expect(rig.app.walletEntryState, WalletEntryState.opened);
+      expect(rig.app.accountNameAvailable, isTrue);
+    },
+  );
 
   test('duplicate close joins one exact cancel before navigation', () async {
     final launch = Completer<RetirementStatus>(),
@@ -600,12 +646,12 @@ void main() {
 
   for (final purpose in ['request', 'address']) {
     test(
-      '$purpose late cleanup failure blocks a pending empty proof',
+      '$purpose late cleanup failure blocks a pending removed receipt',
       () async {
         final (oldRead, fail) = await retiredChildCleanup(rig, purpose);
-        final proof = Completer<VaultInventory>();
-        rig.retirement.onLaunch = (_) async => RetirementStatus.removed;
-        rig.vault.onInventory = () => proof.future;
+        final receipt = Completer<RetirementStatus>();
+        rig.retirement.onLaunch = (_) => receipt.future;
+        final reads = rig.vault.inspections;
         rig.app.openRetirement();
         final pending = rig.app.launchRetirement();
         await settle();
@@ -618,14 +664,9 @@ void main() {
               : rig.app.addresses.hasCleanupFault,
           isTrue,
         );
-        proof.complete(
-          VaultInventory.fromNative({
-            'version': 1,
-            'state': 'empty',
-            'recoveryEligible': false,
-          }),
-        );
+        receipt.complete(RetirementStatus.removed);
         await pending;
+        expect(rig.vault.inspections, reads);
         expect(rig.app.stage, AppStage.retirement);
         expect(rig.app.canCheckRetirement, isFalse);
         expect(rig.app.storageProblem.kind, VaultProblemKind.cleanupUncertain);
@@ -660,7 +701,7 @@ void main() {
   for (final purpose in ['account', 'phrase', 'request', 'address']) {
     for (final afterProof in [false, true]) {
       test(
-        '$purpose late fault survives intent cancellation but is retired only by empty proof, afterProof=$afterProof',
+        '$purpose late fault survives cancellation but exact removal retires it, afterReceipt=$afterProof',
         () async {
           late void Function() fail;
           late Future<void> oldRead;
@@ -719,16 +760,15 @@ void main() {
             rig.app.openRetirement();
           }
           rig.retirement.onLaunch = (_) async => RetirementStatus.removed;
-          rig.empty();
           await rig.app.launchRetirement();
-          expect(rig.app.stage, AppStage.welcome);
+          expect(rig.app.stage, AppStage.walletRemoved);
           if (afterProof) {
             fail();
             await oldRead;
             await settle();
           }
           expect(rig.app.custodyFault, isNull);
-          expect(rig.app.stage, AppStage.welcome);
+          expect(rig.app.stage, AppStage.walletRemoved);
         },
       );
     }

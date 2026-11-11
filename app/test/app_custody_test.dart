@@ -26,25 +26,29 @@ void main() {
   late MemoryVaultService vault;
   late RecordingRecoveryService recovery;
   late AppController app;
+  late RecordingWalletSelectionEvents walletSelections;
 
   setUp(() {
     native = CustodyObservationNative();
     signer = VaultController(native);
     vault = MemoryVaultService();
     recovery = RecordingRecoveryService();
+    walletSelections = RecordingWalletSelectionEvents();
     app = AppController(
       signer,
       passphraseService: PassphraseFake(),
       addressService: RecordingAddressService(),
       vaultService: vault,
+      walletSelectionEvents: walletSelections,
       recoveryService: recovery,
       accountService: RecordingAccountService(),
       sharedSpendService: RecordingSharedSpendService(),
     );
   });
-  tearDown(() {
+  tearDown(() async {
     app.dispose();
     signer.dispose();
+    await walletSelections.close();
   });
   Future<void> ready() async {
     await app.refreshInventory();
@@ -426,6 +430,7 @@ void main() {
         passphraseService: PassphraseFake(),
         addressService: RecordingAddressService(),
         vaultService: vault,
+        walletSelectionEvents: walletSelections,
         recoveryService: recovery,
         accountService: RecordingAccountService(),
         sharedSpendService: RecordingSharedSpendService(),
@@ -470,8 +475,9 @@ void main() {
     'vault_authentication_unavailable',
   ]) {
     test('$code keeps the explicit Unlock retry route', () async {
-      vault.onInventory = () async =>
-          throw const NativeFailure('vault_authentication_required');
+      vault
+        ..state = VaultState.locked
+        ..profile = RecoveryProfile.androidStrongBox.wireId;
       vault.onInspect = () async => throw NativeFailure(code);
 
       await app.refreshInventory();
@@ -533,6 +539,7 @@ void main() {
     vault.onInspect = () => completion.future;
     await app.refreshInventory();
     final task = app.inspectStorage();
+    walletSelections.retire(1);
     app.onLifecycle(AppLifecycleState.paused);
     completion.complete(
       VaultInventory.fromNative({
@@ -542,12 +549,15 @@ void main() {
         'recoveryEligible': true,
       }),
     );
+    vault.onInspect = () async =>
+        throw const NativeFailure('vault_authentication_required');
     app.onLifecycle(AppLifecycleState.resumed);
     await task;
     await Future<void>.delayed(Duration.zero);
     expect(app.stage, AppStage.storageBlocked);
     expect(app.hasLockedVault, isFalse);
     expect(vault.authenticatedInspections, 1);
+    expect(vault.walletLocks, 1);
     expect(vault.inspections, 2);
   });
 

@@ -124,6 +124,7 @@ final class _Rig {
       addressService: address,
       addressCameraService: RequestCamera(),
       credentialHandoffEvents: handoffs,
+      walletSelectionEvents: walletSelections,
       qrAutoCloseService: qrPreference,
     );
   }
@@ -139,8 +140,12 @@ final class _Rig {
   final address = RecordingAddressService();
   final request = RecordingSharedSpendService();
   final handoffs = _Handoffs();
+  final walletSelections = RecordingWalletSelectionEvents();
   final qrPreference = _QrPreference();
+  var retirementEpoch = 0;
   late final AppController app;
+
+  void retireWalletSelection() => walletSelections.retire(++retirementEpoch);
 
   Future<void> reviewing() async {
     await app.refreshInventory();
@@ -161,6 +166,7 @@ final class _Rig {
     await address.privacy.close();
     await request.dispose();
     await handoffs.close();
+    await walletSelections.close();
   }
 }
 
@@ -665,8 +671,7 @@ void main() {
     'cold entry bridges only its current native credential ticket',
     () async {
       final reply = Completer<VaultInventory>();
-      rig.vault.onInventory = () async =>
-          throw const NativeFailure('vault_authentication_required');
+      rig.vault.onInventory = () async => _locked();
       rig.vault.onInspect = () => reply.future;
       expect(rig.handoffs.send(_event(purpose: 'entry')), isFalse);
       final entry = rig.app.refreshInventory();
@@ -697,47 +702,41 @@ void main() {
     },
   );
 
-  test(
-    'user departure revokes a pending cold ticket without auto-reprompt',
-    () async {
-      final reply = Completer<VaultInventory>();
-      rig.vault.onInventory = () async =>
-          throw const NativeFailure('vault_authentication_required');
-      rig.vault.onInspect = () => reply.future;
-      final entry = rig.app.refreshInventory();
-      await _settle();
-      expect(rig.handoffs.send(_event(purpose: 'entry')), isTrue);
-      expect(
-        rig.handoffs.send(_event(purpose: 'entry', launched: true)),
-        isTrue,
-      );
-      rig.app.onLifecycle(AppLifecycleState.hidden);
-      expect(
-        rig.handoffs.send(
-          _event(purpose: 'entry', begin: false, reason: 'revoked'),
-        ),
-        isTrue,
-      );
-      rig.vault.onInventory = () async =>
-          throw const NativeFailure('vault_cancelled');
-      reply.completeError(const NativeFailure('vault_cancelled'));
-      rig.app.onLifecycle(AppLifecycleState.resumed);
-      await entry;
-      await _settle();
-      expect(rig.app.stage, AppStage.storageBlocked);
-      expect(rig.app.hasLockedVault, isFalse);
-      expect(rig.vault.authenticatedInspections, 1);
-      expect(
-        rig.handoffs.send(_event(purpose: 'entry', begin: false)),
-        isFalse,
-      );
-    },
-  );
+  test('actual departure invalidates a pending ticket and foreground re-enters once', () async {
+    final reply = Completer<VaultInventory>();
+    rig.vault.onInventory = () async => _locked();
+    rig.vault.onInspect = () => reply.future;
+    final entry = rig.app.refreshInventory();
+    await _settle();
+    expect(rig.handoffs.send(_event(purpose: 'entry')), isTrue);
+    expect(rig.handoffs.send(_event(purpose: 'entry', launched: true)), isTrue);
+    rig.app.onLifecycle(AppLifecycleState.hidden);
+    rig.retireWalletSelection();
+    expect(
+      rig.handoffs.send(
+        _event(purpose: 'entry', begin: false, reason: 'revoked'),
+      ),
+      isFalse,
+    );
+    reply.completeError(const NativeFailure('vault_cancelled'));
+    await _settle();
+    expect(rig.vault.authenticatedInspections, 1);
+    expect(rig.app.hasLockedVault, isFalse);
+
+    rig.vault.onInspect = () async => _locked();
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await entry;
+    await _settle();
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.hasLockedVault, isTrue);
+    expect(rig.vault.walletLocks, 1);
+    expect(rig.vault.authenticatedInspections, 2);
+    expect(rig.handoffs.send(_event(purpose: 'entry', begin: false)), isFalse);
+  });
 
   test('completed cold handoff retains the original resume deadline', () async {
     final reply = Completer<VaultInventory>();
-    rig.vault.onInventory = () async =>
-        throw const NativeFailure('vault_authentication_required');
+    rig.vault.onInventory = () async => _locked();
     rig.vault.onInspect = () => reply.future;
     final entry = rig.app.refreshInventory();
     await _settle();
@@ -768,8 +767,7 @@ void main() {
     () async {
       final firstReply = Completer<VaultInventory>();
       final secondReply = Completer<VaultInventory>();
-      rig.vault.onInventory = () async =>
-          throw const NativeFailure('vault_authentication_required');
+      rig.vault.onInventory = () async => _locked();
       rig.vault.onInspect = () => firstReply.future;
       final firstEntry = rig.app.refreshInventory();
       await _settle();

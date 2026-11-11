@@ -316,7 +316,8 @@ void main() {
       binding.scheduleForcedFrame();
       await tester.pump();
       expect(find.byKey(const ValueKey('request-camera')), findsNothing);
-      expect(find.text('Request hidden'), findsOneWidget);
+      expect(find.byType(SharedRequestScreen), findsNothing);
+      expect(find.text('Review payment'), findsNothing);
       expect(service.terminated, [scanningId]);
       expect(service.cancellations, isEmpty);
       expect(service.acknowledgements, isEmpty);
@@ -444,7 +445,7 @@ Future<Object?> _sharedReply(
 Future<void> _pumpUntilRequestRouteCloses(WidgetTester tester) async {
   for (var attempt = 0; attempt < 100; attempt++) {
     await tester.pump(const Duration(milliseconds: 1));
-    if (find.byType(SharedRequestScreen).evaluate().isEmpty) return;
+    if (find.byType(HomeScreen).evaluate().isNotEmpty) return;
   }
 }
 
