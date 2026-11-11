@@ -1684,6 +1684,11 @@ class AppController extends ChangeNotifier {
         await enter();
       } else {
         observed = await _vault.inventory();
+        // A storage hint may finish after departure. It cannot admit a new
+        // native keypad/protected read in the retired lifecycle generation.
+        if (_disposed || !_active || epoch != _inventoryEpoch) {
+          return _InventoryReadOutcome.stale;
+        }
         if (observed?.state == VaultState.locked &&
             (_walletEntryState != WalletEntryState.opened ||
                 _expectedCreatedProfile != null) &&

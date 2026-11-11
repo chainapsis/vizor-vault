@@ -23,6 +23,22 @@ void main() {
   tearDown(() => rig.dispose());
 
   test(
+    'late occupied hint cannot launch entry after real background',
+    () async {
+      final hint = Completer<VaultInventory>();
+      rig.vault.onInventory = () => hint.future;
+      final pending = rig.app.refreshInventory();
+      await settle();
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      hint.complete(occupied());
+      await pending;
+      expect(rig.vault.authenticatedInspections, 0);
+      expect(rig.app.hasLockedVault, isFalse);
+      expect(rig.app.accountNameAvailable, isFalse);
+    },
+  );
+
+  test(
     'occupied storage cannot publish Home until native opened proof',
     () async {
       final entry = Completer<VaultEntryResult>();
