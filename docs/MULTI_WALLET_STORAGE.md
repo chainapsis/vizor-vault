@@ -326,3 +326,26 @@ mach_continuous_time. Clock regression uses the conservative reboot behavior.
 Hardware attributes, actual OS credential behavior, reinstall/Offload retention
 and power-loss durability require physical acceptance; injected filesystem cuts
 and simulator tests do not establish them.
+
+
+### Native pending-owner expiry and failed publication
+
+Every native wallet ABI entry expires forgotten add/change authorizations before
+admission checks. Reserved and staged owners have the same 120-second action
+bound; a late probe or ACK cannot publish expired material. Swift/Kotlin retain
+responsibility for their action-deadline timer and immediate lifecycle cleanup.
+The Rust check runs at ABI entry and publication, not a background erasure thread;
+it does not promise erasure at a wall-clock instant while the process is suspended.
+An exact pending switch ticket contains no entropy and may remain only to finish
+its old-worker drain. Wrong-stage commands and cancellation retire that ticket.
+
+If a document may already have been committed but selection publication fails,
+the native ABI invalidates the old selected key and viewing context through full
+Lock. Pending cleanup is not successful cancellation or successful removal.
+Native adapters additionally latch storage uncertainty until exact authenticated
+readback reconciliation. No new operation may use the former selected key.
+
+A selected session checks the complete authenticated document commitment in Rust,
+including changes to another slot. Matching only the chosen slot generation is
+insufficient. Malformed native inputs and presentation fields use outcome 8;
+corrupt/authentication-failed custody documents continue to use storage outcome 5.

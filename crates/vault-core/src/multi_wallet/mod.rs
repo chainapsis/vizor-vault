@@ -38,6 +38,8 @@ const DERIVED_BYTES: usize = 32 * SLOT_COUNT;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum MultiWalletError {
+    #[error("invalid native input")]
+    InvalidInput,
     #[error("invalid passcode encoding")]
     InvalidPasscode,
     #[error("invalid root record")]
@@ -385,6 +387,9 @@ impl SelectedWallet {
     }
     pub fn selection(&self) -> WalletSelection {
         self.selection
+    }
+    pub fn matches_document(&self, document: &VaultDocument) -> bool {
+        self.selection.store == document.store && self.document == document.commitment()
     }
     pub fn confirmed_by(&self, committed: &CommittedDocument) -> bool {
         self.selection.store == committed.store && self.document == committed.document
@@ -817,6 +822,9 @@ impl VaultDocument {
         Ok(result)
     }
     pub fn reopen(&self, selected: &SelectedWallet) -> Result<WalletPlaintext, MultiWalletError> {
+        if !selected.matches_document(self) {
+            return Err(MultiWalletError::StaleSelection);
+        }
         let i = self.check_selection(selected.selection)?;
         let slot = &self.slots[i];
         let nonce = slot.0[28..40].try_into().expect("fixed slot nonce");

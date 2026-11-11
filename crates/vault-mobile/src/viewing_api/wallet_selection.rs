@@ -214,6 +214,17 @@ pub fn begin_action() -> Result<WalletAction, VaultNativeStatus> {
     })
 }
 
+/// Compare the complete authenticated document, not only one slot's generation.
+pub(crate) fn document_is_current(action: &WalletAction, document: &VaultDocument) -> bool {
+    healthy_lock().is_ok_and(|owner| {
+        matches_action(&owner, action)
+            && owner
+                .wallet
+                .as_ref()
+                .is_some_and(|selected| selected.matches_document(document))
+    })
+}
+
 /// Native must recheck under its file mutation gate immediately before durable publication.
 pub fn action_is_current(action: &WalletAction) -> bool {
     healthy_lock().is_ok_and(|owner| matches_action(&owner, action))
@@ -238,6 +249,12 @@ pub struct CommittedRemoval {
     drain: Option<SwitchTicket>,
     completed: bool,
 }
+impl CommittedRemoval {
+    pub(crate) fn into_drain(self) -> Option<SwitchTicket> {
+        self.drain
+    }
+}
+
 impl PreparedRemoval {
     pub fn is_current(&self) -> bool {
         action_is_current(&self.action)
@@ -263,7 +280,7 @@ pub fn prepare_remove(
     pin: &Passcode,
     attempt: &mut Attempt,
 ) -> Result<PreparedRemoval, MultiWalletError> {
-    if !action_is_current(&action) {
+    if !document_is_current(&action, document) {
         return Err(MultiWalletError::StaleSelection);
     }
     document.remove(action.selection, pin, attempt)?;
@@ -495,6 +512,12 @@ impl WalletRead {
         }
         Ok(payload)
     }
+}
+
+#[cfg(test)]
+pub(crate) fn revoke_action_epoch_for_test() {
+    let mut owner = healthy_lock().unwrap();
+    owner.wallet_epoch += 1;
 }
 
 #[cfg(test)]

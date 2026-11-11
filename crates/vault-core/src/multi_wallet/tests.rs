@@ -78,7 +78,127 @@ fn owned_secret_types_erase_in_place_and_moves_preserve_the_allocation() {
 
 #[test]
 fn passcode_change_waiting_for_input_has_no_secret_owner() {
-    assert!(!std::mem::needs_drop::<PasscodeChange>());
+    let change = PasscodeChange {
+        selection: WalletSelection {
+            store: [1; 16],
+            wallet: [2; 16],
+            slot: 3,
+            generation: 4,
+        },
+        document_generation: 5,
+        used: false,
+    };
+    // Exhaustive destructuring pins the complete field inventory and each current type.
+    // It cannot prove that a future scalar/domain type is non-secret, so field changes still
+    // require an explicit custody review.
+    let PasscodeChange {
+        selection,
+        document_generation,
+        used,
+    } = change;
+    let _: WalletSelection = selection;
+    let _: u64 = document_generation;
+    let _: bool = used;
+}
+
+#[test]
+fn selected_wallet_rejects_same_selection_from_a_divergent_document() {
+    let root = RootRecord::generate().unwrap();
+    let mut document = VaultDocument::empty(&root).unwrap();
+    let selected_pin = pin();
+    let selected_keys = document.keys(&selected_pin).unwrap();
+    let other_pin = Passcode::from_digits(b"123456").unwrap();
+    let other_keys = document.keys(&other_pin).unwrap();
+    document.slots[0] = document
+        .encrypt_slot(
+            0,
+            [1; 16],
+            1,
+            selected_keys[..32].try_into().unwrap(),
+            &plain(),
+        )
+        .unwrap();
+    document.slots[1] = document
+        .encrypt_slot(
+            1,
+            [2; 16],
+            1,
+            other_keys[32..64].try_into().unwrap(),
+            &plain(),
+        )
+        .unwrap();
+    document.generation = 1;
+    let selected = document
+        .probe(&selected_keys)
+        .unwrap()
+        .unwrap()
+        .into_parts()
+        .0;
+
+    let fork = || VaultDocument::open(&root, &document.seal(&root).unwrap()).unwrap();
+    let mut changed_selected_slot = fork();
+    let mut changed_plaintext = plain();
+    changed_plaintext
+        .set_presentation("changed selected slot", 2)
+        .unwrap();
+    changed_selected_slot.slots[0] = changed_selected_slot
+        .encrypt_slot(
+            0,
+            [1; 16],
+            1,
+            selected_keys[..32].try_into().unwrap(),
+            &changed_plaintext,
+        )
+        .unwrap();
+    assert!(matches!(
+        changed_selected_slot.reopen(&selected),
+        Err(MultiWalletError::StaleSelection)
+    ));
+
+    let mut changed_other_slot = fork();
+    changed_plaintext
+        .set_presentation("changed other slot", 3)
+        .unwrap();
+    changed_other_slot.slots[1] = changed_other_slot
+        .encrypt_slot(
+            1,
+            [2; 16],
+            1,
+            other_keys[32..64].try_into().unwrap(),
+            &changed_plaintext,
+        )
+        .unwrap();
+    assert!(matches!(
+        changed_other_slot.reopen(&selected),
+        Err(MultiWalletError::StaleSelection)
+    ));
+    assert!(matches!(
+        changed_other_slot.rewrite_presentation(&selected, "renamed", 4),
+        Err(MultiWalletError::StaleSelection)
+    ));
+
+    let mut change = PasscodeChange {
+        selection: selected.selection(),
+        document_generation: changed_other_slot.generation(),
+        used: false,
+    };
+    let mut budget = AttemptBudget::fresh(root.store_id(), now(0));
+    let reservation = budget.begin(AttemptKind::Duplicate, now(0), &root).unwrap();
+    let checkpoint = reservation.checkpoint().to_vec();
+    let mut attempt = budget
+        .acknowledge_reserved(reservation, &checkpoint)
+        .unwrap();
+    let replacement_pin = Passcode::from_digits(b"654321").unwrap();
+    assert!(matches!(
+        changed_other_slot.finish_passcode_change(
+            &mut change,
+            &selected,
+            &replacement_pin,
+            &mut attempt,
+        ),
+        Err(MultiWalletError::StaleSelection)
+    ));
+    budget.complete(attempt, now(0)).unwrap();
 }
 
 #[test]
