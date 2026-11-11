@@ -128,6 +128,206 @@ fn governance_context_free_pczts_are_rejected_as_payments_without_a_fee_floor() 
     );
 }
 
+fn delegation_with_payment(fixture: &fixture_support::Fixture, dummy: bool) -> Vec<u8> {
+    use orchard::{
+        Note,
+        keys::{FullViewingKey, SpendAuthorizingKey, SpendingKey},
+        note::{NoteVersion, RandomSeed, Rho},
+        value::NoteValue,
+    };
+    use pczt::roles::signer::Signer;
+    use zcash_address::unified::{Address, Encoding, Receiver};
+    use zcash_protocol::consensus::NetworkType;
+
+    let mut wire = json_pczt(fixture.pczts[0]);
+    let donor = json_pczt(fixture.pczts[1]);
+    assert_eq!(wire["ironwood"]["anchor"], donor["ironwood"]["anchor"]);
+    let mut action = donor["ironwood"]["actions"][0].clone();
+    assert_ne!(
+        wire["ironwood"]["actions"][0]["spend"]["nullifier"],
+        action["spend"]["nullifier"]
+    );
+    let parsed = Pczt::parse(fixture.pczts[1]).unwrap();
+    let output = parsed.ironwood().actions()[0].output().recipient().unwrap();
+    let network = account(fixture).account_export().network;
+    let address = Address::try_from_items(vec![Receiver::Orchard(output)])
+        .unwrap()
+        .encode(&match network {
+            vault_core::NetworkId::Mainnet => NetworkType::Main,
+            vault_core::NetworkId::Testnet => NetworkType::Test,
+        });
+    action["cv_net"] = Value::Null;
+    action["output"]["cmx"] = Value::Null;
+    action["output"]["value"] = serde_json::json!(if dummy { 0 } else { 1 });
+    action["output"]["user_address"] = serde_json::json!(address);
+    action["output"]["enc_ciphertext"] = serde_json::json!({"MemoPlaintext": []});
+    if dummy {
+        // A valid zero-valued note, preauthorized for this exact transaction.
+        // The seed and all note material come only from the public SDK fixture.
+        fn array<const N: usize>(value: &Value) -> [u8; N] {
+            value
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| u8::try_from(v.as_u64().unwrap()).unwrap())
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap()
+        }
+        let spend = &action["spend"];
+        let fvk = FullViewingKey::from_bytes(&array(&spend["fvk"])).unwrap();
+        let rho = Rho::from_bytes(&array(&spend["rho"])).unwrap();
+        let rseed = RandomSeed::from_bytes(array(&spend["rseed"]), &rho).unwrap();
+        let recipient =
+            orchard::Address::from_raw_address_bytes(&array(&spend["recipient"])).unwrap();
+        let note = Note::from_parts(
+            recipient,
+            NoteValue::from_raw(0),
+            rho,
+            rseed,
+            NoteVersion::V3,
+        )
+        .unwrap();
+        action["spend"]["value"] = serde_json::json!(0);
+        action["spend"]["nullifier"] = serde_json::json!(note.nullifier(&fvk).to_bytes());
+        let output_rho = Rho::from_bytes(&note.nullifier(&fvk).to_bytes()).unwrap();
+        let output_seed =
+            RandomSeed::from_bytes(array(&action["output"]["rseed"]), &output_rho).unwrap();
+        let output_note = Note::from_parts(
+            orchard::Address::from_raw_address_bytes(&output).unwrap(),
+            NoteValue::from_raw(0),
+            output_rho,
+            output_seed,
+            NoteVersion::V3,
+        )
+        .unwrap();
+        use zcash_note_encryption::Domain;
+        let encryptor =
+            orchard::note_encryption::OrchardNoteEncryption::new(None, output_note, [0; 512]);
+        action["output"]["ephemeral_key"] = serde_json::json!(
+            orchard::note_encryption::OrchardDomain::epk_bytes(encryptor.epk()).0
+        );
+    }
+    wire["ironwood"]["actions"]
+        .as_array_mut()
+        .unwrap()
+        .push(action);
+    let raw = raw_pczt(wire);
+    if !dummy {
+        return raw;
+    }
+    let manifest: Value = serde_json::from_str(fixture.manifest).unwrap();
+    let seed = bytes::<64>(&manifest["public_synthetic_seed_hex"]);
+    let coin_type = if network == vault_core::NetworkId::Mainnet {
+        133
+    } else {
+        1
+    };
+    let sk = SpendingKey::from_zip32_seed(&seed, coin_type, zip32::AccountId::ZERO).unwrap();
+    let mut pczt = Pczt::parse(&raw).unwrap();
+    pczt.resolve_fields().unwrap();
+    let mut signer = Signer::new(pczt).unwrap();
+    signer
+        .sign_ironwood(1, &SpendAuthorizingKey::from(&sk))
+        .unwrap();
+    signer.finish().serialize().unwrap()
+}
+
+#[test]
+fn mixed_delegation_action_is_rejected_independently_of_payment_padding_and_expiry() {
+    use vault_core::spend_v2::SpendError;
+
+    let mut accepted = Vec::new();
+    for fixture in FIXTURES.iter().filter(|fixture| fixture.pczts.len() == 2) {
+        let context = account(fixture);
+        let policy = SpendPolicyV2::provisional(context.account_export().network);
+        for (name, raw) in [
+            ("payment", delegation_with_payment(fixture, false)),
+            ("dummy", delegation_with_payment(fixture, true)),
+            ("expiry", {
+                let mut wire = json_pczt(fixture.pczts[0]);
+                wire["global"]["expiry_height"] = serde_json::json!(4_000_000);
+                raw_pczt(wire)
+            }),
+        ] {
+            let request = request(&context, raw);
+            use vault_core::signing_round_verification::{
+                SigningRoundLimits, SigningRoundPrepareError, prepare_round_zero,
+            };
+            use vault_protocol::{
+                logical_manifest::{
+                    LogicalManifestChild, LogicalManifestRound, LogicalOperationId,
+                    LogicalSigningManifest,
+                },
+                signing_round::{SigningRoundRequest, SigningRoundRequestChild},
+            };
+            let manifest = LogicalSigningManifest::new(
+                LogicalOperationId::new([0x57; 32]),
+                request.network,
+                request.account_commitment,
+                vec![LogicalManifestChild::new(
+                    0,
+                    request.request_id,
+                    request.request_digest,
+                )],
+                vec![LogicalManifestRound::new(0, 0, 1)],
+                vec![],
+            )
+            .unwrap();
+            let round = SigningRoundRequest::round_zero(
+                manifest,
+                vec![SigningRoundRequestChild::new(0, request.clone())],
+            )
+            .unwrap();
+            let limits = SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap();
+            match prepare_round_zero(&context, policy, round, limits) {
+                Ok(_) => accepted.push((context.account_export().network, "round")),
+                Err(error) => assert_eq!(error, SigningRoundPrepareError::Validation),
+            }
+            match validate_spend_v2(
+                policy,
+                &request,
+                context.account_context(),
+                SpendScopeV2::Single,
+            ) {
+                Ok(_) => accepted.push((context.account_export().network, name)),
+                Err(error) => assert_eq!(
+                    error,
+                    SpendError::UnsupportedShape("delegation-shaped payment")
+                ),
+            }
+        }
+    }
+    assert!(
+        accepted.is_empty(),
+        "mixed delegation variants accepted: {accepted:?}"
+    );
+}
+
+#[test]
+fn ordinary_payment_action_remains_admitted_when_delegation_action_is_removed() {
+    for fixture in FIXTURES.iter().filter(|fixture| fixture.pczts.len() == 2) {
+        let context = account(fixture);
+        let mut wire = json_pczt(&delegation_with_payment(fixture, false));
+        wire["ironwood"]["actions"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        wire["ironwood"]["value_sum"] = serde_json::json!([0, false]);
+        let payment = request(&context, raw_pczt(wire));
+        let validated = validate_spend_v2(
+            SpendPolicyV2::provisional(context.account_export().network),
+            &payment,
+            context.account_context(),
+            SpendScopeV2::Single,
+        )
+        .unwrap();
+        assert_eq!(validated.review().fee_zat, 0);
+        assert_eq!(validated.required_signatures().len(), 1);
+        assert_eq!(validated.review().external_payment_zat, 1);
+    }
+}
+
 #[test]
 fn legacy_ordinary_rejects_all_context_free_sdk_delegations() {
     let mut count = 0;

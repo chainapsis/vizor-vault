@@ -588,20 +588,30 @@ class VerifiedRecipient extends StatelessWidget {
                 padding: EdgeInsets.only(top: 10, bottom: 10),
                 child: Divider(height: 1),
               ),
-              Text(
-                ScreenCopy.memo,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 2),
-              Semantics(
-                label: ScreenCopy.messageSemantics(memo.displayText),
-                excludeSemantics: true,
-                child: Text(
-                  memoDirectionalText(memo.displayText),
-                  semanticsLabel: memo.displayText,
-                  textDirection: TextDirection.ltr,
-                  style: Theme.of(context).textTheme.bodyMedium
-                      ?.copyWith(fontSize: 15),
+              reviewMemoDisclosure(
+                text: memo.displayText,
+                style: Theme.of(context).textTheme.bodyMedium!
+                    .copyWith(fontSize: 15, height: 22 / 15),
+                shortContent: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      ScreenCopy.memo,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 2),
+                    Semantics(
+                      label: ScreenCopy.messageSemantics(memo.displayText),
+                      excludeSemantics: true,
+                      child: Text(
+                        memoDirectionalText(memo.displayText),
+                        semanticsLabel: memo.displayText,
+                        textDirection: TextDirection.ltr,
+                        style: Theme.of(context).textTheme.bodyMedium
+                            ?.copyWith(fontSize: 15),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -696,6 +706,75 @@ class VerifiedRecipient extends StatelessWidget {
     );
   }
 }
+
+/// Reuses the shared disclosure only when the existing memo needs more than
+/// two lines. The full escaped text remains available to accessibility.
+Widget reviewMemoDisclosure({
+  required String text,
+  required TextStyle style,
+  required Widget shortContent,
+  String label = ScreenCopy.memo,
+  bool summaryRow = false,
+}) => LayoutBuilder(
+  builder: (context, bounds) {
+    if (text == ScreenCopy.intentNone || text == ScreenCopy.memoDataDetails) {
+      return shortContent;
+    }
+    final stacked = summaryRow && VaultFactRow.stacks(context, bounds.maxWidth);
+    final valueWidth = summaryRow && !stacked
+        ? (bounds.maxWidth - 12) * 2 / 3
+        : bounds.maxWidth;
+    final visibleText = memoDirectionalText(text);
+    final painter = TextPainter(
+      text: TextSpan(text: visibleText, style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+      maxLines: 2,
+    )..layout(maxWidth: valueWidth);
+    final long = painter.didExceedMaxLines;
+    painter.dispose();
+    if (!long) return shortContent;
+    final title = Text(
+      label,
+      style: style.copyWith(color: context.secondaryText),
+    );
+    final preview = Text(
+      visibleText,
+      style: style,
+      semanticsLabel: text,
+      textDirection: TextDirection.ltr,
+      textAlign: stacked ? TextAlign.start : TextAlign.end,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+    );
+    return VaultDisclosureRow(
+      title: title,
+      collapsedTitle: stacked
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [title, const SizedBox(height: 4), preview],
+            )
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                title,
+                const SizedBox(width: 12),
+                Expanded(child: preview),
+              ],
+            ),
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          visibleText,
+          style: style,
+          semanticsLabel: text,
+          textDirection: TextDirection.ltr,
+        ),
+      ],
+    );
+  },
+);
 
 /// Keeps the exact memo available while folding only its trailing zero padding.
 class ReviewMemoBytes extends StatelessWidget {

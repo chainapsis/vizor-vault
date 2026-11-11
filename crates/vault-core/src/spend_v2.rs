@@ -855,21 +855,6 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     )?;
     let pczt = ironwood.pczt;
 
-    // The governance marker is not in the transaction sighash. Reserve the
-    // closed delegation effect envelope even when that marker was stripped.
-    // Use verified pool values, not host review metadata or a fee floor.
-    if *pczt.global().tx_version() == V6_TX_VERSION
-        && *pczt.global().expiry_height() == 0
-        && pczt.transparent().inputs().is_empty()
-        && pczt.transparent().outputs().is_empty()
-        && orchard.action_count == 0
-        && ironwood.action_count == 1
-        && ironwood.input_zat == 1
-        && ironwood.output_zat == 0
-    {
-        return Err(SpendError::UnsupportedShape("delegation-shaped payment"));
-    }
-
     let transparent_output_analysis =
         analyze_transparent_outputs(policy.network, &pczt, transparent_context)?;
     let change_index_unusual = transparent_output_analysis
@@ -1588,6 +1573,7 @@ fn analyze_pool(
     }
     let has_one_time = one_time_inputs.iter().any(Option::is_some);
     let mut has_base_internal_marker = false;
+    let mut has_delegation_action = false;
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();
     let mut required = Vec::new();
@@ -1753,6 +1739,22 @@ fn analyze_pool(
                     });
                 } else {
                     return Err(custom(format!("action {index}: foreign spend")));
+                }
+
+                // Governance metadata is outside the transaction sighash.
+                // Reserve each verified Ironwood delegation action even when
+                // extra payment/padding actions or a different expiry surround
+                // it. Owned zero outputs and preauthorized dummy inputs remain
+                // ordinary payment facts, not a delegation predicate.
+                if pool == ReviewPoolV2::Ironwood
+                    && spend_value == 1
+                    && output_value == 0
+                    && action
+                        .output()
+                        .recipient()
+                        .is_some_and(|recipient| fvk.scope_for_address(&recipient).is_none())
+                {
+                    has_delegation_action = true;
                 }
 
                 if pool == ReviewPoolV2::Ironwood
@@ -1922,6 +1924,10 @@ fn analyze_pool(
     }
     .map_err(|e| SpendError::InvalidCommitment(format!("{e:?}")))?
     .finish();
+
+    if has_delegation_action {
+        return Err(SpendError::UnsupportedShape("delegation-shaped payment"));
+    }
 
     let expected_net = i128::from(input_zat) - i128::from(output_zat);
     let (magnitude, negative) = declared.ok_or(SpendError::InvalidBalance)?;

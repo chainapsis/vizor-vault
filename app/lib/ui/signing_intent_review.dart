@@ -133,6 +133,15 @@ class SigningIntentReview extends StatelessWidget {
             (round?.isPayment == true
                 ? round!.feeAboveStandard
                 : review!.feeAboveStandard));
+    final changeIndexUnusual =
+        voting == null &&
+        (round?.isPayment == true
+            ? round!.changeIndexUnusual
+            : review?.changeIndexUnusual ?? false);
+    final noExpiry =
+        voting == null &&
+        (spends.any((spend) => spend.expiryHeight == 0) ||
+            (batch?.items.any((item) => item.expiryHeight == 0) ?? false));
     final debit = voting != null
         ? null
         : batch?.totalDebitZat ??
@@ -571,6 +580,13 @@ class SigningIntentReview extends StatelessWidget {
                 IntentSummaryRow(label: ScreenCopy.networkFee, amountZat: fee),
                 if (feeAboveStandard) const NetworkFeeWarning(),
                 const Divider(),
+                if (noExpiry) ...[
+                  const IntentSummaryRow(
+                    label: ScreenCopy.expiry,
+                    value: ScreenCopy.noExpiry,
+                  ),
+                  const Divider(),
+                ],
                 VaultIdentifiedSemantics(
                   identifier: VaultSemanticIds.reviewTotalDebit,
                   child: IntentSummaryRow(
@@ -583,6 +599,11 @@ class SigningIntentReview extends StatelessWidget {
             ],
           ),
         ),
+        if (changeIndexUnusual)
+          const Padding(
+            padding: EdgeInsets.only(top: 12, left: 16, right: 16),
+            child: ChangeIndexUnusualWarning(),
+          ),
         if (voting != null) ...[
           const SizedBox(height: 12),
           Text(
@@ -732,71 +753,85 @@ class IntentSummaryRow extends StatelessWidget {
   final int? amountZat;
   final bool strong;
   @override
-  Widget build(BuildContext context) => ConstrainedBox(
-    constraints: BoxConstraints(minHeight: strong ? 52 : 48),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      child: LayoutBuilder(
-        builder: (context, bounds) {
-          final stacked = VaultFactRow.stacks(context, bounds.maxWidth);
-          final labelWidget = Text(
-            label,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: strong
-                  ? Theme.of(context).colorScheme.onSurface
-                  : context.secondaryText,
-              fontSize: 15,
-              fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
-            ),
-          );
-          final valueWidget = amountZat == null
-              ? Text(
-                  label == ScreenCopy.memo ||
-                          label.startsWith('${ScreenCopy.memo} ')
-                      ? memoDirectionalText(value ?? '')
-                      : value ?? '',
-                  semanticsLabel:
-                      label == ScreenCopy.memo ||
-                          label.startsWith('${ScreenCopy.memo} ')
-                      ? value
-                      : null,
-                  textDirection:
-                      label == ScreenCopy.memo ||
-                          label.startsWith('${ScreenCopy.memo} ')
-                      ? TextDirection.ltr
-                      : null,
-                  textAlign: stacked ? TextAlign.start : TextAlign.end,
-                )
-              : VaultAmountText(
-                  amountZat!,
-                  style: VaultType.value.copyWith(fontSize: 14),
-                  textAlign: stacked ? TextAlign.start : TextAlign.end,
-                );
-          return stacked
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    labelWidget,
-                    const SizedBox(height: 4),
-                    valueWidget,
-                  ],
-                )
-              : Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: labelWidget),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      flex: 2,
-                      child: Align(
-                        alignment: Alignment.topRight,
-                        child: valueWidget,
+  Widget build(BuildContext context) {
+    final row = ConstrainedBox(
+      constraints: BoxConstraints(minHeight: strong ? 52 : 48),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            final stacked = VaultFactRow.stacks(context, bounds.maxWidth);
+            final labelWidget = Text(
+              label,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: strong
+                    ? Theme.of(context).colorScheme.onSurface
+                    : context.secondaryText,
+                fontSize: 15,
+                fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
+              ),
+            );
+            final valueWidget = amountZat == null
+                ? Text(
+                    label == ScreenCopy.memo ||
+                            label.startsWith('${ScreenCopy.memo} ')
+                        ? memoDirectionalText(value ?? '')
+                        : value ?? '',
+                    semanticsLabel:
+                        label == ScreenCopy.memo ||
+                            label.startsWith('${ScreenCopy.memo} ')
+                        ? value
+                        : null,
+                    textDirection:
+                        label == ScreenCopy.memo ||
+                            label.startsWith('${ScreenCopy.memo} ')
+                        ? TextDirection.ltr
+                        : null,
+                    textAlign: stacked ? TextAlign.start : TextAlign.end,
+                  )
+                : VaultAmountText(
+                    amountZat!,
+                    style: VaultType.value.copyWith(fontSize: 14),
+                    textAlign: stacked ? TextAlign.start : TextAlign.end,
+                  );
+            return stacked
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      labelWidget,
+                      const SizedBox(height: 4),
+                      valueWidget,
+                    ],
+                  )
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: labelWidget),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        flex: 2,
+                        child: Align(
+                          alignment: Alignment.topRight,
+                          child: valueWidget,
+                        ),
                       ),
-                    ),
-                  ],
-                );
-        },
+                    ],
+                  );
+          },
+        ),
       ),
-    ),
-  );
+    );
+    final isMemo =
+        label == ScreenCopy.memo || label.startsWith('${ScreenCopy.memo} ');
+    return isMemo && value != null
+        ? reviewMemoDisclosure(
+            text: value!,
+            label: label,
+            summaryRow: true,
+            style: DefaultTextStyle.of(context).style
+                .copyWith(fontSize: 15, height: 22 / 15),
+            shortContent: row,
+          )
+        : row;
+  }
 }

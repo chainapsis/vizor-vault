@@ -13,6 +13,7 @@ class VaultDisclosureRow extends StatefulWidget {
     super.key,
     this.label,
     this.title,
+    this.collapsedTitle,
     required this.children,
     this.tilePadding = EdgeInsets.zero,
     this.childrenPadding = const EdgeInsetsDirectional.only(
@@ -24,6 +25,7 @@ class VaultDisclosureRow extends StatefulWidget {
 
   final String? label;
   final Widget? title;
+  final Widget? collapsedTitle;
   final List<Widget> children;
   final EdgeInsetsGeometry tilePadding;
   final EdgeInsetsGeometry childrenPadding;
@@ -99,6 +101,7 @@ class _VaultDisclosureRowState extends State<VaultDisclosureRow> {
                 internalAddSemanticForOnTap: false,
                 onTap: null,
                 title:
+                    (!_expanded ? widget.collapsedTitle : null) ??
                     widget.title ??
                     Text(
                       widget.label!,
