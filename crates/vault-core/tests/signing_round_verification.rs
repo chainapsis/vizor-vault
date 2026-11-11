@@ -1178,6 +1178,51 @@ fn review_pool_name(pool: vault_core::spend_v2::ReviewPoolV2) -> &'static str {
     }
 }
 
+type LockedPackage = (String, String, Option<String>, Option<String>);
+
+// Cargo-generated lock syntax only. Dependency edges may gain optional native packages;
+// every captured package identity/version/source/checksum must still be present.
+fn locked_packages(lock: &str) -> BTreeSet<LockedPackage> {
+    lock.split("[[package]]")
+        .skip(1)
+        .map(|section| {
+            let field = |name: &str| {
+                section.lines().find_map(|line| {
+                    line.strip_prefix(&format!("{name} = \""))?
+                        .strip_suffix('"')
+                        .map(str::to_owned)
+                })
+            };
+            (
+                field("name").expect("lock package name"),
+                field("version").expect("lock package version"),
+                field("source"),
+                field("checksum"),
+            )
+        })
+        .collect()
+}
+
+fn capture_lock_is_subset(captured: &str, current: &str) -> bool {
+    locked_packages(captured).is_subset(&locked_packages(current))
+}
+
+#[test]
+fn capture_lock_allows_additions_but_rejects_package_drift() {
+    let captured = "version = 4\n\n[[package]]\nname = \"signer\"\nversion = \"1.0.0\"\nsource = \"registry+test\"\nchecksum = \"frozen\"\n";
+    let added =
+        format!("{captured}\n[[package]]\nname = \"native-storage\"\nversion = \"2.0.0\"\n");
+    assert!(capture_lock_is_subset(captured, &added));
+    for changed in [
+        captured.replace("1.0.0", "1.0.1"),
+        captured.replace("frozen", "changed"),
+        captured.replace("registry+test", "registry+other"),
+        String::from("version = 4\n"),
+    ] {
+        assert!(!capture_lock_is_subset(captured, &changed));
+    }
+}
+
 fn verify_inventory() {
     let root = fixture_root();
     let all_paths = collect_relative_files(&root);
@@ -1224,6 +1269,16 @@ fn verify_inventory() {
         hex(&Sha256::digest(read(
             root.parent().unwrap().join("signing-round-capture.lock")
         )))
+    );
+    assert!(
+        capture_lock_is_subset(
+            &String::from_utf8(read(
+                root.parent().unwrap().join("signing-round-capture.lock")
+            ))
+            .unwrap(),
+            &String::from_utf8(read(workspace.join("Cargo.lock"))).unwrap(),
+        ),
+        "captured package missing or version/source/checksum changed"
     );
     let publication: Value = serde_json::from_slice(&read(
         workspace.join("fixtures/protocol-v1-publication.json"),
