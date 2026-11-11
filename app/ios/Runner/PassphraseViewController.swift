@@ -405,11 +405,11 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       showInputError(IOSNativeCopy.passphraseInvalid)
     case .failure(.resourceLimit):
       showInputError(IOSNativeCopy.passphraseTooLongRetry)
-    case .failure(.cancelled):
+    case .failure(.cancelled), .failure(.authenticationCancelled):
       showAuthenticationOutcome(IOSNativeCopy.passphraseUnlockCancelled, retryAllowed: true)
-    case .failure(.denied):
+    case .failure(.denied), .failure(.authenticationFailed), .failure(.authenticationTimeout):
       showAuthenticationOutcome(IOSNativeCopy.passphraseUnlockDeniedRetry, retryAllowed: true)
-    case .failure(.unavailable):
+    case .failure(.unavailable), .failure(.authenticationUnavailable), .failure(.authenticationLocked):
       showAuthenticationOutcome(IOSNativeCopy.passphraseUnlockUnavailable, retryAllowed: false)
     case .failure(let failure):
       complete(.failure(failure))

@@ -4053,12 +4053,15 @@ final class VaultTests: XCTestCase {
   }
 
   func testPassphraseOverlayKeepsWhitespaceValidAndAuthenticationRetryIndependentFromClearedFields() throws {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let sessions = FaultVaultSessions()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
     let baselineReads = keychain.readPolicies.count
-    keychain.copyFailure = errSecUserCanceled
+    keychain.protectedCopyFailure = errSecUserCanceled
     let shown = expectation(description: "passphrase overlay presented")
     let opened = expectation(description: "retained passphrase owner opens after retry")
     var controller: IOSPassphraseViewController!, window: UIWindow!, previous: UIWindow?
@@ -4120,7 +4123,7 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(controller.testSubmitButton.isEnabled)
       XCTAssertEqual(sessions.passphraseSubmits, 1)
       XCTAssertEqual(keychain.readPolicies.count, baselineReads + 1)
-      keychain.copyFailure = nil
+      keychain.protectedCopyFailure = nil
       controller.testSubmitButton.sendActions(for: .touchUpInside)
       XCTAssertFalse(controller.testSubmitButton.isEnabled, "Pending retry authentication stays single-use")
     }
@@ -4300,9 +4303,14 @@ final class VaultTests: XCTestCase {
   }
 
   func testPassphraseSpaceWarningDoesNotBlockOrRewriteMatchingBytes() throws {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let sessions = FaultVaultSessions()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let baselineReads = keychain.readPolicies.count
     let publicValue = "\u{00A0}public  fixture\u{3000}"
     var observed = false
     sessions.observePublicPassphraseSubmit = { first, confirmation in
@@ -4329,10 +4337,16 @@ final class VaultTests: XCTestCase {
     wait(for: [done], timeout: 8)
     onMain {
       XCTAssertTrue(observed); XCTAssertEqual(sessions.passphraseSubmits, 1); XCTAssertEqual(sessions.passphraseCommits, 1)
+      XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
       XCTAssertTrue(controller.testFirstField.text?.isEmpty != false); XCTAssertTrue(controller.testConfirmationField.text?.isEmpty != false)
       XCTAssertFalse(controller.testSpaceWarningVisible)
       window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
     }
+    let closed = expectation(description: "matching warning selected context closed")
+    onMain { coordinator.closePassphraseContext { result in
+      XCTAssertNil(result.failure); closed.fulfill()
+    } }
+    wait(for: [closed], timeout: 8)
   }
 
   func testPassphraseInputErrorsRestoreFieldsAndFocusWithoutProtectedRead() throws {

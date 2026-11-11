@@ -4034,7 +4034,8 @@ final class IOSVaultCoordinator {
       operation.diagnostics?.fail(failure.diagnosticReason)
       if case .read(.passphrase(let owner)) = operation.intent,
          owner.canRetryAuthentication,
-         [.cancelled, .denied, .unavailable].contains(failure) {
+         ([.cancelled, .denied, .unavailable].contains(failure) ||
+          failure.isSigningAuthenticationOutcome) {
         operation.ready = nil
         operation.context?.invalidate()
         operation.context = nil
