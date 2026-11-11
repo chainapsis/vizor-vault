@@ -706,6 +706,150 @@ final class MultiWalletTests: XCTestCase {
     }
   }
 
+  func testActualRecoveryEntryRetriesAfterUnclaimedSetupTempFailure() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-entry-retry-\(UUID().uuidString)",
+                              isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let keychain = MultiWalletRoot64Keychain()
+    let walletFiles = files(directory)
+    let store = IOSMultiWalletStore(
+      files: walletFiles, roots: IOSWalletRootStore(keychain: keychain))
+    let admission = IOSRustAdmission()
+    let gate = IOSVaultStorageGate()
+    let coordinator = IOSVaultCoordinator(admission: admission, storageGate: gate)
+    let bridge = NativeBridge(
+      testVault: coordinator, admission: admission, testMultiWallet: store)
+    var failed = false
+    walletFiles.testStage = { stage in
+      guard case .written = stage, !failed else { return }
+      failed = true
+      throw IOSVaultFailure.storage
+    }
+
+    func restoredDraft() -> VaultNativeToken {
+      var indices = Data(repeating: 0, count: 48)
+      indices[47] = 102
+      let draft = indices.withUnsafeBytes {
+        vault_custody_restore($0.baseAddress, $0.count)
+      }
+      XCTAssertEqual(draft.status, 0)
+      return draft.lease
+    }
+
+    let first = expectation(description: "unclaimed setup temp failure returned")
+    onMain {
+      XCTAssertTrue(bridge.testBeginRestoredMultiWalletRecovery(
+        token: restoredDraft(),
+        presentPIN: { _, _, _ in
+          XCTFail("Setup failure must happen before PIN presentation")
+          throw IOSVaultFailure.storage
+        }
+      ) { result in
+        if case .failure(.unavailable) = result {} else {
+          XCTFail("Expected retryable unavailable result, got \(result)")
+        }
+        first.fulfill()
+      })
+    }
+    wait(for: [first], timeout: 4)
+    XCTAssertTrue(failed)
+    XCTAssertNil(keychain.root)
+    XCTAssertNil(try walletFiles.snapshot().document)
+    XCTAssertNil(try walletFiles.snapshot().counter)
+    XCTAssertFalse(bridge.testRecoveryAdmissionHasFault)
+    XCTAssertFalse(gate.hasCleanupFault)
+    XCTAssertNoThrow(try gate.reserveOwner().close())
+
+    walletFiles.testStage = nil
+    let prompts = (0..<2).map { expectation(description: "retry PIN prompt \($0)") }
+    var controllers: [IOSWalletPINViewController] = []
+    let completed = expectation(description: "new recovery committer completed")
+    onMain {
+      XCTAssertTrue(bridge.testBeginRestoredMultiWalletRecovery(
+        token: restoredDraft(),
+        presentPIN: { purpose, feedback, completion in
+          XCTAssertEqual(purpose, controllers.isEmpty ? .set : .confirm)
+          XCTAssertEqual(feedback, .none)
+          let controller = IOSWalletPINViewController(
+            purpose: purpose, feedback: feedback, completion: completion)
+          controllers.append(controller)
+          prompts[controllers.count - 1].fulfill()
+          return controller
+        }
+      ) { result in
+        if case .failure(let failure) = result {
+          XCTFail("Expected whole-app recovery retry to succeed: \(failure)")
+        }
+        completed.fulfill()
+      })
+    }
+    wait(for: [prompts[0]], timeout: 2)
+    enter([1, 2, 3, 4, 5, 6], in: controllers[0])
+    wait(for: [prompts[1]], timeout: 2)
+    enter([1, 2, 3, 4, 5, 6], in: controllers[1])
+    wait(for: [completed], timeout: 6)
+    XCTAssertTrue(try walletFiles.startupHint())
+    XCTAssertFalse(bridge.testRecoveryAdmissionHasFault)
+    XCTAssertFalse(gate.hasCleanupFault)
+    XCTAssertNoThrow(try gate.reserveOwner().close())
+  }
+
+  func testActualRecoveryEntryDocumentMayWriteFailureBlocksStorageGate() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-entry-may-write-\(UUID().uuidString)",
+                              isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let walletFiles = files(directory)
+    let store = IOSMultiWalletStore(
+      files: walletFiles,
+      roots: IOSWalletRootStore(keychain: MultiWalletRoot64Keychain()))
+    let admission = IOSRustAdmission()
+    let gate = IOSVaultStorageGate()
+    let coordinator = IOSVaultCoordinator(admission: admission, storageGate: gate)
+    let bridge = NativeBridge(
+      testVault: coordinator, admission: admission, testMultiWallet: store)
+    var replacements = 0
+    walletFiles.testStage = { stage in
+      guard case .replaced = stage else { return }
+      replacements += 1
+      if replacements == 3 { throw IOSVaultFailure.storage }
+    }
+    var indices = Data(repeating: 0, count: 48)
+    indices[47] = 102
+    let draft = indices.withUnsafeBytes {
+      vault_custody_restore($0.baseAddress, $0.count)
+    }
+    XCTAssertEqual(draft.status, 0)
+    let completed = expectation(description: "document may-write setup failure returned")
+    onMain {
+      XCTAssertTrue(bridge.testBeginRestoredMultiWalletRecovery(
+        token: draft.lease,
+        presentPIN: { _, _, _ in
+          XCTFail("Document may-write failure must happen before PIN presentation")
+          throw IOSVaultFailure.storage
+        }
+      ) { result in
+        if case .failure(.storage) = result {} else {
+          XCTFail("Expected terminal storage result, got \(result)")
+        }
+        completed.fulfill()
+      })
+    }
+    wait(for: [completed], timeout: 4)
+    XCTAssertEqual(replacements, 3)
+    XCTAssertNotNil(try walletFiles.snapshot().document)
+    XCTAssertTrue(bridge.testRecoveryAdmissionHasFault)
+    XCTAssertTrue(gate.hasCleanupFault)
+    XCTAssertThrowsError(try gate.reserveOwner()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+    }
+  }
+
   func testEmptySetupReconciliationRejectsAnExistingAttemptRecord() throws {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("multi-wallet-empty-counter-\(UUID().uuidString)",

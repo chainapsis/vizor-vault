@@ -98,7 +98,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     self.storageOwner = storageOwner
     self.worker = worker
     self.presentPIN = presentPIN
-    prepareStore = store.prepareEmptyStore
+    prepareStore = store.prepareEmptyStoreForRecoveryEntry
     addDraft = { pin, proof, token, current in
       let context = LAContext()
       defer { context.invalidate() }

@@ -224,6 +224,9 @@ final class NativeBridge {
   private lazy var cameraPermission = IOSCameraPermissionOwner(gate: storageGate)
   private let recoveryAdmission = IOSRecoveryAdmission()
   private var recoveryPresenter: IOSRecoveryViewController?
+  #if DEBUG
+  private var testRecoveryCommitter: IOSMultiWalletRecoveryCommitter?
+  #endif
   private let phraseAdmission = IOSRecoveryAdmission()
   private var phrasePresenter: IOSPhraseViewController?
   private let passphraseAdmission = IOSRecoveryAdmission()
@@ -814,6 +817,39 @@ final class NativeBridge {
     completion: @escaping (Result<IOSWalletPresentation, IOSVaultFailure>) -> Void
   ) {
     updateSelectedWalletPresentation(name: name, avatar: avatar, completion: completion)
+  }
+
+  var testRecoveryAdmissionHasFault: Bool { recoveryAdmission.hasFault }
+
+  func testBeginRestoredMultiWalletRecovery(
+    token: VaultNativeToken,
+    presentPIN: @escaping IOSMultiWalletRecoveryCommitter.PINPresenter,
+    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) -> Bool {
+    precondition(Thread.isMainThread)
+    precondition(testRecoveryCommitter == nil)
+    let root: IOSVaultStorageGate.Owner
+    do { root = try storageGate.reserveOwner() }
+    catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return false }
+    if let failure = recoveryAdmission.reserve() {
+      root.close(); completion(.failure(failure)); return false
+    }
+    let committer = IOSMultiWalletRecoveryCommitter(
+      store: multiWallet, storageOwner: root, worker: rustQueue,
+      presentPIN: presentPIN)
+    testRecoveryCommitter = committer
+    return committer.completeRestoredDraft(
+      token: token, deadline: IOSMonotonicClock.now() + 30
+    ) { [weak self] result in
+      guard let self else {
+        root.abandon(); completion(.failure(.storage)); return
+      }
+      self.testRecoveryCommitter = nil
+      self.recoveryAdmission.finish(result)
+      if case .failure(.storage) = result { root.block() }
+      completion(result)
+      root.close()
+    }
   }
 
   var testMultiWalletBackgroundLockIsPending: Bool {

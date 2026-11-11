@@ -307,6 +307,18 @@ final class IOSWalletFiles {
     _ = try journal()
     clearUncertainty()
   }}
+  func retryableUnclaimedSetupState(rootPresent: Bool) throws -> IOSWalletOrphanState {
+    try locked {
+      guard !uncertain,
+            try read("wallets.bin", Self.documentBytes) == nil,
+            try read("attempts.bin", Self.counterBytes) == nil else {
+        throw IOSVaultFailure.storage
+      }
+      let pending = try journal()
+      if rootPresent { return .rootOnly }
+      return pending == nil ? .absent : .prepareOnly
+    }
+  }
   func normalizeUnreadableCounter(
     expectedDocument: Data,
     authenticated: Bool
@@ -843,6 +855,21 @@ final class IOSMultiWalletStore {
     guard empty.outcome == IOSWalletOutcome.ok.rawValue,
           empty.document.count == IOSWalletFiles.documentBytes else { throw IOSVaultFailure.storage }
     try files.createDocument(empty.document, storeId: storeId)
+  }
+
+  /// Recovery entry may be retried only when the writer still proves that no
+  /// custody document or auxiliary attempt record exists and no rename is uncertain.
+  func prepareEmptyStoreForRecoveryEntry() throws {
+    do {
+      try prepareEmptyStore()
+    } catch let failure as IOSVaultFailure where failure == .storage {
+      do {
+        _ = try files.retryableUnclaimedSetupState(rootPresent: roots.present())
+      } catch {
+        throw failure
+      }
+      throw IOSVaultFailure.unavailable
+    }
   }
 
   /// Reconciles a root whose Keychain add completed before empty-document commit.
