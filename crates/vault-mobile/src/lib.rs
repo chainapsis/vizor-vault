@@ -26,6 +26,7 @@ mod vault_api;
 #[cfg(any(target_os = "android", all(test, unix)))]
 mod vault_files;
 mod viewing_api;
+mod wallet_api;
 pub use address_api::{
     VaultAddressClassificationResult, VaultAddressVerificationResult,
     vault_address_classify_candidate, vault_address_scan_begin, vault_custody_verify_address,
@@ -92,6 +93,7 @@ pub use viewing_api::{
     vault_passphrase_context_submit, vault_viewing_install_begin, vault_viewing_install_cancel,
     vault_viewing_install_commit, vault_viewing_invalidate, vault_viewing_status,
 };
+pub use wallet_api::vault_wallet_call;
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},

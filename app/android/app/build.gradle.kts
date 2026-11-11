@@ -28,6 +28,8 @@ val byteBoundaryE2e = providers.gradleProperty("vaultByteBoundaryE2e")
 require(!byteBoundaryE2e.get() || nativeE2e.get()) {
     "Byte-boundary instrumentation requires the isolated native E2E source set."
 }
+val multiWalletE2e = providers.gradleProperty("vaultMultiWalletE2e").map { it.toBooleanStrict() }.orElse(false)
+require(!multiWalletE2e.get() || nativeE2e.get()) { "Multi-wallet instrumentation requires the isolated native E2E source set." }
 val creationModeE2e = providers.gradleProperty("vaultCreationModeE2e")
     .map { it.toBooleanStrict() }.orElse(false)
 require(!creationModeE2e.get() || nativeE2e.get()) {
@@ -87,6 +89,7 @@ android {
         if (nativeE2e.get()) {
             testInstrumentationRunner = when {
                 qrDecoderE2e.get() -> "com.chainapsis.seal.QrDecoderInstrumentation"
+                multiWalletE2e.get() -> "com.chainapsis.seal.MultiWalletInstrumentation"
                 creationModeE2e.get() -> "com.chainapsis.seal.CreationModeInstrumentation"
                 else -> "com.chainapsis.seal.RecoveryInstrumentation"
             }

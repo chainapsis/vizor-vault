@@ -9,22 +9,75 @@ use vault_core::multi_wallet::{
 pub struct SwitchTicket {
     epoch: u64,
 }
+pub(crate) struct SetupTicket {
+    epoch: u64,
+    network: NetworkId,
+    activation: u64,
+}
+pub(crate) fn begin_setup() -> Result<SetupTicket, VaultNativeStatus> {
+    let _entry = crate::network_api::entry();
+    let owner = healthy_lock()?;
+    if owner.wallet.is_some()
+        || owner.wallet_transition
+        || owner.base_ready.is_some()
+        || owner.active_hidden.is_some()
+        || owner.pending_hidden.is_some()
+        || owner.closing_hidden.is_some()
+        || network::mutation_pending(&owner)
+    {
+        return Err(VaultNativeStatus::Pending);
+    }
+    Ok(SetupTicket {
+        epoch: owner.wallet_epoch,
+        network: crate::selected_network(),
+        activation: network::activation_epoch(),
+    })
+}
+pub(crate) fn setup_is_current(ticket: &SetupTicket) -> bool {
+    healthy_lock().is_ok_and(|owner| {
+        owner.wallet.is_none()
+            && !owner.wallet_transition
+            && owner.wallet_epoch == ticket.epoch
+            && crate::selected_network() == ticket.network
+            && network::activation_epoch() == ticket.activation
+    })
+}
+pub(crate) fn commit_setup_switch(ticket: SetupTicket) -> Result<SwitchTicket, VaultNativeStatus> {
+    start_switch(None, false, Some(ticket))
+}
 pub struct WalletAction {
     epoch: u64,
     selection: WalletSelection,
     network: NetworkId,
     activation: u64,
 }
+impl WalletAction {
+    pub(crate) fn selection(&self) -> WalletSelection {
+        self.selection
+    }
+}
 
 /// Erase the selected key before starting the existing full retirement/drain sequence.
 pub fn begin_switch() -> Result<SwitchTicket, VaultNativeStatus> {
-    start_switch(None)
+    start_switch(None, true, None)
 }
-fn start_switch(action: Option<&WalletAction>) -> Result<SwitchTicket, VaultNativeStatus> {
+fn start_switch(
+    action: Option<&WalletAction>,
+    discard_draft: bool,
+    setup: Option<SetupTicket>,
+) -> Result<SwitchTicket, VaultNativeStatus> {
     let _entry = crate::network_api::entry();
     let mut owner = healthy_lock()?;
     if owner.wallet_transition {
         return Err(VaultNativeStatus::Pending);
+    }
+    if setup.is_some_and(|ticket| {
+        owner.wallet.is_some()
+            || owner.wallet_epoch != ticket.epoch
+            || crate::selected_network() != ticket.network
+            || network::activation_epoch() != ticket.activation
+    }) {
+        return Err(VaultNativeStatus::ViewingStale);
     }
     if action.is_some_and(|action| !matches_action(&owner, action)) {
         return Err(VaultNativeStatus::ViewingStale);
@@ -40,12 +93,45 @@ fn start_switch(action: Option<&WalletAction>) -> Result<SwitchTicket, VaultNati
         epoch: owner.wallet_epoch,
     };
     drop(owner);
-    crate::vault_api::reset_draft();
+    if discard_draft {
+        crate::vault_api::reset_draft();
+    }
     Ok(ticket)
 }
 
+/// Drain the exact selection transition before publication.
 pub fn poll_switch(ticket: &SwitchTicket) -> VaultNativeStatus {
     invalidate_viewing(Some(ticket.epoch))
+}
+
+/// Cancel only the exact not-yet-published transition and wait for its old claims.
+/// No global gate is touched, so this cannot erase another native action's token.
+pub(crate) fn cancel_switch(ticket: &SwitchTicket) -> VaultNativeStatus {
+    {
+        let owner = match healthy_lock() {
+            Ok(owner) => owner,
+            Err(status) => return status,
+        };
+        if owner.wallet_epoch != ticket.epoch || !owner.wallet_transition {
+            return VaultNativeStatus::Ok;
+        }
+    }
+    let status = poll_switch(ticket);
+    if status != VaultNativeStatus::Ok {
+        return status;
+    }
+    let mut owner = match healthy_lock() {
+        Ok(owner) => owner,
+        Err(status) => return status,
+    };
+    if owner.wallet_epoch == ticket.epoch && owner.wallet_transition {
+        owner.wallet_transition = false;
+        owner.wallet_epoch = match owner.wallet_epoch.checked_add(1) {
+            Some(epoch) => epoch,
+            None => return VaultNativeStatus::Internal,
+        };
+    }
+    VaultNativeStatus::Ok
 }
 
 pub fn lock() -> VaultNativeStatus {
@@ -196,7 +282,7 @@ pub fn commit_remove(removal: &mut CommittedRemoval) -> VaultNativeStatus {
         return VaultNativeStatus::InvalidHandle;
     }
     if removal.drain.is_none() {
-        match start_switch(Some(&removal.action)) {
+        match start_switch(Some(&removal.action), true, None) {
             Ok(ticket) => removal.drain = Some(ticket),
             Err(status) => return status,
         }
@@ -288,6 +374,60 @@ pub fn finish_passcode_change(
     result
 }
 
+/// Presentation is selected-wallet scoped and never contains entropy. It is cleared with
+/// the selected key; callers cannot read another slot or a hidden-wallet alias.
+pub(crate) fn binding() -> Result<[u8; 32], MultiWalletError> {
+    let action = begin_action().map_err(|_| MultiWalletError::StaleSelection)?;
+    let mut bytes = [0; 32];
+    bytes[..16].copy_from_slice(&action.selection.store_id());
+    bytes[16..].copy_from_slice(&action.selection.wallet_id());
+    Ok(bytes)
+}
+pub(crate) fn presentation() -> Result<Zeroizing<[u8; 141]>, MultiWalletError> {
+    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    if selection_mutation_pending(&owner) || owner.active_hidden.is_some() {
+        return Err(MultiWalletError::StaleSelection);
+    }
+    let wallet = owner
+        .wallet
+        .as_ref()
+        .ok_or(MultiWalletError::StaleSelection)?;
+    Ok(Zeroizing::new(*wallet.presentation()))
+}
+
+pub(crate) fn rewrite_presentation(
+    action: &WalletAction,
+    document: &mut VaultDocument,
+    name: &str,
+    avatar: u8,
+) -> Result<SelectedWallet, MultiWalletError> {
+    let marker = Arc::new(());
+    let session = {
+        let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+        if !matches_action(&owner, action)
+            || owner.wallet_worker.strong_count() != 0
+            || owner.active_hidden.is_some()
+        {
+            return Err(MultiWalletError::StaleSelection);
+        }
+        let session = Arc::clone(
+            owner
+                .wallet
+                .as_ref()
+                .ok_or(MultiWalletError::StaleSelection)?,
+        );
+        owner.wallet_worker = Arc::downgrade(&marker);
+        session
+    };
+    let result = document.rewrite_presentation(&session, name, avatar);
+    drop(session);
+    drop(marker);
+    if !action_is_current(action) {
+        return Err(MultiWalletError::StaleSelection);
+    }
+    result
+}
+
 /// A fresh-root read claim. Its entropy is dropped BEFORE the final drain marker.
 pub struct WalletRead {
     plaintext: WalletPlaintext,
@@ -338,6 +478,22 @@ impl WalletRead {
             return Err(MultiWalletError::StaleSelection);
         }
         Ok(result)
+    }
+
+    /// Existing signing primitives consume canonical Mainnet custody bytes in native memory
+    /// only. This transient record is wallet material, never the protected root record.
+    pub(crate) fn canonical_payload(&self) -> Result<Zeroizing<[u8; 80]>, MultiWalletError> {
+        if !self.is_current() {
+            return Err(MultiWalletError::StaleSelection);
+        }
+        let payload = self
+            .plaintext
+            .with_material(NetworkId::Mainnet, |material| material.protected_payload())?
+            .map_err(|_| MultiWalletError::InvalidDocument)?;
+        if !self.is_current() {
+            return Err(MultiWalletError::StaleSelection);
+        }
+        Ok(payload)
     }
 }
 

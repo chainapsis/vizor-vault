@@ -18,6 +18,37 @@ use vault_core::native_vault::PAYLOAD_BYTES;
 static REMOVAL_FILES: crate::vault_files::VaultFileOwners =
     crate::vault_files::VaultFileOwners::new();
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_walletCall<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    command: jint,
+    input: JByteBuffer<'local>,
+    length: jint,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        if command < 0 || !(32..=4096).contains(&length) {
+            return ptr::null_mut();
+        }
+        let Ok(capacity) = env.get_direct_buffer_capacity(&input) else {
+            return ptr::null_mut();
+        };
+        if capacity != length as usize {
+            return ptr::null_mut();
+        }
+        let Ok(address) = env.get_direct_buffer_address(&input) else {
+            return ptr::null_mut();
+        };
+        if address.is_null() {
+            return ptr::null_mut();
+        }
+        // SAFETY: The direct native owner keeps this exact bounded buffer live and immutable.
+        let result = unsafe { vault_wallet_call(command as u32, address.cast_const(), capacity) };
+        buffer_packet(&env, result)
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
 fn qr_lifetime_policy_packet(env: &JNIEnv<'_>, result: VaultQrLifetimePolicyResult) -> jbyteArray {
     let mut payload = [0_u8; 12];
     payload[..4].copy_from_slice(&result.lifetime_kind.to_be_bytes());

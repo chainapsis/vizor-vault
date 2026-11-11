@@ -434,7 +434,7 @@ class VaultCoordinatorTest {
         val sharedSpendAborts = mutableListOf<ByteArray>()
         val sharedSpendRollbacks = mutableListOf<ByteArray>()
         val coordinator: AndroidVaultCoordinator = AndroidVaultCoordinator(
-            store = { exact -> check(exact === owner); store },
+            store = { exact -> check(exact === owner); store.coordinatorFixture() },
             admission = admission,
             authenticator = auth,
             scheduler = scheduler,
@@ -487,7 +487,7 @@ class VaultCoordinatorTest {
         init { sessions.addressCancel = native::cancelHandle; sessions.finishExport = native::exportFinish; coordinator.resume() }
 
         fun create() {
-            coordinator.createConfirmedDraft(AndroidVaultProfile.STRONGBOX, ByteArray(32) { 7 },
+            coordinator.createConfirmedDraft(AndroidVaultProfile.STRONGBOX, byteArrayOf(49,50,51,52,53,54), ByteArray(32) { 7 },
                 ByteArray(6) { 2 }, scheduler.now() + 300_000, ::creationRetry) { results.add(it) }
         }
         fun existingVault() {
@@ -630,7 +630,7 @@ class VaultCoordinatorTest {
                             "round" -> f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 },
                                 ByteArray(32) { 8 }, ByteArray(32) { 9 }, deadline) { f.results.add(it.map { null }) }
                             "create" -> f.create()
-                            "restore" -> f.coordinator.completeRestoredDraft(AndroidVaultProfile.STRONGBOX,
+                            "restore" -> f.coordinator.completeRestoredDraft(AndroidVaultProfile.STRONGBOX, byteArrayOf(49,50,51,52,53,54),
                                 ByteArray(32) { 7 }, deadline, f::creationRetry, f.results::add)
                             else -> error("Unknown synthetic authentication intent")
                         }
@@ -3043,7 +3043,7 @@ class VaultCoordinatorTest {
     @Test fun creationCompletionWaitsForPreparedCleanupBeforeInventoryAdmission() {
         val f = fixture()
         var delivered = false
-        f.coordinator.createConfirmedDraft(AndroidVaultProfile.STRONGBOX, ByteArray(32) { 7 },
+        f.coordinator.createConfirmedDraft(AndroidVaultProfile.STRONGBOX, byteArrayOf(49,50,51,52,53,54), ByteArray(32) { 7 },
             ByteArray(6) { 2 }, f.scheduler.now() + 300_000, f::creationRetry) {
             assertFalse(f.coordinator.isBusy)
             assertTrue(f.blobs.contains())
@@ -3849,7 +3849,7 @@ class VaultCoordinatorTest {
             VaultFailureCode.AUTHENTICATION_TIMEOUT, VaultFailureCode.AUTHENTICATION_UNAVAILABLE)) {
             val f = fixture()
             val deadline = f.scheduler.now() + 300_000
-            if (restored) f.coordinator.completeRestoredDraft(AndroidVaultProfile.STRONGBOX,
+            if (restored) f.coordinator.completeRestoredDraft(AndroidVaultProfile.STRONGBOX, byteArrayOf(49,50,51,52,53,54),
                 ByteArray(32) { 7 }, deadline, f::creationRetry) { f.results.add(it) } else f.create()
             f.scheduler.drain()
             val timer = f.scheduler.timers.single()
@@ -3975,7 +3975,7 @@ class VaultCoordinatorTest {
     @Test fun originalRecoveryDeadlineIsEnforcedWithoutWaitingForUiTimer() {
         val f = fixture()
         val deadline = f.scheduler.now() + 50
-        assertTrue(f.coordinator.createConfirmedDraft(AndroidVaultProfile.STRONGBOX,
+        assertTrue(f.coordinator.createConfirmedDraft(AndroidVaultProfile.STRONGBOX, byteArrayOf(49,50,51,52,53,54),
             ByteArray(32), ByteArray(6), deadline, f::creationRetry) { f.results.add(it) })
         f.scheduler.drain()
         assertEquals(50L, f.scheduler.timers.single().milliseconds)
@@ -3990,7 +3990,7 @@ class VaultCoordinatorTest {
         val f = fixture()
         val deadline = f.scheduler.now() + 50
         f.native.afterConfirmation = { f.scheduler.clock = deadline }
-        f.coordinator.createConfirmedDraft(AndroidVaultProfile.STRONGBOX,
+        f.coordinator.createConfirmedDraft(AndroidVaultProfile.STRONGBOX, byteArrayOf(49,50,51,52,53,54),
             ByteArray(32), ByteArray(6), deadline, f::creationRetry) { f.results.add(it) }
         f.scheduler.drain()
         f.success()
@@ -4016,7 +4016,7 @@ class VaultCoordinatorTest {
         assertEquals(AndroidRecoverySession.BackupCheck.MATCHED, recovery.checkConfirmation())
         val submission = AndroidRecoverySubmission(recovery, AndroidVaultProfile.STRONGBOX, f.coordinator, f::creationRetry)
         var result: Result<Unit>? = null
-        submission.submit { result = it; submission.cancel { assertTrue(it.isSuccess) } }
+        submission.submit(byteArrayOf(49,50,51,52,53,54)) { result = it; submission.cancel { assertTrue(it.isSuccess) } }
         assertEquals(VaultFailureCode.BUSY, (result!!.exceptionOrNull() as VaultFailure).code)
         assertTrue(f.coordinator.isBusy)
         assertTrue(displayed!!.any { it != 0.toByte() })
@@ -4040,7 +4040,7 @@ class VaultCoordinatorTest {
         val f = fixture()
         val submission = submission(f)
         val terminal = mutableListOf<Result<Unit>>()
-        submission.submit { fail("Cancelled recovery must use its cleanup completion") }
+        submission.submit(byteArrayOf(49,50,51,52,53,54)) { fail("Cancelled recovery must use its cleanup completion") }
         submission.cancel { terminal.add(it) }
         assertTrue(terminal.isEmpty())
         assertTrue(f.coordinator.isBusy)
@@ -4062,7 +4062,7 @@ class VaultCoordinatorTest {
         val f = fixture()
         val submission = submission(f)
         val terminal = mutableListOf<Result<Unit>>()
-        submission.submit { fail("Cancelled recovery must use its cleanup completion") }
+        submission.submit(byteArrayOf(49,50,51,52,53,54)) { fail("Cancelled recovery must use its cleanup completion") }
         f.scheduler.workerOne()
         assertNotNull(f.keys.current)
         f.keys.cleanupNoop = true
@@ -4083,7 +4083,7 @@ class VaultCoordinatorTest {
         val f = fixture()
         val submission = submission(f)
         val terminal = mutableListOf<Result<Unit>>()
-        submission.submit { fail("Cancelled recovery must use its cleanup completion") }
+        submission.submit(byteArrayOf(49,50,51,52,53,54)) { fail("Cancelled recovery must use its cleanup completion") }
         f.scheduler.drain()
         val prompt = f.auth.prompts.single()
         f.sessions.abortThrows = true
@@ -4099,5 +4099,24 @@ class VaultCoordinatorTest {
         assertNull(f.keys.current)
         f.coordinator.exportAccount("01".repeat(32)) { f.results.add(it.map { pair -> pair.first }) }
         assertEquals(VaultFailureCode.STORAGE, f.failure())
+    }
+}
+
+/** Existing single-record storage fixtures exercise generic coordinator ownership only.
+ * This adapter is excluded from the production APK; it cannot provide multi-wallet auth. */
+private fun AndroidVaultStore.coordinatorFixture():VaultProtectedStore {
+    val record=this
+    return object:VaultProtectedStore {
+        override fun prepareCreation(profile:AndroidVaultProfile,passcode:ByteArray)=record.prepareCreation(profile)
+        override fun preparePhraseReveal(handle:ByteArray)=record.preparePhraseReveal(handle)
+        override fun prepareSigning(lease:ByteArray)=record.prepareSigning(lease)
+        override fun prepareSharedSpendSigning(lease:ByteArray)=record.prepareSharedSpendSigning(lease)
+        override fun prepareIndependentBatchSigning(lease:ByteArray)=record.prepareIndependentBatchSigning(lease)
+        override fun prepareRoundSigning(lease:ByteArray,terminal:ByteArray,onPublished:()->Unit)=record.prepareRoundSigning(lease,terminal,onPublished)
+        override fun prepareNetworkEntry(token:ByteArray)=record.prepareNetworkEntry(token)
+        override fun prepareViewingInstall(token:ByteArray)=record.prepareViewingInstall(token)
+        override fun preparePassphraseOpen(token:ByteArray)=record.preparePassphraseOpen(token)
+        override fun preparePresentation(name:ByteArray,avatar:Int):VaultProtectedRead=error("No multi-wallet operation in single-record fixture")
+        override fun prepareWalletAction(kind:Int,passcode:ByteArray,authorization:ByteArray):VaultProtectedRead=error("No multi-wallet operation in single-record fixture")
     }
 }

@@ -14,7 +14,7 @@ internal class AndroidRecoverySubmission(
     private val closeWaiters = mutableListOf<(Result<Unit>) -> Unit>()
     private var delivered = false
 
-    fun submit(completion: (Result<Unit>) -> Unit) {
+    fun submit(passcode:ByteArray, completion: (Result<Unit>) -> Unit) {
         if (closing || delivered || ownsCustody) throw VaultFailure(VaultFailureCode.CANCELLED)
         var admissionKnown = false
         var early: Result<ByteArray?>? = null
@@ -34,9 +34,9 @@ internal class AndroidRecoverySubmission(
             }
         }
         val accepted = session.commit({ token, answers ->
-            coordinator.createConfirmedDraft(profile, token, answers, checkNotNull(session.workDeadline), retry, ::callback)
+            coordinator.createConfirmedDraft(profile, passcode, token, answers, checkNotNull(session.workDeadline), retry, ::callback)
         }, { token ->
-            coordinator.completeRestoredDraft(profile, token, checkNotNull(session.workDeadline), retry, ::callback)
+            coordinator.completeRestoredDraft(profile, passcode, token, checkNotNull(session.workDeadline), retry, ::callback)
         })
         ownsCustody = accepted
         admissionKnown = true

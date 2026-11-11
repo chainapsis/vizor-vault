@@ -164,6 +164,11 @@ class MainActivitySecretLockTest {
 /** Replaces only the native dictionary in this isolated view test. */
 @Implements(value = NativeBridge::class, isInAndroidSdk = false)
 class LockTestDictionaryBridge {
+    @Implementation fun walletCall(command:Int,input:ByteBuffer,length:Int):ByteArray {
+        check(command==6 && input.isDirect && length==32)
+        return ByteBuffer.allocate(60).putInt(0).putInt(0).putLong(0).put(ByteArray(32)).putInt(0).putInt(0).putInt(0).array()
+    }
+
     @Implementation fun vaultDictionary(): ByteArray = SyntheticRecoveryNative().dictionary()
     companion object {
         @JvmStatic @Implementation fun __staticInitializer__() {

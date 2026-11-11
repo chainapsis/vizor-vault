@@ -292,7 +292,7 @@ internal class AndroidCredentialHandoff(
     private companion object {
         val NATIVE_PURPOSES = setOf(
             "creation", "legacySigning", "phraseReveal",
-            "passphraseOpen", "retirement",
+            "passphraseOpen", "retirement", "walletChange",
         )
     }
 }

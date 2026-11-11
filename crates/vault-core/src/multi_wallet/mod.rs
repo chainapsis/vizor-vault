@@ -190,6 +190,11 @@ impl WalletPlaintext {
         value.0[163] = 1; // This constructor accepts already-confirmed/restored VaultMaterial only.
         Ok(value)
     }
+    fn presentation(&self) -> Box<Zeroizing<[u8; 141]>> {
+        let mut bytes = zero_box();
+        bytes.copy_from_slice(&self.0[32..173]);
+        bytes
+    }
     pub fn name(&self) -> &str {
         let len = u16::from_be_bytes([self.0[32], self.0[33]]) as usize;
         std::str::from_utf8(&self.0[34..34 + len]).expect("validated wallet name")
@@ -372,8 +377,12 @@ pub struct SelectedWallet {
     selection: WalletSelection,
     key: Box<Zeroizing<[u8; 32]>>,
     document: [u8; 32],
+    presentation: Box<Zeroizing<[u8; 141]>>,
 }
 impl SelectedWallet {
+    pub fn presentation(&self) -> &[u8; 141] {
+        &self.presentation
+    }
     pub fn selection(&self) -> WalletSelection {
         self.selection
     }
@@ -384,6 +393,7 @@ impl SelectedWallet {
 impl Zeroize for SelectedWallet {
     fn zeroize(&mut self) {
         self.key.zeroize();
+        self.presentation.zeroize();
     }
 }
 impl ZeroizeOnDrop for SelectedWallet {}
@@ -408,6 +418,21 @@ pub struct PasscodeChange {
     document_generation: u64,
     used: bool,
 }
+
+/// Action-local add authorization. Never kept while waiting for PIN input; no wallet entropy.
+pub struct PreparedAddition {
+    store: [u8; 16],
+    document_generation: u64,
+    slot: usize,
+    slot_generation: u64,
+    key: Option<Box<Zeroizing<[u8; 32]>>>,
+}
+impl Zeroize for PreparedAddition {
+    fn zeroize(&mut self) {
+        self.key = None;
+    }
+}
+impl ZeroizeOnDrop for PreparedAddition {}
 
 /// Ciphertext prepared for native durable replacement, not evidence that a write happened.
 pub struct PendingWrite {
@@ -759,6 +784,7 @@ impl VaultDocument {
                                     selection: self.selection(i),
                                     key: owned,
                                     document: self.commitment(),
+                                    presentation: plaintext.presentation(),
                                 },
                                 plaintext,
                             });
@@ -838,6 +864,7 @@ impl VaultDocument {
             selection: self.selection(i),
             key,
             document: self.commitment(),
+            presentation: plaintext.presentation(),
         })
     }
     fn encrypt_slot(
@@ -870,8 +897,28 @@ impl VaultDocument {
         plain: WalletPlaintext,
         attempt: &mut Attempt,
     ) -> Result<WalletSelection, MultiWalletError> {
-        attempt.claim(self.store, AttemptKind::Duplicate)?;
+        self.add_opened(pin, plain, attempt)
+            .map(|opened| opened.selection())
+    }
+
+    /// Retain only the newly selected slot key after the native durable commit.
+    pub fn add_opened(
+        &mut self,
+        pin: &Passcode,
+        plain: WalletPlaintext,
+        attempt: &mut Attempt,
+    ) -> Result<UnlockedWallet, MultiWalletError> {
         drop(WalletPlaintext::parse(plain.0.as_slice())?);
+        let mut prepared = self.prepare_add(pin, attempt)?;
+        self.finish_add(&mut prepared, plain)
+    }
+    /// One budgeted guess, before the native recovery draft is consumed. No entropy is retained.
+    pub fn prepare_add(
+        &self,
+        pin: &Passcode,
+        attempt: &mut Attempt,
+    ) -> Result<PreparedAddition, MultiWalletError> {
+        attempt.claim(self.store, AttemptKind::Duplicate)?;
         let candidate = self.keys(pin).and_then(|keys| {
             let found = self.probe(&keys)?;
             Ok((keys, found))
@@ -882,33 +929,76 @@ impl VaultDocument {
             attempt.valid_credential();
             return Err(MultiWalletError::DuplicatePasscode);
         }
-        let i = self
+        let slot = self
             .slots
             .iter()
             .position(|s| !s.occupied())
             .ok_or(MultiWalletError::Full)?;
+        self.generation
+            .checked_add(1)
+            .ok_or(MultiWalletError::Overflow)?;
+        self.slots[slot]
+            .generation()
+            .checked_add(1)
+            .ok_or(MultiWalletError::Overflow)?;
+        let mut key = zero_box();
+        key.copy_from_slice(&keys[slot * 32..(slot + 1) * 32]);
+        Ok(PreparedAddition {
+            store: self.store,
+            document_generation: self.generation,
+            slot,
+            slot_generation: self.slots[slot].generation(),
+            key: Some(key),
+        })
+    }
+    /// No second PIN probe: use only the exact checked snapshot and the pending add key.
+    pub fn finish_add(
+        &mut self,
+        prepared: &mut PreparedAddition,
+        plain: WalletPlaintext,
+    ) -> Result<UnlockedWallet, MultiWalletError> {
+        drop(WalletPlaintext::parse(plain.0.as_slice())?);
+        let i = prepared.slot;
+        if prepared.store != self.store
+            || prepared.document_generation != self.generation
+            || i >= SLOT_COUNT
+            || self.slots[i].occupied()
+            || self.slots[i].generation() != prepared.slot_generation
+        {
+            return Err(MultiWalletError::StaleSelection);
+        }
+        let key = prepared
+            .key
+            .as_ref()
+            .ok_or(MultiWalletError::StaleSelection)?;
         let generation = self
             .generation
             .checked_add(1)
             .ok_or(MultiWalletError::Overflow)?;
-        let slot_generation = self.slots[i]
-            .generation()
+        let slot_generation = prepared
+            .slot_generation
             .checked_add(1)
             .ok_or(MultiWalletError::Overflow)?;
         let id = random()?;
         if id == [0; 16] || self.slots.iter().any(|s| s.occupied() && s.id() == id) {
             return Err(MultiWalletError::Random);
         }
-        let slot = self.encrypt_slot(
-            i,
-            id,
-            slot_generation,
-            keys[i * 32..(i + 1) * 32].try_into().expect("fixed subkey"),
-            &plain,
-        )?;
+        let slot = self.encrypt_slot(i, id, slot_generation, key, &plain)?;
+        let key = prepared
+            .key
+            .take()
+            .ok_or(MultiWalletError::StaleSelection)?;
         self.slots[i] = slot;
         self.generation = generation;
-        Ok(self.selection(i))
+        Ok(UnlockedWallet {
+            selected: SelectedWallet {
+                selection: self.selection(i),
+                key,
+                document: self.commitment(),
+                presentation: plain.presentation(),
+            },
+            plaintext: plain,
+        })
     }
     pub fn remove(
         &mut self,
@@ -1016,6 +1106,7 @@ impl VaultDocument {
             selection: self.selection(i),
             key: owned,
             document: self.commitment(),
+            presentation: plaintext.presentation(),
         })
     }
 }

@@ -1,6 +1,7 @@
 package com.chainapsis.seal
 
 internal enum class VaultFailureCode {
+    PASSCODE_MISMATCH, PASSCODE_UNAVAILABLE, PASSCODE_DELAYED, WALLET_FULL,
     BACKUP_EXHAUSTED, RECOVERY_INTERRUPTED, PHRASE_INTERRUPTED,
     INACTIVE, BUSY, CANCELLED, EXPIRED, DENIED, UNAVAILABLE,
     AUTHENTICATION_REQUIRED, AUTHENTICATION_CANCELLED,
@@ -39,6 +40,7 @@ internal fun VaultFailureCode.authenticationOutcome(): VaultFailureCode = when (
 internal class VaultFailure(
     val code: VaultFailureCode,
     val diagnostic: VaultCryptoDiagnostic? = null,
+    val waitMs: Long = 0,
 ) : Exception(code.name)
 
 internal enum class AndroidVaultProfile(val wireId: String, val tag: Byte, val keyLevel: Int) {

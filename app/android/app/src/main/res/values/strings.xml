@@ -128,4 +128,20 @@
     <string name="native_passphrase_unlock_denied_retry">Your phone did not unlock this wallet. Try your passcode again.</string>
     <string name="native_passphrase_unlock_unavailable">Passcode access is unavailable. Close this screen and try again.</string>
     <string name="native_phrase_talkback_warning">This screen hides recovery words from TalkBack.</string>
+
+    <string name="native_wallet_back">Back</string>
+    <string name="native_wallet_remove_body">This removes %1$s from this phone. Other passcodes won’t work here.</string>
+    <string name="native_wallet_brand">Vizor Vault</string>
+    <string name="native_wallet_new">New wallet</string>
+    <string name="native_wallet_enter">Enter passcode</string>
+    <string name="native_wallet_set">Set a passcode</string>
+    <string name="native_wallet_confirm">Enter it again</string>
+    <string name="native_wallet_set_body">Six digits. You’ll enter it to open this wallet.</string>
+    <string name="native_wallet_confirm_body">There’s no way to reset a passcode. If you forget it, restore this wallet from its recovery words.</string>
+    <string name="native_wallet_remove">Enter this wallet’s passcode</string>
+    <string name="native_wallet_no_match">That passcode didn’t open a wallet.</string>
+    <string name="native_wallet_different">Choose a different passcode.</string>
+    <string name="native_wallet_wait">Try again in %1$d:%2$02d</string>
+    <string name="native_wallet_digits_entered">%1$d of 6 digits entered</string>
+    <string name="native_wallet_erase">Delete</string>
 </resources>

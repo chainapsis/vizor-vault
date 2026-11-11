@@ -52,7 +52,7 @@ private fun inspectIncompleteJvmVaultTemporary(path: Path, maximumSize: Int): Va
     return VaultTemporaryInspection(bytes, VaultTemporaryIdentity(device, inode))
 }
 
-private fun inspectJvmVaultTemporary(path: Path, expectedSize: Int): VaultTemporaryInspection =
+internal fun inspectJvmVaultTemporary(path: Path, expectedSize: Int): VaultTemporaryInspection =
     inspectIncompleteJvmVaultTemporary(path, expectedSize).also {
         if (it.bytes.size != expectedSize) {
             it.bytes.fill(0)
@@ -65,7 +65,7 @@ private fun validateIncompleteJvmVaultTemporary(path: Path, maximumSize: Long) {
     inspectIncompleteJvmVaultTemporary(path, maximumSize.toInt()).bytes.fill(0)
 }
 
-private fun requireCurrentJvmVaultTemporary(path: Path, inspection: VaultTemporaryInspection) {
+internal fun requireCurrentJvmVaultTemporary(path: Path, inspection: VaultTemporaryInspection) {
     val device = (Files.getAttribute(path, "unix:dev", java.nio.file.LinkOption.NOFOLLOW_LINKS) as Number).toLong()
     val inode = (Files.getAttribute(path, "unix:ino", java.nio.file.LinkOption.NOFOLLOW_LINKS) as Number).toLong()
     if (inspection.identity != VaultTemporaryIdentity(device, inode)) throw VaultFailure(VaultFailureCode.STORAGE)

@@ -78,6 +78,7 @@ internal class AndroidRecoveryOverlay(
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private var closeControl: View? = null
     private var closed = false
+    private var passcodeOverlay:WalletPasscodeOverlay?=null
     private val submission = AndroidRecoverySubmission(session, profile, coordinator, ::authenticationRetry)
     private var inputTitle: TextView? = null
     private var inputError: View? = null
@@ -745,14 +746,40 @@ internal class AndroidRecoveryOverlay(
 
     private fun authenticationRetry(code: VaultFailureCode, action: () -> Boolean) {
         if (closed) return
+        if(code in setOf(VaultFailureCode.PASSCODE_UNAVAILABLE,VaultFailureCode.PASSCODE_DELAYED)) {
+            collectPasscode(VaultFailure(code,waitMs=coordinator.creationPasscodeDelayMs())) { digits ->
+                try { if(coordinator.replaceCreationPasscode(digits))action() else finish(failure(VaultFailureCode.CANCELLED)) }
+                finally { digits.fill(0) }
+            }
+            return
+        }
         authenticationRetryReason = code
         authenticationRetryAction = action
         render()
     }
 
+    private fun collectPasscode(feedback:VaultFailure?=null,accepted:(ByteArray)->Unit) {
+        if(closed||passcodeOverlay!=null)return
+        lateinit var overlay:WalletPasscodeOverlay
+        overlay=WalletPasscodeOverlay(activity,WalletPasscodePurpose.SET,
+            {digits,done->done(Result.success(digits.copyOf()))},
+            {done->done(Result.success(Unit))},
+            {result->
+                if(passcodeOverlay===overlay)passcodeOverlay=null
+                val digits=result.getOrNull()
+                if(closed){digits?.fill(0)}
+                else if(digits!=null)accepted(digits)
+                else if(session.phase==AndroidRecoverySession.Phase.COMMITTING)finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+            })
+        passcodeOverlay=overlay
+        overlay.present((parent as? ViewGroup)?:throw VaultFailure(VaultFailureCode.INACTIVE))
+        feedback?.let(overlay::showFeedback)
+    }
     private fun protectVault() {
-        submission.submit { finish(it) }
-        if (!closed) render()
+        collectPasscode {digits->
+            try{submission.submit(digits){finish(it)}}finally{digits.fill(0)}
+            if(!closed)render()
+        }
     }
 
     private fun renderExhaustedBackup() {
@@ -783,6 +810,7 @@ internal class AndroidRecoveryOverlay(
     private fun finish(result: Result<Unit>) {
         if (closed) return
         closed = true
+        passcodeOverlay?.close();passcodeOverlay=null
         val callback = completion
         completion = null
         authenticationRetryAction = null

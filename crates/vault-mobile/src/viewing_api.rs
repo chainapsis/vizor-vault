@@ -1379,6 +1379,7 @@ pub extern "C" fn vault_passphrase_context_close_commit(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_viewing_invalidate() -> VaultNativeStatus {
+    crate::wallet_api::invalidate_pending();
     invalidate_viewing(None)
 }
 
@@ -1467,6 +1468,7 @@ fn invalidate_viewing(switch_epoch: Option<u64>) -> VaultNativeStatus {
             != 0;
         let pending = detached_round_payload
             || scan_pending
+            || crate::wallet_api::workers_pending()
             || owner.wallet_worker.strong_count() != 0
             || owner.export_worker_claims != 0
             || owner.round_worker_claims != 0

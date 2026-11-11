@@ -74,19 +74,18 @@ internal object VaultKeyAliases {
     }
 }
 
-private class SystemVaultKeys : VaultKeys, VaultRemovalKeys {
+internal class SystemVaultKeys(private val ALIAS: String = VaultKeyAliases.bound) : VaultKeys, VaultRemovalKeys {
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-    private val ALIAS = VaultKeyAliases.bound
 
-    override fun contains(): Boolean = VaultKeyAliases.known().any(store::containsAlias)
+    override fun contains(): Boolean = store.containsAlias(ALIAS)
     override fun containsExactly(form: AndroidVaultStorageForm): Boolean =
-        VaultKeyAliases.known().filter(store::containsAlias) == listOf(VaultKeyAliases.forForm(form))
+        form.network == VaultNetwork.MAINNET && store.containsAlias(ALIAS)
 
     // Explicit removal retires only current app-owned network aliases.
-    override fun deleteFixed() { val fresh = freshStore(); VaultKeyAliases.known().forEach(fresh::deleteEntry) }
+    override fun deleteFixed() { val fresh = freshStore(); fresh.deleteEntry(ALIAS) }
     override fun requireAbsent() {
         val fresh = freshStore()
-        if (VaultKeyAliases.known().any(fresh::containsAlias)) throw VaultFailure(VaultFailureCode.STORAGE)
+        if (fresh.containsAlias(ALIAS)) throw VaultFailure(VaultFailureCode.STORAGE)
     }
     private fun freshStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
@@ -117,7 +116,8 @@ private class SystemVaultKeys : VaultKeys, VaultRemovalKeys {
     override fun load(): VaultWrappingKey = load(AndroidVaultStorageForm.bound(AndroidVaultProfile.TEE, VaultNetwork.MAINNET))
 
     override fun load(form: AndroidVaultStorageForm): VaultWrappingKey {
-        val alias = VaultKeyAliases.forForm(form)
+        form.requireBoundTo(VaultNetwork.MAINNET)
+        val alias = ALIAS
         if (!store.containsAlias(alias)) throw VaultFailure(VaultFailureCode.MISSING)
         val key = store.getKey(alias, null) as? SecretKey
             ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
@@ -673,21 +673,22 @@ internal class AndroidVaultStore(
     inner class Creation internal constructor(
         private val profile: AndroidVaultProfile,
         private val key: VaultWrappingKey,
-        val cipher: Cipher,
+        override val cipher: Cipher,
         private val pending: VaultPendingCreation,
         private val use: AndroidVaultStorageGate.Use,
-    ) : AutoCloseable {
+    ) : VaultProtectedCreation {
+        override val commitsViewing = false
         private val consumed = AtomicBoolean(false)
 
-        @Synchronized fun confirmAndPersist(
+        @Synchronized override fun confirmAndPersist(
             authenticated: Cipher?, token: ByteArray, answers: ByteArray,
             lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
-            viewingToken: ByteArray? = null,
+            viewingToken: ByteArray?,
         ): ByteArray = persist(authenticated, answers, lifetime, ticket, viewingToken) {
             native.confirm(token, answers)
         }
 
-        @Synchronized fun completeRestoreAndPersist(
+        @Synchronized override fun completeRestoreAndPersist(
             authenticated: Cipher?, token: ByteArray,
             lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
             viewingToken: ByteArray?,
@@ -867,7 +868,7 @@ internal class AndroidVaultStore(
     }
 
     inner class Read internal constructor(
-        val cipher: Cipher,
+        override val cipher: Cipher,
         private val envelope: VaultEnvelope,
         private val form: AndroidVaultStorageForm,
         private val purpose: ReadPurpose,
@@ -878,10 +879,10 @@ internal class AndroidVaultStore(
         private val use: AndroidVaultStorageGate.Use,
         private val roundTerminal: ByteArray? = null,
         private val roundPublished: (() -> Unit)? = null,
-    ) : AutoCloseable {
+    ) : VaultProtectedRead {
         private val consumed = AtomicBoolean(false)
 
-        @Synchronized fun finish(
+        @Synchronized override fun finish(
             authenticated: Cipher?, lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
         ): ByteArray = guarded {
             if (!consumed.compareAndSet(false, true)) throw VaultFailure(VaultFailureCode.CANCELLED)

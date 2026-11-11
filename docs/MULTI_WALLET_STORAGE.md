@@ -1,10 +1,12 @@
 # Native multi-wallet storage contract
 
-This is the phase-one Rust contract. It is not a deployed format or a claim that
-the Swift/Kotlin stores, OS authentication, or Flutter flows are connected.
-The existing single-record app paths remain unchanged until their separately
-authorized replacement. There is no old-record import, migration, or fallback.
-QR messages, PCZTs, protocol hashes and BIP-39 passphrase derivation are unchanged.
+This is the Rust and native storage contract. Swift/Kotlin adapters use the
+separate protected root and slot document; Flutter startup/settings integration
+is a separately gated phase. This is not a deployed format, a physical-device
+acceptance claim, or a claim that the complete UI flow is connected. Production
+native custody no longer reads the old single-record seed. There is no old-record
+import, migration, or fallback. QR messages, PCZTs, protocol hashes and BIP-39
+passphrase derivation are unchanged.
 
 ## Authorities and lifetime
 
@@ -178,8 +180,7 @@ unlock no longer requires rewriting a last-action preference.
 No new live selected key may be published before its exact content commitment
 has been confirmed. Rust verifies bytes/ownership; native must actually execute
 the durability protocol and fence Lock/late callbacks around the commit point.
-Unknown commit results block further mutation until verified. Initial root/file
-creation and reinstall-orphan classification remain phase-two responsibilities.
+Unknown commit results block further mutation until verified. Native adapters implement initial root/file journals and classify missing root/document state without overwriting valid data.
 
 ## Global attempt policy
 
@@ -242,7 +243,7 @@ temp files and journals from backup/transfer in phase two.
 
 ## Native Rust selection boundary
 
-The Rust-only `wallet_selection` API introduces no new C/JNI symbols yet.
+The `wallet_selection` boundary is connected through the native-only `vault_wallet_call` C/JNI ABI.
 `begin_switch` drops the old selected key, advances a selection epoch, blocks
 publication, and discards the recovery draft. `poll_switch` reuses full existing
 viewing/session/round/scan/export retirement and waits for fresh-root read claims.
@@ -259,5 +260,52 @@ depend on the number of other wallets.
 Fresh-root read claims retain operation-local entropy until worker completion;
 their payload drops before the drain marker. Cancellation immediately revokes
 publication and blocks a new wallet until these workers erase their owners.
-Swift/Kotlin will additionally retire camera UI, native modals, OS prompts and
-platform request owners in phase two. Rust tests do not establish those facts.
+Swift/Kotlin additionally retire camera UI, native modals, OS prompts and platform request owners. Rust tests alone do not establish those platform facts.
+
+
+## Native adapter transaction
+
+The C/JNI request is bounded to 4096 bytes and contains eight u32-big-endian
+length-prefixed fields: root, document, attempt checkpoint, PIN, operation
+material, monotonic clock, exact owner token, and action metadata. This ABI is
+native-only; no PIN, root or transient seed payload is accepted by or returned
+through a Flutter channel. Outcome 7 means pending, never success. The C header
+defines the closed command and outcome values.
+
+A native authenticated read precedes reserving a guess. The reservation is
+fsynced and read back before probing. The settlement and candidate document are
+then written and read back before ACK can publish a selection or changed key.
+New-wallet duplicate checks retain the recovery draft and only a derived slot
+key until the candidate is accepted; only then is the draft consumed and the
+new slot committed. Full capacity is terminal and discards the unused draft.
+
+A failed PIN does not start a selection transition. A successful open/add starts
+its transition at durable ACK, drains old owners and then publishes. Exact-token
+cancellation drains any unfinished transition; it cannot clear another token
+or leave a failed unlock blocking the next attempt. Lock revokes all action
+and add/change authorizations. The selected-key session retains only bounded
+presentation metadata in addition to the key; both are cleared on Lock/switch.
+PIN changes retain only an identity-bound, time-bounded authorization while
+waiting for new input, never recovery entropy.
+
+Native storage writes use a single writer, exact ciphertext snapshot comparison,
+private temporary file, file fsync, atomic replacement, directory fsync and exact
+readback. Uncertainty is shared across store instances. Once a document may have
+changed, cancellation or lost ACK is a storage uncertainty, not proof that nothing
+was saved/removed. A fresh authenticated root and exact snapshot reread are
+required before another mutation. The root and other slots are never deleted by
+selected-wallet removal.
+
+Android stores the distinct 64-byte root in a distinct AES-GCM envelope under a
+new, per-use-authenticated hardware Keystore alias. Root/document/counter/journal
+files are under the no-backup directory and existing backup/transfer exclusions.
+iOS uses a distinct device-only, passcode-ACL Keychain identity and excludes its
+private document directory from backup. The old 80-byte seed is never parsed as
+a root or adopted as compatibility data. Existing signing/phrase primitives
+receive only operation-local canonical wallet material after a fresh root read.
+
+Android uses BOOT_COUNT with elapsedRealtime; iOS uses KERN_BOOTTIME with
+mach_continuous_time. Clock regression uses the conservative reboot behavior.
+Hardware attributes, actual OS credential behavior, reinstall/Offload retention
+and power-loss durability require physical acceptance; injected filesystem cuts
+and simulator tests do not establish them.

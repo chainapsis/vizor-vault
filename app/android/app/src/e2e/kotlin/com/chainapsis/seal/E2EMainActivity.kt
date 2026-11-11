@@ -1643,7 +1643,7 @@ class E2EMainActivity : MainActivity() {
                     }
                 }
             }
-            AndroidVaultStore(testKeys, blobs, native, FileVaultExpectations(testRoot.resolve("vault")), storageOwner)
+            AndroidVaultStore(testKeys, blobs, native, FileVaultExpectations(testRoot.resolve("vault")), storageOwner).coordinatorFixture()
         }, admission, testAuth, E2EVaultScheduler(this), sessions, exactOwner, onAdmission,
             nativeAccess = native,
             credentialHandoff = handoff)
@@ -1710,5 +1710,24 @@ class E2EMainActivity : MainActivity() {
             }
             else -> error("Scenario does not mutate custody")
         }
+    }
+}
+
+/** Existing single-record storage fixtures exercise generic coordinator ownership only.
+ * This adapter is excluded from the production APK; it cannot provide multi-wallet auth. */
+private fun AndroidVaultStore.coordinatorFixture():VaultProtectedStore {
+    val record=this
+    return object:VaultProtectedStore {
+        override fun prepareCreation(profile:AndroidVaultProfile,passcode:ByteArray)=record.prepareCreation(profile)
+        override fun preparePhraseReveal(handle:ByteArray)=record.preparePhraseReveal(handle)
+        override fun prepareSigning(lease:ByteArray)=record.prepareSigning(lease)
+        override fun prepareSharedSpendSigning(lease:ByteArray)=record.prepareSharedSpendSigning(lease)
+        override fun prepareIndependentBatchSigning(lease:ByteArray)=record.prepareIndependentBatchSigning(lease)
+        override fun prepareRoundSigning(lease:ByteArray,terminal:ByteArray,onPublished:()->Unit)=record.prepareRoundSigning(lease,terminal,onPublished)
+        override fun prepareNetworkEntry(token:ByteArray)=record.prepareNetworkEntry(token)
+        override fun prepareViewingInstall(token:ByteArray)=record.prepareViewingInstall(token)
+        override fun preparePassphraseOpen(token:ByteArray)=record.preparePassphraseOpen(token)
+        override fun preparePresentation(name:ByteArray,avatar:Int):VaultProtectedRead=error("No multi-wallet operation in single-record fixture")
+        override fun prepareWalletAction(kind:Int,passcode:ByteArray,authorization:ByteArray):VaultProtectedRead=error("No multi-wallet operation in single-record fixture")
     }
 }

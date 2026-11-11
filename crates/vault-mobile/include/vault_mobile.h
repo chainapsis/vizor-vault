@@ -134,6 +134,24 @@ typedef struct VaultNativeFinishResult {
   VaultMobileBuffer response;
 } VaultNativeFinishResult;
 
+/* Direct-native multi-wallet custody only. Eight u32-BE-length-prefixed fields:
+ * root, document, counter, PIN, material, boot[16]+milliseconds[8], token[32], kind.
+ * No field/result may enter Flutter/JSON/logs. Return packet: outcome u32 BE,
+ * wait u64 BE, token[32], then counter/document/extra as u32-BE-length fields.
+ * Commands: 0 root,1 empty,2 reserve,3 probe,4 durable ACK,5 fresh read,6 lock,7 hint,
+ * 8 validate root/document,9 finish checked add,10 cancel exact authority,
+ * 11 selected presentation cache,12 fresh-root presentation write,13 selection binding.
+ * Outcome: 0 ok,1 mismatch,2 unavailable PIN,3 full,4 delay,5 storage,6 stale,
+ * 7 pending (never user success),8 invalid input. Free with vault_mobile_free.
+ * Kind: 1 unlock,3 old PIN,4 new PIN,5 selected-wallet delete,6 check new PIN.
+ * Command 9 field 7: optional setup origin byte (0/1/2) plus YYYY-MM bytes.
+ * Command 11 extra: slot plaintext bytes 32..173 (141 bytes, no entropy).
+ * Command 12 fields: root,document,counter,empty,name UTF8,empty,empty,avatar byte.
+ * Command 13 extra: store id[16] + selected wallet id[16], never other slots.
+ * Native owner persists reservation before probe and both staged files before ACK.
+ * Existing document/counter bytes must be supplied from post-fsync readback. */
+VaultNativeFinishResult vault_wallet_call(uint32_t command, const uint8_t *input, size_t len);
+
 VaultNativeLeaseResult vault_native_begin(VaultNativeBinding binding);
 VaultNativeLeaseResult vault_native_begin_independent_batch(
     VaultNativeBatchBinding binding);

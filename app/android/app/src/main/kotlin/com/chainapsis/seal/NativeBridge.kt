@@ -8,6 +8,8 @@ internal object NativeBridge {
     }
 
     external fun call(payload: ByteArray): ByteArray
+    // Native-only PIN/root custody; never forwarded through MethodChannel.
+    external fun walletCall(command: Int, input: ByteBuffer, length: Int): ByteArray?
     external fun urMessageType(fragment: ByteArray): Int
     external fun signerNetwork(): Int
     external fun supportedNetworkUpgradeName(): String

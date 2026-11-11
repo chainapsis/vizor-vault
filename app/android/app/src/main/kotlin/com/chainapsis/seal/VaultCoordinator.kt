@@ -446,7 +446,7 @@ internal object AndroidViewingBootstrapState {
 /// Native product UI owns this coordinator. Flutter can never supply a secret,
 /// authentication-success boolean, or CryptoObject through a channel.
 internal class AndroidVaultCoordinator(
-    private val store: (AndroidVaultStorageGate.Owner) -> AndroidVaultStore,
+    private val store: (AndroidVaultStorageGate.Owner) -> VaultProtectedStore,
     private val admission: AndroidRustAdmission,
     private val authenticator: VaultAuthenticator,
     private val scheduler: VaultScheduler,
@@ -480,12 +480,15 @@ internal class AndroidVaultCoordinator(
     private sealed interface Intent {
         class Create(
             val profile: AndroidVaultProfile,
+            var passcode: ByteArray,
             val draft: ByteArray,
             val answers: ByteArray,
             val restored: Boolean,
             val viewing: AndroidViewingInstallOwner,
             val authenticationRetry: (VaultFailureCode, () -> Boolean) -> Unit,
         ) : Intent
+        class Presentation(val name:ByteArray,val avatar:Int):Intent
+        class Wallet(val kind:Int,val passcode:ByteArray,val authorization:ByteArray):Intent
         class ViewingInstall(val viewing: AndroidViewingInstallOwner) : Intent
         class NetworkEntry(val token: ByteArray) : Intent
         class AccountExport(
@@ -507,7 +510,9 @@ internal class AndroidVaultCoordinator(
         ) : Intent
         fun erase() {
             when (this) {
-                is Create -> { draft.fill(0); answers.fill(0) }
+                is Create -> { passcode.fill(0);draft.fill(0); answers.fill(0) }
+                is Wallet -> {passcode.fill(0);authorization.fill(0)}
+                is Presentation -> name.fill(0)
                 is ViewingInstall -> Unit
                 is NetworkEntry -> token.fill(0)
                 is Sign -> lease.fill(0)
@@ -787,12 +792,12 @@ internal class AndroidVaultCoordinator(
     }
 
     fun createConfirmedDraft(
-        profile: AndroidVaultProfile, token: ByteArray, answers: ByteArray, deadline: Long,
+        profile: AndroidVaultProfile, passcode:ByteArray, token: ByteArray, answers: ByteArray, deadline: Long,
         authenticationRetry: (VaultFailureCode, () -> Boolean) -> Unit,
         completion: (Result<ByteArray?>) -> Unit,
     ): Boolean {
         scheduler.requireMain()
-        if (token.size != 32 || answers.size != 6) {
+        if (passcode.size!=6 || passcode.any{it.toInt() !in 48..57} || token.size != 32 || answers.size != 6) {
             completion(Result.failure(VaultFailure(VaultFailureCode.CORRUPT)))
             return false
         }
@@ -805,17 +810,17 @@ internal class AndroidVaultCoordinator(
             completion(Result.failure(stableFailure(failure)))
             return false
         }
-        val intent = Intent.Create(profile, token.copyOf(), answers.copyOf(), false, viewing, authenticationRetry)
+        val intent = Intent.Create(profile, passcode.copyOf(), token.copyOf(), answers.copyOf(), false, viewing, authenticationRetry)
         return start(intent, completion, deadline = deadline)
     }
 
     fun completeRestoredDraft(
-        profile: AndroidVaultProfile, token: ByteArray, deadline: Long,
+        profile: AndroidVaultProfile, passcode:ByteArray, token: ByteArray, deadline: Long,
         authenticationRetry: (VaultFailureCode, () -> Boolean) -> Unit,
         completion: (Result<ByteArray?>) -> Unit,
     ): Boolean {
         scheduler.requireMain()
-        if (token.size != 32) {
+        if (passcode.size!=6 || passcode.any{it.toInt() !in 48..57} || token.size != 32) {
             completion(Result.failure(VaultFailure(VaultFailureCode.CORRUPT)))
             return false
         }
@@ -828,8 +833,21 @@ internal class AndroidVaultCoordinator(
             completion(Result.failure(stableFailure(failure)))
             return false
         }
-        return start(Intent.Create(profile, token.copyOf(), ByteArray(0), true, viewing, authenticationRetry),
+        return start(Intent.Create(profile, passcode.copyOf(), token.copyOf(), ByteArray(0), true, viewing, authenticationRetry),
             completion, deadline = deadline)
+    }
+
+    fun writeWalletPresentation(name:ByteArray,avatar:Int,completion:(Result<ByteArray?>)->Unit):Boolean {
+        scheduler.requireMain()
+        if(name.size>128||avatar !in 0..15){completion(Result.failure(VaultFailure(VaultFailureCode.INVALID_INPUT)));return false}
+        return start(Intent.Presentation(name.copyOf(),avatar),completion)
+    }
+    fun walletAction(kind:Int,passcode:ByteArray,authorization:ByteArray=ByteArray(0),completion:(Result<ByteArray?>)->Unit):Boolean {
+        scheduler.requireMain()
+        if(kind !in setOf(1,3,4,5) || passcode.size!=6 || passcode.any{it.toInt() !in 48..57}){
+            completion(Result.failure(VaultFailure(VaultFailureCode.INVALID_INPUT)));return false
+        }
+        return start(Intent.Wallet(kind,passcode.copyOf(),authorization.copyOf()),completion)
     }
 
     fun bootstrapViewing(completion: (Result<Unit>) -> Unit) {
@@ -1306,6 +1324,42 @@ internal class AndroidVaultCoordinator(
         }
     }
 
+    private var creationDelayMs=0L
+    fun creationPasscodeDelayMs():Long=creationDelayMs
+    fun replaceCreationPasscode(passcode:ByteArray):Boolean {
+        scheduler.requireMain()
+        val current=operation?:return false
+        val intent=current.intent as? Intent.Create?:return false
+        if(current.phase!=Phase.AUTH_RETRY_READY || current.prepared.get()!=null ||
+            passcode.size!=6 || passcode.any{it.toInt() !in 48..57})return false
+        intent.passcode.fill(0);intent.passcode=passcode.copyOf();return true
+    }
+
+    private fun creationPasscodeRetry(current:Operation, failure:VaultFailure) {
+        val intent=current.intent as? Intent.Create?:return
+        if(operation!==current || current.phase!=Phase.RUNNING)return
+        current.phase=Phase.AUTH_RETRY_READY
+        creationDelayMs=failure.waitMs
+        val prepared=current.prepared.getAndSet(null)
+        scheduler.worker {
+            val closed=runCatching{prepared?.close()}
+            scheduler.main {
+                if(operation!==current)return@main
+                if(closed.isFailure){retire(current,VaultFailure(VaultFailureCode.STORAGE));return@main}
+                intent.passcode.fill(0)
+                val retry=retry@{
+                    scheduler.requireMain()
+                    if(operation!==current || current.phase!=Phase.AUTH_RETRY_READY || intent.passcode.all{it==0.toByte()})return@retry false
+                    activeFailure(current.ticket)?.let{retire(current,it);return@retry false}
+                    current.phase=Phase.PREPARING
+                    prepare(current);true
+                }
+                // The draft is still in Rust. No confirmed material was returned.
+                try{intent.authenticationRetry(failure.code,retry)}catch(error:Exception){retire(current,stableFailure(error))}
+            }
+        }
+    }
+
     private fun creationAuthenticationRetry(current: Operation, failure: VaultFailureCode) {
         val intent = current.intent as? Intent.Create ?: return
         if (operation !== current || current.phase != Phase.AUTHENTICATING) return
@@ -1722,7 +1776,9 @@ internal class AndroidVaultCoordinator(
                 if (cleanupFault) throw VaultFailure(VaultFailureCode.STORAGE)
                 val store = store(reservation.owner)
                 val prepared = when (intent) {
-                    is Intent.Create -> store.prepareCreation(intent.profile)
+                    is Intent.Create -> store.prepareCreation(intent.profile,intent.passcode)
+                    is Intent.Presentation -> store.preparePresentation(intent.name,intent.avatar)
+                    is Intent.Wallet -> store.prepareWalletAction(intent.kind,intent.passcode,intent.authorization)
                     is Intent.ViewingInstall -> store.prepareViewingInstall(intent.viewing.copyToken())
                     is Intent.NetworkEntry -> store.prepareNetworkEntry(intent.token)
                     is Intent.Sign -> store.prepareSigning(intent.lease)
@@ -1775,11 +1831,14 @@ internal class AndroidVaultCoordinator(
         val attempt = ++current.authenticationAttempt
         current.authenticatorInvokedAttempt = null
         val handoffPurpose = when (current.intent) {
+            is Intent.Wallet -> if(current.intent.kind==1) "entry" else null
             is Intent.ViewingInstall, is Intent.NetworkEntry -> "entry"
             is Intent.SharedSpendSign, is Intent.RoundSign -> "signing"
             else -> null
         }
         val nativeHandoffPurpose = when (val intent = current.intent) {
+            is Intent.Wallet -> when(intent.kind){5->"retirement";3,4->"walletChange";else->null}
+            is Intent.Presentation -> "walletChange"
             is Intent.Create -> "creation"
             is Intent.Sign -> "legacySigning"
             is Intent.AccountExport -> error("Account disclosure cannot authenticate")
@@ -1884,14 +1943,14 @@ internal class AndroidVaultCoordinator(
         scheduler.worker {
             val result: Result<ByteArray?> = runCatching {
                 when (val prepared = ownedPrepared) {
-                    is AndroidVaultStore.Creation -> {
+                    is VaultProtectedCreation -> {
                         val intent = current.intent as Intent.Create
                         if (intent.restored) prepared.completeRestoreAndPersist(cipher, intent.draft,
-                            lifetime, current.ticket, intent.viewing.copyToken())
+                            lifetime, current.ticket, if(prepared.commitsViewing)null else intent.viewing.copyToken())
                         else prepared.confirmAndPersist(cipher, intent.draft, intent.answers,
-                            lifetime, current.ticket, intent.viewing.copyToken())
+                            lifetime, current.ticket, if(prepared.commitsViewing)null else intent.viewing.copyToken())
                     }
-                    is AndroidVaultStore.Read -> prepared.finish(cipher, lifetime, current.ticket)
+                    is VaultProtectedRead -> prepared.finish(cipher, lifetime, current.ticket)
                     else -> throw VaultFailure(VaultFailureCode.CANCELLED)
                 }
             }
@@ -1903,12 +1962,19 @@ internal class AndroidVaultCoordinator(
                     retire(current, inactive); return@main
                 }
                 val failure = result.exceptionOrNull()
-                if (failure != null) { retire(current, stableFailure(failure)); return@main }
+                if (failure != null) {
+                    val stable=stableFailure(failure)
+                    if(current.intent is Intent.Create && stable.code in setOf(VaultFailureCode.PASSCODE_UNAVAILABLE,VaultFailureCode.PASSCODE_DELAYED) &&
+                        ownedPrepared is VaultProtectedCreation && !ownedPrepared.durableMutation)creationPasscodeRetry(current,stable)
+                    else retire(current,stable)
+                    return@main
+                }
                 if (current.intent is Intent.PassphraseOpen) {
                     result.getOrNull()?.fill(0)
                     finishPassphraseOpen(current)
                     return@main
                 }
+                if(current.intent is Intent.Wallet || current.intent is Intent.Presentation){ complete(current,result);return@main }
                 if (current.intent is Intent.NetworkEntry) {
                     result.getOrNull()?.fill(0)
                     complete(current, result.map { null })
@@ -1924,6 +1990,13 @@ internal class AndroidVaultCoordinator(
                 // of the protected read. Release this Android custody before
                 // the final, freshly authenticated signing read. The Rust
                 // request handle remains owned by AndroidSharedSpendCoordinator.
+                if(current.intent is Intent.Create && ownedPrepared is VaultProtectedCreation && ownedPrepared.commitsViewing){
+                    result.getOrNull()?.fill(0)
+                    if(!current.intent.viewing.cancel() || nativeAccess.viewingStatus()!=0){
+                        nativeAccess.viewingInvalidate();retire(current,VaultFailure(VaultFailureCode.STORAGE));return@main
+                    }
+                    AndroidViewingBootstrapState.ready();complete(current,Result.success(null));return@main
+                }
                 if (current.intent is Intent.Create || current.intent is Intent.ViewingInstall) {
                     val token = result.getOrNull() ?: run {
                         retire(current, VaultFailure(VaultFailureCode.STORAGE)); return@main
@@ -2114,15 +2187,19 @@ internal class AndroidVaultCoordinator(
     ) {
         if (operation !== current) return
         cleanupsPending++
+        val activeAtRetirement=activeFailure(current.ticket)
         val rollbackAuthentication = authorizationRollback &&
             current.phase == Phase.AUTHENTICATING &&
-            activeFailure(current.ticket) == null &&
+            activeAtRetirement == null &&
             failure?.code?.isAuthenticationRetryable() == true &&
             (current.intent is Intent.SharedSpendSign || current.intent is Intent.RoundSign)
-        val terminalFailure = if (authorizationRollback && !rollbackAuthentication &&
+        // Serialize revocation with every native file commit before reading its mutation flag.
+        lifetime.cancel(current.ticket)
+        val uncertainCreation=(current.prepared.get() as? VaultProtectedCreation)?.durableMutation==true || (current.prepared.get() as? VaultProtectedRead)?.durableMutation==true
+        val terminalFailure = if(uncertainCreation) VaultFailure(VaultFailureCode.STORAGE) else if (authorizationRollback && !rollbackAuthentication &&
             failure?.code?.isAuthenticationRetryable() == true &&
             (current.intent is Intent.SharedSpendSign || current.intent is Intent.RoundSign)) {
-            activeFailure(current.ticket) ?: VaultFailure(VaultFailureCode.NATIVE)
+            activeAtRetirement ?: VaultFailure(VaultFailureCode.NATIVE)
         } else failure
         current.passphrase?.let { parent ->
             if (passphraseOwner === parent) {
@@ -2132,7 +2209,6 @@ internal class AndroidVaultCoordinator(
             }
         }
         operation = null
-        lifetime.cancel(current.ticket)
         current.phase = Phase.FINISHED
         current.timer?.close()
         runCatching { current.prompt?.close() }
@@ -2144,7 +2220,7 @@ internal class AndroidVaultCoordinator(
                 AndroidViewingBootstrapState.retryRequired(checkNotNull(failure).code)
             } else AndroidViewingBootstrapState.invalidated()
         }
-        if (failure != null && protectedCustodyFault(current.intent, failure.code)) {
+        if (uncertainCreation || failure != null && protectedCustodyFault(current.intent, failure.code)) {
             val invalidated = runCatching { admission.transition { nativeAccess.viewingInvalidate() == 0 } }
                 .getOrDefault(false)
             AndroidViewingBootstrapState.invalidated()
@@ -2188,6 +2264,8 @@ internal class AndroidVaultCoordinator(
             closeReservation(current.reservation)
             scheduler.main {
                 cleanupsPending--
+                // Cancellation cannot report a harmless close once a document may have changed.
+                if(uncertainCreation)cleanupFault=true
                 val cleaned = cleanupResult()
                 if (current.intent is Intent.ViewingInstall && cleaned.isFailure) AndroidViewingBootstrapState.invalidated()
                 cleanupCompletion?.invoke(cleaned)
@@ -2271,6 +2349,7 @@ internal class AndroidVaultCoordinator(
                     if (!intent.viewing.cancel()) return@transition false
                     draft
                 }
+                is Intent.Wallet, is Intent.Presentation -> 0
                 is Intent.NetworkEntry -> error("Network entry uses exact cleanup")
                 is Intent.ViewingInstall -> error("Viewing install uses exact cleanup")
                 is Intent.AccountExport -> error("Account exports use exact cleanup")
@@ -2352,12 +2431,13 @@ internal class AndroidVaultCoordinator(
     }
 
     private fun cipher(current: Operation): Cipher? = when (val prepared = current.prepared.get()) {
-        is AndroidVaultStore.Creation -> prepared.cipher
-        is AndroidVaultStore.Read -> prepared.cipher
+        is VaultProtectedCreation -> prepared.cipher
+        is VaultProtectedRead -> prepared.cipher
         else -> null
     }
 
     private fun reason(intent: Intent): VaultAuthReason = when (intent) {
+        is Intent.Wallet, is Intent.Presentation -> VaultAuthReason.VIEWING_INSTALL
         is Intent.Create -> VaultAuthReason.CREATE
         is Intent.ViewingInstall -> VaultAuthReason.VIEWING_INSTALL
         is Intent.NetworkEntry -> VaultAuthReason.NETWORK_ENTRY
@@ -2376,7 +2456,7 @@ internal class AndroidVaultCoordinator(
     }
 
     private fun stableFailure(failure: Throwable): VaultFailure =
-        VaultFailure(AndroidVaultStore.failureCode(failure as? Exception ?: Exception()), (failure as? VaultFailure)?.diagnostic)
+        if(failure is VaultFailure) failure else VaultFailure(AndroidVaultStore.failureCode(failure as? Exception ?: Exception()))
 
     private fun activeFailure(ticket: AndroidVaultLifetime.Ticket): VaultFailure? =
         runCatching { lifetime.requireActive(ticket) }.exceptionOrNull()?.let(::stableFailure)
@@ -2401,7 +2481,7 @@ internal class AndroidVaultCoordinator(
             owner: () -> AndroidVaultStorageGate.Owner, onCustodyAdmission: () -> Unit,
             credentialHandoff: CredentialHandoff = NoCredentialHandoff,
         ): AndroidVaultCoordinator =
-            AndroidVaultCoordinator({ AndroidVaultStore.forApp(activity.applicationContext, it) }, admission,
+            AndroidVaultCoordinator({ AndroidMultiWalletStore(activity.applicationContext, it) }, admission,
                 SystemVaultAuthenticator(activity), SystemVaultScheduler(), DirectVaultNativeSessions,
                 owner, onCustodyAdmission, credentialHandoff = credentialHandoff)
     }
