@@ -4885,18 +4885,39 @@ private final class IOSAppE2EAuthentication {
     self.denialStatus = denialStatus
   }
 
+  private func resolvePresenter(from source: UIViewController) -> UIViewController? {
+    var presenter = source
+    while let presented = presenter.presentedViewController {
+      switch presented {
+      case let phrase as IOSPhraseViewController:
+        presenter = phrase
+      case let retirement as IOSRetirementViewController:
+        presenter = retirement
+      case let pin as IOSWalletPINViewController:
+        presenter = pin
+      case let recovery as IOSRecoveryViewController
+        where recovery.presentedViewController != nil:
+        presenter = recovery
+      default:
+        return nil
+      }
+    }
+    return presenter
+  }
+
   func authorize() -> (OSStatus, Bool) {
     DispatchQueue.main.async {
       self.condition.lock(); let completed = self.status != nil; self.condition.unlock()
       guard !completed else { return }
       let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }
-      guard var presenter = NativeBridge.shared.appE2EPassphrasePresentationSource()
+      guard let source = NativeBridge.shared.appE2EPassphrasePresentationSource()
         ?? scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
         self.finish(errSecNotAvailable); return
       }
-      if let phrase = presenter.presentedViewController as? IOSPhraseViewController { presenter = phrase }
-      if let retirement = presenter.presentedViewController as? IOSRetirementViewController { presenter = retirement }
+      guard let presenter = self.resolvePresenter(from: source) else {
+        self.finish(errSecNotAvailable); return
+      }
       if let phrase = presenter as? IOSPhraseViewController {
         IOSPhraseLifecycleE2E.observeCaptureTrait(phrase)
       }
