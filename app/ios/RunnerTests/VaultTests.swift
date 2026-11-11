@@ -793,14 +793,18 @@ final class VaultTests: XCTestCase {
 
   private func actualMultiWalletCoordinator(
     sessions: IOSVaultNativeSessions,
-    now: @escaping () -> TimeInterval = IOSMonotonicClock.now
+    admission: IOSRustAdmission = IOSRustAdmission(),
+    now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
+    capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)? = nil
   ) throws -> (IOSVaultCoordinator, SyntheticWalletRootKeychain, URL) {
     let (store, rootKeychain, directory) = try actualMultiWalletStore()
 
     let coordinator = IOSVaultCoordinator(
       testKeychain: SyntheticVaultKeychain(),
       testExpectations: SyntheticVaultExpectations(),
-      now: now, sessions: sessions, testMultiWallet: store)
+      admission: admission, now: now, sessions: sessions,
+      capturePassphraseAttemptDelivery: capturePassphraseAttemptDelivery,
+      testMultiWallet: store)
     return (coordinator, rootKeychain, directory)
   }
 
@@ -3277,11 +3281,14 @@ final class VaultTests: XCTestCase {
     firstBytes.close(); confirmationBytes.close()
   }
 
-  func testPassphraseOpenUsesOneFreshReadAndGlobalCloseRestoresBase() {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+  func testPassphraseOpenUsesOneFreshReadAndGlobalCloseRestoresBase() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
     let baselineReads = keychain.readPolicies.count
     let opened = expectation(description: "selected passphrase context opens")
     beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
@@ -3316,12 +3323,14 @@ final class VaultTests: XCTestCase {
     onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .unavailable) }
   }
 
-  func testPassphraseGlobalCloseUsesCurrentSelectionAndStalePendingCancelCannotCloseReplacement() {
+  func testPassphraseGlobalCloseUsesCurrentSelectionAndStalePendingCancelCannotCloseReplacement() throws {
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
     let opened = expectation(description: "first selection opens")
     beginPassphrase(coordinator, id: "open-a") { result in
       XCTAssertNil(result.failure); opened.fulfill()
@@ -3352,12 +3361,14 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.isBusy)
   }
 
-  func testPassphraseCloseKeepsExactTokenAndSelectionUntilPendingClaimsDrain() {
+  func testPassphraseCloseKeepsExactTokenAndSelectionUntilPendingClaimsDrain() throws {
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
     let opened = expectation(description: "selection opens before bounded close")
     beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
     submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in }
@@ -3392,11 +3403,14 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.isBusy)
   }
 
-  func testPassphraseMismatchNeverReadsCustodyAndExactCancelDrainsToken() {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+  func testPassphraseMismatchNeverReadsCustodyAndExactCancelDrainsToken() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
     let baselineReads = keychain.readPolicies.count
     let terminal = expectation(description: "pending owner cancellation")
     beginPassphrase(coordinator) { result in
@@ -3570,32 +3584,38 @@ final class VaultTests: XCTestCase {
     sessions.passphraseCancelOverride = nil
   }
 
-  func testPassphraseCredentialDenialExplicitRetryUsesSameTokenAndFreshActionDeadline() {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now,
-      sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
+  func testPassphraseCredentialDenialExplicitRetryUsesSameTokenAndFreshActionDeadline() throws {
+    let sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
+      sessions: sessions, now: clock.now)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let baselineReads = keychain.readPolicies.count
     let opened = expectation(description: "retry opens selected context")
     beginPassphrase(coordinator) { result in
       XCTAssertNil(result.failure); opened.fulfill()
     }
-    keychain.copyFailure = errSecAuthFailed
+    keychain.protectedCopyFailure = errSecAuthFailed
     let denied = expectation(description: "credential denial is retryable")
     submitPassphrase(coordinator, first: "same", confirmation: "same") { result in
-      XCTAssertEqual(result.failure, .denied); denied.fulfill()
+      XCTAssertEqual(result.failure, .authenticationFailed); denied.fulfill()
     }
     wait(for: [denied], timeout: 8)
     XCTAssertTrue(coordinator.isBusy)
     XCTAssertEqual(sessions.passphraseBegins, 1)
     XCTAssertEqual(sessions.passphraseSubmits, 1)
     clock.set(10_000)
-    keychain.copyFailure = nil
+    keychain.protectedCopyFailure = nil
     onMain { coordinator.retryPassphraseAuthentication(id: "passphrase") { result in
       XCTFail("successful retry has no attempt-level terminal callback: \(result)")
     } }
     wait(for: [opened], timeout: 8)
-    XCTAssertEqual(keychain.readPolicies.suffix(2).count, 2)
+    let retryReads = keychain.readPolicies.dropFirst(baselineReads)
+    XCTAssertEqual(retryReads.count, 2)
+    XCTAssertEqual(Set(retryReads.map { ObjectIdentifier($0.context) }).count, 2)
     XCTAssertEqual(sessions.passphraseBegins, 1)
     XCTAssertEqual(sessions.passphraseSubmits, 1)
     XCTAssertEqual(sessions.passphrasePrepares, 1)
@@ -3604,28 +3624,33 @@ final class VaultTests: XCTestCase {
     wait(for: [closed], timeout: 8)
   }
 
-  func testPassphraseStaleAttemptDeliveryCannotPublishOrCancelFreshRetry() {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+  func testPassphraseStaleAttemptDeliveryCannotPublishOrCancelFreshRetry() throws {
+    let sessions = FaultVaultSessions()
     var attemptDeliveries = [() -> Void]()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions,
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
+      sessions: sessions,
       capturePassphraseAttemptDelivery: { attemptDeliveries.append($0) })
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let baselineReads = keychain.readPolicies.count
 
-    keychain.copyFailure = errSecAuthFailed
+    keychain.protectedCopyFailure = errSecAuthFailed
     let opened = expectation(description: "fresh retry opens selected context")
     beginPassphrase(coordinator) { result in
       XCTAssertNil(result.failure); opened.fulfill()
     }
     let denied = expectation(description: "first attempt becomes retry-ready")
     submitPassphrase(coordinator, first: "same", confirmation: "same") { result in
-      XCTAssertEqual(result.failure, .denied); denied.fulfill()
+      XCTAssertEqual(result.failure, .authenticationFailed); denied.fulfill()
     }
     wait(for: [denied], timeout: 8)
     XCTAssertEqual(attemptDeliveries.count, 1)
     let staleDelivery = attemptDeliveries[0]
 
-    keychain.copyFailure = nil
+    keychain.protectedCopyFailure = nil
     let freshRead = expectation(description: "fresh retry owns protected read")
     let releaseFreshRead = DispatchSemaphore(value: 0)
     keychain.onCopy = {
@@ -3652,7 +3677,7 @@ final class VaultTests: XCTestCase {
     releaseFreshRead.signal()
     wait(for: [opened], timeout: 8)
     XCTAssertEqual(attemptDeliveries.count, 2)
-    XCTAssertEqual(keychain.readPolicies.count, 2)
+    XCTAssertEqual(keychain.readPolicies.count - baselineReads, 2)
     XCTAssertEqual(sessions.passphraseBegins, 1)
     XCTAssertEqual(sessions.passphraseSubmits, 1)
     XCTAssertEqual(sessions.passphrasePrepares, 1)
@@ -3664,12 +3689,16 @@ final class VaultTests: XCTestCase {
     attemptDeliveries.removeAll()
   }
 
-  func testPassphraseInputRemainsUntimedUntilExplicitSubmitStartsProtectedRead() {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now,
-      sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
+  func testPassphraseInputRemainsUntimedUntilExplicitSubmitStartsProtectedRead() throws {
+    let sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
+      sessions: sessions, now: clock.now)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let baselineReads = keychain.readPolicies.count
     let terminal = expectation(description: "old input still opens")
     onMain {
       XCTAssertNil(coordinator.beginPassphrase(id: "passphrase") { result in
@@ -3683,16 +3712,20 @@ final class VaultTests: XCTestCase {
     wait(for: [terminal], timeout: 8)
     XCTAssertEqual(sessions.passphraseBegins, 1)
     XCTAssertEqual(sessions.passphraseSubmits, 1)
-    XCTAssertEqual(keychain.readPolicies.count, 1)
+    XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
     XCTAssertEqual(sessions.passphraseCancels, 0)
   }
 
-  func testPassphraseExpiredExactActionRejectsLateProtectedReadAndDrainsOwner() {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now,
-      sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
+  func testPassphraseExpiredExactActionRejectsLateProtectedReadAndDrainsOwner() throws {
+    let sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
+      sessions: sessions, now: clock.now)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let baselineReads = keychain.readPolicies.count
     let reading = expectation(description: "protected read started")
     let resume = DispatchSemaphore(value: 0)
     let terminal = expectation(description: "expired action drains exact owner")
@@ -3712,16 +3745,21 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.hasCleanupFault)
     XCTAssertEqual(sessions.passphraseBegins, 1)
     XCTAssertEqual(sessions.passphraseSubmits, 1)
+    XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
     XCTAssertEqual(sessions.passphrasePrepares, 0)
     XCTAssertEqual(sessions.passphraseCommits, 0)
     XCTAssertEqual(sessions.passphraseCancels, 1)
   }
 
-  func testPassphraseNativeExpiryRetiresOriginalTokenWithoutProtectedRead() {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+  func testPassphraseNativeExpiryRetiresOriginalTokenWithoutProtectedRead() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let baselineReads = keychain.readPolicies.count
     sessions.passphraseSubmitOverride = { 5 }
     let terminal = expectation(description: "native deadline retires original token")
     beginPassphrase(coordinator) { result in
@@ -3733,16 +3771,19 @@ final class VaultTests: XCTestCase {
     wait(for: [terminal], timeout: 8)
     XCTAssertEqual(sessions.passphraseBegins, 1)
     XCTAssertEqual(sessions.passphraseSubmits, 1)
-    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    XCTAssertEqual(keychain.readPolicies.count, baselineReads)
     XCTAssertEqual(sessions.passphraseCancels, 1)
     XCTAssertFalse(coordinator.isBusy)
   }
 
-  func testPassphraseBackgroundDuringCredentialReadCancelsAndDrainsBeforeReplacement() {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+  func testPassphraseBackgroundDuringCredentialReadCancelsAndDrainsBeforeReplacement() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
     let reading = expectation(description: "fresh protected read")
     let terminal = expectation(description: "late protected result rejected")
     let drained = expectation(description: "exact pending owner drained")
@@ -3771,11 +3812,15 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.isBusy)
   }
 
-  func testPassphraseSelectedContextClosesOnBackgroundAndReturnsToBaseWithoutBootstrap() {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+  func testPassphraseSelectedContextClosesOnBackgroundAndReturnsToBaseWithoutBootstrap() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let baselineReads = keychain.readPolicies.count
     let opened = expectation(description: "selected context opens")
     beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
     submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in }
@@ -3792,14 +3837,18 @@ final class VaultTests: XCTestCase {
     wait(for: [closed], timeout: 8)
     XCTAssertEqual(sessions.passphraseCloseBegins, 1)
     XCTAssertEqual(sessions.passphraseCloseCommits, 1)
-    XCTAssertEqual(keychain.readPolicies.count, 1)
+    XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
   }
 
-  func testPassphraseSelectionSurvivesInactivityAndStillClosesOnBackground() {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+  func testPassphraseSelectionSurvivesInactivityAndStillClosesOnBackground() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let baselineReads = keychain.readPolicies.count
     let opened = expectation(description: "selected context opens")
     beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
     submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in }
@@ -3826,16 +3875,18 @@ final class VaultTests: XCTestCase {
     wait(for: [closed], timeout: 8)
     XCTAssertEqual(sessions.passphraseCloseBegins, 1)
     XCTAssertEqual(sessions.passphraseCloseCommits, 1)
-    XCTAssertEqual(keychain.readPolicies.count, 1)
+    XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
-  func testPassphraseBackgroundCloseUsesNativeOwnerWhenPublicStatusIsUnavailable() {
+  func testPassphraseBackgroundCloseUsesNativeOwnerWhenPublicStatusIsUnavailable() throws {
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
     let opened = expectation(description: "selection opens before unavailable status")
     beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
     submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in }
@@ -5354,10 +5405,14 @@ final class VaultTests: XCTestCase {
 
   func testScreenshotNotificationPreservesPhraseExposureWithBothActualObservers() throws {
     for sceneObserverFirst in [true, false] {
-      let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), admission = IOSRustAdmission()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain,
-        testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
-      onMain { coordinator.didBecomeActive() }; create(coordinator)
+      let sessions = FaultVaultSessions(), admission = IOSRustAdmission()
+      let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
+        sessions: sessions, admission: admission)
+      defer {
+        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      onMain { coordinator.didBecomeActive() }
       let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true })
       let messenger = NativeBridgeTestMessenger()
       var sceneDelegate: SceneDelegate!
@@ -5508,9 +5563,14 @@ final class VaultTests: XCTestCase {
   }
 
   func testNativePhraseChannelUsesExactIdsBlocksResetAndRepliesAfterDismissal() throws {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let sessions = FaultVaultSessions(), admission = IOSRustAdmission()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
+      sessions: sessions, admission: admission)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
     let messenger = NativeBridgeTestMessenger()
     let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true })
     let id = String(repeating: "a", count: 64), other = String(repeating: "b", count: 64)
