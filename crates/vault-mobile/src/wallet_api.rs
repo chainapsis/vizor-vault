@@ -94,6 +94,7 @@ enum Publication {
     Failure(MultiWalletError, Option<Authorization>),
 }
 struct Prepared {
+    original_document: Vec<u8>,
     document: Vec<u8>,
     counter: Vec<u8>,
     publication: Publication,
@@ -349,7 +350,18 @@ fn publish(epoch: u64, token: [u8; 32], entry: Entry) -> Result<(), MultiWalletE
             .is_some_and(|deadline| deadline <= Instant::now())
     {
         drop(gate);
-        retire_claim(epoch, token, entry)?;
+        let unpublished = match &entry {
+            Entry::Prepared(prepared)
+                if matches!(
+                    &prepared.publication,
+                    Publication::Changed(..) | Publication::Removal(_)
+                ) =>
+            {
+                Some(prepared.original_document.clone())
+            }
+            _ => None,
+        };
+        retire_claim(epoch, token, entry, unpublished.as_deref())?;
         return Err(MultiWalletError::StaleSelection);
     }
     if matches!(entry, Entry::Cancelling(_)) {
@@ -370,7 +382,12 @@ fn clear_claim(epoch: u64) {
 
 // Retire every detached transition, including wrong-command and failed publication
 // paths. A pending ticket contains no wallet entropy and stays exact-token owned.
-fn retire_claim(epoch: u64, handle: [u8; 32], entry: Entry) -> Result<bool, MultiWalletError> {
+fn retire_claim(
+    epoch: u64,
+    handle: [u8; 32],
+    entry: Entry,
+    unchanged_document: Option<&[u8]>,
+) -> Result<bool, MultiWalletError> {
     if matches!(
         &entry,
         Entry::Prepared(Prepared {
@@ -378,6 +395,18 @@ fn retire_claim(epoch: u64, handle: [u8; 32], entry: Entry) -> Result<bool, Mult
             ..
         })
     ) {
+        if let Entry::Prepared(prepared) = &entry
+            && unchanged_document.is_some_and(|document| {
+                !document.is_empty() && document == prepared.original_document
+            })
+        {
+            // Native attests exact current readback under the same single-writer
+            // and action-owner fence used for publication. A counter settlement
+            // is not refunded. Rust binds the evidence to this exact candidate.
+            drop(entry);
+            clear_claim(epoch);
+            return Ok(false);
+        }
         // Rust cannot distinguish pre-write cancellation from a durable native
         // write whose ACK has not arrived. Invalidate the former selected key,
         // and require authenticated storage reconciliation instead of claiming
@@ -440,7 +469,10 @@ fn expire_pending(now: Instant) -> Result<(), MultiWalletError> {
         {
             gate.addition = None;
         }
-        if !gate.busy && gate.entry_deadline.is_some_and(|deadline| deadline <= now) {
+        if !gate.busy
+            && (gate.entry_deadline.is_some_and(|deadline| deadline <= now)
+                || matches!(gate.entry.as_ref(), Some((_, Entry::Cancelling(_)))))
+        {
             gate.entry_deadline = None;
             gate.entry.take().map(|(handle, entry)| {
                 let worker = Worker::begin();
@@ -464,7 +496,7 @@ fn expire_pending(now: Instant) -> Result<(), MultiWalletError> {
             drop(entry);
             let _ = selection::lock();
         } else {
-            retire_claim(epoch, handle, entry)?;
+            retire_claim(epoch, handle, entry, None)?;
         }
     }
     Ok(())
@@ -473,7 +505,7 @@ fn expire_pending(now: Instant) -> Result<(), MultiWalletError> {
 fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     let (_worker, epoch, handle, entry) = claim(f[6])?;
     let Entry::Reserved(mut reserved) = entry else {
-        if retire_claim(epoch, handle, entry)? {
+        if retire_claim(epoch, handle, entry, None)? {
             return Ok(response(PENDING, 0, handle, &[], &[], &[]));
         }
         return Err(MultiWalletError::InvalidAttempt);
@@ -549,6 +581,7 @@ fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             Err(error) => return Err(error),
         }
         let counter = reserved.budget.seal(&root)?;
+        let original_document = reserved.snapshot.clone();
         let staged = match &publication {
             Publication::Open(
                 _,
@@ -574,6 +607,7 @@ fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             epoch,
             handle,
             Entry::Prepared(Prepared {
+                original_document,
                 document: staged,
                 counter,
                 publication,
@@ -590,7 +624,7 @@ fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
 fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     let (_worker, epoch, handle, entry) = claim(f[6])?;
     let Entry::Prepared(mut prepared) = entry else {
-        if retire_claim(epoch, handle, entry)? {
+        if retire_claim(epoch, handle, entry, None)? {
             return Ok(response(PENDING, 0, handle, &[], &[], &[]));
         }
         return Err(MultiWalletError::InvalidAttempt);
@@ -604,7 +638,7 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             drop(prepared);
             let _ = selection::lock();
         } else {
-            retire_claim(epoch, handle, Entry::Prepared(prepared))?;
+            retire_claim(epoch, handle, Entry::Prepared(prepared), None)?;
         }
         return Err(MultiWalletError::InvalidDocument);
     }
@@ -616,7 +650,7 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 return Ok(response(PENDING, 0, handle, &[], &[], &[]));
             }
             if status != VaultNativeStatus::Ok {
-                retire_claim(epoch, handle, Entry::Prepared(prepared))?;
+                retire_claim(epoch, handle, Entry::Prepared(prepared), None)?;
                 return Err(MultiWalletError::StaleSelection);
             }
         }
@@ -811,6 +845,7 @@ fn finish_addition(
             epoch,
             handle,
             Entry::Prepared(Prepared {
+                original_document: f[1].to_vec(),
                 document: bytes,
                 counter: auth.counter,
                 publication: Publication::Open(
@@ -832,7 +867,7 @@ fn finish_addition(
     result
 }
 
-fn cancel(handle: &[u8]) -> Result<Vec<u8>, MultiWalletError> {
+fn cancel(handle: &[u8], unchanged_document: &[u8]) -> Result<Vec<u8>, MultiWalletError> {
     if handle.len() != 32 || handle == EMPTY_TOKEN {
         return Err(MultiWalletError::InvalidAttempt);
     }
@@ -869,7 +904,12 @@ fn cancel(handle: &[u8]) -> Result<Vec<u8>, MultiWalletError> {
         }
     };
     if let Some((_worker, epoch, handle, entry)) = entry
-        && retire_claim(epoch, handle, entry)?
+        && retire_claim(
+            epoch,
+            handle,
+            entry,
+            (!unchanged_document.is_empty()).then_some(unchanged_document),
+        )?
     {
         return Ok(response(PENDING, 0, handle, &[], &[], &[]));
     }
@@ -950,7 +990,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             fields[4] = payload.as_slice();
             finish_addition(fields, Some(token))
         }
-        10 => cancel(f[6]),
+        10 => cancel(f[6], f[1]),
         13 => Ok(response(
             OK,
             0,
@@ -995,6 +1035,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     epoch,
                     handle,
                     Entry::Prepared(Prepared {
+                        original_document: f[1].to_vec(),
                         document: bytes.clone(),
                         counter: f[2].to_vec(),
                         publication: Publication::Changed(
@@ -1195,6 +1236,167 @@ mod tests {
             (prepared, committed)
         }
     }
+    #[test]
+    fn corrupt_counter_is_repaired_by_the_actual_abi_before_waiting() {
+        let _serial = crate::global_c_abi_test_guard();
+        for malformed_length in [false, true] {
+            call(6, [&[]; 8]);
+            let root = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+            assert_eq!(done.code, OK);
+            call(6, [&[]; 8]);
+            let mut corrupted = added.counter.clone();
+            if malformed_length {
+                corrupted.truncate(17);
+            } else {
+                corrupted[20] ^= 1;
+            }
+            let now = clock();
+            assert_eq!(
+                call(8, [&root, &added.doc, &corrupted, &[], &[], &now, &[], &[]]).code,
+                OK
+            );
+            let delayed = call(
+                2,
+                [&root, &added.doc, &corrupted, &[], &[], &now, &[], &[1]],
+            );
+            assert_eq!(delayed.code, DELAYED);
+            assert_eq!(delayed.counter.len(), 128);
+            assert_eq!(delayed.token, EMPTY_TOKEN);
+            // The adapter persists this returned checkpoint before showing the delay.
+            let mut later = clock();
+            later[16..].copy_from_slice(&vault_core::multi_wallet::FAILURE_DECAY_MS.to_be_bytes());
+            let admitted = call(
+                2,
+                [
+                    &root,
+                    &added.doc,
+                    &delayed.counter,
+                    &[],
+                    &[],
+                    &later,
+                    &[],
+                    &[1],
+                ],
+            );
+            assert_eq!(admitted.code, OK);
+            let checked = call(
+                3,
+                [
+                    &root,
+                    &added.doc,
+                    &admitted.counter,
+                    b"012345",
+                    &[],
+                    &later,
+                    &admitted.token,
+                    &[],
+                ],
+            );
+            assert_eq!(checked.code, PENDING);
+            assert_eq!(
+                call(
+                    4,
+                    [
+                        &[],
+                        &checked.doc,
+                        &checked.counter,
+                        &[],
+                        &[],
+                        &[],
+                        &checked.token,
+                        &[]
+                    ]
+                )
+                .code,
+                OK
+            );
+            // The relaxation is only for auxiliary state, never a damaged custody document.
+            let mut corrupt_doc = added.doc.clone();
+            corrupt_doc[200] ^= 1;
+            assert_eq!(
+                call(
+                    8,
+                    [&root, &corrupt_doc, &corrupted, &[], &[], &now, &[], &[]]
+                )
+                .code,
+                STORAGE
+            );
+        }
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn ambiguous_public_slots_are_refused_by_the_actual_abi_without_selection() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/multi-wallet-ambiguous-public.json"
+        ))
+        .unwrap();
+        assert_eq!(fixture["public_fixture_only"], true);
+        let root = Zeroizing::new(hex::decode(fixture["root64_hex"].as_str().unwrap()).unwrap());
+        let doc = hex::decode(fixture["document_hex"].as_str().unwrap()).unwrap();
+        let pin = Zeroizing::new(
+            fixture["public_pin"]["value"]
+                .as_str()
+                .unwrap()
+                .as_bytes()
+                .to_vec(),
+        );
+        let now = clock();
+        let waiting = call(2, [&root, &doc, &[], &[], &[], &now, &[], &[1]]);
+        assert_eq!(waiting.code, DELAYED);
+        assert_eq!(waiting.counter.len(), 128);
+        let mut later = clock();
+        later[16..].copy_from_slice(&vault_core::multi_wallet::FAILURE_DECAY_MS.to_be_bytes());
+        let reserved = call(
+            2,
+            [&root, &doc, &waiting.counter, &[], &[], &later, &[], &[1]],
+        );
+        assert_eq!(reserved.code, OK);
+        let refused = call(
+            3,
+            [
+                &root,
+                &doc,
+                &reserved.counter,
+                &pin,
+                &[],
+                &later,
+                &reserved.token,
+                &[],
+            ],
+        );
+        assert_eq!(refused.code, PENDING);
+        assert!(refused.extra.is_empty());
+        assert_eq!(refused.doc, doc);
+        // Even a refused probe durably settles its reserved attempt before its outcome.
+        let settled = call(
+            4,
+            [
+                &[],
+                &refused.doc,
+                &refused.counter,
+                &[],
+                &[],
+                &[],
+                &refused.token,
+                &[],
+            ],
+        );
+        assert_eq!(settled.code, STORAGE);
+        assert!(settled.extra.is_empty());
+        assert!(selection::begin_action().is_err());
+        assert_ne!(
+            call(5, [&root, &doc, &[], &[], &[], &[], &[], &[]]).code,
+            OK
+        );
+        assert_ne!(call(13, [&[]; 8]).code, OK);
+        call(6, [&[]; 8]);
+    }
+
     #[test]
     fn abi_persists_restarted_delay_before_reporting_reboot_or_clock_rollback() {
         use std::io::Write;
@@ -1483,7 +1685,7 @@ mod tests {
         );
         let mut corrupt_counter = added.counter.clone();
         corrupt_counter[20] ^= 1;
-        assert_ne!(
+        assert_eq!(
             call(
                 8,
                 [
@@ -1612,6 +1814,135 @@ mod tests {
                 "discarded removal must not leave transition set"
             );
         }
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn next_abi_access_finishes_a_cancelled_keyless_drain_after_worker_release() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let document = VaultDocument::open(
+            &RootRecord::from_protected_record(&root).unwrap(),
+            &added.doc,
+        )
+        .unwrap();
+        let read = selection::read_selected(&document).unwrap();
+        let staged = staged_action(&root, &added.doc, &added.counter, b"012345", 5, &[]);
+        assert_eq!(
+            call(
+                4,
+                [
+                    &[],
+                    &staged.doc,
+                    &staged.counter,
+                    &[],
+                    &[],
+                    &[],
+                    &staged.token,
+                    &[]
+                ]
+            )
+            .code,
+            PENDING
+        );
+        assert_eq!(
+            call(10, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]).code,
+            PENDING
+        );
+        assert!(matches!(
+            gate().unwrap().entry,
+            Some((_, Entry::Cancelling(_)))
+        ));
+        assert_eq!(
+            call(7, [&[], &added.doc, &[], &[], &[], &[], &[], &[]]).code,
+            OK
+        );
+        assert!(matches!(
+            gate().unwrap().entry,
+            Some((_, Entry::Cancelling(_)))
+        ));
+        drop(read);
+        // The original cancel callback can be gone; ordinary admission polls its exact ticket.
+        assert_eq!(
+            call(7, [&[], &added.doc, &[], &[], &[], &[], &[], &[]]).code,
+            OK
+        );
+        assert!(gate().unwrap().entry.is_none());
+        assert!(selection::begin_setup().is_ok());
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn exact_unchanged_document_abort_preserves_selection_without_refunding_counter() {
+        let _serial = crate::global_c_abi_test_guard();
+        for removal in [false, true] {
+            call(6, [&[]; 8]);
+            let root = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+            assert_eq!(done.code, OK);
+            let staged = if removal {
+                staged_action(&root, &added.doc, &added.counter, b"012345", 5, &[])
+            } else {
+                call(
+                    12,
+                    [
+                        &root,
+                        &added.doc,
+                        &added.counter,
+                        &[],
+                        b"Public fixture",
+                        &[],
+                        &[],
+                        &[2],
+                    ],
+                )
+            };
+            assert_eq!(staged.code, PENDING);
+            let settled_counter = staged.counter.clone();
+            // Native provides this only while its writer owns exact unchanged disk readback.
+            let closed = call(
+                10,
+                [&[], &added.doc, &[], &[], &[], &[], &staged.token, &[]],
+            );
+            assert_eq!(closed.code, OK);
+            assert!(selection::begin_action().is_ok());
+            assert_eq!(
+                call(5, [&root, &added.doc, &[], &[], &[], &[], &[], &[]]).code,
+                OK
+            );
+            let (removed, done) =
+                round(&root, &added.doc, &settled_counter, b"012345", &[], 5, &[]);
+            assert_eq!(done.code, OK);
+            assert_eq!(
+                call(7, [&[], &removed.doc, &[], &[], &[], &[], &[], &[]])
+                    .extra
+                    .as_slice(),
+                &[0]
+            );
+        }
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn mismatched_unwritten_abort_proof_locks_and_reports_storage() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let staged = staged_action(&root, &added.doc, &added.counter, b"012345", 5, &[]);
+        let closed = call(
+            10,
+            [&[], &staged.doc, &[], &[], &[], &[], &staged.token, &[]],
+        );
+        assert_eq!(closed.code, STORAGE);
+        assert!(selection::begin_action().is_err());
         call(6, [&[]; 8]);
     }
 

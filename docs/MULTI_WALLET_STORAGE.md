@@ -209,9 +209,14 @@ uses the same conservative restart; arithmetic overflow fails closed. A delayed
 ABI result carries the advanced encrypted checkpoint: native must publish it
 durably before showing the wait. In particular reboot/clock-regression
 rebasing cannot remain an in-memory-only change that restarts on every retry.
-A missing record with occupied wallets starts at the maximum delay, never a
-fresh zero budget; a corrupt record is a storage
-error. Only genuinely empty storage may start fresh.
+After authenticating the custody document, a missing or unusable attempt record
+with occupied wallets starts at the maximum delay, never a fresh zero budget.
+This includes invalid length, authentication, internal fields and native file
+properties. Native repairs only the auxiliary record under its single writer,
+and durably publishes the replacement before showing the delay. Root/custody
+corruption remains a storage error; it never becomes empty storage. A stale setup
+journal cannot block an authenticated valid document. Only genuinely empty
+custody storage may start fresh.
 
 Permit states distinguish reserved, claimed, finishing and revoked. A reserved cancellation
 may be conservatively abandoned and persisted; a claimed worker cannot be
@@ -304,6 +309,16 @@ and add/change authorizations. The selected-key session retains only bounded
 presentation metadata in addition to the key; both are cleared on Lock/switch.
 PIN changes retain only an identity-bound, time-bounded authorization while
 waiting for new input, never recovery entropy.
+
+For an unacknowledged document mutation, command 10 may carry exact original
+document readback in its document field. Native supplies this evidence only
+while the same action owner and single writer prove that the custody document
+is unchanged. Rust binds it to that prepared candidate. This permits an
+unwritten abort without invalidating the selected key; settled attempt charges
+are not refunded. Missing or mismatched evidence retains full Lock and storage
+uncertainty. A failed publication before candidate bytes reach native is also
+unwritten. A keyless cancelled drain is polled on subsequent ABI access and
+remains an admission fence until its actual old workers release.
 
 Native storage writes use a single writer, exact ciphertext snapshot comparison,
 private temporary file, file fsync, atomic replacement, directory fsync and exact

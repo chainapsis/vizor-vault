@@ -155,6 +155,11 @@ typedef struct VaultNativeFinishResult {
  * Command 13 extra: store id[16] + selected wallet id[16], never other slots.
  * Native owner persists reservation before probe and both staged files before ACK.
  * Existing document/counter bytes must be supplied from post-fsync readback. */
+/* Command 10 field 1 may contain exact original-document readback evidence.
+ * Native may supply it ONLY while the same action owner and file single-writer
+ * fence prove the custody document is unchanged. Rust compares it to the exact
+ * pre-candidate document. It settles no counter/refund. Empty/mismatching evidence
+ * preserves conservative Lock+storage for a possibly persisted change/removal. */
 VaultNativeFinishResult vault_wallet_call(uint32_t command, const uint8_t *input, size_t len);
 
 VaultNativeLeaseResult vault_native_begin(VaultNativeBinding binding);
