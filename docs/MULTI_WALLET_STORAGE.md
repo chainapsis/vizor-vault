@@ -200,8 +200,8 @@ central constants, not device measurements or a six-digit PIN strength claim.
 
 The native clock supplies milliseconds including sleep and a boot identity
 stable across process restarts. A new boot restarts the last checkpoint's
-remaining wait and discards unpersisted decay credit. Clock regression and
-arithmetic overflow fail closed. A missing record with occupied wallets starts
+remaining wait and discards unpersisted decay credit. A same-boot clock regression
+uses the same conservative restart; arithmetic overflow fails closed. A missing record with occupied wallets starts
 at the maximum delay, never a fresh zero budget; a corrupt record is a storage
 error. Only genuinely empty storage may start fresh.
 

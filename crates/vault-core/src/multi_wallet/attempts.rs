@@ -122,7 +122,7 @@ impl AttemptBudget {
     }
 
     fn advance(&mut self, now: Clock) -> Result<(), MultiWalletError> {
-        if now.boot != self.clock.boot {
+        if now.boot != self.clock.boot || now.milliseconds < self.clock.milliseconds {
             let remaining = self.blocked_until.saturating_sub(self.clock.milliseconds);
             self.blocked_until = now
                 .milliseconds
@@ -130,9 +130,6 @@ impl AttemptBudget {
                 .ok_or(MultiWalletError::Overflow)?;
             self.decay_at = now.milliseconds;
         } else {
-            if now.milliseconds < self.clock.milliseconds {
-                return Err(MultiWalletError::InvalidClock);
-            }
             let elapsed = now.milliseconds.saturating_sub(self.decay_at) / FAILURE_DECAY_MS;
             self.failures = self
                 .failures
@@ -263,7 +260,9 @@ impl AttemptBudget {
         }
         // No decay while a permit is outstanding, so a successful refund cannot erase another failure.
         if now.boot != self.clock.boot || now.milliseconds < self.clock.milliseconds {
-            return Err(MultiWalletError::InvalidClock);
+            // A missed reboot or conservative clock discontinuity cannot permanently brick
+            // an authenticated store. Restart the remaining wait without granting decay.
+            self.advance(now)?;
         }
         if !attempt.charged {
             self.failures = self

@@ -176,6 +176,48 @@ fn damaged_counter_is_not_reset_and_os_cancel_before_reservation_is_free() {
 }
 
 #[test]
+fn same_boot_clock_regression_restarts_remaining_wait_without_permanent_lockout() {
+    let root = RootRecord::generate().unwrap();
+    let mut budget = AttemptBudget::fresh(root.store_id(), now(100));
+    for i in 0..6 {
+        let _reserved = budget
+            .begin(AttemptKind::Unlock, now(100 + i), &root)
+            .unwrap();
+        budget = AttemptBudget::restore(
+            &root,
+            Some(&budget.seal(&root).unwrap()),
+            true,
+            now(100 + i),
+        )
+        .unwrap();
+    }
+    let stored = budget.seal(&root).unwrap();
+    let mut restored = AttemptBudget::restore(&root, Some(&stored), true, now(10)).unwrap();
+    assert_eq!(restored.failures(), 6);
+    assert!(matches!(
+        restored.begin(AttemptKind::Unlock, now(10), &root),
+        Err(MultiWalletError::Delayed(60_000))
+    ));
+    let stored = restored.seal(&root).unwrap();
+    let mut restored = AttemptBudget::restore(&root, Some(&stored), true, now(60_010)).unwrap();
+    assert!(
+        restored
+            .begin(AttemptKind::Unlock, now(60_010), &root)
+            .is_ok()
+    );
+
+    let mut budget = AttemptBudget::fresh(root.store_id(), now(100));
+    let reserved = budget.begin(AttemptKind::Unlock, now(100), &root).unwrap();
+    let stored = reserved.checkpoint().to_vec();
+    let mut permit = budget.acknowledge_reserved(reserved, &stored).unwrap();
+    permit.claim(root.store_id(), AttemptKind::Unlock).unwrap();
+    permit.finish().unwrap();
+    budget.complete(permit, now(10)).unwrap();
+    let stored = budget.seal(&root).unwrap();
+    assert!(AttemptBudget::restore(&root, Some(&stored), true, now(11)).is_ok());
+}
+
+#[test]
 fn claimed_attempt_cannot_be_abandoned_and_budget_drop_revokes_publication() {
     let root = RootRecord::generate().unwrap();
     let mut budget = AttemptBudget::fresh(root.store_id(), now(0));
