@@ -227,6 +227,39 @@ void main() {
   });
 
   test(
+    'selected ready retains multipart counters and rejects terminal ABI zeros',
+    () {
+      final neutral = UnifiedScanSession.fromReply(_start(), _id);
+      final selection = UnifiedScanSelection.fromReply(
+        _selection(),
+        neutral,
+        neutral.lifetime,
+      ) as UnifiedRequestSelection;
+      final ready = {
+        ..._selectedSnapshot(phase: 'scanReady'),
+        'progress': {'uniqueFragments': 2, 'expectedFragments': 5},
+      };
+      final parsed =
+          SelectedScanState.fromReply(ready, selection) as SelectedScanSnapshot;
+      expect(parsed.phase, SelectedScanPhase.scanReady);
+      expect(parsed.progress!.uniqueFragments, 2);
+      expect(parsed.progress!.expectedFragments, 5);
+      for (final counters in [(0, 0), (0, 5), (2, 0), (257, 5), (2, 129)]) {
+        expect(
+          () => SelectedScanState.fromReply({
+            ...ready,
+            'progress': {
+              'uniqueFragments': counters.$1,
+              'expectedFragments': counters.$2,
+            },
+          }, selection),
+          throwsA(isA<NativeFailure>()),
+        );
+      }
+    },
+  );
+
+  test(
     'selected mailbox rejects extra, stale, impossible, and extending state',
     () {
       final neutral = UnifiedScanSession.fromReply(_start(), _id);

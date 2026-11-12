@@ -203,6 +203,97 @@ class SharedSpendCoordinatorTest {
         val handle get() = native.handle.joinToString("") { "%02x".format(it) }
     }
 
+    private fun assertCapturedCompletionRetainsProgress(
+        profile: SharedSpendProfile,
+        advanceProgress: Boolean = true,
+    ) {
+        val f = Fixture(profile)
+        val sourceHandle = "cd".repeat(32)
+        val source = ScanCaptureSource(1, f.id, sourceHandle, 1,
+            CameraAdmission(1, 2, sourceHandle, 3, CameraPurpose.UNIFIED))
+        val capture = ScanCaptureRecord(source, object : ScanCaptureResources {
+            override fun stop(record: ScanCaptureRecord) {
+                record.observeConcealed(source)
+                record.observeEndpointRetired(source)
+                record.observeUnbound(source)
+                record.observeCameraClosed(source)
+            }
+            override fun appWorkDrained(record: ScanCaptureRecord) {
+                record.observeChannelRetired(source)
+                record.observeCaptureUseClosed(source)
+            }
+            override fun releasePresentation(record: ScanCaptureRecord) {}
+        })
+        capture.fence {}
+        UnifiedSpendAdoption.consume(
+            SharedSpendNativeFake.scanPacket(4, f.native.handle, 1, 5),
+            AndroidQrLifetime.Timed(f.scheduler.now() + f.native.remainingMs),
+        ).use { first ->
+            assertTrue(f.coordinator.adoptUnifiedSpend(f.id, first, capture, true).isSuccess)
+        }
+        val binding = checkNotNull(capture.selectedBinding)
+        assertTrue(capture.acknowledgeSelection(source, f.handle))
+        if (advanceProgress) {
+            f.native.completeFrame = false
+            assertFalse(f.coordinator.scanFrame(f.handle, byteArrayOf(1)).getOrThrow().complete)
+        }
+        val retained = mapOf("uniqueFragments" to if (advanceProgress) 2 else 1,
+            "expectedFragments" to 5)
+        assertEquals(retained, capture.selectedMailbox!!.read(binding, f.scheduler.now())["progress"])
+
+        f.native.completeFrame = true
+        val completed = f.coordinator.scanFrame(f.handle, byteArrayOf(2)).getOrThrow()
+        assertTrue(completed.complete)
+        // The C/JNI terminal packet has no counters; its wire representation stays 0/0.
+        assertEquals(0, completed.uniqueFragments)
+        assertEquals(0, completed.expectedFragments)
+        assertEquals(0, f.protected.reviews)
+        capture.close {}
+        assertTrue(capture.closedAndDrained)
+        assertTrue(f.coordinator.cameraStopped(f.handle))
+        val snapshot = capture.selectedMailbox!!.read(binding, f.scheduler.now())
+        assertEquals("scanReady", snapshot["phase"])
+        assertEquals(retained, snapshot["progress"])
+        assertEquals(false, snapshot["consumed"])
+        assertFalse(f.coordinator.hasCleanupFault)
+        assertEquals(0, f.protected.reviews)
+        val revision = snapshot["revision"] as Int
+        assertEquals("consumed", capture.selectedMailbox!!.consume(binding, revision, f.scheduler.now())["status"])
+        assertTrue(capture.acknowledgeHidden(f.id, f.handle, "request"))
+        var review: Result<Map<String, Any?>>? = null
+        assertTrue(f.coordinator.acknowledgeCaptureHidden(f.id) { review = it })
+        assertEquals("review", review!!.getOrThrow()["phase"])
+        assertEquals(1, f.protected.reviews)
+        assertEquals(0, f.native.begins)
+        assertEquals(0, f.protected.finishes)
+    }
+
+    @Test fun capturedOrdinaryCompletionPreservesProgressThroughReviewHandoff() {
+        assertCapturedCompletionRetainsProgress(SharedSpendProfile.SHARED_SPEND)
+    }
+
+    @Test fun capturedIndependentBatchCompletionPreservesProgressThroughReviewHandoff() {
+        assertCapturedCompletionRetainsProgress(SharedSpendProfile.INDEPENDENT_BATCH)
+    }
+
+    @Test fun capturedCompletionPreservesAdoptionCountersWithoutAnotherProgressSample() {
+        for (profile in listOf(SharedSpendProfile.SHARED_SPEND, SharedSpendProfile.INDEPENDENT_BATCH)) {
+            assertCapturedCompletionRetainsProgress(profile, advanceProgress = false)
+        }
+    }
+
+    @Test fun terminalPacketWithNonzeroCountersStillFailsBeforeReview() {
+        val f = Fixture()
+        f.coordinator.start(f.id).getOrThrow()
+        f.native.phase = 2
+        f.native.framePacket = SharedSpendNativeFake.scanPacket(0, f.native.handle, 2, 5)
+        val result = f.coordinator.scanFrame(f.handle, byteArrayOf(1))
+        assertEquals(VaultFailureCode.NATIVE, (result.exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, f.protected.reviews)
+        assertEquals(0, f.native.begins)
+        assertEquals(0, f.protected.finishes)
+    }
+
     @Test fun protectedReviewStartsOnlyAfterPhysicalCaptureStopAcknowledgement() {
         val f = Fixture()
         assertEquals(f.handle, f.coordinator.start(f.id).getOrThrow().handle)

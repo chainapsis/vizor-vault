@@ -546,8 +546,12 @@ internal class AndroidSharedSpendCoordinator(
         }
         arm(current)
         val progress = parsed.first.copy(lifetime = current.lifetime)
-        current.uniqueFragments = progress.uniqueFragments
-        current.expectedFragments = progress.expectedFragments
+        // A complete C/JNI packet carries 0/0, not a new progress sample.
+        // Keep the last observed counters for the selected scanReady snapshot.
+        if (!progress.complete) {
+            current.uniqueFragments = progress.uniqueFragments
+            current.expectedFragments = progress.expectedFragments
+        }
         val channelLifetime = progress.lifetime.channelValue(scheduler.now()) ?: run {
             retire(current, VaultFailureCode.EXPIRED)
             return Result.failure(VaultFailure(VaultFailureCode.EXPIRED))
