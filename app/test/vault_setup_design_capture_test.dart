@@ -104,6 +104,8 @@ void main() {
         );
         if (scene == 'loading') {
           await tester.pump(const Duration(milliseconds: 200));
+          expect(find.text('Opening your wallet…'), findsNothing);
+          await tester.pump(const Duration(milliseconds: 100));
           expect(find.text('Opening your wallet…'), findsOneWidget);
         } else {
           await tester.pumpAndSettle();

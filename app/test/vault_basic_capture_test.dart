@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/recovery_service.dart';
@@ -51,10 +53,18 @@ void main() {
         final setup =
             scenario.contains('preparation') ||
             scenario == 'gallery-restore-selection';
+        final restorePending = scenario == 'gallery-restore-selection'
+            ? Completer<RecoveryOutcome>()
+            : null;
+        final recovery = restorePending == null
+            ? null
+            : (RecordingRecoveryService()
+                ..onLaunch = () => restorePending.future);
         final signer = VaultController(CustodyObservationNative());
         final app = AppController(
           signer,
           passphraseService: PassphraseFake(),
+          recoveryService: recovery,
           vaultService: MemoryVaultService(
             state: setup ? VaultState.empty : VaultState.locked,
             profile: setup ? null : RecoveryProfile.androidStrongBox.wireId,
@@ -90,17 +100,13 @@ void main() {
             await tester.pumpAndSettle();
           }
           if (scenario == 'gallery-restore-selection') {
-            app.inspectProtection();
-            await app.runCapabilityProbe();
-            await tester.pumpAndSettle();
-            if (viewport.textScale == 2) {
-              await tester.scrollUntilVisible(
-                vaultControl(VaultSemanticIds.setupRestore),
-                240,
-              );
-              await tester.pumpAndSettle();
-            }
-            expect(find.text('Restore wallet'), findsOneWidget);
+            expect(recovery!.calls, hasLength(1));
+            expect(recovery.calls.single.$1, RecoveryMode.restore);
+            expect(app.recoveryBusy, isTrue);
+            expect(app.recoveryPresentationCovered, isTrue);
+            // Native restore is pending. Capture its ground-colour underlay,
+            // not controls from the obsolete protection screen behind it.
+            expect(find.text('Restore wallet'), findsNothing);
             expect(find.text('Create wallet'), findsNothing);
             for (final element in find.byType(Scrollable).evaluate()) {
               final state =
@@ -138,6 +144,12 @@ void main() {
             'capturePosition': 'initial viewport',
           },
         );
+        if (restorePending != null) {
+          restorePending.complete(RecoveryOutcome.cancelled);
+          await tester.pumpAndSettle();
+          expect(app.recoveryPresentationCovered, isFalse);
+          expect(app.stage, AppStage.welcome);
+        }
       });
     }
   }
