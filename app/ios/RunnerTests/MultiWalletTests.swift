@@ -4,6 +4,12 @@ import Security
 import UIKit
 @testable import Runner
 
+private func freshNoninteractiveContext() -> LAContext {
+  let context = LAContext()
+  context.interactionNotAllowed = true
+  return context
+}
+
 /// Test-only Keychain substitute. It retains only the generated multi-wallet
 /// Root64 so this suite can exercise the actual C ABI and filesystem protocol
 /// without claiming Simulator Keychain enforcement.
@@ -19,6 +25,11 @@ private final class MultiWalletRoot64Keychain: IOSVaultKeychain {
   private(set) var protectedCopyCount = 0
   private(set) var deleteCount = 0
   private(set) var allCopiesForbidAuthenticationUI = true
+
+  private func forbidsAuthenticationUI(_ values: [String: Any]) -> Bool {
+    values[kSecUseAuthenticationUI as String] == nil
+      && (values[kSecUseAuthenticationContext as String] as? LAContext)?.interactionNotAllowed == true
+  }
 
   var root: Data? { record }
 
@@ -47,8 +58,7 @@ private final class MultiWalletRoot64Keychain: IOSVaultKeychain {
     let values = query as! [String: Any]
     copyCount += 1
     allCopiesForbidAuthenticationUI = allCopiesForbidAuthenticationUI
-      && values[kSecUseAuthenticationUI as String] as? String
-        == kSecUseAuthenticationUIFail as String
+      && forbidsAuthenticationUI(values)
     guard let record, var metadata,
           values[kSecAttrService as String] as? String == metadata[kSecAttrService as String] as? String,
           values[kSecAttrAccount as String] as? String == metadata[kSecAttrAccount as String] as? String else {
@@ -65,7 +75,10 @@ private final class MultiWalletRoot64Keychain: IOSVaultKeychain {
   }
 
   func delete(_ query: CFDictionary) -> OSStatus {
+    let values = query as! [String: Any]
     deleteCount += 1
+    allCopiesForbidAuthenticationUI = allCopiesForbidAuthenticationUI
+      && forbidsAuthenticationUI(values)
     if let deleteFailure { return deleteFailure }
     guard record != nil else { return errSecItemNotFound }
     record = nil
@@ -100,7 +113,7 @@ private struct MultiWalletSystemKeychainFixture {
 
   func delete() -> OSStatus {
     var query = identity
-    query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    query[kSecUseAuthenticationContext as String] = freshNoninteractiveContext()
     return SecItemDelete(query as CFDictionary)
   }
 
@@ -108,7 +121,7 @@ private struct MultiWalletSystemKeychainFixture {
     var query = identity
     query[kSecMatchLimit as String] = kSecMatchLimitOne
     query[kSecReturnAttributes as String] = true
-    query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    query[kSecUseAuthenticationContext as String] = freshNoninteractiveContext()
     var result: CFTypeRef?
     let status = SecItemCopyMatching(query as CFDictionary, &result)
     return status == errSecSuccess || status == errSecInteractionNotAllowed
@@ -130,8 +143,8 @@ private final class MultiWalletSystemRootKeychain: IOSVaultKeychain {
   private func mapped(_ query: CFDictionary) -> [String: Any] {
     let values = fixture.replacingIdentity(in: query)
     allOperationsForbidAuthenticationUI = allOperationsForbidAuthenticationUI
-      && values[kSecUseAuthenticationUI as String] as? String
-        == kSecUseAuthenticationUIFail as String
+      && values[kSecUseAuthenticationUI as String] == nil
+      && (values[kSecUseAuthenticationContext as String] as? LAContext)?.interactionNotAllowed == true
     return values
   }
 
@@ -222,7 +235,6 @@ final class MultiWalletTests: XCTestCase {
     addition[kSecAttrGeneric as String] = IOSWalletRootIdentity.bound.marker
     addition[kSecValueData as String] = data
     addition[kSecUseAuthenticationContext as String] = context
-    addition[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
     XCTAssertEqual(SecItemAdd(addition as CFDictionary, nil), errSecSuccess)
   }
 
@@ -255,17 +267,14 @@ final class MultiWalletTests: XCTestCase {
       addition[kSecAttrAccessible as String] as? String,
       kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
     XCTAssertNil(addition[kSecAttrAccessControl as String])
-    XCTAssertNil(addition[kSecUseAuthenticationContext as String])
+    XCTAssertNil(addition[kSecUseAuthenticationUI as String])
+    XCTAssertTrue(
+      (addition[kSecUseAuthenticationContext as String] as? LAContext)?.interactionNotAllowed == true)
     XCTAssertEqual(
       CFGetTypeID(addition[kSecClass as String] as CFTypeRef),
       CFGetTypeID(kSecClassGenericPassword))
     XCTAssertTrue(CFEqual(
       addition[kSecClass as String] as CFTypeRef, kSecClassGenericPassword))
-
-    XCTAssertEqual(
-      addition[kSecUseAuthenticationUI as String] as? String,
-      kSecUseAuthenticationUIFail as String,
-      "Every Root64 query must fail instead of presenting OS authentication UI")
 
     for query in [
       IOSWalletRootQueries.retrieval(returnData: false),
@@ -274,14 +283,31 @@ final class MultiWalletTests: XCTestCase {
     ] {
       let values = query as! [String: Any]
       XCTAssertNil(values[kSecAttrAccessControl as String])
-      XCTAssertNil(values[kSecUseAuthenticationContext as String])
+      XCTAssertNil(values[kSecUseAuthenticationUI as String])
+      XCTAssertTrue(
+        (values[kSecUseAuthenticationContext as String] as? LAContext)?.interactionNotAllowed == true)
       XCTAssertTrue(CFEqual(
         values[kSecClass as String] as CFTypeRef, kSecClassGenericPassword))
-      XCTAssertEqual(
-        values[kSecUseAuthenticationUI as String] as? String,
-        kSecUseAuthenticationUIFail as String,
-        "Every Root64 query must fail instead of presenting OS authentication UI")
     }
+  }
+
+  func testRootQueriesUseFreshNoninteractiveContextWithoutDeprecatedUIKey() throws {
+    let value = Data(repeating: 7, count: IOSWalletRootQueries.recordBytes) as CFData
+    let queries = [
+      IOSWalletRootQueries.addition(value),
+      IOSWalletRootQueries.retrieval(returnData: false),
+      IOSWalletRootQueries.retrieval(returnData: true),
+      IOSWalletRootQueries.removal(),
+    ]
+    let contexts = try queries.map { query -> LAContext in
+      let values = query as! [String: Any]
+      XCTAssertNil(values[kSecUseAuthenticationUI as String])
+      let context = try XCTUnwrap(values[kSecUseAuthenticationContext as String] as? LAContext)
+      XCTAssertTrue(context.interactionNotAllowed)
+      return context
+    }
+    XCTAssertEqual(Set(contexts.map(ObjectIdentifier.init)).count, contexts.count,
+      "Each Keychain operation must receive a fresh noninteractive context")
   }
 
   func testRootValidationAcceptsOnlyFalseSynchronizableRepresentations() throws {
@@ -375,19 +401,18 @@ final class MultiWalletTests: XCTestCase {
       SecItemAdd(legacyAddition as CFDictionary, nil), errSecSuccess,
       "The Simulator must first prove it can create the exact former .devicePasscode ACL item")
 
-    var currentAddition = current.replacingIdentity(
+    let currentAddition = current.replacingIdentity(
       in: IOSWalletRootQueries.addition(publicRoot as CFData))
-    currentAddition[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
     XCTAssertEqual(SecItemAdd(currentAddition as CFDictionary, nil), errSecSuccess)
 
-    var legacyRead = legacy.replacingIdentity(
+    let legacyRead = legacy.replacingIdentity(
       in: IOSWalletRootQueries.retrieval(returnData: true))
-    var currentRead = current.replacingIdentity(
+    let currentRead = current.replacingIdentity(
       in: IOSWalletRootQueries.retrieval(returnData: true))
 
     for query in [legacyRead, currentRead] {
-      guard query[kSecUseAuthenticationUI as String] as? String
-        == kSecUseAuthenticationUIFail as String else {
+      guard query[kSecUseAuthenticationUI as String] == nil,
+            (query[kSecUseAuthenticationContext as String] as? LAContext)?.interactionNotAllowed == true else {
         XCTFail("Production Root64 retrieval must forbid UI before any real Keychain read")
         return
       }
@@ -425,14 +450,12 @@ final class MultiWalletTests: XCTestCase {
     defer { XCTAssertTrue([errSecSuccess, errSecItemNotFound].contains(fixture.delete())) }
 
     let publicRoot = Data(repeating: 0xD4, count: IOSWalletRootQueries.recordBytes)
-    var addition = fixture.replacingIdentity(
+    let addition = fixture.replacingIdentity(
       in: IOSWalletRootQueries.addition(publicRoot as CFData))
-    addition[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
     XCTAssertEqual(SecItemAdd(addition as CFDictionary, nil), errSecSuccess)
 
-    var read = fixture.replacingIdentity(
+    let read = fixture.replacingIdentity(
       in: IOSWalletRootQueries.retrieval(returnData: true))
-    read[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
     var result: CFTypeRef?
     XCTAssertEqual(SecItemCopyMatching(read as CFDictionary, &result), errSecSuccess)
     var attributes = try XCTUnwrap(result as? [String: Any])
@@ -458,15 +481,13 @@ final class MultiWalletTests: XCTestCase {
     addition[kSecAttrGeneric as String] = IOSWalletRootIdentity.bound.marker
     addition[kSecValueData as String] = publicRoot
     addition[kSecUseAuthenticationContext as String] = context
-    addition[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
     XCTAssertEqual(SecItemAdd(addition as CFDictionary, nil), errSecSuccess)
 
     var read = fixture.identity
     read[kSecMatchLimit as String] = kSecMatchLimitOne
     read[kSecReturnAttributes as String] = true
     read[kSecReturnData as String] = true
-    read[kSecUseAuthenticationContext as String] = context
-    read[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    read[kSecUseAuthenticationContext as String] = freshNoninteractiveContext()
     var result: CFTypeRef?
     XCTAssertEqual(SecItemCopyMatching(read as CFDictionary, &result), errSecSuccess,
       "Simulator ACL enforcement is a separate capability limitation")
@@ -485,7 +506,7 @@ final class MultiWalletTests: XCTestCase {
       "Public Security APIs cannot distinguish opaque auth flags at this accessibility")
   }
 
-  func testActualLegacyDevicePasscodeACLDirectUIFailCapability() throws {
+  func testActualLegacyDevicePasscodeACLNoninteractiveContextCapability() throws {
     let fixture = MultiWalletSystemKeychainFixture(label: "legacy-direct-uifail")
     defer { XCTAssertTrue([errSecSuccess, errSecItemNotFound].contains(fixture.delete())) }
 
@@ -507,11 +528,8 @@ final class MultiWalletTests: XCTestCase {
     read[kSecMatchLimit as String] = kSecMatchLimitOne
     read[kSecReturnAttributes as String] = true
     read[kSecReturnData as String] = true
-    read[kSecUseAuthenticationContext as String] = context
-    read[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
-    XCTAssertEqual(
-      read[kSecUseAuthenticationUI as String] as? String,
-      kSecUseAuthenticationUIFail as String)
+    read[kSecUseAuthenticationContext as String] = freshNoninteractiveContext()
+    XCTAssertNil(read[kSecUseAuthenticationUI as String])
 
     var result: CFTypeRef?
     let status = SecItemCopyMatching(read as CFDictionary, &result)
@@ -527,7 +545,7 @@ final class MultiWalletTests: XCTestCase {
       attributes as CFDictionary, requireData: true))
   }
 
-  func testActualCurrentWhenUnlockedRootDirectUIFailCapability() throws {
+  func testActualCurrentWhenUnlockedRootDirectNoninteractiveContextCapability() throws {
     let fixture = MultiWalletSystemKeychainFixture(label: "current-direct-uifail")
     defer { XCTAssertTrue([errSecSuccess, errSecItemNotFound].contains(fixture.delete())) }
 
@@ -536,14 +554,14 @@ final class MultiWalletTests: XCTestCase {
     addition[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
     addition[kSecAttrGeneric as String] = IOSWalletRootIdentity.bound.marker
     addition[kSecValueData as String] = publicRoot
-    addition[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    addition[kSecUseAuthenticationContext as String] = freshNoninteractiveContext()
     XCTAssertEqual(SecItemAdd(addition as CFDictionary, nil), errSecSuccess)
 
     var read = fixture.identity
     read[kSecMatchLimit as String] = kSecMatchLimitOne
     read[kSecReturnAttributes as String] = true
     read[kSecReturnData as String] = true
-    read[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    read[kSecUseAuthenticationContext as String] = freshNoninteractiveContext()
     var result: CFTypeRef?
     XCTAssertEqual(SecItemCopyMatching(read as CFDictionary, &result), errSecSuccess)
 
@@ -1518,16 +1536,13 @@ final class MultiWalletTests: XCTestCase {
     let documentOnlyStore = IOSMultiWalletStore(
       files: documentOnlyFiles,
       roots: IOSWalletRootStore(keychain: MultiWalletRoot64Keychain()))
-    XCTAssertEqual(try documentOnlyStore.state(), .documentOnly)
-    let before = try documentOnlyFiles.snapshot()
-    XCTAssertEqual(documentOnlyStore.observation().state, .missing)
-    XCTAssertEqual(try documentOnlyFiles.snapshot(), before,
-                   "Observation must not rewrite a document missing its root")
-    XCTAssertThrowsError(try documentOnlyStore.prepareEmptyStore()) { error in
-      XCTAssertEqual(error as? IOSVaultFailure, .custodyMissing)
-    }
-    XCTAssertEqual(try documentOnlyFiles.snapshot(), before,
-                   "A document without its root must never be overwritten")
+    XCTAssertEqual(try documentOnlyFiles.classify(rootPresent: false), .documentOnly)
+    XCTAssertEqual(try documentOnlyStore.state(), .absent,
+      "A legacy root-first interruption is restartable when its slot hint is exactly zero")
+    XCTAssertEqual(documentOnlyStore.observation().state, .empty)
+    XCTAssertEqual(try documentOnlyFiles.snapshot(), .init(document: nil, counter: nil))
+    try documentOnlyStore.prepareEmptyStore()
+    XCTAssertEqual(try documentOnlyStore.state(), .both)
 
     let malformedDirectory = directory("malformed")
     defer { try? FileManager.default.removeItem(at: malformedDirectory) }
@@ -1643,7 +1658,229 @@ final class MultiWalletTests: XCTestCase {
     assertBoundedNoninteractiveCopies(keychain, copies: 6, deletes: 1)
   }
 
-  func testUnusableRootPreservesOccupiedDocumentAndCachesFailure() throws {
+  func testUnusableEmptyRootInterruptionCannotLeaveDocumentOnlyStorage() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-retirement-interruption-\(UUID().uuidString)",
+                              isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let keychain = MultiWalletRoot64Keychain()
+    let walletFiles = files(directory)
+    let store = IOSMultiWalletStore(
+      files: walletFiles, roots: IOSWalletRootStore(keychain: keychain))
+    try store.prepareEmptyStore()
+    keychain.protectedCopyFailure = errSecInteractionNotAllowed
+    walletFiles.testRootRetirementStage = { stage in
+      if stage == .filesDurable { throw IOSVaultFailure.storage }
+    }
+
+    XCTAssertEqual(store.observation().state, .unavailable)
+    XCTAssertEqual(try walletFiles.classify(rootPresent: keychain.root != nil), .rootOnly,
+      "An interruption boundary must retain only the unusable root after empty files are gone")
+    XCTAssertNotNil(keychain.root)
+    XCTAssertNil(try walletFiles.snapshot().document)
+
+    walletFiles.testRootRetirementStage = nil
+    XCTAssertEqual(store.observation().state, .empty)
+    XCTAssertNil(keychain.root)
+    XCTAssertNil(try walletFiles.snapshot().document)
+  }
+
+  func testEmptyRetirementFailureBeforeFirstUnlinkRetriesWithoutUncertainty() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-retirement-before-unlink-\(UUID().uuidString)",
+                              isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let keychain = MultiWalletRoot64Keychain()
+    let walletFiles = files(directory)
+    let store = IOSMultiWalletStore(
+      files: walletFiles, roots: IOSWalletRootStore(keychain: keychain))
+    try store.prepareEmptyStore()
+    let before = try walletFiles.snapshot()
+    keychain.protectedCopyFailure = errSecInteractionNotAllowed
+    walletFiles.testRootRetirementStage = { stage in
+      if stage == .beforeFirstFileRemoval { throw IOSVaultFailure.storage }
+    }
+
+    XCTAssertEqual(store.observation().state, .unavailable)
+    XCTAssertEqual(try walletFiles.snapshot(), before)
+    XCTAssertNotNil(keychain.root)
+
+    walletFiles.testRootRetirementStage = nil
+    XCTAssertEqual(store.observation().state, .empty)
+    XCTAssertEqual(try walletFiles.snapshot(), .init(document: nil, counter: nil))
+    XCTAssertNil(keychain.root)
+  }
+
+  func testEmptyRetirementFailureAfterFirstUnlinkRetriesRemainingState() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-retirement-after-unlink-\(UUID().uuidString)",
+                              isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let keychain = MultiWalletRoot64Keychain()
+    let walletFiles = files(directory)
+    let store = IOSMultiWalletStore(
+      files: walletFiles, roots: IOSWalletRootStore(keychain: keychain))
+    try store.prepareEmptyStore()
+    let authorization = try store.perform(
+      kind: .add, pin: pin([1, 2, 3, 4, 5, 6]), current: { true })
+    assertOK(authorization)
+    try store.releasePending(authorization.continuation)
+    let before = try walletFiles.snapshot()
+    let document = try XCTUnwrap(before.document)
+    XCTAssertNotNil(before.counter)
+    let journalURL = directory.appendingPathComponent("root.prepare")
+    try writeProtectedFixture(
+      Data("VVMINIT1".utf8) + Data([1]) + document.subdata(in: 12..<28),
+      to: journalURL)
+    keychain.protectedCopyFailure = errSecInteractionNotAllowed
+    walletFiles.testRootRetirementStage = { stage in
+      if stage == .afterFirstFileRemoval { throw IOSVaultFailure.storage }
+    }
+
+    XCTAssertEqual(store.observation().state, .unavailable)
+    let interrupted = try walletFiles.snapshot()
+    XCTAssertNil(interrupted.document)
+    XCTAssertEqual(interrupted.counter, before.counter)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: journalURL.path))
+    XCTAssertNotNil(keychain.root)
+
+    walletFiles.testRootRetirementStage = nil
+    XCTAssertEqual(store.observation().state, .empty)
+    XCTAssertEqual(try walletFiles.snapshot(), .init(document: nil, counter: nil))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: journalURL.path))
+    XCTAssertNil(keychain.root)
+  }
+
+  func testPreexistingWriteUncertaintyBlocksEmptyRootRetirement() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-retirement-write-uncertain-\(UUID().uuidString)",
+                              isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let keychain = MultiWalletRoot64Keychain()
+    let walletFiles = files(directory)
+    let store = IOSMultiWalletStore(
+      files: walletFiles, roots: IOSWalletRootStore(keychain: keychain))
+    try store.prepareEmptyStore()
+    let before = try walletFiles.snapshot()
+    let root = keychain.root
+    var retirementStages = 0
+    walletFiles.latchCommittedMutationUncertainty()
+    keychain.protectedCopyFailure = errSecInteractionNotAllowed
+    walletFiles.testRootRetirementStage = { _ in retirementStages += 1 }
+
+    for _ in 0..<2 {
+      XCTAssertEqual(store.observation().state, .unavailable)
+    }
+    XCTAssertEqual(retirementStages, 0)
+    XCTAssertEqual(try walletFiles.snapshot(), before)
+    XCTAssertEqual(keychain.root, root)
+    XCTAssertEqual(keychain.deleteCount, 0)
+  }
+
+  func testTransientUnusableEmptyRootRetirementFailureRetriesOnNextInspection() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-retirement-retry-\(UUID().uuidString)",
+                              isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let keychain = MultiWalletRoot64Keychain()
+    let walletFiles = files(directory)
+    let store = IOSMultiWalletStore(
+      files: walletFiles, roots: IOSWalletRootStore(keychain: keychain))
+    try store.prepareEmptyStore()
+    keychain.protectedCopyFailure = errSecInteractionNotAllowed
+    keychain.deleteFailure = errSecAuthFailed
+
+    XCTAssertEqual(store.observation().state, .unavailable)
+    XCTAssertEqual(try walletFiles.snapshot(), .init(document: nil, counter: nil))
+    XCTAssertNotNil(keychain.root)
+
+    keychain.deleteFailure = nil
+    XCTAssertEqual(store.observation().state, .empty,
+      "The next inspection must retry a transient retirement failure")
+    XCTAssertNil(keychain.root)
+    XCTAssertNil(try walletFiles.snapshot().document)
+    XCTAssertEqual(keychain.deleteCount, 2)
+  }
+
+  func testTransientOccupiedInspectionFailureRetriesToLockedWithoutDeletion() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-occupied-inspection-retry-\(UUID().uuidString)",
+                              isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let keychain = MultiWalletRoot64Keychain()
+    let walletFiles = files(directory)
+    let store = IOSMultiWalletStore(
+      files: walletFiles, roots: IOSWalletRootStore(keychain: keychain))
+    try store.prepareEmptyStore()
+    let authorization = try store.perform(
+      kind: .add, pin: pin([1, 2, 3, 4, 5, 6]), current: { true })
+    assertOK(authorization)
+    let payload = try publicFixturePayload()
+    assertOK(try payload.withUnsafeBytes {
+      try store.finishAddition(
+        authorization: authorization.continuation,
+        material: $0.bindMemory(to: UInt8.self),
+        metadata: Data([1]) + Data("2026-11".utf8), current: { true })
+    })
+    let before = try walletFiles.snapshot()
+    let root = keychain.root
+
+    keychain.copyFailure = errSecNotAvailable
+    XCTAssertEqual(store.observation().state, .unavailable)
+    keychain.copyFailure = nil
+    XCTAssertEqual(store.observation().state, .locked)
+    XCTAssertEqual(try walletFiles.snapshot(), before)
+    XCTAssertEqual(keychain.root, root)
+    XCTAssertEqual(keychain.deleteCount, 0)
+  }
+
+  func testDocumentOnlyOccupiedStorageIsNeverReconciledAsEmpty() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-document-only-occupied-\(UUID().uuidString)",
+                              isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let keychain = MultiWalletRoot64Keychain()
+    let walletFiles = files(directory)
+    let store = IOSMultiWalletStore(
+      files: walletFiles, roots: IOSWalletRootStore(keychain: keychain))
+    try store.prepareEmptyStore()
+    let authorization = try store.perform(
+      kind: .add, pin: pin([1, 2, 3, 4, 5, 6]), current: { true })
+    assertOK(authorization)
+    let payload = try publicFixturePayload()
+    assertOK(try payload.withUnsafeBytes {
+      try store.finishAddition(
+        authorization: authorization.continuation,
+        material: $0.bindMemory(to: UInt8.self),
+        metadata: Data([1]) + Data("2026-11".utf8), current: { true })
+    })
+    let before = try walletFiles.snapshot()
+    try store.roots.removeUnclaimed()
+
+    for _ in 0..<3 {
+      XCTAssertEqual(store.observation().state, .missing)
+    }
+    XCTAssertEqual(try walletFiles.snapshot(), before)
+    XCTAssertNil(keychain.root)
+    XCTAssertEqual(keychain.deleteCount, 1,
+      "Document-only reconciliation must never delete occupied storage")
+  }
+
+  func testUnusableRootPreservesOccupiedDocumentAcrossInspectionRetries() throws {
     XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
     defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
     let directory = FileManager.default.temporaryDirectory
@@ -1677,7 +1914,10 @@ final class MultiWalletTests: XCTestCase {
     }
     XCTAssertEqual(try walletFiles.snapshot(), before)
     XCTAssertEqual(keychain.root, root)
-    assertBoundedNoninteractiveCopies(keychain, copies: 1, deletes: 0)
+    XCTAssertEqual(keychain.copyCount, 6)
+    XCTAssertEqual(keychain.deleteCount, 0,
+      "An occupied document must never admit unusable-root retirement")
+    XCTAssertTrue(keychain.allCopiesForbidAuthenticationUI)
   }
 
   func testUnreadableRootPreservesOccupiedDocumentAndFailsProtectedOpenWithoutUi() throws {
@@ -1715,7 +1955,7 @@ final class MultiWalletTests: XCTestCase {
     assertBoundedNoninteractiveCopies(keychain, copies: 2, deletes: 0)
   }
 
-  func testUnusableRootPreservesMalformedStorageAndCachesFailure() throws {
+  func testUnusableRootPreservesMalformedStorageAcrossInspectionRetries() throws {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("multi-wallet-unusable-malformed-\(UUID().uuidString)",
                               isDirectory: true)
@@ -1739,10 +1979,12 @@ final class MultiWalletTests: XCTestCase {
     }
     XCTAssertEqual(try Data(contentsOf: documentURL), Data([0xA5]))
     XCTAssertEqual(keychain.root, root)
-    assertBoundedNoninteractiveCopies(keychain, copies: 1, deletes: 0)
+    XCTAssertEqual(keychain.copyCount, 6)
+    XCTAssertEqual(keychain.deleteCount, 0)
+    XCTAssertTrue(keychain.allCopiesForbidAuthenticationUI)
   }
 
-  func testUnusableEmptyRootDeleteFailurePreservesEveryFileAndCachesFailure() throws {
+  func testUnusableEmptyRootDeleteFailureLeavesRetryableRootOnlyState() throws {
     XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
     defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
     let directory = FileManager.default.temporaryDirectory
@@ -1772,10 +2014,12 @@ final class MultiWalletTests: XCTestCase {
       XCTAssertThrowsError(try store.state())
       XCTAssertEqual(store.observation().state, .unavailable)
     }
-    XCTAssertEqual(try walletFiles.snapshot(), before)
-    XCTAssertEqual(try Data(contentsOf: journalURL), journal)
+    XCTAssertEqual(try walletFiles.snapshot(), .init(document: nil, counter: nil))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: journalURL.path))
     XCTAssertEqual(keychain.root, root)
-    assertBoundedNoninteractiveCopies(keychain, copies: 1, deletes: 1)
+    XCTAssertEqual(keychain.copyCount, 6)
+    XCTAssertEqual(keychain.deleteCount, 6)
+    XCTAssertTrue(keychain.allCopiesForbidAuthenticationUI)
   }
 
   func testNormalRootInventoryNeverDeletesAndKeepsCopiesBounded() throws {

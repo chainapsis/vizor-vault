@@ -141,7 +141,7 @@ android {
             matchingFallbacks += listOf("debug")
         }
     }
-    listOf("debug", "release", "inspection").forEach { variant ->
+    listOf("debug", "profile", "release", "inspection").forEach { variant ->
         sourceSets.getByName(variant).java.srcDir("src/production/kotlin")
     }
     if (nativeE2e.get()) {

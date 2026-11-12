@@ -75,10 +75,22 @@ is terminal for preparation; there is no deterministic or constant-nonce fallbac
 
 There is **no last-action field**. Zero occupied slots choose Welcome; one or
 more choose the passcode screen. `startup_hint` exposes an explicitly
-unauthenticated UI hint for pre-authentication rendering. It cannot authorize
-initialization or writes. In particular, a header claiming zero occupancy must
-not cause a valid existing file to be overwritten. Authenticate and classify
-the store before any mutation. Missing or malformed files are not an empty hint.
+unauthenticated public occupancy hint for pre-authentication rendering. It is
+not AEAD authentication or proof that a store is empty. Normal initialization,
+overwrite and wallet mutation require authenticated state; a zero-occupancy
+header must never authorize replacing a usable store.
+
+Native retirement of an unusable root is a separate, narrowly admitted cleanup:
+a missing document or a structurally accepted zero-occupancy hint is one guard,
+not the deletion authority by itself. The native adapter must separately establish
+that the root is unusable or absent, hold the storage writer fence, recheck the
+exact on-disk snapshot, and preserve occupied or unclassifiable documents.
+An exception while querying key policy is not evidence of an unusable root.
+Read-only inspection failures may be retried on the next foreground or explicit
+inspection. Uncertain wallet commits remain blocked. An interrupted empty-root
+retirement may be retried only after a fresh snapshot passes the same separate
+admission; no occupied or unclassifiable document may be discarded. No signing,
+normal initialization or overwrite can use this unauthenticated retirement exception.
 
 The five inner ciphertexts occupy the body in slot order, 272 bytes each.
 
@@ -353,10 +365,18 @@ checked; software or unverifiable keys remain unsupported. Root/document/counter
 files are under the no-backup directory and existing backup/transfer exclusions.
 iOS uses a distinct nonsynchronizing `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`
 Keychain identity whose addition requests accessibility only, without an
-authentication ACL or `LAContext`, and excludes its private document directory
-from backup. Every fixed-root Keychain operation (including attribute-only
-inventory, data reads, add and delete) supplies `kSecUseAuthenticationUIFail`.
+authentication ACL, and excludes its private document directory from backup.
+Every fixed-root Keychain operation (including attribute-only inventory, data
+reads, add and delete) supplies `kSecUseAuthenticationContext` with a fresh
+`LAContext` whose `interactionNotAllowed` is true. The context is never evaluated,
+previously authenticated, cached or shared between operations. It only suppresses
+interactive authentication; it does not grant access or change the Keychain ACL.
 An authentication requirement returns an error, never a credential prompt.
+This follows Apple's replacement for deprecated
+[`kSecUseAuthenticationUIFail`](https://developer.apple.com/documentation/security/ksecuseauthenticationuifail)
+and its documented
+[`kSecUseAuthenticationContext`](https://developer.apple.com/documentation/security/ksecuseauthenticationcontext)
+reuse semantics.
 Security.framework may return an opaque accessibility-only `SecAccessControl`
 and `synchronizable=false` as CFNumber zero: validation accepts those measured
 representations, while requiring the exact WhenUnlockedThisDeviceOnly class,

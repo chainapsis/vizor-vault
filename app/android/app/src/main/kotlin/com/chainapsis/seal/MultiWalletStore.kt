@@ -1148,12 +1148,7 @@ internal class AndroidMultiWalletStore(
         ): AndroidVaultInventory = try {
             val root = files.rootRecord()
             if (root == null) {
-                val snapshot = try {
-                    files.legacyRetirementSnapshot(null)
-                } catch (failure: Exception) {
-                    if (retireUnused) files.blockLegacyRetirement(null)
-                    throw failure
-                }
+                val snapshot = files.legacyRetirementSnapshot(null)
                 snapshot.use {
                     val document = snapshot.document
                     if (document != null) {
@@ -1161,13 +1156,11 @@ internal class AndroidMultiWalletStore(
                             if (hint.outcome != 0 || hint.extra.size != 1 ||
                                 hint.extra[0] !in 0.toByte()..1.toByte()
                             ) {
-                                if (retireUnused) files.blockLegacyRetirement(null)
                                 throw VaultFailure(VaultFailureCode.CORRUPT)
                             }
                             hint.extra[0] == 1.toByte()
                         }
                         if (occupied) {
-                            if (retireUnused) files.blockLegacyRetirement(null)
                             throw VaultFailure(VaultFailureCode.STORAGE)
                         }
                     }
@@ -1186,9 +1179,6 @@ internal class AndroidMultiWalletStore(
                 if (files.legacyRetirementBlocked(root)) throw VaultFailure(VaultFailureCode.STORAGE)
                 val envelope = try {
                     WalletRootEnvelope.parse(root)
-                } catch (failure: Exception) {
-                    if (retireUnused) files.blockLegacyRetirement(root)
-                    throw failure
                 } finally {
                     root.fill(0)
                 }
@@ -1198,7 +1188,13 @@ internal class AndroidMultiWalletStore(
                             AndroidVaultStorageForm.bound(it.profile, VaultNetwork.MAINNET)
                         )
                         WalletRootKeyAdmission.accepts(it.profile, observation)
-                    } catch (_: Exception) {
+                    } catch (failure: VaultFailure) {
+                        // A failed lookup proves absence only when the alias is
+                        // confirmed missing. Provider/lock errors stay read-only
+                        // failures and may be retried by the next observation.
+                        if (failure.code != VaultFailureCode.MISSING || keys.contains()) {
+                            throw failure
+                        }
                         false
                     }
 
@@ -1206,12 +1202,7 @@ internal class AndroidMultiWalletStore(
                         if (!retireUnused) throw VaultFailure(VaultFailureCode.BUSY)
                         val expected = envelope.encode()
                         try {
-                            val snapshot = try {
-                                files.legacyRetirementSnapshot(expected)
-                            } catch (failure: Exception) {
-                                files.blockLegacyRetirement(expected)
-                                throw failure
-                            }
+                            val snapshot = files.legacyRetirementSnapshot(expected)
                             snapshot.use {
                                 val document = snapshot.document
                                 if (document != null) {
@@ -1219,13 +1210,11 @@ internal class AndroidMultiWalletStore(
                                         if (hint.outcome != 0 || hint.extra.size != 1 ||
                                             hint.extra[0] !in 0.toByte()..1.toByte()
                                         ) {
-                                            files.blockLegacyRetirement(expected)
                                             throw VaultFailure(VaultFailureCode.CORRUPT)
                                         }
                                         hint.extra[0] == 1.toByte()
                                     }
                                     if (occupied) {
-                                        files.blockLegacyRetirement(expected)
                                         throw VaultFailure(VaultFailureCode.STORAGE)
                                     }
                                 }

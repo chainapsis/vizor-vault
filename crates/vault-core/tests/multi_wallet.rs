@@ -269,6 +269,21 @@ fn startup_after_deletion_depends_only_on_remaining_occupancy() {
 }
 
 #[test]
+fn a_zero_occupancy_startup_hint_does_not_authenticate_the_document() {
+    use vault_core::multi_wallet::StartupScreen;
+    let root = RootRecord::generate().unwrap();
+    let document = VaultDocument::empty(&root).unwrap();
+    let mut sealed = document.seal(&root).unwrap();
+    *sealed.last_mut().unwrap() ^= 1;
+
+    assert!(VaultDocument::startup_hint(&sealed).unwrap().screen() == StartupScreen::Welcome);
+    assert!(matches!(
+        VaultDocument::open(&root, &sealed),
+        Err(MultiWalletError::AuthenticationFailed)
+    ));
+}
+
+#[test]
 fn ascii_digits_and_leading_zero_are_exact() {
     assert!(Passcode::from_digits(b"000001").is_ok());
     for value in [

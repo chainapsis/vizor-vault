@@ -345,7 +345,11 @@ pub enum StartupScreen {
     Passcode,
 }
 
-/// Read-only UI hint; never authority for initialization, mutation, or an empty-store decision.
+/// Unauthenticated public occupancy classification; it does not prove an empty store.
+/// Normal initialization, overwrite and wallet mutation require authenticated state.
+/// Native adapters may use Welcome only as one guard for separately admitted
+/// unusable-root retirement, under their exact on-disk snapshot and writer fence.
+/// This hint alone never grants permission to delete or replace a usable store.
 pub struct UnauthenticatedStartupHint(StartupScreen);
 impl UnauthenticatedStartupHint {
     pub fn screen(&self) -> StartupScreen {

@@ -144,6 +144,19 @@ class AndroidBuildHardeningTests(unittest.TestCase):
             source,
         )
 
+    def test_every_product_build_type_uses_hardware_only_root_admission(self):
+        import re
+        source = (ROOT / "app/android/app/build.gradle.kts").read_text()
+        block = re.search(
+            r'listOf\(([^)]*)\)\.forEach \{ variant ->\s*'
+            r'sourceSets.getByName\(variant\)\.java.srcDir\("src/production/kotlin"\)',
+            source,
+        )
+        self.assertIsNotNone(block)
+        variants = set(re.findall(r'"([a-z]+)"', block.group(1)))
+        self.assertEqual(variants, {"debug", "profile", "release", "inspection"})
+        self.assertNotIn("e2e", variants)
+
     def test_gradle_source_separates_all_three_identities(self):
         source = (ROOT / "app/android/app/build.gradle.kts").read_text()
         for required in (

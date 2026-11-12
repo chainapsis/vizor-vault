@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import LocalAuthentication
 import Security
 
 /// Secret bytes never bridge to Swift String/Data or a Flutter channel.
@@ -202,6 +203,9 @@ enum IOSWalletNative {
 
 enum IOSWalletOrphanState: Equatable { case absent,rootOnly,documentOnly,both,prepareOnly }
 enum IOSWalletWriteStage { case written,fileSynced,replaced,directorySynced,readBack }
+enum IOSWalletRootRetirementStage: Equatable {
+  case beforeFirstFileRemoval,afterFirstFileRemoval,filesDurable
+}
 private enum IOSWalletWriteTarget { case journal,document,counter }
 private enum IOSWalletWriteDisposition { case untouched,mayHaveReplaced }
 private struct IOSWalletWriteFailure: Error {
@@ -230,6 +234,7 @@ final class IOSWalletFiles {
   private static var uncertainDirectories = Set<String>()
   #if DEBUG
   var testStage:((IOSWalletWriteStage)throws->Void)?
+  var testRootRetirementStage: ((IOSWalletRootRetirementStage) throws -> Void)?
   var testFullSync: ((Int32) -> Int32)?
   private let testProtectionVerification: ((URL) throws -> Void)?
   #endif
@@ -364,44 +369,64 @@ final class IOSWalletFiles {
     guard try journal() == prepared else { throw IOSVaultFailure.storage }
   }}
 
-  /// The public slot-use hint is the only deletion admission. A missing or
-  /// zero-slot document can have no wallet to recover; unknown metadata is kept.
-  /// Hold the ciphertext writer lock through the fixed Keychain deletion and
-  /// exact snapshot removal so a wallet commit cannot race this check.
-  func discardUnusableEmptyRoot(removeRoot: () throws -> Void) throws { try locked {
+  /// Callers separately establish that the root is unusable or absent. Under
+  /// the writer fence, an absent document or its unauthenticated zero-slot hint
+  /// then narrowly admits retirement of that exact snapshot. The hint is not an
+  /// AEAD proof: occupied or unknown metadata is never deleted.
+  private func retireEmptyStorage(removeRoot: () throws -> Void) throws -> Bool { try locked {
     guard !uncertain else { throw IOSVaultFailure.storage }
     let before = try snapshot()
     if let document = before.document {
       let hint = try IOSWalletNative.call(7, document: document)
       defer { hint.close() }
       guard hint.outcome == IOSWalletOutcome.ok.rawValue, hint.extraCount == 1,
-            try hint.withExtra({ $0[0] == 0 }) else {
-        throw IOSVaultFailure.custodyCorrupt
-      }
+            let occupied = try hint.withExtra({ $0[0] == 0 ? false : $0[0] == 1 ? true : nil })
+      else { throw IOSVaultFailure.custodyCorrupt }
+      if occupied { return false }
     }
     let prepared = try journal()
     try requireSnapshot(before)
     guard try journal() == prepared else { throw IOSVaultFailure.storage }
-    do {
-      try removeRoot()
-      try requireSnapshot(before)
-      guard try journal() == prepared else { throw IOSVaultFailure.storage }
-      var removedFile = false
-      for (name, exists) in [
-        ("wallets.bin", before.document != nil),
-        ("attempts.bin", before.counter != nil),
-        ("root.prepare", prepared != nil),
-      ] where exists {
-        guard unlink(url(name).path) == 0 else { throw IOSVaultFailure.storage }
-        removedFile = true
-      }
-      if removedFile { try syncDirectory() }
-      clearUncertainty()
-    } catch {
-      latchUncertainty()
-      throw error
+    #if DEBUG
+    try testRootRetirementStage?(.beforeFirstFileRemoval)
+    #endif
+    var removedFile = false
+    for (name, exists) in [
+      ("wallets.bin", before.document != nil),
+      ("attempts.bin", before.counter != nil),
+      ("root.prepare", prepared != nil),
+    ] where exists {
+      guard unlink(url(name).path) == 0 else { throw IOSVaultFailure.storage }
+      #if DEBUG
+      if !removedFile { try testRootRetirementStage?(.afterFirstFileRemoval) }
+      #endif
+      removedFile = true
     }
+    if removedFile { try syncDirectory() }
+    guard try snapshot() == Snapshot(document: nil, counter: nil),
+          try journal() == nil else { throw IOSVaultFailure.storage }
+    #if DEBUG
+    try testRootRetirementStage?(.filesDurable)
+    #endif
+    try removeRoot()
+    guard try snapshot() == Snapshot(document: nil, counter: nil),
+          try journal() == nil else { throw IOSVaultFailure.storage }
+    return true
   }}
+  /// The caller has already established an unusable unclaimed root. Files go
+  /// first and become directory-durable before root removal, so interruption
+  /// can leave only a retryable root, never a document whose root was lost.
+  func discardUnusableEmptyRoot(removeRoot: () throws -> Void) throws {
+    guard try retireEmptyStorage(removeRoot: removeRoot) else {
+      throw IOSVaultFailure.custodyCorrupt
+    }
+  }
+  /// Repair a legacy interruption from the former root-first retirement order.
+  /// An occupied document remains document-only for recovery; malformed or
+  /// unknown metadata still fails closed.
+  func reconcileEmptyDocumentOnly() throws -> Bool {
+    try retireEmptyStorage(removeRoot: {})
+  }
   func reconcileEmptySetup(rootPresent: Bool) throws { try locked {
     guard !rootPresent,
           try read("wallets.bin", Self.documentBytes) == nil,
@@ -591,13 +616,15 @@ struct IOSWalletRootIdentity: Equatable {
 enum IOSWalletRootQueries {
   static let recordBytes = 64
   static func identity(_ value: IOSWalletRootIdentity = .bound) -> [String: Any] {
-    [
+    let context = LAContext()
+    context.interactionNotAllowed = true
+    return [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: value.service,
       kSecAttrAccount as String: value.account,
       kSecAttrSynchronizable as String: false,
       kSecUseDataProtectionKeychain as String: true,
-      kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+      kSecUseAuthenticationContext as String: context,
     ]
   }
   static func addition(_ value: CFData) -> CFDictionary {
@@ -789,7 +816,6 @@ final class IOSMultiWalletStore {
   private let clock: () throws -> Data
   private let ackDeadline: TimeInterval = 120
   private let rootInspectionLock = NSRecursiveLock()
-  private var unusableRootInspectionFailure: IOSVaultFailure?
 
   init(
     files: IOSWalletFiles = .forApp(),
@@ -847,7 +873,6 @@ final class IOSMultiWalletStore {
   func state() throws -> IOSWalletOrphanState {
     rootInspectionLock.lock()
     defer { rootInspectionLock.unlock() }
-    if let failure = unusableRootInspectionFailure { throw failure }
     let present: Bool
     do {
       present = try roots.present()
@@ -865,12 +890,14 @@ final class IOSMultiWalletStore {
         try files.discardUnusableEmptyRoot { try roots.removeUnclaimed() }
         return .absent
       } catch {
-        let terminal = (error as? IOSVaultFailure) ?? .storage
-        unusableRootInspectionFailure = terminal
-        throw terminal
+        throw (error as? IOSVaultFailure) ?? .storage
       }
     }
-    return try files.classify(rootPresent: present)
+    let orphan = try files.classify(rootPresent: present)
+    if orphan == .documentOnly, try files.reconcileEmptyDocumentOnly() {
+      return .absent
+    }
+    return orphan
   }
 
   func observation() -> IOSVaultInventoryObservation {
