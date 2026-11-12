@@ -307,7 +307,6 @@ abstract final class ScreenCopy {
   static const recoveryOptions = 'Recovery options';
   static const recoveryOptionsDetail =
       'You can restore this wallet with your recovery words on another prepared offline phone. Keep this phone and your backup until you’ve checked that the restored account matches. Do not reinstall the app as a repair. Enter recovery words only in the offline signer’s recovery screen, never in your wallet app or a QR.';
-  static const unlockWallet = 'Unlock wallet';
 
   // Shared scanning.
   static const scanRequest = 'Scan request';

@@ -724,7 +724,7 @@ void main() {
           home: Scaffold(
             body: VaultProblemDetails(
               problem: VaultProblem.observation(
-                VaultProblemKind.passcodeRequired,
+                VaultProblemKind.unavailable,
                 entryInspectionCode: 'vault_denied',
                 entryInspectionDiagnostic: diagnostic,
               ),
@@ -753,7 +753,7 @@ void main() {
           home: Scaffold(
             body: VaultProblemDetails(
               problem: VaultProblem.observation(
-                VaultProblemKind.passcodeRequired,
+                VaultProblemKind.unavailable,
                 entryInspectionCode: 'IOS-K03',
               ),
             ),

@@ -63,15 +63,6 @@ void main() {
     }
   });
 
-  test('wallet entry uses the approved wallet-passcode title', () {
-    final problem = VaultProblem.observation(VaultProblemKind.passcodeRequired);
-    expect(
-      ModelCopy.vaultProblemTitle(problem),
-      'Enter this wallet’s passcode',
-    );
-    expect(ModelCopy.vaultProblemDescription(problem), isEmpty);
-  });
-
   test(
     'storage and custody failures retain their distinct scope and diagnostics',
     () {

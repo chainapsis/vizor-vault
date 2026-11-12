@@ -43,16 +43,13 @@ class VaultProblemDetails extends StatelessWidget {
     final custody = problem.custodyFault;
     final custodyDiagnostic = custody?.diagnostic;
     if ((code == null &&
-            entryCode == null &&
-            entryDiagnostic == null &&
-            primaryCode == null &&
-            primaryDiagnostic == null &&
-            inventoryDiagnostic == null &&
-            retirementDiagnostic == null &&
-            custody == null) ||
-        (problem.kind == VaultProblemKind.passcodeRequired &&
-            entryCode == null &&
-            entryDiagnostic == null)) {
+        entryCode == null &&
+        entryDiagnostic == null &&
+        primaryCode == null &&
+        primaryDiagnostic == null &&
+        inventoryDiagnostic == null &&
+        retirementDiagnostic == null &&
+        custody == null)) {
       return null;
     }
     final diagnostics = <(String, String, int?, int?, int?)>{};

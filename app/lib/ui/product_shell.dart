@@ -518,7 +518,6 @@ class StorageScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final loading = controller.stage == AppStage.loading;
     final problem = controller.storageProblem;
-    final locked = problem.kind == VaultProblemKind.passcodeRequired;
     return Scaffold(
       appBar: loading
           ? null
@@ -527,7 +526,7 @@ class StorageScreen extends StatelessWidget {
         child: VaultPage(
           child: VaultStatusPanel(
             centerContent: true,
-            icon: loading || locked ? VaultGlyph.lock : VaultGlyph.shieldAlert,
+            icon: loading ? VaultGlyph.lock : VaultGlyph.shieldAlert,
             title: loading ? ShellCopy.openingYourWallet : problem.title,
             message: loading
                 ? ShellCopy.stayInThisAppWhileYourPhoneChecksAccess
@@ -544,7 +543,6 @@ class StorageScreen extends StatelessWidget {
                 : const SizedBox.shrink(),
             supplement:
                 loading ||
-                    locked ||
                     (controller.inventory?.recoveryEligible != true &&
                         !problem.canInspect)
                 ? null
@@ -552,8 +550,7 @@ class StorageScreen extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Column(
                       children: [
-                        if (!locked &&
-                            controller.inventory?.recoveryEligible == true) ...[
+                        if (controller.inventory?.recoveryEligible == true) ...[
                           VaultListRow(
                             label: ShellCopy.viewRecoveryWords,
                             semanticsIdentifier: VaultSemanticIds.phraseEntry,
@@ -564,8 +561,7 @@ class StorageScreen extends StatelessWidget {
                           ),
                         ],
                         if (problem.canInspect) ...[
-                          if (!locked &&
-                              controller.inventory?.recoveryEligible == true)
+                          if (controller.inventory?.recoveryEligible == true)
                             const Divider(height: 1),
                           VaultListRow(
                             label: ShellCopy.reviewRecoverySteps,
@@ -592,9 +588,7 @@ class StorageScreen extends StatelessWidget {
               key: const ValueKey('storage-primary-action-dock'),
               child: VaultButton(
                 label: problem.canInspect
-                    ? locked
-                          ? ShellCopy.unlockWallet
-                          : ShellCopy.checkAgain
+                    ? ShellCopy.checkAgain
                     : ShellCopy.reviewRecoverySteps,
                 onPressed: problem.canInspect
                     ? controller.busy

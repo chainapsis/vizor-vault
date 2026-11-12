@@ -112,7 +112,6 @@ abstract final class ModelCopy {
     VaultProblem problem,
   ) => switch (problem.kind) {
     VaultProblemKind.networkMismatch => 'Signing network mismatch',
-    VaultProblemKind.passcodeRequired => 'Enter this wallet’s passcode',
     VaultProblemKind.unavailable => 'Storage could not be checked',
     VaultProblemKind.missing => 'Protected storage is missing',
     VaultProblemKind.corrupt => "Your wallet data didn't pass its check",
@@ -129,7 +128,6 @@ abstract final class ModelCopy {
     VaultProblem problem,
   ) => switch (problem.kind) {
     VaultProblemKind.networkMismatch => 'The selected network could not be verified. Close and reopen the app, then choose your network in Settings.',
-    VaultProblemKind.passcodeRequired => '',
     VaultProblemKind.unavailable when problem.requiresRestart =>
       'Close this app completely, then reopen it to check your wallet.',
     VaultProblemKind.unavailable =>

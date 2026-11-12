@@ -916,23 +916,6 @@ class AppController extends ChangeNotifier {
         inventoryDiagnostic: _inventoryDiagnostic,
       );
     }
-    if (_inventoryRequiresAuthentication &&
-        const {
-          VaultInspectionCode.iosInteractionRequired,
-          VaultInspectionCode.inspectionCancelled,
-          VaultInspectionCode.inspectionDenied,
-          VaultInspectionCode.inspectionExpired,
-        }.contains(classificationCode)) {
-      return VaultProblem.observation(
-        VaultProblemKind.passcodeRequired,
-        inspectionCode: currentInspectionCode,
-        entryInspectionCode: entryInspection?.supportCode,
-        entryInspectionDiagnostic: entryInspection?.diagnostic,
-        primaryPhraseCode: primaryPhraseCode,
-        primaryPhraseDiagnostic: primaryPhraseDiagnostic,
-        inventoryDiagnostic: _inventoryDiagnostic,
-      );
-    }
     if (_expectedCreatedProfile != null) {
       return VaultProblem.observation(
         VaultProblemKind.setupUnverified,

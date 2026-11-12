@@ -12,6 +12,27 @@ import 'package:vault/ui/vault_components.dart';
 import 'retirement_controller_test.dart' show RetirementRig;
 
 void main() {
+  testWidgets(
+    'cancelled numeric entry never resurrects the old OS unlock screen',
+    (tester) async {
+      final rig = RetirementRig();
+      addTearDown(rig.dispose);
+      rig.vault.onEntry = () async => const VaultEntryCancelled();
+      await rig.app.refreshInventory();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: rig.app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Unlock wallet'), findsNothing);
+      expect(find.text('Wallet locked'), findsNothing);
+      expect(find.text('Enter this wallet’s passcode'), findsNothing);
+      expect(find.text('Storage could not be checked'), findsOneWidget);
+      expect(rig.app.hasLockedVault, isFalse);
+    },
+  );
   testWidgets('adding Welcome has Back and returns to numeric entry', (
     tester,
   ) async {

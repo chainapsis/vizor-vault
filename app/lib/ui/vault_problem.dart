@@ -4,7 +4,6 @@ import '../data/retirement_diagnostic.dart';
 import '../data/vault_service.dart';
 
 enum VaultProblemKind {
-  passcodeRequired,
   networkMismatch,
   unavailable,
   missing,
