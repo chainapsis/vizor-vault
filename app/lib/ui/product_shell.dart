@@ -414,6 +414,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               controller.stage == AppStage.shell ||
               controller.stage == AppStage.welcome,
           child: switch (controller.stage) {
+            _ when controller.recoveryPresentationCovered => const Scaffold(),
             AppStage.loading ||
             AppStage.storageBlocked => StorageScreen(controller: controller),
             AppStage.welcome => ScanPresentationCommit(

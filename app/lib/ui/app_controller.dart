@@ -669,6 +669,13 @@ class AppController extends ChangeNotifier {
   _InventoryRequest? _pendingInventory;
   _InventoryFlight? _inventoryFlight;
   bool get recoveryBusy => _privateOwner.isKind(PrivateOperationKind.recovery);
+  // Native dismissal must uncover ground, not the obsolete protection page,
+  // while the completed setup's existing inventory proof is still in flight.
+  // This is presentation only: admission, cleanup and inventory are unchanged.
+  bool get recoveryPresentationCovered =>
+      recoveryBusy ||
+      (_expectedCreatedProfile != null &&
+          const {AppStage.checklist, AppStage.protection}.contains(stage));
   bool get phraseBusy =>
       _privateOwner.isKind(PrivateOperationKind.phrase) &&
       _privateOwner.current!.phase != PrivateOperationPhase.opening;

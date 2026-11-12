@@ -497,6 +497,71 @@ void main() {
     expect(find.text('Prepare this phone'), findsOneWidget);
   });
 
+  for (final completed in [true, false]) {
+    testWidgets(
+      'native setup keeps prior pages covered until its ${completed ? 'completed' : 'cancelled'} return settles',
+      (tester) async {
+        final signer = _controller(ProductNative());
+        addTearDown(signer.dispose);
+        final nativeResult = Completer<RecoveryOutcome>();
+        final entry = Completer<VaultEntryResult>();
+        var entryRequested = false;
+        final vault = MemoryVaultService();
+        final recovery = RecordingRecoveryService()
+          ..onLaunch = () => nativeResult.future;
+        await tester.pumpWidget(
+          VaultApp(
+            connectionStateService: ConnectionFake(),
+            passphraseService: PassphraseFake(),
+            controller: signer,
+            vaultService: vault,
+            recoveryService: recovery,
+          ),
+        );
+        await _reachProtection(tester);
+        await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
+        await tester.pumpAndSettle();
+        vault.onEntry = () {
+          entryRequested = true;
+          return entry.future;
+        };
+        await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+        await tester.pumpAndSettle();
+        expect(recovery.calls, hasLength(1));
+        expect(find.byType(ProtectionScreen), findsNothing);
+        expect(find.text('Create wallet'), findsNothing);
+        expect(find.text('Opening your wallet…'), findsNothing);
+
+        if (completed) {
+          vault.state = VaultState.locked;
+          vault.profile = RecoveryProfile.androidStrongBox.wireId;
+        }
+        nativeResult.complete(
+          completed ? RecoveryOutcome.completed : RecoveryOutcome.cancelled,
+        );
+        await tester.pump();
+        if (completed) {
+          expect(entryRequested, isTrue);
+          await tester.pump(const Duration(milliseconds: 220));
+          expect(find.byType(ProtectionScreen), findsNothing);
+          expect(find.text('Create wallet'), findsNothing);
+          expect(find.byType(HomeScreen), findsNothing);
+          entry.complete(VaultEntryOpened(await vault.inventory()));
+        }
+        await tester.pumpAndSettle();
+        expect(
+          find.byType(HomeScreen),
+          completed ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.byType(ProtectionScreen),
+          completed ? findsNothing : findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   for (final profile in [
     RecoveryProfile.androidStrongBox,
     RecoveryProfile.androidTee,
