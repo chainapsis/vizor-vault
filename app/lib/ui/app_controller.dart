@@ -1060,6 +1060,7 @@ class AppController extends ChangeNotifier {
       !accountNames.busy &&
       !accountAvatars.saving &&
       stage == AppStage.shell &&
+      accountAvatars.canBeginEdit &&
       accountAvatars.allowed;
 
   Future<void> refreshAccountAvatar() async {

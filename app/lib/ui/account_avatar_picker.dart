@@ -44,6 +44,7 @@ Future<bool?> showAccountAvatarSheet(
   BuildContext context, {
   required AccountAvatarController controller,
 }) async {
+  if (!controller.canBeginEdit) return false;
   final sheetMaxHeight = VaultFloatingSheet.maxHeightFor(context);
   final entry = _AvatarSheetDismissalEntry(!controller.saving);
   ModalRoute<bool>? route;

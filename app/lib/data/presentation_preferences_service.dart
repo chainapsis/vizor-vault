@@ -53,7 +53,7 @@ final class PlatformPresentationActivityService
 /// Reads and writes the display-only name owned by the current native vault.
 ///
 /// Native storage is authoritative. This adapter intentionally keeps no cache
-/// and sends no vault identity or generation supplied by Flutter.
+/// and sends only the opaque selection generation acknowledged by native code.
 final class PlatformAccountDisplayNameStore
     implements AccountDisplayNameStore, SelectedAccountNameStore {
   PlatformAccountDisplayNameStore({this.expectedNetwork, this.selectedSession});

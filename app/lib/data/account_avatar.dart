@@ -44,6 +44,7 @@ abstract interface class AccountAvatarStore {
 }
 
 abstract interface class SelectedAvatarStore {
+  bool get canBindSelection;
   AccountAvatarStore bindSelection();
 }
 
@@ -52,6 +53,8 @@ final class PlatformAccountAvatarStore
     implements AccountAvatarStore, SelectedAvatarStore {
   PlatformAccountAvatarStore({this.expectedNetwork, this.selectedSession});
   final String? selectedSession;
+  @override
+  bool get canBindSelection => WalletSelectionSession.latest != null;
   @override
   AccountAvatarStore bindSelection() => PlatformAccountAvatarStore(
     expectedNetwork: expectedNetwork,

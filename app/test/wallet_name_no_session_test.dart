@@ -4,7 +4,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/data/wallet_selection_session.dart';
+import 'package:vault/data/account_avatar.dart';
 import 'package:vault/ui/account_name_editor.dart';
+import 'package:vault/ui/account_avatar_controller.dart';
+import 'package:vault/ui/account_avatar_picker.dart';
 
 void main() {
   testWidgets(
@@ -22,9 +25,16 @@ void main() {
       final names = AccountDisplayNameController(
         PlatformAccountDisplayNameStore(),
       );
+      final avatars = AccountAvatarController(
+        PlatformAccountAvatarStore(),
+        canUse: () => true,
+      );
+      addTearDown(avatars.dispose);
       addTearDown(names.dispose);
       await expectLater(names.load(), throwsA(anything));
       expect(names.canBeginEdit, isFalse);
+      await avatars.load();
+      expect(avatars.canBeginEdit, isFalse);
       bool? opened;
       await tester.pumpWidget(
         MaterialApp(
@@ -34,6 +44,10 @@ void main() {
                 opened = await showAccountNameEditorSheet(
                   context,
                   controller: names,
+                );
+                expect(
+                  await showAccountAvatarSheet(context, controller: avatars),
+                  isFalse,
                 );
               },
               child: const Text('Edit name'),

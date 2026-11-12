@@ -21,6 +21,10 @@ final class AccountAvatarController extends ChangeNotifier {
       allowed && !_available && _replacementRequired;
   bool get loading => _loading;
   bool get saving => _saving;
+  bool get canBeginEdit =>
+      allowed &&
+      (_store is! SelectedAvatarStore ||
+          (_store as SelectedAvatarStore).canBindSelection);
   int get contextVersion => _contextVersion;
   AccountAvatar? get value => available ? _value : null;
 
