@@ -303,16 +303,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     override fun onStart() {
         val report = Bundle()
-        nativeRemoveControls?.let { theme ->
-            try {
-                NativeRemoveControlsProbe(this).run(theme, report)
-                finish(Activity.RESULT_OK, report)
-            } catch (error: Throwable) {
-                report.putString("controlsFailure", error.message ?: error.javaClass.simpleName)
-                finish(Activity.RESULT_CANCELED, report)
-            }
-            return
-        }
+        check(nativeRemoveControls == null) { "The obsolete single-wallet remove fixture is unavailable." }
         if (walkthroughCase != null) {
             // This lane must never fall through to the legacy AX/screenshot error handler.
             try { runWalkthroughR3(report) }
@@ -344,17 +335,14 @@ class RecoveryInstrumentation : Instrumentation() {
                 finish(Activity.RESULT_OK, report)
                 return
             }
-            if (retirementAuthPath) { runRetirementAuth(report); return }
+            check(!retirementAuthPath) { "The obsolete single-wallet retirement fixture is unavailable." }
             if (sensitiveAccessibilityBaseline) { runSensitiveAccessibilityBaseline(report); return }
             selectFixtureNetworkThroughSettings(report)
             if (diceDraftPath) {
                 runPublicDiceDraft(report)
                 return
             }
-            if (diceDirectPath) {
-                runDirectDiceCreation(report)
-                return
-            }
+            check(!diceDirectPath) { "The obsolete single-wallet dice fixture is unavailable." }
             creationFilesystemNonce?.let { nonce ->
                 report.putString("creationFilesystemReport", CreationFilesystemProbe.run(targetContext, nonce).toString())
                 finish(Activity.RESULT_OK, report)
@@ -664,8 +652,6 @@ class RecoveryInstrumentation : Instrumentation() {
             mainNow { activity.componentOwner!!.close(); activity.componentOwner = null }
             if (appFlow) {
                 verifyCustodyFaultNavigation(activity, report)
-                activity = verifyNativeRetirement(activity, report)
-                activity = verifyFlutterRetirement(activity, report)
                 currentActivity = activity
             }
 
@@ -2007,129 +1993,7 @@ class RecoveryInstrumentation : Instrumentation() {
         error("Real OS camera permission denial control unavailable")
     }
 
-    private fun runDirectDiceCreation(report: Bundle) {
-        check(targetContext.packageName == "com.chainapsis.seal.e2e")
-        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
-        listOf(root.resolve("vault/vault.bin"), root.resolve("vault/vault.expected"), root.resolve("key-marker"))
-            .forEach(Files::deleteIfExists)
-        E2EVaultKeys.protectedReads.set(0)
-        val activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
-        currentActivity = activity
-        waitForIdleSync()
-        mainNow {
-            check(activity.directDiceLane)
-            activity.testAuth.resetEvidence()
-            activity.beginCreateDice()
-        }
-        try {
-            stage = "direct native dice base preview"
-            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Words before mixing" } }
-            click(activity, R.id.vault_native_recovery_primary)
 
-            stage = "direct native dice entry"
-            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Enter physical dice rolls" } }
-            repeat(50) { index ->
-                click(activity, R.id.vault_native_recovery_dice_face, index = index % 6)
-            }
-            await { descendants(activity.window.decorView).any { it is TextView && it.text == "50 of at least 50 rolls" } }
-            click(activity, R.id.vault_native_recovery_dice_finish)
-
-            stage = "direct native generated backup confirmation"
-            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down your recovery words" } }
-            click(activity, R.id.vault_native_recovery_primary)
-            repeat(3) {
-                mainNow { activity.answerDirectDiceConfirmation() }
-                waitForIdleSync()
-            }
-            click(activity, R.id.vault_native_recovery_primary)
-            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Backup confirmed" } }
-
-            stage = "direct native dice protection"
-            click(activity, R.id.vault_native_recovery_primary)
-            allow(activity)
-            await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
-            mainNow {
-                activity.recoveryResult!!.getOrThrow()
-                check(activity.directDiceCounters().contentEquals(intArrayOf(1, 1, 0)))
-                check(activity.hasDirectDiceWords())
-                check(NativeBridge.viewingStatus() == 0)
-            }
-            check(Files.exists(root.resolve("vault/vault.bin")))
-            check(Files.exists(root.resolve("vault/vault.expected")))
-            check(Files.exists(root.resolve("key-marker")))
-
-            fun remove(id: String) {
-                var completed: Result<VaultRetirementOutcome>? = null
-                mainNow { activity.presentRetirement(id) { completed = it } }
-                await { descendants(activity.window.decorView).any { it is AndroidRetirementOverlay } }
-                mainNow {
-                    val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRetirementOverlay>().single()
-                    val consent = descendants(overlay).filterIsInstance<android.widget.CheckBox>().single()
-                    check(consent.isEnabled && !consent.isChecked)
-                    consent.performClick()
-                    check(consent.isChecked)
-                    val remove = descendants(overlay).filterIsInstance<Button>().single {
-                        it.id == R.id.vault_native_retirement_confirm
-                    }
-                    check(remove.text == "Remove wallet")
-                    check(remove.isEnabled && remove.performClick())
-                }
-                allow(activity)
-                await { completed != null && !AndroidVaultStorageGate.process.removalPending }
-                check(completed!!.getOrThrow() == VaultRetirementOutcome.REMOVED)
-            }
-
-            stage = "remove direct dice vault before restore"
-            remove("d7".repeat(32))
-            check(!Files.exists(root.resolve("vault/vault.bin")))
-            check(!Files.exists(root.resolve("vault/vault.expected")))
-            check(!Files.exists(root.resolve("key-marker")))
-
-            stage = "restore direct dice backup without external secret transfer"
-            mainNow { activity.beginRestore() }
-            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Restore wallet" } }
-            PublicDiceRecoveryNative.RESULT_WORDS.split(' ').forEach { enterWord(activity, it) }
-            click(activity, R.id.vault_native_recovery_primary)
-            allow(activity)
-            await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
-            mainNow {
-                activity.recoveryResult!!.getOrThrow()
-                check(activity.directDiceCounters().contentEquals(intArrayOf(1, 1, 1)))
-                check(NativeBridge.viewingStatus() == 0)
-            }
-
-            val authEvents = activity.testAuth.snapshot()
-            check(authEvents.length() == 4)
-            check(E2EVaultKeys.protectedReads.get() == 0)
-            mainNow { activity.clearDirectDiceWords() }
-            check(!activity.hasDirectDiceWords())
-
-            stage = "remove restored direct dice vault"
-            remove("d8".repeat(32))
-            check(!Files.exists(root.resolve("vault/vault.bin")))
-            check(!Files.exists(root.resolve("vault/vault.expected")))
-            check(!Files.exists(root.resolve("key-marker")))
-
-            report.putString("directDiceEvidence", JSONObject()
-                .put("schema", "seal.android-direct-dice-creation.v1")
-                .put("syntheticWrappingKeyAndAuthenticator", true)
-                .put("nativeCreateDiceCalls", activity.directDiceCounters()[0])
-                .put("nativeWordPackets", activity.directDiceCounters()[1])
-                .put("generatedWordPackets", 1)
-                .put("restoredWordPackets", 0)
-                .put("rollControlPresses", 50)
-                .put("backupChallenges", 2)
-                .put("credentialPrompts", 2)
-                .put("matchingNativeRestores", activity.directDiceCounters()[2])
-                .put("protectedReads", E2EVaultKeys.protectedReads.get())
-                .put("secretEvidenceRetained", false)
-                .put("finalStoreRemoved", true)
-                .toString())
-            finish(Activity.RESULT_OK, report)
-        } finally {
-            mainNow { activity.clearDirectDiceWords() }
-        }
-    }
 
     private fun runPublicDiceDraft(report: Bundle) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
@@ -6083,293 +5947,11 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putBoolean("undeliveredScanStartCleanup", true)
     }
 
-    private fun runRetirementAuth(report: Bundle) {
-        check(targetContext.packageName == "com.chainapsis.seal.e2e")
-        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
-        val paths = listOf(root.resolve("vault/vault.bin"), root.resolve("vault/vault.expected"), root.resolve("key-marker"))
-        paths.forEach { Files.deleteIfExists(it) } // Existing public synthetic fixture only.
-        val activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
-        currentActivity = activity
-        waitForIdleSync()
-        mainNow { activity.beginRestore() }
-        await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
-        enterAndRestore(activity); allow(activity)
-        await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
-        mainNow { activity.recoveryResult!!.getOrThrow() }
-        val original = paths.map { Files.readAllBytes(it) }
-        val reads = E2EVaultKeys.protectedReads.get()
-        var completed: Result<VaultRetirementOutcome>? = null
-        fun overlay() = descendants(activity.window.decorView).filterIsInstance<AndroidRetirementOverlay>().singleOrNull()
-        fun launch(id: String) {
-            completed = null
-            mainNow { activity.presentRetirement(id) { completed = it } }
-            await { overlay() != null }
-            check(activity.testAuth.dialog?.isShowing != true)
-            mainNow { descendants(checkNotNull(overlay())).filterIsInstance<android.widget.CheckBox>().single().performClick() }
-            click(activity, R.id.vault_native_retirement_confirm)
-            await { activity.testAuth.dialog?.isShowing == true }
-        }
-        stage = "retirement credential screen-off without QR-setting request"
-        launch("81".repeat(32))
-        mainNow {
-            val field = MainActivity::class.java.getDeclaredField("qrPreferenceRequestId").apply { isAccessible = true }
-            check(field.get(activity) == null)
-            // Invoke the actual receiver/lifecycle target, not a separate policy fake.
-            MainActivity::class.java.getDeclaredMethod("cancelCredentialForScreenOff").apply { isAccessible = true }.invoke(activity)
-        }
-        await { completed != null && overlay() == null && activity.testAuth.dialog == null }
-        check(completed!!.getOrThrow() == VaultRetirementOutcome.CANCELLED)
-        paths.forEachIndexed { index, path -> check(Files.readAllBytes(path).contentEquals(original[index])) }
-        stage = "retirement denied credential retries on same native confirmation"
-        launch("82".repeat(32)); val sameOverlay = mainNowResult { overlay() }
-        deny(activity)
-        await {
-            activity.testAuth.dialog == null &&
-                descendants(checkNotNull(overlay())).filterIsInstance<Button>().any {
-                    it.id == R.id.vault_native_retirement_confirm &&
-                        it.text == "Remove wallet" && it.isEnabled
-                }
-        }
-        check(mainNowResult { overlay() === sameOverlay }); check(completed == null)
-        mainNow {
-            check(descendants(checkNotNull(overlay())).filterIsInstance<TextView>().any {
-                it.text == "Removal not completed. Nothing was removed. Try again or keep this wallet." && it.isShown
-            })
-        }
-        paths.forEachIndexed { index, path -> check(Files.readAllBytes(path).contentEquals(original[index])) }
-        click(activity, R.id.vault_native_retirement_confirm); allow(activity)
-        await { completed != null && overlay() == null && !AndroidVaultStorageGate.process.removalPending }
-        check(completed!!.getOrThrow() == VaultRetirementOutcome.REMOVED)
-        check(paths.none { Files.exists(it) }); check(E2EVaultKeys.protectedReads.get() == reads)
-        original.forEach { it.fill(0) }
-        report.putString("retirementAuthEvidence", JSONObject().put("syntheticOnly", true)
-            .put("noEntryPrompt", true).put("screenOffWithoutQrSettingRevokes", true)
-            .put("sameConfirmationRetry", true).put("approvedRemoval", true)
-            .put("protectedSeedReads", 0).put("physicalCredential", "open").toString())
-        finish(Activity.RESULT_OK, report)
-    }
 
-    private fun verifyNativeRetirement(initialActivity: E2EMainActivity, report: Bundle): E2EMainActivity {
-        var activity = initialActivity
-        val root = activity.testRoot
-        val paths = listOf(root.resolve("vault/vault.bin"), root.resolve("vault/vault.expected"), root.resolve("key-marker"))
-        val original = paths.map { Files.readAllBytes(it) }
-        val reads = E2EVaultKeys.protectedReads.get()
-        val removals = E2EVaultKeys.removals.get()
-        fun unchanged() { paths.forEachIndexed { index, path -> check(Files.readAllBytes(path).contentEquals(original[index])) } }
-        fun overlay() = descendants(activity.window.decorView).filterIsInstance<AndroidRetirementOverlay>().singleOrNull()
-        var completed: Result<VaultRetirementOutcome>? = null
-        fun launch(id: String) {
-            completed = null
-            mainNow { activity.presentRetirement(id) { completed = it } }
-            await { overlay() != null || completed != null }
-            check(completed == null)
-            mainNow {
-                val title = descendants(checkNotNull(overlay())).filterIsInstance<TextView>().single {
-                    it.id == R.id.vault_native_retirement_title
-                }
-                check(title.text.toString() == "Remove wallet from this phone")
-                check(title.isAccessibilityHeading)
-            }
-        }
-        fun consent() {
-            mainNow {
-                val checkbox = descendants(overlay()!!).filterIsInstance<android.widget.CheckBox>().single()
-                check(checkbox.isEnabled && !checkbox.isChecked)
-                checkbox.performClick()
-                check(checkbox.isChecked)
-                check(descendants(overlay()!!).filterIsInstance<Button>().single {
-                    it.id == R.id.vault_native_retirement_confirm
-                }.also { check(it.text.toString() == "Remove wallet") }.isEnabled)
-            }
-            waitForIdleSync()
-        }
 
-        stage = "native retirement final checkbox and cancelled intent"
-        launch("71".repeat(32))
-        mainNow {
-            val final = descendants(overlay()!!).filterIsInstance<Button>().single {
-                it.id == R.id.vault_native_retirement_confirm
-            }
-            check(final.text.toString() == "Remove wallet")
-            check(!final.isEnabled)
-            final.performClick()
-            check(AndroidVaultStorageGate.process.removalPending)
-            check(activity.testAuth.dialog == null)
-        }
-        unchanged()
-        capture(activity, report, "retirementConfirmPng")
-        click(activity, R.id.vault_native_retirement_keep)
-        await { completed != null && overlay() == null }
-        check(completed!!.getOrThrow() == VaultRetirementOutcome.CANCELLED)
-        unchanged()
 
-        stage = "native retirement preconfirm background cancellation"
-        launch("72".repeat(32)); consent()
-        check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
-        await { !activity.hasWindowFocus() && completed != null && overlay() == null }
-        check(completed!!.getOrThrow() == VaultRetirementOutcome.CANCELLED)
-        unchanged()
-        stage = "native retirement return after preconfirm cancellation"
-        targetContext.startActivity(fixtureIntent()
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-        await { activity.hasWindowFocus() }
 
-        stage = "native committed corrupt-vault retirement across Activity recreation"
-        val entered = java.util.concurrent.CountDownLatch(1)
-        val release = java.util.concurrent.CountDownLatch(1)
-        activity.testKeys.beforeRemoval = {
-            entered.countDown()
-            check(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
-        }
-        val monitor = addMonitor(E2EMainActivity::class.java.name, null, false)
-        try {
-            launch("73".repeat(32)); consent(); click(activity, R.id.vault_native_retirement_confirm); allow(activity)
-            check(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
-            mainNow {
-                val busyClose = descendants(checkNotNull(overlay())).filterIsInstance<Button>().single {
-                    it.id == R.id.vault_native_retirement_keep
-                }
-                check(busyClose.text == "Close")
-                check(!busyClose.isEnabled && !busyClose.hasOnClickListeners())
-                check(descendants(checkNotNull(overlay())).filterIsInstance<Button>().none { it.text == "Keep wallet" })
-                check(activity.testAuth.dialog == null)
-                check(AndroidVaultStorageGate.process.removalPending)
-                check(runCatching { AndroidVaultStorageGate.process.reserveOwner() }.exceptionOrNull() is VaultFailure)
-                activity.recreate()
-            }
-            activity = waitForMonitorWithTimeout(monitor, 8_000) as? E2EMainActivity ?: error("No replacement fixture Activity")
-            currentActivity = activity
-            mainNow {
-                check(AndroidVaultStorageGate.process.removalPending)
-                check(runCatching { AndroidVaultStorageGate.process.reserveRemoval() }.exceptionOrNull() is VaultFailure)
-            }
-        } finally {
-            release.countDown()
-            removeMonitor(monitor)
-        }
-        await { completed != null && !AndroidVaultStorageGate.process.removalPending }
-        check(completed!!.getOrThrow() == VaultRetirementOutcome.REMOVED)
-        check(paths.none { Files.exists(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) })
-        mainNow { repeat(2) {
-            AndroidVaultRetirementRegistry.process.cancel("73".repeat(32)) { check(it.getOrThrow() == VaultRetirementStatus.REMOVED) }
-        } }
-        check(E2EVaultKeys.protectedReads.get() == reads)
-        check(E2EVaultKeys.removals.get() == removals + 1)
-        original.forEach { it.fill(0) }
 
-        stage = "native healthy-vault retirement after fresh restoration"
-        await { activity.hasWindowFocus() }
-        mainNow { activity.beginRestore() }
-        enterAndRestore(activity); allow(activity)
-        await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
-        mainNow { activity.recoveryResult!!.getOrThrow() }
-        launch("74".repeat(32))
-        mainNow {
-            AndroidVaultRetirementRegistry.process.cancel("73".repeat(32)) { check(it.getOrThrow() == VaultRetirementStatus.ABSENT) }
-            check(overlay() != null && AndroidVaultStorageGate.process.removalPending)
-        }
-        consent(); click(activity, R.id.vault_native_retirement_confirm); allow(activity)
-        await { completed != null && overlay() == null && !AndroidVaultStorageGate.process.removalPending }
-        check(completed!!.getOrThrow() == VaultRetirementOutcome.REMOVED)
-        check(paths.none { Files.exists(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) })
-        check(E2EVaultKeys.protectedReads.get() == reads)
-        check(E2EVaultKeys.removals.get() == removals + 2)
-        report.putString("nativeRetirementCases", JSONObject()
-            .put("schema", "seal.android-native-retirement.v1").put("syntheticOnly", true)
-            .put("cases", org.json.JSONArray(listOf("nativeCheckbox", "cancel", "preconfirmBackground", "corruptVault", "committedActivityRecreation", "terminalReplay", "staleCancel", "healthyVault")))
-            .put("protectedReadsBefore", reads).put("protectedReadsAfter", E2EVaultKeys.protectedReads.get())
-            .put("verifiedRemovals", E2EVaultKeys.removals.get() - removals).put("preconfirmBytesUnchanged", true).toString())
-        return activity
-    }
-
-    private fun verifyFlutterRetirement(initialActivity: E2EMainActivity, report: Bundle): E2EMainActivity {
-        // Native component fixtures have completed removal. Start a fresh
-        // Flutter engine once, then keep it for both complete product flows.
-        stage = "Flutter retirement fresh empty bootstrap"
-        val monitor = addMonitor(E2EMainActivity::class.java.name, null, false)
-        val activity = try {
-            mainNow { initialActivity.recreate() }
-            waitForMonitorWithTimeout(monitor, 8_000) as? E2EMainActivity ?: error("No fresh fixture Activity")
-        } finally { removeMonitor(monitor) }
-        currentActivity = activity
-        await { activity.hasWindowFocus() }
-        awaitFlutter("Create wallet")
-        val paths = listOf(activity.testRoot.resolve("vault/vault.bin"),
-            activity.testRoot.resolve("vault/vault.expected"), activity.testRoot.resolve("key-marker"))
-        val removals = E2EVaultKeys.removals.get()
-        var protectedReadDelta = 0
-        var emptyInventories = 0
-        fun restore() {
-            verifyAppNavigation(activity)
-            enterAndRestore(activity)
-            allow(activity)
-            awaitLockedHome()
-            mainNow { check(activity.lastInventoryState == VaultInventoryState.LOCKED) }
-        }
-        fun openFinal() {
-            clickFlutter(FlutterControlId.RETIREMENT_ENTRY)
-            awaitFlutter("Remove this wallet?")
-            mainNow { check(descendants(activity.window.decorView).none { it is AndroidRetirementOverlay }) }
-            activateFlutterAssistive(FlutterControlId.RETIREMENT_APPROVE)
-            await { descendants(activity.window.decorView).any { it is AndroidRetirementOverlay } }
-        }
-        fun remove() {
-            val reads = E2EVaultKeys.protectedReads.get()
-            mainNow {
-                val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRetirementOverlay>().single()
-                val checkbox = descendants(overlay).filterIsInstance<android.widget.CheckBox>().single()
-                check(checkbox.isEnabled && !checkbox.isChecked)
-                checkbox.performClick(); check(checkbox.isChecked)
-            }
-            click(activity, R.id.vault_native_retirement_confirm); allow(activity)
-            awaitFlutter("Wallet removed from this phone. Any other copies are unchanged.")
-            awaitFlutter("Create wallet")
-            mainNow {
-                check(activity.lastInventoryState == VaultInventoryState.EMPTY)
-                check(!AndroidVaultStorageGate.process.removalPending)
-                check(descendants(activity.window.decorView).none { it is AndroidRetirementOverlay })
-                check(activity.testAuth.dialog == null)
-            }
-            check(paths.none { Files.exists(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) })
-            protectedReadDelta += E2EVaultKeys.protectedReads.get() - reads
-            emptyInventories++
-        }
-
-        restore()
-        openFlutterSettings(); revealFlutter("View recovery words")
-        stage = "Flutter healthy retirement cancellation"
-        val original = paths.map { Files.readAllBytes(it) }
-        openFinal(); click(activity, R.id.vault_native_retirement_keep)
-        awaitFlutter("Removal cancelled. Your wallet has not been removed by this attempt.")
-        paths.forEachIndexed { index, path -> check(Files.readAllBytes(path).contentEquals(original[index])) }
-        original.forEach { it.fill(0) }
-        clickFlutter(FlutterControlId.RETIREMENT_KEEP); revealFlutter("View recovery words")
-
-        stage = "Flutter corrupt-vault retirement and semantic-fault clearing"
-        val ciphertext = Files.readAllBytes(paths[0])
-        ciphertext[ciphertext.lastIndex] = (ciphertext.last().toInt() xor 1).toByte()
-        Files.write(paths[0], ciphertext); ciphertext.fill(0)
-        clickFlutter(FlutterControlId.PHRASE_ENTRY)
-        activateFlutterAssistive(FlutterControlId.PHRASE_APPROVE); allow(activity)
-        awaitFlutter("Your wallet data didn't pass its check")
-        check(flutterNode("Check again") == null)
-        openFinal(); remove()
-
-        stage = "Flutter fresh restoration after exact removed receipt and empty proof"
-        restore()
-        openFlutterSettings(); revealFlutter("View recovery words")
-        stage = "Flutter healthy-vault retirement and fresh empty proof"
-        openFinal(); remove()
-        check(protectedReadDelta == 0 && emptyInventories == 2)
-        check(E2EVaultKeys.removals.get() == removals + 2)
-        report.putString("flutterRetirementCases", JSONObject()
-            .put("schema", "seal.android-retirement-app.v1").put("syntheticOnly", true)
-            .put("cases", org.json.JSONArray(listOf("cancelledHealthy", "corruptVault", "freshEmptyAfterRemoval", "freshRestore", "healthyVault", "nativeConfirmation", "noProtectedReadDuringRemoval")))
-            .put("verifiedRemovals", 2).put("freshEmptyInventories", emptyInventories)
-            .put("protectedReadsDuringRemoval", protectedReadDelta).put("preconfirmBytesUnchanged", true).toString())
-        return activity
-    }
 
     private fun launchFlutterCreation(activity: E2EMainActivity) {
         stage = "Flutter bootstrap and preparation"
@@ -7544,21 +7126,6 @@ class RecoveryInstrumentation : Instrumentation() {
         await { phraseCompleted != null && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay } }
         phraseCompleted!!.getOrThrow()
 
-        stage = "native accessibility removal heading and cancellation"
-        var retirementCompleted: Result<VaultRetirementOutcome>? = null
-        mainNow { activity.presentRetirement("79".repeat(32)) { retirementCompleted = it } }
-        await { descendants(activity.window.decorView).any { it is AndroidRetirementOverlay } }
-        mainNow {
-            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRetirementOverlay>().single()
-            check(descendants(overlay).filterIsInstance<TextView>().single {
-                it.text.toString() == "Remove wallet from this phone"
-            }.isAccessibilityHeading)
-        }
-        capture(activity, report, "retirementAccessibilityPng")
-        click(activity, R.id.vault_native_retirement_keep)
-        await { retirementCompleted != null && descendants(activity.window.decorView).none { it is AndroidRetirementOverlay } }
-        check(retirementCompleted!!.getOrThrow() == VaultRetirementOutcome.CANCELLED)
-
         report.putString(
             "nativeAccessibilityEvidence",
             JSONObject()
@@ -7572,7 +7139,6 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("restoreBackgroundRgb", report.getString("restorePngBackgroundRgb"))
                 .put("confirmBackgroundRgb", report.getString("confirmPngBackgroundRgb"))
                 .put("phraseBackgroundRgb", report.getString("phraseAccessibilityPngBackgroundRgb"))
-                .put("retirementBackgroundRgb", report.getString("retirementAccessibilityPngBackgroundRgb"))
                 .put("windowAnimationScale", windowScale.toDouble())
                 .put("transitionAnimationScale", transitionScale.toDouble())
                 .put("animatorDurationScale", animatorScale.toDouble())
@@ -8396,7 +7962,7 @@ class RecoveryInstrumentation : Instrumentation() {
             waitForIdleSync()
             await {
                 descendants(activity.window.decorView).filter {
-                    it is AndroidRecoveryOverlay || it is AndroidPassphraseOverlay || it is AndroidPhraseOverlay || it is AndroidRetirementOverlay
+                    it is AndroidRecoveryOverlay || it is AndroidPassphraseOverlay || it is AndroidPhraseOverlay || it is WalletPasscodeOverlay
                 }.all { (it as ViewGroup).getChildAt(0)?.alpha == 1f }
             }
             Thread.sleep(100)
@@ -8411,7 +7977,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 if (appearance != null) {
                     check(secureBefore)
                     val overlays = descendants(view).filter { it is AndroidRecoveryOverlay || it is AndroidPassphraseOverlay ||
-                        it is AndroidPhraseOverlay || it is AndroidRetirementOverlay }.toList()
+                        it is AndroidPhraseOverlay || it is WalletPasscodeOverlay }.toList()
                     check(overlays.isNotEmpty())
                     val osMode = activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
                     check(osMode == if (profile.endsWith("dark")) android.content.res.Configuration.UI_MODE_NIGHT_YES else
@@ -8941,33 +8507,6 @@ class RecoveryInstrumentation : Instrumentation() {
             mainNow { descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single().close() }
             await { !activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPassphraseOverlay } }
             awaitFlutterScreen(FlutterScreenId.SETTINGS)
-        }
-        if (polishAppearance != null || polishNativeFollowup) {
-            await { !activity.nativeVault.isBusy && !AndroidVaultStorageGate.process.hasForeignOwner(null) &&
-                !AndroidVaultStorageGate.process.removalPending }
-            if (!catalogSettingsOpen) openFlutterSettings()
-            clickFlutter(FlutterControlId.RETIREMENT_ENTRY)
-            awaitFlutter("Remove this wallet?")
-            activateFlutterAssistive(FlutterControlId.RETIREMENT_APPROVE)
-            await { descendants(activity.window.decorView).any { it is AndroidRetirementOverlay } }
-            record("remove-native-confirmation")
-            if (polishNativeFollowup) {
-                mainNow { descendants(activity.window.decorView).filterIsInstance<android.widget.CheckBox>().single().isChecked = true }
-                record("remove-native-acknowledged")
-                click(activity, R.id.vault_native_retirement_confirm)
-                record("remove-native-pending")
-                deny(activity)
-                await { descendants(activity.window.decorView).filterIsInstance<AndroidRetirementOverlay>().singleOrNull()?.let { overlay ->
-                    overlay.findViewById<android.widget.ImageButton>(R.id.vault_native_retirement_keep).isEnabled
-                } == true }
-            }
-            click(activity, R.id.vault_native_retirement_keep)
-            await { descendants(activity.window.decorView).none { it is AndroidRetirementOverlay } &&
-                !activity.nativeVault.isBusy && !AndroidVaultStorageGate.process.removalPending }
-            awaitFlutter("Removal cancelled")
-            awaitFlutterActions(FlutterControlId.RETIREMENT_KEEP)
-            clickFlutter(FlutterControlId.RETIREMENT_KEEP)
-            revealFlutter("View recovery words")
         }
         if (polishNativeEntryOnly || polishNativeFollowup) {
             mainNow {
@@ -9772,7 +9311,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun currentNativeOverlay(activity: E2EMainActivity): View =
         descendants(activity.window.decorView).filter {
-            it.isShown && (it is AndroidRecoveryOverlay || it is AndroidRetirementOverlay ||
+            it.isShown && (it is AndroidRecoveryOverlay || it is WalletPasscodeOverlay ||
                 it is AndroidPhraseOverlay || it is AndroidPassphraseOverlay)
         }.single()
 

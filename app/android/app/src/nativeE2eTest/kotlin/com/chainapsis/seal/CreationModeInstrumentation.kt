@@ -153,27 +153,7 @@ class CreationModeInstrumentation : Instrumentation() {
         })
         captureAccountQr(owned)
 
-        stage = "remove isolated e2e vault"
-        clickFlutter(FlutterControlId.SETTINGS_ENTRY)
-        clickFlutter(FlutterControlId.RETIREMENT_ENTRY)
-        awaitFlutter("Remove this wallet?")
-        clickFlutter(FlutterControlId.RETIREMENT_APPROVE)
-        await { descendants(owned.window.decorView).any { it is AndroidRetirementOverlay } }
-        stage = "relaunch native removal acknowledgement"
-        mainNow {
-            val overlay = descendants(owned.window.decorView).filterIsInstance<AndroidRetirementOverlay>().single()
-            val checkBox = descendants(overlay).filterIsInstance<CheckBox>().single()
-            check(checkBox.isEnabled && !checkBox.isChecked)
-            checkBox.performClick()
-            check(checkBox.isChecked)
-        }
-        click(owned, R.id.vault_native_retirement_confirm)
-        revealFlutter("Wallet removed from this phone. Any other copies are unchanged.")
-        revealFlutter("Create wallet")
-        mainNow {
-            check(owned.lastInventoryState == VaultInventoryState.EMPTY)
-            check(!owned.nativeVault.isBusy)
-        }
+
     }
 
     private fun runRestore(owned: E2EMainActivity) {
@@ -391,7 +371,7 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun currentNativeOverlayOrNull(owned: E2EMainActivity): View? {
         val matches = descendants(owned.window.decorView).filter {
-            it.isShown && (it is AndroidRecoveryOverlay || it is AndroidRetirementOverlay ||
+            it.isShown && (it is AndroidRecoveryOverlay || it is WalletPasscodeOverlay ||
                 it is AndroidPhraseOverlay || it is AndroidPassphraseOverlay)
         }.toList()
         check(matches.size <= 1) { "Multiple visible native overlays: ${matches.size}" }

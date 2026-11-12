@@ -1377,10 +1377,18 @@ class E2EMainActivity : MainActivity() {
             .put("authenticationEvents", testAuth.snapshot())
     }
 
-    internal val testRoot by lazy { noBackupFilesDir.toPath().resolve("e2e-recovery").also {
+    internal val testRoot by lazy {
+        val base = noBackupFilesDir.toPath().resolve("e2e-recovery")
+        val namespace = intent.getStringExtra("vaultE2ERootNamespace")
+        val root = if (namespace == null) base else {
+            require(namespace.matches(Regex("[a-z0-9-]{1,80}")))
+            base.resolve(namespace)
+        }
+        root.also {
         Files.createDirectories(it)
         syncVaultDirectory(noBackupFilesDir.toPath())
-    } }
+        }
+    }
     override fun retirementCredentialPrompt(completion: (QrAutoCloseCredentialResult) -> Unit): AutoCloseable =
         testAuth.authenticateIntent("Remove this wallet.",
             { completion(QrAutoCloseCredentialResult.SUCCEEDED) },

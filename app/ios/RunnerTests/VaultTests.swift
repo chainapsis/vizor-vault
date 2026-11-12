@@ -7748,12 +7748,28 @@ final class VaultTests: XCTestCase {
     let messenger = NativeBridgeTestMessenger()
     var recoveryPINs: [IOSWalletPINViewController] = []
     var bridgePresenterRequests = 0
-    onMain {
+    var window: UIWindow!, previous: UIWindow?, setupPresenter: UIViewController!
+    try onMain {
+      let scene = try XCTUnwrap(
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+          .first { $0.activationState == .foregroundActive })
+      previous = scene.windows.first { $0.isKeyWindow }
+      setupPresenter = UIViewController()
+      window = UIWindow(windowScene: scene)
+      window.rootViewController = setupPresenter
+      window.makeKeyAndVisible()
       bridge.configure(messenger: messenger, presenter: {
         bridgePresenterRequests += 1
         return nil
       })
       bridge.didBecomeActive()
+    }
+    defer {
+      onMain {
+        window.isHidden = true
+        window.rootViewController = nil
+        previous?.makeKey()
+      }
     }
 
     var indices = Data(repeating: 0, count: 48)
@@ -7769,10 +7785,14 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(bridge.testBeginRestoredMultiWalletRecovery(
         token: draft.lease,
         presentPIN: { purpose, feedback, completion in
+          guard setupPresenter.presentedViewController == nil else {
+            throw IOSVaultFailure.busy
+          }
           let controller = IOSWalletPINViewController(
             purpose: purpose, feedback: feedback, completion: completion)
+          let shown = recoveryPINs.isEmpty ? firstPIN : confirmedPIN
           recoveryPINs.append(controller)
-          (recoveryPINs.count == 1 ? firstPIN : confirmedPIN).fulfill()
+          setupPresenter.present(controller, animated: false) { shown.fulfill() }
           return controller
         }, completion: { result in
           XCTAssertNil(result.failure)

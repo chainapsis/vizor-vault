@@ -11,8 +11,10 @@ import android.security.keystore.KeyProperties
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import java.nio.ByteBuffer
+import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.file.Files
@@ -25,6 +27,7 @@ class MultiWalletInstrumentation : Instrumentation() {
     private val rows = JSONArray()
     private var step = "start"
     private lateinit var location: java.io.File
+    private var requestedCase = "all"
     private fun record(name: String, body: () -> Unit) {
         step = name
         body()
@@ -33,6 +36,8 @@ class MultiWalletInstrumentation : Instrumentation() {
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        requestedCase = arguments?.getString("case") ?: "all"
+        check(requestedCase in setOf("all", "native-flow"))
         start()
     }
 
@@ -45,10 +50,13 @@ class MultiWalletInstrumentation : Instrumentation() {
                 "multi-wallet-phase3-${System.nanoTime()}"
             ).apply { mkdirs() }
             nativeFlow()
-            coordinatorFreshRoot()
-            keypad()
+            if (requestedCase == "all") {
+                coordinatorFreshRoot()
+                keypad()
+            }
             val report =
                 JSONObject().put("schema", "vault.native.multi-wallet.phase3.v1").put("rows", rows)
+                    .put("case", requestedCase)
                     .put(
                         "notEstablished",
                         JSONArray(
@@ -86,6 +94,15 @@ class MultiWalletInstrumentation : Instrumentation() {
         val directory = location.toPath().resolve("ciphertext")
         var failDraftCommit = true
         var stagingDraft = false
+        var clockOffsetMs = 0L
+        fun shiftedClock(context: android.content.Context): ByteArray =
+            WalletNative.clock(context).also { value ->
+                if (clockOffsetMs != 0L) {
+                    check(value.size == 24)
+                    val bytes = ByteBuffer.wrap(value)
+                    bytes.putLong(16, Math.addExact(bytes.getLong(16), clockOffsetMs))
+                }
+            }
         val writer = AndroidWalletFiles(directory, stage = { stage ->
             if (stagingDraft && failDraftCommit && stage == WalletWriteStage.WRITTEN) {
                 failDraftCommit = false
@@ -134,7 +151,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             }
 
             override fun clock(context: android.content.Context): ByteArray =
-                WalletNative.clock(context)
+                shiftedClock(context)
 
             override fun cancel(token: ByteArray, originalDocument: ByteArray?): Boolean {
                 if (originalDocument != null) exactOldDocumentCancelProofs++
@@ -188,11 +205,11 @@ class MultiWalletInstrumentation : Instrumentation() {
             }
         }
 
-        fun action(
+        fun actionWithWait(
             kind: Int,
             pin: ByteArray,
             authorization: ByteArray = empty()
-        ): Pair<Int, ByteArray> {
+        ): Triple<Int, Long, ByteArray> {
             val prepared = store.prepareWalletAction(kind, pin, authorization)
             val lifetime = AndroidVaultLifetime().also { it.resume() }
             val ticket = lifetime.reserve()
@@ -206,12 +223,20 @@ class MultiWalletInstrumentation : Instrumentation() {
                 check(packet.size == 44)
                 val source = ByteBuffer.wrap(packet)
                 val outcome = source.int
-                source.long
+                val wait = source.long
                 val token = ByteArray(32).also(source::get)
-                return outcome to token
+                return Triple(outcome, wait, token)
             } finally {
                 packet.fill(0)
             }
+        }
+
+        fun action(
+            kind: Int,
+            pin: ByteArray,
+            authorization: ByteArray = empty()
+        ): Pair<Int, ByteArray> = actionWithWait(kind, pin, authorization).let {
+            it.first to it.third
         }
 
         fun delayedAction(kind: Int, pin: ByteArray): Pair<Int, Long> {
@@ -267,6 +292,53 @@ class MultiWalletInstrumentation : Instrumentation() {
                 step = "draft-viewing-status"
                 check(NativeBridge.viewingStatus() == 0)
             }
+            // The injected command-14 retry above leaves one extra durable duplicate-PIN
+            // reservation. Decay only that harness-owned history before this bounded sequence.
+            clockOffsetMs = 3_600_000L
+            record("production-triggering-mismatch-carries-delay-to-the-keypad") {
+                check(WalletNative.lock())
+                var triggering: VaultFailure? = null
+                for (index in 0 until 6) {
+                    step = "mismatch-attempt-${index + 1}-action"
+                    val refused = actionWithWait(1, changed)
+                    step = "mismatch-attempt-${index + 1}-reply"
+                    try {
+                        check(refused.first == 1)
+                        WalletReply(
+                            refused.first,
+                            refused.second,
+                            refused.third.copyOf(),
+                            ByteArray(0),
+                            ByteArray(0),
+                            ByteArray(0),
+                        ).use { reply ->
+                            val failure = walletRefusal(reply)
+                            check(failure.code == VaultFailureCode.PASSCODE_MISMATCH)
+                            if (failure.waitMs > 0) {
+                                triggering = failure
+                            } else {
+                                check(failure.waitMs == 0L)
+                            }
+                        }
+                    } finally {
+                        refused.third.fill(0)
+                    }
+                    if (triggering != null) break
+                }
+                val failure = checkNotNull(triggering)
+                check(failure.waitMs > 0)
+                step = "mismatch-delay-verified"
+                // The JVM overlay regression consumes this exact failure shape. Starting the
+                // production Activity here would retire the native selection under test.
+                clockOffsetMs = 86_400_000L
+                step = "mismatch-restore-open-selection"
+                val reopened = action(1, first)
+                try {
+                    check(reopened.first == 0)
+                } finally {
+                    reopened.second.fill(0)
+                }
+            }
             val binding = WalletPresentation.binding()
             record("production-change-does-not-retain-entropy-between-inputs") {
                 val old = action(3, first)
@@ -298,6 +370,17 @@ class MultiWalletInstrumentation : Instrumentation() {
                 } finally {
                     lifetime.cancel(ticket)
                     prepared.close()
+                }
+            }
+            record("production-stale-presentation-session-is-rejected-by-actual-store-and-jni") {
+                val stale = WalletPresentation.selectionSessionBytes().also { it[0]++ }
+                try {
+                    val failure = runCatching {
+                        store.preparePresentation("Rejected fixture".encodeToByteArray(), 4, stale)
+                    }.exceptionOrNull() as? VaultFailure
+                    check(failure?.code == VaultFailureCode.CANCELLED)
+                } finally {
+                    stale.fill(0)
                 }
             }
             record("production-old-pin-refused-and-new-pin-opens") {
@@ -356,6 +439,9 @@ class MultiWalletInstrumentation : Instrumentation() {
                 } finally {
                     runOnMainSync { activity.finish() }
                     waitForIdleSync()
+                    awaitCondition("native-flow-recovery-activity-destroyed") {
+                        activity.isDestroyed
+                    }
                 }
             }
             record("production-corrupt-counter-recovers-to-durable-maximum-delay") {
@@ -380,56 +466,78 @@ class MultiWalletInstrumentation : Instrumentation() {
         record("e2e-activity-coordinator-creates-first-wallet-through-production-store") {
             step = "coordinator-fresh-root-start"
             check(WalletNative.lock())
+            val fixtureNamespace = "multi-wallet-${System.nanoTime()}"
             val activity = startActivitySync(
                 Intent(targetContext, E2EMainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     .putExtra("vaultMultiWalletStoreMode", true)
+                    .putExtra("vaultE2ERootNamespace", fixtureNamespace)
             ) as E2EMainActivity
-            runOnMainSync {
-                activity.presentRecovery(
-                    AndroidRecoverySession.Mode.RESTORE,
-                    AndroidVaultProfile.STRONGBOX,
-                ) {}
-            }
-            val words = ByteArray(48).also { it[47] = 102 }
-            val draftPacket = try {
-                NativeBridge.vaultRestore(words)
-            } finally {
-                words.fill(0)
-            }
-            val draft = try {
-                check(draftPacket.size == 36 && ByteBuffer.wrap(draftPacket).int == 0)
-                draftPacket.copyOfRange(4, 36)
-            } finally {
-                draftPacket.fill(0)
-            }
-            val pin = byteArrayOf(48, 49, 50, 51, 52, 53)
-            var completion: Result<ByteArray?>? = null
+            val fixtureRoot = activity.testRoot
             try {
                 step = "coordinator-submit-first-wallet"
+                runOnMainSync { activity.beginRestore() }
+                repeat(24) { position ->
+                    runOnMainSync {
+                        val input = descendants(activity.window.decorView)
+                            .filterIsInstance<EditText>()
+                            .single { it.id == R.id.vault_native_recovery_word_input }
+                        val word = if (position == 23) "art" else "abandon"
+                        input.setText(word)
+                        input.setSelection(word.length)
+                        input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
+                    }
+                    waitForIdleSync()
+                }
+                awaitCondition("coordinator-restore-review") {
+                    descendants(activity.window.decorView).filterIsInstance<Button>().any {
+                        it.isShown && it.id == R.id.vault_native_recovery_primary
+                    }
+                }
                 runOnMainSync {
-                    check(
-                        activity.nativeVault.completeRestoredDraft(
-                            AndroidVaultProfile.STRONGBOX,
-                            pin,
-                            draft,
-                            android.os.SystemClock.elapsedRealtime() + 300_000,
-                            { _, retry -> retry() },
-                        ) { completion = it }
-                    )
+                    val action = descendants(activity.window.decorView).filterIsInstance<Button>()
+                        .single { it.isShown && it.id == R.id.vault_native_recovery_primary }
+                    check(action.performClick())
+                }
+                listOf(R.string.native_wallet_set, R.string.native_wallet_confirm).forEach { title ->
+                    awaitCondition("coordinator-passcode-$title") {
+                        descendants(activity.window.decorView)
+                            .filterIsInstance<WalletPasscodeOverlay>()
+                            .singleOrNull { it.isShown }
+                            ?.let { overlay ->
+                                descendants(overlay).filterIsInstance<android.widget.TextView>().any {
+                                    it.text.toString() == activity.getString(title)
+                                }
+                            } == true
+                    }
+                    runOnMainSync {
+                        val overlay = descendants(activity.window.decorView)
+                            .filterIsInstance<WalletPasscodeOverlay>()
+                            .single { it.isShown }
+                        val keys = descendants(overlay).filterIsInstance<Button>()
+                            .filter { it.isShown && it.isEnabled }
+                        listOf(0, 1, 2, 3, 4, 5).forEach { digit ->
+                            check(keys.single { it.text.toString() == digit.toString() }.performClick())
+                        }
+                    }
+                    waitForIdleSync()
                 }
                 awaitCondition("coordinator-auth-prompt-or-terminal") {
-                    activity.testAuth.dialog?.isShowing == true || completion != null
+                    activity.testAuth.dialog?.isShowing == true || activity.recoveryResult != null
                 }
-                completion?.getOrThrow()
+                activity.recoveryResult?.getOrThrow()
                 runOnMainSync {
                     activity.testAuth.dialog
                         ?.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
                         ?.performClick()
                 }
-                awaitCondition("coordinator-first-wallet-completion") { completion != null }
-                val outcome = checkNotNull(completion)
-                outcome.getOrThrow()?.fill(0)
+                awaitCondition("coordinator-first-wallet-completion") {
+                    activity.recoveryResult != null && !activity.nativeVault.isBusy &&
+                            descendants(activity.window.decorView).none {
+                                it is AndroidRecoveryOverlay || it is WalletPasscodeOverlay
+                            }
+                }
+                checkNotNull(activity.recoveryResult).getOrThrow()
 
                 step = "coordinator-durable-order"
                 val events = activity.multiWalletCommandSnapshot()
@@ -447,16 +555,55 @@ class MultiWalletInstrumentation : Instrumentation() {
                 ) {
                     "unexpected command order $events"
                 }
-                val directory = activity.testRoot.resolve("multi-wallet")
+                step = "coordinator-durable-files"
+                val directory = fixtureRoot.resolve("multi-wallet")
                 check(Files.isRegularFile(directory.resolve("root.bin")))
                 check(Files.isRegularFile(directory.resolve("wallets.bin")))
                 check(Files.isRegularFile(directory.resolve("attempts.bin")))
+                step = "coordinator-native-inventory"
                 check(activity.inspectNativeInventory().state == VaultInventoryState.LOCKED)
+                val authenticationBeforeInspect = activity.testAuth.snapshot().toString()
+                var inspection: Map<*, *>? = null
+                var inspectionFailure: String? = null
+                runOnMainSync {
+                    val method = MainActivity::class.java.getDeclaredMethod(
+                        "inspectVaultWithViewing",
+                        MethodChannel.Result::class.java,
+                    ).apply { isAccessible = true }
+                    method.invoke(activity, object : MethodChannel.Result {
+                        override fun success(result: Any?) {
+                            inspection = result as? Map<*, *>
+                        }
+
+                        override fun error(code: String, message: String?, details: Any?) {
+                            inspectionFailure = code
+                        }
+
+                        override fun notImplemented() {
+                            inspectionFailure = "not_implemented"
+                        }
+                    })
+                }
+                awaitCondition("setup-success-inspection") {
+                    inspection != null || inspectionFailure != null
+                }
+                step = if (inspectionFailure != null) {
+                    "coordinator-inspection-error-$inspectionFailure"
+                } else {
+                    "coordinator-inspection-status-${inspection?.get("status") ?: "missing"}"
+                }
+                check(inspectionFailure == null)
+                check(inspection?.get("status") == "opened")
+                step = "coordinator-no-second-auth"
+                check(activity.testAuth.snapshot().toString() == authenticationBeforeInspect)
+                runOnMainSync {
+                    check(descendants(activity.window.decorView).none { it is WalletPasscodeOverlay })
+                }
             } finally {
-                pin.fill(0)
-                draft.fill(0)
                 runOnMainSync { activity.finish() }
                 waitForIdleSync()
+                awaitCondition("coordinator-activity-destroyed") { activity.isDestroyed }
+                check(!Files.exists(fixtureRoot) || fixtureRoot.toFile().deleteRecursively())
                 WalletNative.lock()
             }
         }
