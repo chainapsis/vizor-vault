@@ -344,7 +344,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     terminal = nil
     let waiters = cleanupWaiters
     cleanupWaiters.removeAll()
-    pinController?.finishPresentation()
+    pinController?.finishPresentation(revealing: false)
     pinController = nil
     worker.async { [cleanupLock, abortDraft] in
       var cleanupOK = true

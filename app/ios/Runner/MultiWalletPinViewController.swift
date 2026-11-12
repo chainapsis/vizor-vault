@@ -708,7 +708,7 @@ final class IOSWalletPINViewController: UIViewController {
     indicators.layer.add(animation, forKey: "confirmation-mismatch")
   }
 
-  func finishPresentation() {
+  func finishPresentation(revealing: Bool = true) {
     precondition(Thread.isMainThread)
     guard !closed else { return }
     closed = true
@@ -728,7 +728,9 @@ final class IOSWalletPINViewController: UIViewController {
     inFlightCancellation = nil
     setupAction = nil
     phaseBackAction = nil
-    dismissWithGroundCover()
+    // A closing recovery parent owns the one dismissal/reveal of its entire
+    // native stack. Private input is already erased and concealed above.
+    if revealing { dismissWithGroundCover() }
   }
 
   private func applyPhaseCopy() {

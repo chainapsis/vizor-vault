@@ -930,15 +930,17 @@ final class IOSRecoveryViewController: UIViewController {
           self.completeIfReady()
         }
       } else if self.disappearanceStarted { self.completeIfReady() }
-      else {
+      else if let presenter = self.presentingViewController {
         if self.returnCover == nil { self.returnCover = IOSNativeReturnMotion.install(over: self) }
-        self.dismiss(animated: false) {
+        // Dismiss recovery and its already-concealed PIN child together. A
+        // child-only dismissal would reveal the intermediate recovery view.
+        presenter.dismiss(animated: false) {
           IOSNativeReturnMotion.revealFlutter(behind: self.returnCover)
           self.returnCover = nil
           self.disappeared = true
           self.completeIfReady()
         }
-      }
+      } else { self.completeIfReady() }
     }
   }
   private func mutate(_ action: () throws -> Void) {

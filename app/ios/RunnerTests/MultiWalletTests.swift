@@ -3540,6 +3540,77 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(returnedToWords, 0)
   }
 
+  func testRecoveryCompletionConcealsPINUntilItsParentCloses() throws {
+    let owner = try IOSVaultStorageGate().reserveOwner()
+    defer { owner.close() }
+    let ready = expectation(description: "recovery PIN ready")
+    let confirm = expectation(description: "recovery confirm ready")
+    let accepted = expectation(description: "accepted draft result scheduled")
+    let held = expectation(description: "parent owns the still-concealed child during cleanup")
+    let finished = expectation(description: "parent closes the entire native presentation")
+    let worker = DispatchQueue(label: "recovery-one-return-cover")
+    var paused = false
+    defer { if paused { worker.resume() } }
+    var pin: IOSWalletPINViewController!
+    let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .first { $0.activationState == .foregroundActive }!
+    let previous = scene.windows.first { $0.isKeyWindow }
+    let window = UIWindow(windowScene: scene)
+    let root = UIViewController(), parent = UIViewController()
+    window.rootViewController = root
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true; previous?.makeKey() }
+    root.present(parent, animated: false)
+    let committer = IOSMultiWalletRecoveryCommitter(
+      storageOwner: owner, worker: worker,
+      presentPIN: { purpose, feedback, completion in
+        pin = IOSWalletPINViewController(purpose: purpose, feedback: feedback, completion: completion)
+        pin.testDisplaySafety = { true }
+        pin.testPhaseChanged = { next, _ in if next == .confirm { confirm.fulfill() } }
+        parent.present(pin, animated: false)
+        ready.fulfill()
+        return pin
+      }, prepareStore: {},
+      addDraft: { _, _, _, current in
+        XCTAssertTrue(current())
+        worker.suspend()
+        paused = true
+        accepted.fulfill()
+        return IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: Data())
+      }, cleanupLock: {}, abortDraft: { _ in XCTFail("Successful draft was already consumed"); return 0 })
+    let answers = [UInt8](repeating: 5, count: 6)
+    XCTAssertTrue(answers.withUnsafeBytes {
+      committer.protectRecovery(token: VaultNativeToken(), answers: $0,
+        deadline: IOSMonotonicClock.now() + 30) { result in
+        if case .failure = result { XCTFail("Expected successful recovery") }
+        root.dismiss(animated: false) { finished.fulfill() }
+      }
+    })
+    wait(for: [ready], timeout: 1)
+    let visibleDeadline = Date().addingTimeInterval(1)
+    while pin.testShieldVisible && Date() < visibleDeadline {
+      RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+    XCTAssertFalse(pin.testShieldVisible, "Start with the actually visible PIN, not its entry cover")
+    XCTAssertTrue(pin.presentingViewController === parent)
+    enter([1, 2, 3, 4, 5, 6], in: pin)
+    wait(for: [confirm], timeout: 1)
+    enter([1, 2, 3, 4, 5, 6], in: pin)
+    wait(for: [accepted], timeout: 1)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+      XCTAssertTrue(pin.testShieldVisible, "Private content conceals before accepted cleanup")
+      XCTAssertTrue(parent.presentedViewController === pin,
+        "No child dismiss/reveal may expose the intermediate recovery screen")
+      XCTAssertTrue(root.presentedViewController === parent)
+      held.fulfill()
+    }
+    wait(for: [held], timeout: 1)
+    worker.resume()
+    paused = false
+    wait(for: [finished], timeout: 2)
+    XCTAssertNil(root.presentedViewController)
+  }
+
   func testRecoveryBackDuringAcceptedDraftWorkerKeepsTheDraftAndCompletes() throws {
     let gate = IOSVaultStorageGate()
     let owner = try gate.reserveOwner()
