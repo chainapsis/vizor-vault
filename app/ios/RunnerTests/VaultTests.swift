@@ -4521,6 +4521,11 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(vault_viewing_status(), 0)
     XCTAssertEqual(keychain.readPolicies.count, readsBeforeUnlock + 1)
 
+    let unlockPINReturned = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { presenter.presentedViewController == nil }
+    }, evaluatedWith: presenter)
+    wait(for: [unlockPINReturned], timeout: 2)
+
     let phraseAuthorized = expectation(description: "selected phrase reauthorization completed")
     var revealedWords: IOSPhraseWords?
     onMain {
@@ -5701,14 +5706,11 @@ final class VaultTests: XCTestCase {
       bridge.didBecomeActive()
       messenger.call("launchPhraseView", arguments: ["version": true, "id": id]) { XCTAssertEqual(($0 as? FlutterError)?.code, "invalid_argument") }
       messenger.call("launchPhraseView", arguments: ["version": 1, "id": id]) { response in
-        let error = response as? FlutterError
-        XCTAssertEqual(error?.code, "vault_cancelled")
-        XCTAssertEqual(error?.message, "Phrase viewing was cancelled.")
-        let details = error?.details as? [String: Any]
-        XCTAssertEqual(Set(details?.keys.map { $0 } ?? []), ["version", "phase", "reason"])
-        XCTAssertEqual(details?["version"] as? Int, 1)
-        XCTAssertEqual(details?["phase"] as? String, "phrase-presentation")
-        XCTAssertEqual(details?["reason"] as? String, "cancelled")
+        let cancelled = response as? [String: Any]
+        XCTAssertEqual(Set(cancelled?.keys.map { $0 } ?? []), ["version", "id", "status"])
+        XCTAssertEqual(cancelled?["version"] as? Int, 1)
+        XCTAssertEqual(cancelled?["id"] as? String, id)
+        XCTAssertEqual(cancelled?["status"] as? String, "cancelled")
         XCTAssertNil(presenter.presentedViewController); XCTAssertFalse(bridge.hasPrivatePresentation); XCTAssertFalse(coordinator.isBusy)
         closed.fulfill()
       }
@@ -7650,8 +7652,14 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(keychain.readPolicies.last?.hasAccessControl, false)
       XCTAssertThrowsError(try store.selectedPresentation(),
         "A terminal corrupt Root64 read must leave no selected wallet")
-      XCTAssertNil(firstController.presentingViewController,
-        "A Root64 read failure must not present a second PIN keypad")
+      let pinReturned = expectation(for: NSPredicate { _, _ in
+        self.onMainValue { firstController.presentingViewController == nil }
+      }, evaluatedWith: firstController)
+      wait(for: [pinReturned], timeout: 2)
+      onMain {
+        XCTAssertNil(presenter.presentedViewController,
+          "A Root64 read failure must not present a second PIN keypad")
+      }
       do { let observation = try gate.acquireObservation(); observation.close() }
       catch { XCTFail("Terminal Root64 failure did not release storage admission: \(error)") }
       onMain {
@@ -7809,9 +7817,11 @@ final class VaultTests: XCTestCase {
           }
           let controller = IOSWalletPINViewController(
             purpose: purpose, feedback: feedback, completion: completion)
-          let shown = recoveryPINs.isEmpty ? firstPIN : confirmedPIN
+          controller.testPhaseChanged = { nextPurpose, _ in
+            if nextPurpose == .confirm { confirmedPIN.fulfill() }
+          }
           recoveryPINs.append(controller)
-          setupPresenter.present(controller, animated: false) { shown.fulfill() }
+          setupPresenter.present(controller, animated: false) { firstPIN.fulfill() }
           return controller
         }, completion: { result in
           XCTAssertNil(result.failure)
@@ -7837,7 +7847,7 @@ final class VaultTests: XCTestCase {
     wait(for: [confirmedPIN], timeout: 2)
     enterFixturePIN(try XCTUnwrap(recoveryPINs.last))
     wait(for: [setupCompleted], timeout: 8)
-    XCTAssertEqual(recoveryPINs.count, 2)
+    XCTAssertEqual(recoveryPINs.count, 1)
     XCTAssertEqual(store.observation().state, .locked)
     let protectedReadsAfterSetup = rootKeychain.readPolicies.count
 
@@ -7847,7 +7857,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(
       (opened?["inventory"] as? [String: Any])?["state"] as? String,
       "locked")
-    XCTAssertEqual(recoveryPINs.count, 2,
+    XCTAssertEqual(recoveryPINs.count, 1,
       "Inspecting the selected wallet must not present another numeric PIN")
     XCTAssertEqual(bridgePresenterRequests, 0,
       "The already-selected OPENED path must not request an unlock presenter")
@@ -9252,7 +9262,11 @@ final class VaultTests: XCTestCase {
       ["version": 1, "id": context.id]) as? [String: Any]
     XCTAssertEqual(closed?["status"] as? String, "closed")
     wait(for: [replied], timeout: 8)
-    XCTAssertEqual((response as? FlutterError)?.code, "vault_cancelled")
+    let cancelled = response as? [String: Any]
+    XCTAssertEqual(Set(cancelled?.keys.map { $0 } ?? []), ["version", "id", "status"])
+    XCTAssertEqual(cancelled?["version"] as? Int, 1)
+    XCTAssertEqual(cancelled?["id"] as? String, context.id)
+    XCTAssertEqual(cancelled?["status"] as? String, "cancelled")
     XCTAssertFalse(context.bridge.hasPhrasePresentation)
     XCTAssertFalse(context.coordinator.isBusy)
     XCTAssertEqual(context.sessions.cancellations, 1)
@@ -10536,6 +10550,15 @@ final class VaultTests: XCTestCase {
           }
           let keypad = IOSWalletPINViewController(
             purpose: purpose, feedback: feedback, completion: completion)
+          keypad.testPhaseChanged = { [weak keypad] nextPurpose, _ in
+            guard nextPurpose == .confirm, let keypad else { return }
+            for digit in 1...6 {
+              let key = NativeRecoveryTestUI.descendants(keypad.view).compactMap { $0 as? UIButton }
+                .first { $0.title(for: .normal) == String(digit) }
+              XCTAssertNotNil(key)
+              key?.sendActions(for: .touchUpInside)
+            }
+          }
           recovery.present(keypad, animated: false) {
             // Fixed public fixture PIN, through the real native controls only.
             for digit in 1...6 {
