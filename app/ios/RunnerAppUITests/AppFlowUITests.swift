@@ -939,7 +939,8 @@ final class AppFlowUITests: XCTestCase {
       return
     }
     tap(identifier: "vault.settings.network.testnet_option")
-    authenticate("Allow")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists,
+      "Network selection must not request OS authentication")
     let switched = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       guard let row = self.resolvedAction(identifier: "vault.settings.network",
                                          ownerScreen: "vault.screen.settings") else { return false }
