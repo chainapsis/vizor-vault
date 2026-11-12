@@ -406,7 +406,7 @@ open class MainActivity : FlutterActivity() {
         }
         walletLockDraining.set(true)
         val locked = try {
-            lifecycleWalletLock()
+            admission.lockIfCurrent(ticket, lifecycleWalletLock) ?: return
         } catch (_: Exception) {
             admission.complete(ticket, false)
             walletLockDraining.set(true)
@@ -430,7 +430,11 @@ open class MainActivity : FlutterActivity() {
             val deadline=lifecycleWalletLockNow()+120_000
             val clean=runCatching{
                 var complete=false
-                while(!complete&&lifecycleWalletLockNow()<deadline){lifecycleWalletLockPause(10);complete=lifecycleWalletLock()}
+                while (!complete && lifecycleWalletLockNow() < deadline) {
+                    lifecycleWalletLockPause(10)
+                    complete = admission.lockIfCurrent(ticket, lifecycleWalletLock)
+                        ?: return@runCatching false
+                }
                 complete
             }.getOrDefault(false)
             val accepted = admission.complete(ticket, clean)

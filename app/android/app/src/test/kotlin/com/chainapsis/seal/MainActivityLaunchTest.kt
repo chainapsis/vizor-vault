@@ -199,6 +199,61 @@ class MainActivityLaunchTest {
         }
     }
 
+    @Test fun abandonedRunningWorkerCannotLockTheSuccessorSelection() {
+        assertFalse(AndroidWalletLockAdmission.process.isDraining())
+        val old = Robolectric.buildActivity(MainActivity::class.java).get()
+        old.setContentView(android.widget.FrameLayout(old))
+        val executor = ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(old, "probeExecutor")
+        val paused = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val successorSelected = java.util.concurrent.atomic.AtomicBoolean(false)
+        old.lifecycleWalletLock = {
+            if (calls.incrementAndGet() == 1) false else {
+                successorSelected.set(false)
+                true
+            }
+        }
+        old.lifecycleWalletLockPause = {
+            paused.countDown()
+            // Model interruption just after a native worker's pause returns.
+            // Interrupting sleep is not an ownership fence for the next call.
+            while (release.count > 0) {
+                try { release.await() } catch (_: InterruptedException) { }
+            }
+        }
+        val lock = MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle")
+            .apply { isAccessible = true }
+        val shutdown = MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner")
+            .apply { isAccessible = true }
+        val retry = MainActivity::class.java.getDeclaredMethod("retryWalletLockOnForeground")
+            .apply { isAccessible = true }
+        val next = Robolectric.buildActivity(MainActivity::class.java).get()
+        next.setContentView(android.widget.FrameLayout(next))
+        next.lifecycleWalletLock = { true }
+        try {
+            lock.invoke(old)
+            assertTrue(paused.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            shutdown.invoke(old)
+            retry.invoke(next)
+            assertFalse(AndroidWalletLockAdmission.process.isDraining())
+            successorSelected.set(true)
+            release.countDown()
+            assertTrue(executor.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS))
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals("A retired worker must not issue another native Lock", 1, calls.get())
+            assertTrue(successorSelected.get())
+        } finally {
+            release.countDown()
+            if (!executor.isShutdown) shutdown.invoke(old)
+            shutdown.invoke(next)
+            AndroidWalletLockAdmission.process.begin()?.let {
+                AndroidWalletLockAdmission.process.complete(it, true)
+            }
+            AndroidViewingBootstrapState.removed()
+        }
+    }
+
     @Test fun persistentLifecycleLockFailureKeepsOpaqueCoverAndShowsExistingReopenGuidance() {
         assertFalse(AndroidWalletLockAdmission.process.isDraining())
         AndroidViewingBootstrapState.ready()

@@ -155,6 +155,11 @@ internal class WalletLockAdmission {
         }
     }
 
+    /** A retired worker cannot issue a process-wide Lock against a new selection. */
+    fun lockIfCurrent(ticket: Ticket, nativeLock: () -> Boolean): Boolean? = synchronized(lock) {
+        if (draining !== ticket || !inFlight) null else nativeLock()
+    }
+
     fun complete(ticket: Ticket, succeeded: Boolean): Boolean = synchronized(lock) {
         if (draining !== ticket) {
             return@synchronized false
