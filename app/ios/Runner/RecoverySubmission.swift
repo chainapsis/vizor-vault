@@ -59,6 +59,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   private var started = false
   private var running = false
   private var closed = false
+  private var deferredPINFailure: IOSVaultFailure?
 
   init(
     store: IOSMultiWalletStore,
@@ -164,7 +165,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     waitingForPasscodeResume = false
     firstPIN?.erase(); firstPIN = nil
     do {
-      let controller = try presentPIN(.set, feedback) { [weak self] result in
+      let controller = try presentPINPhase(.set, feedback) { [weak self] result in
         guard let self else { return }
         switch result {
         case .failure(.cancelled) where self.lifetime.isCurrent:
@@ -183,14 +184,18 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     precondition(Thread.isMainThread)
     guard lifetime.isCurrent, let firstPIN else { finish(.failure(.cancelled)); return }
     do {
-      let controller = try presentPIN(.confirm, .none) { [weak self, weak firstPIN] result in
-        guard let self else { return }
-        switch result {
-        case .failure(.cancelled) where self.lifetime.isCurrent:
+      let controller = try presentPINPhase(
+        .confirm, .none,
+        phaseBackAction: { [weak self] in
+          guard let self, self.lifetime.isCurrent, !self.running else { return }
           self.firstPIN?.erase()
           self.firstPIN = nil
           self.presentSetPIN()
-        case .failure(let failure): self.finish(.failure(failure))
+        }
+      ) { [weak self, weak firstPIN] result in
+        guard let self else { return }
+        switch result {
+        case .failure(let failure): self.deferPINFailureOrFinish(failure)
         case .success(let confirmation):
           guard let firstPIN, firstPIN.matches(confirmation) else {
             confirmation.erase(); self.presentSetPIN(); return
@@ -235,9 +240,49 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     }
   }
 
+  private func presentPINPhase(
+    _ purpose: IOSWalletPINPurpose,
+    _ feedback: IOSWalletPINFeedback,
+    phaseBackAction: (() -> Void)? = nil,
+    completion: @escaping IOSWalletPINViewController.Completion
+  ) throws -> IOSWalletPINViewController {
+    if let pinController {
+      pinController.replace(
+        purpose: purpose, feedback: feedback,
+        phaseBackAction: phaseBackAction, completion: completion)
+      return pinController
+    }
+    let controller = try presentPIN(purpose, feedback, completion)
+    if phaseBackAction != nil {
+      controller.replace(
+        purpose: purpose, feedback: feedback,
+        phaseBackAction: phaseBackAction, completion: completion)
+    }
+    return controller
+  }
+
+  private func deferPINFailureOrFinish(_ failure: IOSVaultFailure) {
+    precondition(Thread.isMainThread)
+    guard running else { finish(.failure(failure)); return }
+    deferredPINFailure = failure
+    lifetime.revoke()
+  }
+
   private func checkedAvailability(_ result: AdditionCheck) {
     precondition(Thread.isMainThread)
     running = false
+    if !lifetime.isCurrent, let deferredPINFailure {
+      self.deferredPINFailure = nil
+      switch result {
+      case .completed(let value) where value.outcome == .ok:
+        finish(.success(()))
+      case .failed(.storage):
+        finish(.failure(.storage))
+      default:
+        finish(.failure(deferredPINFailure))
+      }
+      return
+    }
     switch result {
     case .completed(let value) where value.outcome == .ok:
       finish(.success(()))
@@ -297,6 +342,8 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     terminal = nil
     let waiters = cleanupWaiters
     cleanupWaiters.removeAll()
+    pinController?.finishPresentation()
+    pinController = nil
     worker.async { [cleanupLock, abortDraft] in
       var cleanupOK = true
       if !consumed, let current = token {

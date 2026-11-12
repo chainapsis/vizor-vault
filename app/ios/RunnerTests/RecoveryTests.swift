@@ -318,7 +318,7 @@ final class NativeRecoveryTestUI {
   }
 }
 
-private final class ManualRecoveryCommitter: IOSRecoveryCommitter {
+final class ManualRecoveryCommitter: IOSRecoveryCommitter {
   var accept = true
   var token: VaultNativeToken?
   var submitted: ((Result<Void, IOSVaultFailure>) -> Void)?
@@ -361,7 +361,7 @@ private final class ManualRecoveryCommitter: IOSRecoveryCommitter {
   }
 }
 
-private final class RecoveryFaultNative: IOSRecoveryNative {
+final class RecoveryFaultNative: IOSRecoveryNative {
   private let direct = IOSDirectRecoveryNative()
   var abortStatus: UInt32?
   var resetSucceeds = true

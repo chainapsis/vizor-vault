@@ -64,6 +64,7 @@ class RecoveryInstrumentation : Instrumentation() {
         OPEN_SETTINGS("vault.action.open_settings"),
         CONNECTION_SETTINGS("vault.connection_settings.open"),
     }
+    private var nativeMotionProfile: String? = null
     private var polishProfile: String? = null
     private var nativeRemoveControls: String? = null
     private var polishCredential = false
@@ -127,6 +128,9 @@ class RecoveryInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         val lane = arguments?.getString("lane")
+        nativeMotionProfile = arguments?.getString("nativeMotionProfile")?.also {
+            check(it in setOf("light", "dark", "reduced-light", "reduced-dark"))
+        }
         nativeRemoveControls = arguments?.getString("nativeRemoveControls")?.also { check(it in setOf("light", "dark")) }
         if (lane == "walkthrough-r3") {
             walkthroughCase = arguments.getString("walkthroughCase")
@@ -318,6 +322,10 @@ class RecoveryInstrumentation : Instrumentation() {
             return
         }
         try {
+            nativeMotionProfile?.let {
+                runNativeMotionCatalog(it, report)
+                return
+            }
             polishProfile?.let {
                 if (polishCredential) runPolishCredentialCatalog(it, report) else runPolishCatalog(it, report)
                 return
@@ -7813,6 +7821,19 @@ class RecoveryInstrumentation : Instrumentation() {
                 bitmap.recycle()
             }
         }
+    }
+
+    /** Continuous host-framebuffer recording; no FLAG_SECURE exception or product entry point. */
+    private fun runNativeMotionCatalog(profile: String, report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        AppAppearance.write(targetContext, if (profile.endsWith("dark")) AppAppearance.Theme.DARK else AppAppearance.Theme.LIGHT)
+        val activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+        Thread.sleep(1200)
+        NativeMotionCaptureCatalog(this, activity, profile).run()
+        report.putBoolean("nativeMotionCompleted", true)
+        finish(Activity.RESULT_OK, report)
     }
 
     private fun runPolishCatalog(profile: String, report: Bundle) {

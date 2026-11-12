@@ -79,8 +79,10 @@ internal class AndroidWalletFlow(
                 if (!terminal) finish(result.map { AndroidWalletFlowOutcome.SETUP })
             }
         } else null
+        var step = kind
         val next = WalletPasscodeOverlay(activity, screen, { pin, reply ->
-            coordinator.walletAction(kind, pin, authorization) { result ->
+            val submittedStep = step
+            coordinator.walletAction(submittedStep, pin, authorization) { result ->
                 val packet = result.getOrNull()
                 if (packet == null) {
                     reply(
@@ -99,7 +101,7 @@ internal class AndroidWalletFlow(
                     val wait = bytes.long
 
                     val token = ByteArray(32).also(bytes::get)
-                    if (kind == 3 && (terminal || closing)) {
+                    if (submittedStep == 3 && (terminal || closing)) {
                         worker.execute {
                             try {
                                 WalletNative.cancel(token)
@@ -134,10 +136,9 @@ internal class AndroidWalletFlow(
                 return@WalletPasscodeOverlay
             }
             result.getOrNull()?.fill(0)
-            if (result.isSuccess && kind == 3 && !closing) {
-                show(4)
-            } else finish(result.map { AndroidWalletFlowOutcome.COMPLETED })
-        }, walletName, setupCompletion)
+            finish(result.map { AndroidWalletFlowOutcome.COMPLETED })
+        }, walletName, setupCompletion,
+            oldPasscodeAccepted = if (kind == 3) { { step = 4 } } else null)
         overlay = next
         next.present(activity.findViewById<ViewGroup>(android.R.id.content))
     }

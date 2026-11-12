@@ -134,11 +134,21 @@ internal class NativeVizorTitle(
 internal object NativeEntryMotion {
     const val DURATION_MS = 200L
     const val RETURN_DURATION_MS = 220L
+    const val BODY_DURATION_MS = 140L
+    private val bodies = java.util.WeakHashMap<ViewGroup, List<View>>()
+    private val returns = java.util.WeakHashMap<ViewGroup, View>()
     private val reveals = java.util.WeakHashMap<ViewGroup, Any>()
     private val pendingDraws = java.util.WeakHashMap<ViewGroup, ViewTreeObserver.OnDrawListener>()
 
     fun showContent(root: ViewGroup) {
         cancel(root)
+        // The incoming opaque root replaces only this helper's public cover.
+        (root.parent as? ViewGroup)?.let { parent ->
+            returns.remove(parent)?.let { cover ->
+                cover.animate().cancel()
+                parent.removeView(cover)
+            }
+        }
         val motionEnabled = ValueAnimator.areAnimatorsEnabled()
         val token = Any()
         reveals[root] = token
@@ -184,9 +194,35 @@ internal object NativeEntryMotion {
         root.viewTreeObserver.addOnDrawListener(observer)
     }
 
+    /** Replace public phase text immediately; input and native work do not await the fade. */
+    fun changeBody(root: ViewGroup, views: List<View>, update: () -> Unit) {
+        bodies.remove(root)?.forEach { it.animate().cancel(); it.alpha = 1f }
+        update()
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            views.forEach { it.alpha = 1f }
+            return
+        }
+        bodies[root] = views
+        views.forEach {
+            it.animate().cancel()
+            it.alpha = 0f
+            it.animate().setDuration(BODY_DURATION_MS)
+        }
+        root.postOnAnimation {
+            if (bodies[root] !== views || !root.isAttachedToWindow || root.visibility != View.VISIBLE) return@postOnAnimation
+            views.forEach { view ->
+                view.animate().alpha(1f).setDuration(BODY_DURATION_MS)
+                    .setInterpolator(DecelerateInterpolator()).withEndAction {
+                        if (bodies[root] === views) bodies.remove(root)
+                    }.start()
+            }
+        }
+    }
+
     /** Called before replacing/removing content; no outgoing view is retained to animate dismissal. */
     fun cancel(root: ViewGroup) {
         reveals.remove(root)
+        bodies.remove(root)?.forEach { it.animate().cancel(); it.alpha = 1f }
         pendingDraws.remove(root)?.let { observer ->
             if (root.viewTreeObserver.isAlive) root.viewTreeObserver.removeOnDrawListener(observer)
         }
@@ -212,20 +248,39 @@ internal object NativeEntryMotion {
         return nativeVizorPrivacyCover(root.context).also { cover ->
             parent.addView(cover, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            returns.put(parent, cover)?.let { previous ->
+                previous.animate().cancel()
+                parent.removeView(previous)
+            }
         }
     }
 
     fun revealFlutter(cover: View?) {
         cover ?: return
+        val parent = cover.parent as? ViewGroup ?: return
+        if (returns[parent] !== cover) return
         if (!ValueAnimator.areAnimatorsEnabled()) {
-            (cover.parent as? ViewGroup)?.removeView(cover)
+            returns.remove(parent)
+            parent.removeView(cover)
             return
         }
         cover.animate().cancel()
-        cover.animate().alpha(0f).setDuration(RETURN_DURATION_MS)
-            .setInterpolator(DecelerateInterpolator()).withEndAction {
-                (cover.parent as? ViewGroup)?.removeView(cover)
-            }.start()
+        cover.animate().setDuration(RETURN_DURATION_MS)
+        // Terminal delivery/cleanup has already run. Start only the visual
+        // reveal on a subsequent frame, without retaining the private surface.
+        cover.postOnAnimation {
+            if (returns[parent] !== cover || cover.parent !== parent) return@postOnAnimation
+            if (!cover.isAttachedToWindow || cover.windowVisibility != View.VISIBLE) {
+                returns.remove(parent)
+                parent.removeView(cover)
+                return@postOnAnimation
+            }
+            cover.animate().alpha(0f).setDuration(RETURN_DURATION_MS)
+                .setInterpolator(DecelerateInterpolator()).withEndAction {
+                    if (returns[parent] === cover) returns.remove(parent)
+                    parent.removeView(cover)
+                }.start()
+        }
     }
 }
 

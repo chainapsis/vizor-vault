@@ -53,14 +53,27 @@ enum IOSWalletPINFeedback: Equatable {
 /// text field, String, MethodChannel payload, restoration state or diagnostic.
 final class IOSWalletPINViewController: UIViewController {
   typealias Completion = (Result<IOSWalletPIN, IOSVaultFailure>) -> Void
-  private let purpose: IOSWalletPINPurpose
-  private let walletName: String?
-  private let feedback: IOSWalletPINFeedback
+  static let phaseDuration: TimeInterval = 0.14
+  private var purpose: IOSWalletPINPurpose
+  private var walletName: String?
+  private var feedback: IOSWalletPINFeedback
   private var completion: Completion?
+  private var inFlightCancellation: Completion?
+  private var phaseBackAction: (() -> Void)?
   private var setupAction: (() -> Void)?
-  private let pin = IOSWalletPIN()
+  private var pin = IOSWalletPIN()
   private let shield = UIView()
   private let indicators = UIStackView()
+  private let header = UIStackView()
+  private let back = UIButton(type: .custom)
+  private lazy var titleLabel = IOSNativeTextLabel(size: 15, weight: "Medium", lineHeight: 20)
+  private lazy var promptLabel = IOSNativeTitleLabel(size: 28)
+  private lazy var detailLabel = IOSNativeTextLabel(size: 16, weight: "Regular", lineHeight: 24)
+  private let setup = UIButton(type: .system)
+  private let scroll = UIScrollView()
+  private let keypadArea = UIStackView()
+  private let entryAppearance = IOSNativeEntryAppearance()
+  private var phaseAnimator: UIViewPropertyAnimator?
   // Construct font-bearing views only after viewDidLoad registers the bundled
   // UIKit fonts. Cold unlock can be the first native controller in the process.
   private lazy var feedbackLabel = IOSNativeTextLabel(
@@ -70,9 +83,16 @@ final class IOSWalletPINViewController: UIViewController {
   private var countdownDeadline: TimeInterval?
   private var observers: [NSObjectProtocol] = []
   private var closed = false
+  private var acceptingInput = true
   private weak var attachedScene: UIWindowScene?
   #if DEBUG
   var testDisplaySafety: (() -> Bool)?
+  var testPhaseChanged: ((IOSWalletPINPurpose, IOSWalletPINFeedback) -> Void)?
+  var testPhasePurpose: IOSWalletPINPurpose { purpose }
+  var testPhaseFeedback: IOSWalletPINFeedback { feedback }
+  var testPhaseContent: [UIView] { [scroll] }
+  var testStationaryPhaseChrome: [UIView] { [header, keypadArea] }
+  var testShieldVisible: Bool { !shield.isHidden }
   #endif
 
   init(
@@ -80,12 +100,14 @@ final class IOSWalletPINViewController: UIViewController {
     walletName: String? = nil,
     feedback: IOSWalletPINFeedback = .none,
     setupAction: (() -> Void)? = nil,
+    phaseBackAction: (() -> Void)? = nil,
     completion: @escaping Completion
   ) {
     self.purpose = purpose
     self.walletName = walletName
     self.feedback = feedback
     self.setupAction = purpose == .unlock ? setupAction : nil
+    self.phaseBackAction = purpose == .confirm ? phaseBackAction : nil
     self.completion = completion
     super.init(nibName: nil, bundle: nil)
     // A PIN covers its owning recovery/removal controller without dismissing it.
@@ -104,44 +126,30 @@ final class IOSWalletPINViewController: UIViewController {
       return
     }
     view.accessibilityViewIsModal = true
-    let header = UIStackView()
     header.axis = .horizontal
     header.alignment = .bottom
     header.translatesAutoresizingMaskIntoConstraints = false
-    let leading: UIView
-    if purpose == .unlock {
-      let spacer = UIView()
-      spacer.isAccessibilityElement = false
-      spacer.widthAnchor.constraint(equalToConstant: 44).isActive = true
-      leading = spacer
-    } else {
-      let back = UIButton(type: .custom)
-      back.setImage(IOSVaultIcon.back.image, for: .normal)
-      back.imageView?.contentMode = .scaleAspectFit
-      back.imageView?.widthAnchor.constraint(equalToConstant: 20).isActive = true
-      back.imageView?.heightAnchor.constraint(equalToConstant: 20).isActive = true
-      back.tintColor = IOSRecoveryStyle.buttonFill
-      back.accessibilityLabel = IOSNativeCopy.walletPINBack
-      back.accessibilityIdentifier = "native.wallet.pin.back"
-      back.addAction(
-        UIAction { [weak self] _ in self?.finish(.failure(.cancelled)) },
-        for: .touchUpInside)
-      back.widthAnchor.constraint(equalToConstant: 44).isActive = true
-      back.heightAnchor.constraint(equalToConstant: 44).isActive = true
-      leading = back
-    }
-    let title = IOSNativeTextLabel(size: 15, weight: "Medium", lineHeight: 20)
-    title.text = purpose.title
-    title.textAlignment = .center
-    title.textColor = IOSRecoveryStyle.secondary
+    back.setImage(IOSVaultIcon.back.image, for: .normal)
+    back.imageView?.contentMode = .scaleAspectFit
+    back.imageView?.widthAnchor.constraint(equalToConstant: 20).isActive = true
+    back.imageView?.heightAnchor.constraint(equalToConstant: 20).isActive = true
+    back.tintColor = IOSRecoveryStyle.buttonFill
+    back.accessibilityLabel = IOSNativeCopy.walletPINBack
+    back.accessibilityIdentifier = "native.wallet.pin.back"
+    back.addAction(
+      UIAction { [weak self] _ in self?.requestBack() },
+      for: .touchUpInside)
+    back.widthAnchor.constraint(equalToConstant: 44).isActive = true
+    back.heightAnchor.constraint(equalToConstant: 44).isActive = true
+    titleLabel.textAlignment = .center
+    titleLabel.textColor = IOSRecoveryStyle.secondary
     let balance = UIView()
     balance.widthAnchor.constraint(equalToConstant: 44).isActive = true
-    header.addArrangedSubview(leading)
-    header.addArrangedSubview(title)
+    header.addArrangedSubview(back)
+    header.addArrangedSubview(titleLabel)
     header.addArrangedSubview(balance)
     view.addSubview(header)
 
-    let scroll = UIScrollView()
     scroll.alwaysBounceVertical = false
     scroll.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(scroll)
@@ -152,24 +160,13 @@ final class IOSWalletPINViewController: UIViewController {
     column.translatesAutoresizingMaskIntoConstraints = false
     scroll.addSubview(column)
 
-    let prompt = IOSNativeTitleLabel(size: 28)
-    prompt.text = purpose.prompt
-    prompt.textAlignment = .center
-    column.addArrangedSubview(prompt)
-    let detailText = purpose == .delete
-      ? IOSNativeCopy.walletPINDeleteDetail(
-        walletName: walletName.flatMap { $0.isEmpty ? nil : $0 }
-          ?? IOSNativeCopy.walletPINDefaultWalletName)
-      : purpose.detail
-    if let detailText {
-      let detail = IOSNativeTextLabel(size: 16, weight: "Regular", lineHeight: 24)
-      detail.text = detailText
-      detail.textAlignment = .center
-      detail.textColor = IOSRecoveryStyle.secondary
-      detail.numberOfLines = 0
-      detail.widthAnchor.constraint(lessThanOrEqualToConstant: 310).isActive = true
-      column.addArrangedSubview(detail)
-    }
+    promptLabel.textAlignment = .center
+    column.addArrangedSubview(promptLabel)
+    detailLabel.textAlignment = .center
+    detailLabel.textColor = IOSRecoveryStyle.secondary
+    detailLabel.numberOfLines = 0
+    detailLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 310).isActive = true
+    column.addArrangedSubview(detailLabel)
 
     indicators.axis = .horizontal
     indicators.alignment = .center
@@ -236,23 +233,21 @@ final class IOSWalletPINViewController: UIViewController {
     keypad.addArrangedSubview(zeroRow)
     let keypadFooter = UIView()
     keypadFooter.heightAnchor.constraint(equalToConstant: 52).isActive = true
-    if purpose == .unlock, setupAction != nil {
-      let setup = UIButton(type: .system)
-      setup.translatesAutoresizingMaskIntoConstraints = false
-      setup.setTitle(IOSNativeCopy.walletPINSetup, for: .normal)
-      setup.titleLabel?.font = IOSRecoveryStyle.font(15, "Medium")
-      setup.setTitleColor(IOSRecoveryStyle.secondary, for: .normal)
-      setup.accessibilityLabel = IOSNativeCopy.walletPINSetup
-      setup.accessibilityIdentifier = "native.wallet.pin.setup"
-      setup.addAction(UIAction { [weak self] _ in self?.requestSetup() }, for: .touchUpInside)
-      keypadFooter.addSubview(setup)
-      NSLayoutConstraint.activate([
-        setup.centerXAnchor.constraint(equalTo: keypadFooter.centerXAnchor),
-        setup.centerYAnchor.constraint(equalTo: keypadFooter.centerYAnchor),
-        setup.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-      ])
-    }
-    let keypadArea = UIStackView(arrangedSubviews: [keypad, keypadFooter])
+    setup.translatesAutoresizingMaskIntoConstraints = false
+    setup.setTitle(IOSNativeCopy.walletPINSetup, for: .normal)
+    setup.titleLabel?.font = IOSRecoveryStyle.font(15, "Medium")
+    setup.setTitleColor(IOSRecoveryStyle.secondary, for: .normal)
+    setup.accessibilityLabel = IOSNativeCopy.walletPINSetup
+    setup.accessibilityIdentifier = "native.wallet.pin.setup"
+    setup.addAction(UIAction { [weak self] _ in self?.requestSetup() }, for: .touchUpInside)
+    keypadFooter.addSubview(setup)
+    NSLayoutConstraint.activate([
+      setup.centerXAnchor.constraint(equalTo: keypadFooter.centerXAnchor),
+      setup.centerYAnchor.constraint(equalTo: keypadFooter.centerYAnchor),
+      setup.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+    ])
+    keypadArea.addArrangedSubview(keypad)
+    keypadArea.addArrangedSubview(keypadFooter)
     keypadArea.axis = .vertical
     keypadArea.spacing = 0
     keypadArea.translatesAutoresizingMaskIntoConstraints = false
@@ -283,6 +278,8 @@ final class IOSWalletPINViewController: UIViewController {
       shield.topAnchor.constraint(equalTo: view.topAnchor),
       shield.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
+    applyPhaseCopy()
+    entryAppearance.prepare([header, scroll, keypadArea], over: view)
     observers.append(NotificationCenter.default.addObserver(
       forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
     ) { [weak self] _ in self?.finish(.failure(.cancelled)) })
@@ -304,6 +301,7 @@ final class IOSWalletPINViewController: UIViewController {
     attachedScene = view.window?.windowScene
     guard displayIsSafe() else { finish(.failure(.screenCaptureActive)); return }
     shield.isHidden = true
+    entryAppearance.reveal([header, scroll, keypadArea])
     UIAccessibility.post(notification: .screenChanged, argument: indicators)
   }
 
@@ -331,12 +329,12 @@ final class IOSWalletPINViewController: UIViewController {
     return button
   }
   private func append(_ digit: UInt8) {
-    guard !closed, displayIsSafe(), pin.append(digit) else { return }
+    guard !closed, acceptingInput, displayIsSafe(), pin.append(digit) else { return }
     refreshIndicators()
-    if pin.isComplete { finish(.success(pin)) }
+    if pin.isComplete { submitPIN() }
   }
   private func removeDigit() {
-    guard !closed else { return }
+    guard !closed, acceptingInput else { return }
     pin.removeLast()
     refreshIndicators()
   }
@@ -400,11 +398,47 @@ final class IOSWalletPINViewController: UIViewController {
     countdownDeadline = nil
     pin.erase()
     shield.isHidden = false
+    entryAppearance.conceal()
+    phaseAnimator?.stopAnimation(true)
+    phaseAnimator = nil
     observers.forEach(NotificationCenter.default.removeObserver)
     observers.removeAll()
     setupAction = nil
+    phaseBackAction = nil
     completion = nil
-    dismiss(animated: false, completion: action)
+    inFlightCancellation = nil
+    action()
+    dismissWithGroundCover()
+  }
+  private func requestBack() {
+    precondition(Thread.isMainThread)
+    guard !closed else { return }
+    guard purpose == .confirm, acceptingInput, let phaseBackAction else {
+      finish(.failure(.cancelled))
+      return
+    }
+    // Confirmation Back is a phase reversal inside the same native window,
+    // not a terminal dismissal. Erase the partial secret and stop admission
+    // before notifying the owner; it either replaces this controller with Set
+    // immediately or finishes the presentation under its existing lifecycle.
+    acceptingInput = false
+    setKeypadEnabled(false)
+    pin.erase()
+    refreshIndicators()
+    self.phaseBackAction = nil
+    phaseBackAction()
+  }
+  private func submitPIN() {
+    guard !closed, acceptingInput else { return }
+    acceptingInput = false
+    setKeypadEnabled(false)
+    let submitted = pin
+    pin = IOSWalletPIN()
+    refreshIndicators()
+    let callback = completion
+    completion = nil
+    inFlightCancellation = callback
+    callback?(.success(submitted))
   }
   private func finish(_ result: Result<IOSWalletPIN, IOSVaultFailure>) {
     guard !closed else { return }
@@ -413,13 +447,127 @@ final class IOSWalletPINViewController: UIViewController {
     countdownTimer = nil
     countdownDeadline = nil
     shield.isHidden = false
+    entryAppearance.conceal()
+    phaseAnimator?.stopAnimation(true)
+    phaseAnimator = nil
     observers.forEach(NotificationCenter.default.removeObserver)
     observers.removeAll()
-    let callback = completion
+    let callback = completion ?? inFlightCancellation
     completion = nil
+    inFlightCancellation = nil
     setupAction = nil
+    phaseBackAction = nil
     if case .failure = result { pin.erase() }
-    dismiss(animated: false) { callback?(result) }
+    callback?(result)
+    dismissWithGroundCover()
+  }
+
+  func replace(
+    purpose: IOSWalletPINPurpose,
+    walletName: String? = nil,
+    feedback: IOSWalletPINFeedback,
+    setupAction: (() -> Void)? = nil,
+    phaseBackAction: (() -> Void)? = nil,
+    completion: @escaping Completion,
+    reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled
+  ) {
+    precondition(Thread.isMainThread)
+    guard !closed else {
+      completion(.failure(.inactive)); return
+    }
+    phaseAnimator?.stopAnimation(true)
+    phaseAnimator = nil
+    countdownTimer?.invalidate()
+    countdownTimer = nil
+    countdownDeadline = nil
+    pin.erase()
+    pin = IOSWalletPIN()
+    self.purpose = purpose
+    self.walletName = walletName
+    self.feedback = feedback
+    self.setupAction = purpose == .unlock ? setupAction : nil
+    self.phaseBackAction = purpose == .confirm ? phaseBackAction : nil
+    self.completion = completion
+    inFlightCancellation = nil
+    acceptingInput = true
+    applyPhaseCopy()
+    refreshIndicators()
+    beginCountdownIfNeeded()
+    #if DEBUG
+    testPhaseChanged?(purpose, feedback)
+    #endif
+    // A set/confirm or retry step is feedback inside one already-presented
+    // keypad. Keep its navigation and input chrome physically stationary;
+    // only the phase body (prompt, detail, dots, and feedback) changes.
+    let content = [scroll]
+    content.forEach { $0.layer.removeAllAnimations() }
+    guard !reduceMotion else {
+      content.forEach { $0.alpha = 1; $0.transform = .identity }
+      UIAccessibility.post(notification: .screenChanged, argument: indicators)
+      return
+    }
+    content.forEach {
+      $0.alpha = 0
+      $0.transform = CGAffineTransform(translationX: 0, y: 12)
+    }
+    let animator = UIViewPropertyAnimator(duration: Self.phaseDuration, curve: .easeOut) {
+      content.forEach { $0.alpha = 1; $0.transform = .identity }
+    }
+    phaseAnimator = animator
+    animator.addCompletion { [weak self] _ in
+      self?.phaseAnimator = nil
+      UIAccessibility.post(notification: .screenChanged, argument: self?.indicators)
+    }
+    animator.startAnimation()
+  }
+
+  func finishPresentation() {
+    precondition(Thread.isMainThread)
+    guard !closed else { return }
+    closed = true
+    acceptingInput = false
+    countdownTimer?.invalidate()
+    countdownTimer = nil
+    countdownDeadline = nil
+    pin.erase()
+    shield.isHidden = false
+    entryAppearance.conceal()
+    phaseAnimator?.stopAnimation(true)
+    phaseAnimator = nil
+    observers.forEach(NotificationCenter.default.removeObserver)
+    observers.removeAll()
+    completion = nil
+    inFlightCancellation = nil
+    setupAction = nil
+    phaseBackAction = nil
+    dismissWithGroundCover()
+  }
+
+  private func applyPhaseCopy() {
+    titleLabel.text = purpose.title
+    promptLabel.text = purpose.prompt
+    indicators.accessibilityLabel = purpose.prompt
+    let detail = purpose == .delete
+      ? IOSNativeCopy.walletPINDeleteDetail(
+        walletName: walletName.flatMap { $0.isEmpty ? nil : $0 }
+          ?? IOSNativeCopy.walletPINDefaultWalletName)
+      : purpose.detail
+    detailLabel.text = detail
+    detailLabel.isHidden = detail == nil
+    back.isHidden = purpose == .unlock
+    back.isAccessibilityElement = purpose != .unlock
+    setup.isHidden = purpose != .unlock || setupAction == nil
+    setup.isAccessibilityElement = !setup.isHidden
+    feedbackLabel.text = feedback.immediateMessage
+    setKeypadEnabled(true)
+    view.setNeedsLayout()
+    view.layoutIfNeeded()
+  }
+
+  private func dismissWithGroundCover() {
+    guard presentingViewController != nil else { return }
+    let cover = IOSNativeReturnMotion.install(over: self)
+    dismiss(animated: false) { IOSNativeReturnMotion.revealFlutter(behind: cover) }
   }
 
   func interrupt() {
@@ -501,14 +649,22 @@ final class IOSWalletPINAttemptFlow {
     generation &+= 1
     let ticket = generation
     lock.unlock()
-    let controller = IOSWalletPINViewController(
-      purpose: purpose, walletName: walletName, feedback: feedback,
-      setupAction: setupCleanup == nil ? nil : { [weak self] in
-        self?.requestSetup(ticket: ticket)
-      }
-    ) { [weak self] result in
+    let setupAction: (() -> Void)? = setupCleanup == nil ? nil : { [weak self] in
+      guard let self else { return }
+      self.requestSetup(ticket: ticket)
+    }
+    let handler: IOSWalletPINViewController.Completion = { [weak self] result in
       self?.received(result, ticket: ticket)
     }
+    if let controller {
+      controller.replace(
+        purpose: purpose, walletName: walletName, feedback: feedback,
+        setupAction: setupAction, completion: handler)
+      return
+    }
+    let controller = IOSWalletPINViewController(
+      purpose: purpose, walletName: walletName, feedback: feedback,
+      setupAction: setupAction, completion: handler)
     self.controller = controller
     do { try presenter(controller) }
     catch { finish(.failure((error as? IOSVaultFailure) ?? .inactive), ticket: ticket) }
@@ -556,7 +712,12 @@ final class IOSWalletPINAttemptFlow {
   private func received(_ result: Result<IOSWalletPIN, IOSVaultFailure>, ticket: UInt64) {
     precondition(Thread.isMainThread)
     switch result {
-    case .failure(let failure): finish(.failure(failure), ticket: ticket)
+    case .failure(let failure):
+      lock.lock()
+      let draining = !closed && generation == ticket && running
+      if draining { closed = true; generation &+= 1 }
+      lock.unlock()
+      if !draining { finish(.failure(failure), ticket: ticket) }
     case .success(let pin):
       lock.lock()
       let accepted = !closed && generation == ticket && !running
@@ -619,6 +780,7 @@ final class IOSWalletPINAttemptFlow {
     let resultWaiters = cancellationResultWaiters
     cancellationResultWaiters.removeAll()
     lock.unlock()
+    controller?.finishPresentation()
     callback?(result)
     resultWaiters.forEach { $0(result) }
     waiters.forEach { $0() }
@@ -641,6 +803,7 @@ final class IOSWalletPINAttemptFlow {
     cancellationResultWaiters.removeAll()
     lock.unlock()
     let result: Result<IOSWalletAttemptResult, IOSVaultFailure> = .failure(.cancelled)
+    controller?.finishPresentation()
     callback?(result)
     resultWaiters.forEach { $0(result) }
     waiters.forEach { $0() }
@@ -698,6 +861,7 @@ final class IOSWalletPINAttemptFlow {
     else if case .success(let value) = outcome,
             value.outcome == .ok, revokedSuccessCleanup == nil { result = .success(value) }
     else { result = .failure(.cancelled) }
+    controller?.finishPresentation()
     callback?(result)
     resultWaiters.forEach { $0(result) }
     waiters.forEach { $0() }
@@ -745,6 +909,7 @@ final class IOSWalletPINAttemptFlow {
     case .success: cancellation = .failure(.cancelled)
     case .failure(let failure): cancellation = .failure(failure)
     }
+    controller?.finishPresentation()
     resultWaiters.forEach { $0(cancellation) }
     waiters.forEach { $0() }
   }
@@ -782,6 +947,7 @@ final class IOSWalletPasscodeChangeFlow {
   private var terminal: ((Result<Void, IOSVaultFailure>) -> Void)?
   private var cleanupWaiters: [() -> Void] = []
   private var cancellationResultWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
+  private var presentedPINFailure: IOSVaultFailure?
 
   init(
     store: IOSMultiWalletStore,
@@ -852,12 +1018,20 @@ final class IOSWalletPasscodeChangeFlow {
   private func present(
     _ purpose: IOSWalletPINPurpose,
     feedback: IOSWalletPINFeedback,
+    phaseBackAction: (() -> Void)? = nil,
     handler: @escaping (Result<IOSWalletPIN, IOSVaultFailure>) -> Void
   ) {
     precondition(Thread.isMainThread)
     guard !closed else { cleanupAndFinish(.failure(.cancelled)); return }
+    if let controller {
+      controller.replace(
+        purpose: purpose, feedback: feedback,
+        phaseBackAction: phaseBackAction, completion: handler)
+      return
+    }
     let controller = IOSWalletPINViewController(
-      purpose: purpose, feedback: feedback, completion: handler)
+      purpose: purpose, feedback: feedback,
+      phaseBackAction: phaseBackAction, completion: handler)
     self.controller = controller
     do { try presenter(controller) }
     catch { cleanupAndFinish(.failure((error as? IOSVaultFailure) ?? .inactive)) }
@@ -865,7 +1039,7 @@ final class IOSWalletPasscodeChangeFlow {
 
   private func receivedOldPIN(_ result: Result<IOSWalletPIN, IOSVaultFailure>) {
     switch result {
-    case .failure(let failure): cleanupAndFinish(.failure(failure))
+    case .failure(let failure): cancelFromPresentedPIN(failure)
     case .success(let pin): run(
       pin, authorization: Data(), attempt: oldAttempt, commitsChange: false
     ) { [weak self] result in
@@ -897,7 +1071,7 @@ final class IOSWalletPasscodeChangeFlow {
     present(.set, feedback: feedback) { [weak self] result in
       guard let self else { return }
       switch result {
-      case .failure(let failure): self.cleanupAndFinish(.failure(failure))
+      case .failure(let failure): self.cancelFromPresentedPIN(failure)
       case .success(let pin): self.firstNewPIN = pin; self.presentConfirmation()
       }
     }
@@ -905,10 +1079,18 @@ final class IOSWalletPasscodeChangeFlow {
 
   private func presentConfirmation() {
     guard let firstNewPIN else { cleanupAndFinish(.failure(.cancelled)); return }
-    present(.confirm, feedback: .none) { [weak self, weak firstNewPIN] result in
+    present(
+      .confirm, feedback: .none,
+      phaseBackAction: { [weak self] in
+        guard let self else { return }
+        self.firstNewPIN?.erase()
+        self.firstNewPIN = nil
+        self.presentNewPIN()
+      }
+    ) { [weak self, weak firstNewPIN] result in
       guard let self else { return }
       switch result {
-      case .failure(let failure): self.cleanupAndFinish(.failure(failure))
+      case .failure(let failure): self.cancelFromPresentedPIN(failure)
       case .success(let confirmation):
         guard let firstNewPIN, firstNewPIN.matches(confirmation) else {
           confirmation.erase(); self.presentNewPIN(); return
@@ -970,14 +1152,29 @@ final class IOSWalletPasscodeChangeFlow {
           // Retain the exact late authorization only long enough for the common
           // cleanup path to release it, then report cancellation.
           self.authorization = value.continuation
-          self.cleanupAndFinish(.failure(.cancelled))
+          self.cleanupAndFinish(.failure(self.presentedPINFailure ?? .cancelled))
         } else if case .failure(.storage) = result {
           self.cleanupAndFinish(.failure(.storage))
         } else {
-          self.cleanupAndFinish(.failure(.cancelled))
+          self.cleanupAndFinish(.failure(self.presentedPINFailure ?? .cancelled))
         }
       }
     }
+  }
+
+  private func cancelFromPresentedPIN(_ failure: IOSVaultFailure) {
+    precondition(Thread.isMainThread)
+    lock.lock()
+    if !closed {
+      closed = true
+      generation &+= 1
+      presentedPINFailure = failure
+    }
+    let running = running
+    lock.unlock()
+    firstNewPIN?.erase()
+    firstNewPIN = nil
+    if !running { cleanupAndFinish(.failure(failure)) }
   }
 
   private func isCurrent(_ ticket: UInt64) -> Bool {
@@ -997,6 +1194,7 @@ final class IOSWalletPasscodeChangeFlow {
     let token = authorization; authorization.removeAll(keepingCapacity: false)
     lock.unlock()
     firstNewPIN?.erase(); firstNewPIN = nil
+    controller?.finishPresentation()
     worker.async {
       var cleanupOK = true
       if !token.isEmpty { do { try self.release(token) } catch { cleanupOK = false } }

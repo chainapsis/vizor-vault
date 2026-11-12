@@ -152,6 +152,81 @@ Future<void> _reachProtection(
 
 void main() {
   _homeEntryRouteTests();
+  testWidgets('wallet loading presentation waits 300ms', (tester) async {
+    final signer = _controller(ProductNative());
+    final vault = MemoryVaultService();
+    final app = AppController(signer, vaultService: vault);
+    addTearDown(() {
+      app.dispose();
+      signer.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: StorageScreen(controller: app),
+      ),
+    );
+    expect(find.text('Opening your wallet…'), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.pump(const Duration(milliseconds: 299));
+    expect(find.text('Opening your wallet…'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(find.text('Opening your wallet…'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(vault.authenticatedInspections, 0);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+  });
+
+  testWidgets('wallet loading fast return never publishes stale copy', (
+    tester,
+  ) async {
+    final signer = _controller(ProductNative());
+    final app = AppController(signer, vaultService: MemoryVaultService());
+    addTearDown(() {
+      app.dispose();
+      signer.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: StorageScreen(controller: app),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Opening your wallet…'), findsNothing);
+    await tester.pumpWidget(const MaterialApp(home: Text('Home')));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Opening your wallet…'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'wallet loading reduced motion keeps the same delay and static indicator',
+    (tester) async {
+      final signer = _controller(ProductNative());
+      final app = AppController(signer, vaultService: MemoryVaultService());
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: child!,
+          ),
+          home: StorageScreen(controller: app),
+        ),
+      );
+      expect(find.text('Opening your wallet…'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Opening your wallet…'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUp(
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),

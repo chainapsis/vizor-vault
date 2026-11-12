@@ -60,12 +60,13 @@ internal enum class WalletPasscodePurpose { UNLOCK, SET, DELETE, OLD_PASSCODE, R
  */
 internal class WalletPasscodeOverlay(
     private val activity: Activity,
-    private val purpose: WalletPasscodePurpose,
+    private var purpose: WalletPasscodePurpose,
     private val attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
     private val cancelAccepted: ((Result<Unit>) -> Unit) -> Unit,
     private val completed: (Result<ByteArray?>) -> Unit,
     private val walletName: String? = null,
     private val setupCompleted: ((Result<Unit>) -> Unit)? = null,
+    private val oldPasscodeAccepted: (() -> Unit)? = null,
 ) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
     private val style = NativeVizorStyle(context)
     private val input = WalletPasscode()
@@ -77,6 +78,7 @@ internal class WalletPasscodeOverlay(
     private val handler = Handler(Looper.getMainLooper())
     private val keys = mutableListOf<Button>()
     private var waitUntil = 0L
+    private var returnCover: View? = null
     private val title = NativeVizorTitle(context, 28f, NativeVizorTitleRole.STATUS).apply {
         gravity = Gravity.CENTER
         typeface =
@@ -210,7 +212,7 @@ internal class WalletPasscodeOverlay(
             setPadding(dp(8), dp(56), dp(8), dp(16))
         }
         body.addView(title, LinearLayout.LayoutParams(-1, -2))
-        if (purpose == WalletPasscodePurpose.SET) body.addView(
+        if (purpose == WalletPasscodePurpose.SET || purpose == WalletPasscodePurpose.OLD_PASSCODE) body.addView(
             NativeVizorText(
                 context,
                 16f,
@@ -221,6 +223,7 @@ internal class WalletPasscodeOverlay(
                     Gravity.CENTER
                 setTextColor(style.secondary)
                 description = this
+                visibility = if (purpose == WalletPasscodePurpose.SET) View.VISIBLE else View.GONE
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
         if (purpose == WalletPasscodePurpose.DELETE) body.addView(
             NativeVizorText(
@@ -394,6 +397,7 @@ internal class WalletPasscodeOverlay(
     }
 
     private fun updateTitle() {
+        description?.visibility = if (purpose == WalletPasscodePurpose.SET) View.VISIBLE else View.GONE
         description?.setText(if (first != null) R.string.native_wallet_confirm_body else R.string.native_wallet_set_body)
         title.setText(
             when {
@@ -416,7 +420,7 @@ internal class WalletPasscodeOverlay(
                     0
                 )
             refreshIndicators()
-            updateTitle()
+            NativeEntryMotion.changeBody(this, listOfNotNull(title, description, message, dots)) { updateTitle() }
             return
         }
         if (purpose == WalletPasscodePurpose.SET && !input.matches(checkNotNull(first))) {
@@ -428,7 +432,7 @@ internal class WalletPasscodeOverlay(
                 0
             )
             refreshIndicators()
-            updateTitle()
+            NativeEntryMotion.changeBody(this, listOfNotNull(title, description, message, dots)) { updateTitle() }
             return
         }
         val digits = input.copyComplete()
@@ -455,7 +459,20 @@ internal class WalletPasscodeOverlay(
                             VaultFailureCode.PASSCODE_UNAVAILABLE,
                             VaultFailureCode.PASSCODE_DELAYED,
                         )
-                    ) showFeedback(failure) else finish(result)
+                    ) {
+                        showFeedback(failure)
+                    } else if (result.isSuccess && purpose == WalletPasscodePurpose.OLD_PASSCODE && oldPasscodeAccepted != null) {
+                        // The same native owner advances to set/confirm. No
+                        // modal, cleanup callback or authorization is recreated.
+                        result.getOrNull()?.fill(0)
+                        oldPasscodeAccepted.invoke()
+                        purpose = WalletPasscodePurpose.SET
+                        NativeEntryMotion.changeBody(this, listOfNotNull(title, description, message, dots)) {
+                            message.text = ""
+                            updateTitle()
+                            enableKeys(true)
+                        }
+                    } else finish(result)
                 }
             }
         } catch (error: Exception) {
@@ -466,6 +483,12 @@ internal class WalletPasscodeOverlay(
 
     fun showFeedback(failure: VaultFailure) {
         if (!active || finished.get() || running) return
+        NativeEntryMotion.changeBody(this, listOfNotNull(title, description, message, dots)) {
+            renderFeedback(failure)
+        }
+    }
+
+    private fun renderFeedback(failure: VaultFailure) {
         input.close()
         first?.fill(0)
         first = null
@@ -514,8 +537,14 @@ internal class WalletPasscodeOverlay(
         NativeEntryMotion.showContent(this)
     }
 
+    override fun onDetachedFromWindow() {
+        NativeEntryMotion.cancel(this)
+        super.onDetachedFromWindow()
+    }
+
     /** Conceal before terminal cleanup and erase the entered digits immediately. */
     fun conceal() {
+        if (returnCover == null) returnCover = NativeEntryMotion.installFlutterReturnCover(this)
         visibility = INVISIBLE
         input.close()
         first?.fill(0)
@@ -571,7 +600,10 @@ internal class WalletPasscodeOverlay(
             view.importantForAccessibility = importance
         }
         hiddenSiblings.clear()
+        val cover = returnCover
+        returnCover = null
         if (setupDelivery == null) completed(result)
         else setupDelivery(result.map { Unit })
+        NativeEntryMotion.revealFlutter(cover)
     }
 }

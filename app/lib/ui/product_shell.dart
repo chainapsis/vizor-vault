@@ -524,61 +524,74 @@ class StorageScreen extends StatelessWidget {
           : vaultAppBar(context, title: const SizedBox.shrink()),
       body: SafeArea(
         child: VaultPage(
-          child: VaultStatusPanel(
-            centerContent: true,
-            icon: loading ? VaultGlyph.lock : VaultGlyph.shieldAlert,
-            title: loading ? ShellCopy.openingYourWallet : problem.title,
-            message: loading
-                ? ShellCopy.stayInThisAppWhileYourPhoneChecksAccess
-                : problem.description,
-            primary: loading
-                ? const Center(
-                    child: SizedBox.square(
-                      dimension: 36,
-                      child: VaultDelayedIndicator(
-                        child: CircularProgressIndicator(),
+          child: Builder(
+            builder: (context) {
+              final content = VaultStatusPanel(
+                centerContent: true,
+                icon: loading ? VaultGlyph.lock : VaultGlyph.shieldAlert,
+                title: loading ? ShellCopy.openingYourWallet : problem.title,
+                message: loading
+                    ? ShellCopy.stayInThisAppWhileYourPhoneChecksAccess
+                    : problem.description,
+                primary: loading
+                    ? Center(
+                        child: SizedBox.square(
+                          dimension: 36,
+                          child: VaultMotion.reduced(context)
+                              ? const VaultIcon(VaultGlyph.hourglass)
+                              : const CircularProgressIndicator(),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+                supplement:
+                    loading ||
+                        (controller.inventory?.recoveryEligible != true &&
+                            !problem.canInspect)
+                    ? null
+                    : VaultSurface(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Column(
+                          children: [
+                            if (controller.inventory?.recoveryEligible ==
+                                true) ...[
+                              VaultListRow(
+                                label: ShellCopy.viewRecoveryWords,
+                                semanticsIdentifier:
+                                    VaultSemanticIds.phraseEntry,
+                                showChevron: controller.canViewRecoveryWords,
+                                onTap: controller.canViewRecoveryWords
+                                    ? controller.openPhraseView
+                                    : null,
+                              ),
+                            ],
+                            if (problem.canInspect) ...[
+                              if (controller.inventory?.recoveryEligible ==
+                                  true)
+                                const Divider(height: 1),
+                              VaultListRow(
+                                label: ShellCopy.reviewRecoverySteps,
+                                semanticsIdentifier:
+                                    VaultSemanticIds.recoverySteps,
+                                onTap: controller.canOpenRecoveryGuide
+                                    ? () => controller.openRecoveryGuide(
+                                        topic: RecoveryTopic.deviceFault,
+                                      )
+                                    : null,
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
-                    ),
-                  )
-                : const SizedBox.shrink(),
-            supplement:
-                loading ||
-                    (controller.inventory?.recoveryEligible != true &&
-                        !problem.canInspect)
-                ? null
-                : VaultSurface(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Column(
-                      children: [
-                        if (controller.inventory?.recoveryEligible == true) ...[
-                          VaultListRow(
-                            label: ShellCopy.viewRecoveryWords,
-                            semanticsIdentifier: VaultSemanticIds.phraseEntry,
-                            showChevron: controller.canViewRecoveryWords,
-                            onTap: controller.canViewRecoveryWords
-                                ? controller.openPhraseView
-                                : null,
-                          ),
-                        ],
-                        if (problem.canInspect) ...[
-                          if (controller.inventory?.recoveryEligible == true)
-                            const Divider(height: 1),
-                          VaultListRow(
-                            label: ShellCopy.reviewRecoverySteps,
-                            semanticsIdentifier: VaultSemanticIds.recoverySteps,
-                            onTap: controller.canOpenRecoveryGuide
-                                ? () => controller.openRecoveryGuide(
-                                    topic: RecoveryTopic.deviceFault,
-                                  )
-                                : null,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-            supportDetails: loading
-                ? null
-                : VaultProblemDetails.content(problem),
+                supportDetails: loading
+                    ? null
+                    : VaultProblemDetails.content(problem),
+              );
+              // Delay the whole loading presentation, not just its spinner. Native
+              // work and route publication continue while the ground stays stable.
+              return loading
+                  ? VaultDelayedIndicator(reducedChild: content, child: content)
+                  : content;
+            },
           ),
         ),
       ),
