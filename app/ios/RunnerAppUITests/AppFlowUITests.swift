@@ -4399,6 +4399,12 @@ final class AppFlowUITests: XCTestCase {
     wait("Enter it again")
     flowMotionEvent("repeat-pin-ready")
     if isWalkthroughFlowMotionCapture {
+      flowMotionEvent("confirmation-back-action-start")
+      tap(identifier: "native.wallet.pin.back")
+      wait("Set a passcode")
+      flowMotionEvent("confirmation-back-to-set")
+      enterFlowMotionPIN("123456")
+      wait("Enter it again")
       flowMotionEvent("repeat-pin-wrong-action-start")
       enterFlowMotionPIN("654321")
       wait("Set a passcode")
