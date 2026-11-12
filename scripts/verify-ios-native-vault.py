@@ -90,7 +90,7 @@ ADDRESS_TESTS = [f"VaultTests/{name}()" for name in (
 
 PHRASE_TESTS = [f"VaultTests/{name}()" for name in (
     "testProtectedPhraseReadUsesFreshContextsExactOwnerAndOnlyIndividualIndices",
-    "testPhraseDenialRetiresExactOwnerWithoutReadingWordsOrReset",
+    "testPhraseRootFailureRetiresExactOwnerWithoutReadingWordsOrReset",
     "testPhraseConcealPrecedesErasureAndExactCancellation",
     "testPhraseInactiveDuringRootReadCancelsAndDrainsBeforeReactivation",
     "testPhraseBackgroundDuringAuthBlocksReplacementUntilWorkerDrainAndRejectsLateRead",

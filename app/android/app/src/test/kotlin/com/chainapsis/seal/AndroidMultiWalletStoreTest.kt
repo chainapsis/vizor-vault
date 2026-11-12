@@ -329,20 +329,295 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test
-    fun inventoryAdmitsSetupForUnusableUnclaimedRootWithoutDeletingIt() {
+    fun inventoryPreservesMalformedUnclaimedRootInsteadOfAdmittingSetup() {
         val fixture = fixture()
         val unusableRoot = ByteArray(103) { 0x41 }
         fixture.files.createRootRecord(unusableRoot)
         Files.write(fixture.files.directory.resolve("attempts.bin"), byteArrayOf(1, 2, 3))
 
-        val inventory = AndroidMultiWalletStore.inventory(
-            fixture.files,
-            fixture.keys,
-            fixture.wallet,
+        val inventory = fixture.cleanupInventory()
+
+        assertEquals(VaultInventoryState.UNAVAILABLE, inventory.state)
+        assertArrayEquals(unusableRoot, fixture.files.rootRecord())
+        fixture.close()
+    }
+
+    @Test
+    fun inventoryRetiresLegacyAuthenticatedRootWhenTheWalletDocumentIsAbsent() {
+        val fixture = fixture()
+        fixture.installRootOnly()
+        fixture.keys.useLegacyAuthenticationPolicy = true
+        val counter = fixture.files.directory.resolve("attempts.bin")
+        Files.write(counter, ByteArray(128) { 0x31 })
+        Files.setPosixFilePermissions(counter, PosixFilePermissions.fromString("rw-------"))
+        val journal = fixture.files.directory.resolve("root.prepare")
+        Files.write(
+            journal,
+            "VVMINIT1".encodeToByteArray() + byteArrayOf(1) + ByteArray(16) { 0x22 },
         )
+        Files.setPosixFilePermissions(journal, PosixFilePermissions.fromString("rw-------"))
+
+        val inventory = fixture.cleanupInventory()
 
         assertEquals(VaultInventoryState.EMPTY, inventory.state)
-        assertArrayEquals(unusableRoot, fixture.files.rootRecord())
+        assertFalse(fixture.keys.contains())
+        assertEquals(null, fixture.files.rootRecord())
+        assertEquals(WalletOrphanState.ABSENT, fixture.files.classify(false))
+        assertEquals(0, fixture.wallet.startupHintCalls)
+        fixture.close()
+    }
+
+    @Test
+    fun inventoryRetiresAnOrphanedWrappingKeyAndAttemptStateWithoutARootOrDocument() {
+        val fixture = fixture()
+        fixture.keys.install()
+        fixture.keys.useLegacyAuthenticationPolicy = true
+        val counter = fixture.files.directory.resolve("attempts.bin")
+        Files.createDirectories(fixture.files.directory)
+        Files.write(counter, ByteArray(128) { 0x31 })
+        Files.setPosixFilePermissions(counter, PosixFilePermissions.fromString("rw-------"))
+
+        val inventory = fixture.cleanupInventory()
+
+        assertEquals(VaultInventoryState.EMPTY, inventory.state)
+        assertFalse(fixture.keys.contains())
+        assertEquals(WalletOrphanState.ABSENT, fixture.files.classify(false))
+        assertEquals(0, fixture.wallet.startupHintCalls)
+        fixture.close()
+    }
+
+    @Test
+    fun inventoryRetiresAnOrphanedWrappingKeyWhenItsStorageDirectoryIsAbsent() {
+        val parent = Files.createTempDirectory("production-multi-wallet-key-only")
+        val fixture = Fixture(parent.resolve("not-created"))
+        fixture.keys.install()
+        fixture.keys.useLegacyAuthenticationPolicy = true
+
+        val inventory = fixture.cleanupInventory()
+
+        assertEquals(VaultInventoryState.EMPTY, inventory.state)
+        assertFalse(fixture.keys.contains())
+        assertFalse(Files.exists(fixture.files.directory))
+        fixture.close()
+    }
+
+    @Test
+    fun inventoryDuringAnActiveCreatorNeverDeletesItsPreparedKey() {
+        val fixture = fixture()
+        val creation = fixture.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf())
+        try {
+            assertTrue(fixture.keys.contains())
+            assertEquals(null, fixture.files.rootRecord())
+
+            assertEquals(VaultInventoryState.UNAVAILABLE, fixture.ordinaryInventory().state)
+            assertEquals(VaultInventoryState.UNAVAILABLE, fixture.ownedInventory().state)
+
+            assertTrue(fixture.keys.contains())
+            assertEquals(0, fixture.keys.deleteCalls)
+            assertEquals(null, fixture.files.rootRecord())
+        } finally {
+            creation.close()
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun inventoryRetiresAValidEmptyDocumentEvenWhenItsRootIsMissing() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        fixture.keys.useLegacyAuthenticationPolicy = true
+        fixture.wallet.startupOccupied = false
+        Files.delete(fixture.files.directory.resolve("root.bin"))
+
+        val inventory = fixture.cleanupInventory()
+
+        assertEquals(VaultInventoryState.EMPTY, inventory.state)
+        assertFalse(fixture.keys.contains())
+        assertEquals(WalletOrphanState.ABSENT, fixture.files.classify(false))
+        assertEquals(1, fixture.wallet.startupHintCalls)
+        fixture.close()
+    }
+
+    @Test
+    fun inventoryPreservesAnOccupiedDocumentWhenItsRootIsMissing() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        fixture.keys.useLegacyAuthenticationPolicy = true
+        val expectedDocument = fixture.files.document()!!.copyOf()
+        Files.delete(fixture.files.directory.resolve("root.bin"))
+
+        repeat(2) {
+            val inventory = fixture.cleanupInventory()
+            assertEquals(VaultInventoryState.UNAVAILABLE, inventory.state)
+        }
+
+        assertTrue(fixture.keys.contains())
+        assertArrayEquals(expectedDocument, fixture.files.document())
+        assertEquals(1, fixture.wallet.startupHintCalls)
+        fixture.close()
+    }
+
+    @Test
+    fun inventoryPreservesAMalformedDocumentWhenItsRootIsMissing() {
+        val fixture = fixture()
+        fixture.keys.install()
+        val malformed = byteArrayOf(1, 2, 3)
+        Files.createDirectories(fixture.files.directory)
+        Files.write(fixture.files.directory.resolve("wallets.bin"), malformed)
+        Files.setPosixFilePermissions(
+            fixture.files.directory.resolve("wallets.bin"),
+            PosixFilePermissions.fromString("rw-------"),
+        )
+
+        repeat(2) {
+            val inventory = fixture.cleanupInventory()
+            assertEquals(VaultInventoryState.UNAVAILABLE, inventory.state)
+        }
+
+        assertTrue(fixture.keys.contains())
+        assertArrayEquals(malformed, Files.readAllBytes(fixture.files.directory.resolve("wallets.bin")))
+        assertEquals(0, fixture.keys.deleteCalls)
+        assertEquals(0, fixture.wallet.startupHintCalls)
+        fixture.close()
+    }
+
+    @Test
+    fun inventoryRetiresLegacyAuthenticatedRootWhenTheDocumentHasNoOccupiedSlots() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        fixture.keys.useLegacyAuthenticationPolicy = true
+        fixture.wallet.startupOccupied = false
+
+        val inventory = fixture.cleanupInventory()
+
+        assertEquals(VaultInventoryState.EMPTY, inventory.state)
+        assertFalse(fixture.keys.contains())
+        assertEquals(WalletOrphanState.ABSENT, fixture.files.classify(false))
+        assertEquals(1, fixture.wallet.startupHintCalls)
+        fixture.close()
+    }
+
+    @Test
+    fun inventoryRetiresAValidEmptyStoreForAnyObservedNoncurrentRootPolicy() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        fixture.keys.useUnknownUnusablePolicy = true
+        fixture.wallet.startupOccupied = false
+
+        val inventory = fixture.cleanupInventory()
+
+        assertEquals(VaultInventoryState.EMPTY, inventory.state)
+        assertFalse(fixture.keys.contains())
+        assertEquals(WalletOrphanState.ABSENT, fixture.files.classify(false))
+        assertEquals(1, fixture.wallet.startupHintCalls)
+        fixture.close()
+    }
+
+    @Test
+    fun inventoryRetiresAValidEmptyDocumentWhenItsRootKeyIsMissing() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        fixture.wallet.startupOccupied = false
+        fixture.keys.removeWithoutObservation()
+
+        val inventory = fixture.cleanupInventory()
+
+        assertEquals(VaultInventoryState.EMPTY, inventory.state)
+        assertFalse(fixture.keys.contains())
+        assertEquals(null, fixture.files.rootRecord())
+        assertEquals(WalletOrphanState.ABSENT, fixture.files.classify(false))
+        assertEquals(1, fixture.wallet.startupHintCalls)
+        fixture.close()
+    }
+
+    @Test
+    fun inventoryPreservesLegacyAuthenticatedRootWhenTheDocumentHasAnOccupiedSlot() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        fixture.keys.useLegacyAuthenticationPolicy = true
+        val expectedRoot = fixture.files.rootRecord()!!.copyOf()
+        val expectedDocument = fixture.files.document()!!.copyOf()
+
+        repeat(2) {
+            val inventory = fixture.cleanupInventory()
+            assertEquals(VaultInventoryState.UNAVAILABLE, inventory.state)
+        }
+        assertTrue(fixture.keys.contains())
+        assertArrayEquals(expectedRoot, fixture.files.rootRecord())
+        assertArrayEquals(expectedDocument, fixture.files.document())
+        assertEquals(1, fixture.wallet.startupHintCalls)
+        fixture.close()
+    }
+
+    @Test
+    fun inventoryPreservesLegacyAuthenticatedRootWhenTheDocumentIsMalformed() {
+        val fixture = fixture()
+        fixture.installRootOnly()
+        fixture.keys.useLegacyAuthenticationPolicy = true
+        val document = fixture.files.directory.resolve("wallets.bin")
+        Files.write(document, byteArrayOf(1, 2, 3))
+        Files.setPosixFilePermissions(document, PosixFilePermissions.fromString("rw-------"))
+        val expectedRoot = fixture.files.rootRecord()!!.copyOf()
+
+        val inventory = fixture.cleanupInventory()
+
+        assertEquals(VaultInventoryState.UNAVAILABLE, inventory.state)
+        assertTrue(fixture.keys.contains())
+        assertArrayEquals(expectedRoot, fixture.files.rootRecord())
+        assertArrayEquals(byteArrayOf(1, 2, 3), Files.readAllBytes(fixture.files.directory.resolve("wallets.bin")))
+        assertEquals(0, fixture.wallet.startupHintCalls)
+        fixture.close()
+    }
+
+    @Test
+    fun inventoryFailsClosedWhenLegacyRootDeletionFailsAndDoesNotRetry() {
+        val fixture = fixture()
+        fixture.installRootOnly()
+        fixture.keys.useLegacyAuthenticationPolicy = true
+        fixture.keys.failDelete = true
+        val expectedRoot = fixture.files.rootRecord()!!.copyOf()
+
+        repeat(2) {
+            val inventory = fixture.cleanupInventory()
+            assertEquals(VaultInventoryState.UNAVAILABLE, inventory.state)
+        }
+
+        assertTrue(fixture.keys.contains())
+        assertArrayEquals(expectedRoot, fixture.files.rootRecord())
+        assertEquals(1, fixture.keys.deleteCalls)
+        assertEquals(0, fixture.keys.protectedLoads)
+        assertEquals(0, fixture.wallet.startupHintCalls)
+        fixture.close()
+    }
+
+    @Test
+    fun inventoryFailsClosedAfterPartialLegacyFileCleanupAndNeverRetriesDeletion() {
+        val fixture = fixture()
+        fixture.installRootOnly()
+        fixture.keys.useLegacyAuthenticationPolicy = true
+        val counter = fixture.files.directory.resolve("attempts.bin")
+        Files.write(counter, ByteArray(128) { 0x31 })
+        Files.setPosixFilePermissions(counter, PosixFilePermissions.fromString("rw-------"))
+        var rootDeleteAttempts = 0
+        fixture.replaceFiles(delete = { path ->
+            if (path.fileName.toString() == "root.bin") {
+                rootDeleteAttempts += 1
+                throw java.io.IOException("injected legacy root deletion failure")
+            }
+            Files.delete(path)
+        })
+
+        repeat(2) {
+            val inventory = fixture.cleanupInventory()
+            assertEquals(VaultInventoryState.UNAVAILABLE, inventory.state)
+        }
+
+        assertFalse(fixture.keys.contains())
+        assertNotNull(fixture.files.rootRecord())
+        assertFalse(Files.exists(counter))
+        assertTrue(fixture.files.hasCustodyUncertainty())
+        assertEquals(1, rootDeleteAttempts)
+        assertEquals(1, fixture.keys.deleteCalls)
         fixture.close()
     }
 
@@ -354,11 +629,7 @@ class AndroidMultiWalletStoreTest {
         val storeId = ByteArray(16) { 0x22 }
         fixture.files.createDocument(ByteArray(1652).also { storeId.copyInto(it, 12) }, storeId)
 
-        val inventory = AndroidMultiWalletStore.inventory(
-            fixture.files,
-            fixture.keys,
-            fixture.wallet,
-        )
+        val inventory = fixture.cleanupInventory()
 
         assertEquals(VaultInventoryState.UNAVAILABLE, inventory.state)
         assertArrayEquals(unusableRoot, fixture.files.rootRecord())
@@ -400,7 +671,7 @@ class AndroidMultiWalletStoreTest {
         val fixture = fixture()
         fixture.installRootAndDocument()
         val reads = fixture.keys.protectedLoads
-        val observed = AndroidMultiWalletStore.inventory(fixture.files, fixture.keys, fixture.wallet)
+        val observed = fixture.cleanupInventory()
         assertEquals(VaultInventoryState.LOCKED, observed.state)
         assertEquals(reads, fixture.keys.protectedLoads)
         assertEquals(1, fixture.keys.metadataReads)
@@ -579,8 +850,11 @@ class AndroidMultiWalletStoreTest {
         var store = createStore()
             private set
 
-        fun replaceFiles(stage: (WalletWriteStage) -> Unit) {
-            files = files(directory, stage)
+        fun replaceFiles(
+            delete: (Path) -> Unit = Files::delete,
+            stage: (WalletWriteStage) -> Unit = {},
+        ) {
+            files = files(directory, delete, stage)
             store = createStore()
         }
 
@@ -588,6 +862,27 @@ class AndroidMultiWalletStoreTest {
             // Retained as a regression seam: screen-lock state no longer affects store access.
             store = createStore()
         }
+
+        fun ordinaryInventory(): AndroidVaultInventory = AndroidMultiWalletStore.inventory(
+            gate,
+            files,
+            keys,
+            wallet,
+        )
+
+        fun cleanupInventory(): AndroidVaultInventory = AndroidMultiWalletStore.inventory(
+            AndroidVaultStorageGate(),
+            files,
+            keys,
+            wallet,
+        )
+
+        fun ownedInventory(): AndroidVaultInventory = AndroidMultiWalletStore.inventoryForOwner(
+            owner,
+            files,
+            keys,
+            wallet,
+        )
 
         fun installRootOnly() {
             val key = keys.install()
@@ -676,8 +971,16 @@ class AndroidMultiWalletStoreTest {
         private var value: VaultWrappingKey? = null
         var protectedLoads = 0
         var metadataReads = 0
+        var deleteCalls = 0
+        var failDelete = false
+        var useLegacyAuthenticationPolicy = false
+        var useUnknownUnusablePolicy = false
 
         fun install(): VaultWrappingKey = value ?: wrappingKey().also { value = it }
+
+        fun removeWithoutObservation() {
+            value = null
+        }
 
         override fun contains(): Boolean = value != null
 
@@ -693,7 +996,17 @@ class AndroidMultiWalletStoreTest {
 
         override fun observationForInventory(form: AndroidVaultStorageForm): VaultKeyObservation {
             metadataReads += 1
-            return value?.observation ?: throw VaultFailure(VaultFailureCode.MISSING)
+            val observation = value?.observation ?: throw VaultFailure(VaultFailureCode.MISSING)
+            return when {
+                useLegacyAuthenticationPolicy -> observation.copy(
+                    authenticationRequired = true,
+                    authenticationTypes = 1,
+                    authenticationValiditySeconds = 0,
+                    hardwareAuthentication = true,
+                )
+                useUnknownUnusablePolicy -> observation.copy(securityLevel = 0)
+                else -> observation
+            }
         }
 
         override fun load(form: AndroidVaultStorageForm): VaultWrappingKey = load()
@@ -703,6 +1016,8 @@ class AndroidMultiWalletStoreTest {
         }
 
         override fun deleteFixed() {
+            deleteCalls += 1
+            if (failDelete) throw VaultFailure(VaultFailureCode.STORAGE)
             value = null
         }
 
@@ -755,6 +1070,8 @@ class AndroidMultiWalletStoreTest {
         var selectedAuthorizationReservations = 0
         var authorizedSelectedReads = 0
         var lastSelectedIntent: ByteArray? = null
+        var startupOccupied = true
+        var startupHintCalls = 0
         private var selectedAuthorization = false
         private var selectedGrant = ByteArray(0)
         private var generation = 0
@@ -798,7 +1115,10 @@ class AndroidMultiWalletStoreTest {
                     }
                 } else reply(extra = selectedPayload.copyOf())
             }
-            7 -> reply(extra = byteArrayOf(1))
+            7 -> {
+                startupHintCalls += 1
+                reply(extra = byteArrayOf(if (startupOccupied) 1 else 0))
+            }
             8 -> reply(outcome = validationOutcome)
             12 -> {
                 lastPresentationSession?.fill(0)
@@ -891,6 +1211,7 @@ class AndroidMultiWalletStoreTest {
 
     private fun files(
         path: Path,
+        delete: (Path) -> Unit = Files::delete,
         stage: (WalletWriteStage) -> Unit = {},
     ) = AndroidWalletFiles(
         path,
@@ -905,6 +1226,7 @@ class AndroidMultiWalletStoreTest {
         },
         { FileChannel.open(it, READ).use { channel -> channel.force(true) } },
         ::identifyJvmWalletFile,
+        delete,
     )
 
     private fun expect(code: VaultFailureCode, action: () -> Unit) {

@@ -688,7 +688,7 @@ open class MainActivity : FlutterActivity() {
 
     internal open fun inspectNativeInventory(): AndroidVaultInventory = AndroidMultiWalletStore.inventory(this)
     internal open fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner): AndroidVaultInventory =
-        AndroidMultiWalletStore.inventory(applicationContext)
+        AndroidMultiWalletStore.inventoryForOwner(applicationContext, owner)
     internal open fun createRetirementRemoval(): AndroidVaultRemoval = AndroidVaultStore.removalForApp(applicationContext)
     internal open fun inspectCapabilities(): Map<String, Any> = CapabilityProbe(applicationContext).probe()
     internal open fun createQrCameraViewFactory(messenger: BinaryMessenger): PlatformViewFactory =

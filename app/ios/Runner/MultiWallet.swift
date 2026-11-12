@@ -341,6 +341,44 @@ final class IOSWalletFiles {
     }
     clearUncertainty()
   }}
+  /// The public slot-use hint is the only deletion admission. A missing or
+  /// zero-slot document can have no wallet to recover; unknown metadata is kept.
+  /// Hold the ciphertext writer lock through the fixed Keychain deletion and
+  /// exact snapshot removal so a wallet commit cannot race this check.
+  func discardUnusableEmptyRoot(removeRoot: () throws -> Void) throws { try locked {
+    guard !uncertain else { throw IOSVaultFailure.storage }
+    let before = try snapshot()
+    if let document = before.document {
+      let hint = try IOSWalletNative.call(7, document: document)
+      defer { hint.close() }
+      guard hint.outcome == IOSWalletOutcome.ok.rawValue, hint.extraCount == 1,
+            try hint.withExtra({ $0[0] == 0 }) else {
+        throw IOSVaultFailure.custodyCorrupt
+      }
+    }
+    let prepared = try journal()
+    try requireSnapshot(before)
+    guard try journal() == prepared else { throw IOSVaultFailure.storage }
+    do {
+      try removeRoot()
+      try requireSnapshot(before)
+      guard try journal() == prepared else { throw IOSVaultFailure.storage }
+      var removedFile = false
+      for (name, exists) in [
+        ("wallets.bin", before.document != nil),
+        ("attempts.bin", before.counter != nil),
+        ("root.prepare", prepared != nil),
+      ] where exists {
+        guard unlink(url(name).path) == 0 else { throw IOSVaultFailure.storage }
+        removedFile = true
+      }
+      if removedFile { try syncDirectory() }
+      clearUncertainty()
+    } catch {
+      latchUncertainty()
+      throw error
+    }
+  }}
   func reconcileEmptySetup(rootPresent: Bool) throws { try locked {
     guard !rootPresent,
           try read("wallets.bin", Self.documentBytes) == nil,
@@ -536,6 +574,7 @@ enum IOSWalletRootQueries {
       kSecAttrAccount as String: value.account,
       kSecAttrSynchronizable as String: false,
       kSecUseDataProtectionKeychain as String: true,
+      kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
     ]
   }
   static func addition(_ value: CFData) -> CFDictionary {
@@ -566,13 +605,28 @@ enum IOSWalletRootQueries {
     guard equals(value(kSecAttrService), identity.service as CFString, CFStringGetTypeID()),
           equals(value(kSecAttrAccount), identity.account as CFString, CFStringGetTypeID()),
           equals(value(kSecAttrAccessible), kSecAttrAccessibleWhenUnlockedThisDeviceOnly, CFStringGetTypeID()),
-          equals(value(kSecAttrGeneric), identity.marker as CFData, CFDataGetTypeID()),
-          value(kSecAttrAccessControl) == nil
+          equals(value(kSecAttrGeneric), identity.marker as CFData, CFDataGetTypeID())
     else { throw IOSVaultFailure.custodyCorrupt }
+    // Security.framework materializes an opaque accessibility-only access
+    // control even when addition specified no ACL. Its presence/CFEqual cannot
+    // establish auth flags. The former WhenPasscodeSet class is rejected above;
+    // every lookup independently forbids UI, including the actual data read.
+    if let access = value(kSecAttrAccessControl) {
+      guard CFGetTypeID(access) == SecAccessControlGetTypeID() else {
+        throw IOSVaultFailure.custodyCorrupt
+      }
+    }
     if let synchronizable = value(kSecAttrSynchronizable) {
-      guard CFGetTypeID(synchronizable) == CFBooleanGetTypeID(),
-            !CFBooleanGetValue(unsafeBitCast(synchronizable, to: CFBoolean.self))
-      else { throw IOSVaultFailure.custodyCorrupt }
+      let type = CFGetTypeID(synchronizable)
+      if type == CFBooleanGetTypeID() {
+        guard !CFBooleanGetValue(unsafeBitCast(synchronizable, to: CFBoolean.self))
+        else { throw IOSVaultFailure.custodyCorrupt }
+      } else if type == CFNumberGetTypeID() {
+        var number = 0.0
+        guard CFNumberGetValue(
+          unsafeBitCast(synchronizable, to: CFNumber.self), .doubleType, &number), number == 0
+        else { throw IOSVaultFailure.custodyCorrupt }
+      } else { throw IOSVaultFailure.custodyCorrupt }
     }
     guard requireData else {
       guard value(kSecValueData) == nil else { throw IOSVaultFailure.custodyCorrupt }
@@ -597,7 +651,8 @@ final class IOSWalletRootStore {
     let (status, object) = keychain.copy(IOSWalletRootQueries.retrieval(returnData: false))
     switch status {
     case errSecItemNotFound: return false
-    case errSecInteractionNotAllowed: return true
+    case errSecInteractionNotAllowed, errSecAuthFailed, errSecUserCanceled:
+      throw IOSVaultFailure.custodyCorrupt
     case errSecSuccess:
       guard let object, CFGetTypeID(object) == CFDictionaryGetTypeID() else { throw IOSVaultFailure.custodyCorrupt }
       _ = try IOSWalletRootQueries.validate(unsafeBitCast(object, to: CFDictionary.self), requireData: false)
@@ -632,7 +687,13 @@ final class IOSWalletRootStore {
   ) throws -> T {
     let (status, object) = keychain.copy(IOSWalletRootQueries.retrieval(returnData: true))
     guard status == errSecSuccess else {
-      throw IOSVaultFailure.keychain(status).custodyReadFailure
+      switch status {
+      case errSecInteractionNotAllowed, errSecAuthFailed, errSecUserCanceled:
+        // This fixed root never authenticates the user. These statuses are an
+        // unusable custody policy, not an OS/PIN cancellation to retry.
+        throw IOSVaultFailure.custodyCorrupt
+      default: throw IOSVaultFailure.keychain(status).custodyReadFailure
+      }
     }
     guard let object, CFGetTypeID(object) == CFDictionaryGetTypeID() else { throw IOSVaultFailure.custodyCorrupt }
     let dictionary = unsafeBitCast(object, to: CFDictionary.self)
@@ -704,6 +765,8 @@ final class IOSMultiWalletStore {
   let roots: IOSWalletRootStore
   private let clock: () throws -> Data
   private let ackDeadline: TimeInterval = 120
+  private let rootInspectionLock = NSRecursiveLock()
+  private var unusableRootInspectionFailure: IOSVaultFailure?
 
   init(
     files: IOSWalletFiles = .forApp(),
@@ -759,7 +822,25 @@ final class IOSMultiWalletStore {
   }
 
   func state() throws -> IOSWalletOrphanState {
-    try files.classify(rootPresent: roots.present())
+    rootInspectionLock.lock()
+    defer { rootInspectionLock.unlock() }
+    if let failure = unusableRootInspectionFailure { throw failure }
+    let present: Bool
+    do {
+      present = try roots.present()
+    } catch let failure as IOSVaultFailure where Self.unusableUnclaimedRoot(failure) {
+      // This is retirement of an unusable empty store, never a conversion of
+      // its credentials. Occupied or unreadable slot metadata forbids deletion.
+      do {
+        try files.discardUnusableEmptyRoot { try roots.removeUnclaimed() }
+        return .absent
+      } catch {
+        let terminal = (error as? IOSVaultFailure) ?? .storage
+        unusableRootInspectionFailure = terminal
+        throw terminal
+      }
+    }
+    return try files.classify(rootPresent: present)
   }
 
   func observation() -> IOSVaultInventoryObservation {
@@ -784,15 +865,7 @@ final class IOSMultiWalletStore {
   /// Creates only the root and authenticated empty document. Adding wallet material
   /// remains a separate durable attempt and cannot be published by this method.
   func prepareEmptyStore() throws {
-    let initial = try files.documentSnapshot()
-    let orphanState: IOSWalletOrphanState
-    do {
-      orphanState = try state()
-    } catch let failure as IOSVaultFailure where initial.document == nil && Self.unusableUnclaimedRoot(failure) {
-      try roots.removeUnclaimed()
-      try files.clearUnclaimedRootState()
-      orphanState = .absent
-    }
+    let orphanState = try state()
     switch orphanState {
     case .both: return
     case .prepareOnly:
@@ -871,7 +944,7 @@ final class IOSMultiWalletStore {
 
   private static func unusableUnclaimedRoot(_ failure: IOSVaultFailure) -> Bool {
     switch failure {
-    case .custodyMissing, .custodyCorrupt, .unavailable:
+    case .custodyMissing, .custodyCorrupt, .unavailable, .denied:
       return true
     default:
       return false

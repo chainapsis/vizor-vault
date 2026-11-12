@@ -352,14 +352,29 @@ actual StrongBox/TEE level, AES-256/GCM policy and nonexportability are still
 checked; software or unverifiable keys remain unsupported. Root/document/counter/journal
 files are under the no-backup directory and existing backup/transfer exclusions.
 iOS uses a distinct nonsynchronizing `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`
-Keychain identity without `SecAccessControl` or `LAContext`, and excludes its
-private document directory from backup. This class prevents access while the
+Keychain identity whose addition requests accessibility only, without an
+authentication ACL or `LAContext`, and excludes its private document directory
+from backup. Every fixed-root Keychain operation (including attribute-only
+inventory, data reads, add and delete) supplies `kSecUseAuthenticationUIFail`.
+An authentication requirement returns an error, never a credential prompt.
+Security.framework may return an opaque accessibility-only `SecAccessControl`
+and `synchronizable=false` as CFNumber zero: validation accepts those measured
+representations, while requiring the exact WhenUnlockedThisDeviceOnly class,
+identity, policy marker, nonsynchronizing value and Root64 length. Opaque ACL
+presence or CFEqual is not evidence of its authentication flags. This class prevents access while the
 phone is locked without requiring a configured phone passcode. The choice follows
 [Apple Keychain data protection](https://support.apple.com/guide/security/keychain-data-protection-secb0694df1a/web).
 Android's [key-generation policy](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder#setUserAuthenticationRequired(boolean))
 separately controls user authentication; disabling it does not establish hardware
 backing, which remains independently verified. Old authentication-required keys
-or ACL-bearing Root64 records are rejected, without conversion or migration. The old 80-byte seed is never parsed as
+or WhenPasscodeSetThisDeviceOnly Root64 records are rejected, without conversion
+or migration. At inventory/startup, an unusable root may be retired only if the
+document is absent or the Rust startup parser reports no occupied slots. The
+ciphertext writer lock covers that proof, exact snapshot recheck, fixed-key
+removal, removal of the empty document/counter/journal and directory sync.
+Occupied, malformed or unreadable documents are preserved and use the existing
+storage-problem result. A failed retirement is terminal for that running store;
+repeated inventory does not retry its deletion or request credentials. The old 80-byte seed is never parsed as
 a root or adopted as compatibility data. Existing signing/phrase primitives
 receive only operation-local canonical wallet material after a fresh root read.
 

@@ -2,12 +2,15 @@ package com.chainapsis.seal
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.app.KeyguardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Bundle
 import android.os.Build
 import android.security.keystore.KeyProperties
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -18,7 +21,11 @@ import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.file.Files
+import java.security.KeyStore
 import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.SecretKeySpec
 
 /** Test APK only: actual Rust/JNI and Android ciphertext writer with public BIP39
@@ -37,7 +44,7 @@ class MultiWalletInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         requestedCase = arguments?.getString("case") ?: "all"
-        check(requestedCase in setOf("all", "native-flow"))
+        check(requestedCase in setOf("all", "native-flow", "keystore-policy"))
         start()
     }
 
@@ -49,7 +56,11 @@ class MultiWalletInstrumentation : Instrumentation() {
                 targetContext.noBackupFilesDir,
                 "multi-wallet-phase3-${System.nanoTime()}"
             ).apply { mkdirs() }
-            nativeFlow()
+            if (requestedCase == "keystore-policy") {
+                realKeyStorePolicy()
+            } else {
+                nativeFlow()
+            }
             if (requestedCase == "all") {
                 coordinatorFreshRoot()
                 keypad()
@@ -89,6 +100,171 @@ class MultiWalletInstrumentation : Instrumentation() {
     }
 
     private fun empty() = ByteArray(0)
+
+    private fun realKeyStorePolicy() {
+        val noAuthAlias = "com.chainapsis.seal.e2e.multi-wallet.no-auth.${System.nanoTime()}"
+        val legacyAlias = "com.chainapsis.seal.e2e.multi-wallet.legacy-auth.${System.nanoTime()}"
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        fun delete(alias: String) {
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
+        }
+        try {
+            step = "real-keystore-no-auth-generate"
+            KeyGenerator.getInstance("AES", "AndroidKeyStore").apply {
+                init(
+                    KeyGenParameterSpec.Builder(
+                        noAuthAlias,
+                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                    ).setKeySize(256)
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .setRandomizedEncryptionRequired(true)
+                        .setUserAuthenticationRequired(false)
+                        .build()
+                )
+            }.generateKey()
+            step = "real-keystore-no-auth-load"
+            keyStore.load(null)
+            check(keyStore.containsAlias(noAuthAlias))
+            val noAuth = keyStore.getKey(noAuthAlias, null) as? SecretKey
+                ?: error("Generated AndroidKeyStore alias did not load as SecretKey")
+            val noAuthObservation = observeRealKey(noAuth)
+            val noAuthAccepted = AndroidVaultPolicy.accepts(
+                AndroidVaultProfile.TEE,
+                noAuthObservation,
+            )
+            check(!noAuthObservation.authenticationRequired)
+            check(noAuthObservation.authenticationTypes == 0)
+            if (noAuthObservation.securityLevel == KeyProperties.SECURITY_LEVEL_SOFTWARE) {
+                check(!noAuthAccepted)
+            }
+            val publicRoot = ByteArray(64) { index -> (index + 1).toByte() }
+            val publicAad = "vault.e2e.android-keystore.roundtrip".encodeToByteArray()
+            val encrypt = Cipher.getInstance("AES/GCM/NoPadding").apply {
+                init(Cipher.ENCRYPT_MODE, noAuth)
+                updateAAD(publicAad)
+            }
+            val ciphertext = encrypt.doFinal(publicRoot)
+            val decrypted = Cipher.getInstance("AES/GCM/NoPadding").run {
+                init(
+                    Cipher.DECRYPT_MODE,
+                    noAuth,
+                    javax.crypto.spec.GCMParameterSpec(128, encrypt.iv),
+                )
+                updateAAD(publicAad)
+                doFinal(ciphertext)
+            }
+            check(decrypted.contentEquals(publicRoot))
+            publicRoot.fill(0)
+            publicAad.fill(0)
+            ciphertext.fill(0)
+            decrypted.fill(0)
+            rows.put(
+                JSONObject().put("name", "real-android-keystore-no-auth-roundtrip")
+                    .put("pass", true)
+                    .put("securityLevel", noAuthObservation.securityLevel)
+                    .put("authenticationRequired", noAuthObservation.authenticationRequired)
+                    .put("authenticationTypes", noAuthObservation.authenticationTypes)
+                    .put("hardwareAuthentication", noAuthObservation.hardwareAuthentication)
+                    .put("productionPolicyAccepted", noAuthAccepted)
+                    .put("aesGcmRoundTrip", true)
+                    .put(
+                        "hardwareClaim",
+                        if (noAuthAccepted) "tee-policy-accepted" else "software-key-policy-rejected",
+                    )
+            )
+
+            val deviceSecure = targetContext.getSystemService(KeyguardManager::class.java)
+                ?.isDeviceSecure == true
+            if (!deviceSecure) {
+                rows.put(
+                    JSONObject().put("name", "real-android-keystore-legacy-auth-policy")
+                        .put("pass", true)
+                        .put("status", "not-run-device-credential-not-configured")
+                        .put("deviceSecure", false)
+                        .put("authenticationUiInvoked", false)
+                )
+                return
+            }
+
+            step = "real-keystore-legacy-auth-generate"
+            KeyGenerator.getInstance("AES", "AndroidKeyStore").apply {
+                init(
+                    KeyGenParameterSpec.Builder(
+                        legacyAlias,
+                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                    ).setKeySize(256)
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .setRandomizedEncryptionRequired(true)
+                        .setUserAuthenticationRequired(true)
+                        .setUserAuthenticationParameters(0, KeyProperties.AUTH_DEVICE_CREDENTIAL)
+                        .build()
+                )
+            }.generateKey()
+            step = "real-keystore-legacy-auth-load"
+            keyStore.load(null)
+            val legacy = keyStore.getKey(legacyAlias, null) as? SecretKey
+                ?: error("Legacy AndroidKeyStore alias did not load as SecretKey")
+            val legacyObservation = observeRealKey(legacy)
+            val legacyMatched = matchesRetiredAuthenticatedRootPolicy(
+                AndroidVaultProfile.TEE,
+                legacyObservation,
+            )
+            check(legacyObservation.authenticationRequired)
+            rows.put(
+                JSONObject().put("name", "real-android-keystore-legacy-auth-policy")
+                    .put("pass", true)
+                    .put("status", "observed")
+                    .put("deviceSecure", true)
+                    .put("securityLevel", legacyObservation.securityLevel)
+                    .put("authenticationRequired", legacyObservation.authenticationRequired)
+                    .put("authenticationTypes", legacyObservation.authenticationTypes)
+                    .put("authenticationValiditySeconds", legacyObservation.authenticationValiditySeconds)
+                    .put("hardwareAuthentication", legacyObservation.hardwareAuthentication)
+                    .put("legacyPolicyMatched", legacyMatched)
+                    .put("authenticationUiInvoked", false)
+                    .put("cipherInitialized", false)
+            )
+        } finally {
+            runCatching { delete(noAuthAlias) }
+            runCatching { delete(legacyAlias) }
+        }
+    }
+
+    private fun observeRealKey(key: SecretKey): VaultKeyObservation {
+        val info = SecretKeyFactory.getInstance("AES", "AndroidKeyStore")
+            .getKeySpec(key, KeyInfo::class.java) as KeyInfo
+        val exported = key.encoded
+        val nonExportable = exported == null
+        exported?.fill(0)
+        return VaultKeyObservation(
+            apiLevel = Build.VERSION.SDK_INT,
+            securityLevel = info.securityLevel,
+            keySize = info.keySize,
+            purposes = info.purposes,
+            blockModes = info.blockModes.toSet(),
+            encryptionPaddings = info.encryptionPaddings.toSet(),
+            generated = info.origin == KeyProperties.ORIGIN_GENERATED,
+            nonExportable = nonExportable,
+            authenticationRequired = info.isUserAuthenticationRequired,
+            authenticationTypes = info.userAuthenticationType,
+            authenticationValiditySeconds = info.userAuthenticationValidityDurationSeconds,
+            hardwareAuthentication = info.isUserAuthenticationRequirementEnforcedBySecureHardware,
+            onBodyReuse = info.isUserAuthenticationValidWhileOnBody,
+        )
+    }
+
+    private fun matchesRetiredAuthenticatedRootPolicy(
+        profile: AndroidVaultProfile,
+        key: VaultKeyObservation,
+    ): Boolean = key.apiLevel >= 31 && key.securityLevel == profile.keyLevel &&
+        key.keySize == 256 && key.purposes == AndroidVaultPolicy.PURPOSES &&
+        key.blockModes == setOf("GCM") && key.encryptionPaddings == setOf("NoPadding") &&
+        key.generated && key.nonExportable && key.authenticationRequired &&
+        key.authenticationTypes == 1 && key.authenticationValiditySeconds in setOf(-1, 0) &&
+        key.hardwareAuthentication && !key.onBodyReuse
+
     private fun nativeFlow() {
         check(WalletNative.lock())
         val directory = location.toPath().resolve("ciphertext")

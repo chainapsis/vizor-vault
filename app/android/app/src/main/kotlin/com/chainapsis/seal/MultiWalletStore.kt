@@ -1093,46 +1093,150 @@ internal class AndroidMultiWalletStore(
             AndroidWalletFiles(context.noBackupFilesDir.toPath().resolve("vault-root-v1"))
 
         fun inventory(context: Context): AndroidVaultInventory = inventory(
+            AndroidVaultStorageGate.process,
+            filesForApp(context),
+            SystemVaultKeys(ROOT_ALIAS),
+            WalletNative,
+        )
+
+        fun inventoryForOwner(
+            context: Context,
+            owner: AndroidVaultStorageGate.Owner,
+        ): AndroidVaultInventory = inventoryForOwner(
+            owner,
             filesForApp(context),
             SystemVaultKeys(ROOT_ALIAS),
             WalletNative,
         )
 
         internal fun inventory(
+            gate: AndroidVaultStorageGate,
             files: AndroidWalletFiles,
             keys: MultiWalletRootKeys,
             wallet: WalletNativeClient,
         ): AndroidVaultInventory = try {
-            val document = files.document()
-            if (document == null) {
-                // Inventory is read-only. A root/key that never acquired a custody
-                // document is setup residue; prepareCreation remains the sole owner
-                // allowed to recheck and remove it.
-                AndroidVaultInventory(VaultInventoryState.EMPTY)
-            } else {
-                try {
-                    val root = files.rootRecord()
-                    if (root == null) {
-                        AndroidVaultInventory(VaultInventoryState.MISSING)
-                    } else {
-                        val envelope = try {
-                            WalletRootEnvelope.parse(root)
-                        } finally {
-                            root.fill(0)
+            gate.acquireObservation().use { inspectInventory(files, keys, wallet, retireUnused = true) }
+        } catch (_: Exception) {
+            AndroidVaultInventory(VaultInventoryState.UNAVAILABLE)
+        }
+
+        internal fun inventoryForOwner(
+            owner: AndroidVaultStorageGate.Owner,
+            files: AndroidWalletFiles,
+            keys: MultiWalletRootKeys,
+            wallet: WalletNativeClient,
+        ): AndroidVaultInventory = try {
+            owner.acquireUse().use { inspectInventory(files, keys, wallet, retireUnused = false) }
+        } catch (_: Exception) {
+            AndroidVaultInventory(VaultInventoryState.UNAVAILABLE)
+        }
+
+        private fun inspectInventory(
+            files: AndroidWalletFiles,
+            keys: MultiWalletRootKeys,
+            wallet: WalletNativeClient,
+            retireUnused: Boolean,
+        ): AndroidVaultInventory = try {
+            val root = files.rootRecord()
+            if (root == null) {
+                val snapshot = try {
+                    files.legacyRetirementSnapshot(null)
+                } catch (failure: Exception) {
+                    if (retireUnused) files.blockLegacyRetirement(null)
+                    throw failure
+                }
+                snapshot.use {
+                    val document = snapshot.document
+                    if (document != null) {
+                        val occupied = wallet.call(7, ByteArray(0), document).use { hint ->
+                            if (hint.outcome != 0 || hint.extra.size != 1 ||
+                                hint.extra[0] !in 0.toByte()..1.toByte()
+                            ) {
+                                if (retireUnused) files.blockLegacyRetirement(null)
+                                throw VaultFailure(VaultFailureCode.CORRUPT)
+                            }
+                            hint.extra[0] == 1.toByte()
                         }
-                        envelope.use {
-                            val observation = keys.observationForInventory(
-                                AndroidVaultStorageForm.bound(it.profile, VaultNetwork.MAINNET)
-                            )
-                            if (!AndroidVaultPolicy.accepts(
-                                    it.profile,
-                                    observation
-                                )
-                            ) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+                        if (occupied) {
+                            if (retireUnused) files.blockLegacyRetirement(null)
+                            throw VaultFailure(VaultFailureCode.STORAGE)
+                        }
+                    }
+                    if (document == null && !keys.contains() && snapshot.counter == null && snapshot.journal == null) {
+                        AndroidVaultInventory(VaultInventoryState.EMPTY)
+                    } else {
+                        if (!retireUnused) throw VaultFailure(VaultFailureCode.BUSY)
+                        files.retireLegacyUnused(snapshot) {
+                            keys.deleteFixed()
+                            keys.requireAbsent()
+                        }
+                        AndroidVaultInventory(VaultInventoryState.EMPTY)
+                    }
+                }
+            } else {
+                if (files.legacyRetirementBlocked(root)) throw VaultFailure(VaultFailureCode.STORAGE)
+                val envelope = try {
+                    WalletRootEnvelope.parse(root)
+                } catch (failure: Exception) {
+                    if (retireUnused) files.blockLegacyRetirement(root)
+                    throw failure
+                } finally {
+                    root.fill(0)
+                }
+                envelope.use {
+                    val current = try {
+                        val observation = keys.observationForInventory(
+                            AndroidVaultStorageForm.bound(it.profile, VaultNetwork.MAINNET)
+                        )
+                        AndroidVaultPolicy.accepts(it.profile, observation)
+                    } catch (_: Exception) {
+                        false
+                    }
+
+                    if (!current) {
+                        if (!retireUnused) throw VaultFailure(VaultFailureCode.BUSY)
+                        val expected = envelope.encode()
+                        try {
+                            val snapshot = try {
+                                files.legacyRetirementSnapshot(expected)
+                            } catch (failure: Exception) {
+                                files.blockLegacyRetirement(expected)
+                                throw failure
+                            }
+                            snapshot.use {
+                                val document = snapshot.document
+                                if (document != null) {
+                                    val occupied = wallet.call(7, ByteArray(0), document).use { hint ->
+                                        if (hint.outcome != 0 || hint.extra.size != 1 ||
+                                            hint.extra[0] !in 0.toByte()..1.toByte()
+                                        ) {
+                                            files.blockLegacyRetirement(expected)
+                                            throw VaultFailure(VaultFailureCode.CORRUPT)
+                                        }
+                                        hint.extra[0] == 1.toByte()
+                                    }
+                                    if (occupied) {
+                                        files.blockLegacyRetirement(expected)
+                                        throw VaultFailure(VaultFailureCode.STORAGE)
+                                    }
+                                }
+                                files.retireLegacyUnused(snapshot) {
+                                    keys.deleteFixed()
+                                    keys.requireAbsent()
+                                }
+                            }
+                        } finally {
+                            expected.fill(0)
+                        }
+                        AndroidVaultInventory(VaultInventoryState.EMPTY)
+                    } else {
+                        val document = files.document()
+                            ?: return AndroidVaultInventory(VaultInventoryState.EMPTY)
+                        try {
                             wallet.call(7, ByteArray(0), document).use { hint ->
-                                if (hint.outcome != 0 || hint.extra.size != 1) throw VaultFailure(
-                                    VaultFailureCode.CORRUPT
-                                )
+                                if (hint.outcome != 0 || hint.extra.size != 1 ||
+                                    hint.extra[0] !in 0.toByte()..1.toByte()
+                                ) throw VaultFailure(VaultFailureCode.CORRUPT)
                                 AndroidVaultInventory(
                                     if (hint.extra[0] == 0.toByte()) {
                                         VaultInventoryState.EMPTY
@@ -1143,10 +1247,10 @@ internal class AndroidMultiWalletStore(
                                     true
                                 )
                             }
+                        } finally {
+                            document.fill(0)
                         }
                     }
-                } finally {
-                    document.fill(0)
                 }
             }
         } catch (_: Exception) {

@@ -1446,6 +1446,7 @@ class E2EMainActivity : MainActivity() {
         inventoryReads.incrementAndGet()
         if (multiWalletStoreMode) {
             return AndroidMultiWalletStore.inventory(
+                AndroidVaultStorageGate.process,
                 AndroidWalletFiles(testRoot.resolve("multi-wallet")),
                 testKeys,
                 WalletNative,
@@ -1455,8 +1456,16 @@ class E2EMainActivity : MainActivity() {
         return inspectVaultInventory(testKeys, FileVaultExpectations(path.parent), { Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) }, { inspectAndroidVaultHeader(path) }).also { lastInventoryState = it.state }
     }
 
-    internal override fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner): AndroidVaultInventory =
-        owner.acquireUse().use { inspectNativeInventory() }
+    internal override fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner): AndroidVaultInventory {
+        if (!multiWalletStoreMode) return owner.acquireUse().use { inspectNativeInventory() }
+        inventoryReads.incrementAndGet()
+        return AndroidMultiWalletStore.inventoryForOwner(
+            owner,
+            AndroidWalletFiles(testRoot.resolve("multi-wallet")),
+            testKeys,
+            WalletNative,
+        ).also { lastInventoryState = it.state }
+    }
 
     internal override fun inspectCapabilities(): Map<String, Any> = mapOf(
         "platform" to "android", "status" to "available", "physicalValidation" to false,

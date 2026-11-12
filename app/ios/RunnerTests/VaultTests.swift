@@ -3545,7 +3545,7 @@ final class VaultTests: XCTestCase {
     sessions.passphraseCancelOverride = nil
   }
 
-  func testPassphraseCredentialDenialExplicitRetryUsesSameTokenAndFreshActionDeadline() throws {
+  func testPassphraseRootFailureIsTerminalAfterProviderRecoveryAndClockAdvance() throws {
     let sessions = FaultVaultSessions(), clock = VaultTestClock()
     let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
       sessions: sessions, now: clock.now)
@@ -3555,39 +3555,43 @@ final class VaultTests: XCTestCase {
     }
     onMain { coordinator.didBecomeActive() }
     let baselineReads = keychain.readPolicies.count
-    let opened = expectation(description: "retry opens selected context")
+    let terminal = expectation(description: "Root64 failure drains the exact passphrase owner")
     beginPassphrase(coordinator) { result in
-      XCTAssertNil(result.failure); opened.fulfill()
+      XCTAssertEqual(result.failure, .custodyCorrupt); terminal.fulfill()
     }
     keychain.protectedCopyFailure = errSecAuthFailed
-    let denied = expectation(description: "credential denial is retryable")
     submitPassphrase(coordinator, first: "same", confirmation: "same") { result in
-      XCTAssertEqual(result.failure, .denied); denied.fulfill()
+      XCTFail("A corrupt Root64 read is terminal, not attempt-level: \(result)")
     }
-    wait(for: [denied], timeout: 8)
-    XCTAssertTrue(coordinator.isBusy)
+    wait(for: [terminal], timeout: 8)
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertFalse(coordinator.hasCleanupFault)
     XCTAssertEqual(sessions.passphraseBegins, 1)
     XCTAssertEqual(sessions.passphraseSubmits, 1)
+    XCTAssertEqual(sessions.passphrasePrepares, 0)
+    XCTAssertEqual(sessions.passphraseCommits, 0)
+    XCTAssertEqual(sessions.passphraseCancels, 1)
+    XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
     clock.set(10_000)
     keychain.protectedCopyFailure = nil
-    onMain { coordinator.retryPassphraseAuthentication(id: "passphrase") { result in
-      XCTFail("successful retry has no attempt-level terminal callback: \(result)")
-    } }
-    wait(for: [opened], timeout: 8)
-    let retryReads = keychain.readPolicies.dropFirst(baselineReads)
-    XCTAssertEqual(retryReads.count, 2)
-    XCTAssertTrue(retryReads.allSatisfy {
-      !$0.hasAuthenticationContext && !$0.hasAccessControl
-    })
+    let rejectedRetry = expectation(description: "terminal owner rejects explicit retry")
+    onMain {
+      coordinator.retryPassphraseAuthentication(id: "passphrase") { result in
+        XCTAssertEqual(result.failure, .cancelled)
+        rejectedRetry.fulfill()
+      }
+    }
+    wait(for: [rejectedRetry], timeout: 8)
+    XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1,
+      "Provider recovery and a later clock must not trigger a Root64 retry")
     XCTAssertEqual(sessions.passphraseBegins, 1)
     XCTAssertEqual(sessions.passphraseSubmits, 1)
-    XCTAssertEqual(sessions.passphrasePrepares, 1)
-    let closed = expectation(description: "cleanup")
-    onMain { coordinator.closePassphraseContext { _ in closed.fulfill() } }
-    wait(for: [closed], timeout: 8)
+    XCTAssertEqual(sessions.passphrasePrepares, 0)
+    XCTAssertEqual(sessions.passphraseCommits, 0)
+    XCTAssertEqual(sessions.passphraseCancels, 1)
   }
 
-  func testPassphraseStaleAttemptDeliveryCannotPublishOrCancelFreshRetry() throws {
+  func testPassphraseStaleAttemptDeliveryCannotPublishOrCancelAfterTerminalRootFailure() throws {
     let sessions = FaultVaultSessions()
     var attemptDeliveries = [() -> Void]()
     let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
@@ -3601,54 +3605,39 @@ final class VaultTests: XCTestCase {
     let baselineReads = keychain.readPolicies.count
 
     keychain.protectedCopyFailure = errSecAuthFailed
-    let opened = expectation(description: "fresh retry opens selected context")
+    let terminal = expectation(description: "Root64 failure retires the passphrase owner")
     beginPassphrase(coordinator) { result in
-      XCTAssertNil(result.failure); opened.fulfill()
+      XCTAssertEqual(result.failure, .custodyCorrupt); terminal.fulfill()
     }
-    let denied = expectation(description: "first attempt becomes retry-ready")
     submitPassphrase(coordinator, first: "same", confirmation: "same") { result in
-      XCTAssertEqual(result.failure, .denied); denied.fulfill()
+      XCTFail("A corrupt Root64 read is terminal, not retry-ready: \(result)")
     }
-    wait(for: [denied], timeout: 8)
+    wait(for: [terminal], timeout: 8)
     XCTAssertEqual(attemptDeliveries.count, 1)
     let staleDelivery = attemptDeliveries[0]
 
-    keychain.protectedCopyFailure = nil
-    let freshRead = expectation(description: "fresh retry owns protected read")
-    let releaseFreshRead = DispatchSemaphore(value: 0)
-    keychain.onCopy = {
-      freshRead.fulfill()
-      XCTAssertEqual(releaseFreshRead.wait(timeout: .now() + 8), .success)
-    }
-    onMain {
-      coordinator.retryPassphraseAuthentication(id: "passphrase") { result in
-        XCTFail("successful retry has no attempt-level terminal callback: \(result)")
-      }
-    }
-    wait(for: [freshRead], timeout: 8)
-
     onMain {
       staleDelivery()
-      XCTAssertTrue(coordinator.isBusy)
+      XCTAssertFalse(coordinator.isBusy)
     }
     XCTAssertEqual(sessions.passphraseBegins, 1)
     XCTAssertEqual(sessions.passphraseSubmits, 1)
     XCTAssertEqual(sessions.passphrasePrepares, 0)
     XCTAssertEqual(sessions.passphraseCommits, 0)
-    XCTAssertEqual(sessions.passphraseCancels, 0)
-
-    releaseFreshRead.signal()
-    wait(for: [opened], timeout: 8)
-    XCTAssertEqual(attemptDeliveries.count, 2)
-    XCTAssertEqual(keychain.readPolicies.count - baselineReads, 2)
-    XCTAssertEqual(sessions.passphraseBegins, 1)
-    XCTAssertEqual(sessions.passphraseSubmits, 1)
-    XCTAssertEqual(sessions.passphrasePrepares, 1)
-    XCTAssertEqual(sessions.passphraseCommits, 1)
-    XCTAssertEqual(sessions.passphraseCancels, 0)
-    let closed = expectation(description: "selected context cleanup")
-    onMain { coordinator.closePassphraseContext { _ in closed.fulfill() } }
-    wait(for: [closed], timeout: 8)
+    XCTAssertEqual(sessions.passphraseCancels, 1)
+    XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
+    keychain.protectedCopyFailure = nil
+    let rejectedRetry = expectation(description: "retired owner rejects retry")
+    onMain {
+      coordinator.retryPassphraseAuthentication(id: "passphrase") { result in
+        XCTAssertEqual(result.failure, .cancelled)
+        rejectedRetry.fulfill()
+      }
+    }
+    wait(for: [rejectedRetry], timeout: 8)
+    XCTAssertEqual(attemptDeliveries.count, 1)
+    XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
+    XCTAssertEqual(sessions.passphraseCancels, 1)
     attemptDeliveries.removeAll()
   }
 
@@ -4015,7 +4004,7 @@ final class VaultTests: XCTestCase {
     onMain { window.isHidden = true; previous?.makeKey() }
   }
 
-  func testPassphraseOverlayKeepsWhitespaceValidAndAuthenticationRetryIndependentFromClearedFields() throws {
+  func testPassphraseOverlayKeepsWhitespaceValidAndClosesOnTerminalRootFailure() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
     defer {
@@ -4026,9 +4015,8 @@ final class VaultTests: XCTestCase {
     let baselineReads = keychain.readPolicies.count
     keychain.protectedCopyFailure = errSecUserCanceled
     let shown = expectation(description: "passphrase overlay presented")
-    let opened = expectation(description: "retained passphrase owner opens after retry")
+    let failed = expectation(description: "terminal Root64 failure closes the overlay")
     var controller: IOSPassphraseViewController!, window: UIWindow!, previous: UIWindow?
-    var lastFocus: UIView?
     onMain {
       let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }!
@@ -4039,11 +4027,11 @@ final class VaultTests: XCTestCase {
         id: "passphrase-whitespace-retry", coordinator: coordinator,
         storageOwner: try! coordinator.storageGate.reserveOwner()
       ) { result in
-        XCTAssertNil(result.failure)
-        opened.fulfill()
+        XCTAssertEqual(result.failure, .custodyCorrupt)
+        failed.fulfill()
       }
       controller.setTestCapture { .safe }
-      controller.testFocus = { lastFocus = $0 }
+      controller.testFocus = { _ in }
       presenter.present(controller, animated: false) { shown.fulfill() }
     }
     wait(for: [shown], timeout: 8)
@@ -4057,48 +4045,22 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(controller.testSubmitButton.isEnabled, "Pending authentication disables resubmission")
       XCTAssertTrue(controller.testSubmitButton.superview!.accessibilityElementsHidden)
     }
-    let retryReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      var ready = false
-      self.onMain {
-        ready = controller.testError == "Unlock was cancelled. Try again to open this wallet." &&
-          controller.testSubmitButton.isEnabled && lastFocus === controller.testSubmitButton
-      }
-      return ready
-    }, object: nil)
-    wait(for: [retryReady], timeout: 8)
+    wait(for: [failed], timeout: 8)
     onMain {
-      controller.view.layoutIfNeeded()
-      XCTAssertFalse(controller.testSubmitButton.isDescendant(of: controller.testScrollView))
-      XCTAssertFalse(controller.testSubmitButton.superview!.accessibilityElementsHidden)
-      XCTAssertTrue(lastFocus === controller.testSubmitButton)
-      XCTAssertTrue(controller.testFirstField.isHidden)
-      XCTAssertTrue(controller.testConfirmationField.isHidden)
+      XCTAssertNil(controller.presentingViewController)
+      XCTAssertTrue(controller.testSubmitButton.superview!.accessibilityElementsHidden)
       XCTAssertTrue(controller.testFirstField.text?.isEmpty == true)
       XCTAssertTrue(controller.testConfirmationField.text?.isEmpty == true)
+      XCTAssertNil(controller.testError)
+      XCTAssertEqual(controller.testSubmitButton.configuration?.title, "Open wallet")
       XCTAssertEqual(sessions.passphraseSubmits, 1)
       XCTAssertEqual(keychain.readPolicies.count, baselineReads + 1)
-      XCTAssertFalse(controller.textFieldShouldReturn(controller.testConfirmationField))
-      controller.testSubmit()
-      XCTAssertEqual(controller.testError, "Unlock was cancelled. Try again to open this wallet.")
-      XCTAssertTrue(controller.testFirstField.isHidden)
-      XCTAssertTrue(controller.testConfirmationField.isHidden)
-      XCTAssertEqual(controller.testSubmitButton.configuration?.title, "Try passcode again")
-      XCTAssertTrue(controller.testSubmitButton.isEnabled)
-      XCTAssertEqual(sessions.passphraseSubmits, 1)
-      XCTAssertEqual(keychain.readPolicies.count, baselineReads + 1)
-      keychain.protectedCopyFailure = nil
-      controller.testSubmitButton.sendActions(for: .touchUpInside)
-      XCTAssertFalse(controller.testSubmitButton.isEnabled, "Pending retry authentication stays single-use")
     }
-    wait(for: [opened], timeout: 8)
-    XCTAssertEqual(sessions.passphraseSubmits, 1, "Authentication retry must not resubmit cleared UI input")
-    XCTAssertEqual(keychain.readPolicies.count, baselineReads + 2)
-    onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase) }
-    let closed = expectation(description: "selected passphrase context closed")
-    onMain { coordinator.closePassphraseContext { result in
-      XCTAssertNil(result.failure); closed.fulfill()
-    } }
-    wait(for: [closed], timeout: 8)
+    keychain.protectedCopyFailure = nil
+    XCTAssertEqual(sessions.passphrasePrepares, 0)
+    XCTAssertEqual(sessions.passphraseCommits, 0)
+    XCTAssertEqual(sessions.passphraseCancels, 1)
+    XCTAssertFalse(coordinator.isBusy)
     onMain { window.isHidden = true; previous?.makeKeyAndVisible() }
   }
 
@@ -4699,7 +4661,7 @@ final class VaultTests: XCTestCase {
 #endif
   }
 
-  func testPhraseDenialRetiresExactOwnerWithoutReadingWordsOrReset() throws {
+  func testPhraseRootFailureRetiresExactOwnerWithoutReadingWordsOrReset() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
     defer {
@@ -4708,11 +4670,13 @@ final class VaultTests: XCTestCase {
     }
     onMain { coordinator.didBecomeActive() }
     keychain.protectedCopyFailure = errSecAuthFailed
-    XCTAssertNil(revealPhrase(coordinator, expected: .denied))
+    XCTAssertNil(revealPhrase(coordinator, expected: .custodyCorrupt))
     XCTAssertFalse(coordinator.isBusy); XCTAssertFalse(coordinator.hasCleanupFault)
     XCTAssertEqual(sessions.phraseWrites, 0); XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
     keychain.protectedCopyFailure = nil
-    XCTAssertNotNil(revealPhrase(coordinator)); closePhrase(coordinator)
+    XCTAssertNil(revealPhrase(coordinator, expected: .cancelled),
+      "A terminal Root64 failure must not permit an in-process phrase retry")
+    XCTAssertEqual(sessions.phraseWrites, 0)
   }
 
   func testPhraseConcealPrecedesErasureAndExactCancellation() throws {
@@ -4860,7 +4824,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(protectedTrace.wire?["reason"] as? String, "corrupt")
   }
 
-  func testProtectedReadUsesFixedKeychainReasonWithoutChangingFailureClass() throws {
+  func testProtectedRootReadMapsAuthenticationFailureToTerminalCorruption() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
       sessions: sessions)
@@ -4873,9 +4837,9 @@ final class VaultTests: XCTestCase {
     let diagnostics = IOSPhraseDiagnosticTrace()
 
     XCTAssertNil(revealPhrase(
-      coordinator, expected: .denied, diagnostics: diagnostics))
+      coordinator, expected: .custodyCorrupt, diagnostics: diagnostics))
     XCTAssertEqual(diagnostics.wire?["version"] as? Int, 1)
-    XCTAssertEqual(diagnostics.wire?["reason"] as? String, "denied")
+    XCTAssertEqual(diagnostics.wire?["reason"] as? String, "corrupt")
     XCTAssertNil(diagnostics.wire?["osStatus"])
     XCTAssertNil(diagnostics.wire?["nativeStatus"])
     XCTAssertTrue(keychain.readPolicies.suffix(1).allSatisfy {
@@ -7061,7 +7025,7 @@ final class VaultTests: XCTestCase {
       "Cold classification must not start a Root64 protected read")
   }
 
-  func testReadyViewingContextAcceptsExactInteractionRequiredMetadataWithoutAnotherRead() throws {
+  func testReadyViewingContextRejectsInteractionRequiredRootMetadataWithoutAnotherRead() throws {
     let sessions = FaultVaultSessions()
     let (store, keychain, directory) = try actualMultiWalletStore()
     defer {
@@ -7076,13 +7040,13 @@ final class VaultTests: XCTestCase {
     keychain.metadataCopyFailure = errSecInteractionNotAllowed
     let protectedReads = keychain.readPolicies.count
     let observation = store.observation()
-    XCTAssertEqual(observation.state, .locked)
+    XCTAssertEqual(observation.state, .unavailable)
     XCTAssertNil(observation.issue)
     onMain {
-      XCTAssertEqual(try? coordinator.classifyInventory(observation).get().state, .locked)
+      XCTAssertEqual(try? coordinator.classifyInventory(observation).get().state, .unavailable)
     }
     XCTAssertEqual(keychain.readPolicies.count, protectedReads,
-      "Ready viewing classification must not repeat the Root64 protected read")
+      "Unusable Root64 metadata must not start another protected read")
   }
 
   func testColdBootstrapAuthenticatesOneCombinedResultBeforeReadyAndPassiveK03Reuse() throws {
@@ -7536,7 +7500,7 @@ final class VaultTests: XCTestCase {
     XCTAssertNoThrow(try gate.acquireObservation().close())
   }
 
-  func testAuthenticatedInventoryKeepsRootReadCancellationAndDenialTerminal() {
+  func testAuthenticatedInventoryMapsRootReadAuthenticationStatusesToTerminalCorruption() {
     for (status, label): (OSStatus, String) in [
       (errSecUserCanceled, "cancelled"),
       (errSecAuthFailed, "failed"),
@@ -7604,16 +7568,14 @@ final class VaultTests: XCTestCase {
       wait(for: [finished], timeout: 8)
 
       XCTAssertEqual(responseCount, 1)
-      if status == errSecUserCanceled {
-        XCTAssertEqual((response as? [String: Any])?["status"] as? String, "cancelled")
-      } else {
-        XCTAssertEqual((response as? FlutterError)?.code, IOSVaultFailure.denied.channelCode)
-      }
+      XCTAssertEqual(
+        (response as? FlutterError)?.code,
+        IOSVaultFailure.custodyCorrupt.channelCode)
       XCTAssertEqual(keychain.readPolicies.count, readsBefore + 1)
       XCTAssertEqual(keychain.readPolicies.last?.hasAuthenticationContext, false)
       XCTAssertEqual(keychain.readPolicies.last?.hasAccessControl, false)
       XCTAssertThrowsError(try store.selectedPresentation(),
-        "A cancelled or denied Root64 read must leave no selected wallet")
+        "A terminal corrupt Root64 read must leave no selected wallet")
       XCTAssertNil(firstController.presentingViewController,
         "A Root64 read failure must not present a second PIN keypad")
       do { let observation = try gate.acquireObservation(); observation.close() }
@@ -9233,11 +9195,11 @@ final class VaultTests: XCTestCase {
     XCTAssertNil(scan(coordinator, expected: .unavailable))
   }
 
-  func testTransientProtectedAuthenticationFailuresPreserveProcessView() {
-    for (status, failure): (OSStatus, IOSVaultFailure) in [
-      (errSecUserCanceled, .cancelled),
-      (errSecAuthFailed, .denied),
-      (errSecInteractionNotAllowed, .unavailable),
+  func testRootReadAuthenticationFailuresInvalidateProcessViewAndBlockRetry() {
+    for status: OSStatus in [
+      errSecUserCanceled,
+      errSecAuthFailed,
+      errSecInteractionNotAllowed,
     ] {
       let fixture: (IOSVaultCoordinator, SyntheticWalletRootKeychain, URL)
       do { fixture = try actualMultiWalletCoordinator(sessions: FaultVaultSessions()) }
@@ -9249,15 +9211,14 @@ final class VaultTests: XCTestCase {
       }
       onMain { coordinator.didBecomeActive() }
       keychain.protectedCopyFailure = status
-      XCTAssertNil(revealPhrase(coordinator, expected: failure))
+      XCTAssertNil(revealPhrase(coordinator, expected: .custodyCorrupt))
       keychain.protectedCopyFailure = nil
-      let owner = scan(coordinator)
-      XCTAssertNotNil(owner)
-      XCTAssertTrue(owner?.close() ?? false)
+      XCTAssertNil(scan(coordinator, expected: .unavailable),
+        "A terminal Root64 failure must not permit an in-process retry")
       onMain {
         XCTAssertEqual(
-          try? coordinator.classifyInventory(IOSVaultInventoryObservation(.locked)).get().state,
-          .locked)
+          coordinator.classifyInventory(IOSVaultInventoryObservation(.locked)).failure,
+          .unavailable)
       }
     }
 
@@ -9463,7 +9424,7 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testDeniedMissingAndCorruptItemsFailWithoutDisclosure() {
+  func testMissingAndCorruptRootItemsFailWithoutDisclosure() {
     func verify(
       _ expected: IOSVaultFailure,
       mutate: (SyntheticWalletRootKeychain) -> Void
@@ -9486,9 +9447,9 @@ final class VaultTests: XCTestCase {
 
     verify(.custodyMissing) { $0.replaceSyntheticRecord(nil) }
     for (status, failure): (OSStatus, IOSVaultFailure) in [
-      (errSecUserCanceled, .cancelled),
-      (errSecAuthFailed, .denied),
-      (errSecInteractionNotAllowed, .unavailable),
+      (errSecUserCanceled, .custodyCorrupt),
+      (errSecAuthFailed, .custodyCorrupt),
+      (errSecInteractionNotAllowed, .custodyCorrupt),
       (errSecDecode, .custodyCorrupt),
     ] {
       verify(failure) { $0.protectedCopyFailure = status }
@@ -12208,10 +12169,9 @@ extension VaultTests {
     }
   }
 
-  func testProtectedSigningKeychainFailureRollsBackBeforeCallbackAndBlocksOnUncertainRollback() throws {
-    for (status, expected): (OSStatus, IOSVaultFailure) in [
-      (errSecUserCanceled, .cancelled), (errSecAuthFailed, .denied),
-      (errSecInteractionNotAllowed, .unavailable),
+  func testProtectedSigningRootFailureRollsBackBeforeCallbackAndBlocksOnUncertainRollback() throws {
+    for status: OSStatus in [
+      errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed,
     ] {
       for rollbackFails in [false, true] {
         let sessions = FaultVaultSessions(), clock = VaultTestClock()
@@ -12244,14 +12204,14 @@ extension VaultTests {
         var value = VaultSpendBinding()
         _ = withUnsafeMutableBytes(of: &value) { $0.initializeMemory(as: UInt8.self, repeating: 3) }
         let binding = IOSSharedSpendBinding(taking: &value)
-        let done = expectation(description: "typed auth follows exact rollback drain")
+        let done = expectation(description: "terminal custody failure follows exact rollback drain")
         var owner: IOSVaultStorageGate.Owner!
         onMain {
           owner = try! coordinator.storageGate.reserveOwner()
           coordinator.withStorageOwner(owner) {
             coordinator.finishSharedSpend(binding: binding, deadline: clock.now() + 42) { outcome in
               order.append("callback")
-              XCTAssertEqual(outcome.failure, rollbackFails ? .storage : expected)
+              XCTAssertEqual(outcome.failure, rollbackFails ? .storage : .custodyCorrupt)
               XCTAssertEqual(order, ["read", "rollback", "callback"])
               XCTAssertEqual(sessions.spendFinishes, 0)
               XCTAssertEqual(coordinator.hasCleanupFault, rollbackFails)

@@ -227,6 +227,7 @@ internal class AndroidWalletFiles(
     },
     private val sync: (Path) -> Unit = ::syncVaultDirectory,
     private val identify: (Path) -> VaultTemporaryIdentity = ::identifyAndroidWalletFile,
+    private val delete: (Path) -> Unit = Files::delete,
 ) {
     private var uncertain: Boolean
         get() = synchronized(LOCK) { directory.toAbsolutePath().normalize() in FAULTS }
@@ -252,6 +253,20 @@ internal class AndroidWalletFiles(
         val counter: ByteArray?,
         internal val counterIdentity: VaultTemporaryIdentity?,
     )
+
+    class LegacyRetirementSnapshot internal constructor(
+        val root: ByteArray?,
+        val document: ByteArray?,
+        val counter: ByteArray?,
+        val journal: ByteArray?,
+    ) : AutoCloseable {
+        override fun close() {
+            root?.fill(0)
+            document?.fill(0)
+            counter?.fill(0)
+            journal?.fill(0)
+        }
+    }
 
     private fun read(path: Path, size: Int): ByteArray? {
         try {
@@ -325,6 +340,109 @@ internal class AndroidWalletFiles(
     fun document(): ByteArray? = synchronized(LOCK) { read(documentPath, 1652) }
 
     fun rootRecord(): ByteArray? = synchronized(LOCK) { read(rootPath, 103) }
+
+    fun legacyRetirementBlocked(root: ByteArray?): Boolean = synchronized(LOCK) {
+        val path = directory.toAbsolutePath().normalize()
+        val blocked = RETIREMENT_BLOCKED[path] ?: return@synchronized false
+        val identity = root ?: EMPTY_ROOT_IDENTITY
+        if (blocked.contentEquals(identity)) {
+            true
+        } else {
+            blocked.fill(0)
+            RETIREMENT_BLOCKED.remove(path)
+            false
+        }
+    }
+
+    fun blockLegacyRetirement(root: ByteArray?) = synchronized(LOCK) {
+        val path = directory.toAbsolutePath().normalize()
+        RETIREMENT_BLOCKED.put(path, root?.copyOf() ?: ByteArray(0))?.fill(0)
+    }
+
+    /** Strictly captures every fixed legacy-custody file under the wallet writer lock. */
+    fun legacyRetirementSnapshot(expectedRoot: ByteArray?): LegacyRetirementSnapshot = synchronized(LOCK) {
+        requireAvailable()
+        if (legacyRetirementBlocked(expectedRoot)) throw VaultFailure(VaultFailureCode.STORAGE)
+        val root = read(rootPath, 103)
+        if (!same(root, expectedRoot)) {
+            root?.fill(0)
+            throw VaultFailure(VaultFailureCode.STORAGE)
+        }
+        try {
+            LegacyRetirementSnapshot(
+                root,
+                read(documentPath, 1652),
+                read(counterPath, 128),
+                journal(),
+            )
+        } catch (failure: Exception) {
+            root?.fill(0)
+            throw failure
+        }
+    }
+
+    /**
+     * Retires only the exact snapshot already classified as legacy and unused.
+     * The wrapping key goes first; any later failure leaves a primary record that
+     * cannot be opened and permanently blocks another automatic cleanup attempt.
+     */
+    fun retireLegacyUnused(
+        expected: LegacyRetirementSnapshot,
+        removeKey: () -> Unit,
+    ) = synchronized(LOCK) {
+        requireAvailable()
+        if (legacyRetirementBlocked(expected.root)) throw VaultFailure(VaultFailureCode.STORAGE)
+
+        fun matchesSnapshot(): Boolean {
+            val root = read(rootPath, 103)
+            val document = read(documentPath, 1652)
+            val counter = read(counterPath, 128)
+            val pending = journal()
+            return try {
+                same(root, expected.root) && same(document, expected.document) &&
+                    same(counter, expected.counter) && same(pending, expected.journal)
+            } finally {
+                root?.fill(0)
+                document?.fill(0)
+                counter?.fill(0)
+                pending?.fill(0)
+            }
+        }
+
+        try {
+            if (!matchesSnapshot()) throw VaultFailure(VaultFailureCode.STORAGE)
+            removeKey()
+            if (!matchesSnapshot()) throw VaultFailure(VaultFailureCode.STORAGE)
+            val removedFile = expected.counter != null || expected.journal != null ||
+                expected.document != null || expected.root != null
+            if (expected.counter != null) delete(counterPath)
+            if (expected.journal != null) delete(preparePath)
+            if (expected.document != null) delete(documentPath)
+            if (expected.root != null) delete(rootPath)
+            if (removedFile) sync(directory)
+            val remainingRoot = read(rootPath, 103)
+            val remainingDocument = read(documentPath, 1652)
+            val remainingCounter = read(counterPath, 128)
+            val remainingJournal = journal()
+            try {
+                if (remainingRoot != null || remainingDocument != null ||
+                    remainingCounter != null || remainingJournal != null
+                ) throw VaultFailure(VaultFailureCode.STORAGE)
+            } finally {
+                remainingRoot?.fill(0)
+                remainingDocument?.fill(0)
+                remainingCounter?.fill(0)
+                remainingJournal?.fill(0)
+            }
+            uncertain = false
+            RETIREMENT_BLOCKED.remove(directory.toAbsolutePath().normalize())?.fill(0)
+        } catch (failure: Exception) {
+            uncertain = true
+            blockLegacyRetirement(expected.root)
+            throw failure
+        }
+    }
+
     fun createRootRecord(bytes: ByteArray) = synchronized(LOCK) {
         requireAvailable()
         if (bytes.size != 103) throw VaultFailure(VaultFailureCode.CORRUPT)
@@ -613,5 +731,7 @@ internal class AndroidWalletFiles(
         private val LOCK = Any()
 
         private val FAULTS = mutableSetOf<Path>()
+        private val RETIREMENT_BLOCKED = mutableMapOf<Path, ByteArray>()
+        private val EMPTY_ROOT_IDENTITY = ByteArray(0)
     }
 }
