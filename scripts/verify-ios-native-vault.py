@@ -46,6 +46,7 @@ SELECTED_PIN_TESTS = [f"MultiWalletTests/{name}()" for name in (
     "testSelectedAuthorizationCloseBeforeSixDigitsConsumesNoAttemptOrSign",
 )] + [f"VaultTests/{name}()" for name in (
     "testSelectedAuthorizationCancellationReturnsTheCurrentReviewForRetry",
+    "testReviewApprovalPinCloseRestoresTheSameReviewBeforeRetry",
     "testMissingSelectedReauthorizationReturnsUnavailableWithoutAdmissionDeadlock",
     "testSelectedReauthorizationDocumentCorruptionKeepsCustodyClassificationAndInvalidatesViewing",
 )]

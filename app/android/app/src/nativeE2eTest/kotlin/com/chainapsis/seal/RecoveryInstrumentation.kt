@@ -3126,7 +3126,6 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "signing-round public fixture restoration"
         verifyAppNavigation(activity)
         enterAndRestore(activity)
-        allow(activity)
         awaitSharedSpendHome()
         val hiddenOnly = signingRoundProfile == "hidden"
         val hiddenOpenEvidence = if (hiddenOnly) {

@@ -312,7 +312,17 @@ final class IOSVaultReviewScan {
     func finish(_ body: (@escaping (Result<Void, IOSVaultFailure>) -> Void) -> Void) {
       coordinator.withStorageOwner(current.storageOwner) { body { signed in
         guard self.operation === current, current.phase == .authorizing else { return }
-        if case .failure(let failure) = signed { self.retire(current, reason: failure); return }
+        if case .failure(let failure) = signed {
+          if failure == .cancelled, self.activeFailure(current) == nil {
+            current.phase = .reviewing
+            let callback = current.approvalCompletion
+            current.approvalCompletion = nil
+            callback?(.failure(.cancelled))
+          } else {
+            self.retire(current, reason: self.activeFailure(current) ?? failure)
+          }
+          return
+        }
         if let failure = self.activeFailure(current) { self.retire(current, reason: failure); return }
         current.phase = .rendering
         self.coordinator.renderSigningResponse { rendered in

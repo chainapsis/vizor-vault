@@ -804,6 +804,26 @@ private final class IOSSigningLeaseOwner {
     withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
     lock.unlock()
   }
+  func close(abort: (VaultNativeToken) -> UInt32) -> Bool {
+    lock.lock()
+    guard !closed else { lock.unlock(); return true }
+    var copy = token
+    lock.unlock()
+    let released = [UInt32(0), 5, 6].contains(abort(copy))
+    withUnsafeMutableBytes(of: &copy) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+    if released { close() }
+    return released
+  }
+  func rollback(_ body: (VaultNativeToken) -> VaultNativeRollbackResult) -> Bool {
+    lock.lock()
+    guard !closed else { lock.unlock(); return false }
+    var copy = token
+    closed = true
+    withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+    lock.unlock()
+    defer { withUnsafeMutableBytes(of: &copy) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    return body(copy).status == 0
+  }
   deinit { close() }
 }
 
@@ -1645,8 +1665,6 @@ final class IOSRustAdmission {
 /// Every inactive transition invalidates pending secret work. Native in-app PIN
 /// modals keep UIApplication active and therefore do not need a lifecycle exception.
 final class IOSVaultLifetime {
-  struct ActivityTicket: Equatable { fileprivate let generation: UInt64 }
-
   struct Ticket: Equatable {
     fileprivate let generation: UInt64
     fileprivate let id: UUID
@@ -1707,18 +1725,6 @@ final class IOSVaultLifetime {
     lock.lock()
     active = true
     lock.unlock()
-  }
-
-  func activityTicket() -> ActivityTicket? {
-    lock.lock()
-    defer { lock.unlock() }
-    return active ? ActivityTicket(generation: generation) : nil
-  }
-
-  func isActive(_ ticket: ActivityTicket) -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return active && generation == ticket.generation
   }
 
   func reserve(deadline: TimeInterval? = nil) -> Ticket? {
@@ -2417,21 +2423,6 @@ final class IOSVaultCoordinator {
     boundStorageOwner?.block()
   }
 
-  private func invalidateViewingAfterSelectedCustodyFailure(
-    _ failure: IOSVaultFailure
-  ) -> IOSVaultFailure {
-    let classified = failure.custodyReadFailure
-    guard [.custodyMissing, .custodyCorrupt, .networkMismatch].contains(classified) else {
-      return classified
-    }
-    viewingBootstrap = .invalidated
-    guard admission.transition({ sessions.viewingInvalidate() == 0 }) else {
-      lifetime.latchCleanupFault()
-      return .storage
-    }
-    return classified
-  }
-
   /// Stage a target namespace under the existing custody root. The old network
   /// and its viewing identity remain selected until the final native commit.
   func switchNetwork(
@@ -2809,88 +2800,9 @@ final class IOSVaultCoordinator {
 
   func finishSigning(binding: VaultNativeBinding, deadline: TimeInterval,
                      completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
-    precondition(Thread.isMainThread)
-    let reviewedStorageOwner = boundStorageOwner
-    guard let activityTicket = lifetime.activityTicket() else {
-      completion(.failure(lifetime.admissionFailure ?? .inactive)); return
-    }
-    let currentTime = now()
-    guard deadline.isFinite, deadline > currentTime, deadline - currentTime <= 120 else {
-      completion(.failure(.expired)); return
-    }
-    let request = IOSSelectedReauthorizationRequest(
-      purpose: .ordinarySign,
-      intent: IOSSelectedReauthorizationPurpose.ordinarySign.intent(token: binding.handle))
-    guard request.intent.count == 33,
-          request.intent.dropFirst().contains(where: { $0 != 0 }),
-          let selectedReauthorization else {
-      completion(.failure(.unavailable))
-      return
-    }
-    selectedReauthorization(request) { [self] result in
-      DispatchQueue.main.async {
-        guard self.lifetime.isActive(activityTicket) else {
-          if case .success(let grant) = result {
-            self.completeUnstartedSelectedSigning(
-              grant: grant, result: .failure(.cancelled), completion: completion)
-          } else {
-            completion(.failure(.cancelled))
-          }
-          return
-        }
-        switch result {
-        case .failure(let failure):
-          completion(.failure(self.invalidateViewingAfterSelectedCustodyFailure(failure)))
-        case .success(let grant):
-          guard grant.count == 32, grant.contains(where: { $0 != 0 }) else {
-            completion(.failure(.storage))
-            return
-          }
-          var admitting = true
-          var terminalBeforeStart: Result<Void, IOSVaultFailure>?
-          let start = {
-            self.finishSigning(
-              deadline: deadline, begin: { self.sessions.begin(binding) },
-              preauthorization: (request.intent, grant)
-            ) { result in
-              if admitting { terminalBeforeStart = result }
-              else { completion(result) }
-            }
-          }
-          // PIN entry is asynchronous. Rejoin only the exact reviewed owner;
-          // captureCustody rechecks that it is still live before a native begin.
-          let started = reviewedStorageOwner.map { self.withStorageOwner($0, start) } ?? start()
-          admitting = false
-          if !started {
-            self.completeUnstartedSelectedSigning(
-              grant: grant, result: terminalBeforeStart ?? .failure(.storage),
-              completion: completion)
-          } else if let terminalBeforeStart {
-            completion(terminalBeforeStart)
-          }
-        }
-      }
-    }
-  }
-
-  /// A rejected start still owns its PIN grant. Drain it before the caller can
-  /// admit a replacement request; otherwise the replacement sees a stale busy gate.
-  private func completeUnstartedSelectedSigning(
-    grant: Data, result: Result<Void, IOSVaultFailure>,
-    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
-  ) {
-    worker.async {
-      let released = Result { try self.store.multiWallet.releasePending(grant) }
-      DispatchQueue.main.async {
-        if case .failure = released {
-          self.latchCleanupFault()
-          completion(.failure(.storage))
-        } else {
-          completion(result)
-        }
-        self.notifyCleanupWaiters()
-      }
-    }
+    _ = finishSigning(
+      deadline: deadline, begin: { self.sessions.begin(binding) },
+      completion: completion)
   }
 
   /// The keyless scanner already owns `handle`. The process viewing context
@@ -3296,7 +3208,6 @@ final class IOSVaultCoordinator {
 
   @discardableResult
   private func finishSigning(deadline: TimeInterval, begin: () -> VaultNativeLeaseResult,
-                             preauthorization: (intent: Data, grant: Data)? = nil,
                              completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return false }
@@ -3335,8 +3246,7 @@ final class IOSVaultCoordinator {
         }
       }
       read(ticket: ticket, intent: .sign(IOSSigningLeaseOwner(&lease.lease)), custody: custody,
-           admissionTicket: admissionTicket,
-           preauthorization: preauthorization) { result in
+           admissionTicket: admissionTicket) { result in
         completion(result.map { _ in () })
       }
       retained = true
@@ -3972,7 +3882,6 @@ final class IOSVaultCoordinator {
                     admissionTicket: IOSRustAdmission.Ticket,
                     diagnostics: IOSPhraseDiagnosticTrace? = nil,
                     protectedStore: IOSVaultStore? = nil,
-                    preauthorization: (intent: Data, grant: Data)? = nil,
                     completion: @escaping NativeCompletion) {
     let operation = Operation(
       ticket: ticket, intent: .read(intent), custody: custody,
@@ -4003,10 +3912,6 @@ final class IOSVaultCoordinator {
         }
       }
     }
-    if let preauthorization {
-      dispatchRead(preauthorization.intent, preauthorization.grant)
-      return
-    }
     guard let request = selectedReauthorizationRequest(for: intent) else {
       dispatchRead(Data(), Data())
       return
@@ -4016,8 +3921,8 @@ final class IOSVaultCoordinator {
       // Retiring synchronously would re-enter admission and deadlock.
       DispatchQueue.main.async { [self, weak operation] in
         guard let operation, self.operation === operation else { return }
-        operation.ready = .failure(.unavailable)
-        deliver(operation, .failure(.unavailable))
+        completeSelectedReauthorization(
+          operation, intent: intent, result: .failure(.unavailable))
       }
       return
     }
@@ -4035,28 +3940,36 @@ final class IOSVaultCoordinator {
         switch result {
         case .success(let grant):
           guard grant.count == 32, grant.contains(where: { $0 != 0 }) else {
-            operation.ready = .failure(.storage)
-            self.deliver(operation, .failure(.storage))
+            self.completeSelectedReauthorization(
+              operation, intent: intent, result: .failure(.storage))
             return
           }
           dispatchRead(request.intent, grant)
         case .failure(let failure):
-          let deliveredFailure: IOSVaultFailure
-          if failure == .cancelled {
-            let released = self.rollbackSelectedAuthorization(intent)
-            if !released { self.latchCleanupFault(custody) }
-            deliveredFailure = released ? .cancelled : .storage
-          } else {
-            // Selected reauthorization authenticates the same fixed Root64 and
-            // wallet document as useProtected. Preserve its custody taxonomy so
-            // corrupt or missing storage invalidates the process viewing state.
-            deliveredFailure = failure.custodyReadFailure
-          }
-          operation.ready = .failure(deliveredFailure)
-          self.deliver(operation, .failure(deliveredFailure))
+          // Selected reauthorization authenticates the same fixed Root64 and
+          // wallet document as useProtected. Preserve its custody taxonomy so
+          // corrupt or missing storage invalidates the process viewing state.
+          let deliveredFailure = failure == .cancelled ? failure : failure.custodyReadFailure
+          self.completeSelectedReauthorization(
+            operation, intent: intent, result: .failure(deliveredFailure))
         }
       }
     }
+  }
+
+  /// A failed selected-PIN handoff restores the admitted native review before
+  /// the terminal callback. The owner remains exact and cannot be reused as a
+  /// signing lease after rollback.
+  private func completeSelectedReauthorization(
+    _ operation: Operation, intent: IOSVaultReadIntent,
+    result: Result<IOSVaultReadResult, IOSVaultFailure>
+  ) {
+    guard self.operation === operation else { return }
+    let released = admission.transition { rollbackSelectedAuthorization(intent) }
+    if !released { latchCleanupFault(operation.custody) }
+    let delivered = released ? result : .failure(IOSVaultFailure.storage)
+    operation.ready = delivered
+    deliver(operation, delivered)
   }
 
   /// Closing the selected-wallet PIN keypad leaves the immutable review live.
@@ -4064,6 +3977,8 @@ final class IOSVaultCoordinator {
   /// revalidated on main; lifecycle retirement takes the normal abort path.
   private func rollbackSelectedAuthorization(_ intent: IOSVaultReadIntent) -> Bool {
     switch intent {
+    case .sign(let owner):
+      return owner.rollback(sessions.rollbackSigning)
     case .sharedSpendFinish(let owner):
       return owner.rollback { lease in
         owner.profile.usesGenericNativeLifetime
@@ -4322,9 +4237,9 @@ final class IOSVaultCoordinator {
       _ = sessions.abortDraft(token)
       return viewing.cancel()
     case .read(.sign(let lease)):
-      // The accepted nonzero lease has exact provenance. InvalidLease proves
-      // it is absent, including renderer cleanup or a newer owner; never reset.
-      return lease.withToken { [UInt32(0), 5, 6].contains(sessions.abortSigning($0)) } ?? false
+      // A selected-PIN failure may already have rolled this exact lease back
+      // to its immutable review. Otherwise abort the admitted lease normally.
+      return lease.close(abort: sessions.abortSigning)
     case .read(.sharedSpendReview(let owner)):
       return owner.close(cancel: sessions.cancelHandle)
     case .read(.sharedSpendFinish(let owner)):
