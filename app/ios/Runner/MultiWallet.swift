@@ -341,6 +341,17 @@ final class IOSWalletFiles {
     }
     clearUncertainty()
   }}
+  /// Check the real noninteractive Root64 read while ciphertext writers are
+  /// fenced. This does not open wallet payloads or authorize a selected wallet.
+  func validateRootForObservation(_ validate: () throws -> Void) throws { try locked {
+    guard !uncertain else { throw IOSVaultFailure.storage }
+    let before = try snapshot()
+    let prepared = try journal()
+    try validate()
+    try requireSnapshot(before)
+    guard try journal() == prepared else { throw IOSVaultFailure.storage }
+  }}
+
   /// The public slot-use hint is the only deletion admission. A missing or
   /// zero-slot document can have no wallet to recover; unknown metadata is kept.
   /// Hold the ciphertext writer lock through the fixed Keychain deletion and
@@ -828,6 +839,13 @@ final class IOSMultiWalletStore {
     let present: Bool
     do {
       present = try roots.present()
+      if present {
+        // Attributes alone cannot establish whether an opaque ACL permits a
+        // noninteractive read, nor validate Root64's length/native format.
+        try files.validateRootForObservation {
+          try roots.withFreshRoot { _ in () }
+        }
+      }
     } catch let failure as IOSVaultFailure where Self.unusableUnclaimedRoot(failure) {
       // This is retirement of an unusable empty store, never a conversion of
       // its credentials. Occupied or unreadable slot metadata forbids deletion.
