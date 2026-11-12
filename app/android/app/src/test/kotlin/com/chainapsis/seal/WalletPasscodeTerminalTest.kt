@@ -237,9 +237,25 @@ class WalletPasscodeTerminalTest {
             assertEquals(1, attempts)
             assertEquals(0, terminal)
             assertEquals(root, overlay.parent)
+            val header = descendants(overlay).filterIsInstance<TextView>().single {
+                it.text.toString() == activity.getString(R.string.native_wallet_new)
+            }
+            val back = descendants(overlay).single {
+                it.contentDescription == activity.getString(R.string.native_wallet_back)
+            }
+            assertEquals(activity.getString(R.string.native_wallet_new), header.text.toString())
             submit(overlay)
             assertEquals(1, attempts)
             assertEquals(root, overlay.parent)
+            back.performClick()
+            paint(root)
+            assertEquals(0, terminal)
+            assertEquals(1, attempts)
+            assertEquals(root, overlay.parent)
+            assertEquals(activity.getString(R.string.native_wallet_set),
+                descendants(overlay).filterIsInstance<NativeVizorTitle>().single().text.toString().replace("\n", " "))
+            // A fresh Set/Confirm pair, not the abandoned first candidate.
+            submit(overlay)
             submit(overlay)
             assertEquals(2, attempts)
             assertEquals(1, terminal)

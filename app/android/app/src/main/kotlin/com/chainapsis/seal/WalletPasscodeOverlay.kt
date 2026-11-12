@@ -14,6 +14,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.ImageButton
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -98,6 +99,8 @@ internal class WalletPasscodeOverlay(
         isAccessibilityHeading = true
     }
     private var description: FrameLayout? = null
+    private lateinit var headerTitle: NativeVizorText
+    private lateinit var closeControl: ImageButton
     private var setDescription: TextView? = null
     private var confirmDescription: TextView? = null
     private val message = NativeVizorText(context, 14f, 20f).apply {
@@ -180,13 +183,13 @@ internal class WalletPasscodeOverlay(
                 Gravity.CENTER_HORIZONTAL
             setPadding(dp(16), 0, dp(16), dp(16))
         }
-        val close = nativeSecretWordClose(
+        closeControl = nativeSecretWordClose(
             context,
             resources.getString(R.string.native_cancel),
             style.ground,
             style.heading
-        ) { close() }
-        val header = NativeVizorText(context, 15f, 21f).apply {
+        ) { navigateBack() }
+        headerTitle = NativeVizorText(context, 15f, 21f).apply {
             setText(
                 when (purpose) {
                     WalletPasscodePurpose.SET -> R.string.native_wallet_new
@@ -202,28 +205,9 @@ internal class WalletPasscodeOverlay(
                     "flutter_assets/assets/fonts/Geist-Medium.ttf"
                 )
         }
-        val headerRow = NativeVizorHeader(context, header, close)
-        if (purpose == WalletPasscodePurpose.SET || purpose == WalletPasscodePurpose.DELETE) {
-            close.setImageResource(R.drawable.vault_icon_back)
-            close.contentDescription = resources.getString(R.string.native_wallet_back)
-            close.setOnClickListener {
-                if (purpose == WalletPasscodePurpose.SET && first != null && !running) {
-                    cancelPendingPhase()
-                    input.close()
-                    first?.fill(0)
-                    first = null
-                    refreshIndicators()
-                    updateTitle()
-                    enableKeys(true)
-                } else close()
-            }
-            headerRow.removeView(close)
-            headerRow.addView(
-                close,
-                LayoutParams(dp(44), dp(44), Gravity.START or Gravity.CENTER_VERTICAL)
-            )
-        } else if (purpose == WalletPasscodePurpose.UNLOCK) {
-            headerRow.removeView(close)
+        val headerRow = NativeVizorHeader(context, headerTitle, closeControl)
+        if (purpose == WalletPasscodePurpose.UNLOCK) {
+            headerRow.removeView(closeControl)
         }
         column.addView(headerRow, LinearLayout.LayoutParams(-1, -2))
         val scroll = NativeEdgeFadeScrollView(context, style.ground).apply {
@@ -455,6 +439,19 @@ internal class WalletPasscodeOverlay(
     }
 
     private fun updateTitle() {
+        headerTitle.setText(when (purpose) {
+            WalletPasscodePurpose.SET -> R.string.native_wallet_new
+            WalletPasscodePurpose.DELETE -> R.string.native_retirement_title
+            else -> R.string.native_wallet_brand
+        })
+        val back = purpose == WalletPasscodePurpose.SET || purpose == WalletPasscodePurpose.DELETE
+        closeControl.setImageResource(if (back) R.drawable.vault_icon_back else R.drawable.vault_icon_close)
+        closeControl.contentDescription = resources.getString(
+            if (back) R.string.native_wallet_back else R.string.native_cancel)
+        (closeControl.layoutParams as? LayoutParams)?.let { params ->
+            params.gravity = (if (back) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
+            closeControl.layoutParams = params
+        }
         description?.visibility = if (purpose == WalletPasscodePurpose.SET) View.VISIBLE else View.GONE
         // INVISIBLE children still measure, so both phases share the larger
         // real text height without shrinking the description at large text.
@@ -540,6 +537,18 @@ internal class WalletPasscodeOverlay(
             digits.fill(0)
             finish(Result.failure(error))
         }
+    }
+
+    private fun navigateBack() {
+        if (purpose == WalletPasscodePurpose.SET && first != null && !running) {
+            cancelPendingPhase()
+            input.close()
+            first?.fill(0)
+            first = null
+            refreshIndicators()
+            updateTitle()
+            enableKeys(true)
+        } else close()
     }
 
     fun showFeedback(failure: VaultFailure) {
