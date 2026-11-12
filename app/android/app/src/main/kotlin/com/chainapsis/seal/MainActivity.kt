@@ -262,6 +262,8 @@ open class MainActivity : FlutterActivity() {
         }
         // This helper is terminal only: exact native cleanup and hidden ACK
         // already precede delivery. A lost terminal callback cannot revive them.
+        // vaultInspect captures its follow-up observation ticket in delivery;
+        // both this owner and its scope must be released before that callback.
         if (!verified) scope.owner.abandon() else scope.owner.close()
         if (nativeScope === scope) nativeScope = null
         runCatching(delivery)
