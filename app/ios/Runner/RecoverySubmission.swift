@@ -10,37 +10,6 @@ protocol IOSRecoveryCommitter {
   func cancelRecovery(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void)
 }
 
-struct IOSRecoveryVaultCommitter: IOSRecoveryCommitter {
-  let coordinator: IOSVaultCoordinator
-  let storageOwner: IOSVaultStorageGate.Owner
-  func protectRecovery(token: VaultNativeToken, answers: UnsafeRawBufferPointer, deadline: TimeInterval,
-                       completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool {
-    coordinator.withStorageOwner(storageOwner) { coordinator.createConfirmedDraft(token: token, answers: answers, deadline: deadline) { result in
-      switch result {
-      case .success(nil): completion(.success(()))
-      case .success:
-        coordinator.cancel { _ in completion(.failure(.storage)) }
-      case .failure(let failure): completion(.failure(failure))
-      }
-    } }
-  }
-  func completeRestoredDraft(token: VaultNativeToken, deadline: TimeInterval,
-                             completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool {
-    coordinator.withStorageOwner(storageOwner) {
-      coordinator.completeRestoredDraft(token: token, deadline: deadline) { result in
-        switch result {
-        case .success(nil): completion(.success(()))
-        case .success: coordinator.cancel { _ in completion(.failure(.storage)) }
-        case .failure(let failure): completion(.failure(failure))
-        }
-      }
-    }
-  }
-  func cancelRecovery(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
-    coordinator.cancel(completion: completion)
-  }
-}
-
 /// Recovery remains live for a duplicate-PIN retry. Every terminal result,
 /// including a full store, proceeds through the same exact draft cleanup.
 /// PIN authorization and draft staging share one fresh Root64 read. The draft

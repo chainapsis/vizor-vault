@@ -1,17 +1,6 @@
-import CryptoKit
 import Darwin
 import Foundation
-import Security
 import UIKit
-
-struct IOSVaultPresentationIdentity: Equatable {
-  let network: IOSVaultNetwork
-  let generation: Data
-  init(network: IOSVaultNetwork, generation: Data) throws {
-    guard network == .mainnet, generation.count == 32 else { throw IOSPresentationFailure.storage }
-    self.network = network; self.generation = generation
-  }
-}
 
 enum IOSPresentationFailure: Error, Equatable { case invalid, unavailable, storage, busy }
 
@@ -47,17 +36,6 @@ enum IOSOneTimeAddressVerificationCommitDurability: Equatable { case confirmed, 
 enum IOSOneTimeAddressVerificationStoreFaultPoint: Equatable {
   case beforePendingWrite, afterPendingRename, afterValueRename
   case beforeCommitUnlink, beforeCommitDirectorySync
-}
-
-enum IOSVaultSetupOrigin: UInt8, Equatable { case created = 0, restored = 1 }
-
-struct IOSVaultSetupMetadata: Equatable {
-  let origin: IOSVaultSetupOrigin
-  let month: String
-  init(origin: IOSVaultSetupOrigin, month: String) throws {
-    guard IOSVaultSetupMonth.isCanonical(month) else { throw IOSPresentationFailure.invalid }
-    self.origin = origin; self.month = month
-  }
 }
 
 enum IOSVaultSetupMonth {
@@ -104,18 +82,12 @@ enum IOSVaultAvatar: String, CaseIterable {
   case profile11 = "11", profile12 = "12", profile13 = "13", profile14 = "14", profile15 = "15"
 }
 
-/// Display-only metadata. `bindFresh` replaces the vault generation before an
-/// old alias is removed, so interrupted cleanup cannot attach it to a new vault.
+/// App-wide presentation preferences that contain no wallet identity or name.
 final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTimeAddressVerificationPreferenceStoring {
   private let directory: URL
-  private let random: () throws -> Data
   private let removeItem: (URL) throws -> Void
   private let qrFault: (IOSQrAutoCloseStoreFaultPoint) throws -> Void
   private let oneTimeFault: (IOSOneTimeAddressVerificationStoreFaultPoint) throws -> Void
-  private var identityURL: URL { directory.appendingPathComponent("identity.v1") }
-  private var aliasURL: URL { directory.appendingPathComponent("account-name.v1") }
-  private var avatarURL: URL { directory.appendingPathComponent("account-avatar") }
-  private var setupURL: URL { directory.appendingPathComponent("setup-metadata.v1") }
   private var qrAutoCloseURL: URL { directory.appendingPathComponent("qr-auto-close.v1") }
   private var oneTimeAddressVerificationURL: URL {
     directory.appendingPathComponent("one-time-address-verification.v1")
@@ -127,9 +99,8 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTi
   init(directory: URL,
        removeItem: @escaping (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) },
        qrFault: @escaping (IOSQrAutoCloseStoreFaultPoint) throws -> Void = { _ in },
-       oneTimeFault: @escaping (IOSOneTimeAddressVerificationStoreFaultPoint) throws -> Void = { _ in },
-       random: @escaping () throws -> Data = IOSVaultPresentationStore.randomGeneration) {
-    self.directory = directory; self.random = random; self.removeItem = removeItem; self.qrFault = qrFault
+       oneTimeFault: @escaping (IOSOneTimeAddressVerificationStoreFaultPoint) throws -> Void = { _ in }) {
+    self.directory = directory; self.removeItem = removeItem; self.qrFault = qrFault
     self.oneTimeFault = oneTimeFault
   }
 
@@ -190,79 +161,6 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTi
       support, name: "vault-presentation-v1"))
   }
 
-  func bindFresh(setup: IOSVaultSetupMetadata? = nil) throws -> IOSVaultPresentationIdentity {
-    let identity = try IOSVaultPresentationIdentity(network: .mainnet, generation: random())
-    try write(identityURL, bytes: IdentityCodec.encode(identity))
-    try? removeItem(aliasURL)
-    try? removeItem(avatarURL)
-    try? removeItem(setupURL)
-    if let setup { try write(setupURL, bytes: SetupCodec.encode(identity, metadata: setup)) }
-    try syncDirectory()
-    return identity
-  }
-
-  func openExisting() throws -> IOSVaultPresentationIdentity? {
-    guard let bytes = try read(identityURL, maximum: IdentityCodec.bytes) else { return nil }
-    let identity = try IdentityCodec.decode(bytes)
-    return identity.network == .mainnet ? identity : nil
-  }
-
-  func bootstrapExisting() throws -> IOSVaultPresentationIdentity {
-    try openExisting() ?? bindFresh()
-  }
-
-  func readName(identity: IOSVaultPresentationIdentity) throws -> String? {
-    try requireCurrent(identity)
-    guard let bytes = try read(aliasURL, maximum: AliasCodec.maximumBytes) else { return nil }
-    return try AliasCodec.decode(bytes, identity: identity)
-  }
-
-  func writeName(identity: IOSVaultPresentationIdentity, value: String) throws -> String? {
-    try requireCurrent(identity)
-    guard let name = IOSVaultAccountName.canonical(value) else { throw IOSPresentationFailure.invalid }
-    if name.isEmpty {
-      if FileManager.default.fileExists(atPath: aliasURL.path) { try removeItem(aliasURL) }
-      try syncDirectory(); return nil
-    }
-    try write(aliasURL, bytes: AliasCodec.encode(identity, name: name))
-    return name
-  }
-
-  func avatarIdentity() throws -> IOSVaultPresentationIdentity? {
-    var info = stat()
-    if lstat(directory.path, &info) != 0 {
-      if errno == ENOENT { return nil }
-      throw IOSPresentationFailure.storage
-    }
-    try validateDirectoryForQrPreference()
-    return try openExisting()
-  }
-
-  func readAvatar(identity: IOSVaultPresentationIdentity) throws -> IOSVaultAvatar? {
-    try validateDirectoryForQrPreference()
-    try requireCurrent(identity)
-    guard let bytes = try read(avatarURL, maximum: AvatarCodec.readMaximum) else { return nil }
-    return try AvatarCodec.decode(bytes, identity: identity)
-  }
-
-  func writeAvatar(identity: IOSVaultPresentationIdentity, value: IOSVaultAvatar) throws -> IOSVaultAvatar {
-    try validateDirectoryForQrPreference()
-    try requireCurrent(identity)
-    var info = stat()
-    if lstat(avatarURL.path, &info) == 0 {
-      guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
-            info.st_nlink == 1, info.st_mode & 0o077 == 0 else { throw IOSPresentationFailure.storage }
-    } else if errno != ENOENT { throw IOSPresentationFailure.storage }
-    try write(avatarURL, bytes: AvatarCodec.encode(identity, avatar: value))
-    return value
-  }
-
-  func readSetup(identity: IOSVaultPresentationIdentity) throws -> IOSVaultSetupMetadata? {
-    try requireCurrent(identity)
-    guard let bytes = try read(setupURL, maximum: SetupCodec.bytes) else { return nil }
-    return try SetupCodec.decode(bytes, identity: identity)
-  }
-
   func readQrAutoClosePreference() -> IOSQrAutoClosePreferenceObservation {
     switch readQrAutoCloseRaw() {
     case .absent: return .off
@@ -304,16 +202,6 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTi
     }
   }
 
-  func clear() throws {
-    // Identity removal is the presentation revocation point. Once it is gone,
-    // a leftover generation-bound setup record cannot attach to another vault.
-    if FileManager.default.fileExists(atPath: identityURL.path) { try removeItem(identityURL) }
-    if FileManager.default.fileExists(atPath: aliasURL.path) { try removeItem(aliasURL) }
-    try? removeItem(avatarURL)
-    if FileManager.default.fileExists(atPath: setupURL.path) { try? removeItem(setupURL) }
-    if FileManager.default.fileExists(atPath: directory.path) { try syncDirectory() }
-  }
-
   private func resolveQrDisableFailure() -> IOSQrAutoClosePreferenceCommit {
     switch readQrAutoCloseRaw() {
     case .absent:
@@ -345,10 +233,6 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTi
     } catch {
       return .unavailable
     }
-  }
-
-  private func requireCurrent(_ identity: IOSVaultPresentationIdentity) throws {
-    guard try openExisting() == identity else { throw IOSPresentationFailure.storage }
   }
 
   private func prepareDirectory() throws {
@@ -425,92 +309,9 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTi
     }
   }
 
-  private static func randomGeneration() throws -> Data {
-    var bytes = Data(count: 32)
-    let status = bytes.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }
-    guard status == errSecSuccess else { throw IOSPresentationFailure.storage }
-    return bytes
-  }
-
   private enum QrAutoCloseRaw { case absent, canonicalOn, unavailable }
   private static let qrAutoCloseOn = Data("VZQRAUTO1".utf8)
 
-  private enum IdentityCodec {
-    static let magic = Data("VZPREFI1".utf8), bytes = 74
-    static func encode(_ identity: IOSVaultPresentationIdentity) -> Data {
-      var body = magic + Data([1, UInt8(identity.network.rawValue)]) + identity.generation
-      body += Data(SHA256.hash(data: body)); return body
-    }
-    static func decode(_ data: Data) throws -> IOSVaultPresentationIdentity {
-      guard data.count == bytes, data.prefix(8) == magic, data[8] == 1,
-            Data(SHA256.hash(data: data.prefix(bytes - 32))) == data.suffix(32),
-            let network = IOSVaultNetwork(rawValue: UInt32(data[9])) else { throw IOSPresentationFailure.storage }
-      return try IOSVaultPresentationIdentity(network: network, generation: data.subdata(in: 10..<42))
-    }
-  }
-
-  private enum AliasCodec {
-    static let magic = Data("VZPREFA1".utf8), maximumBytes = 203
-    static func encode(_ identity: IOSVaultPresentationIdentity, name: String) -> Data {
-      let encoded = Data(name.utf8)
-      var length = UInt16(encoded.count).bigEndian
-      var body = magic + Data([1]) + identity.generation + Data(bytes: &length, count: 2) + encoded
-      body += Data(SHA256.hash(data: body)); return body
-    }
-    static func decode(_ data: Data, identity: IOSVaultPresentationIdentity) throws -> String {
-      guard data.count >= 76, data.count <= maximumBytes, data.prefix(8) == magic, data[8] == 1,
-            data.subdata(in: 9..<41) == identity.generation,
-            Data(SHA256.hash(data: data.prefix(data.count - 32))) == data.suffix(32) else {
-        throw IOSPresentationFailure.storage
-      }
-      let length = data.subdata(in: 41..<43).withUnsafeBytes { Int(UInt16(bigEndian: $0.load(as: UInt16.self))) }
-      guard length > 0, length <= IOSVaultAccountName.maxUTF8Bytes, data.count == 43 + length + 32,
-            let name = String(data: data.subdata(in: 43..<(43 + length)), encoding: .utf8),
-            IOSVaultAccountName.canonical(name) == name else { throw IOSPresentationFailure.storage }
-      return name
-    }
-  }
-
-  private enum AvatarCodec {
-    static let magic = Data("VZAVATR1".utf8), bytes = 74
-    static let readMinimum = 8 + 32 + 1 + 32, readMaximum = 8 + 32 + 8 + 32
-    static func encode(_ identity: IOSVaultPresentationIdentity, avatar: IOSVaultAvatar) -> Data {
-      var body = magic + identity.generation + Data(avatar.rawValue.utf8)
-      precondition(body.count == bytes - 32)
-      body += Data(SHA256.hash(data: body)); return body
-    }
-    static func decode(_ data: Data, identity: IOSVaultPresentationIdentity) throws -> IOSVaultAvatar? {
-      guard (readMinimum...readMaximum).contains(data.count), data.prefix(8) == magic,
-            Data(SHA256.hash(data: data.prefix(data.count - 32))) == data.suffix(32) else {
-        throw IOSPresentationFailure.storage
-      }
-      let identifier = data.subdata(in: 40..<(data.count - 32))
-      guard identifier.allSatisfy({ (0x21...0x7e).contains($0) }),
-            let raw = String(data: identifier, encoding: .ascii) else { throw IOSPresentationFailure.storage }
-      guard data.subdata(in: 8..<40) == identity.generation else { return nil }
-      return IOSVaultAvatar(rawValue: raw)
-    }
-  }
-
-  private enum SetupCodec {
-    static let magic = Data("VZPREFS1".utf8), bytes = 8 + 1 + 32 + 1 + 7 + 32
-    static func encode(_ identity: IOSVaultPresentationIdentity,
-                       metadata: IOSVaultSetupMetadata) -> Data {
-      var body = magic + Data([1]) + identity.generation + Data([metadata.origin.rawValue])
-        + Data(metadata.month.utf8)
-      body += Data(SHA256.hash(data: body)); return body
-    }
-    static func decode(_ data: Data, identity: IOSVaultPresentationIdentity) throws -> IOSVaultSetupMetadata {
-      guard data.count == bytes, data.prefix(8) == magic, data[8] == 1,
-            data.subdata(in: 9..<41) == identity.generation,
-            let origin = IOSVaultSetupOrigin(rawValue: data[41]),
-            let month = String(data: data.subdata(in: 42..<49), encoding: .utf8),
-            Data(SHA256.hash(data: data.prefix(bytes - 32))) == data.suffix(32) else {
-        throw IOSPresentationFailure.storage
-      }
-      return try IOSVaultSetupMetadata(origin: origin, month: month)
-    }
-  }
 }
 
 protocol IOSQrPresentationEffects {
@@ -971,94 +772,4 @@ struct IOSAvatarContext: Equatable {
   let foreground: IOSLifecycleGate.Ticket
   let admission: IOSRustAdmission.Ticket
   let session: IOSWalletSelectionSession?
-}
-
-/// Bounded display metadata; hidden reads never obtain the base store or inventory.
-final class IOSVaultAvatarChannel {
-  typealias Completion = (Result<[String: Any], IOSPresentationFailure>) -> Void
-  private let capture: () -> IOSAvatarContext?
-  private let admission: IOSRustAdmission
-  private let gate: IOSVaultStorageGate
-  private let inventoryLocked: () -> Bool
-  private let store: () -> IOSVaultPresentationStore
-  private let worker: (@escaping () -> Void) -> Void
-  private let main: (@escaping () -> Void) -> Void
-
-  init(capture: @escaping () -> IOSAvatarContext?, admission: IOSRustAdmission,
-       gate: IOSVaultStorageGate, inventoryLocked: @escaping () -> Bool,
-       store: @escaping () -> IOSVaultPresentationStore,
-       worker: @escaping (@escaping () -> Void) -> Void,
-       main: @escaping (@escaping () -> Void) -> Void) {
-    self.capture = capture; self.admission = admission; self.gate = gate
-    self.inventoryLocked = inventoryLocked; self.store = store; self.worker = worker; self.main = main
-  }
-
-  @discardableResult
-  func handle(method: String, arguments: Any?, completion: @escaping Completion) -> Bool {
-    guard method == "vaultAvatarRead" || method == "vaultAvatarWrite" else { return false }
-    let writing = method == "vaultAvatarWrite"
-    let requested = writing ? IOSPresentationRequest.selectedAvatarWrite(arguments) : nil
-    guard writing ? requested != nil : IOSPresentationRequest.selectedRead(arguments) else {
-      completion(.failure(.invalid)); return true
-    }
-    do {
-      guard let context = capture() else { completion(.failure(.unavailable)); return true }
-      let observation = try gate.acquireObservation()
-      func current() -> Bool {
-        observation.isCurrent && admission.isCurrent(context.admission) && capture() == context
-      }
-      guard current() else { observation.close(); completion(.failure(.unavailable)); return true }
-      if context.kind == .hidden {
-        defer { observation.close() }
-        if writing { completion(.failure(.unavailable)) }
-        else { completion(.success(reply(context, avatar: nil))) }
-        return true
-      }
-      guard let session = context.session,
-            !writing || requested?.1 == session else {
-        observation.close(); completion(.failure(.unavailable)); return true
-      }
-      let selectedStore: IOSVaultPresentationStore
-      let generation: Data?
-      do {
-        selectedStore = store()
-        generation = try selectedStore.avatarIdentity()?.generation
-      } catch {
-        observation.close(); completion(.failure(.storage)); return true
-      }
-      worker {
-        let locked = observation.isCurrent && self.inventoryLocked()
-        self.main {
-          defer { observation.close() }
-          do {
-            guard current(), locked else { completion(.failure(.unavailable)); return }
-            let value: Result<(IOSVaultAvatar?, Data), Error>? = self.admission.dispatch(context.admission) {
-              Result {
-                let identity = try selectedStore.avatarIdentity()
-                guard identity?.generation == generation else { throw IOSPresentationFailure.unavailable }
-                let bound = try identity ?? selectedStore.bootstrapExisting()
-                let avatar: IOSVaultAvatar?
-                if let requested { avatar = try selectedStore.writeAvatar(identity: bound, value: requested.0) }
-                else { avatar = try selectedStore.readAvatar(identity: bound) }
-                return (avatar, bound.generation)
-              }
-            }
-            guard let value else { completion(.failure(.unavailable)); return }
-            let (avatar, boundGeneration) = try value.get()
-            guard current(), try selectedStore.avatarIdentity()?.generation == boundGeneration else {
-              completion(.failure(.unavailable)); return
-            }
-            completion(.success(self.reply(context, avatar: avatar)))
-          } catch let failure as IOSPresentationFailure { completion(.failure(failure)) }
-          catch { completion(.failure(.storage)) }
-        }
-      }
-    } catch { completion(.failure(.storage)) }
-    return true
-  }
-
-  private func reply(_ context: IOSAvatarContext, avatar: IOSVaultAvatar?) -> [String: Any] {
-    ["version": 2, "network": context.network == .mainnet ? 0 : 1,
-     "avatar": avatar?.rawValue ?? NSNull(), "session": context.session?.wire ?? NSNull()]
-  }
 }

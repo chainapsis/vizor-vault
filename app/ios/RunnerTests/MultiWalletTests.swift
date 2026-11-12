@@ -526,6 +526,61 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(copiedPINs, [Array("987654".utf8), Array("123456".utf8)])
   }
 
+  func testPINAttemptReturnsToNumericKeypadAfterDeviceAuthenticationFailure() {
+    for failure in [IOSVaultFailure.authenticationCancelled, .authenticationFailed,
+                    .authenticationLocked, .authenticationTimeout] {
+      let retried = expectation(description: "\(failure) retry presented")
+      let delivered = expectation(description: "\(failure) success delivered")
+      var presented: [IOSWalletPINViewController] = []
+      var attempts = 0
+      let flow = IOSWalletPINAttemptFlow(
+        purpose: .unlock,
+        worker: DispatchQueue(label: "multi-wallet-test-authentication-retry-\(failure)"),
+        presenter: {
+          presented.append($0)
+          if presented.count == 2 { retried.fulfill() }
+        },
+        attempt: { _, current in
+          XCTAssertTrue(current())
+          attempts += 1
+          if attempts == 1 { throw failure }
+          return IOSWalletAttemptResult(
+            outcome: .ok, delayMilliseconds: 0, continuation: Data())
+        })
+      flow.start { result in
+        XCTAssertEqual(try? result.get().outcome, .ok)
+        delivered.fulfill()
+      }
+
+      enter([1, 2, 3, 4, 5, 6], in: presented[0])
+      wait(for: [retried], timeout: 2)
+      presented[1].loadViewIfNeeded()
+      let digits = descendants(presented[1].view).compactMap { $0 as? UIButton }
+        .compactMap { $0.title(for: .normal) }
+      XCTAssertTrue(Set((0...9).map(String.init)).isSubset(of: Set(digits)))
+      enter([1, 2, 3, 4, 5, 6], in: presented[1])
+      wait(for: [delivered], timeout: 2)
+      XCTAssertEqual(attempts, 2)
+    }
+  }
+
+  func testPINAttemptKeepsUnavailableAuthenticationTerminal() {
+    let delivered = expectation(description: "authentication unavailable delivered")
+    var presented: [IOSWalletPINViewController] = []
+    let flow = IOSWalletPINAttemptFlow(
+      purpose: .unlock,
+      worker: DispatchQueue(label: "multi-wallet-test-authentication-unavailable"),
+      presenter: { presented.append($0) },
+      attempt: { _, _ in throw IOSVaultFailure.authenticationUnavailable })
+    flow.start { result in
+      if case .failure(.authenticationUnavailable) = result { delivered.fulfill() }
+      else { XCTFail("Unavailable device authentication must keep the non-keypad fallback") }
+    }
+    enter([1, 2, 3, 4, 5, 6], in: presented[0])
+    wait(for: [delivered], timeout: 2)
+    XCTAssertEqual(presented.count, 1)
+  }
+
   func testPINAttemptDelayDisablesKeypadWithoutRetryingKDF() {
     let waitPresented = expectation(description: "wait presented")
     let waitElapsed = expectation(description: "wait elapsed")

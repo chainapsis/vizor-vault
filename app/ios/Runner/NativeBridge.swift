@@ -219,6 +219,7 @@ final class NativeBridge {
   private var multiWalletMutationEpoch: UInt64 = 1
   private var multiWalletBackgroundLockPending = false
   private var multiWalletBackgroundLockAttemptInFlight = false
+  private var multiWalletRetirementRenderEpoch: Int64?
   private var multiWalletForegroundResumePending = false
   private var multiWalletCleanupFault = false
   private let retirements: IOSVaultRetirementRegistry
@@ -692,7 +693,8 @@ final class NativeBridge {
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
   var hasPrivatePresentation: Bool { scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
   var requiresPrivacyCover: Bool {
-    scanPreviewPresentation.requiresPrivacyCover || hasPrivateAccountDisplay || reviewScans.requiresPrivacyCover || sharedSpends.requiresPrivacyCover || signingRounds.requiresPrivacyCover || addressScans.requiresPrivacyCover || unifiedScans.requiresPrivacyCover || recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault
+    multiWalletBackgroundLockPending || multiWalletRetirementRenderEpoch != nil ||
+      scanPreviewPresentation.requiresPrivacyCover || hasPrivateAccountDisplay || reviewScans.requiresPrivacyCover || sharedSpends.requiresPrivacyCover || signingRounds.requiresPrivacyCover || addressScans.requiresPrivacyCover || unifiedScans.requiresPrivacyCover || recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault
   }
   static let accountDisplayClosed = Notification.Name("com.chainapsis.seal.accountDisplayClosed")
   static let accountDisplayRevoked = Notification.Name("com.chainapsis.seal.accountDisplayRevoked")
@@ -872,6 +874,11 @@ final class NativeBridge {
     return multiWalletCleanupFault
   }
 
+  var testMultiWalletRetirementRenderEpoch: Int64? {
+    precondition(Thread.isMainThread)
+    return multiWalletRetirementRenderEpoch
+  }
+
   private var testPresentationSafe: (() -> Bool)?
   private var testCameraAuthorized: (() -> Bool)?
   private var testInventory: (() -> IOSVaultInventory)?
@@ -885,6 +892,7 @@ final class NativeBridge {
   private var testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)?
   var testMultiWalletBackgroundLock: (() throws -> Void)?
   var testMultiWalletBackgroundLockDidFinish: (() -> Void)?
+  var testMultiWalletRetirementRenderDidAccept: ((Int64) -> Void)?
   var testMultiWalletBackgroundLockDeadline: (() -> TimeInterval)?
   var testRootReadInactivityDecision: ((Bool) -> Void)?
   var testUnifiedSelectedCleanupObserver: ((IOSUnifiedScanCommand.Selection, String, Bool) -> Void)?
@@ -1218,9 +1226,15 @@ final class NativeBridge {
     multiWalletMutationEpoch &+= 1
     let retirementEpoch = Int64(multiWalletMutationEpoch)
     multiWalletMutationLock.unlock()
+    multiWalletRetirementRenderEpoch = retirementEpoch
     channel?.invokeMethod(
       "walletSelectionRetired",
-      arguments: ["version": 1, "epoch": retirementEpoch])
+      arguments: ["version": 1, "epoch": retirementEpoch]
+    ) { [weak self] reply in
+      DispatchQueue.main.async {
+        self?.acceptWalletRetirementRenderReply(reply, epoch: retirementEpoch)
+      }
+    }
     walletAttempt?.cancel()
     walletPasscodeChange?.cancel()
     startMultiWalletBackgroundLockAttemptIfIdle()
@@ -1257,6 +1271,7 @@ final class NativeBridge {
               self.lifecycleGate.ticketIfActive() != nil
             self.multiWalletForegroundResumePending = false
             if resume { self.resumeCustodyAfterBackgroundLock() }
+            self.notifyPrivacyCoverMayBeRemovedIfSafe()
             #if DEBUG
             self.testMultiWalletBackgroundLockDidFinish?()
             #endif
@@ -1280,6 +1295,32 @@ final class NativeBridge {
       }
     }
     attempt()
+  }
+
+  private func acceptWalletRetirementRenderReply(_ reply: Any?, epoch: Int64) {
+    precondition(Thread.isMainThread)
+    guard multiWalletRetirementRenderEpoch == epoch,
+          let value = reply as? [String: Any], value.count == 3,
+          let version = value["version"] as? NSNumber,
+          CFGetTypeID(version) != CFBooleanGetTypeID(), !CFNumberIsFloatType(version),
+          version.int64Value == 1,
+          let acknowledgedEpoch = value["epoch"] as? NSNumber,
+          CFGetTypeID(acknowledgedEpoch) != CFBooleanGetTypeID(),
+          !CFNumberIsFloatType(acknowledgedEpoch), acknowledgedEpoch.int64Value == epoch,
+          let rendered = value["rendered"] as? NSNumber,
+          CFGetTypeID(rendered) == CFBooleanGetTypeID(), rendered.boolValue else { return }
+    multiWalletRetirementRenderEpoch = nil
+    #if DEBUG
+    testMultiWalletRetirementRenderDidAccept?(epoch)
+    #endif
+    notifyPrivacyCoverMayBeRemovedIfSafe()
+  }
+
+  private func notifyPrivacyCoverMayBeRemovedIfSafe() {
+    precondition(Thread.isMainThread)
+    if !requiresPrivacyCover {
+      NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil)
+    }
   }
 
   func submitScanFrame(

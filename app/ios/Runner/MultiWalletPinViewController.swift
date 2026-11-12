@@ -599,6 +599,9 @@ final class IOSWalletPINAttemptFlow {
       present(feedback: .duplicate)
     case .success(let value) where value.outcome == .delayed:
       present(feedback: .delayed(milliseconds: value.delayMilliseconds))
+    case .failure(.authenticationCancelled), .failure(.authenticationFailed),
+         .failure(.authenticationLocked), .failure(.authenticationTimeout):
+      present(feedback: .none)
     default:
       finish(result, ticket: ticket)
     }

@@ -13,7 +13,7 @@ final class QrAutoClosePreferenceTransactionTests: XCTestCase {
     ))
   }
 
-  func testPreferenceDefaultsOffPersistsCanonicalOnAndSurvivesWalletClear() throws {
+  func testPreferenceDefaultsOffAndPersistsCanonicalOn() throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = IOSVaultPresentationStore(directory: directory)
@@ -28,12 +28,7 @@ final class QrAutoClosePreferenceTransactionTests: XCTestCase {
       try Data(contentsOf: directory.appendingPathComponent("qr-auto-close.v1")),
       Data("VZQRAUTO1".utf8)
     )
-    _ = try store.bindFresh()
-    try store.clear()
-
     XCTAssertEqual(store.readQrAutoClosePreference(), .on)
-    XCTAssertFalse(FileManager.default.fileExists(
-      atPath: directory.appendingPathComponent("identity.v1").path))
   }
 
   func testMalformedOrNonRegularRecordIsConservativeTimedAndRetryable() throws {

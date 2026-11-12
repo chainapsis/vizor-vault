@@ -2645,116 +2645,6 @@ final class IOSVaultCoordinator {
     else { notifyCleanupWaiters() }
   }
 
-  /// Metadata inspection may authorize one bounded protected read that installs
-  /// the process viewing context; it never publishes protected record bytes.
-  func inspectInventory(diagnostics: IOSPhraseDiagnosticTrace? = nil,
-                        completion: @escaping (Result<IOSVaultInventoryObservation, IOSVaultFailure>) -> Void) {
-    precondition(Thread.isMainThread)
-    diagnostics?.mark("inventory")
-    if let failure = lifetime.admissionFailure {
-      diagnostics?.fail(failure.diagnosticReason); completion(.failure(failure)); return
-    }
-    let custody: Custody
-    do { custody = try captureCustody() }
-    catch {
-      let failure = (error as? IOSVaultFailure) ?? .storage
-      diagnostics?.fail(failure.diagnosticReason); completion(.failure(failure)); return
-    }
-    let admissionTicket = admission.ticket()
-    worker.async {
-      let context = LAContext()
-      context.interactionNotAllowed = true
-      defer { context.invalidate() }
-      let observed = custody.isCurrent && self.admission.isCurrent(admissionTicket)
-        ? self.store.inspectProtectedMetadata(context: context) : .failure(.cancelled)
-      DispatchQueue.main.async {
-        guard custody.isCurrent, self.admission.isCurrent(admissionTicket) else {
-          diagnostics?.fail(IOSVaultFailure.cancelled.diagnosticReason)
-          custody.close(released: !self.hasCleanupFault)
-          completion(.failure(.cancelled)); return
-        }
-        guard case .success(let observation) = observed else {
-          if case .failure(let failure) = observed { diagnostics?.fail(failure.diagnosticReason) }
-          custody.close(released: !self.hasCleanupFault)
-          completion(observed.map { $0 }); return
-        }
-        guard observation.state == .locked else {
-          custody.close(released: !self.hasCleanupFault)
-          completion(.success(observation)); return
-        }
-        let viewingStatus = self.sessions.viewingStatus()
-        if viewingStatus == 0 {
-          self.viewingBootstrap = .ready
-          custody.close(released: !self.hasCleanupFault)
-          completion(.success(observation)); return
-        }
-        diagnostics?.mark("viewing-begin")
-        if case .invalidated = self.viewingBootstrap {
-          diagnostics?.fail(IOSVaultFailure.unavailable.diagnosticReason)
-          custody.close(released: !self.hasCleanupFault)
-          completion(.failure(.unavailable)); return
-        }
-        if case .ready = self.viewingBootstrap {
-          self.viewingBootstrap = .invalidated
-          diagnostics?.fail(IOSVaultFailure.unavailable.diagnosticReason)
-          custody.close(released: !self.hasCleanupFault)
-          completion(.failure(.unavailable)); return
-        }
-        var (installTicket, begun) = self.admission.transitionWithTicket { ticket in
-          (ticket, self.sessions.viewingInstallBegin())
-        }
-        defer { withUnsafeMutableBytes(of: &begun.install) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-        let nonzero = withUnsafeBytes(of: begun.install) { $0.contains { $0 != 0 } }
-        guard begun.status == 0, nonzero else {
-          self.viewingBootstrap = .invalidated
-          let expectedUnavailable = !nonzero && (begun.status == 14 || begun.status == 15)
-          let failure: IOSVaultFailure = begun.status == 14 || begun.status == 15
-            ? .unavailable : .storage
-          diagnostics?.fail(failure.diagnosticReason)
-          custody.close(released: expectedUnavailable)
-          completion(.failure(failure)); return
-        }
-        let owner = IOSViewingInstallOwner(&begun.install, cancel: self.sessions.viewingInstallCancel)
-        guard let ticket = self.lifetime.reserve(deadline: self.now() + 120) else {
-          let released = owner.cancel()
-          let failure: IOSVaultFailure = released ? .inactive : .storage
-          if !released { diagnostics?.mark("viewing-cleanup") }
-          diagnostics?.fail(failure.diagnosticReason)
-          custody.close(released: released)
-          completion(.failure(failure)); return
-        }
-        let context = LAContext()
-        context.touchIDAuthenticationAllowableReuseDuration = 0
-        context.localizedReason = IOSNativeCopy.unlockVaultAuthenticationReason
-        let operation = Operation(ticket: ticket, intent: .read(.viewingInstall(owner)), custody: custody,
-                                  context: context, diagnostics: diagnostics) { result in
-          switch result {
-          case .success(.inventory(let observation)): completion(.success(observation))
-          case .failure(let failure): completion(.failure(failure))
-          case .success:
-            diagnostics?.fail(IOSVaultFailure.storage.diagnosticReason)
-            completion(.failure(.storage))
-          }
-        }
-        self.start(operation)
-        self.worker.async {
-          let result = self.store.useProtected(
-            context: context, intent: .viewingInstall(owner), admission: self.admission,
-            admissionTicket: installTicket,
-            isCurrent: { self.lifetime.isCurrent(ticket) && custody.isCurrent },
-            beginRead: { custody.isCurrent && self.lifetime.beginProtectedRead(ticket) },
-            endRead: { self.lifetime.endProtectedRead(ticket) }, now: self.now,
-            diagnostics: diagnostics)
-          DispatchQueue.main.async {
-            guard self.operation === operation else { return }
-            operation.ready = result
-            self.deliver(operation, result)
-          }
-        }
-      }
-    }
-  }
-
   @discardableResult
   private func resetNativeOwner() -> Bool {
     precondition(Thread.isMainThread)
@@ -2846,22 +2736,19 @@ final class IOSVaultCoordinator {
     }
   }
 
+  #if DEBUG
+  /// Legacy single-record fixture support for strict native primitive tests.
+  /// Product recovery is owned exclusively by IOSMultiWalletRecoveryCommitter.
   @discardableResult
   func completeRestoredDraft(token: VaultNativeToken, deadline: TimeInterval,
                              completion: @escaping Completion) -> Bool {
-    commitRecoveryDraft(token: token, proof: .restoredDraft(), deadline: deadline, completion: completion)
+    commitRestoredDraft(token: token, deadline: deadline, completion: completion)
   }
 
-  @discardableResult
-  func createConfirmedDraft(token: VaultNativeToken, answers source: UnsafeRawBufferPointer,
-                            deadline: TimeInterval, completion: @escaping Completion) -> Bool {
-    guard let proof = IOSVaultAnswers(source) else { completion(.failure(.corrupt)); return false }
-    return commitRecoveryDraft(token: token, proof: proof, deadline: deadline, completion: completion)
-  }
-
-  private func commitRecoveryDraft(token: VaultNativeToken, proof answers: IOSVaultAnswers,
-                                   deadline: TimeInterval, completion: @escaping Completion) -> Bool {
+  private func commitRestoredDraft(token: VaultNativeToken, deadline: TimeInterval,
+                                   completion: @escaping Completion) -> Bool {
     precondition(Thread.isMainThread)
+    let answers = IOSVaultAnswers.restoredDraft()
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return false }
     guard deadline.isFinite, deadline > now(), deadline - now() <= 300 else {
       completion(.failure(.expired)); return false
@@ -2912,6 +2799,7 @@ final class IOSVaultCoordinator {
     }
     return true
   }
+  #endif
 
   func finishSigning(binding: VaultNativeBinding, deadline: TimeInterval,
                      completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
