@@ -10,6 +10,9 @@
             <meta-data android:name="io.flutter.embedding.android.NormalTheme"
                 android:resource="@style/NormalTheme" />
         </activity>
+        <activity android:name="com.chainapsis.seal.E2EWalletPasscodeActivity"
+            android:exported="false"
+            android:theme="@style/NormalTheme" />
         <service android:name="com.chainapsis.seal.SensitiveAxToolService"
             android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>

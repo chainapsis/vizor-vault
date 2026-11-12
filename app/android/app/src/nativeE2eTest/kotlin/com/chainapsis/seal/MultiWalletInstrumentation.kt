@@ -21,15 +21,19 @@ import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.file.Files
+import java.security.MessageDigest
 import java.security.KeyStore
+import java.util.concurrent.Executors
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /** Test APK only: actual Rust/JNI and Android ciphertext writer with public BIP39
- * fixtures. Root lives only in this test's RAM. No Keystore/auth bypass in product. */
+ * fixtures. The legacy native-flow case keeps its RAM root; actual-keystore-flow
+ * uses AndroidKeyStore and an isolated test-only software-admission seam. */
 class MultiWalletInstrumentation : Instrumentation() {
     private val rows = JSONArray()
     private var step = "start"
@@ -44,7 +48,7 @@ class MultiWalletInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         requestedCase = arguments?.getString("case") ?: "all"
-        check(requestedCase in setOf("all", "native-flow", "keystore-policy"))
+        check(requestedCase in setOf("all", "native-flow", "keystore-policy", "actual-keystore-flow"))
         start()
     }
 
@@ -56,10 +60,10 @@ class MultiWalletInstrumentation : Instrumentation() {
                 targetContext.noBackupFilesDir,
                 "multi-wallet-phase3-${System.nanoTime()}"
             ).apply { mkdirs() }
-            if (requestedCase == "keystore-policy") {
-                realKeyStorePolicy()
-            } else {
-                nativeFlow()
+            when (requestedCase) {
+                "keystore-policy" -> realKeyStorePolicy()
+                "actual-keystore-flow" -> actualKeystoreFlow()
+                else -> nativeFlow()
             }
             if (requestedCase == "all") {
                 coordinatorFreshRoot()
@@ -265,6 +269,293 @@ class MultiWalletInstrumentation : Instrumentation() {
         key.authenticationTypes == 1 && key.authenticationValiditySeconds in setOf(-1, 0) &&
         key.hardwareAuthentication && !key.onBodyReuse
 
+    private fun actualKeystoreFlow() {
+        record("actual-android-keystore-create-lock-unlock-sign") {
+            check(WalletNative.lock())
+            check(NativeBridge.signerNetwork() == 1) { "A cold process must start Mainnet" }
+            val namespace = "actual-system-${System.nanoTime()}"
+            val activity = startActivitySync(
+                Intent(targetContext, E2EMainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra("vaultMultiWalletStoreMode", true)
+                    .putExtra("vaultActualSystemStoreMode", true)
+                    .putExtra("vaultE2ERootNamespace", namespace),
+            ) as E2EMainActivity
+            val fixtureRoot = activity.testRoot
+            var response: ByteArray? = null
+            try {
+                step = "actual-keystore-public-restore-entry"
+                runOnMainSync { activity.beginRestore() }
+                repeat(24) { position ->
+                    runOnMainSync {
+                        val input = descendants(activity.window.decorView)
+                            .filterIsInstance<EditText>()
+                            .single { it.id == R.id.vault_native_recovery_word_input }
+                        val word = if (position == 23) "art" else "abandon"
+                        input.setText(word)
+                        input.setSelection(word.length)
+                        input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
+                    }
+                    waitForIdleSync()
+                }
+                awaitCondition("actual-keystore-restore-review") {
+                    descendants(activity.window.decorView).filterIsInstance<Button>().any {
+                        it.isShown && it.id == R.id.vault_native_recovery_primary
+                    }
+                }
+                runOnMainSync {
+                    check(descendants(activity.window.decorView).filterIsInstance<Button>()
+                        .single { it.isShown && it.id == R.id.vault_native_recovery_primary }
+                        .performClick())
+                }
+                enterSetAndConfirmPasscode(activity)
+                awaitCondition("actual-keystore-create-completion") {
+                    activity.recoveryResult != null && !activity.nativeVault.isBusy &&
+                        descendants(activity.window.decorView).none {
+                            it is AndroidRecoveryOverlay || it is WalletPasscodeOverlay
+                        }
+                }
+                checkNotNull(activity.recoveryResult).getOrThrow()
+
+                step = "actual-keystore-keyinfo-and-root-files"
+                val observation = activity.actualSystemKeyObservation()
+                check(observation.securityLevel == KeyProperties.SECURITY_LEVEL_SOFTWARE)
+                check(!AndroidVaultPolicy.accepts(AndroidVaultProfile.TEE, observation))
+                check(!observation.authenticationRequired && observation.authenticationTypes == 0)
+                val directory = fixtureRoot.resolve("multi-wallet")
+                val rootPath = directory.resolve("root.bin")
+                val walletsPath = directory.resolve("wallets.bin")
+                val attemptsPath = directory.resolve("attempts.bin")
+                check(Files.isRegularFile(rootPath) && Files.isRegularFile(walletsPath) &&
+                    Files.isRegularFile(attemptsPath))
+                val rootRecord = Files.readAllBytes(rootPath)
+                val rootEnvelope = try { WalletRootEnvelope.parse(rootRecord) }
+                finally { rootRecord.fill(0) }
+                val root = rootEnvelope.use { envelope ->
+                    val wrapping = activity.actualSystemKeys.load(
+                        AndroidVaultStorageForm.bound(AndroidVaultProfile.TEE, VaultNetwork.MAINNET),
+                    )
+                    check(wrapping.key.encoded == null)
+                    Cipher.getInstance("AES/GCM/NoPadding").run {
+                        init(Cipher.DECRYPT_MODE, wrapping.key, GCMParameterSpec(128, envelope.iv))
+                        updateAAD(WalletRootEnvelope.aad(envelope.profile))
+                        doFinal(envelope.ciphertext)
+                    }
+                }
+                try {
+                    check(root.size == 64)
+                    WalletNative.call(8, root).use { check(it.outcome == 0) }
+                } finally { root.fill(0) }
+
+                step = "actual-keystore-lock-and-native-wallet-flow-unlock"
+                check(WalletNative.lock())
+                check(NativeBridge.viewingInvalidate() == 0)
+                AndroidViewingBootstrapState.removed()
+                var unlock: Result<AndroidWalletFlowOutcome>? = null
+                runOnMainSync { activity.presentActualSystemUnlock { unlock = it } }
+                awaitCondition("actual-keystore-unlock-keypad") {
+                    var shown = false
+                    runOnMainSync {
+                        shown = descendants(activity.window.decorView)
+                            .filterIsInstance<WalletPasscodeOverlay>().any { it.isShown }
+                    }
+                    shown
+                }
+                runOnMainSync {
+                    submitPasscode(descendants(activity.window.decorView)
+                        .filterIsInstance<WalletPasscodeOverlay>().single { it.isShown })
+                }
+                awaitCondition("actual-keystore-native-wallet-flow-opened") {
+                    unlock != null
+                }
+                step = "actual-keystore-unlock-result"
+                check(unlock!!.getOrThrow() == AndroidWalletFlowOutcome.COMPLETED)
+                val viewingStatus = NativeBridge.viewingStatus()
+                check(viewingStatus == 0) { "viewing status after unlock=$viewingStatus" }
+
+                step = "actual-keystore-product-network-entry"
+                var networkResult: Map<*, *>? = null
+                var networkFailure: String? = null
+                val selectionSession = WalletPresentation.selectionSessionBytes()
+                runOnMainSync {
+                    val method = MainActivity::class.java.getDeclaredMethod(
+                        "switchNetwork",
+                        VaultNetwork::class.java,
+                        ByteArray::class.java,
+                        MethodChannel.Result::class.java,
+                    ).apply { isAccessible = true }
+                    method.invoke(activity, VaultNetwork.TESTNET, selectionSession,
+                        object : MethodChannel.Result {
+                            override fun success(result: Any?) { networkResult = result as? Map<*, *> }
+                            override fun error(code: String, message: String?, details: Any?) {
+                                networkFailure = code
+                            }
+                            override fun notImplemented() { networkFailure = "not_implemented" }
+                        })
+                }
+                awaitCondition("actual-keystore-testnet-entry") {
+                    networkResult != null || networkFailure != null
+                }
+                check(networkFailure == null && NativeBridge.signerNetwork() == 2)
+
+                step = "actual-keystore-qr-frame-review"
+                runOnMainSync {
+                    check(activity.componentOwner == null) { "component owner remained after unlock" }
+                    activity.componentOwner = AndroidVaultStorageGate.process.reserveOwner()
+                }
+                var scanResult: Result<AndroidQrLifetimeLease?>? = null
+                runOnMainSync { activity.nativeVault.beginReviewScan { scanResult = it } }
+                awaitCondition("actual-keystore-review-scan") { scanResult != null }
+                step = "actual-keystore-review-scan-result"
+                val borrowed = checkNotNull(scanResult!!.getOrThrow()).lease
+                val scanHandle = borrowed.copyOf()
+                borrowed.fill(0)
+                var transfer: Result<Unit>? = null
+                runOnMainSync { activity.nativeVault.transferReviewScan(scanHandle) { transfer = it } }
+                awaitCondition("actual-keystore-review-transfer") { transfer != null }
+                step = "actual-keystore-review-transfer-result"
+                transfer!!.getOrThrow()
+                check(borrowed.all { it == 0.toByte() }) { "transferred scan lease was not erased" }
+                val requestFrames = targetContext.assets.open("native-vault/request-frames.json").use {
+                    JSONObject(it.readBytes().toString(Charsets.UTF_8)).getJSONArray("frames")
+                }
+                lateinit var review: JSONObject
+                try {
+                    for (index in 0 until requestFrames.length()) {
+                        step = "actual-keystore-review-frame-$index"
+                        val command = JSONObject().put("op", "scanframe")
+                            .put("handle", scanHandle.joinToString("") { "%02x".format(it) })
+                            .put("fragment", requestFrames.getString(index))
+                            .toString().encodeToByteArray()
+                        val packet = NativeBridge.call(command)
+                        try { review = JSONObject(packet.toString(Charsets.UTF_8)) }
+                        finally { command.fill(0); packet.fill(0) }
+                        check(review.getBoolean("ok")) { "frame $index rejected: $review" }
+                    }
+                    step = "actual-keystore-review-final"
+                    check(review.has("review") &&
+                        review.getString("handle") == scanHandle.joinToString("") { "%02x".format(it) }) {
+                        "final review unavailable: $review"
+                    }
+                } finally { scanHandle.fill(0) }
+
+                step = "actual-keystore-native-keypad-sign"
+                val binding = listOf("handle", "requestDigest", "reviewHash", "effectHash")
+                    .flatMap { name ->
+                        review.getString(name).chunked(2).map { it.toInt(16).toByte() }
+                    }.toByteArray()
+                var signing: Result<Unit>? = null
+                runOnMainSync {
+                    activity.nativeVault.finishSigning(
+                        binding,
+                        android.os.SystemClock.elapsedRealtime() + 120_000,
+                    ) { signing = it }
+                }
+                binding.fill(0)
+                awaitCondition("actual-keystore-signing-keypad") {
+                    activity.testAuth.overlay?.isShown == true
+                }
+                runOnMainSync { submitPasscode(checkNotNull(activity.testAuth.overlay)) }
+                awaitCondition("actual-keystore-signing-complete") { signing != null }
+                signing!!.getOrThrow()
+                var rendered: ByteArray? = null
+                runOnMainSync { activity.nativeVault.renderSigningResponse { rendered = it.getOrThrow() } }
+                awaitCondition("actual-keystore-response-render") {
+                    rendered != null && activity.signedFixtureResponse != null
+                }
+                response = checkNotNull(activity.signedFixtureResponse).copyOf()
+                val responsePath = location.toPath().resolve("actual-keystore-response.cbor")
+                Files.write(responsePath, response)
+                val request = targetContext.assets.open("native-vault/request.cbor").use { it.readBytes() }
+                val requestHash = try { sha256(request) } finally { request.fill(0) }
+                val responseHash = sha256(response)
+                activity.signedFixtureResponse?.fill(0)
+                activity.signedFixtureResponse = null
+                runOnMainSync { activity.nativeVault.discardResponse { check(it.isSuccess) } }
+                awaitCondition("actual-keystore-response-cleanup") { !activity.nativeVault.isBusy }
+                check(rendered!!.all { it == 0.toByte() })
+                runOnMainSync {
+                    checkNotNull(activity.componentOwner).close()
+                    activity.componentOwner = null
+                }
+
+                rows.put(
+                    JSONObject().put("name", "actual-android-keystore-store-and-signing-receipt")
+                        .put("pass", true)
+                        .put("securityLevel", observation.securityLevel)
+                        .put("keyInfoObserved", true)
+                        .put("nonExportable", observation.nonExportable)
+                        .put("aesGcmRootDecrypt", true)
+                        .put("rootFileBytes", Files.size(rootPath))
+                        .put("walletFileBytes", Files.size(walletsPath))
+                        .put("attemptFileBytes", Files.size(attemptsPath))
+                        .put("productHardwarePolicyAccepted", false)
+                        .put("testOnlySoftwareAdmission", true)
+                        .put("coldNetwork", "mainnet")
+                        .put("signingNetwork", "testnet")
+                        .put("requestInput", "decoded public QR frames")
+                        .put("requestSha256", requestHash)
+                        .put("responseSha256", responseHash)
+                        .put("responsePath", responsePath.toString())
+                        .put("nativeFinish", "DirectVaultNativeAccess.finishNativeOperation")
+                        .put("frontend", JSONArray(listOf(
+                            "native recovery word entry",
+                            "native set and confirm passcode keypads",
+                            "production NativeWalletFlow unlock keypad",
+                            "native signing reauthorization keypad",
+                        )))
+                        .put("frontendNotCovered", JSONArray(listOf(
+                            "Flutter Settings tap sequence",
+                            "Flutter transaction review rendering",
+                            "camera sensor and QR pixel decoding",
+                        ))),
+                )
+            } finally {
+                response?.fill(0)
+                runCatching {
+                    runOnMainSync {
+                        activity.componentOwner?.close()
+                        activity.componentOwner = null
+                        activity.finish()
+                    }
+                    waitForIdleSync()
+                    awaitCondition("actual-keystore-activity-destroyed") { activity.isDestroyed }
+                }
+                runCatching { activity.removeActualSystemKey() }
+                runCatching { fixtureRoot.toFile().deleteRecursively() }
+                WalletNative.lock()
+            }
+        }
+    }
+
+    private fun enterSetAndConfirmPasscode(activity: E2EMainActivity) {
+        listOf(R.string.native_wallet_set, R.string.native_wallet_confirm).forEach { title ->
+            awaitCondition("actual-keystore-passcode-$title") {
+                descendants(activity.window.decorView).filterIsInstance<WalletPasscodeOverlay>()
+                    .singleOrNull { it.isShown }?.let { overlay ->
+                        descendants(overlay).filterIsInstance<android.widget.TextView>()
+                            .any { it.text.toString() == activity.getString(title) }
+                    } == true
+            }
+            runOnMainSync {
+                submitPasscode(descendants(activity.window.decorView)
+                    .filterIsInstance<WalletPasscodeOverlay>().single { it.isShown })
+            }
+            waitForIdleSync()
+        }
+    }
+
+    private fun submitPasscode(overlay: WalletPasscodeOverlay) {
+        val buttons = descendants(overlay).filterIsInstance<Button>()
+            .filter { it.isShown && it.isEnabled }
+        listOf(0, 1, 2, 3, 4, 5).forEach { digit ->
+            check(buttons.single { it.text.toString() == digit.toString() }.performClick())
+        }
+    }
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
     private fun nativeFlow() {
         check(WalletNative.lock())
         val directory = location.toPath().resolve("ciphertext")
@@ -290,6 +581,7 @@ class MultiWalletInstrumentation : Instrumentation() {
         var exactOldDocumentCancelProofs = 0
         var successfulSelectedPayloadReads = 0
         var successfulReauthorizationGrants = 0
+        var selectedFinishDispatches = 0
         WalletNative.call(0).use { generated ->
             check(generated.outcome == 0 && generated.extra.size == 64)
             val root = generated.extra
@@ -349,6 +641,15 @@ class MultiWalletInstrumentation : Instrumentation() {
             owner,
             keys,
             writer,
+            native = object : VaultNativeAccess by DirectVaultNativeAccess {
+                override fun finish(lease: ByteArray, payload: ByteArray): ByteArray {
+                    selectedFinishDispatches++
+                    return ByteBuffer.allocate(6)
+                        .putInt(0)
+                        .put(byteArrayOf(0xa1.toByte(), 0x02))
+                        .array()
+                }
+            },
             wallet = observedWallet,
             lockAdmission = WalletLockAdmission(),
         )
@@ -554,6 +855,145 @@ class MultiWalletInstrumentation : Instrumentation() {
                 } finally {
                     lifetime.cancel(ticket)
                     prepared.close()
+                }
+            }
+            record("production-selected-signing-retries-after-jni-passcode-mismatch") {
+                val operation = ByteArray(32) { 0x40 }
+                var begins = 0
+                val prepared = store.prepareSigning(operation) {
+                    begins++
+                    ByteArray(32) { 0x50 }
+                }
+                val lifetime = AndroidVaultLifetime().also { it.resume() }
+                val ticket = lifetime.reserve()
+                try {
+                    val mismatch = runCatching {
+                        prepared.finishWithPasscode(first, lifetime, ticket).fill(0)
+                    }.exceptionOrNull() as? VaultFailure
+                    check(mismatch?.code == VaultFailureCode.PASSCODE_MISMATCH) {
+                        "wrong-PIN failure=${mismatch?.code}"
+                    }
+                    check(begins == 0) { "wrong PIN began signing $begins time(s)" }
+                    check(selectedFinishDispatches == 0)
+
+                    val response = prepared.finishWithPasscode(changed, lifetime, ticket)
+                    try {
+                        check(response.contentEquals(byteArrayOf(0xa1.toByte(), 0x02)))
+                    } finally {
+                        response.fill(0)
+                    }
+                    check(begins == 1)
+                    check(selectedFinishDispatches == 1)
+                } finally {
+                    lifetime.cancel(ticket)
+                    prepared.close()
+                    operation.fill(0)
+                }
+            }
+            record("production-selected-signing-keypad-retries-same-review-after-jni-mismatch-and-wait") {
+                val activity = startActivitySync(
+                    Intent(targetContext, E2EWalletPasscodeActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ) as E2EWalletPasscodeActivity
+                val operation = ByteArray(32) { 0x44 }
+                var begins = 0
+                val finishBefore = selectedFinishDispatches
+                val prepared = store.prepareSigning(operation) {
+                    begins++
+                    ByteArray(32) { 0x54 }
+                }
+                val lifetime = AndroidVaultLifetime().also { it.resume() }
+                val ticket = lifetime.reserve()
+                val worker = Executors.newSingleThreadExecutor()
+                var terminal: Result<ByteArray?>? = null
+                lateinit var overlay: WalletPasscodeOverlay
+                try {
+                    runOnMainSync {
+                        overlay = WalletPasscodeOverlay(
+                            activity,
+                            WalletPasscodePurpose.REAUTHORIZE,
+                            { passcode, reply ->
+                                worker.execute {
+                                    reply(runCatching {
+                                        prepared.finishWithPasscode(passcode, lifetime, ticket)
+                                    })
+                                }
+                            },
+                            { done -> done(Result.success(Unit)) },
+                            { terminal = it },
+                        )
+                        overlay.present(activity.findViewById(android.R.id.content))
+                    }
+
+                    fun submit(passcode: ByteArray) {
+                        runOnMainSync {
+                            val buttons = descendants(overlay).filterIsInstance<Button>()
+                                .filter { it.isShown }
+                            passcode.forEach { digit ->
+                                check(buttons.single { it.text.toString() ==
+                                    (digit.toInt() - 48).toString() }.performClick())
+                            }
+                        }
+                    }
+
+                    var waitShown = false
+                    for (attempt in 1..6) {
+                        submit(first)
+                        awaitCondition("selected-signing-keypad-refusal-$attempt") {
+                            terminal == null && overlay.isShown &&
+                                descendants(overlay).filterIsInstance<android.widget.TextView>()
+                                    .any { label ->
+                                        label.text == activity.getString(R.string.native_wallet_no_match) ||
+                                            label.text.toString().startsWith("Try again in ")
+                                    }
+                        }
+                        check(begins == 0)
+                        check(selectedFinishDispatches == finishBefore)
+                        waitShown = descendants(overlay).filterIsInstance<android.widget.TextView>()
+                            .any { label -> label.text.toString().startsWith("Try again in ") }
+                        if (waitShown) break
+                    }
+
+                    check(waitShown)
+                    check(descendants(overlay).filterIsInstance<Button>()
+                        .filter { it.text.toString().singleOrNull()?.isDigit() == true }
+                        .none { it.isEnabled })
+                    check(begins == 0)
+                    check(selectedFinishDispatches == finishBefore)
+
+                    val waitDeadline = android.os.SystemClock.elapsedRealtime() + 70_000
+                    while (android.os.SystemClock.elapsedRealtime() < waitDeadline &&
+                        descendants(overlay).filterIsInstance<Button>()
+                            .filter { it.text.toString().singleOrNull()?.isDigit() == true }
+                            .none { it.isEnabled }
+                    ) {
+                        waitForIdleSync()
+                        android.os.SystemClock.sleep(50)
+                    }
+                    check(descendants(overlay).filterIsInstance<Button>()
+                        .filter { it.text.toString().singleOrNull()?.isDigit() == true }
+                        .all { it.isEnabled })
+
+                    submit(changed)
+                    awaitCondition("selected-signing-keypad-correct-retry") {
+                        terminal?.isSuccess == true && !overlay.isShown
+                    }
+                    terminal?.getOrNull()?.fill(0)
+                    check(begins == 1)
+                    check(selectedFinishDispatches == finishBefore + 1)
+                    // Decay only this harness-owned mismatch history before the
+                    // following independent old/new passcode assertion.
+                    clockOffsetMs += 86_400_000L
+                } finally {
+                    worker.shutdownNow()
+                    lifetime.cancel(ticket)
+                    prepared.close()
+                    operation.fill(0)
+                    runOnMainSync {
+                        overlay.close()
+                        activity.finish()
+                    }
+                    waitForIdleSync()
                 }
             }
             record("production-stale-presentation-session-is-rejected-by-actual-store-and-jni") {

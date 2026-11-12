@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.TextView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -74,6 +75,12 @@ class WalletPasscodeTerminalTest {
             submit(overlay)
             assertNull(terminal)
             assertEquals(root, overlay.parent)
+            assertEquals(
+                activity.getString(R.string.native_wallet_no_match),
+                descendants(overlay).filterIsInstance<TextView>()
+                    .single { it.text == activity.getString(R.string.native_wallet_no_match) }
+                    .text.toString(),
+            )
             submit(overlay)
             assertEquals(2, attempts)
             assertNull(terminal)

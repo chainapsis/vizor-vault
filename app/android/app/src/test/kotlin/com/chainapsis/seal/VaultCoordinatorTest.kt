@@ -86,6 +86,15 @@ private class TestWalletPasscodePresenter : WalletPasscodePresenter {
         }
     }
 
+    fun captureAttempt() = checkNotNull(attempt)
+
+    fun fail(code: VaultFailureCode) {
+        val currentCompletion = checkNotNull(completed)
+        attempt = null
+        completed = null
+        currentCompletion(Result.failure(VaultFailure(code)))
+    }
+
     val pending get() = attempt != null
 }
 
@@ -1265,6 +1274,58 @@ class VaultCoordinatorTest {
         assertEquals(0, f.sessions.resets)
         assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
         assertTrue(f.native.phraseHandles.all { bytes -> bytes.all { it == 0.toByte() } })
+    }
+
+    @Test fun phrasePasscodeDenialAndItsLateAttemptCannotRevealWords() {
+        val f = fixture(); f.existingVault()
+        phrase(f); f.scheduler.drain()
+        val lateAttempt = f.passcodePresenter.captureAttempt()
+
+        f.passcodePresenter.fail(VaultFailureCode.DENIED)
+        f.scheduler.drain()
+        var lateResult: Result<ByteArray?>? = null
+        lateAttempt(byteArrayOf(49, 50, 51, 52, 53, 54)) { lateResult = it }
+        f.scheduler.drain()
+
+        assertEquals(VaultFailureCode.DENIED, f.failure())
+        assertEquals(VaultFailureCode.CANCELLED,
+            (lateResult!!.exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, f.native.phraseReveals)
+        assertEquals(1, f.sessions.cancelledAddressHandles.size)
+        assertEquals(0, f.sessions.resets)
+    }
+
+    @Test fun stalePasscodeCallbackCannotCancelOrAuthorizeReplacementReview() {
+        val f = fixture(); f.existingVault()
+        val binding = ByteArray(128) { 3 }
+        f.coordinator.finishSigning(binding.copyOf(), f.scheduler.now() + 120_000) {
+            f.results.add(it.map { null })
+        }
+        f.scheduler.drain()
+        val staleAttempt = f.passcodePresenter.captureAttempt()
+
+        f.coordinator.pause()
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.CANCELLED, f.failure())
+        f.coordinator.resume()
+        f.results.clear()
+        f.coordinator.finishSigning(binding.copyOf(), f.scheduler.now() + 120_000) {
+            f.results.add(it.map { null })
+        }
+        f.scheduler.drain()
+        assertTrue(f.passcodePresenter.pending)
+
+        var staleResult: Result<ByteArray?>? = null
+        staleAttempt(byteArrayOf(49, 50, 51, 52, 53, 54)) { staleResult = it }
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.CANCELLED,
+            (staleResult!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.passcodePresenter.pending)
+        assertEquals(0, f.native.signatures)
+
+        f.success()
+        assertTrue(f.results.single().isSuccess)
+        assertEquals(1, f.native.signatures)
     }
 
 

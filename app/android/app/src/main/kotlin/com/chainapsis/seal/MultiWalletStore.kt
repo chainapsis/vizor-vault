@@ -86,7 +86,7 @@ internal class AndroidMultiWalletStore(
 
     private fun requireKey(profile: AndroidVaultProfile): VaultWrappingKey {
         val key = keys.load(AndroidVaultStorageForm.bound(profile, VaultNetwork.MAINNET))
-        if (!AndroidVaultPolicy.accepts(profile, key.observation)) throw VaultFailure(
+        if (!WalletRootKeyAdmission.accepts(profile, key.observation)) throw VaultFailure(
             VaultFailureCode.UNAVAILABLE
         )
         return key
@@ -355,7 +355,7 @@ internal class AndroidMultiWalletStore(
                 )
                 files.prepareRoot(generated.extra.copyOfRange(16, 32))
                 val key = keys.generate(profile)
-                if (!AndroidVaultPolicy.accepts(profile, key.observation)) throw VaultFailure(
+                if (!WalletRootKeyAdmission.accepts(profile, key.observation)) throw VaultFailure(
                     VaultFailureCode.UNAVAILABLE
                 )
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -791,6 +791,11 @@ internal class AndroidMultiWalletStore(
                     }
                     val result = acknowledge(prepared.token, stored, lifetime, ticket)
                     finished = true
+                    if (result.outcome != 0) {
+                        val refusal = walletRefusal(result)
+                        result.close()
+                        throw refusal
+                    }
                     return result
                 }
             } finally {
@@ -1115,7 +1120,9 @@ internal class AndroidMultiWalletStore(
             keys: MultiWalletRootKeys,
             wallet: WalletNativeClient,
         ): AndroidVaultInventory = try {
-            gate.acquireObservation().use { inspectInventory(files, keys, wallet, retireUnused = true) }
+            gate.acquireObservation().use {
+                inspectInventory(files, keys, wallet, retireUnused = true)
+            }
         } catch (_: Exception) {
             AndroidVaultInventory(VaultInventoryState.UNAVAILABLE)
         }
@@ -1126,7 +1133,9 @@ internal class AndroidMultiWalletStore(
             keys: MultiWalletRootKeys,
             wallet: WalletNativeClient,
         ): AndroidVaultInventory = try {
-            owner.acquireUse().use { inspectInventory(files, keys, wallet, retireUnused = false) }
+            owner.acquireUse().use {
+                inspectInventory(files, keys, wallet, retireUnused = false)
+            }
         } catch (_: Exception) {
             AndroidVaultInventory(VaultInventoryState.UNAVAILABLE)
         }
@@ -1188,7 +1197,7 @@ internal class AndroidMultiWalletStore(
                         val observation = keys.observationForInventory(
                             AndroidVaultStorageForm.bound(it.profile, VaultNetwork.MAINNET)
                         )
-                        AndroidVaultPolicy.accepts(it.profile, observation)
+                        WalletRootKeyAdmission.accepts(it.profile, observation)
                     } catch (_: Exception) {
                         false
                     }

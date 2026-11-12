@@ -19,9 +19,11 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.spec.SecretKeySpec
 
-// This entire source set is excluded from production Release. It implements no
-// Keystore/hardware authentication claim. R3 also permits native-only ephemeral
-// Created drafts; their randomly generated words must never leave native memory.
+// This entire source set is excluded from production Release. Its bounded system-
+// Keystore lane may admit an emulator's observed software key only after asserting
+// that the unchanged product policy rejects it; it makes no hardware claim. R3 also
+// permits native-only ephemeral Created drafts; their randomly generated words must
+// never leave native memory.
 internal data class E2ECameraRuntimeObservation(
     val lastFragment: String?,
     val closed: Boolean,
@@ -552,6 +554,18 @@ class E2EMainActivity : MainActivity() {
     internal val creationMode by lazy { intent.getBooleanExtra("vaultCreationMode", false) }
     internal val multiWalletStoreMode by lazy {
         intent.getBooleanExtra("vaultMultiWalletStoreMode", false)
+    }
+    internal val actualSystemStoreMode by lazy {
+        intent.getBooleanExtra("vaultActualSystemStoreMode", false)
+    }
+    private val actualSystemAlias by lazy {
+        val namespace = checkNotNull(intent.getStringExtra("vaultE2ERootNamespace"))
+        require(namespace.matches(Regex("[a-z0-9-]{1,80}")))
+        "com.chainapsis.seal.e2e.$namespace"
+    }
+    internal val actualSystemKeys by lazy {
+        check(actualSystemStoreMode)
+        SystemVaultKeys(actualSystemAlias)
     }
     internal val directDiceLane by lazy { intent.getBooleanExtra("vaultDirectDiceLane", false) }
     internal val walkthroughR3 by lazy { intent.getBooleanExtra("vaultWalkthroughR3", false) }
@@ -1385,6 +1399,21 @@ class E2EMainActivity : MainActivity() {
             if (signingFaultScenario != null) signingFaultControl.keyLoadAttempt()
         }
     }
+    private val multiWalletKeys: MultiWalletRootKeys
+        get() = if (actualSystemStoreMode) actualSystemKeys else testKeys
+
+    internal fun actualSystemKeyObservation(): VaultKeyObservation {
+        check(actualSystemStoreMode)
+        return actualSystemKeys.observationForInventory(
+            AndroidVaultStorageForm.bound(AndroidVaultProfile.TEE, VaultNetwork.MAINNET),
+        )
+    }
+
+    internal fun removeActualSystemKey() {
+        if (!actualSystemStoreMode) return
+        actualSystemKeys.deleteFixed()
+        actualSystemKeys.requireAbsent()
+    }
     internal var recoveryResult: Result<Unit>? = null
     internal var fileFailure: String? = null
     internal val inventoryReads = java.util.concurrent.atomic.AtomicInteger()
@@ -1448,7 +1477,7 @@ class E2EMainActivity : MainActivity() {
             return AndroidMultiWalletStore.inventory(
                 AndroidVaultStorageGate.process,
                 AndroidWalletFiles(testRoot.resolve("multi-wallet")),
-                testKeys,
+                multiWalletKeys,
                 WalletNative,
             ).also { lastInventoryState = it.state }
         }
@@ -1462,12 +1491,24 @@ class E2EMainActivity : MainActivity() {
         return AndroidMultiWalletStore.inventoryForOwner(
             owner,
             AndroidWalletFiles(testRoot.resolve("multi-wallet")),
-            testKeys,
+            multiWalletKeys,
             WalletNative,
         ).also { lastInventoryState = it.state }
     }
 
-    internal override fun inspectCapabilities(): Map<String, Any> = mapOf(
+    internal override fun inspectCapabilities(): Map<String, Any> = if (actualSystemStoreMode) {
+        mapOf(
+            "platform" to "android", "status" to "unavailable", "physicalValidation" to false,
+            "details" to listOf(
+                "Test APK uses the actual AndroidKeyStore, but this emulator exposes a software key rejected by product policy.",
+            ),
+            "profiles" to listOf(mapOf(
+                "id" to "android-tee", "status" to "unavailable",
+                "securityLevel" to "software", "hardwareAuthentication" to false,
+                "reason" to "Test-only storage execution; not product hardware admission.",
+            )),
+        )
+    } else mapOf(
         "platform" to "android", "status" to "available", "physicalValidation" to false,
         "details" to listOf("Synthetic test adapter. No Keystore or authentication evidence."),
         "profiles" to listOf(mapOf("id" to "android-strongbox", "status" to "available",
@@ -1674,7 +1715,7 @@ class E2EMainActivity : MainActivity() {
                     AndroidMultiWalletStore(
                         applicationContext,
                         storageOwner,
-                        testKeys,
+                        multiWalletKeys,
                         AndroidWalletFiles(testRoot.resolve("multi-wallet")),
                         native = native,
                         wallet = observedWallet,
@@ -1714,7 +1755,25 @@ class E2EMainActivity : MainActivity() {
 
     internal fun beginRestore() {
         recoveryResult = null
-        presentRecovery(AndroidRecoverySession.Mode.RESTORE, AndroidVaultProfile.STRONGBOX) { recoveryResult = it }
+        presentRecovery(
+            AndroidRecoverySession.Mode.RESTORE,
+            if (actualSystemStoreMode) AndroidVaultProfile.TEE else AndroidVaultProfile.STRONGBOX,
+        ) { recoveryResult = it }
+    }
+
+    internal fun presentActualSystemUnlock(
+        completion: (Result<AndroidWalletFlowOutcome>) -> Unit,
+    ) {
+        check(actualSystemStoreMode && componentOwner == null)
+        componentOwner = AndroidVaultStorageGate.process.reserveOwner()
+        val worker = Executors.newSingleThreadExecutor()
+        val flow = AndroidWalletFlow(this, nativeVault, worker, 1) { result ->
+            worker.shutdown()
+            componentOwner?.close()
+            componentOwner = null
+            completion(result)
+        }
+        flow.present()
     }
 
     internal fun beginCreate() {
