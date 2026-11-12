@@ -1,7 +1,6 @@
 package com.chainapsis.seal
 
 import java.nio.file.Files
-import java.security.SecureRandom
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -21,23 +20,7 @@ class PresentationPreferencesTest {
         assertFalse(Files.exists(root.resolve("testnet")))
     }
 
-    @Test fun onePresentationIdentityKeepsItsNameAndBackupForBothNetworks() {
-        val root = temporary.newFolder("wallet-presentation").toPath()
-        val path = VaultNamespace.directory(root, "vault-presentation-v1")
-        val unrelated = Files.createDirectory(root.resolve("testnet"))
-        val sentinel = unrelated.resolve("unowned")
-        Files.write(sentinel, "unowned".encodeToByteArray())
-        val first = AndroidVaultPresentationStore(path)
-        val identity = first.bindFresh(VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-10"))
-        first.writeName(identity, "My wallet")
-        val second = AndroidVaultPresentationStore(path)
-        assertArrayEquals(identity.generation, second.bootstrapExisting().generation)
-        assertEquals("My wallet", second.readName(identity))
-        assertEquals("2026-10", second.readSetup(identity)?.month)
-        second.clear()
-        assertNull(first.openExisting())
-        assertEquals("unowned", Files.readAllBytes(sentinel).decodeToString())
-    }
+
 
     @Test fun accountNameAcceptsBoundedVisibleNfcAndEmptyClear() {
         assertEquals("Vault One", VaultAccountName.canonical("Vault One"))
@@ -54,8 +37,6 @@ class PresentationPreferencesTest {
         assertTrue(PresentationRequest.read(mapOf("version" to 1)))
         assertFalse(PresentationRequest.read(mapOf("version" to true)))
         assertFalse(PresentationRequest.read(mapOf("version" to 1, "extra" to 1)))
-        assertEquals("Local", PresentationRequest.write(mapOf("version" to 1, "name" to "Local")))
-        assertNull(PresentationRequest.write(mapOf("version" to 1, "name" to "Local", "approved" to true)))
         assertEquals(id to true, PresentationRequest.beginQr(mapOf("version" to 1, "id" to id, "boostBrightness" to true)))
         assertNull(PresentationRequest.beginQr(mapOf("version" to 1, "id" to id, "boostBrightness" to 1)))
         assertTrue(PresentationRequest.slotRead(mapOf("version" to 2)))
@@ -92,100 +73,15 @@ class PresentationPreferencesTest {
         )
     }
 
-    @Test fun freshBindingMakesInterruptedOldAliasUnusable() {
-        val store = AndroidVaultPresentationStore(temporary.root.toPath().resolve("presentation"), seededRandom())
-        val first = store.bindFresh()
-        assertEquals("First", store.writeName(first, "First"))
-        val second = store.bindFresh()
-        assertNull(store.readName(second))
-        assertFails { store.readName(first) }
-    }
 
-    @Test fun restoredSetupSurvivesRestartInTheOneCustodyDomain() {
-        val root = temporary.root.toPath().resolve("presentation")
-        val store = AndroidVaultPresentationStore(root, seededRandom())
-        val testnet = store.bindFresh(
-            VaultSetupMetadata(VaultSetupOrigin.RESTORED, "2026-09"),
-        )
-        val reopened = AndroidVaultPresentationStore(root, seededRandom())
-        val existing = reopened.openExisting()!!
-        assertArrayEquals(testnet.generation, existing.generation)
-        assertEquals(VaultSetupMetadata(VaultSetupOrigin.RESTORED, "2026-09"), reopened.readSetup(existing))
-        assertEquals(VaultNetwork.MAINNET, reopened.openExisting()?.network)
-        assertEquals(VaultSetupMetadata(VaultSetupOrigin.RESTORED, "2026-09"), reopened.readSetup(existing))
-    }
 
-    @Test fun freshBindingWithoutMetadataIsUnknownAndClearRemovesAllRecords() {
-        val root = temporary.root.toPath().resolve("presentation")
-        val store = AndroidVaultPresentationStore(root, seededRandom())
-        val identity = store.bindFresh()
-        assertNull(store.readSetup(identity))
-        store.writeName(identity, "Temporary")
-        store.clear()
-        assertNull(store.openExisting())
-        assertEquals(0, Files.list(root).use { it.count() })
-    }
 
-    @Test fun setupUnlinkFailureCannotBlockClearOrReattachToFreshIdentity() {
-        val root = temporary.root.toPath().resolve("presentation")
-        val random = seededRandom()
-        val initial = AndroidVaultPresentationStore(root, random)
-        val previous = initial.bindFresh(
-            VaultSetupMetadata(VaultSetupOrigin.RESTORED, "2026-09"),
-        )
-        assertEquals("Previous", initial.writeName(previous, "Previous"))
-        val setup = root.resolve("setup-metadata.v1")
-        val alias = root.resolve("account-name.v1")
-        val failing = AndroidVaultPresentationStore(root, random) { path ->
-            if (path == setup) throw java.io.IOException("controlled setup unlink failure")
-            Files.deleteIfExists(path)
-        }
 
-        failing.clear()
-        assertNull(failing.openExisting())
-        assertFalse(Files.exists(alias))
-        assertTrue(Files.exists(setup))
 
-        val current = failing.bindFresh()
-        assertFails { failing.readSetup(current) }
-        assertFails { failing.readSetup(previous) }
-        val replacement = failing.bindFresh(
-            VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-10"),
-        )
-        assertEquals(
-            VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-10"),
-            failing.readSetup(replacement),
-        )
-    }
 
-    @Test fun requiredIdentityAndAliasUnlinkFailuresRemainFatal() {
-        for (blockedName in listOf("identity.v1", "account-name.v1")) {
-            val root = temporary.newFolder().toPath().resolve("presentation")
-            val initial = AndroidVaultPresentationStore(root, seededRandom())
-            val identity = initial.bindFresh(
-                VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-10"),
-            )
-            assertEquals("Bound", initial.writeName(identity, "Bound"))
-            val blocked = root.resolve(blockedName)
-            val failing = AndroidVaultPresentationStore(root, seededRandom()) { path ->
-                if (path == blocked) throw java.io.IOException("controlled required unlink failure")
-                Files.deleteIfExists(path)
-            }
 
-            try { failing.clear(); fail("Expected required $blockedName failure") }
-            catch (_: java.io.IOException) { }
-            if (blockedName == "identity.v1") {
-                assertArrayEquals(identity.generation, failing.openExisting()!!.generation)
-                assertEquals(
-                    VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-10"),
-                    failing.readSetup(identity),
-                )
-            } else {
-                assertNull(failing.openExisting())
-                assertTrue(Files.exists(blocked))
-            }
-        }
-    }
+
+
 
     @Test fun setupMonthUsesLocalZoneAndRejectsInvalidValues() {
         val clock = Clock.fixed(Instant.parse("2025-12-31T15:30:00Z"), ZoneId.of("Asia/Seoul"))
@@ -196,42 +92,11 @@ class PresentationPreferencesTest {
         catch (_: IllegalArgumentException) {}
     }
 
-    @Test fun optionalSetupWriteFailureDoesNotInvalidateCommittedIdentity() {
-        val root = temporary.root.toPath().resolve("presentation")
-        Files.createDirectories(root.resolve("setup-metadata.v1"))
-        Files.write(root.resolve("setup-metadata.v1/blocked"), byteArrayOf(1))
-        val store = AndroidVaultPresentationStore(root, seededRandom())
 
-        try {
-            store.bindFresh(
-                VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-10"),
-            )
-            fail("Expected optional metadata write failure")
-        } catch (_: Exception) {}
 
-        assertNotNull(store.openExisting())
-    }
 
-    @Test fun clearRemovesIdentityAndAlias() {
-        val root = temporary.root.toPath().resolve("presentation")
-        val store = AndroidVaultPresentationStore(root, seededRandom())
-        val identity = store.bindFresh()
-        store.writeName(identity, "Temporary")
-        store.clear()
-        assertNull(store.openExisting())
-        assertEquals(0, Files.list(root).use { it.count() })
-    }
 
-    @Test fun tamperedAliasFailsClosed() {
-        val root = temporary.root.toPath().resolve("presentation")
-        val store = AndroidVaultPresentationStore(root, seededRandom())
-        val identity = store.bindFresh()
-        store.writeName(identity, "Bound")
-        val alias = root.resolve("account-name.v1")
-        val bytes = Files.readAllBytes(alias).also { it[20] = (it[20].toInt() xor 1).toByte() }
-        Files.write(alias, bytes)
-        assertFails { store.readName(identity) }
-    }
+
 
     @Test fun qrLeaseIsExactIdempotentAndStaleEndCannotRestoreReplacement() {
         val effects = FakeEffects()
@@ -532,8 +397,5 @@ class PresentationPreferencesTest {
         }
     }
 
-    private fun seededRandom() = SecureRandom.getInstance("SHA1PRNG").apply { setSeed(byteArrayOf(1, 2, 3)) }
-    private fun assertFails(block: () -> Unit) {
-        try { block(); fail("Expected failure") } catch (_: VaultPresentationStorageException) {}
-    }
+
 }

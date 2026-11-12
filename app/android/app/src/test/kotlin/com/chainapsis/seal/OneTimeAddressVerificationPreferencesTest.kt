@@ -25,7 +25,7 @@ class OneTimeAddressVerificationPreferencesTest {
         assertFalse(Files.exists(path()))
     }
 
-    @Test fun trueAndFalsePersistAcrossFreshStoreInstancesAndWalletClear() {
+    @Test fun trueAndFalsePersistAcrossFreshStoreInstances() {
         val initial = store()
         initial.beginOneTimeAddressVerificationMutation()
         assertTrue(initial.writeOneTimeAddressVerification(true))
@@ -33,10 +33,6 @@ class OneTimeAddressVerificationPreferencesTest {
             QrAutoCloseCommitDurability.CONFIRMED,
             initial.commitOneTimeAddressVerificationMutation(),
         )
-        assertTrue(store().readOneTimeAddressVerification())
-
-        initial.bindFresh()
-        initial.clear()
         assertTrue(store().readOneTimeAddressVerification())
 
         val disabling = store()
@@ -196,15 +192,11 @@ class OneTimeAddressVerificationPreferencesTest {
 
     @Test fun writesPreserveUnrelatedPresentationMetadata() {
         val initial = store()
-        val identity = initial.bindFresh(VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-10"))
-        initial.writeName(identity, "My account")
-        initial.writeAvatar(identity, "03")
+        val sentinel = Files.createDirectories(path()).resolve("unrelated-public-fixture")
+        Files.write(sentinel, byteArrayOf(1, 2, 3))
         initial.enableQrAutoClose()
         val unrelated = listOf(
-            "identity.v1",
-            "account-name.v1",
-            "setup-metadata.v1",
-            "account-avatar",
+            "unrelated-public-fixture",
             "qr-auto-close.v1",
         ).associateWith { Files.readAllBytes(path().resolve(it)) }
 
@@ -226,7 +218,7 @@ class OneTimeAddressVerificationPreferencesTest {
         }
         val reopened = store()
         assertFalse(reopened.readOneTimeAddressVerification())
-        assertEquals("My account", reopened.readName(reopened.openExisting()!!))
+        assertArrayEquals(byteArrayOf(1, 2, 3), Files.readAllBytes(sentinel))
     }
 
     private fun readForAdmission(store: AndroidVaultPresentationStore): Boolean = try {

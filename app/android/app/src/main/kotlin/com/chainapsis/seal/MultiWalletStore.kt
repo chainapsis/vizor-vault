@@ -46,7 +46,7 @@ internal class WalletRootEnvelope(
 }
 
 internal fun walletRefusal(reply: WalletReply): VaultFailure = when (reply.outcome) {
-    1 -> VaultFailure(VaultFailureCode.PASSCODE_MISMATCH)
+    1 -> VaultFailure(VaultFailureCode.PASSCODE_MISMATCH, waitMs = reply.waitMs)
     2 -> VaultFailure(VaultFailureCode.PASSCODE_UNAVAILABLE)
     3 -> VaultFailure(VaultFailureCode.WALLET_FULL)
     4 -> VaultFailure(VaultFailureCode.PASSCODE_DELAYED, waitMs = reply.waitMs)

@@ -155,9 +155,9 @@ internal class WalletLockAdmission {
         }
     }
 
-    fun complete(ticket: Ticket, succeeded: Boolean) = synchronized(lock) {
+    fun complete(ticket: Ticket, succeeded: Boolean): Boolean = synchronized(lock) {
         if (draining !== ticket) {
-            return@synchronized
+            return@synchronized false
         }
         if (succeeded) {
             draining = null
@@ -165,6 +165,20 @@ internal class WalletLockAdmission {
         } else {
             inFlight = false
         }
+        true
+    }
+
+    /**
+     * Relinquishes work owned by a destroyed Activity. Replacing the ticket keeps
+     * the drain blocking admission while making it retryable by the next foreground.
+     * A late completion from the abandoned worker is then stale and cannot clear the
+     * replacement drain.
+     */
+    fun abandon(ticket: Ticket): Boolean = synchronized(lock) {
+        if (draining !== ticket) return@synchronized false
+        draining = Ticket(++generation)
+        inFlight = false
+        true
     }
 
     fun requireAdmission() = synchronized(lock) {

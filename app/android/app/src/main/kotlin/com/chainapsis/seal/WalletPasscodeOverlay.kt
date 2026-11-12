@@ -449,13 +449,19 @@ internal class WalletPasscodeOverlay(
                         return@post
                     }
                     val failure = result.exceptionOrNull() as? VaultFailure
-                    if (failure?.code in setOf(
+                    if (failure != null && failure.code in setOf(
                             VaultFailureCode.PASSCODE_MISMATCH,
                             VaultFailureCode.PASSCODE_UNAVAILABLE,
-                            VaultFailureCode.PASSCODE_DELAYED
+                            VaultFailureCode.PASSCODE_DELAYED,
+                            VaultFailureCode.CANCELLED,
+                            VaultFailureCode.DENIED,
+                            VaultFailureCode.EXPIRED,
+                            VaultFailureCode.AUTHENTICATION_CANCELLED,
+                            VaultFailureCode.AUTHENTICATION_FAILED,
+                            VaultFailureCode.AUTHENTICATION_LOCKED,
+                            VaultFailureCode.AUTHENTICATION_TIMEOUT,
                         )
-                    ) showFeedback(checkNotNull(failure))
-                    else finish(result)
+                    ) showFeedback(failure) else finish(result)
                 }
             }
         } catch (error: Exception) {
@@ -473,8 +479,13 @@ internal class WalletPasscodeOverlay(
         updateTitle()
         when (failure.code) {
             VaultFailureCode.PASSCODE_MISMATCH -> {
-                message.setText(R.string.native_wallet_no_match)
-                enableKeys(true)
+                if (failure.waitMs > 0) {
+                    waitUntil = SystemClock.elapsedRealtime() + failure.waitMs
+                    tick.run()
+                } else {
+                    message.setText(R.string.native_wallet_no_match)
+                    enableKeys(true)
+                }
             }
 
             VaultFailureCode.PASSCODE_UNAVAILABLE -> {
@@ -485,6 +496,29 @@ internal class WalletPasscodeOverlay(
             VaultFailureCode.PASSCODE_DELAYED -> {
                 waitUntil = SystemClock.elapsedRealtime() + failure.waitMs
                 tick.run()
+            }
+
+            VaultFailureCode.CANCELLED,
+            VaultFailureCode.AUTHENTICATION_CANCELLED -> {
+                message.setText(R.string.native_auth_cancelled)
+                enableKeys(true)
+            }
+
+            VaultFailureCode.DENIED,
+            VaultFailureCode.AUTHENTICATION_FAILED -> {
+                message.setText(R.string.native_auth_failed)
+                enableKeys(true)
+            }
+
+            VaultFailureCode.AUTHENTICATION_LOCKED -> {
+                message.setText(R.string.native_auth_locked)
+                enableKeys(true)
+            }
+
+            VaultFailureCode.EXPIRED,
+            VaultFailureCode.AUTHENTICATION_TIMEOUT -> {
+                message.setText(R.string.native_auth_timeout)
+                enableKeys(true)
             }
 
             else -> throw VaultFailure(VaultFailureCode.INVALID_INPUT)

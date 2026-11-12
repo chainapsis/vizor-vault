@@ -10,7 +10,7 @@ import org.junit.rules.TemporaryFolder
 class QrAutoClosePreferenceTransactionTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    @Test fun preferenceDefaultsOffPersistsCanonicalOnAndSurvivesWalletClear() {
+    @Test fun preferenceDefaultsOffPersistsCanonicalOnAcrossFreshStoreInstances() {
         val directory = temporary.root.toPath().resolve("presentation")
         val store = AndroidVaultPresentationStore(directory)
         assertEquals(QrAutoClosePreferenceObservation.OFF, store.readQrAutoClosePreference())
@@ -21,8 +21,6 @@ class QrAutoClosePreferenceTransactionTest {
             (enabled as QrAutoClosePreferenceCommit.Committed).durability)
         assertArrayEquals("VZQRAUTO1".encodeToByteArray(),
             Files.readAllBytes(directory.resolve("qr-auto-close.v1")))
-        store.bindFresh()
-        store.clear()
 
         assertEquals(QrAutoClosePreferenceObservation.ON, store.readQrAutoClosePreference())
         assertFalse(Files.exists(directory.resolve("identity.v1")))

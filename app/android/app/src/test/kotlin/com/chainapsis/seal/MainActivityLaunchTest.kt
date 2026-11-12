@@ -116,6 +116,151 @@ class MainActivityLaunchTest {
         assertTrue(shouldLockWalletForLifecycle(credentialTransition = false, cameraPermissionTransition = false))
     }
 
+    @Test fun walletRetirementCoverRequiresExactRenderedReplyAndNativeLockInEitherOrder() {
+        val gate = WalletRetirementCoverGate()
+        gate.begin(7)
+        assertTrue(gate.isPending())
+        assertFalse(gate.rendered(mapOf("version" to 1, "epoch" to 7, "rendered" to true)))
+        assertTrue(gate.lockCompleted(7))
+        assertFalse(gate.isPending())
+
+        gate.begin(8)
+        assertFalse(gate.lockCompleted(8))
+        assertFalse(gate.rendered(mapOf("version" to 1, "epoch" to 7, "rendered" to true)))
+        assertFalse(gate.rendered(mapOf("version" to 1, "epoch" to 8.0, "rendered" to true)))
+        assertFalse(gate.rendered(mapOf("version" to 1, "epoch" to 8, "rendered" to false)))
+        assertFalse(gate.rendered(mapOf("version" to 1, "epoch" to 8, "rendered" to true, "extra" to 1)))
+        assertTrue(gate.rendered(mapOf("version" to 1, "epoch" to 8, "rendered" to true)))
+        assertFalse(gate.isPending())
+    }
+
+    @Test fun destroyedActivityAbandonsQueuedLockAndRecreatedForegroundRetriesBeforeOpening() {
+        assertFalse(AndroidWalletLockAdmission.process.isDraining())
+        AndroidViewingBootstrapState.ready()
+        val first = Robolectric.buildActivity(MainActivity::class.java).get()
+        first.setContentView(android.widget.FrameLayout(first))
+        first.lifecycleWalletLock = {
+            assertNotNull(
+                ReflectionHelpers.getField<android.view.View?>(first, "walletEntryPrivacyCover"),
+            )
+            false
+        }
+        val executor = ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(first, "probeExecutor")
+        val blockerEntered = java.util.concurrent.CountDownLatch(1)
+        val releaseBlocker = java.util.concurrent.CountDownLatch(1)
+        executor.execute {
+            blockerEntered.countDown()
+            try {
+                releaseBlocker.await()
+            } catch (_: InterruptedException) {
+                // shutdownNow owns this synthetic Activity's blocker.
+            }
+        }
+        assertTrue(blockerEntered.await(1, java.util.concurrent.TimeUnit.SECONDS))
+
+        val lock = MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle")
+            .apply { isAccessible = true }
+        val retry = MainActivity::class.java.getDeclaredMethod("retryWalletLockOnForeground")
+            .apply { isAccessible = true }
+        val shutdown = MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner")
+            .apply { isAccessible = true }
+        try {
+            lock.invoke(first)
+            assertTrue(AndroidWalletLockAdmission.process.isDraining())
+            assertNotNull(ReflectionHelpers.getField<android.view.View?>(first, "walletEntryPrivacyCover"))
+
+            shutdown.invoke(first)
+            releaseBlocker.countDown()
+            assertTrue(AndroidWalletLockAdmission.process.isDraining())
+
+            val recreated = Robolectric.buildActivity(MainActivity::class.java).get()
+            recreated.setContentView(android.widget.FrameLayout(recreated))
+            recreated.lifecycleWalletLock = { true }
+            try {
+                retry.invoke(recreated)
+                assertFalse(AndroidWalletLockAdmission.process.isDraining())
+                assertEquals(
+                    VaultFailureCode.AUTHENTICATION_REQUIRED,
+                    AndroidViewingBootstrapState.classify(nativeStatus = 1),
+                )
+                assertNotNull(
+                    ReflectionHelpers.getField<android.view.View?>(
+                        recreated,
+                        "walletEntryPrivacyCover",
+                    ),
+                )
+            } finally {
+                shutdown.invoke(recreated)
+            }
+        } finally {
+            releaseBlocker.countDown()
+            if (!executor.isShutdown) shutdown.invoke(first)
+            AndroidViewingBootstrapState.removed()
+        }
+    }
+
+    @Test fun persistentLifecycleLockFailureKeepsOpaqueCoverAndShowsExistingReopenGuidance() {
+        assertFalse(AndroidWalletLockAdmission.process.isDraining())
+        AndroidViewingBootstrapState.ready()
+        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        activity.setContentView(android.widget.FrameLayout(activity))
+        activity.lifecycleWalletLock = { false }
+        val clockReads = java.util.concurrent.atomic.AtomicInteger()
+        activity.lifecycleWalletLockNow = {
+            if (clockReads.getAndIncrement() == 0) 0L else 120_000L
+        }
+        activity.lifecycleWalletLockPause = {}
+        val executor = ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(activity, "probeExecutor")
+        val lock = MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle")
+            .apply { isAccessible = true }
+        val retry = MainActivity::class.java.getDeclaredMethod("retryWalletLockOnForeground")
+            .apply { isAccessible = true }
+        val shutdown = MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner")
+            .apply { isAccessible = true }
+        try {
+            lock.invoke(activity)
+            executor.submit {}.get(1, java.util.concurrent.TimeUnit.SECONDS)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+            assertTrue(AndroidWalletLockAdmission.process.isDraining())
+            assertEquals(
+                VaultFailureCode.UNAVAILABLE,
+                AndroidViewingBootstrapState.classify(nativeStatus = 1),
+            )
+            val cover = ReflectionHelpers.getField<android.view.View?>(
+                activity,
+                "walletEntryPrivacyCover",
+            )
+            assertNotNull(cover)
+            fun descendants(view: android.view.View): List<android.view.View> =
+                listOf(view) + if (view is android.view.ViewGroup) {
+                    (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) }
+                } else emptyList()
+            val failureChildren = descendants(checkNotNull(cover)).drop(1)
+            assertEquals(1, failureChildren.size)
+            assertTrue(failureChildren.filterIsInstance<android.widget.TextView>().any {
+                it.text == "Close and reopen this app before another protected action."
+            })
+            assertTrue(failureChildren.none { it is android.widget.ImageView })
+
+            activity.lifecycleWalletLock = { true }
+            retry.invoke(activity)
+            assertFalse(AndroidWalletLockAdmission.process.isDraining())
+            assertNull(ReflectionHelpers.getField<android.view.View?>(
+                activity,
+                "walletEntryLockFailureGuidance",
+            ))
+            val retryChildren = descendants(checkNotNull(cover)).drop(1)
+            assertEquals(1, retryChildren.size)
+            assertTrue(retryChildren.single() is android.widget.ImageView)
+        } finally {
+            shutdown.invoke(activity)
+            val cleanup = checkNotNull(AndroidWalletLockAdmission.process.begin())
+            AndroidWalletLockAdmission.process.complete(cleanup, true)
+            AndroidViewingBootstrapState.removed()
+        }
+    }
+
     @Test fun expectedPermissionHintDoesNotExemptARealStopFromWalletLock() {
         val storage = AndroidVaultStorageGate()
         val permission = AndroidCameraPermissionGate(storage)

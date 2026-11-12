@@ -345,5 +345,15 @@ class MultiWalletTest {
         admission.complete(retry, true)
         admission.admit { Unit }
         admission.admit { Unit }
+
+        val abandoned = checkNotNull(admission.begin())
+        assertTrue(admission.abandon(abandoned))
+        expect(VaultFailureCode.BUSY) { admission.admit { Unit } }
+        val recreatedActivityRetry = checkNotNull(admission.begin())
+        assertNotSame(abandoned, recreatedActivityRetry)
+        assertFalse(admission.complete(abandoned, true))
+        expect(VaultFailureCode.BUSY) { admission.admit { Unit } }
+        assertTrue(admission.complete(recreatedActivityRetry, true))
+        admission.admit { Unit }
     }
 }

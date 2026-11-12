@@ -124,6 +124,7 @@
     <string name="native_retirement_unlock">Unlock your phone to remove this wallet.</string>
     <string name="native_wallet_finishing_message">Finishing on this phone…</string>
     <string name="native_wallet_finishing_title">Finishing this step</string>
+    <string name="native_wallet_lock_unconfirmed">Close and reopen this app before another protected action.</string>
     <string name="native_passphrase_too_long_retry">This passphrase is too long. Enter a shorter passphrase.</string>
     <string name="native_passphrase_unlock_denied_retry">Your phone did not unlock this wallet. Try your passcode again.</string>
     <string name="native_passphrase_unlock_unavailable">Passcode access is unavailable. Close this screen and try again.</string>

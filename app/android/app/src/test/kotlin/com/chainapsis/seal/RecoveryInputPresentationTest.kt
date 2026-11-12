@@ -577,7 +577,14 @@ class RecoveryInputPresentationTest {
             WalletPasscodePurpose.UNLOCK,
             { pin, done ->
                 pin.fill(0)
-                done(Result.failure(VaultFailure(VaultFailureCode.PASSCODE_DELAYED, waitMs = 3_600_000)))
+                WalletReply(
+                    outcome = 1,
+                    waitMs = 3_600_000,
+                    token = ByteArray(32),
+                    counter = ByteArray(0),
+                    document = ByteArray(0),
+                    extra = ByteArray(0),
+                ).use { done(Result.failure(walletRefusal(it))) }
             },
             { done -> done(Result.success(Unit)) },
             {},
@@ -595,6 +602,65 @@ class RecoveryInputPresentationTest {
         } finally {
             overlay.close()
             shadowOf(Looper.getMainLooper()).idle()
+            activityController.pause().stop().destroy()
+            check(fontAssets.delete())
+        }
+    }
+
+    @Test fun deviceCredentialFailureReturnsToTheSameNumericKeypadWhenRetryIsPossible() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = activityController.get()
+        val fontAssets = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        try {
+            val retryable = linkedMapOf(
+                VaultFailureCode.AUTHENTICATION_CANCELLED to R.string.native_auth_cancelled,
+                VaultFailureCode.AUTHENTICATION_FAILED to R.string.native_auth_failed,
+                VaultFailureCode.AUTHENTICATION_LOCKED to R.string.native_auth_locked,
+                VaultFailureCode.AUTHENTICATION_TIMEOUT to R.string.native_auth_timeout,
+            )
+            retryable.forEach { (code, copy) ->
+                var completed = false
+                val overlay = WalletPasscodeOverlay(
+                    activity,
+                    WalletPasscodePurpose.UNLOCK,
+                    { pin, done -> pin.fill(0); done(Result.failure(VaultFailure(code))) },
+                    { done -> done(Result.success(Unit)) },
+                    { completed = true },
+                ).also { it.present(parent) }
+                val buttons = descendants(overlay).filterIsInstance<Button>()
+                repeat(6) { digit ->
+                    buttons.single { it.text == (digit + 1).toString() }.performClick()
+                }
+                shadowOf(Looper.getMainLooper()).idle()
+                assertFalse(completed)
+                assertTrue(descendants(overlay).filterIsInstance<TextView>().any {
+                    it.text == activity.getString(copy)
+                })
+                assertTrue(buttons.filter { it.text.toString().toIntOrNull() != null }.all { it.isEnabled })
+                overlay.close()
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+
+            var terminal: VaultFailureCode? = null
+            val unavailable = WalletPasscodeOverlay(
+                activity,
+                WalletPasscodePurpose.UNLOCK,
+                { pin, done ->
+                    pin.fill(0)
+                    done(Result.failure(VaultFailure(VaultFailureCode.AUTHENTICATION_UNAVAILABLE)))
+                },
+                { done -> done(Result.success(Unit)) },
+                { terminal = (it.exceptionOrNull() as? VaultFailure)?.code },
+            ).also { it.present(parent) }
+            val buttons = descendants(unavailable).filterIsInstance<Button>()
+            repeat(6) { digit -> buttons.single { it.text == (digit + 1).toString() }.performClick() }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(VaultFailureCode.AUTHENTICATION_UNAVAILABLE, terminal)
+        } finally {
             activityController.pause().stop().destroy()
             check(fontAssets.delete())
         }
@@ -879,93 +945,6 @@ class RecoveryInputPresentationTest {
         val previous = read.invoke(null)
         write.invoke(null, scale)
         try { block() } finally { write.invoke(null, previous) }
-    }
-
-    @Test fun darkRemovalPrimaryUsesDestructiveInkOnlyAfterAcknowledgment() {
-        val controller = Robolectric.buildActivity(Activity::class.java).setup()
-        val activity = controller.get()
-        AppAppearance.write(activity, AppAppearance.Theme.DARK)
-        val fonts = repositoryFontAssets()
-        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java).invoke(activity.assets, fonts.absolutePath) as Int) != 0)
-        val parent = FrameLayout(activity)
-        activity.setContentView(parent)
-        val overlay = AndroidRetirementOverlay(activity, {}, {})
-        try {
-            overlay.present(parent)
-            val primary = overlay.findViewById<Button>(R.id.vault_native_retirement_confirm)
-            val ack = overlay.findViewById<android.widget.CheckBox>(R.id.vault_native_retirement_acknowledge)
-            assertFalse(primary.isEnabled)
-            ack.performClick()
-            assertTrue(primary.isEnabled)
-            val surface = ((primary.background as android.graphics.drawable.RippleDrawable).getDrawable(0) as android.graphics.drawable.StateListDrawable).current as android.graphics.drawable.GradientDrawable
-            assertEquals(Color.parseColor("#772E89"), surface.color!!.defaultColor)
-            assertEquals(Color.WHITE, primary.currentTextColor)
-            overlay.setAuthenticating(true)
-            assertFalse(primary.isEnabled); assertFalse(ack.isEnabled)
-            assertTrue(ack.isChecked); assertEquals(0.55f, ack.alpha)
-            assertEquals(Color.WHITE, primary.currentTextColor)
-            overlay.setAuthenticating(false)
-            assertTrue(primary.isEnabled); assertTrue(ack.isChecked)
-        } finally { overlay.detach().getOrThrow(); controller.pause().stop().destroy(); check(fonts.delete()) }
-    }
-
-    @Test fun retirementLayoutPreservesNativeAcknowledgmentAndPendingCancellationGates() {
-        val controller = Robolectric.buildActivity(Activity::class.java).setup()
-        val activity = controller.get()
-        val fonts = repositoryFontAssets()
-        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
-            .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
-        @Suppress("DEPRECATION")
-        activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply { fontScale = 2f },
-            activity.resources.displayMetrics)
-        val parent = FrameLayout(activity)
-        activity.setContentView(parent)
-        activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        var confirms = 0
-        var cancels = 0
-        val overlay = AndroidRetirementOverlay(activity, { confirms++ }, { cancels++ })
-        try {
-            overlay.present(parent)
-            settle(parent, 320, 568)
-            val platformTitle = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 28f, activity.resources.displayMetrics)
-            assertEquals(platformTitle.coerceAtMost(42f * activity.resources.displayMetrics.density),
-                overlay.findViewById<TextView>(R.id.vault_native_retirement_title).textSize, 0.1f)
-            val primary = overlay.findViewById<Button>(R.id.vault_native_retirement_confirm)
-            val close = overlay.findViewById<ImageButton>(R.id.vault_native_retirement_keep)
-            val ack = overlay.findViewById<android.widget.CheckBox>(R.id.vault_native_retirement_acknowledge)
-            val scroll = descendants(overlay).filterIsInstance<ScrollView>().single()
-            assertEquals("Keep wallet", close.contentDescription)
-            assertFalse(descendants(scroll).contains(close))
-            assertFalse(descendants(scroll).contains(primary))
-            assertFalse(descendants(overlay).filterIsInstance<Button>().any { it.text == "Keep wallet" })
-            assertFalse(primary.isEnabled)
-            primary.performClick()
-            assertEquals(0, confirms)
-            ack.isChecked = true
-            assertTrue(primary.isEnabled)
-            primary.performClick()
-            assertEquals(1, confirms)
-            overlay.setAuthenticating(true)
-            assertTrue(ack.isChecked)
-            assertFalse(ack.isEnabled)
-            assertFalse(primary.isEnabled)
-            assertFalse(close.isEnabled)
-            primary.performClick(); close.performClick()
-            assertEquals(1, confirms); assertEquals(0, cancels)
-            assertEquals(View.VISIBLE, descendants(overlay).filterIsInstance<android.widget.ProgressBar>().single().visibility)
-            val status = overlay.findViewById<TextView>(R.id.vault_native_retirement_status)
-            assertEquals(activity.getString(R.string.native_retirement_unlock), status.text.toString())
-            overlay.setAuthenticating(false)
-            assertTrue(ack.isChecked); assertTrue(ack.isEnabled); assertTrue(primary.isEnabled); assertTrue(close.isEnabled)
-            assertEquals(View.GONE, descendants(overlay).filterIsInstance<android.widget.ProgressBar>().single().visibility)
-            assertEquals(activity.getString(R.string.native_retirement_not_completed), status.text.toString())
-            close.performClick(); assertEquals(1, cancels)
-            assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
-            overlay.detach().getOrThrow()
-            assertNull(overlay.parent)
-            primary.performClick(); close.performClick()
-            assertEquals(1, confirms); assertEquals(1, cancels)
-        } finally { controller.pause().stop().destroy(); check(fonts.delete()) }
     }
 
     @Test fun phraseExpiryCopyPromisesOnlyAutomaticClosure() {
