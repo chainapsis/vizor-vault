@@ -2164,6 +2164,8 @@ final class IOSVaultCoordinator {
     let diagnostics: IOSPhraseDiagnosticTrace?
     var delivered = false
     var responseStage = ResponseStage.raw
+    var selectedGrantCleanupPending = false
+    var deferredRetirement: (failure: IOSVaultFailure?, invalidateViewing: Bool)?
 
     init(ticket: IOSVaultLifetime.Ticket, intent: Intent, custody: Custody,
          diagnostics: IOSPhraseDiagnosticTrace? = nil,
@@ -3889,26 +3891,25 @@ final class IOSVaultCoordinator {
     start(operation)
     let capturedStore = protectedStore ?? store
     let dispatchRead: (Data, Data) -> Void = { authorizationIntent, authorizationGrant in
+      if !authorizationGrant.isEmpty {
+        operation.selectedGrantCleanupPending = true
+      }
       self.worker.async {
-        defer {
-          if !authorizationGrant.isEmpty {
-            try? self.store.multiWallet.releasePending(authorizationGrant)
-          }
-        }
         let result = capturedStore.useProtected(intent: intent,
           admission: self.admission, admissionTicket: admissionTicket,
           isCurrent: { self.lifetime.isCurrent(ticket) && custody.isCurrent },
           now: self.now,
           diagnostics: diagnostics, authorizationIntent: authorizationIntent,
           authorizationGrant: authorizationGrant)
+        let grantReleased = authorizationGrant.isEmpty || self.releaseSelectedGrant(
+          authorizationGrant, allowConsumed: true)
         #if DEBUG
         if case .reviewScan = intent { self.beforeReviewDelivery?() }
         if case .addressVerify = intent { self.beforeAddressDelivery?() }
         #endif
         DispatchQueue.main.async {
-          guard self.operation === operation else { (try? result.get())?.closePresentation(); return }
-          operation.ready = result
-          self.deliver(operation, result)
+          self.finishSelectedRead(
+            operation, result: result, grantReleased: grantReleased)
         }
       }
     }
@@ -3930,11 +3931,17 @@ final class IOSVaultCoordinator {
       // A handler may complete synchronously. Leave the admission transition
       // before delivery can retire the operation and enter admission again.
       DispatchQueue.main.async {
-        guard let operation, self.operation === operation,
-              self.lifetime.isCurrent(ticket), custody.isCurrent else {
-          if case .success(let grant) = result, !grant.isEmpty {
-            self.worker.async { try? self.store.multiWallet.releasePending(grant) }
-          }
+        guard let operation else {
+          self.drainDetachedSelectedGrant(result)
+          return
+        }
+        guard self.operation === operation else {
+          self.drainDetachedSelectedGrant(result)
+          return
+        }
+        guard self.lifetime.isCurrent(ticket), custody.isCurrent else {
+          self.finishTerminalSelectedReauthorization(
+            operation, result: result)
           return
         }
         switch result {
@@ -3955,6 +3962,102 @@ final class IOSVaultCoordinator {
         }
       }
     }
+  }
+
+  /// C5 consumes a successful selected grant. A stale release after C5 is
+  /// therefore exact proof that no pending grant remains; before C5, stale is
+  /// an unverified cleanup and must fail closed.
+  private func releaseSelectedGrant(_ grant: Data, allowConsumed: Bool) -> Bool {
+    guard grant.count == 32, grant.contains(where: { $0 != 0 }) else { return false }
+    do {
+      try store.multiWallet.releasePending(grant)
+      return true
+    } catch IOSVaultFailure.cancelled {
+      return allowConsumed
+    } catch {
+      return false
+    }
+  }
+
+  /// A callback for an operation already retired can only drain its exact
+  /// grant. It never completes or retires a replacement operation.
+  private func drainDetachedSelectedGrant(
+    _ result: Result<Data, IOSVaultFailure>
+  ) {
+    guard case .success(let grant) = result else { return }
+    worker.async {
+      let released = self.releaseSelectedGrant(grant, allowConsumed: false)
+      DispatchQueue.main.async {
+        if !released { self.latchCleanupFault() }
+      }
+    }
+  }
+
+  /// Expiry, lifecycle cancellation, or stale custody after C2 still owns an
+  /// admitted native lease. Drain the unconsumed grant first, then retire the
+  /// exact operation and reply only after its native cleanup completes.
+  private func finishTerminalSelectedReauthorization(
+    _ operation: Operation,
+    result: Result<Data, IOSVaultFailure>
+  ) {
+    switch result {
+    case .failure:
+      retire(operation, failure: lifetime.currentFailure(operation.ticket) ?? .cancelled)
+    case .success(let grant):
+      guard grant.count == 32, grant.contains(where: { $0 != 0 }) else {
+        latchCleanupFault(operation.custody)
+        retire(operation, failure: .storage)
+        return
+      }
+      operation.selectedGrantCleanupPending = true
+      operation.timer?.cancel()
+      worker.async {
+        let released = self.releaseSelectedGrant(grant, allowConsumed: false)
+        DispatchQueue.main.async {
+          operation.selectedGrantCleanupPending = false
+            guard self.operation === operation else {
+            if !released { self.latchCleanupFault() }
+            return
+          }
+          if !released { self.latchCleanupFault(operation.custody) }
+          let deferred = operation.deferredRetirement
+          operation.deferredRetirement = nil
+          self.retire(
+            operation,
+            failure: released
+              ? (self.lifetime.currentFailure(operation.ticket) ?? .cancelled)
+              : .storage,
+            invalidateViewing: deferred?.invalidateViewing ?? false)
+        }
+      }
+    }
+  }
+
+  private func finishSelectedRead(
+    _ operation: Operation,
+    result: Result<IOSVaultReadResult, IOSVaultFailure>,
+    grantReleased: Bool
+  ) {
+    operation.selectedGrantCleanupPending = false
+    guard self.operation === operation else {
+      (try? result.get())?.closePresentation()
+      if !grantReleased { latchCleanupFault() }
+      return
+    }
+    if !grantReleased { latchCleanupFault(operation.custody) }
+    if let deferred = operation.deferredRetirement {
+      operation.deferredRetirement = nil
+      (try? result.get())?.closePresentation()
+      retire(
+        operation,
+        failure: grantReleased ? deferred.failure : .storage,
+        invalidateViewing: deferred.invalidateViewing)
+      return
+    }
+    let delivered = grantReleased ? result : .failure(IOSVaultFailure.storage)
+    if !grantReleased { (try? result.get())?.closePresentation() }
+    operation.ready = delivered
+    deliver(operation, delivered)
   }
 
   /// A failed selected-PIN handoff restores the admitted native review before
@@ -4157,6 +4260,17 @@ final class IOSVaultCoordinator {
     invalidateViewing: Bool = false
   ) {
     guard self.operation === operation else { return }
+    if operation.selectedGrantCleanupPending {
+      if let deferred = operation.deferredRetirement {
+        operation.deferredRetirement = (
+          failure: deferred.failure ?? failure,
+          invalidateViewing: deferred.invalidateViewing || invalidateViewing)
+      } else {
+        operation.deferredRetirement = (failure, invalidateViewing)
+      }
+      operation.timer?.cancel()
+      return
+    }
     if let failure { operation.diagnostics?.fail(failure.diagnosticReason) }
     if case .read(.viewingInstall) = operation.intent {
       let outcome = failure ?? .cancelled

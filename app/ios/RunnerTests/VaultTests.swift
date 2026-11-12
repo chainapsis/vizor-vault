@@ -9182,8 +9182,10 @@ final class VaultTests: XCTestCase {
       }
     }
     wait(for: [rejected], timeout: 8)
-    XCTAssertEqual(sessions.begins, 0,
-      "C2 document corruption must fail before a signing lease begins")
+    XCTAssertEqual(sessions.begins, 1,
+      "C2 document corruption is classified after the admitted signing lease begins")
+    XCTAssertEqual(sessions.signingFinishes, 0,
+      "C2 document corruption must fail before protected crypto runs")
     onMain {
       XCTAssertEqual(
         coordinator.classifyInventory(IOSVaultInventoryObservation(.locked)).failure,
@@ -9497,7 +9499,8 @@ final class VaultTests: XCTestCase {
     XCTAssertTrue(sessions.renderedResponses.isEmpty)
     onMain { coordinator.didBecomeActive() }
     XCTAssertEqual(keychain.readPolicies.count, setupReads + 1)
-    XCTAssertTrue(sessions.beginResults.isEmpty)
+    XCTAssertEqual(sessions.beginResults, [0],
+      "The admitted signing lease begins before the protected root read is cancelled")
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertFalse(coordinator.hasCleanupFault)
     XCTAssertEqual(sessions.resets, 0)
@@ -9536,26 +9539,46 @@ final class VaultTests: XCTestCase {
     onMain {
       coordinator.didEnterBackground(allowIdleReset: false)
       coordinator.didBecomeActive()
-      XCTAssertFalse(coordinator.isBusy,
-        "C2 authorization happens before a signing lease or coordinator operation begins")
+      XCTAssertTrue(coordinator.isBusy,
+        "The admitted lease remains busy until the late C2 grant is drained")
     }
     XCTAssertEqual(cancelled, 0)
     XCTAssertEqual(sessions.resets, 0)
+    XCTAssertEqual(sessions.beginResults, [0])
     keychain.onCopy = nil
     resume.signal()
     wait(for: [cancelledDone], timeout: 8)
     XCTAssertEqual(cancelled, 1)
     XCTAssertTrue(sessions.renderedResponses.isEmpty)
-    XCTAssertTrue(sessions.beginResults.isEmpty)
-    let retried = expectation(description: "preserved review signs after background cancellation")
+    XCTAssertEqual(sessions.signingFinishes, 0)
+    XCTAssertEqual(sessions.signingRollbacks, 0,
+      "Lifecycle retirement aborts the admitted lease instead of restoring its review")
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+    let staleReads = keychain.readPolicies.count
+    let stale = expectation(description: "background-retired review cannot sign again")
     onMain {
       coordinator.finishSigning(binding: reviewed.binding, deadline: reviewed.deadline) { result in
-        XCTAssertNil(result.failure)
-        retried.fulfill()
+        XCTAssertEqual(result.failure, .native)
+        stale.fulfill()
       }
     }
-    wait(for: [retried], timeout: 8)
-    XCTAssertEqual(sessions.beginResults, [0])
+    wait(for: [stale], timeout: 8)
+    XCTAssertEqual(keychain.readPolicies.count, staleReads,
+      "A retired review cannot reach selected authorization or protected payload read")
+    XCTAssertEqual(sessions.signingFinishes, 0)
+
+    let replacement = reviewedSigningOperation()
+    let replaced = expectation(description: "fresh replacement review signs after the old grant drains")
+    onMain {
+      coordinator.finishSigning(binding: replacement.binding, deadline: replacement.deadline) { result in
+        XCTAssertNil(result.failure)
+        replaced.fulfill()
+      }
+    }
+    wait(for: [replaced], timeout: 8)
+    XCTAssertEqual(sessions.beginResults, [0, 2, 0])
+    XCTAssertEqual(sessions.signingFinishes, 1)
     awaitCleanup(coordinator)
     XCTAssertEqual(export(coordinator), currentAccountPairingDisplayFixture())
     XCTAssertEqual(cancelled, 1)
@@ -9915,8 +9938,9 @@ final class VaultTests: XCTestCase {
         done.fulfill()
       } }
       wait(for: [done], timeout: 8)
+      XCTAssertFalse(coordinator.isBusy)
       acknowledgeReview(owner, id: fields["id"] as! String)
-      XCTAssertEqual(sessions.begins, point == 2 ? 1 : 0)
+      XCTAssertEqual(sessions.begins, point == 0 ? 0 : 1)
       XCTAssertEqual(sessions.resets, 0)
     }
   }

@@ -1,7 +1,6 @@
 import AVFoundation
 import Flutter
 import Foundation
-import LocalAuthentication
 import Security
 import UIKit
 
