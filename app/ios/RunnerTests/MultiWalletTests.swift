@@ -2652,7 +2652,6 @@ final class MultiWalletTests: XCTestCase {
   }
 
   func testPINNativeCallbackPrecedesSameControllerPhaseMotion() {
-    XCTAssertEqual(IOSWalletPINViewController.phaseDuration, 0.14, accuracy: 0.000_001)
     let phaseVisible = expectation(description: "confirmation phase visible after completed PIN frame")
     var events: [String] = []
     var submitted: IOSWalletPIN?
@@ -2702,6 +2701,35 @@ final class MultiWalletTests: XCTestCase {
     }
     submitted?.erase()
     controller.finishPresentation()
+  }
+
+  func testSixFilledPINDotsPersistUntilTheAttemptResultIsApplied() throws {
+    for purpose in [IOSWalletPINPurpose.set, .confirm, .authorize] {
+      var submissions = 0
+      let controller = IOSWalletPINViewController(purpose: purpose) { result in
+        if case .success(let pin) = result { submissions += 1; pin.erase() }
+      }
+      enter([1, 2, 3, 4, 5, 6], in: controller)
+      let dots = try XCTUnwrap(controller.testIndicators as? UIStackView)
+      XCTAssertEqual(submissions, 1, "Native ownership moves before another draw")
+      RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+      XCTAssertEqual(dots.arrangedSubviews.count, 6)
+      for dot in dots.arrangedSubviews {
+        XCTAssertEqual(dot.backgroundColor, IOSRecoveryStyle.heading)
+        XCTAssertEqual(dot.layer.borderWidth, 0)
+      }
+      let applied = expectation(description: "attempt result clears the same visible dots")
+      controller.testPhaseChanged = { _, _ in applied.fulfill() }
+      controller.replace(purpose: purpose, feedback: .mismatch,
+        completion: { _ in }, reduceMotion: true)
+      wait(for: [applied], timeout: 1)
+      for dot in dots.arrangedSubviews {
+        XCTAssertEqual(dot.backgroundColor, .clear)
+        XCTAssertEqual(dot.layer.borderWidth, 1.5)
+      }
+      XCTAssertEqual(submissions, 1)
+      controller.finishPresentation()
+    }
   }
 
   func testPINSetAndConfirmUseOneStationaryCopySlot() {

@@ -48,8 +48,10 @@ class WalletPasscodeTerminalTest {
         val root = FrameLayout(activity)
         activity.setContentView(root)
         var attempts = 0
+        var reply: ((Result<ByteArray?>) -> Unit)? = null
         val overlay = WalletPasscodeOverlay(activity, WalletPasscodePurpose.UNLOCK,
-            attempt = { _, _ -> attempts++ }, cancelAccepted = { it(Result.success(Unit)) }, completed = {})
+            attempt = { _, callback -> attempts++; reply = callback },
+            cancelAccepted = { it(Result.success(Unit)) }, completed = {})
         try {
             overlay.present(root)
             paint(root)
@@ -62,8 +64,20 @@ class WalletPasscodeTerminalTest {
             val bitmap = Bitmap.createBitmap(dots.width, dots.height, Bitmap.Config.ARGB_8888)
             dots.draw(Canvas(bitmap))
             val step = (32 * activity.resources.displayMetrics.density + .5f).toInt()
-            assertEquals(NativeVizorStyle(activity).heading,
-                bitmap.getPixel((dots.width + step * 5) / 2, dots.height / 2))
+            val x = (dots.width + step * 5) / 2
+            val y = dots.height / 2
+            assertEquals(NativeVizorStyle(activity).heading, bitmap.getPixel(x, y))
+            paint(root)
+            paint(root)
+            val pending = Bitmap.createBitmap(dots.width, dots.height, Bitmap.Config.ARGB_8888)
+            dots.draw(Canvas(pending))
+            assertEquals(NativeVizorStyle(activity).heading, pending.getPixel(x, y))
+            checkNotNull(reply).invoke(Result.failure(VaultFailure(VaultFailureCode.PASSCODE_MISMATCH)))
+            shadowOf(Looper.getMainLooper()).idle()
+            val cleared = Bitmap.createBitmap(dots.width, dots.height, Bitmap.Config.ARGB_8888)
+            dots.draw(Canvas(cleared))
+            assertEquals(0, cleared.getPixel(x, y))
+            assertEquals(1, attempts)
         } finally {
             overlay.close()
             shadowOf(Looper.getMainLooper()).idle()
