@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="native_recovery_retry_title">Finish wallet setup</string>
-    <string name="native_recovery_retry_body">Wallet setup did not finish. Try again.</string>
     <string name="native_recovery_retry_action">Try again</string>
     <string name="native_cancel">Cancel</string>
     <string name="native_close">Close</string>
@@ -22,7 +20,6 @@
     <string name="native_passphrase_title">Open a passphrase wallet</string>
     <string name="native_passphrase_too_long">This passphrase is too long. Enter a shorter passphrase.</string>
     <string name="native_passphrase_try_passcode_again">Try passcode again</string>
-    <string name="native_passphrase_opening">Opening wallet…</string>
     <string name="native_passphrase_unreadable">The passphrase could not be read.</string>
     <string name="native_phrase_done">Done viewing</string>
     <string name="native_phrase_expiry">This screen closes automatically.</string>
@@ -116,8 +113,6 @@
     <string name="native_wallet_remove">Enter this wallet’s passcode</string>
     <string name="native_wallet_no_match">That passcode didn’t open a wallet.</string>
     <string name="native_wallet_different">Choose a different passcode.</string>
-    <string name="native_wallet_cancelled">Passcode entry was cancelled. Try again.</string>
-    <string name="native_wallet_expired">This request expired. Close it and try again.</string>
     <string name="native_wallet_wait">Try again in %1$d:%2$02d</string>
     <string name="native_wallet_digits_entered">%1$d of 6 digits entered</string>
     <string name="native_wallet_erase">Delete</string>

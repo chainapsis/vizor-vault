@@ -221,7 +221,7 @@ internal class AndroidPassphraseOverlay(
                         accepted = true
                         updateSubmitEnabled()
                         setFieldsVisible(false)
-                        showStatus(resources.getString(R.string.native_passphrase_opening))
+                        showStatus(resources.getString(R.string.native_wallet_finishing_message))
                     }
                     AndroidPassphraseSubmitResult.MISMATCH ->
                         showStatus(resources.getString(R.string.native_passphrase_mismatch), error = true)

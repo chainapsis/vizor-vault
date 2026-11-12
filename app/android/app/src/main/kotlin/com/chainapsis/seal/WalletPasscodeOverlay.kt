@@ -454,9 +454,6 @@ internal class WalletPasscodeOverlay(
                             VaultFailureCode.PASSCODE_MISMATCH,
                             VaultFailureCode.PASSCODE_UNAVAILABLE,
                             VaultFailureCode.PASSCODE_DELAYED,
-                            VaultFailureCode.CANCELLED,
-                            VaultFailureCode.DENIED,
-                            VaultFailureCode.EXPIRED,
                         )
                     ) showFeedback(failure) else finish(result)
                 }
@@ -495,21 +492,6 @@ internal class WalletPasscodeOverlay(
                 tick.run()
             }
 
-            VaultFailureCode.CANCELLED -> {
-                message.setText(R.string.native_wallet_cancelled)
-                enableKeys(true)
-            }
-
-            VaultFailureCode.DENIED -> {
-                message.setText(R.string.native_wallet_no_match)
-                enableKeys(true)
-            }
-
-            VaultFailureCode.EXPIRED -> {
-                message.setText(R.string.native_wallet_expired)
-                enableKeys(true)
-            }
-
             else -> throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         }
     }
@@ -532,7 +514,7 @@ internal class WalletPasscodeOverlay(
         NativeEntryMotion.showContent(this)
     }
 
-    /** Genuine credential UI has its own owner and may preserve this covered keypad. */
+    /** Conceal before terminal cleanup and erase the entered digits immediately. */
     fun conceal() {
         visibility = INVISIBLE
         input.close()

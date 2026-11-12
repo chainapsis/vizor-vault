@@ -179,8 +179,8 @@ internal class AndroidRecoveryOverlay(
         clearColumn()
         updateKeepAwake()
         setupRetryReason?.let {
-            renderStatus(resources.getString(R.string.native_recovery_retry_title),
-                resources.getString(R.string.native_recovery_retry_body), NativeVizorGlyph.LOCK, heading)
+            renderStatus(resources.getString(R.string.native_recovery_protecting_title),
+                null, NativeVizorGlyph.LOCK, heading)
             pinPrimary(button(resources.getString(R.string.native_recovery_retry_action), true) {
                 val action = setupRetryAction
                 if (action != null && !closed) mutate {
