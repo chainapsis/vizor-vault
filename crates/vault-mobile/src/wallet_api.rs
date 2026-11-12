@@ -1430,6 +1430,25 @@ mod tests {
         (prepared, committed)
     }
 
+    fn assert_selected_payload_readable(root: &[u8], doc: &[u8], counter: &mut Vec<u8>) {
+        let mut intent = [0x35; 33];
+        intent[0] = 1;
+        let session = call(15, [&[]; 8]).extra;
+        let (prepared, grant) = reauthorize(root, doc, counter, b"012345", &intent, &session);
+        assert_eq!(grant.code, OK);
+        *counter = prepared.counter;
+        let read = call(5, [root, doc, &[], &[], &intent, &[], &[], &grant.token]);
+        assert_eq!(
+            read.code, OK,
+            "the selected wallet must still permit a fresh authorized read"
+        );
+        assert_eq!(read.extra.as_slice(), material().as_slice());
+        assert_eq!(
+            call(5, [root, doc, &[], &[], &intent, &[], &[], &grant.token]).code,
+            STALE
+        );
+    }
+
     #[test]
     fn selected_secret_read_grant_requires_durable_ack_and_is_exact_and_one_use() {
         let _serial = crate::global_c_abi_test_guard();
@@ -1751,6 +1770,11 @@ mod tests {
         let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
         let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
         assert_eq!(done.code, OK);
+        let parsed_root = RootRecord::from_protected_record(&root).unwrap();
+        let parsed_document = VaultDocument::open(&parsed_root, &added.doc).unwrap();
+        let ordinary = selection::read_selected(&parsed_document).unwrap();
+        assert!(ordinary.canonical_payload().is_ok());
+        drop(ordinary);
         let begun = crate::vault_passphrase_context_begin();
         assert_eq!(begun.status, VaultNativeStatus::Ok);
         let token = begun.context.bytes;
@@ -1771,9 +1795,9 @@ mod tests {
             },
             VaultNativeStatus::Ok
         );
-        assert_eq!(
-            call(5, [&root, &added.doc, &[], &[], &[], &[], &[], &[]]).code,
-            STALE
+        assert!(
+            selection::read_selected(&parsed_document).is_err(),
+            "ordinary scope, which read successfully before this intent, must be refused while it is pending"
         );
         assert_eq!(
             call(5, [&root, &added.doc, &[], &[], &[], &[], &[7; 32], &[]]).code,
@@ -1890,6 +1914,11 @@ mod tests {
         let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
         let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
         assert_eq!(done.code, OK);
+        let parsed_root = RootRecord::from_protected_record(&root).unwrap();
+        let parsed_document = VaultDocument::open(&parsed_root, &added.doc).unwrap();
+        let ordinary = selection::read_selected(&parsed_document).unwrap();
+        assert!(ordinary.canonical_payload().is_ok());
+        drop(ordinary);
         let binding = call(13, [&[]; 8]).extra;
         // SAFETY: Public native fixture metadata remains immutable for each bounded call.
         assert_eq!(
@@ -1901,9 +1930,9 @@ mod tests {
         assert_eq!(pending.status, VaultNativeStatus::Ok);
         assert_eq!(pending.requires_read, 1);
         let token = pending.token.bytes;
-        assert_eq!(
-            call(5, [&root, &added.doc, &[], &[], &[], &[], &[], &[]]).code,
-            STALE
+        assert!(
+            selection::read_selected(&parsed_document).is_err(),
+            "ordinary scope, which read successfully before this intent, must be refused while it is pending"
         );
         assert_eq!(call(13, [&[]; 8]).code, STALE);
         assert_eq!(
@@ -2742,7 +2771,7 @@ mod tests {
                 )
             };
             assert_eq!(staged.code, PENDING);
-            let settled_counter = staged.counter.clone();
+            let mut settled_counter = staged.counter.clone();
             // Native provides this only while its writer owns exact unchanged disk readback.
             let closed = call(
                 10,
@@ -2750,6 +2779,7 @@ mod tests {
             );
             assert_eq!(closed.code, OK);
             assert!(selection::begin_action().is_ok());
+            assert_selected_payload_readable(&root, &added.doc, &mut settled_counter);
             assert_eq!(call(13, [&[]; 8]).code, OK);
             let (removed, done) =
                 round(&root, &added.doc, &settled_counter, b"012345", &[], 5, &[]);
@@ -2997,6 +3027,7 @@ mod tests {
             ],
         );
         assert_eq!(bad.code, INVALID);
+        assert_selected_payload_readable(&root, &added.doc, &mut added.counter.clone());
         assert_eq!(call(13, [&[]; 8]).code, OK);
         call(6, [&[]; 8]);
     }
@@ -3501,7 +3532,7 @@ mod tests {
         call(6, [&[]; 8]);
         let root = call(0, [&[]; 8]).extra;
         let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        let (mut added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
         assert_eq!(done.code, OK);
         let binding = call(13, [&[]; 8]).extra;
         let (_, old) = round(&root, &added.doc, &added.counter, b"012345", &[], 3, &[]);
@@ -3510,6 +3541,7 @@ mod tests {
             call(10, [&[], &[], &[], &[], &[], &[], &old.token, &[]]).code,
             OK
         );
+        assert_selected_payload_readable(&root, &added.doc, &mut added.counter);
         assert_eq!(call(13, [&[]; 8]).code, OK);
         let staged = call(
             12,
