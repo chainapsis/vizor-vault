@@ -345,57 +345,54 @@ void main() {
     },
   );
 
-  test(
-    'returning before native cancellation waits to refresh the base context',
-    () async {
-      rig.passphrase.selected = WalletContextKind.passphrase;
-      await rig.app.refreshInventory();
-      final launch = Completer<RetirementStatus>();
-      rig.retirement.onLaunch = (_) => launch.future;
-      rig.retirement.onCancel = (_) => launch.future;
-      rig.app.openRetirement();
-      final pending = rig.app.launchRetirement();
-      final reads = rig.vault.inspections;
-      final entries = rig.vault.authenticatedInspections;
+  test('returning before base-wallet removal cancellation waits to refresh the context', () async {
+    await rig.app.refreshInventory();
+    final launch = Completer<RetirementStatus>();
+    rig.retirement.onLaunch = (_) => launch.future;
+    rig.retirement.onCancel = (_) => launch.future;
+    expect(rig.app.canOpenRetirement, isTrue);
+    rig.app.openRetirement();
+    final pending = rig.app.launchRetirement();
+    final reads = rig.vault.inspections;
+    final entries = rig.vault.authenticatedInspections;
 
-      final selectedEntry = Completer<VaultEntryResult>();
-      rig.vault.onEntry = () => selectedEntry.future;
-      rig.walletSelections.retire(1);
-      // Actual background ends the native hidden-wallet selection.
-      rig.passphrase.selected = WalletContextKind.base;
-      rig.app.onLifecycle(AppLifecycleState.resumed);
-      await settle();
-      expect(rig.vault.inspections, reads);
-      expect(rig.app.hasViewingContext, isFalse);
-      expect(rig.app.accountAvatars.allowed, isFalse);
+    final selectedEntry = Completer<VaultEntryResult>();
+    rig.vault.onEntry = () => selectedEntry.future;
+    rig.walletSelections.retire(1);
+    // Actual background retires the selected base wallet too.
+    rig.passphrase.selected = WalletContextKind.base;
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await settle();
+    expect(rig.vault.inspections, reads);
+    expect(rig.app.hasViewingContext, isFalse);
+    expect(rig.app.accountAvatars.allowed, isFalse);
 
-      launch.complete(RetirementStatus.cancelled);
-      await settle();
-      expect(rig.vault.inspections, reads + 1);
-      expect(rig.vault.authenticatedInspections, entries + 1);
-      expect(rig.app.hasViewingContext, isFalse);
-      expect(rig.app.accountNameAvailable, isFalse);
-      selectedEntry.complete(
-        VaultEntryOpened(
-          VaultInventory.fromNative({
-            'version': 1,
-            'state': 'locked',
-            'profile': 'android-strongbox',
-            'recoveryEligible': true,
-          }),
-        ),
-      );
-      await pending;
-      expect(rig.vault.inspections, reads + 1);
-      expect(rig.vault.authenticatedInspections, entries + 1);
-      expect(rig.app.hasPassphraseWallet, isFalse);
-      expect(rig.app.homeAccessUnavailable, isFalse);
-      expect(rig.app.accountNameAvailable, isTrue);
-      expect(rig.app.accountDisplayName, rig.names.stored);
-      expect(rig.app.accountAvatar, rig.avatars.stored);
-      expect(rig.retirement.cancellations, rig.retirement.launches);
-    },
-  );
+    launch.complete(RetirementStatus.cancelled);
+    await settle();
+    expect(rig.vault.inspections, reads + 1);
+    expect(rig.vault.authenticatedInspections, entries + 1);
+    expect(rig.app.hasViewingContext, isFalse);
+    expect(rig.app.accountNameAvailable, isFalse);
+    selectedEntry.complete(
+      VaultEntryOpened(
+        VaultInventory.fromNative({
+          'version': 1,
+          'state': 'locked',
+          'profile': 'android-strongbox',
+          'recoveryEligible': true,
+        }),
+      ),
+    );
+    await pending;
+    expect(rig.vault.inspections, reads + 1);
+    expect(rig.vault.authenticatedInspections, entries + 1);
+    expect(rig.app.hasPassphraseWallet, isFalse);
+    expect(rig.app.homeAccessUnavailable, isFalse);
+    expect(rig.app.accountNameAvailable, isTrue);
+    expect(rig.app.accountDisplayName, rig.names.stored);
+    expect(rig.app.accountAvatar, rig.avatars.stored);
+    expect(rig.retirement.cancellations, rig.retirement.launches);
+  });
 
   for (final code in ['vault_authentication_required', 'vault_storage']) {
     test(

@@ -7505,10 +7505,10 @@ final class VaultTests: XCTestCase {
     XCTAssertNoThrow(try gate.acquireObservation().close())
   }
 
-  func testAuthenticatedInventoryPreservesExactCancellationAndDenialAfterCleanup() {
-    for (status, expectedCode): (OSStatus, String) in [
-      (errSecUserCanceled, "vault_authentication_cancelled"),
-      (errSecAuthFailed, "vault_authentication_failed"),
+  func testAuthenticatedInventoryRetriesCancellationAndDenialBeforeCleanup() {
+    for (status, label): (OSStatus, String) in [
+      (errSecUserCanceled, "cancelled"),
+      (errSecAuthFailed, "failed"),
     ] {
       let fixture: (IOSMultiWalletStore, SyntheticWalletRootKeychain, URL)
       do { fixture = try actualMultiWalletStore() }
@@ -7543,11 +7543,13 @@ final class VaultTests: XCTestCase {
         bridge.didBecomeActive()
       }
 
-      let finished = expectation(description: "current Root64 provider outcome retired")
+      let finished = expectation(description: "current Root64 provider retry succeeded after \(label)")
       var response: Any?
+      var responseCount = 0
       onMain {
         messenger.call("vaultInspect", arguments: ["version": 2]) {
           response = $0
+          responseCount += 1
           finished.fulfill()
         }
       }
@@ -7559,6 +7561,43 @@ final class VaultTests: XCTestCase {
         return visible
       }, evaluatedWith: presenter)
       wait(for: [shown], timeout: 2)
+      var firstController: IOSWalletPINViewController!
+      onMain {
+        firstController = presenter.presentedViewController as? IOSWalletPINViewController
+        for digit in 1...6 {
+          NativeRecoveryTestUI.descendants(firstController.view).compactMap { $0 as? UIButton }
+            .first { $0.title(for: .normal) == String(digit) }?
+            .sendActions(for: .touchUpInside)
+        }
+      }
+      let retryShown = expectation(for: NSPredicate { _, _ in
+        var visible = false
+        self.onMain {
+          let current = presenter.presentedViewController as? IOSWalletPINViewController
+          visible = current != nil && current !== firstController
+        }
+        return visible
+      }, evaluatedWith: presenter)
+      wait(for: [retryShown], timeout: 8)
+
+      XCTAssertNil(response, "Authentication \(label) must not publish a terminal reply")
+      XCTAssertEqual(responseCount, 0)
+      XCTAssertEqual(keychain.readPolicies.count, readsBefore + 1)
+      XCTAssertEqual(keychain.readPolicies.last?.noninteractive, false)
+      XCTAssertEqual(keychain.readPolicies.last?.reuse, 0)
+      XCTAssertThrowsError(try store.selectedPresentation(),
+        "A cancelled or denied Root64 read must leave no selected wallet")
+      XCTAssertThrowsError(try gate.acquireObservation()) { error in
+        XCTAssertEqual(error as? IOSVaultFailure, .busy,
+          "The retry keypad must retain the exact storage owner")
+      }
+      if let context = keychain.readPolicies.last?.context {
+        var error: NSError?
+        XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
+        XCTAssertEqual(error?.code, LAError.invalidContext.rawValue)
+      }
+
+      keychain.protectedCopyFailure = nil
       onMain {
         let controller = presenter.presentedViewController as! IOSWalletPINViewController
         for digit in 1...6 {
@@ -7569,21 +7608,14 @@ final class VaultTests: XCTestCase {
       }
       wait(for: [finished], timeout: 8)
 
-      XCTAssertEqual((response as? FlutterError)?.code, expectedCode)
-      XCTAssertFalse(response is [String: Any],
-        "Authentication failure must not publish opened authority")
-      XCTAssertEqual(keychain.readPolicies.count, readsBefore + 1)
-      XCTAssertEqual(keychain.readPolicies.last?.noninteractive, false)
-      XCTAssertEqual(keychain.readPolicies.last?.reuse, 0)
-      XCTAssertThrowsError(try store.selectedPresentation(),
-        "A cancelled or denied Root64 read must leave no selected wallet")
+      let opened = response as? [String: Any]
+      XCTAssertEqual(responseCount, 1)
+      XCTAssertEqual(opened?["version"] as? Int, 2)
+      XCTAssertEqual(opened?["status"] as? String, "opened")
+      XCTAssertEqual(keychain.readPolicies.count, readsBefore + 2)
+      XCTAssertNoThrow(try store.selectedPresentation())
       do { let observation = try gate.acquireObservation(); observation.close() }
-      catch { XCTFail("Current Root64 entry retained storage admission: \(error)") }
-      if let context = keychain.readPolicies.last?.context {
-        var error: NSError?
-        XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
-        XCTAssertEqual(error?.code, LAError.invalidContext.rawValue)
-      }
+      catch { XCTFail("Successful retry did not release storage admission: \(error)") }
       onMain {
         window.isHidden = true
         window.rootViewController = nil
