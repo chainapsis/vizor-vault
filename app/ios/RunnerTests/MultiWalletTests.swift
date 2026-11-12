@@ -2548,6 +2548,26 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertTrue(controller.view.subviews.last?.accessibilityElementsHidden == true)
   }
 
+  func testLaunchStoryboardUsesNativeGroundInBothAppearances() {
+    onMain {
+      let launch = UIStoryboard(name: "LaunchScreen", bundle: .main)
+        .instantiateInitialViewController()!
+      launch.loadViewIfNeeded()
+      for style in [UIUserInterfaceStyle.light, .dark] {
+        let traits = UITraitCollection(userInterfaceStyle: style)
+        let actual = launch.view.backgroundColor!.resolvedColor(with: traits)
+        let expected = IOSRecoveryStyle.ground.resolvedColor(with: traits)
+        var ar: CGFloat = 0, ag: CGFloat = 0, ab: CGFloat = 0, aa: CGFloat = 0
+        var er: CGFloat = 0, eg: CGFloat = 0, eb: CGFloat = 0, ea: CGFloat = 0
+        XCTAssertTrue(actual.getRed(&ar, green: &ag, blue: &ab, alpha: &aa))
+        XCTAssertTrue(expected.getRed(&er, green: &eg, blue: &eb, alpha: &ea))
+        for (a, e) in zip([ar, ag, ab, aa], [er, eg, eb, ea]) {
+          XCTAssertEqual(a, e, accuracy: 1 / 255, "Launch background: \(style)")
+        }
+      }
+    }
+  }
+
   func testPINEntryWaitsForCoveredDrawAndThenSettles() {
     let controller = IOSWalletPINViewController(purpose: .unlock) { _ in }
     controller.loadViewIfNeeded()
