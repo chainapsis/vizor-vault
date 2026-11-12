@@ -729,6 +729,82 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test
+    fun phraseReadPreservesTheNativePacketForTheWordDecoderUntilClose() {
+        val fixture = fixture()
+        try {
+            fixture.installRootAndDocument()
+            val packet = fixture.finishSelectedRead(
+                fixture.store.preparePhraseReveal(ByteArray(32) { 0x31 }),
+            )
+            try {
+                assertEquals(52, packet.size)
+                assertTrue(packet === fixture.native.phrasePackets.single())
+                val words = AndroidPhraseWords(packet)
+                try {
+                    assertEquals(0, words.wordIndex(0))
+                    assertEquals(102, words.wordIndex(23))
+                    assertFalse(packet.all { it == 0.toByte() })
+                    assertTrue(fixture.native.secretReferences.all { value ->
+                        value.all { it == 0.toByte() }
+                    })
+                } finally {
+                    words.close()
+                }
+                assertTrue(packet.all { it == 0.toByte() })
+                assertTrue(fixture.native.phrasePackets.single().all { it == 0.toByte() })
+            } finally {
+                packet.fill(0)
+            }
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun phraseReadRejectsMalformedWordPacketsAndErasesTheNativeBuffer() {
+        val packets = listOf(
+            ByteArray(48),
+            ByteArray(51),
+            ByteArray(53),
+            ByteArray(52).also { it[4] = 8 },
+        )
+        for (packet in packets) {
+            val fixture = fixture()
+            try {
+                fixture.installRootAndDocument()
+                fixture.native.phrasePacketOverride = packet
+                expect(VaultFailureCode.NATIVE) {
+                    fixture.finishSelectedRead(
+                        fixture.store.preparePhraseReveal(ByteArray(32) { 0x31 }),
+                    ).fill(0)
+                }
+                assertTrue(fixture.native.phrasePackets.single().all { it == 0.toByte() })
+            } finally {
+                fixture.close()
+            }
+        }
+    }
+
+    @Test
+    fun phraseReadRetainsNativeExpiryAndCancellationFailuresAndErasesTheirPackets() {
+        for ((status, code) in listOf(5 to VaultFailureCode.EXPIRED, 6 to VaultFailureCode.CANCELLED)) {
+            val fixture = fixture()
+            try {
+                fixture.installRootAndDocument()
+                fixture.native.phrasePacketOverride = ByteBuffer.allocate(52).putInt(status).array()
+                expect(code) {
+                    fixture.finishSelectedRead(
+                        fixture.store.preparePhraseReveal(ByteArray(32) { 0x31 }),
+                    ).fill(0)
+                }
+                assertTrue(fixture.native.phrasePackets.single().all { it == 0.toByte() })
+            } finally {
+                fixture.close()
+            }
+        }
+    }
+
+    @Test
     fun passphraseReadForwardsItsNativeIntentButOrdinarySelectedReadsDoNot() {
         val fixture = fixture()
         fixture.installRootAndDocument()
@@ -1030,6 +1106,17 @@ class AndroidMultiWalletStoreTest {
             val ticket = lifetime.reserve()
             return try {
                 prepared.finish(prepared.cipher, lifetime, ticket)
+            } finally {
+                lifetime.cancel(ticket)
+                prepared.close()
+            }
+        }
+
+        fun finishSelectedRead(prepared: VaultSelectedRead): ByteArray {
+            val lifetime = activeLifetime()
+            val ticket = lifetime.reserve()
+            return try {
+                prepared.finishWithPasscode(PIN.copyOf(), lifetime, ticket)
             } finally {
                 lifetime.cancel(ticket)
                 prepared.close()
