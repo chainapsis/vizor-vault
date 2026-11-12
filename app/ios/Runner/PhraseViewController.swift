@@ -16,7 +16,6 @@ final class IOSPhraseViewController: UIViewController {
   private var closeWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
   private var closed = false
   private var started = false
-  private var protectedHandoffObserved = false
   private var hasShownWords = false
   private let voiceOverNotice = IOSRecoveryVoiceOverNotice()
   private var disappearanceStarted = false
@@ -185,22 +184,13 @@ final class IOSPhraseViewController: UIViewController {
     finish(.failure(.cancelled))
   }
   func interrupt() { precondition(Thread.isMainThread); finish(.failure(.phraseInterrupted)) }
-  func willResignActive(protectedReadHandoff: Bool) {
+  func willResignActive() {
     precondition(Thread.isMainThread)
     guard !closed else { return }
-    // A native protected read may hand off to the OS prompt before any words
-    // exist. Visible words never survive inactivity, even with a stale handoff.
+    // Temporary inactivity is concealed by the shield. Actual background
+    // retires the phrase owner through NativeBridge.resetSensitiveState().
     shield.isHidden = false
     setPrivateAccessibilityHidden(true)
-    if words != nil || hasShownWords {
-      finish(.failure(.phraseInterrupted))
-    } else if !protectedReadHandoff {
-      diagnostics.mark("phrase-auth-handoff")
-      diagnostics.fail("handoff-missing")
-      finish(.failure(.phraseInterrupted))
-    } else if coordinator.phrasePresentationState(id: id).current {
-      protectedHandoffObserved = true
-    } else { finish(.failure(.phraseInterrupted)) }
   }
 
   private func captureState() -> CaptureState {
@@ -222,8 +212,7 @@ final class IOSPhraseViewController: UIViewController {
 
   private var canDeferPresentation: Bool {
     guard started, !hasShownWords else { return false }
-    let state = coordinator.phrasePresentationState(id: id)
-    return state.current && (state.protectedRead || protectedHandoffObserved || words != nil)
+    return coordinator.phrasePresentationIsCurrent(id: id)
   }
 
   private func presentationFailureReason() -> String {
@@ -246,7 +235,7 @@ final class IOSPhraseViewController: UIViewController {
 
   private func resumeWhenSafe() {
     guard started, !closed else { return }
-    guard coordinator.phrasePresentationState(id: id).current else {
+    guard coordinator.phrasePresentationIsCurrent(id: id) else {
       finish(.failure(.cancelled)); return
     }
     guard attachedWindow === view.window, attachedScene === view.window?.windowScene else {
@@ -296,7 +285,7 @@ final class IOSPhraseViewController: UIViewController {
     setPrivateAccessibilityHidden(true)
     entryAppearance.conceal()
     guard !closed else { return }
-    guard coordinator.phrasePresentationState(id: id).current else {
+    guard coordinator.phrasePresentationIsCurrent(id: id) else {
       finish(.failure(.cancelled)); return
     }
     guard displayIsSafe() else { failPresentation(phase: "phrase-render"); return }
@@ -317,7 +306,7 @@ final class IOSPhraseViewController: UIViewController {
     done.accessibilityIdentifier = IOSNativeAccessibilityID.phraseDone
     guard displayIsSafe() else { failPresentation(phase: "phrase-render"); return }
     guard words.wordIndex(at: 23) != nil else { finish(.failure(.cancelled)); return }
-    guard !closed, coordinator.phrasePresentationState(id: id).current else {
+    guard !closed, coordinator.phrasePresentationIsCurrent(id: id) else {
       finish(.failure(.cancelled)); return
     }
     idle.beginSecret(owner: secretWakeOwner)
@@ -325,7 +314,6 @@ final class IOSPhraseViewController: UIViewController {
     setPrivateAccessibilityHidden(false)
     shield.isHidden = true
     hasShownWords = true
-    protectedHandoffObserved = false
     postScreenFocus(heading)
   }
 
@@ -407,7 +395,7 @@ final class IOSPhraseViewController: UIViewController {
   private func postScreenFocus(_ target: UIView) {
     DispatchQueue.main.async { [weak self, weak target] in
       guard let self, let target, !self.closed, self.words != nil,
-            self.coordinator.phrasePresentationState(id: self.id).current,
+            self.coordinator.phrasePresentationIsCurrent(id: self.id),
             self.viewIfLoaded?.window != nil,
             target.isDescendant(of: self.view), self.displayIsSafe()
       else { return }

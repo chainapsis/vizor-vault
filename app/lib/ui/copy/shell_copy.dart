@@ -42,7 +42,6 @@ abstract final class ShellCopy {
   static const lockWallet = 'Lock wallet';
   static const addAnotherWallet = 'Add another wallet';
   static const removeThisWallet = 'Remove this wallet';
-  static const passcodeAndDevicePasscode = 'Passcode and device passcode';
   static const walletRemoved = 'Wallet removed';
   static const closeVaultAndOpenAgain = 'Close Vizor Vault and open it again.';
   static const newWallet = 'New wallet';
@@ -51,9 +50,6 @@ abstract final class ShellCopy {
       'This phone holds as many wallets as it can. Remove a wallet first.';
   static const checkAgain = 'Check again';
   static const prepareThisPhone = 'Prepare this phone';
-  static const setAScreenLock = 'Set a screen lock';
-  static const useThisPhoneSPasscodePINPatternOrPassword =
-      'Use this phone’s passcode, PIN, pattern or password.';
   static const keepThisPhoneOffline = 'Keep this phone offline';
   static const details = 'Details';
   static const installCurrentOSUpdates = 'Install current OS updates';
@@ -75,13 +71,6 @@ abstract final class ShellCopy {
       'This phone can protect your wallet';
   static const thisPhoneCanTProtectAWalletYet =
       'This phone can’t protect a wallet yet';
-  static const aSupportedScreenLockIsRequiredToProtectRecoveryWords =
-      'A supported screen lock is required to protect recovery words.';
-  static const yourScreenLockProtectsRecoveryWordsOnThisPhone =
-      'Your screen lock protects recovery words on this phone.';
-  static const setAScreenLockThenCheckAgainIfProtectionStays =
-      'Set a screen lock, then check again. If protection stays unavailable, use another phone.';
-  static const devicePasscode = 'Device passcode';
   static const secureChip = 'Secure chip';
   static const createWallet = 'Create wallet';
   static const scanRequest = 'Scan request';
@@ -171,10 +160,6 @@ abstract final class ShellCopy {
       'When off, this phone refuses one-time address requests.';
   static const protectedBy = 'Protected by';
   static const notSetUp = 'Not set up';
-  static const unlockYourPhoneToTurnAutomaticClosingOff =
-      'Unlock your phone to turn automatic closing off.';
-  static const useYourScreenLockToTurnAutomaticClosingOff =
-      'Use your screen lock to turn automatic closing off.';
   static const checkSettingAgain = 'Check setting again';
   static const closePassphraseWallet = 'Close passphrase wallet';
   static const openAPassphraseWallet = 'Open a passphrase wallet';
@@ -184,11 +169,7 @@ abstract final class ShellCopy {
   static const removeWalletFromThisPhone = 'Remove wallet from this phone';
   static const physicallyChecked = 'Physically checked';
   static const checkedByTheApp = 'Checked by the app';
-  static const everyProtectedActionUsesThisPhoneSScreenLock =
-      'Every protected action uses this phone’s screen lock.';
   static String supportCode(String code) => 'Code: $code';
-  static String protectionDescription(String profile) =>
-      'Protected by $profile. $everyProtectedActionUsesThisPhoneSScreenLock';
   static String protectionObservation(String platform, bool physical) =>
       '$platform · ${physical ? physicallyChecked : checkedByTheApp}';
   static String autoCloseSemantics(String title, String description) =>
@@ -197,7 +178,7 @@ abstract final class ShellCopy {
   static String vaultError(String code) => supportCode(code);
   static String diagnostic(String phase, String reason) =>
       'Diagnostic: $phase / $reason';
-  static String reportedLevel(String level, bool hardwareAuthentication) =>
-      "Reported level: ${level.replaceAll('_', ' ')} · hardware authentication: ${hardwareAuthentication ? 'yes' : 'no'}";
+  static String reportedLevel(String level) =>
+      "Reported level: ${level.replaceAll('_', ' ')}";
   static String capabilityDetail(String detail) => '• $detail';
 }

@@ -16,7 +16,6 @@ final class IOSRetirementViewController: UIViewController {
   private weak var attachedWindow: UIWindow?
   private weak var attachedScene: UIWindowScene?
   private var disabled = false
-  private var authenticating = false
   private var finishing = false
   private var disappearanceStarted = false
   private var disappeared = false
@@ -137,7 +136,6 @@ final class IOSRetirementViewController: UIViewController {
                  UIApplication.userDidTakeScreenshotNotification] {
       observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         guard let self else { return }
-        if name == UIApplication.willResignActiveNotification && self.authenticating { return }
         let reason: IOSRetirementDiagnosticPhase = name == UIApplication.willResignActiveNotification
           ? .cancelInactive : (name == UIApplication.didEnterBackgroundNotification ? .cancelBackground : .cancelCapture)
         self.diagnostics?.fail(reason)
@@ -146,7 +144,6 @@ final class IOSRetirementViewController: UIViewController {
     }
     if #available(iOS 17.0, *) {
       registerForTraitChanges([UITraitSceneCaptureState.self]) { (owner: IOSRetirementViewController, _: UITraitCollection) in
-        if owner.authenticating && owner.traitCollection.sceneCaptureState != .active { return }
         if !owner.presentationIsCurrent { owner.diagnostics?.fail(.cancelCapture); owner.cancel?() }
       }
     }
@@ -164,14 +161,10 @@ final class IOSRetirementViewController: UIViewController {
       observers.append(NotificationCenter.default.addObserver(forName: UIScreen.capturedDidChangeNotification,
         object: screen, queue: .main) { [weak self] _ in
           guard let self else { return }
-          if self.authenticating && !screen.isCaptured { return }
           if !self.presentationIsCurrent { self.diagnostics?.fail(.cancelCapture); self.cancel?() }
         })
     }
-    // The credential sheet may uncover this controller before UIKit reports
-    // the application active. Keep the original attachment; resume rechecks it.
-    let waitingForCredential = authenticating && attachmentIsCurrent && !captureIsActive
-    if !presentationIsCurrent && !waitingForCredential {
+    if !presentationIsCurrent {
       diagnostics?.fail(.cancelAttachment); cancel?()
     }
   }
@@ -224,34 +217,6 @@ final class IOSRetirementViewController: UIViewController {
   private var captureIsActive: Bool {
     if #available(iOS 17.0, *) { return traitCollection.sceneCaptureState == .active }
     return attachedScene?.screen.isCaptured == true
-  }
-
-  func setAuthenticating(_ pending: Bool) {
-    precondition(Thread.isMainThread)
-    guard !disabled, !finishing else { return }
-    authenticating = pending
-    acknowledgment.isEnabled = !pending
-    primary.isEnabled = !pending && acknowledgment.isSelected
-    primary.alpha = pending ? 0.85 : (primary.isEnabled ? 1 : 0.4)
-    keep.isEnabled = !pending
-    status.text = pending ? IOSNativeCopy.retirementUnlock : ""
-    status.isHidden = !pending
-    acknowledgment.alpha = pending ? 0.55 : 1
-    refreshPrimaryConfiguration()
-  }
-
-  func setAuthenticationFailure(_ outcome: IOSQrAutoCloseCredentialResult) {
-    precondition(Thread.isMainThread)
-    guard !disabled, !finishing, !authenticating else { return }
-    switch outcome {
-    case .succeeded: return
-    case .cancelled: status.text = IOSNativeCopy.retirementAuthenticationCancelled
-    case .denied: status.text = IOSNativeCopy.retirementAuthenticationFailed
-    case .locked: status.text = IOSNativeCopy.retirementAuthenticationLocked
-    case .timedOut: status.text = IOSNativeCopy.retirementAuthenticationTimeout
-    case .unavailable: status.text = IOSNativeCopy.retirementAuthenticationUnavailable
-    }
-    status.isHidden = false
   }
 
   func disable() {
@@ -427,7 +392,7 @@ final class IOSRetirementViewController: UIViewController {
     configuration.background.backgroundColorTransformer = UIConfigurationColorTransformer { _ in IOSRecoveryStyle.plumFill }
     let ink = IOSRecoveryStyle.role(0xF7F7F7, 0xF7F7F7)
     configuration.baseForegroundColor = ink
-    configuration.showsActivityIndicator = authenticating || disabled
+    configuration.showsActivityIndicator = disabled
     let environment = traitCollection
     configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
       var result = attributes

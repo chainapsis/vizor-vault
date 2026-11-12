@@ -111,9 +111,8 @@ class MainActivityLaunchTest {
         assertEquals(1, first["version"])
         assertTrue((first["epoch"] as Long) > 0)
         assertTrue((second["epoch"] as Long) > (first["epoch"] as Long))
-        assertFalse(shouldLockWalletForLifecycle(credentialTransition = true, cameraPermissionTransition = false))
-        assertFalse(shouldLockWalletForLifecycle(credentialTransition = false, cameraPermissionTransition = true))
-        assertTrue(shouldLockWalletForLifecycle(credentialTransition = false, cameraPermissionTransition = false))
+        assertFalse(shouldLockWalletForLifecycle(cameraPermissionTransition = true))
+        assertTrue(shouldLockWalletForLifecycle(cameraPermissionTransition = false))
     }
 
     @Test fun walletRetirementCoverRequiresExactRenderedReplyAndNativeLockInEitherOrder() {
@@ -180,7 +179,7 @@ class MainActivityLaunchTest {
                 retry.invoke(recreated)
                 assertFalse(AndroidWalletLockAdmission.process.isDraining())
                 assertEquals(
-                    VaultFailureCode.AUTHENTICATION_REQUIRED,
+                    VaultFailureCode.UNAVAILABLE,
                     AndroidViewingBootstrapState.classify(nativeStatus = 1),
                 )
                 assertNotNull(
@@ -325,7 +324,6 @@ class MainActivityLaunchTest {
         assertTrue(permission.consumeExpectedUserLeaveHint())
 
         assertTrue(shouldLockWalletForLifecycle(
-            credentialTransition = false,
             cameraPermissionTransition = false,
         ))
         permission.background()

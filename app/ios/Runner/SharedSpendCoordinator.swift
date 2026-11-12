@@ -1293,11 +1293,6 @@ final class IOSSharedSpendCoordinator {
         return
       }
       switch result {
-      case .failure(.authenticationCancelled):
-        current.phase = .reviewing
-        current.finishCompletion = nil
-        self.schedule(current)
-        completion(.failure(.authenticationCancelled))
       case .failure(let failure): self.retire(current, failure)
       case .success(let review):
         guard review.binding.handleHex() == current.handleHex,
@@ -1398,8 +1393,12 @@ final class IOSSharedSpendCoordinator {
       }
       switch result {
       case .failure(let failure):
-        guard failure.isSigningAuthenticationOutcome else {
+        guard failure == .cancelled else {
           self.retire(current, failure); return
+        }
+        guard self.foreground(), current.storageOwner.isCurrent else {
+          self.retire(current, current.storageOwner.isCurrent ? .cancelled : .storage)
+          return
         }
         let observed: IOSQrLifetime
         switch self.phase(current.handle, expected: 5) {
@@ -1672,12 +1671,6 @@ final class IOSSharedSpendCoordinator {
     case .cancelled: return "cancelled"
     case .expired: return "expired"
     case .denied: return "denied"
-    case .authenticationRequired: return "authentication_required"
-    case .authenticationCancelled: return "authentication_cancelled"
-    case .authenticationFailed: return "authentication_failed"
-    case .authenticationLocked: return "authentication_locked"
-    case .authenticationTimeout: return "authentication_timeout"
-    case .authenticationUnavailable: return "authentication_unavailable"
     case .unavailable: return "unavailable"
     case .alreadyExists: return "already_exists"
     case .missing: return "missing"
@@ -2787,7 +2780,12 @@ final class IOSSigningRoundCoordinator {
       switch result {
       case .failure(let failure):
         diagnostics.fail(failure.diagnosticReason)
-        if failure.isSigningAuthenticationOutcome {
+        if failure == .cancelled {
+          guard self.foreground(), current.storageOwner.isCurrent else {
+            let terminalFailure: IOSVaultFailure = current.storageOwner.isCurrent ? .cancelled : .storage
+            completion(.failure(terminalFailure)); self.terminateCurrent(terminalFailure)
+            return
+          }
           guard let lifetimeFailure = stage.lifetime.failure(now: self.now()) else {
             stage.phase = .reviewing
             completion(.failure(failure))
@@ -3217,12 +3215,6 @@ final class IOSSigningRoundCoordinator {
     case .cancelled: return "cancelled"
     case .expired: return "expired"
     case .denied: return "denied"
-    case .authenticationRequired: return "authentication_required"
-    case .authenticationCancelled: return "authentication_cancelled"
-    case .authenticationFailed: return "authentication_failed"
-    case .authenticationLocked: return "authentication_locked"
-    case .authenticationTimeout: return "authentication_timeout"
-    case .authenticationUnavailable: return "authentication_unavailable"
     case .unavailable: return "unavailable"
     case .storage: return "storage"
     case .resourceLimit: return "resource_limit"

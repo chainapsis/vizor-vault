@@ -1,17 +1,18 @@
 import UIKit
-import LocalAuthentication
 
 enum IOSWalletPINPurpose: Equatable {
   case unlock
   case set
   case confirm
   case delete
+  case authorize
 
   var title: String {
     switch self {
     case .unlock: return IOSNativeCopy.walletPINUnlockTitle
     case .set, .confirm: return IOSNativeCopy.walletPINNewWalletTitle
     case .delete: return IOSNativeCopy.walletPINDeleteTitle
+    case .authorize: return IOSNativeCopy.walletPINUnlockTitle
     }
   }
   var prompt: String {
@@ -20,14 +21,14 @@ enum IOSWalletPINPurpose: Equatable {
     case .set: return IOSNativeCopy.walletPINSetPrompt
     case .confirm: return IOSNativeCopy.walletPINConfirmPrompt
     case .delete: return IOSNativeCopy.walletPINDeletePrompt
+    case .authorize: return IOSNativeCopy.walletPINDeletePrompt
     }
   }
   var detail: String? {
     switch self {
     case .set: return IOSNativeCopy.walletPINSetDetail
     case .confirm: return IOSNativeCopy.walletPINConfirmDetail
-    case .delete: return nil
-    case .unlock: return nil
+    case .delete, .authorize, .unlock: return nil
     }
   }
 }
@@ -599,9 +600,6 @@ final class IOSWalletPINAttemptFlow {
       present(feedback: .duplicate)
     case .success(let value) where value.outcome == .delayed:
       present(feedback: .delayed(milliseconds: value.delayMilliseconds))
-    case .failure(.authenticationCancelled), .failure(.authenticationFailed),
-         .failure(.authenticationLocked), .failure(.authenticationTimeout):
-      present(feedback: .none)
     default:
       finish(result, ticket: ticket)
     }
@@ -793,20 +791,12 @@ final class IOSWalletPasscodeChangeFlow {
     self.worker = worker
     self.presenter = presenter
     oldAttempt = { pin, _, current in
-      let context = LAContext()
-      defer { context.invalidate() }
-      context.touchIDAuthenticationAllowableReuseDuration = 0
-      context.localizedReason = IOSNativeCopy.unlockWalletAuthenticationReason
-      return try store.perform(kind: .oldPasscode, pin: pin, context: context, current: current)
+      try store.perform(kind: .oldPasscode, pin: pin, current: current)
     }
     newAttempt = { pin, authorization, current in
-      let context = LAContext()
-      defer { context.invalidate() }
-      context.touchIDAuthenticationAllowableReuseDuration = 0
-      context.localizedReason = IOSNativeCopy.unlockWalletAuthenticationReason
       return try store.perform(
         kind: .newPasscode, pin: pin, continuation: authorization,
-        context: context, current: current)
+        current: current)
     }
     release = { try store.releasePending($0) }
   }

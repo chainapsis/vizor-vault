@@ -30,8 +30,6 @@ void main() {
       'protection-details',
       'loading',
       'storage-fault',
-      'unlock-android',
-      'unlock-ios',
       'device-guide',
       'exposure-guide',
       'phrase-failure',
@@ -74,11 +72,6 @@ void main() {
             app.inspectProtection();
             if (scene != 'protection-pending') await app.runCapabilityProbe();
           }
-        } else if (scene.startsWith('unlock-')) {
-          vault.onInventory = () async =>
-              throw const NativeFailure('vault_cancelled');
-          await app.refreshInventory();
-          app.openRecoveryGuide(topic: RecoveryTopic.unlockHelp);
         } else if (scene == 'device-guide' || scene == 'exposure-guide') {
           app.openRecoveryGuide(
             topic: scene == 'device-guide'
@@ -164,10 +157,10 @@ void main() {
           });
         }
         if (scene == 'protection-ios') {
-          expect(find.text('Device passcode'), findsOneWidget);
+          expect(find.text('Device passcode'), findsNothing);
         }
         if (scene == 'protection-android') {
-          expect(find.text('Secure chip'), findsOneWidget);
+          expect(find.text('Secure chip'), findsNothing);
         }
         if (viewport.textScale == 1 &&
             scene != 'protection-details' &&

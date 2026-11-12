@@ -92,19 +92,7 @@ void main() {
         expect(find.text('Security'), findsNothing);
         await tester.scrollUntilVisible(find.text('View recovery words'), 140);
         expect(find.text('Recovery backup'), findsNothing);
-        await tester.scrollUntilVisible(
-          find.text('Protected by').hitTestable(),
-          -140,
-        );
-        await tester.tap(
-          find
-              .bySemanticsIdentifier(VaultSemanticIds.settingsProtection)
-              .hitTestable(),
-        );
-        await tester.pumpAndSettle();
-        expect(find.text('Protection details'), findsOneWidget);
-        await tester.tap(vaultControl(VaultSemanticIds.actionClose));
-        await tester.pumpAndSettle();
+        expect(find.text('Protected by'), findsNothing);
         await tester.scrollUntilVisible(find.text('Version'), 140);
         expect(find.text('About'), findsNothing);
         await tester.tap(

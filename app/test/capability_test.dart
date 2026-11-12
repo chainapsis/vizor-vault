@@ -7,7 +7,6 @@ Map<String, dynamic> androidObservation({
   String status = 'available',
   bool physicalValidation = false,
   String securityLevel = 'strongbox',
-  bool hardwareAuthentication = true,
 }) => {
   'platform': 'android',
   'status': status,
@@ -18,13 +17,22 @@ Map<String, dynamic> androidObservation({
       'id': 'android-strongbox',
       'status': status,
       'securityLevel': securityLevel,
-      'hardwareAuthentication': hardwareAuthentication,
       'reason': 'The disposable key matched the requested prototype profile.',
     },
   ],
 };
 
 void main() {
+  test('hardware-backed protection needs no OS-auth capability', () {
+    final observation = androidObservation();
+    final assessment = CapabilityAssessment.fromNative(observation);
+    expect(assessment.status, CapabilityStatus.available);
+    expect(
+      assessment.preferredRecoveryProfile,
+      RecoveryProfile.androidStrongBox,
+    );
+  });
+
   test(
     'runtime profile observation does not establish physical acceptance',
     () {
@@ -44,10 +52,7 @@ void main() {
     final cases = <Map<String, dynamic>>[
       {'physicalValidation': false},
       {...androidObservation(), 'platform': 'future-platform'},
-      androidObservation(
-        securityLevel: 'software',
-        hardwareAuthentication: false,
-      ),
+      androidObservation(securityLevel: 'software'),
       androidObservation(physicalValidation: true),
       {
         ...androidObservation(),
@@ -56,7 +61,6 @@ void main() {
             'id': 'forged-profile',
             'status': 'available',
             'securityLevel': 'strongbox',
-            'hardwareAuthentication': true,
             'reason': 'forged',
           },
         ],
@@ -106,7 +110,6 @@ void main() {
       'id': 'android-tee',
       'status': 'available',
       'securityLevel': 'trusted_environment',
-      'hardwareAuthentication': true,
       'reason': 'TEE measured independently.',
     });
 
@@ -124,7 +127,6 @@ void main() {
         'id': 'android-tee',
         'status': 'available',
         'securityLevel': 'trusted_environment',
-        'hardwareAuthentication': true,
         'reason': 'TEE measured independently.',
       });
 
@@ -143,7 +145,6 @@ void main() {
           'id': 'android-tee',
           'status': 'available',
           'securityLevel': level,
-          'hardwareAuthentication': true,
           'reason': 'Mismatched actual level.',
         },
       ];

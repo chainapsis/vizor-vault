@@ -143,7 +143,7 @@ internal class SyntheticVaultKeys : VaultKeys {
     companion object {
         fun observation() = VaultKeyObservation(
             31, 2, 256, 3, setOf("GCM"), setOf("NoPadding"), true, true,
-            true, AndroidVaultPolicy.AUTHENTICATION_TYPES, -1, true, false,
+            false, 0, -1, false, false,
         )
     }
 }
@@ -754,24 +754,16 @@ class VaultStoreTest {
         catch (failure: VaultFailure) { assertEquals(code, failure.code) }
     }
 
-    @Test fun exactMeasuredProfileRejectsDowngradeAndAuthenticationReuse() {
+    @Test fun exactMeasuredProfileRequiresHardwareStorageWithoutUserAuthentication() {
         val good = SyntheticVaultKeys.observation()
         assertTrue(AndroidVaultPolicy.accepts(AndroidVaultProfile.STRONGBOX, good))
-        assertTrue(
-            AndroidVaultPolicy.accepts(
-                AndroidVaultProfile.STRONGBOX,
-                good.copy(authenticationValiditySeconds = 0),
-            ),
-        )
-        assertFalse(isPerUseAuthenticationValidity(null))
         val rejected = listOf(
             good.copy(apiLevel = 30), good.copy(securityLevel = 0), good.copy(securityLevel = -1),
             good.copy(securityLevel = 1), good.copy(keySize = 128), good.copy(purposes = 1),
             good.copy(blockModes = setOf("CBC")), good.copy(encryptionPaddings = setOf("PKCS7Padding")),
             good.copy(generated = false), good.copy(nonExportable = false),
-            good.copy(authenticationRequired = false), good.copy(authenticationTypes = 2),
-            good.copy(authenticationValiditySeconds = -2), good.copy(authenticationValiditySeconds = 30),
-            good.copy(hardwareAuthentication = false), good.copy(onBodyReuse = true),
+            good.copy(authenticationRequired = true), good.copy(authenticationTypes = 1),
+            good.copy(hardwareAuthentication = true), good.copy(onBodyReuse = true),
         )
         rejected.forEach { assertFalse(AndroidVaultPolicy.accepts(AndroidVaultProfile.STRONGBOX, it)) }
         assertTrue(AndroidVaultPolicy.accepts(AndroidVaultProfile.TEE, good.copy(securityLevel = 1)))

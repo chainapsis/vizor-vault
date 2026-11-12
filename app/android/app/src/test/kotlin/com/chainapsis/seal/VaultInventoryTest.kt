@@ -41,8 +41,8 @@ class VaultInventoryTest {
         assertEquals(AndroidVaultInventory(VaultInventoryState.LOCKED, AndroidVaultProfile.TEE, true),
             inspectVaultInventory(keys, expected, { true }, { 2 to AndroidVaultProfile.TEE }))
         keys.observation = keys.observation.copy(authenticationValiditySeconds = 30)
-        assertEquals(VaultInventoryState.INCONSISTENT,
-            inspectVaultInventory(keys, expected, { true }, { 2 to AndroidVaultProfile.TEE }).state)
+        assertEquals(AndroidVaultInventory(VaultInventoryState.LOCKED, AndroidVaultProfile.TEE, true),
+            inspectVaultInventory(keys, expected, { true }, { 2 to AndroidVaultProfile.TEE }))
     }
 
     @Test fun failedInspectionIsNeverReportedAsEmpty() {

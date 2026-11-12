@@ -15,10 +15,16 @@ void main() {
       'native_passphrase_invalid',
       'native_passphrase_mismatch',
       'native_passphrase_too_long',
-      'native_auth_sign_transaction',
       'native_recovery_backup_not_confirmed',
       'native_recovery_confirmation_exhausted',
     ];
+    final pinTitle =
+        ios['strings']['native_multi_wallet_pin_delete_prompt']['localizations']['en']['stringUnit']['value'];
+    final androidPinTitle = RegExp(
+      '<string name="native_wallet_reauthorize">([^<]+)</string>',
+    ).firstMatch(android);
+    expect(pinTitle, 'Enter this wallet’s passcode');
+    expect(androidPinTitle?.group(1), pinTitle);
     for (final key in keys) {
       final value =
           ios['strings'][key]['localizations']['en']['stringUnit']['value'];

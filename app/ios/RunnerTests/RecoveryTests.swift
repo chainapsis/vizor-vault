@@ -2370,6 +2370,39 @@ final class RecoveryTests: XCTestCase {
     }
   }
 
+  func testRecoverySetupSurvivesInactiveButRetiresOnActualBackground() throws {
+    let scene = try waitForForegroundScene()
+    let done = expectation(description: "actual background retires recovery setup")
+    let shown = expectation(description: "native recovery setup shown")
+    var callbacks = 0
+    var ui: NativeRecoveryTestUI?
+    try onMain {
+      let controller = IOSRecoveryViewController(
+        testMode: .restore, committer: ManualRecoveryCommitter(), capture: { .safe }
+      ) { result in
+        callbacks += 1
+        self.assertFailure(result, .recoveryInterrupted)
+        done.fulfill()
+      }
+      ui = try NativeRecoveryTestUI(controller, scene: scene, shown: { shown.fulfill() })
+    }
+    defer { onMain { ui?.hide() } }
+    wait(for: [shown], timeout: 8)
+
+    onMain {
+      NotificationCenter.default.post(
+        name: UIApplication.willResignActiveNotification, object: nil)
+      XCTAssertEqual(callbacks, 0)
+      XCTAssertFalse(ui!.controller.testShieldVisible)
+      XCTAssertTrue(
+        NativeRecoveryTestUI.descendants(ui!.controller.view).contains { $0 is UITextInput })
+      NotificationCenter.default.post(
+        name: UIApplication.didEnterBackgroundNotification, object: nil)
+    }
+    wait(for: [done], timeout: 8)
+    XCTAssertEqual(callbacks, 1)
+  }
+
   func testCaptureDuringOwnedProtectionKeepsShieldThroughTerminalCleanup() throws {
     let scene = try waitForForegroundScene()
     let committer = ManualRecoveryCommitter()

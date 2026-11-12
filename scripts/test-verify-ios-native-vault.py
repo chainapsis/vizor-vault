@@ -136,14 +136,14 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
 
     def test_every_required_selector_exists_in_the_current_test_sources(self):
         groups = [
-            [MODULE.TEST, MODULE.RECOVERY_TEST], MODULE.SIGNING_TESTS,
+            [MODULE.TEST, MODULE.RECOVERY_TEST], MODULE.SELECTED_PIN_TESTS, MODULE.SIGNING_TESTS,
             MODULE.SCAN_TESTS, MODULE.ADDRESS_TESTS, MODULE.PHRASE_TESTS,
             MODULE.STORAGE_TESTS, MODULE.GATE_TESTS, MODULE.CUSTODY_GATE_TESTS,
             MODULE.NATIVE_WORK_TESTS, MODULE.RETIREMENT_FLOW_TESTS,
         ]
         sources = {
             name: (MODULE.ROOT / "app" / "ios" / "RunnerTests" / f"{name}.swift").read_text()
-            for name in ["VaultTests", "RunnerTests", "VaultStorageGateTests", "NativeWorkTests", "RetirementTests"]
+            for name in ["VaultTests", "RunnerTests", "VaultStorageGateTests", "NativeWorkTests", "MultiWalletTests"]
         }
         for identifier in [item for group in groups for item in group]:
             suite, selector = identifier.removesuffix("()").split("/", 1)

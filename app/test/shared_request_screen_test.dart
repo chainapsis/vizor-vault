@@ -440,8 +440,7 @@ final class _ScreenRig {
   _ScreenRig({
     this.finishReply,
     this.hiddenFrameGate,
-    this.cancelFirstAuthentication = false,
-    this.firstAuthenticationFailureCode,
+    this.cancelFirstPasscode = false,
     this.failResponseFrame = false,
     this.responseFrameFailure,
     this.accountName = AccountDisplayName.defaultAccount0,
@@ -464,8 +463,7 @@ final class _ScreenRig {
 
   final Completer<Map<String, dynamic>>? finishReply;
   final Completer<void>? hiddenFrameGate;
-  final bool cancelFirstAuthentication;
-  final String? firstAuthenticationFailureCode;
+  final bool cancelFirstPasscode;
   final bool failResponseFrame;
   final Object? responseFrameFailure;
   final AccountDisplayName accountName;
@@ -490,11 +488,8 @@ final class _ScreenRig {
 
   Future<Map<String, dynamic>> _finish(String operationId) async {
     finishCalls++;
-    if (cancelFirstAuthentication && finishCalls == 1) {
-      throw PlatformException(code: 'vault_authentication_cancelled');
-    }
-    if (firstAuthenticationFailureCode case final code? when finishCalls == 1) {
-      throw PlatformException(code: 'vault_$code');
+    if (cancelFirstPasscode && finishCalls == 1) {
+      throw PlatformException(code: 'vault_cancelled');
     }
     return finishReply?.future ??
         {
@@ -1060,8 +1055,7 @@ void main() {
   _ScreenRig rig({
     Completer<Map<String, dynamic>>? finishReply,
     Completer<void>? hiddenFrameGate,
-    bool cancelFirstAuthentication = false,
-    String? firstAuthenticationFailureCode,
+    bool cancelFirstPasscode = false,
     bool failResponseFrame = false,
     Object? responseFrameFailure,
     AccountDisplayName accountName = AccountDisplayName.defaultAccount0,
@@ -1073,8 +1067,7 @@ void main() {
     final value = _ScreenRig(
       finishReply: finishReply,
       hiddenFrameGate: hiddenFrameGate,
-      cancelFirstAuthentication: cancelFirstAuthentication,
-      firstAuthenticationFailureCode: firstAuthenticationFailureCode,
+      cancelFirstPasscode: cancelFirstPasscode,
       failResponseFrame: failResponseFrame,
       responseFrameFailure: responseFrameFailure,
       accountName: accountName,
@@ -2363,7 +2356,7 @@ void main() {
       await _pumpFrames(tester);
       expect(value.controller.phase, RequestPhase.authorizing);
       expect(find.byType(PassphraseWalletBadge), findsOneWidget);
-      expect(find.text('Confirm with your screen lock'), findsOneWidget);
+      expect(find.text('Enter this wallet’s passcode'), findsOneWidget);
       expect(value.controller.review, same(frozen));
       expect(value.finishCalls, 1);
       finish.complete({
@@ -2395,7 +2388,7 @@ void main() {
     await value.flush();
     await _pumpFrames(tester);
     expect(value.controller.phase, RequestPhase.authorizing);
-    expect(find.text('Confirm with your screen lock'), findsOneWidget);
+    expect(find.text('Enter this wallet’s passcode'), findsOneWidget);
     expect(find.text('Approve payment'), findsNothing);
     expect(value.controller.review, same(frozen));
     finish.complete({
@@ -2935,10 +2928,10 @@ void main() {
   );
 
   testWidgets(
-    'authentication cancellation restores the same review for a fresh slide',
+    'passcode cancellation restores the same review for a fresh slide',
     (tester) async {
       var now = Duration.zero;
-      final value = rig(cancelFirstAuthentication: true, now: () => now);
+      final value = rig(cancelFirstPasscode: true, now: () => now);
       await _reachReview(tester, value);
       final review = value.controller.review;
 
@@ -2972,38 +2965,6 @@ void main() {
       expect(value.finishCalls, 2);
       expect(value.controller.phase, RequestPhase.responded);
       expect(value.controller.response, isNotNull);
-      final closing = value.controller.close(terminal: true);
-      await _pumpFrames(tester);
-      await closing;
-    },
-  );
-
-  testWidgets(
-    'authentication failure keeps the review and shows retry guidance',
-    (tester) async {
-      final value = rig(
-        firstAuthenticationFailureCode: 'authentication_failed',
-      );
-      await _reachReview(tester, value);
-      final review = value.controller.review;
-
-      await _completeApprovalSlide(tester, pointer: 43);
-
-      expect(value.controller.phase, RequestPhase.reviewing);
-      expect(value.controller.review, same(review));
-      expect(value.controller.canApprove, isTrue);
-      expect(value.finishCalls, 1);
-      expect(
-        find.text(
-          'Device authentication failed. Try again to approve this request.',
-        ),
-        findsOneWidget,
-      );
-      expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
-
-      await _completeApprovalSlide(tester, pointer: 44);
-      expect(value.finishCalls, 2);
-      expect(value.controller.phase, RequestPhase.responded);
       final closing = value.controller.close(terminal: true);
       await _pumpFrames(tester);
       await closing;
@@ -3177,12 +3138,12 @@ void main() {
     expect(value.controller.phase, RequestPhase.authorizing);
     expect(value.controller.review, same(frozen));
     await tester.scrollUntilVisible(
-      find.text('Confirm with your screen lock'),
+      find.text('Enter this wallet’s passcode'),
       240,
       scrollable: find.byType(Scrollable).first,
     );
     await _pumpFrames(tester);
-    expect(find.text('Confirm with your screen lock'), findsOneWidget);
+    expect(find.text('Enter this wallet’s passcode'), findsOneWidget);
 
     finish.complete({
       'version': 1,

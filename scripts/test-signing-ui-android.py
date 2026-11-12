@@ -150,7 +150,9 @@ class SigningUiAndroidTest(unittest.TestCase):
                     "requestFrameCount": request_count,
                     "requestSha256": MODULE.sha_bytes(request),
                     "acceptedFixtureResponseSha256": MODULE.sha_bytes(response),
-                    "protectedReadDelta": 1, "authenticationEventDelta": 2,
+                    "protectedReadDelta": 2, "authenticationEventDelta": 2,
+                    "selectedPayloadReadDelta": 1, "selectedPasscodePromptDelta": 1,
+                    "syntheticOsAuthenticationPromptDelta": 0,
                     "responseMatrices": {"version": 1, "frames": [{
                         "index": 0, "count": 1, "size": size,
                         "modules": "0" * (size * size),
@@ -389,6 +391,28 @@ class SigningUiAndroidTest(unittest.TestCase):
                 changed["cases"][0]["displayedResponseFrames"]["frames"][0]["decoded"] = "ur:changed"
                 with self.assertRaises(MODULE.AdapterError):
                     MODULE.validate_evidence(changed, invocation, apk, MODULE.digest(apk))
+
+    def test_each_round_requires_real_selected_payload_and_fresh_pin_without_os_auth(self):
+        apk, evidence = self._apk_and_evidence("continuation")
+        for key, wrong in [
+            ("selectedPayloadReadDelta", 0),
+            ("selectedPayloadReadDelta", 2),
+            ("selectedPasscodePromptDelta", 0),
+            ("selectedPasscodePromptDelta", 2),
+            ("syntheticOsAuthenticationPromptDelta", 1),
+            ("selectedPasscodePromptDelta", True),
+        ]:
+            with self.subTest(key=key, wrong=wrong):
+                changed = copy.deepcopy(evidence)
+                changed["cases"][0][key] = wrong
+                with self.assertRaises(MODULE.AdapterError):
+                    MODULE.validate_evidence(changed, "continuation", apk, MODULE.digest(apk))
+        for key in ["selectedPayloadReadDelta", "selectedPasscodePromptDelta",
+                    "syntheticOsAuthenticationPromptDelta"]:
+            changed = copy.deepcopy(evidence)
+            del changed["cases"][0][key]
+            with self.assertRaises(MODULE.AdapterError):
+                MODULE.validate_evidence(changed, "continuation", apk, MODULE.digest(apk))
 
     def test_captured_account_hash_must_match_selected_app_fixture(self):
         apk, evidence = self._apk_and_evidence("ordinary")

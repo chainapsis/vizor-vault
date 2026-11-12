@@ -1,7 +1,7 @@
 //! Native-only multi-wallet custody. No wire types, OS authentication callbacks or I/O live here.
 //!
-//! The platform must authenticate a fresh root read for every protected action and durably
-//! reserve a passcode attempt before probing. Mutations operate on a detached document;
+//! The platform keeps the root device-bound and durably reserves a passcode attempt before
+//! probing. Selected-wallet secret actions require fresh passcode authorization. Mutations operate on a detached document;
 //! publishing its ciphertext and acknowledging durability are platform responsibilities.
 
 mod attempts;
@@ -821,6 +821,25 @@ impl VaultDocument {
         attempt.valid_credential();
         Ok(result)
     }
+    /// Recheck only this selected wallet without switching it or retaining another key.
+    pub fn verify_selected_passcode(
+        &self,
+        selected: WalletSelection,
+        pin: &Passcode,
+        attempt: &mut Attempt,
+    ) -> Result<(), MultiWalletError> {
+        attempt.claim(self.store, AttemptKind::Reauthorize)?;
+        self.check_selection(selected)?;
+        let found = self.keys(pin).and_then(|keys| self.probe(&keys));
+        attempt.finish()?;
+        let found = found?.ok_or(MultiWalletError::PasscodeMismatch)?;
+        if found.selection() != selected {
+            return Err(MultiWalletError::PasscodeMismatch);
+        }
+        attempt.valid_credential();
+        Ok(())
+    }
+
     pub fn reopen(&self, selected: &SelectedWallet) -> Result<WalletPlaintext, MultiWalletError> {
         if !selected.matches_document(self) {
             return Err(MultiWalletError::StaleSelection);

@@ -251,7 +251,6 @@ void main() {
             'status': 'available',
             'reason': 'Delayed observation.',
             'securityLevel': 'strongbox',
-            'hardwareAuthentication': true,
           },
         ],
       });
@@ -283,7 +282,6 @@ void main() {
             'status': 'available',
             'reason': 'Delayed observation.',
             'securityLevel': 'strongbox',
-            'hardwareAuthentication': true,
           },
         ],
       });
@@ -443,7 +441,7 @@ void main() {
   );
 
   test(
-    'only a deliberate inspection authenticates after a passive iOS rejection',
+    'a deliberate wallet entry retries after a locked-keychain observation',
     () async {
       vault.onInventory = () async => VaultInventory.fromNative({
         'version': 1,
@@ -459,7 +457,7 @@ void main() {
       });
       await app.refreshInventory();
       expect(app.stage, AppStage.storageBlocked);
-      expect(app.storageProblem.title, 'Wallet locked');
+      expect(app.storageProblem.title, 'Enter this wallet’s passcode');
       expect(vault.authenticatedInspections, 0);
       await app.inspectStorage();
       expect(vault.authenticatedInspections, 1);
@@ -467,37 +465,6 @@ void main() {
       expect(recovery.calls, isEmpty);
     },
   );
-
-  for (final code in [
-    'vault_authentication_failed',
-    'vault_authentication_locked',
-    'vault_authentication_timeout',
-    'vault_authentication_unavailable',
-  ]) {
-    test('$code keeps the explicit Unlock retry route', () async {
-      vault
-        ..state = VaultState.locked
-        ..profile = RecoveryProfile.androidStrongBox.wireId;
-      vault.onInspect = () async => throw NativeFailure(code);
-
-      await app.refreshInventory();
-
-      expect(app.stage, AppStage.storageBlocked);
-      expect(app.storageProblem.title, 'Wallet locked');
-      expect(app.storageProblem.entryInspectionCode, code);
-      expect(app.custodyFault, isNull);
-
-      vault
-        ..onInventory = null
-        ..state = VaultState.locked
-        ..profile = RecoveryProfile.androidStrongBox.wireId;
-      vault.onInspect = vault.inventory;
-      await app.inspectStorage();
-
-      expect(app.stage, AppStage.shell);
-      expect(app.hasLockedVault, isTrue);
-    });
-  }
 
   test('inspection authentication survives only temporary inactivity without duplicate queries', () async {
     vault.onInventory = () async => VaultInventory.fromNative({
@@ -550,7 +517,7 @@ void main() {
       }),
     );
     vault.onInspect = () async =>
-        throw const NativeFailure('vault_authentication_required');
+        throw const NativeFailure('vault_unavailable');
     app.onLifecycle(AppLifecycleState.resumed);
     await task;
     await Future<void>.delayed(Duration.zero);

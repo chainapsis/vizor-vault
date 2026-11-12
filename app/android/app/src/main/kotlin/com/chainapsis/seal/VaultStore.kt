@@ -103,8 +103,7 @@ internal class SystemVaultKeys(
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setRandomizedEncryptionRequired(true)
-            .setUserAuthenticationRequired(true)
-            .setUserAuthenticationParameters(0, KeyProperties.AUTH_DEVICE_CREDENTIAL)
+            .setUserAuthenticationRequired(false)
             .setIsStrongBoxBacked(profile == AndroidVaultProfile.STRONGBOX)
             .build()
         val key = KeyGenerator.getInstance("AES", "AndroidKeyStore")
@@ -712,8 +711,8 @@ internal class AndroidVaultStore(
                 if (!claimed) throw VaultFailure(VaultFailureCode.CANCELLED)
                 if (authenticated !== cipher) throw VaultFailure(VaultFailureCode.DENIED)
                 lifetime.requireActive(ticket)
-                // Per-use Keystore data operations require the authentication
-                // token for this exact initialized CryptoObject, including AAD.
+                // Bind this exact initialized Cipher to the envelope AAD. The caller
+                // must return the same instance; replacing or reinitializing it is denied.
                 cryptoGuarded(VaultCryptoPhase.ENCRYPT_AAD) {
                     cipher.updateAAD(VaultEnvelope.aad(profile, network))
                 }
@@ -793,7 +792,6 @@ internal class AndroidVaultStore(
         SHARED_SPEND_SIGN,
         INDEPENDENT_BATCH_SIGN,
         SIGNING_ROUND_SIGN,
-        VIEWING_INSTALL,
         NETWORK_ENTRY,
         SIGN,
         PHRASE_REVEAL,
@@ -830,11 +828,6 @@ internal class AndroidVaultStore(
     fun prepareNetworkEntry(token: ByteArray): Read {
         if (token.size != 32 || token.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
         return prepareRead(ReadPurpose.NETWORK_ENTRY, token)
-    }
-
-    fun prepareViewingInstall(token: ByteArray): Read {
-        if (token.size != 32 || token.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
-        return prepareRead(ReadPurpose.VIEWING_INSTALL, token)
     }
 
     fun preparePassphraseOpen(token: ByteArray): Read {
@@ -900,8 +893,8 @@ internal class AndroidVaultStore(
                         }
                     }
                 }
-                // Keep the authenticated operation and original envelope AAD;
-                // never reinitialize or replace the Cipher after authentication.
+                // Keep the exact initialized Cipher and original envelope AAD;
+                // never reinitialize or replace the Cipher before final decryption.
                 cryptoGuarded(VaultCryptoPhase.DECRYPT_AAD) { cipher.updateAAD(VaultEnvelope.aad(form)) }
                 lifetime.requireActive(ticket)
                 val payload = cryptoGuarded(VaultCryptoPhase.DECRYPT_FINAL, { failure ->
@@ -964,15 +957,6 @@ internal class AndroidVaultStore(
                                 4 -> throw VaultFailure(VaultFailureCode.BUSY)
                                 5 -> throw VaultFailure(VaultFailureCode.EXPIRED)
                                 11 -> throw VaultFailure(VaultFailureCode.NETWORK_MISMATCH)
-                                else -> throw VaultFailure(VaultFailureCode.NATIVE)
-                            }
-                        }
-                        ReadPurpose.VIEWING_INSTALL -> directSpendPayload(payload) {
-                            when (native.viewingInstallPrepare(lease!!, it)) {
-                                0 -> lease.copyOf()
-                                4 -> throw VaultFailure(VaultFailureCode.BUSY)
-                                5 -> throw VaultFailure(VaultFailureCode.EXPIRED)
-                                14, 15 -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
                                 else -> throw VaultFailure(VaultFailureCode.NATIVE)
                             }
                         }

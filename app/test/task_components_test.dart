@@ -984,7 +984,7 @@ void main() {
             child: VaultStatusPanel(
               icon: VaultGlyph.lock,
               title: 'Unlock your wallet',
-              message: 'Use this phone’s screen lock.',
+              message: 'Enter this wallet’s passcode',
               primary: primary,
             ),
           ),

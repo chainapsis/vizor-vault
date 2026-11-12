@@ -295,7 +295,6 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      Map<String, Object?>? protectionHitTarget;
       Future<void> capture(String name, List<String> controls) async {
         await tester.pump();
         await captureDesignSurface(
@@ -305,7 +304,6 @@ void main() {
           viewport: viewport,
           primaryControls: controls,
           devicePixelRatio: 3,
-          evidence: {'protectionRowHitTarget': ?protectionHitTarget},
         );
       }
 
@@ -358,38 +356,10 @@ void main() {
       expect(find.text('View recovery words'), findsOneWidget);
       await tester.scrollUntilVisible(find.text('Remove this wallet'), 180);
       expect(find.text('Remove this wallet'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        vaultControl(VaultSemanticIds.settingsProtection),
-        -180,
-      );
-      await Scrollable.ensureVisible(
-        tester.element(vaultControl(VaultSemanticIds.settingsProtection)),
-        alignment: 0.5,
-      );
-      await tester.pumpAndSettle();
-      final protectionRow = vaultControlAncestor<VaultListRow>(
-        VaultSemanticIds.settingsProtection,
-      );
-      expect(protectionRow.hitTestable(), findsOneWidget);
-      final rowRect = tester.getRect(protectionRow);
-      final headerBottom = tester.getBottomLeft(find.byType(AppBar)).dy;
-      expect(rowRect.top, greaterThanOrEqualTo(headerBottom));
-      expect(rowRect.bottom, lessThanOrEqualTo(viewport.size.height));
-      protectionHitTarget = {
-        'rowTop': rowRect.top,
-        'rowBottom': rowRect.bottom,
-        'appBarBottom': headerBottom,
-        'viewportHeight': viewport.size.height,
-        'hitTestable': true,
-      };
-      await tester.tap(protectionRow.hitTestable());
-      await tester.pumpAndSettle();
-      await capture('protection', ['Protection details']);
-      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
-      await tester.pumpAndSettle();
+      expect(vaultControl(VaultSemanticIds.settingsProtection), findsNothing);
       final originalNetwork = signerNetworkState.network;
       final networkToggle = find.byKey(const ValueKey('network-row'));
-      await tester.scrollUntilVisible(networkToggle, 160);
+      await tester.scrollUntilVisible(networkToggle, -160);
       await Scrollable.ensureVisible(
         tester.element(networkToggle),
         alignment: 0.5,
@@ -754,7 +724,7 @@ void main() {
           home: Scaffold(
             body: VaultProblemDetails(
               problem: VaultProblem.observation(
-                VaultProblemKind.authenticationRequired,
+                VaultProblemKind.passcodeRequired,
                 entryInspectionCode: 'vault_denied',
                 entryInspectionDiagnostic: diagnostic,
               ),
@@ -783,7 +753,7 @@ void main() {
           home: Scaffold(
             body: VaultProblemDetails(
               problem: VaultProblem.observation(
-                VaultProblemKind.authenticationRequired,
+                VaultProblemKind.passcodeRequired,
                 entryInspectionCode: 'IOS-K03',
               ),
             ),

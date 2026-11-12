@@ -21,6 +21,14 @@ SPEC.loader.exec_module(inspector)
 
 
 class NativeLibraryPolicyTests(unittest.TestCase):
+    def test_exact_permissions_exclude_removed_os_authentication(self):
+        signature = "com.chainapsis.seal.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        self.assertEqual(inspector.expected_permissions(signature), {
+            "android.permission.CAMERA",
+            "android.permission.HIDE_OVERLAY_WINDOWS",
+            signature,
+        })
+
     def test_exact_arm64_allowlist_includes_only_the_pinned_decoder(self):
         self.assertEqual(inspector.EXPECTED_LIBRARIES, {
             "lib/arm64-v8a/libapp.so",

@@ -32,7 +32,7 @@ abstract final class ScreenCopy {
       : 'Approving ${amountWithUnit(amount)} to $recipients recipients';
   static String approvingTransactions(int count) =>
       'Approving $count transactions';
-  static const confirmWithScreenLock = 'Confirm with your screen lock';
+  static const enterWalletPasscode = 'Enter this wallet’s passcode';
   static const yourZcashUnderSeal = 'Your Zcash, under seal.';
   static const thisPhone = 'This phone';
   static const supportedNetworkUpgrade = 'Supported network upgrade';
@@ -304,32 +304,6 @@ abstract final class ScreenCopy {
   static const slideToRemove = 'Slide to remove';
   static const keepWallet = 'Keep wallet';
 
-  // Unlock help.
-  static const troubleUnlocking = 'Trouble unlocking';
-  static const retryScreenLock = 'Try your screen lock again';
-  static const unlockingDidNotFinish = 'Unlocking didn’t finish';
-  static const unlockAndroidInstruction =
-      'Tap Unlock wallet and enter your phone’s PIN, pattern or password.';
-  static const unlockIosInstruction =
-      'Tap Unlock wallet and enter your phone’s passcode.';
-  static const androidScreenLockTemporarilyLocked =
-      'Screen lock is temporarily locked';
-  static const iosPasscodeTemporarilyLocked =
-      'The phone’s passcode is temporarily locked';
-  static const androidUnlockPhoneInstruction =
-      'Unlock this phone with your PIN, pattern or password, then come back and tap Unlock wallet.';
-  static const iosUnlockPhoneInstruction =
-      'Unlock this phone from its Lock Screen with your passcode, then come back and tap Unlock wallet.';
-  static const androidScreenLockOff = 'Screen lock is off';
-  static const iosPasscodeOff = 'Screen lock is off';
-  static const screenLockRecoveryWarning =
-      'Set a screen lock in this phone’s Settings, then try again.';
-  static const forgotAndroidScreenLock = "I forgot this phone’s screen lock";
-  static const forgotIosPasscode = "I forgot this phone’s passcode";
-  static const androidCannotResetScreenLock =
-      'Vizor Vault can’t reset your PIN, pattern or password. Keep your recovery backup and review Recovery options.';
-  static const iosCannotResetPasscode =
-      'Vizor Vault can’t reset your phone’s passcode. Keep your recovery backup and review Recovery options.';
   static const recoveryOptions = 'Recovery options';
   static const recoveryOptionsDetail =
       'You can restore this wallet with your recovery words on another prepared offline phone. Keep this phone and your backup until you’ve checked that the restored account matches. Do not reinstall the app as a repair. Enter recovery words only in the offline signer’s recovery screen, never in your wallet app or a QR.';
@@ -674,8 +648,6 @@ abstract final class ScreenCopy {
       'Verifying the request before review.';
   static const reviewReadyAnnouncement =
       'Request ready for review. Check the request details before signing.';
-  static const authenticationAnnouncement =
-      'Signing authentication requested. Confirm the system prompt to sign.';
   static const signedResponseAnnouncement =
       'Signed response ready. Scan it with your wallet app.';
 

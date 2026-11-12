@@ -4,6 +4,34 @@ Naming: the user-facing product name is Vizor Vault and the internal name is Vau
 
 This document defines design and verification requirements alongside the Rust reference and [synthetic mobile prototype](G2_MOBILE.md). Native recovery, one-use signing and platform protected-store/coordinator components exist. Ordinary, multiple-recipient and independent-batch software lanes have synthetic-custody evidence at their recorded revisions; actual QR pixels and retained PCZT material are independently verified. The earlier bounded PoC source review and separate partial-range private-companion scan do not establish repository-wide audit closure. Runtime, final-artifact, release, distribution and physical acceptance remain outstanding.
 
+## Current multi-wallet authentication boundary
+
+The [multi-wallet storage contract](MULTI_WALLET_STORAGE.md) supersedes historical
+single-record OS-authentication policies below. No wallet action uses
+BiometricPrompt, CryptoObject, LAContext or a device-passcode Keychain ACL.
+The Android Root64 envelope remains hardware-backed StrongBox/TEE but requires
+no user authentication. iOS uses nonsynchronizing
+`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, with no requirement that the user
+has set a phone passcode. Neither platform signs Zcash transactions inside that
+hardware boundary. Device-bound storage and application passcode verification
+are distinct controls; this intentionally removes hardware-enforced per-use
+phone-credential authentication.
+
+After each deliberate review approval, and for recovery-word viewing, a native
+six-digit keypad verifies the exact selected wallet. Rust requires a durably
+reserved shared-budget attempt, exact selection/session binding and a one-use
+intent-bound read grant before returning any secret material. Another wallet's
+PIN cannot authorize the selected action. No secret or PIN crosses Dart. Changes
+of network, hidden-passphrase context, QR visibility preference and account QR
+have no OS prompt. Deletion and passcode changes re-enter the selected wallet PIN.
+
+Native setup survives mere inactive presentation, including Control Center;
+actual background, phone lock or capture still conceals/discards according to the
+existing security lifecycle. Existing ACL/auth-required keys are not migrated.
+Hardware enforcement, power-loss durability and real-device behavior require
+separate current acceptance. See [Apple's Keychain classes](https://support.apple.com/guide/security/keychain-data-protection-secb0694df1a/web)
+and [Android's independent authentication flag](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder#setUserAuthenticationRequired(boolean)).
+
 ## Same-scan native camera image
 
 A scan may retain at most one bounded, inert preview image in native RAM while
@@ -37,8 +65,8 @@ passphrase input, authentication-retry-ready state and successful phrase display
 have no app timer; their explicit protected actions and cleanup budgets remain
 finite. Account QR remains a
 viewing-only disclosure after consent/slide with no fresh OS prompt. Turning the
-setting OFF is a distinct device-credential-only authorization with no custody
-read or reusable signing authorization; actual platform prompting remains OPEN.
+setting OFF uses the same exact native preference commit boundary as enabling.
+Neither direction requests authentication or reads custody material.
 
 ## Experimental one-time address verification
 
@@ -105,8 +133,8 @@ The priorities below are design recommendations, not verified device capabilitie
 
 | Area | Android recommendation | iOS recommendation | Limit or tradeoff to validate |
 | --- | --- | --- | --- |
-| At-rest custody | Automatically use a measured StrongBox AES-GCM wrapping key, otherwise a separately measured TEE key; retain the actual selected profile | Prefer an authenticated, device-only Keychain item; do not add a second Secure Enclave wrapper without a concrete benefit | Hardware boundaries differ. Plaintext Zcash keys still reach native/Rust memory |
-| Per-intent authentication | Auth-per-use key, `AUTH_DEVICE_CREDENTIAL` key policy and `DEVICE_CREDENTIAL`-only `BiometricPrompt.CryptoObject` | Protected Keychain retrieval with a fresh `LAContext`, `.devicePasscode` and `WhenPasscodeSetThisDeviceOnly` | Someone knowing the phone credential can access custody; physical prompt and policy enforcement require named-device evidence |
+| At-rest custody | Automatically use a measured StrongBox AES-GCM wrapping key, otherwise a separately measured TEE key; retain the actual selected profile | Prefer a device-only WhenUnlocked Keychain item; do not add a second Secure Enclave wrapper without a concrete benefit | Hardware boundaries differ. Plaintext Zcash keys still reach native/Rust memory |
+| Per-intent authentication | Native selected-wallet passcode, durably charged shared attempt and one-use Rust read grant; hardware wrapping key requires no OS authentication | Same selected-wallet passcode/read-grant boundary; device-only WhenUnlocked Keychain without an ACL | Per-use phone-credential enforcement is intentionally absent; compromised native/OS code is outside this assurance |
 | Recovery-word input | Native system-keyboard entry with no personalized learning, suggestions, autofill or content capture | Native system-keyboard entry with an app-wide third-party-keyboard block and correction, spell checking, smart punctuation, OS autocomplete, autofill and state restoration disabled; optional local BIP39 dictionary suggestions | The system keyboard, accessibility services and a compromised OS remain exposure paths |
 | Sensitive display | `FLAG_SECURE`, overlay/touch defenses, and background cover | Background snapshot cover and supported recording/mirroring detection | iOS screenshot notification is after capture; do not claim screenshot prevention or equivalent platform guarantees |
 | Backup and migration | No-backup blob storage plus manifest/extraction exclusions | Device-only Keychain class, nonsynchronizing items, and audited app-file exclusions | Actual backup, transfer, invalidation, update, and reinstall behavior needs device evidence |
@@ -115,7 +143,7 @@ The priorities below are design recommendations, not verified device capabilitie
 
 ## Platform custody candidates and approval
 
-Flutter is the confirmed shared application and UI layer for Android and iOS. It is not a secret-custody boundary. The spending seed, recovery phrase, decrypted key material, and platform cryptographic objects must not enter Dart state, a Dart method channel, or Flutter serialization. Each platform uses a bounded native custody adapter—Kotlin with Android Keystore on Android, and Swift with Keychain and LocalAuthentication on iOS—and passes only an opaque operation handle, nonsecret review data, and final status to Flutter.
+Flutter is the confirmed shared application and UI layer for Android and iOS. It is not a secret-custody boundary. The spending seed, recovery phrase, decrypted key material, and platform cryptographic objects must not enter Dart state, a Dart method channel, or Flutter serialization. Each platform uses a bounded native custody adapter—Kotlin with Android Keystore on Android, and Swift with device-only Keychain on iOS—and passes only an opaque operation handle, nonsecret review data, and final status to Flutter.
 
 No device support claim is confirmed yet. The recommendations above prioritize the investigation; G2 must measure the exact devices and OS versions before selecting a supported custody profile.
 
@@ -330,7 +358,7 @@ One shared incoming native-channel handler parses versioned purpose/id revocatio
 
 ## Backup and recovery
 
-The implemented native recovery profile uses 256 bits from the OS CSPRNG, English BIP39 with 24 words and an empty BIP39 passphrase. It derives a 64-byte seed internally, native-selected-network ZIP-32 account 0 and a standard Orchard+transparent UFVK. Setup and cold entry derive Mainnet only; Testnet derives explicitly after the first-entry protected read. This is an implementation default for the initial software profile, not supported-device acceptance. The exact dependency is `bip39` 2.2.2 with `default-features = false` and only its `zeroize` and `alloc` features. `alloc` resolves `unicode-normalization` 0.1.26 and `tinyvec` 1.13.3 with its `alloc` feature for standard Unicode NFKD; it does not enable `bip39`'s `std`, `rand`, or additional language lists. Words are still restored as 24 bounded dictionary indices without a phrase string. A bounded native-only NFKD passphrase owner supports the explicit memory-only hidden-wallet session. Opening it authenticates once, immediately discards the base seed after deriving viewing contexts, and leaves no passphrase or derived-key disk record. Signing and recovery-word access keep their separate authentication boundaries. See the [pinned API and source](https://docs.rs/bip39/2.2.2/bip39/).
+The implemented native recovery profile uses 256 bits from the OS CSPRNG, English BIP39 with 24 words and an empty BIP39 passphrase. It derives a 64-byte seed internally, native-selected-network ZIP-32 account 0 and a standard Orchard+transparent UFVK. Setup and cold entry derive Mainnet only; Testnet derives explicitly after the first-entry protected read. This is an implementation default for the initial software profile, not supported-device acceptance. The exact dependency is `bip39` 2.2.2 with `default-features = false` and only its `zeroize` and `alloc` features. `alloc` resolves `unicode-normalization` 0.1.26 and `tinyvec` 1.13.3 with its `alloc` feature for standard Unicode NFKD; it does not enable `bip39`'s `std`, `rand`, or additional language lists. Words are still restored as 24 bounded dictionary indices without a phrase string. A bounded native-only NFKD passphrase owner supports the explicit memory-only hidden-wallet session. Opening it uses the exact native passphrase intent without OS authentication, immediately discards the base seed after deriving viewing contexts, and leaves no passphrase or derived-key disk record. Signing and recovery-word access require their own fresh selected-wallet passcode grants. See the [pinned API and source](https://docs.rs/bip39/2.2.2/bip39/).
 
 [Ephemeral passphrase-derived wallets](DEFERRED_CUSTODY.md) retain the base
 empty-passphrase recovery profile. Their non-persistence and retirement
@@ -360,7 +388,7 @@ App deletion, factory reset, secure-credential changes or removal, key invalidat
 
 ## Offline app and offline device
 
-The Android release APK removes unnecessary permissions and SDK integrations, including `INTERNET`, network-state, Wi-Fi, Bluetooth, NFC, and location access. It uses only the camera and required native authentication. Verification must inspect the final merged manifest, APK, and dependency graph.
+The Android release APK removes unnecessary permissions and SDK integrations, including `INTERNET`, network-state, Wi-Fi, Bluetooth, NFC, and location access. It uses only the camera permission; wallet authentication is the native application PIN. Verification must inspect the final merged manifest, APK, and dependency graph.
 
 The iOS build removes unneeded capabilities, background modes, URL handlers, networking code, and third-party SDKs. G2 must inspect the signed app's effective entitlements, embedded provisioning profile, linked frameworks, and runtime behavior. The design does not assume that iOS offers an entitlement equivalent to Android's absence of the `INTERNET` permission.
 
@@ -392,7 +420,7 @@ Before making a supported-device claim, G2 must publish the tested model and OS 
 
 Stock Android/Samsung, a supported Pixel running GrapheneOS, and iOS require separate physical evidence. A [currently supported GrapheneOS Pixel](https://grapheneos.org/faq#supported-devices) is an additional candidate. Record the exact model, OS/build and patch levels, remaining complete firmware support, bootloader state and verified-boot identity. Compare the full GrapheneOS boot-key hash with the [official installation reference](https://grapheneos.org/install/web#verifying-installation). Optional local Auditor pairing is pre-seed device-integrity evidence; it does not replace native custody or add runtime attestation to the app.
 
-Test the production-signed release/AOT artifact with Network permission denied and the selected USB-C, auto-reboot, memory-tagging and dynamic-code-loading controls recorded. [GrapheneOS protections](https://grapheneos.org/features) require actual Flutter, JNI/Rust, camera, recovery, authentication, signing and QR compatibility checks. A blocked protection profile remains unsupported until resolved; do not silently weaken the controls or substitute a debug/JIT build. Apply the same measured StrongBox/TEE and fresh authenticated cryptographic-operation floor.
+Test the production-signed release/AOT artifact with Network permission denied and the selected USB-C, auto-reboot, memory-tagging and dynamic-code-loading controls recorded. [GrapheneOS protections](https://grapheneos.org/features) require actual Flutter, JNI/Rust, camera, recovery, authentication, signing and QR compatibility checks. A blocked protection profile remains unsupported until resolved; do not silently weaken the controls or substitute a debug/JIT build. Apply the same measured StrongBox/TEE floor and fresh selected-wallet passcode authorization.
 
 Application lock, device screen lock and reboot/Before First Unlock are distinct observations. Screen relocking does not establish removal of all decrypted OS state; see [Apple Data Protection classes](https://support.apple.com/guide/security/data-protection-classes-secb010e978a/web). Verify intentional reboot, protected-record unavailability before first unlock and fresh reviewed authorization after unlocking. Owned-buffer cleanup does not establish deletion of OS-managed memory.
 

@@ -4,8 +4,6 @@ import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/native_outcome.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/vault_service.dart';
-import 'package:vault/ui/copy/app_copy.dart';
-import 'package:vault/ui/copy/app_messages.dart';
 import 'package:vault/ui/copy/model_copy.dart';
 import 'package:vault/ui/vault_problem.dart';
 
@@ -39,98 +37,40 @@ void main() {
     },
   );
 
-  test('authentication outcomes retain retry reasons without becoming custody faults', () async {
-    for (final (code, kind, inspection) in [
-      (
-        'vault_authentication_failed',
-        NativeFailureKind.authenticationFailed,
-        VaultInspectionCode.authenticationFailed,
-      ),
-      (
-        'vault_authentication_locked',
-        NativeFailureKind.authenticationLocked,
-        VaultInspectionCode.authenticationLocked,
-      ),
-      (
-        'vault_authentication_timeout',
-        NativeFailureKind.authenticationTimeout,
-        VaultInspectionCode.authenticationTimeout,
-      ),
-      (
-        'vault_authentication_unavailable',
-        NativeFailureKind.authenticationUnavailable,
-        VaultInspectionCode.authenticationUnavailable,
-      ),
+  test('removed OS-auth replies are unknown and cannot prove cleanup', () {
+    for (final code in [
+      'vault_authentication_required',
+      'vault_authentication_failed',
+      'vault_authentication_locked',
+      'vault_authentication_timeout',
+      'vault_authentication_unavailable',
+      'vault_authentication_cancelled',
     ]) {
       for (final operation in NativeOperation.values) {
+        final raw = NativeFailureInfo(NativeFailure(code));
+        expect(raw.kind, NativeFailureKind.unknown);
+        expect(raw.terminalFor(operation), isFalse);
         final failure = NativeFailureInfo.fromPlatform(
-          PlatformException(code: code, message: 'private provider detail'),
+          PlatformException(code: code),
           operation,
         );
-        final info = NativeFailureInfo(failure);
-        expect(failure.code, code);
-        expect(info.kind, kind);
-        expect(info.scope, NativeFaultScope.operation);
-        expect(info.terminalFor(operation), isTrue);
-        expect(info.deferred, isFalse);
-        final outcome = await NativeOutcome.capture<void>(
-          () => Future.error(failure),
-          operation: operation,
-        );
-        expect(outcome, isA<NativeFailed<void>>());
+        expect(failure.code, NativeFailureInfo.unavailableCode(operation));
       }
-      expect(VaultInspectionCode.fromFailure(code), inspection);
+      expect(
+        VaultInspectionCode.fromFailure(code),
+        VaultInspectionCode.channelUnavailable,
+      );
     }
-    final cancelled = await NativeOutcome.capture<void>(
-      () => Future.error(const NativeFailure('vault_authentication_cancelled')),
-      operation: NativeOperation.inventory,
-    );
-    expect(cancelled, isA<NativeCancelled<void>>());
   });
 
-  test(
-    'unlock status body keeps the exact retryable authentication reason',
-    () {
-      for (final (inspection, code, message) in [
-        (
-          VaultInspectionCode.authenticationFailed,
-          'vault_authentication_failed',
-          AppMessage.authenticationFailed,
-        ),
-        (
-          VaultInspectionCode.authenticationLocked,
-          'vault_authentication_locked',
-          AppMessage.authenticationLocked,
-        ),
-        (
-          VaultInspectionCode.authenticationTimeout,
-          'vault_authentication_timeout',
-          AppMessage.authenticationTimeout,
-        ),
-        (
-          VaultInspectionCode.authenticationUnavailable,
-          'vault_authentication_unavailable',
-          AppMessage.authenticationUnavailable,
-        ),
-      ]) {
-        for (final problem in [
-          VaultProblem.observation(
-            VaultProblemKind.authenticationRequired,
-            inspectionCode: inspection,
-          ),
-          VaultProblem.observation(
-            VaultProblemKind.authenticationRequired,
-            entryInspectionCode: code,
-          ),
-        ]) {
-          expect(
-            ModelCopy.vaultProblemDescription(problem),
-            AppCopy.message(message),
-          );
-        }
-      }
-    },
-  );
+  test('wallet entry uses the approved wallet-passcode title', () {
+    final problem = VaultProblem.observation(VaultProblemKind.passcodeRequired);
+    expect(
+      ModelCopy.vaultProblemTitle(problem),
+      'Enter this wallet’s passcode',
+    );
+    expect(ModelCopy.vaultProblemDescription(problem), isEmpty);
+  });
 
   test(
     'storage and custody failures retain their distinct scope and diagnostics',

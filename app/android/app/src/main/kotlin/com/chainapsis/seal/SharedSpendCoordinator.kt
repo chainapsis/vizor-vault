@@ -764,20 +764,22 @@ internal class AndroidSharedSpendCoordinator(
                     completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
                     return@synchronized
                 }
-                val reported = active(current) ?: result.exceptionOrNull()?.let(::failureCode)
-                val failure = if (reported?.isRecoverableAuthenticationOutcome() == true)
-                    reviewLifetime.failure(scheduler.now()) ?: reported else reported
+                val lifecycleFailure = active(current)
+                val resultFailure = result.exceptionOrNull()?.let(::failureCode)
+                if (lifecycleFailure == null && resultFailure == VaultFailureCode.CANCELLED) {
+                    result.getOrNull()?.fill(0)
+                    val rollback = rollbackAuthorization(current, profile, lease, reviewLifetime)
+                    if (rollback == null) {
+                        completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+                    } else {
+                        retire(current, rollback)
+                        completion(Result.failure(VaultFailure(rollback)))
+                    }
+                    return@synchronized
+                }
+                val failure = lifecycleFailure ?: resultFailure
                 if (failure != null) {
                     result.getOrNull()?.fill(0)
-                    if (failure.isRecoverableAuthenticationOutcome() && reviewLifetime.failure(scheduler.now()) == null) {
-                        current.lifetime = reviewLifetime
-                        current.lease?.fill(0)
-                        current.lease = null
-                        current.phase = Phase.REVIEW
-                        arm(current)
-                        completion(Result.failure(VaultFailure(failure)))
-                        return@synchronized
-                    }
                     retire(current, failure)
                     completion(Result.failure(VaultFailure(failure)))
                     return@synchronized
@@ -1112,6 +1114,32 @@ internal class AndroidSharedSpendCoordinator(
             val lifetime = AndroidQrLifetime.capture(kind, remaining, scheduler.now())
             if (phase != expected || lifetime == null) null else SharedSpendPhase(phase, lifetime)
         } finally { packet.fill(0) }
+    }
+
+    private fun rollbackAuthorization(
+        current: Operation,
+        profile: SharedSpendProfile,
+        lease: ByteArray,
+        reviewLifetime: AndroidQrLifetime,
+    ): VaultFailureCode? {
+        val packet = runCatching { native.rollback(profile, lease) }.getOrNull()
+            ?: return VaultFailureCode.NATIVE
+        val restored = try {
+            if (packet.size != 12) return VaultFailureCode.NATIVE
+            val source = ByteBuffer.wrap(packet)
+            if (source.int != 0) return VaultFailureCode.NATIVE
+            AndroidQrLifetime.capture(source.int, source.int, scheduler.now())
+                ?: return VaultFailureCode.NATIVE
+        } finally {
+            packet.fill(0)
+        }
+        current.lifetime = reviewLifetime.tightenedPhase(restored)
+            ?: return VaultFailureCode.NATIVE
+        current.lease?.fill(0)
+        current.lease = null
+        current.phase = Phase.REVIEW
+        arm(current)
+        return null
     }
 
     private fun failureCode(error: Throwable): VaultFailureCode =

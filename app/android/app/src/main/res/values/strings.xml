@@ -1,28 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="native_auth_create">Use your screen lock to protect this wallet on this phone.</string>
-    <string name="native_auth_network_entry">Unlock your wallet.</string>
-    <string name="native_auth_open_passphrase_wallet">Unlock Vizor Vault to open this passphrase wallet.</string>
-    <string name="native_auth_passphrase_open">Open this passphrase wallet.</string>
-    <string name="native_auth_phrase_reveal">View your recovery phrase on this device.</string>
-    <string name="native_auth_qr_auto_close">Confirm your device passcode to keep QR screens open</string>
-    <string name="native_auth_qr_timeout_subtitle">Confirm your device credential to keep QR screens open</string>
-    <string name="native_auth_qr_timeout_title">Change QR screen timeout</string>
-    <string name="native_auth_retirement">Confirm your device passcode to remove this wallet</string>
-    <string name="native_auth_retirement_subtitle">Confirm your device credential to remove this wallet</string>
-    <string name="native_auth_retirement_title">Remove wallet</string>
-    <string name="native_auth_sign_transaction">Sign the reviewed transaction.</string>
-    <string name="native_auth_sign_transactions">Sign the reviewed transactions.</string>
-    <string name="native_auth_vault_title">Unlock Vizor Vault</string>
-    <!-- Native authentication retry copy. -->
-    <string name="native_recovery_auth_retry_title">Unlock to save your wallet</string>
-    <string name="native_auth_cancelled">Device unlock was cancelled. Try again when you are ready.</string>
-    <string name="native_auth_failed">Device unlock failed. Try again.</string>
-    <string name="native_auth_locked">Too many unlock attempts. Unlock your phone, then try again.</string>
-    <string name="native_auth_timeout">Device unlock timed out. Try again.</string>
-    <string name="native_auth_unavailable">Device unlock is unavailable. Check your device lock, then try again.</string>
-    <string name="native_auth_view_recovery_words">Authenticate to view your recovery words.</string>
-    <string name="native_auth_viewing_install">Unlock Vizor Vault.</string>
+    <string name="native_recovery_retry_title">Finish wallet setup</string>
+    <string name="native_recovery_retry_body">Wallet setup did not finish. Try again.</string>
+    <string name="native_recovery_retry_action">Try again</string>
     <string name="native_cancel">Cancel</string>
     <string name="native_close">Close</string>
     <string name="native_common_checked">Checked</string>
@@ -42,10 +22,7 @@
     <string name="native_passphrase_title">Open a passphrase wallet</string>
     <string name="native_passphrase_too_long">This passphrase is too long. Enter a shorter passphrase.</string>
     <string name="native_passphrase_try_passcode_again">Try passcode again</string>
-    <string name="native_passphrase_unlock">Unlock Vizor Vault to open this wallet.</string>
-    <string name="native_passphrase_unlock_cancelled">Unlock was cancelled. Try again to open this wallet.</string>
-    <string name="native_passphrase_unlock_denied">Unlock was not accepted. Try again to open this wallet.</string>
-    <string name="native_passphrase_unlock_retry">Try unlocking again</string>
+    <string name="native_passphrase_opening">Opening wallet…</string>
     <string name="native_passphrase_unreadable">The passphrase could not be read.</string>
     <string name="native_phrase_done">Done viewing</string>
     <string name="native_phrase_expiry">This screen closes automatically.</string>
@@ -87,7 +64,6 @@
     <string name="native_recovery_invalid_phrase">These words don\'t form a valid recovery phrase. Check your paper and tap a word to fix it.</string>
     <string name="native_recovery_invalid_words">These recovery words are not valid together. Check your paper and tap a word to fix it.</string>
     <string name="native_recovery_keep_current_word">Keep current word</string>
-    <string name="native_recovery_protecting_body">Unlock your phone to finish protecting this wallet.</string>
     <string name="native_recovery_protecting_detail">Keep this app open while your recovery words are protected on this device.</string>
     <string name="native_recovery_protecting_title">Protecting your wallet</string>
     <string name="native_recovery_replace_word">Replace word %1$d of 24</string>
@@ -121,13 +97,10 @@
     <string name="native_retirement_remove">Remove wallet</string>
     <string name="native_retirement_scope">Only this phone’s copy is removed. Any other copies are unchanged. Restoring a passphrase wallet also needs its exact passphrase.</string>
     <string name="native_retirement_title">Remove wallet</string>
-    <string name="native_retirement_unlock">Unlock your phone to remove this wallet.</string>
     <string name="native_wallet_finishing_message">Finishing on this phone…</string>
     <string name="native_wallet_finishing_title">Finishing this step</string>
     <string name="native_wallet_lock_unconfirmed">Close and reopen this app before another protected action.</string>
     <string name="native_passphrase_too_long_retry">This passphrase is too long. Enter a shorter passphrase.</string>
-    <string name="native_passphrase_unlock_denied_retry">Your phone did not unlock this wallet. Try your passcode again.</string>
-    <string name="native_passphrase_unlock_unavailable">Passcode access is unavailable. Close this screen and try again.</string>
     <string name="native_phrase_talkback_warning">This screen hides recovery words from TalkBack.</string>
 
     <string name="native_wallet_back">Back</string>
@@ -135,6 +108,7 @@
     <string name="native_wallet_brand">Vizor Vault</string>
     <string name="native_wallet_new">New wallet</string>
     <string name="native_wallet_enter">Enter passcode</string>
+    <string name="native_wallet_reauthorize">Enter this wallet’s passcode</string>
     <string name="native_wallet_set">Set a passcode</string>
     <string name="native_wallet_confirm">Enter it again</string>
     <string name="native_wallet_set_body">Six digits. You’ll enter it to open this wallet.</string>
@@ -142,6 +116,8 @@
     <string name="native_wallet_remove">Enter this wallet’s passcode</string>
     <string name="native_wallet_no_match">That passcode didn’t open a wallet.</string>
     <string name="native_wallet_different">Choose a different passcode.</string>
+    <string name="native_wallet_cancelled">Passcode entry was cancelled. Try again.</string>
+    <string name="native_wallet_expired">This request expired. Close it and try again.</string>
     <string name="native_wallet_wait">Try again in %1$d:%2$02d</string>
     <string name="native_wallet_digits_entered">%1$d of 6 digits entered</string>
     <string name="native_wallet_erase">Delete</string>

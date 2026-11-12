@@ -30,19 +30,12 @@ abstract final class AppCopy {
       'Finish the current step, then switch networks again.',
     AppMessage.networkChangeFailed =>
       'The network could not be changed. Try again.',
-    AppMessage.authenticationFailed => 'Device unlock failed. Try again.',
-    AppMessage.authenticationLocked =>
-      'Too many unlock attempts. Unlock your phone, then try again.',
-    AppMessage.authenticationTimeout => 'Device unlock timed out. Try again.',
-    AppMessage.authenticationUnavailable =>
-      'Device unlock is unavailable. Check your device lock, then try again.',
     AppMessage.setupUnverified => 'Wallet setup could not be confirmed. Keep your recovery words and check this wallet before continuing.',
     AppMessage.establishedWalletMissing => 'The wallet on this phone is no longer available. Keep your recovery words before choosing a recovery option.',
     AppMessage.establishedProfileChanged => 'This phone’s wallet protection has changed. Keep your recovery words and check this wallet before continuing.',
     AppMessage.passphraseClosed => 'Passphrase wallet closed.',
     AppMessage.passphraseOpened => 'Passphrase wallet opened.',
     AppMessage.passphraseCancelled => 'Opening cancelled.',
-    AppMessage.passphraseAuthenticationCancelled => 'Device authentication was cancelled. The passphrase wallet was not opened.',
     AppMessage.passphraseExpired =>
       'Opening expired. Enter the passphrase again to start over.',
     AppMessage.passphraseUnavailable =>
@@ -51,8 +44,6 @@ abstract final class AppCopy {
     AppMessage.setupCancelled => 'Vault setup cancelled.',
     AppMessage.setupExpired =>
       'Setup time ran out. Start again in a private space.',
-    AppMessage.setupDenied =>
-      'Device authentication was denied. Your vault was not confirmed.',
     AppMessage.setupCleanupUncertain => 'This setup step could not be closed safely. Close and reopen the app before trying again.',
     AppMessage.setupIncomplete =>
       'Wallet setup did not finish. Check this wallet before trying again.',
@@ -67,8 +58,6 @@ abstract final class AppCopy {
     AppMessage.phraseInterrupted => 'Recovery words were hidden because the screen locked or you left Vizor Vault. View them again in a private place.',
     AppMessage.phraseScreenshotExposure => 'A screenshot may contain your recovery words. Delete it from Photos and Recently Deleted, then review recovery-word exposure.',
     AppMessage.custodyCleanupUncertain => 'This step could not be closed safely. Close and reopen the app before continuing.',
-    AppMessage.phraseDenied =>
-      'Device authentication was denied. Your recovery words were not shown.',
     AppMessage.phraseExpired =>
       'Recovery word viewing expired. Start again in a private space.',
     AppMessage.phraseUnavailable => 'Recovery words can’t be shown from this installation. Restore using your recovery words.',

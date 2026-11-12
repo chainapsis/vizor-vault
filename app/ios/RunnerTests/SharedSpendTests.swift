@@ -1999,12 +1999,9 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
-  func testRecoverableAuthenticationFailureRetainsOrdinaryAndBatchReviewForRetry() {
+  func testRecoverableCancellationRetainsOrdinaryAndBatchReviewForRetry() {
     onMain {
-      for (profile, recoverable): (UInt32, IOSVaultFailure) in [UInt32(1), 4].flatMap({ profile in
-        [IOSVaultFailure.authenticationCancelled, .authenticationFailed, .authenticationLocked,
-         .authenticationTimeout, .authenticationUnavailable].map { (profile, $0) }
-      }) {
+      for profile in [UInt32(1), 4] {
         let gate = IOSVaultStorageGate()
         var nativePhase = UInt32(1)
         var finishAttempts = 0
@@ -2031,7 +2028,7 @@ final class SharedSpendTests: XCTestCase {
             if finishAttempts == 1 {
               nativePhase = 5
               now = 110
-              completion(.failure(recoverable))
+              completion(.failure(.cancelled))
             } else {
               nativePhase = 8
               completion(.success((self.token(), IOSSharedSpendCanonicalResponse(
@@ -2077,7 +2074,7 @@ final class SharedSpendTests: XCTestCase {
         coordinator.finish(id: id, binding: approvalBinding) {
           firstFailure = $0.failure
         }
-        XCTAssertEqual(firstFailure, recoverable)
+        XCTAssertEqual(firstFailure, .cancelled)
         XCTAssertTrue(coordinator.hasOwner)
         XCTAssertEqual(events.last?["phase"] as? String, "review")
         XCTAssertFalse(events.contains { $0["phase"] as? String == "error" })
@@ -3108,10 +3105,9 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
-  func testSigningRoundTypedAuthenticationRetainsFrozenReviewForFreshRetry() {
+  func testSigningRoundCancellationRetainsFrozenReviewForFreshRetry() {
     onMain {
-      for failure in [IOSVaultFailure.authenticationCancelled, .authenticationFailed, .authenticationLocked,
-                      .authenticationTimeout, .authenticationUnavailable] {
+      for failure in [IOSVaultFailure.cancelled] {
       let id = String(repeating: "a", count: 64)
       let operationId = String(repeating: "ab", count: 32)
       let aliases = ["1", "2", "3", "4", "5", "6"].map {
@@ -3211,7 +3207,7 @@ final class SharedSpendTests: XCTestCase {
           retriedResponse = try? $0.get()
         }
       XCTAssertNil(finishFailure, "A fresh approval must reach its native finish callback")
-      XCTAssertEqual(finishDeadlines, [136, 136, 136], "Authentication retry retains the original absolute review bound")
+      XCTAssertEqual(finishDeadlines, [136, 136, 136], "Cancellation retry retains the original absolute review bound")
       redisplayRoundIndex = 1
       finishCompletion?(.success((roundReplay(42).response, roundLifetime(now: now))))
       XCTAssertNil(finishFailure)

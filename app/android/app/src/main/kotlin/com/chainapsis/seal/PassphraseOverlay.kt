@@ -93,7 +93,6 @@ internal class AndroidPassphraseOverlay(
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private var closing = false
     private var accepted = false
-    private var authenticationRetryReady = false
     private var finished: Result<Unit>? = null
     private val closeWaiters = mutableListOf<(Result<Unit>) -> Unit>()
 
@@ -163,8 +162,7 @@ internal class AndroidPassphraseOverlay(
     }
 
     private fun updateSubmitEnabled() {
-        // A credential-only retry uses retained native input, never the erased visible fields.
-        submit.isEnabled = !closing && (authenticationRetryReady || !accepted)
+        submit.isEnabled = !closing && !accepted
     }
 
     fun present(parent: ViewGroup) {
@@ -178,7 +176,7 @@ internal class AndroidPassphraseOverlay(
         NativeEntryMotion.showContent(this)
         requestApplyInsets()
         requestFocus()
-        coordinator.beginPassphrase(id, ::authenticationRetry) { result ->
+        coordinator.beginPassphrase(id) { result ->
             if (closing) return@beginPassphrase
             if (result.isSuccess) finish(Result.success(Unit), opened = true)
             else finish(Result.failure(result.exceptionOrNull() ?: VaultFailure(VaultFailureCode.NATIVE)))
@@ -223,7 +221,7 @@ internal class AndroidPassphraseOverlay(
                         accepted = true
                         updateSubmitEnabled()
                         setFieldsVisible(false)
-                        showStatus(resources.getString(R.string.native_passphrase_unlock))
+                        showStatus(resources.getString(R.string.native_passphrase_opening))
                     }
                     AndroidPassphraseSubmitResult.MISMATCH ->
                         showStatus(resources.getString(R.string.native_passphrase_mismatch), error = true)
@@ -248,29 +246,6 @@ internal class AndroidPassphraseOverlay(
             confirmationInput?.close()
             first.editableText.clear()
             confirmation.editableText.clear()
-        }
-    }
-
-    private fun authenticationRetry(code: VaultFailureCode) {
-        if (closing) return
-        accepted = true
-        authenticationRetryReady = true
-        updateSubmitEnabled()
-        setFieldsVisible(false)
-        showStatus(resources.getString(when (code) {
-            VaultFailureCode.DENIED -> R.string.native_passphrase_unlock_denied
-            VaultFailureCode.CANCELLED -> R.string.native_passphrase_unlock_cancelled
-            else -> VaultAuthPrompt.retryMessage(code)
-        }))
-        submit.visibility = View.VISIBLE
-        submit.setText(R.string.native_passphrase_unlock_retry)
-        submit.setOnClickListener {
-            if (!closing && coordinator.retryPassphraseAuthentication(id)) {
-                authenticationRetryReady = false
-                updateSubmitEnabled()
-                submit.visibility = View.INVISIBLE
-                showStatus(resources.getString(R.string.native_passphrase_unlock))
-            }
         }
     }
 

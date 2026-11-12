@@ -1,8 +1,5 @@
 import 'dart:convert';
 
-import 'app_copy.dart';
-import 'app_messages.dart';
-
 import '../../data/account_avatar.dart';
 import '../../data/app_appearance.dart';
 
@@ -115,7 +112,7 @@ abstract final class ModelCopy {
     VaultProblem problem,
   ) => switch (problem.kind) {
     VaultProblemKind.networkMismatch => 'Signing network mismatch',
-    VaultProblemKind.authenticationRequired => 'Wallet locked',
+    VaultProblemKind.passcodeRequired => 'Enter this wallet’s passcode',
     VaultProblemKind.unavailable => 'Storage could not be checked',
     VaultProblemKind.missing => 'Protected storage is missing',
     VaultProblemKind.corrupt => "Your wallet data didn't pass its check",
@@ -132,32 +129,7 @@ abstract final class ModelCopy {
     VaultProblem problem,
   ) => switch (problem.kind) {
     VaultProblemKind.networkMismatch => 'The selected network could not be verified. Close and reopen the app, then choose your network in Settings.',
-    VaultProblemKind.authenticationRequired => switch ((
-      problem.inspectionCode,
-      problem.entryInspectionCode,
-    )) {
-      (VaultInspectionCode.authenticationFailed, _) ||
-      (
-        _,
-        'vault_authentication_failed',
-      ) => AppCopy.message(AppMessage.authenticationFailed),
-      (VaultInspectionCode.authenticationLocked, _) ||
-      (
-        _,
-        'vault_authentication_locked',
-      ) => AppCopy.message(AppMessage.authenticationLocked),
-      (VaultInspectionCode.authenticationTimeout, _) ||
-      (
-        _,
-        'vault_authentication_timeout',
-      ) => AppCopy.message(AppMessage.authenticationTimeout),
-      (VaultInspectionCode.authenticationUnavailable, _) ||
-      (
-        _,
-        'vault_authentication_unavailable',
-      ) => AppCopy.message(AppMessage.authenticationUnavailable),
-      _ => 'Use your phone’s screen lock to open your wallet.',
-    },
+    VaultProblemKind.passcodeRequired => '',
     VaultProblemKind.unavailable when problem.requiresRestart =>
       'Close this app completely, then reopen it to check your wallet.',
     VaultProblemKind.unavailable =>

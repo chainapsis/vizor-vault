@@ -81,13 +81,14 @@ void main() {
       expect(lock.label, 'Lock wallet');
       expect(lock.showChevron, isFalse);
       expect(lock.onTap, isNotNull);
-      final protection = find.byWidgetPredicate(
+      final lockRow = find.byWidgetPredicate(
         (w) =>
             w is VaultListRow &&
-            w.semanticsIdentifier == VaultSemanticIds.settingsProtection,
+            w.semanticsIdentifier == VaultSemanticIds.settingsLockWallet,
       );
+      expect(find.text('Protected by'), findsNothing);
       final surface = find
-          .ancestor(of: protection, matching: find.byType(VaultSurface))
+          .ancestor(of: lockRow, matching: find.byType(VaultSurface))
           .first;
       expect(
         find.descendant(of: surface, matching: find.text('Change passcode')),

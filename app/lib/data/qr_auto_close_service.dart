@@ -40,8 +40,8 @@ abstract interface class QrAutoCloseService {
   Future<void> cancel(String id);
 }
 
-/// Native storage and its exact credential intent are authoritative. A lost
-/// reply is resolved by reading native state, never by replaying authorization.
+/// Native storage and its exact preference transaction are authoritative. A lost
+/// reply is resolved by reading native state, never by replaying a write.
 final class PlatformQrAutoCloseService implements QrAutoCloseService {
   static const _channel = MethodChannel('com.chainapsis.seal/native');
 

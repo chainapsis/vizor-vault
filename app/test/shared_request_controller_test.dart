@@ -1374,153 +1374,6 @@ void main() {
   });
 
   test(
-    'reservation alone cannot preserve signing across actual background',
-    () async {
-      final finish = Completer<Map<String, dynamic>>();
-      final value = rig(finishReply: finish);
-      await value.controller.start();
-      await value.scanReady();
-      await value.reviewReady();
-      final approval = value.controller.approve();
-      await value.flush();
-      expect(
-        value.controller.beginCredentialHandoff(value.id!, _foreign, 100000),
-        isTrue,
-      );
-      expect(value.controller.hasCredentialHandoff, isTrue);
-      expect(value.controller.hasLaunchedCredentialHandoff, isFalse);
-      value.controller.onLifecycle(AppLifecycleState.paused);
-      expect(
-        value.controller.markCredentialHandoffLaunched(
-          value.id!,
-          _foreign,
-          100000,
-        ),
-        isFalse,
-      );
-      finish.completeError(PlatformException(code: 'vault_cancelled'));
-      await approval;
-      await value.waitForClosed();
-      expect(value.controller.response, isNull);
-      expect(value.controller.hasLaunchedCredentialHandoff, isFalse);
-    },
-  );
-
-  test('exact launched credential evidence bridges only the expected signing pause', () async {
-    final finish = Completer<Map<String, dynamic>>();
-    final value = rig(finishReply: finish);
-    await value.controller.start();
-    await value.scanReady();
-    await value.reviewReady();
-    final approval = value.controller.approve();
-    await value.flush();
-    expect(
-      value.controller.beginCredentialHandoff(value.id!, _foreign, 100000),
-      isTrue,
-    );
-    expect(
-      value.controller.markCredentialHandoffLaunched(
-        _display,
-        _foreign,
-        100000,
-      ),
-      isFalse,
-    );
-    expect(
-      value.controller.markCredentialHandoffLaunched(
-        value.id!,
-        _display,
-        100000,
-      ),
-      isFalse,
-    );
-    value.controller.onLifecycle(AppLifecycleState.inactive);
-    expect(
-      value.controller.markCredentialHandoffLaunched(
-        value.id!,
-        _foreign,
-        90000,
-      ),
-      isTrue,
-    );
-    expect(
-      value.controller.markCredentialHandoffLaunched(
-        value.id!,
-        _foreign,
-        120000,
-      ),
-      isFalse,
-    );
-    value.controller.onLifecycle(AppLifecycleState.paused);
-    expect(value.controller.phase, RequestPhase.authorizing);
-    expect(value.controller.hasOwner, isTrue);
-    expect(value.controller.hasLaunchedCredentialHandoff, isTrue);
-    expect(
-      value.controller.endCredentialHandoff(
-        value.id!,
-        _foreign,
-        revoked: false,
-      ),
-      isTrue,
-    );
-    expect(value.controller.hasLaunchedCredentialHandoff, isFalse);
-    expect(
-      value.controller.markCredentialHandoffLaunched(
-        value.id!,
-        _foreign,
-        100000,
-      ),
-      isFalse,
-    );
-    value.controller.onLifecycle(AppLifecycleState.resumed);
-    finish.complete({
-      'version': 1,
-      'id': value.id!,
-      'phase': 'response',
-      'displayId': _display,
-      'frameCount': 2,
-      'lifetime': {'kind': 'timed', 'remainingMs': 1200},
-    });
-    await approval;
-    expect(value.controller.phase, RequestPhase.responded);
-  });
-
-  test(
-    'launched evidence cannot extend its original deadline and can tighten it',
-    () async {
-      for (final reported in [2000, 120000]) {
-        final clock = _Clock();
-        final finish = Completer<Map<String, dynamic>>();
-        final value = rig(clock: clock, finishReply: finish);
-        await value.controller.start();
-        await value.scanReady();
-        await value.reviewReady();
-        final approval = value.controller.approve();
-        await value.flush();
-        expect(
-          value.controller.beginCredentialHandoff(value.id!, _foreign, 100000),
-          isTrue,
-        );
-        expect(
-          value.controller.markCredentialHandoffLaunched(
-            value.id!,
-            _foreign,
-            reported,
-          ),
-          isTrue,
-        );
-        clock.advance(Duration(milliseconds: reported == 2000 ? 2001 : 100001));
-        expect(value.controller.hasLaunchedCredentialHandoff, isFalse);
-        value.controller.onLifecycle(AppLifecycleState.paused);
-        finish.completeError(PlatformException(code: 'vault_expired'));
-        await approval;
-        await value.waitForClosed();
-        expect(value.controller.response, isNull);
-      }
-    },
-  );
-
-  test(
     'scanReady alone stops scanning and binds the typed native review',
     () async {
       final value = rig();
@@ -2405,138 +2258,68 @@ void main() {
     },
   );
 
-  test('authentication cancellation restores the exact review and original deadline', () async {
-    final clock = _Clock();
-    final (service, controller) = fixtureController(now: clock.call);
-    var finishes = 0;
-    service.onFinish = (id, binding) async {
-      finishes++;
-      if (finishes == 1) {
-        throw const NativeFailure('authentication_cancelled');
-      }
-      return service.response(id, binding);
-    };
-
-    await controller.start();
-    final id = controller.operationId!;
-    service.emitScanReady(id);
-    await flush();
-    service.emitReview(id, remainingMs: 1500);
-    final review = controller.review;
-    clock.advance(const Duration(milliseconds: 400));
-
-    await controller.approve();
-
-    expect(controller.phase, RequestPhase.reviewing);
-    expect(controller.review, same(review));
-    expect(controller.remainingMs, 1100);
-    expect(controller.canApprove, isTrue);
-    expect(controller.hasOwner, isTrue);
-    expect(service.acknowledgements, isEmpty);
-
-    clock.advance(const Duration(milliseconds: 100));
-    await controller.approve();
-
-    expect(finishes, 2);
-    expect(controller.phase, RequestPhase.responded);
-    expect(controller.response, isNotNull);
-  });
-
-  for (final (code, expectedMessage) in const [
-    (
-      'authentication_failed',
-      SharedRequestController.authenticationFailedMessage,
-    ),
-    (
-      'authentication_locked',
-      SharedRequestController.authenticationLockedMessage,
-    ),
-    (
-      'authentication_timeout',
-      SharedRequestController.authenticationTimeoutMessage,
-    ),
-    (
-      'authentication_unavailable',
-      SharedRequestController.authenticationUnavailableMessage,
-    ),
-  ]) {
-    test(
-      '$code retains its bounded support code on terminal failure',
-      () async {
-        final (service, controller) = fixtureController();
-        await controller.start();
-        final id = controller.operationId!;
-        service.emitError(id, code);
-        await flush();
-        expect(controller.responseFailureCode, code);
-        expect(controller.hasOwner, isFalse);
-        expect(controller.review, isNull);
-        expect(controller.response, isNull);
-      },
-    );
-
-    test(
-      '$code restores the exact review with visible retry guidance',
-      () async {
-        final clock = _Clock();
-        final (service, controller) = fixtureController(now: clock.call);
-        var finishes = 0;
-        service.onFinish = (id, binding) async {
-          if (++finishes == 1) throw NativeFailure(code);
-          return service.response(id, binding);
-        };
-
-        await controller.start();
-        final id = controller.operationId!;
-        service.emitScanReady(id);
-        await flush();
-        service.emitReview(id, remainingMs: 1500);
-        final review = controller.review;
-        clock.advance(const Duration(milliseconds: 400));
-
-        await controller.approve();
-
-        expect(controller.phase, RequestPhase.reviewing);
-        expect(controller.review, same(review));
-        expect(controller.message, expectedMessage);
-        expect(controller.remainingMs, 1100);
-        expect(controller.canApprove, isTrue);
-        expect(controller.hasOwner, isTrue);
-        expect(service.acknowledgements, isEmpty);
-
-        await controller.approve();
-        expect(finishes, 2);
-        expect(controller.phase, RequestPhase.responded);
-        expect(controller.response, isNotNull);
-      },
-    );
-  }
-
   test(
-    'authentication timeout after the review deadline reports expiry',
+    'approval cancellation restores the exact review and original deadline',
     () async {
       final clock = _Clock();
       final (service, controller) = fixtureController(now: clock.call);
-      service.onFinish = (_, _) async {
-        clock.advance(const Duration(milliseconds: 1200));
-        throw const NativeFailure('authentication_timeout');
+      var finishes = 0;
+      service.onFinish = (id, binding) async {
+        finishes++;
+        if (finishes == 1) {
+          throw const NativeFailure('cancelled');
+        }
+        return service.response(id, binding);
       };
 
       await controller.start();
       final id = controller.operationId!;
       service.emitScanReady(id);
       await flush();
-      service.emitReview(id, remainingMs: 1000);
+      service.emitReview(id, remainingMs: 1500);
+      final review = controller.review;
+      clock.advance(const Duration(milliseconds: 400));
 
       await controller.approve();
-      await flush();
 
-      expect(controller.phase, RequestPhase.idle);
-      expect(controller.review, isNull);
-      expect(controller.message, SharedRequestController.expiredMessage);
-      expect(controller.hasOwner, isFalse);
+      expect(controller.phase, RequestPhase.reviewing);
+      expect(controller.review, same(review));
+      expect(controller.remainingMs, 1100);
+      expect(controller.canApprove, isTrue);
+      expect(controller.hasOwner, isTrue);
+      expect(service.acknowledgements, isEmpty);
+
+      clock.advance(const Duration(milliseconds: 100));
+      await controller.approve();
+
+      expect(finishes, 2);
+      expect(controller.phase, RequestPhase.responded);
+      expect(controller.response, isNotNull);
     },
   );
+
+  test('approval expiry after the review deadline reports expiry', () async {
+    final clock = _Clock();
+    final (service, controller) = fixtureController(now: clock.call);
+    service.onFinish = (_, _) async {
+      clock.advance(const Duration(milliseconds: 1200));
+      throw const NativeFailure('expired');
+    };
+
+    await controller.start();
+    final id = controller.operationId!;
+    service.emitScanReady(id);
+    await flush();
+    service.emitReview(id, remainingMs: 1000);
+
+    await controller.approve();
+    await flush();
+
+    expect(controller.phase, RequestPhase.idle);
+    expect(controller.review, isNull);
+    expect(controller.message, SharedRequestController.expiredMessage);
+    expect(controller.hasOwner, isFalse);
+  });
 
   test(
     'response failure visibility fences identity and bounds support fields',

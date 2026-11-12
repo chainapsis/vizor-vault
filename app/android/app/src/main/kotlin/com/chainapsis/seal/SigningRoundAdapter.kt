@@ -15,6 +15,7 @@ internal interface SigningRoundNative {
     fun hidden(hidden: ByteArray): ByteArray
     fun review(review: ByteArray): ByteArray
     fun approve(review: ByteArray, binding: ByteArray, terminal: ByteArray): ByteArray
+    fun rollback(lease: ByteArray): ByteArray
     fun redisplay(display: ByteArray, acknowledgement: ByteArray): ByteArray
     fun responseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int): ByteArray
     fun cancel(scan: ByteArray): Int
@@ -29,6 +30,7 @@ internal object DirectSigningRoundNative : SigningRoundNative {
     override fun hidden(hidden: ByteArray) = NativeBridge.roundAcknowledgeHidden(hidden)
     override fun review(review: ByteArray) = NativeBridge.vaultRoundReview(review)
     override fun approve(review: ByteArray, binding: ByteArray, terminal: ByteArray) = NativeBridge.roundApproveObserved(review, binding, terminal)
+    override fun rollback(lease: ByteArray) = NativeBridge.roundRollback(lease)
     override fun redisplay(display: ByteArray, acknowledgement: ByteArray) = NativeBridge.roundRedisplay(display, acknowledgement)
     override fun responseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int) = NativeBridge.roundResponseFrame(display, acknowledgement, index)
     override fun cancel(scan: ByteArray) = NativeBridge.roundCancelIntake(scan)
@@ -72,7 +74,7 @@ internal class AndroidSigningRoundAdapter(
     }
     private class Review(
         val id: String, val handle: ByteArray, val retire: ByteArray,
-        val binding: ByteArray, val prior: Boolean, val lifetime: AndroidQrLifetime, val roundIndex: Long,
+        val binding: ByteArray, val prior: Boolean, var lifetime: AndroidQrLifetime, val roundIndex: Long,
         val prefix: String, val itemCount: Int, val canonicalBytes: Int, val frameCount: Int,
     ) {
         fun erase() { handle.fill(0); retire.fill(0); binding.fill(0) }
@@ -419,7 +421,11 @@ internal class AndroidSigningRoundAdapter(
         if (!approvalPresentationClear(id)) return completion(failure(VaultFailureCode.BUSY))
         val current = operation?.takeIf { it.id == id && it.phase == Phase.REVIEW }
         val review = current?.review?.takeIf { it.id == reviewId && it.binding.hex() == binding }
-        if (current == null || review == null || !live(current, review.lifetime)) return completion(failure(VaultFailureCode.CANCELLED))
+        if (current == null || review == null) return completion(failure(VaultFailureCode.CANCELLED))
+        if (!live(current, review.lifetime)) {
+            terminate(id) { completion(failure(VaultFailureCode.CANCELLED)) }
+            return
+        }
         val approved = runCatching {
             val packet = native.approve(review.handle, review.binding, current.terminal!!)
             try {
@@ -439,6 +445,31 @@ internal class AndroidSigningRoundAdapter(
                 if (operation !== current || current.phase != Phase.AUTH || current.review !== review) {
                     result.getOrNull()?.fill(0); completion(failure(VaultFailureCode.CANCELLED)); return@synchronized
                 }
+                val failure = (result.exceptionOrNull() as? VaultFailure)?.code
+                if (failure == VaultFailureCode.CANCELLED && live(current, review.lifetime)) {
+                    val rolledBack = runCatching {
+                        val packet = native.rollback(lease)
+                        try {
+                            requirePacket(packet, 12)
+                            val value = ByteBuffer.wrap(packet)
+                            value.position(4)
+                            tighten(review.lifetime, lifetime(value.int, value.int))
+                        } finally {
+                            packet.fill(0)
+                        }
+                    }
+                    if (rolledBack.isSuccess) {
+                        review.lifetime = rolledBack.getOrThrow()
+                        current.lease?.fill(0)
+                        current.lease = null
+                        current.phase = Phase.REVIEW
+                        arm(current)
+                        completion(Result.failure(checkNotNull(result.exceptionOrNull())))
+                    } else {
+                        terminate(id) { completion(Result.failure(rolledBack.exceptionOrNull()!!)) }
+                    }
+                    return@synchronized
+                }
                 val replied = result.mapCatching { bytes ->
                     try {
                         if (bytes.size != 72) fail(VaultFailureCode.NATIVE)
@@ -453,19 +484,7 @@ internal class AndroidSigningRoundAdapter(
                     } finally { bytes.fill(0) }
                 }
                 if (replied.isFailure) {
-                    val code = (replied.exceptionOrNull() as? VaultFailure)?.code
-                    if (code?.isRecoverableAuthenticationOutcome() == true && live(current, review.lifetime)) {
-                        current.lease?.fill(0)
-                        current.lease = null
-                        current.phase = Phase.REVIEW
-                        arm(current)
-                        completion(replied)
-                    }
-                    else {
-                        val terminal: Result<Map<String, Any?>> = if (code?.isRecoverableAuthenticationOutcome() == true)
-                            failure(if (!foreground()) VaultFailureCode.INACTIVE else VaultFailureCode.EXPIRED) else replied
-                        terminate(id) { completion(terminal) }
-                    }
+                    terminate(id) { completion(replied) }
                 } else {
                     protected.cancel { cleanup ->
                         if (cleanup.isFailure) { fault = true; terminate(id) { completion(failure(VaultFailureCode.STORAGE)) } }

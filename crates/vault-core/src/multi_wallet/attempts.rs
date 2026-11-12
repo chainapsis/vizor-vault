@@ -27,6 +27,7 @@ pub struct Clock {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AttemptKind {
     Unlock,
+    Reauthorize,
     Duplicate,
     Change,
     Delete,
@@ -149,8 +150,8 @@ impl AttemptBudget {
         Ok(())
     }
 
-    /// Call only AFTER OS authentication. Persist the resulting checkpoint before using the permit.
-    /// An OS cancellation before this call costs no guess. A crash after reservation costs one.
+    /// Call only after a complete PIN submission, then durably persist before probing.
+    /// Closing the keypad before submission costs no guess. A crash after reservation costs one.
     pub fn begin(
         &mut self,
         kind: AttemptKind,

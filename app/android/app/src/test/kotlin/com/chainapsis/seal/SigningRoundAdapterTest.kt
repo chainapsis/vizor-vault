@@ -49,6 +49,7 @@ internal class RoundNativeFake : SigningRoundNative {
     var terminals = 0
     var terminalStatus = 0
     var approvals = 0
+    var rollbacks = 0
     var displays = 0
     var lifetimeKind = AndroidQrLifetime.TIMED_TAG
     var remaining = 60_000
@@ -83,6 +84,10 @@ internal class RoundNativeFake : SigningRoundNative {
     override fun approve(review: ByteArray, binding: ByteArray, terminal: ByteArray): ByteArray {
         approvals++; assertArrayEquals(this.binding, binding); assertArrayEquals(this.terminal, terminal)
         return packet(ByteArray(32) { 8 }, number(lifetimeKind), number(remaining))
+    }
+    override fun rollback(lease: ByteArray): ByteArray {
+        rollbacks++
+        return packet(number(lifetimeKind), number(remaining))
     }
     override fun redisplay(display: ByteArray, acknowledgement: ByteArray): ByteArray {
         displays++; assertArrayEquals(pair.copyOfRange(0, 32), display); assertArrayEquals(pair.copyOfRange(32, 64), acknowledgement)
@@ -682,6 +687,53 @@ class SigningRoundAdapterTest {
         }
     }
 
+    @Test fun `pin cancellation restores exact canonical review for same binding retry`() {
+        val f = Fixture()
+        val review = f.reviewed()
+        f.protected.failure = VaultFailureCode.CANCELLED
+        var cancelled: Result<Map<String, Any?>>? = null
+
+        f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) {
+            cancelled = it
+        }
+        f.scheduler.drain()
+
+        assertEquals(VaultFailureCode.CANCELLED, (cancelled!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.coordinator.hasOwner)
+        assertEquals(0, f.native.terminals)
+        assertEquals(1, f.native.rollbacks)
+
+        f.protected.failure = null
+        var retried: Result<Map<String, Any?>>? = null
+        f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) {
+            retried = it
+        }
+
+        assertTrue(retried!!.isSuccess)
+        assertEquals(2, f.native.approvals)
+        assertEquals(2, f.protected.reads)
+        assertEquals(0, f.native.terminals)
+        assertEquals(1, f.native.rollbacks)
+    }
+
+    @Test fun `real background during pin cancellation still retires canonical round`() {
+        val f = Fixture()
+        val review = f.reviewed()
+        f.protected.failure = VaultFailureCode.CANCELLED
+        f.foreground = false
+        var cancelled: Result<Map<String, Any?>>? = null
+
+        f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) {
+            cancelled = it
+        }
+        f.scheduler.drain()
+
+        assertEquals(VaultFailureCode.CANCELLED, (cancelled!!.exceptionOrNull() as VaultFailure).code)
+        assertFalse(f.coordinator.hasOwner)
+        assertEquals(1, f.native.terminals)
+        assertEquals(0, f.native.rollbacks)
+    }
+
     @Test fun `thirty three frame projection is refused before approval`() {
         val f = Fixture()
         f.native.responseCount = 33
@@ -855,24 +907,6 @@ class SigningRoundAdapterTest {
         }
     }
 
-    @Test fun `same review is retained after explicit authentication cancellation`() {
-        for (code in listOf(VaultFailureCode.AUTHENTICATION_CANCELLED, VaultFailureCode.AUTHENTICATION_FAILED,
-            VaultFailureCode.AUTHENTICATION_LOCKED, VaultFailureCode.AUTHENTICATION_TIMEOUT,
-            VaultFailureCode.AUTHENTICATION_UNAVAILABLE)) {
-            val f = Fixture()
-            val review = f.reviewed()
-            f.protected.failure = code
-            var first: Result<Map<String, Any?>>? = null
-            f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { first = it }
-            assertEquals(code, (first!!.exceptionOrNull() as VaultFailure).code)
-            f.protected.failure = null
-            var second: Result<Map<String, Any?>>? = null
-            f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { second = it }
-            assertTrue(second!!.isSuccess)
-            assertEquals(2, f.protected.reads)
-            assertEquals(2, f.native.approvals)
-        }
-    }
 
     @Test fun `expanded round receive progress remains distinct from generic scans`() {
         for ((unique, expected, valid) in listOf(Triple(512, 180, true), Triple(513, 180, false), Triple(512, 181, false))) {

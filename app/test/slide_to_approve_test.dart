@@ -118,7 +118,7 @@ void main() {
         home: Scaffold(
           bottomNavigationBar: ReviewApprovalDock(
             binding: 'waiting-review',
-            progressLabel: 'Confirm with your screen lock',
+            progressLabel: 'Enter this wallet’s passcode',
             progressDescription: 'Approving shielding: 0.002 ZEC',
             enabled: false,
             onCompleted: () => fail('progress cannot approve'),
@@ -129,7 +129,7 @@ void main() {
     );
     expect(find.byType(SlideToApprove), findsNothing);
     expect(
-      find.text('Confirm with your screen lock').hitTestable(),
+      find.text('Enter this wallet’s passcode').hitTestable(),
       findsOneWidget,
     );
     expect(find.byType(CircularProgressIndicator), findsOneWidget);

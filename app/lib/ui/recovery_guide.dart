@@ -11,7 +11,6 @@ import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'vault_problem.dart';
 import 'vault_problem_details.dart';
-import 'unlock_help_screen.dart';
 import 'vault_semantic_ids.dart';
 import 'vault_identified_semantics.dart';
 import 'vault_icon.dart';
@@ -24,9 +23,6 @@ class RecoveryGuide extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (controller.recoveryTopic == RecoveryTopic.unlockHelp) {
-      return UnlockHelpScreen(controller: controller);
-    }
     final exposure = controller.recoveryTopic == RecoveryTopic.phraseExposure;
     final steps = exposure
         ? const [

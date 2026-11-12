@@ -355,11 +355,9 @@ final class IOSVaultReviewScan {
     finishAcknowledged(current)
   }
 
-  func interrupt(protectedReadHandoff: Bool = false) {
+  func interrupt() {
     precondition(Thread.isMainThread)
     guard let current = operation else { return }
-    if (current.phase == .preparing || current.phase == .authorizing), protectedReadHandoff,
-       current.lifetime.failure(now: now()) == nil { return }
     retire(current, reason: current.lifetime.failure(now: now()) ?? .cancelled)
   }
 

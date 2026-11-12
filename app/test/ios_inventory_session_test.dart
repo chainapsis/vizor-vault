@@ -123,7 +123,7 @@ void main() {
       ),
     );
     await app.refreshInventory();
-    expect(app.storageProblem.title, 'Wallet locked');
+    expect(app.storageProblem.title, 'Enter this wallet’s passcode');
     expect(app.storageProblem.entryInspectionCode, 'vault_denied');
     expect(
       app.storageProblem.entryInspectionDiagnostic?.phase,
@@ -160,7 +160,7 @@ void main() {
         'inspectionCode': 'IOS-K03',
       });
       await app.refreshInventory();
-      expect(app.storageProblem.title, 'Wallet locked');
+      expect(app.storageProblem.title, 'Enter this wallet’s passcode');
       expect(app.storageProblem.entryInspectionCode, 'IOS-K03');
       expect(app.storageProblem.inspectionCode, isNull);
 
@@ -306,7 +306,7 @@ void main() {
     phrase.onLaunch = () => Future.error(const NativeFailure('vault_denied'));
     await app.launchPhraseView();
     expect(phrase.launches, hasLength(1));
-    expect(AppCopy.optional(app.phraseMessage), contains('denied'));
+    expect(app.phraseMessage, AppMessage.phraseIncompleteActive);
     await app.closePhraseView();
     expect(app.stage, AppStage.shell);
     expect(vault.inspections, 2);
@@ -330,7 +330,7 @@ void main() {
         vault.onInspect = () async => throw NativeFailure(failure);
         await app.refreshInventory();
         expect(app.stage, AppStage.storageBlocked);
-        expect(app.storageProblem.title, 'Wallet locked');
+        expect(app.storageProblem.title, 'Enter this wallet’s passcode');
         expect(vault.authenticatedInspections, 1);
 
         app.onLifecycle(AppLifecycleState.inactive);
@@ -372,9 +372,7 @@ void main() {
       final entry = app.refreshInventory();
       await Future<void>.delayed(Duration.zero);
       app.onLifecycle(AppLifecycleState.hidden);
-      metadata.completeError(
-        const NativeFailure('vault_authentication_required'),
-      );
+      metadata.completeError(const NativeFailure('vault_unavailable'));
       await entry;
       expect(vault.authenticatedInspections, 0);
       expect(app.hasLockedVault, isFalse);

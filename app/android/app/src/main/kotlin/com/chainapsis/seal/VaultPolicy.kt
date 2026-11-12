@@ -4,8 +4,6 @@ internal enum class VaultFailureCode {
     PASSCODE_MISMATCH, PASSCODE_UNAVAILABLE, PASSCODE_DELAYED, WALLET_FULL,
     BACKUP_EXHAUSTED, RECOVERY_INTERRUPTED, PHRASE_INTERRUPTED,
     INACTIVE, BUSY, CANCELLED, EXPIRED, DENIED, UNAVAILABLE,
-    AUTHENTICATION_REQUIRED, AUTHENTICATION_CANCELLED,
-    AUTHENTICATION_FAILED, AUTHENTICATION_LOCKED, AUTHENTICATION_TIMEOUT, AUTHENTICATION_UNAVAILABLE,
     ALREADY_EXISTS, MISSING, CORRUPT, CUSTODY_MISSING, CUSTODY_CORRUPT, STORAGE, NATIVE,
     RESOURCE_LIMIT, UNSUPPORTED_ADDRESS, CONSENSUS_BRANCH_EXPIRY,
     UNSUPPORTED_REQUEST, UNSUPPORTED_VERSION, ROUND_CONTINUATION_UNAVAILABLE, SCAN_PURPOSE_REQUEST_NOT_ALLOWED,
@@ -15,25 +13,6 @@ internal enum class VaultFailureCode {
     INVALID_INPUT,
     BINDING_MISMATCH,
     SIGNING_FAILED,
-}
-
-internal fun VaultFailureCode.isAuthenticationRetryable(): Boolean = this in setOf(
-    VaultFailureCode.CANCELLED, VaultFailureCode.DENIED,
-    VaultFailureCode.AUTHENTICATION_CANCELLED, VaultFailureCode.AUTHENTICATION_FAILED,
-    VaultFailureCode.AUTHENTICATION_LOCKED, VaultFailureCode.AUTHENTICATION_TIMEOUT,
-    VaultFailureCode.AUTHENTICATION_UNAVAILABLE,
-)
-
-internal fun VaultFailureCode.isRecoverableAuthenticationOutcome(): Boolean = this in setOf(
-    VaultFailureCode.AUTHENTICATION_CANCELLED, VaultFailureCode.AUTHENTICATION_FAILED,
-    VaultFailureCode.AUTHENTICATION_LOCKED, VaultFailureCode.AUTHENTICATION_TIMEOUT,
-    VaultFailureCode.AUTHENTICATION_UNAVAILABLE,
-)
-
-internal fun VaultFailureCode.authenticationOutcome(): VaultFailureCode = when (this) {
-    VaultFailureCode.CANCELLED -> VaultFailureCode.AUTHENTICATION_CANCELLED
-    VaultFailureCode.DENIED -> VaultFailureCode.AUTHENTICATION_FAILED
-    else -> this
 }
 
 // Stable codes only: provider exception messages can contain private metadata.
@@ -70,29 +49,17 @@ internal data class VaultKeyObservation(
     val onBodyReuse: Boolean,
 )
 
-private const val DOCUMENTED_AUTH_PER_USE_VALIDITY_SECONDS = -1
-private const val KEYSTORE2_AUTH_PER_USE_VALIDITY_SECONDS = 0
-
-// KeyInfo documents -1; Keystore2 reports 0 when no auth timeout is present.
-// Neither representation authorizes reuse for a positive duration.
-internal fun isPerUseAuthenticationValidity(seconds: Int?): Boolean =
-    seconds == DOCUMENTED_AUTH_PER_USE_VALIDITY_SECONDS ||
-        seconds == KEYSTORE2_AUTH_PER_USE_VALIDITY_SECONDS
-
 internal object AndroidVaultPolicy {
     // Constants match KeyProperties; keeping this predicate free of Android
     // calls lets JVM tests exercise the same production acceptance rules.
-    const val AUTHENTICATION_TYPES = 1
     const val PURPOSES = 1 or 2
 
     fun accepts(profile: AndroidVaultProfile, key: VaultKeyObservation): Boolean =
         key.apiLevel >= 31 && key.securityLevel == profile.keyLevel &&
             key.keySize == 256 && key.purposes == PURPOSES &&
             key.blockModes == setOf("GCM") && key.encryptionPaddings == setOf("NoPadding") &&
-            key.generated && key.nonExportable && key.authenticationRequired &&
-            key.authenticationTypes == AUTHENTICATION_TYPES &&
-            isPerUseAuthenticationValidity(key.authenticationValiditySeconds) &&
-            key.hardwareAuthentication &&
+            key.generated && key.nonExportable && !key.authenticationRequired &&
+            key.authenticationTypes == 0 && !key.hardwareAuthentication &&
             !key.onBodyReuse
 }
 

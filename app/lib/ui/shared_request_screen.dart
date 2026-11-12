@@ -726,18 +726,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                             ),
                                           ),
                                         ] else if (showingReview) ...[
-                                          if (_authenticationRecoveryMessage(
-                                                controller.message,
-                                              )
-                                              case final authenticationMessage?) ...[
-                                            VaultNotice(
-                                              tone: VaultNoticeTone.caution,
-                                              title: controllerMessageText(
-                                                authenticationMessage,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 16),
-                                          ],
                                           if (roundLabel != null ||
                                               (roundReview?.isPayment == true &&
                                                   roundReview!
@@ -944,7 +932,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                           '$id:${frozen.binding.toChannelValue().values.join(':')}:${controller.approvalAttempt}',
                       enabled: presentationReady && controller.canApprove,
                       progressLabel: authorizing
-                          ? ScreenCopy.confirmWithScreenLock
+                          ? ScreenCopy.enterWalletPasscode
                           : null,
                       progressDescription: authorizing
                           ? pendingDescription
@@ -1062,15 +1050,6 @@ bool _needsNewPreparation(SharedRequestController controller) =>
     }.contains(controller.message) ||
     controller.signedResponseExpired;
 
-ControllerMessage? _authenticationRecoveryMessage(ControllerMessage? message) =>
-    switch (message?.code) {
-      ControllerMessageCode.signingAuthenticationFailed ||
-      ControllerMessageCode.signingAuthenticationLocked ||
-      ControllerMessageCode.signingAuthenticationTimeout ||
-      ControllerMessageCode.signingAuthenticationUnavailable => message,
-      _ => null,
-    };
-
 ({VaultGlyph icon, String title}) _requestStatusPresentation(
   SharedRequestController controller, {
   required bool refusal,
@@ -1178,7 +1157,7 @@ class _ReviewPhaseSemantics extends StatelessWidget {
     final announcement = switch (phase) {
       RequestPhase.verifying => ScreenCopy.verifyingRequestAnnouncement,
       RequestPhase.reviewing => ScreenCopy.reviewReadyAnnouncement,
-      RequestPhase.authorizing => ScreenCopy.authenticationAnnouncement,
+      RequestPhase.authorizing => ScreenCopy.enterWalletPasscode,
       RequestPhase.responded => ScreenCopy.signedResponseAnnouncement,
       _ => null,
     };

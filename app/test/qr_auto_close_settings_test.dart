@@ -271,47 +271,48 @@ void main() {
     },
   );
 
-  testWidgets('denied automatic closing uses screen-lock language', (
-    tester,
-  ) async {
-    final signer = VaultController(CustodyObservationNative());
-    final preference = _Preference(true, outcome: QrAutoCloseOutcome.denied);
-    final app = AppController(
-      signer,
-      vaultService: MemoryVaultService(
-        state: VaultState.locked,
-        profile: 'android-strongbox',
-      ),
-      networkService: RemovalNetworkService(),
-      passphraseService: PassphraseFake(),
-      qrAutoCloseService: preference,
-      accountDisplayNameStore: _Names(),
-    );
-    addTearDown(() {
-      app.dispose();
-      signer.dispose();
-    });
-    await app.refreshInventory();
-    await app.qrAutoClose.load();
-    app.selectSection(AppSection.settings);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: ProductShell(controller: app),
-      ),
-    );
-    final control = find.byKey(const ValueKey('qr-auto-close-switch'));
-    await tester.scrollUntilVisible(control, 180);
-    await tester.tap(control);
-    await tester.pump(const Duration(milliseconds: 300));
+  testWidgets(
+    'a denied preference write retains authoritative state without OS guidance',
+    (tester) async {
+      final signer = VaultController(CustodyObservationNative());
+      final preference = _Preference(true, outcome: QrAutoCloseOutcome.denied);
+      final app = AppController(
+        signer,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        ),
+        networkService: RemovalNetworkService(),
+        passphraseService: PassphraseFake(),
+        qrAutoCloseService: preference,
+        accountDisplayNameStore: _Names(),
+      );
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await app.refreshInventory();
+      await app.qrAutoClose.load();
+      app.selectSection(AppSection.settings);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
+      );
+      final control = find.byKey(const ValueKey('qr-auto-close-switch'));
+      await tester.scrollUntilVisible(control, 180);
+      await tester.tap(control);
+      await tester.pump(const Duration(milliseconds: 300));
 
-    expect(
-      find.text('Use your screen lock to turn automatic closing off.'),
-      findsOneWidget,
-    );
-    expect(
-      find.text('Unlock your phone to turn automatic closing off.'),
-      findsNothing,
-    );
-  });
+      expect(
+        find.text('Use your screen lock to turn automatic closing off.'),
+        findsNothing,
+      );
+      expect(
+        find.text('Unlock your phone to turn automatic closing off.'),
+        findsNothing,
+      );
+    },
+  );
 }

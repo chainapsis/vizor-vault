@@ -57,7 +57,7 @@ void main() {
         addTearDown(rig.dispose);
         if (scene == 'auth-unavailable') {
           rig.vault.onEntry = () async =>
-              throw const NativeFailure('vault_authentication_unavailable');
+              throw const NativeFailure('vault_unavailable');
         }
         await rig.app.refreshInventory();
         switch (scene) {

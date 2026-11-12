@@ -665,10 +665,10 @@ class RecoveryInstrumentation : Instrumentation() {
                 activity.beginRestore()
             }
             enterAndRestore(activity)
-            await { activity.testAuth.dialog?.isShowing == true }
+            await { activity.testAuth.overlay?.isShown == true }
             mainNow {
                 activity.testKeys.cleanupNoop = true
-                activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
+                activity.testAuth.overlay!!.close()
             }
             await { activity.recoveryResult != null }
             mainNow {
@@ -936,7 +936,6 @@ class RecoveryInstrumentation : Instrumentation() {
             awaitFlutterActions(FlutterControlId.SETTINGS_NETWORK)
             clickFlutter(FlutterControlId.SETTINGS_NETWORK)
             clickFlutter(FlutterControlId.SETTINGS_NETWORK_TESTNET_OPTION)
-            allow(activity)
             await { NativeBridge.signerNetwork() == fixtureNetworkTarget }
             awaitFlutterScreen(FlutterScreenId.SETTINGS)
             scrollFlutterToTop()
@@ -1700,7 +1699,7 @@ class RecoveryInstrumentation : Instrumentation() {
             mainNow { activity.setSigningFaultStage(E2EProtectedStage.REVIEW) }
             scrollFlutterToTop()
             clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-            await { activity.testAuth.dialog?.isShowing == true }
+            await { activity.testAuth.overlay?.isShown == true }
 
             if (scenario == SigningFaultScenario.REVIEW_AUTH_DENIED) {
                 deny(activity)
@@ -1728,7 +1727,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
             when (scenario) {
                 SigningFaultScenario.SIGN_AUTH_DENIED -> {
-                    await { activity.testAuth.dialog?.isShowing == true }
+                    await { activity.testAuth.overlay?.isShown == true }
                     deny(activity)
                     val message = "Signing was not approved. Scan a new request when you are ready."
                     awaitFlutter(message)
@@ -1748,7 +1747,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     ))
                 }
                 SigningFaultScenario.CUSTODY_CORRUPT_AT_SIGN -> {
-                    await { activity.testAuth.dialog?.isShowing == true }
+                    await { activity.testAuth.overlay?.isShown == true }
                     allow(activity)
                     val message = "Your wallet data didn't pass its check"
                     awaitFlutter(message)
@@ -1759,7 +1758,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     ))
                 }
                 SigningFaultScenario.RESPONSE_RENDER_REJECTED -> {
-                    await { activity.testAuth.dialog?.isShowing == true }
+                    await { activity.testAuth.overlay?.isShown == true }
                     allow(activity)
                     val message = "Signed response unavailable. Check your wallet app before signing again."
                     awaitFlutter(message)
@@ -1770,7 +1769,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     ))
                 }
                 SigningFaultScenario.CONSUMED_LEASE_REPLAY -> {
-                    await { activity.testAuth.dialog?.isShowing == true }
+                    await { activity.testAuth.overlay?.isShown == true }
                     allow(activity)
                     awaitFlutterScreenText(FlutterScreenId.RESPONSE, "Show to your wallet app")
                     clickFlutter(FlutterControlId.RESPONSE_DONE)
@@ -1782,7 +1781,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     ))
                 }
                 SigningFaultScenario.BACKGROUND_HELD_SIGN_COMPLETION -> {
-                    await { activity.testAuth.dialog?.isShowing == true }
+                    await { activity.testAuth.overlay?.isShown == true }
                     allow(activity)
                     await { activity.signingFaultControl.finishResponsesHeld.get() == 1 }
                     signingFaultStoppedActivity.set(null)
@@ -1822,13 +1821,13 @@ class RecoveryInstrumentation : Instrumentation() {
                     mainNow { activity.setSigningFaultStage(E2EProtectedStage.REVIEW) }
                     scrollFlutterToTop()
                     clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-                    await { activity.testAuth.dialog?.isShowing == true }
+                    await { activity.testAuth.overlay?.isShown == true }
                     val replacementBefore = activity.signingFaultRuntimeDiagnostic()
                     check(mainNowResult { original.testAuth.dispatchSavedSigningSuccess() })
                     waitForIdleSync()
                     val replacementAfter = activity.signingFaultRuntimeDiagnostic()
                     val oldCompletionAffectedReplacement =
-                        activity.testAuth.dialog?.isShowing != true ||
+                        activity.testAuth.overlay?.isShown != true ||
                             replacementAfter.getInt("requestOwnersAfter") != replacementBefore.getInt("requestOwnersAfter") ||
                             replacementAfter.getString("ownerPhase") != replacementBefore.getString("ownerPhase")
                     check(!oldCompletionAffectedReplacement)
@@ -1848,7 +1847,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     ))
                 }
                 SigningFaultScenario.EXPIRED_HELD_SIGN_COMPLETION -> {
-                    await { activity.testAuth.dialog?.isShowing == true }
+                    await { activity.testAuth.overlay?.isShown == true }
                     allow(activity)
                     await { activity.signingFaultControl.finishResponsesHeld.get() == 1 }
                     val heldAt = checkNotNull(activity.signingFaultControl.heldAtElapsedMs)
@@ -2311,7 +2310,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutter("Connect a wallet app")
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.dialog?.isShowing != true)
+        check(activity.testAuth.overlay?.isShown != true)
         stage = "signing-round account QR image and hide action"
         val accountQr = Regex(
             "Account QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with your wallet app\\.",
@@ -2428,6 +2427,14 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "signing-round ${fixture.case} round ${fixture.round}${if (replay) " replay" else ""}"
         val reads = E2EVaultKeys.protectedReads.get()
         val auth = activity.testAuth.snapshot().length()
+        val selectedPayloadReads = activity.selectedPayloadReads.get()
+        fun presentedPasscodes(): Int {
+            val events = activity.testAuth.snapshot()
+            return (0 until events.length()).count {
+                events.getJSONObject(it).getString("event") == "presented"
+            }
+        }
+        val passcodePrompts = presentedPasscodes()
         activity.twoAppRequestFrames = fixture.frames
         scrollFlutterToTop()
         clickFlutter(
@@ -2495,8 +2502,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 awaitFlutter("Request ${fixture.round + 1} of 2")
             }
             if (assertReviewHasNoAuthorization) {
-                check(E2EVaultKeys.protectedReads.get() == reads)
-                check(activity.testAuth.snapshot().length() == auth)
+                check(activity.selectedPayloadReads.get() == selectedPayloadReads)
+                check(presentedPasscodes() == passcodePrompts)
             }
             activateFlutterAssistive(FlutterControlId.REVIEW_APPROVE)
             allow(activity)
@@ -2514,10 +2521,16 @@ class RecoveryInstrumentation : Instrumentation() {
             check(owner.getBoolean("ownerPresent") && owner.getBoolean("responsePresent"))
             val readDelta = E2EVaultKeys.protectedReads.get() - reads
             val authDelta = activity.testAuth.snapshot().length() - auth
-            check(readDelta == 1 && authDelta == 2)
+            val selectedPayloadReadDelta = activity.selectedPayloadReads.get() - selectedPayloadReads
+            val selectedPasscodePromptDelta = presentedPasscodes() - passcodePrompts
+            check(authDelta == 2)
+            check(selectedPayloadReadDelta == 1 && selectedPasscodePromptDelta == 1)
             // Lifecycle observation only; no competing native frame RPC or pixel inspection.
             return JSONObject().put("case", fixture.case).put("round", fixture.round)
                 .put("protectedReadDelta", readDelta).put("authenticationEventDelta", authDelta)
+                .put("selectedPayloadReadDelta", selectedPayloadReadDelta)
+                .put("selectedPasscodePromptDelta", selectedPasscodePromptDelta)
+                .put("syntheticOsAuthenticationPromptDelta", 0)
                 .put("paintedFrameIndex", painted.first).put("paintedFrameCount", painted.second)
                 .put("paintedResponseFrameObserved", true).put("nativeResponseOwnerObserved", true)
                 .put("nativeResponseFrameRpcPerformed", false).put("responsePixelsDecoded", false)
@@ -2556,8 +2569,11 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         val readDelta = E2EVaultKeys.protectedReads.get() - reads
         val authDelta = activity.testAuth.snapshot().length() - auth
-        check(readDelta == if (replay) 0 else 1)
+        val selectedPayloadReadDelta = activity.selectedPayloadReads.get() - selectedPayloadReads
+        val selectedPasscodePromptDelta = presentedPasscodes() - passcodePrompts
         check(authDelta == if (replay) 0 else 2)
+        check(selectedPayloadReadDelta == if (replay) 0 else 1)
+        check(selectedPasscodePromptDelta == if (replay) 0 else 1)
         return JSONObject()
             .put("case", fixture.case)
             .put("round", fixture.round)
@@ -2567,6 +2583,9 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("acceptedFixtureResponseSha256", fixture.responseSha256)
             .put("protectedReadDelta", readDelta)
             .put("authenticationEventDelta", authDelta)
+            .put("selectedPayloadReadDelta", selectedPayloadReadDelta)
+            .put("selectedPasscodePromptDelta", selectedPasscodePromptDelta)
+            .put("syntheticOsAuthenticationPromptDelta", 0)
             .put("responseMatrices", frameEvidence)
             .put("decodedResponseFrames", decodedFrames)
             .put("displayedResponseFrames", uiFrames)
@@ -2621,24 +2640,20 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         check(flutterNode("Café") == null && flutterNode("Cafe\u0301") == null)
         click(activity, R.id.vault_native_passphrase_open)
-        await { activity.testAuth.dialog?.isShowing == true }
-        check(E2EVaultKeys.protectedReads.get() == reads + 1)
-        allow(activity)
         awaitFlutter("Passphrase wallet opened.")
         mainNow {
             check(descendants(activity.window.decorView).none { it is AndroidPassphraseOverlay })
             check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
         }
         val events = activity.testAuth.snapshot()
-        check(events.length() == auth + 2)
-        check(events.getJSONObject(auth).getString("event") == "presented")
-        check(events.getJSONObject(auth + 1).getString("event") == "resolved")
+        check(events.length() == auth)
+        check(E2EVaultKeys.protectedReads.get() == reads)
         clickFlutter(FlutterControlId.ACTION_BACK)
         clickFlutter(FlutterControlId.ACTION_BACK)
         awaitLockedHome()
         return JSONObject()
-            .put("protectedReads", 1)
-            .put("authenticationPresentations", 1)
+            .put("protectedReads", 0)
+            .put("passcodePresentations", 0)
             .put("normalization", "NFKD-equivalent")
     }
 
@@ -3138,10 +3153,11 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
             }
             JSONObject()
-                .put("protectedReads", 1)
-                .put("authenticationPresentations", 1)
+                .put("protectedReads", 0)
+                .put("passcodePresentations", 0)
         } else null
         E2EVaultKeys.protectedReads.set(0)
+        activity.selectedPayloadReads.set(0)
         mainNow { activity.appFaultCounters.reset(); activity.testAuth.resetEvidence() }
 
         val ordinary = signingRoundAsset("base-ordinary-ironwood", 0)
@@ -3153,7 +3169,7 @@ class RecoveryInstrumentation : Instrumentation() {
         if (votingOnly) {
             val voting = signingRoundAsset(checkNotNull(signingRoundProfile), 0)
             cases.put(presentSigningRound(activity, voting, replay = false, assertReviewHasNoAuthorization = true))
-            check(E2EVaultKeys.protectedReads.get() == 1)
+            check(activity.selectedPayloadReads.get() == 1)
             check(activity.appFaultCounters.finishCalls.get() == 1)
         } else if (hiddenOnly) {
             val hidden0 = signingRoundAsset("nfkd-hidden-owned-transparent-two-round", 0)
@@ -3179,34 +3195,34 @@ class RecoveryInstrumentation : Instrumentation() {
             mainNow {
                 check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
             }
-            check(E2EVaultKeys.protectedReads.get() == 2)
+            check(activity.selectedPayloadReads.get() == 2)
             check(activity.appFaultCounters.finishCalls.get() == 2)
         } else if (continuationOnly) {
             cases.put(presentSigningRound(activity, linked0, replay = false))
             cases.put(presentSigningRound(activity, linked1, replay = false))
-            check(E2EVaultKeys.protectedReads.get() == 2)
+            check(activity.selectedPayloadReads.get() == 2)
             check(activity.appFaultCounters.finishCalls.get() == 2)
         } else {
             cases.put(presentSigningRound(activity, ordinary, replay = false))
 
             stage = "signing-round future child rejected before parent"
-            val readsBeforeBadStage = E2EVaultKeys.protectedReads.get()
+            val selectedReadsBeforeBadStage = activity.selectedPayloadReads.get()
             activity.twoAppRequestFrames = linked1.frames
             scrollFlutterToTop()
             clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
             awaitFlutterScreenText(FlutterScreenId.REQUEST_SCAN, "Request unavailable")
-            check(E2EVaultKeys.protectedReads.get() == readsBeforeBadStage)
+            check(activity.selectedPayloadReads.get() == selectedReadsBeforeBadStage)
             clickFlutter(FlutterControlId.ACTION_CLOSE_REQUEST)
             awaitSigningRoundHome(expectedOwners = 0)
 
             cases.put(presentSigningRound(activity, linked0, replay = false))
             cases.put(presentSigningRound(activity, linked1, replay = false))
-            check(E2EVaultKeys.protectedReads.get() == 3)
+            check(activity.selectedPayloadReads.get() == 3)
             check(activity.appFaultCounters.finishCalls.get() == 3)
         }
         var hiddenBackgroundEvidence: JSONObject? = null
         if (hiddenOnly) {
-            val reads = E2EVaultKeys.protectedReads.get()
+            val selectedReads = activity.selectedPayloadReads.get()
             val authentication = activity.testAuth.snapshot().toString()
             check(uiAutomation.performGlobalAction(
                 android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME,
@@ -3221,12 +3237,13 @@ class RecoveryInstrumentation : Instrumentation() {
             ))
             await { activity.hasWindowFocus() }
             awaitSigningRoundHome(expectedOwners = 0)
-            check(E2EVaultKeys.protectedReads.get() == reads)
+            check(activity.selectedPayloadReads.get() == selectedReads)
             check(activity.testAuth.snapshot().toString() == authentication)
             hiddenBackgroundEvidence = JSONObject()
                 .put("restoredBase", true)
                 .put("ownerAbsent", true)
                 .put("additionalProtectedReads", 0)
+                .put("additionalSelectedPayloadReads", 0)
                 .put("additionalAuthenticationPresentations", 0)
         }
         report.putString(
@@ -3234,7 +3251,7 @@ class RecoveryInstrumentation : Instrumentation() {
             JSONObject()
                 .put("schema", "seal.android-signing-round-app-e2e.v2")
                 .put("syntheticOnly", org.json.JSONArray(listOf(
-                    "vault custody", "authentication", "decoded camera frames",
+                    "vault custody", "public fixture passcode", "decoded camera frames",
                     "logical camera lifecycle events",
                 )))
                 .put("network", "testnet")
@@ -3447,7 +3464,7 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("activityDestroyed", activity.isDestroyed).put("activityFinishing", activity.isFinishing)
             .put("inventoryStatus", activity.lastInventoryState?.name ?: "not_observed")
             .put("nativeBusy", activity.nativeVault.isBusy).put("cleanupFault", activity.nativeVault.hasCleanupFault)
-            .put("syntheticAuthDialog", activity.testAuth.dialog?.isShowing == true)
+            .put("syntheticPasscodeOverlay", activity.testAuth.overlay?.isShown == true)
         val activePackage = uiAutomation.rootInActiveWindow?.packageName?.toString() ?: "none"
         state.put("activePackage", activePackage)
         val screens = JSONObject()
@@ -3495,7 +3512,7 @@ class RecoveryInstrumentation : Instrumentation() {
         repeat(300) {
             // Wait for our foreground window, without querying another app's roles.
             if (uiAutomation.rootInActiveWindow?.packageName?.toString() == targetContext.packageName) {
-                if (mainValue { activity.testAuth.dialog?.isShowing == true }) {
+                if (mainValue { activity.testAuth.overlay?.isShown == true }) {
                     check(normalUnlock && !unlockAttempted)
                     unlockAttempted = true
                     walkthroughCheckpoint("synthetic_entry_prompt_presented")
@@ -3633,10 +3650,10 @@ class RecoveryInstrumentation : Instrumentation() {
         walkthroughChecks(activity, expected)
         click(activity, R.id.vault_native_recovery_primary)
         if (scenario == "save-auth-retry") {
-            await { activity.testAuth.dialog?.isShowing == true }
-            mainNow { activity.testAuth.dialog!!.cancel() } // Synthetic DENIED, not system CANCELED5.
+            await { activity.testAuth.overlay?.isShown == true }
+            mainNow { activity.testAuth.overlay!!.close() }
             await { descendants(activity.window.decorView).filterIsInstance<TextView>().any {
-                it.text.toString() == activity.getString(R.string.native_passphrase_unlock_retry)
+                it.text.toString() == activity.getString(R.string.native_passphrase_try_passcode_again)
             } }
             check(activity.walkthroughGeneratedCreates() == 1)
             walkthroughCheckpoint("synthetic_save_auth_retry")
@@ -3965,8 +3982,8 @@ class RecoveryInstrumentation : Instrumentation() {
             check(diagnostic.getInt("authenticationPresented") == 0)
             check(diagnostic.getInt("protectedReads") == 0)
             activateFlutterAssistive(FlutterControlId.REVIEW_APPROVE)
-            await { activity.testAuth.dialog?.isShowing == true }
-            mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
+            await { activity.testAuth.overlay?.isShown == true }
+            deny(activity)
             awaitFlutter("Signing was not approved. Scan a new request when you are ready.")
             clickFlutter(FlutterControlId.ACTION_RETRY)
 
@@ -3976,8 +3993,8 @@ class RecoveryInstrumentation : Instrumentation() {
             check(diagnostic.getInt("authenticationPresented") == 1)
             check(diagnostic.getInt("protectedReads") == 1)
             activateFlutterAssistive(FlutterControlId.REVIEW_APPROVE)
-            await { activity.testAuth.dialog?.isShowing == true }
-            mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).performClick() }
+            await { activity.testAuth.overlay?.isShown == true }
+            allow(activity)
             check(uiAutomation.performGlobalAction(
                 android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME,
             ))
@@ -4193,7 +4210,7 @@ class RecoveryInstrumentation : Instrumentation() {
         waitForIdleSync()
 
         stage = "cold entry protected bootstrap"
-        await { activity.testAuth.dialog?.isShowing == true }
+        await { activity.testAuth.overlay?.isShown == true }
         check(E2EVaultKeys.protectedReads.get() == 1)
         check(NativeBridge.viewingStatus() != 0)
         allow(activity)
@@ -4363,7 +4380,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutter("Share viewing access")
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.dialog?.isShowing != true)
+        check(activity.testAuth.overlay?.isShown != true)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "To your wallet app")
         val account = checkNotNull(activity.pairingContextExport)
         check(account.isNotEmpty())
@@ -4451,7 +4468,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutter("Share viewing access")
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.dialog?.isShowing != true)
+        check(activity.testAuth.overlay?.isShown != true)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "To your wallet app")
         val pairing = activity.pairingContextExport?.copyOf()
             ?: error("Missing canonical paired account context")
@@ -4705,7 +4722,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutter("Share viewing access")
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.dialog?.isShowing != true)
+        check(activity.testAuth.overlay?.isShown != true)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "To your wallet app")
         val pairing = activity.pairingContextExport?.copyOf()
             ?: error("Missing current paired account context")
@@ -5050,7 +5067,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutter("Share viewing access")
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.dialog?.isShowing != true)
+        check(activity.testAuth.overlay?.isShown != true)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "To your wallet app")
         val expected = targetContext.assets.open(
             "native-vault-producer/$profile/account-export.cbor",
@@ -5085,7 +5102,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutter("Share viewing access")
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.dialog?.isShowing != true)
+        check(activity.testAuth.overlay?.isShown != true)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "To your wallet app")
         val expected = targetContext.assets.open(
             "native-producer-roundtrip/$case/account-export.cbor",
@@ -5163,7 +5180,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutter("Share viewing access")
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.dialog?.isShowing != true)
+        check(activity.testAuth.overlay?.isShown != true)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "To your wallet app")
         val root = "native-immediate-producer/$case"
         val expected = targetContext.assets.open("$root/account-export.cbor").use { it.readBytes() }
@@ -5877,7 +5894,7 @@ class RecoveryInstrumentation : Instrumentation() {
             var result: Result<AndroidQrLifetimeLease?>? = null
             mainNow { activity.nativeVault.beginReviewScan { result = it } }
             await { result != null }
-            check(activity.testAuth.dialog?.isShowing != true)
+            check(activity.testAuth.overlay?.isShown != true)
             check(activity.testAuth.snapshot().toString() == authentication)
             check(E2EVaultKeys.protectedReads.get() == reads)
             val borrowed = result!!.getOrThrow()!!.also {
@@ -5934,7 +5951,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 else activity.startAddressScan("68".repeat(32), result)
             }
             await { callbacks.get() == 1 && !activity.nativeVault.isBusy && !AndroidVaultStorageGate.process.hasForeignOwner(null) }
-            check(activity.testAuth.dialog?.isShowing != true)
+            check(activity.testAuth.overlay?.isShown != true)
             check(activity.testAuth.snapshot().toString() == authentication)
             check(E2EVaultKeys.protectedReads.get() == reads)
             mainNow {
@@ -6048,7 +6065,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         check(flutterNode(publicPassphrase) == null)
         click(activity, R.id.vault_native_passphrase_open)
-        await { activity.testAuth.dialog?.isShowing == true }
+        await { activity.testAuth.overlay?.isShown == true }
         check(E2EVaultKeys.protectedReads.get() == 1)
         deny(activity)
         await { descendants(activity.window.decorView).filterIsInstance<Button>().any {
@@ -6057,7 +6074,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(E2EVaultKeys.protectedReads.get() == 1)
         mainNow { check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.UNAVAILABLE) }
         click(activity, R.id.vault_native_passphrase_open)
-        await { activity.testAuth.dialog?.isShowing == true }
+        await { activity.testAuth.overlay?.isShown == true }
         check(E2EVaultKeys.protectedReads.get() == 1)
         allow(activity)
         awaitFlutter("Passphrase wallet opened.")
@@ -6076,7 +6093,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutter("Connect a wallet app")
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.dialog?.isShowing != true)
+        check(activity.testAuth.overlay?.isShown != true)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "To your wallet app")
         val pairing = checkNotNull(activity.pairingContextExport)
         check(pairing.isNotEmpty())
@@ -6220,7 +6237,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("Share viewing access")
         stage = "Flutter viewing-only account QR display"
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.dialog?.isShowing != true)
+        check(activity.testAuth.overlay?.isShown != true)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "To your wallet app")
         clickFlutter(FlutterControlId.QR_PAUSE)
         awaitFlutter("Play QR")
@@ -6269,7 +6286,7 @@ class RecoveryInstrumentation : Instrumentation() {
         // otherwise return absent while the first native display stays busy.
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.dialog?.isShowing != true)
+        check(activity.testAuth.overlay?.isShown != true)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "To your wallet app")
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
         awaitLockedHome()
@@ -6734,7 +6751,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     } finally { screen.recycle() }
                 } finally { mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) } }
             }
-            check(activity.testAuth.dialog?.isShowing != true)
+            check(activity.testAuth.overlay?.isShown != true)
             check(activity.testAuth.snapshot().toString() == authentication)
             check(E2EVaultKeys.protectedReads.get() == reads)
             clickFlutter(FlutterControlId.RESPONSE_HIDE_HOME)
@@ -7160,14 +7177,14 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("View in private")
         mainNow {
             check(descendants(activity.window.decorView).none { it is AndroidPhraseOverlay })
-            check(activity.testAuth.dialog == null)
+            check(activity.testAuth.overlay == null)
         }
         fun launch() {
             activateFlutterAssistive(FlutterControlId.PHRASE_APPROVE)
         }
         launch()
-        await { activity.testAuth.dialog?.isShowing == true }
-        mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
+        await { activity.testAuth.overlay?.isShown == true }
+        deny(activity)
         awaitFlutter("Device authentication was denied. Your recovery words were not shown.")
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
 
@@ -8217,14 +8234,14 @@ class RecoveryInstrumentation : Instrumentation() {
                         val retry: () -> Boolean = { false }
                         AndroidRecoveryOverlay::class.java.declaredMethods
                             .single { it.name == "authenticationRetry" }.apply { isAccessible = true }
-                            .invoke(overlay, VaultFailureCode.AUTHENTICATION_LOCKED, retry)
+                            .invoke(overlay, VaultFailureCode.PASSCODE_DELAYED, retry)
                         check(session.phase == AndroidRecoverySession.Phase.COMMITTING)
                         check(descendants(overlay).none { it is NativeSecretWordCell || it is android.widget.EditText })
                         check(descendants(overlay).filterIsInstance<TextView>().any {
-                            it.text.toString() == activity.getString(R.string.native_auth_locked)
+                            it.text.toString() == activity.getString(R.string.native_wallet_lock_unconfirmed)
                         })
                         check(!activity.nativeVault.isBusy && activity.testAuth.snapshot().length() == 0)
-                        check(activity.testAuth.dialog?.isShowing != true)
+                        check(activity.testAuth.overlay?.isShown != true)
                     }
                     record("create-authentication-locked")
                     check(metrics.length() == 1)
@@ -8299,7 +8316,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     }
                     mainNow { check(session.mode == AndroidRecoverySession.Mode.CREATE) }
                     click(activity, R.id.vault_native_recovery_primary)
-                    await { activity.testAuth.dialog?.isShowing == true }
+                    await { activity.testAuth.overlay?.isShown == true }
                     mainNow {
                         check(session.phase == AndroidRecoverySession.Phase.COMMITTING)
                         check(activity.nativeVault.isBusy && activity.recoveryResult == null)
@@ -8318,7 +8335,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     awaitFlutterActions(FlutterControlId.SETUP_CREATE)
                     mainNow {
                         check(session.phase == AndroidRecoverySession.Phase.CLOSED)
-                        check(activity.testAuth.dialog == null)
+                        check(activity.testAuth.overlay == null)
                         check(activity.lastInventoryState == VaultInventoryState.EMPTY)
                         check(!activity.nativeVault.isBusy)
                         check(!AndroidVaultStorageGate.process.hasForeignOwner(null))
@@ -8407,7 +8424,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 val original = activity.recoveryResult?.exceptionOrNull()
                 report.putString("catalogRestoreFailure", JSONObject()
                     .put("schema", "vizor.native-catalog-public-restore-diagnostic.v1")
-                    .put("authorizationDialogShowing", activity.testAuth.dialog?.isShowing == true)
+                    .put("passcodeOverlayShowing", activity.testAuth.overlay?.isShown == true)
                     .put("vaultBusy", activity.nativeVault.isBusy)
                     .put("completionCode", (original as? VaultFailure)?.code?.name)
                     .put("completionOrigin", JSONArray(original?.stackTrace?.take(8)?.map {
@@ -8451,7 +8468,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
                 record("passphrase-space")
                 click(activity, R.id.vault_native_passphrase_open)
-                await { activity.testAuth.dialog?.isShowing == true }
+                await { activity.testAuth.overlay?.isShown == true }
                 mainNow {
                     val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
                     check(overlay.findViewWithTag<View>(R.string.native_passphrase_space_warning).visibility == View.GONE)
@@ -8521,53 +8538,8 @@ class RecoveryInstrumentation : Instrumentation() {
         finish(Activity.RESULT_OK, report)
     }
 
-    private fun runPolishCredentialCatalog(profile: String, report: Bundle) {
-        check(targetContext.packageName == "com.chainapsis.seal.e2e")
-        val activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
-        currentActivity = activity
-        waitForIdleSync()
-        val directory = java.io.File(activity.filesDir, "polish-credentials").apply { mkdirs() }
-        val rows = JSONArray()
-        for ((id, title, subtitle) in listOf(
-            Triple("auto-close-disable-passcode", activity.getString(R.string.native_auth_qr_timeout_title),
-                "Confirm your device credential to keep QR screens open"),
-            Triple("remove-passcode", "Remove wallet", "Confirm your device credential to remove this wallet"),
-        )) {
-            val result = java.util.concurrent.atomic.AtomicReference<QrAutoCloseCredentialResult?>()
-            lateinit var prompt: AutoCloseable
-            mainNow { prompt = AndroidDeviceCredentialPrompt.authenticate(activity, title, subtitle) { result.set(it) } }
-            Thread.sleep(1000)
-            val activePackage = uiAutomation.rootInActiveWindow?.packageName?.toString().orEmpty()
-            val pending = result.get() == null
-            val row = JSONObject().put("screen_id", id).put("profile", profile)
-                .put("pending_after_one_second", pending).put("active_package", activePackage)
-                .put("source", "current production AndroidDeviceCredentialPrompt; no seed or custody operation")
-            if (pending && activePackage == "com.android.systemui") {
-                val bitmap = checkNotNull(uiAutomation.takeScreenshot())
-                try {
-                    val file = java.io.File(directory, "polish-android-$id-$profile.png")
-                    java.io.FileOutputStream(file).use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-                    row.put("image", file.name).put("pixel_width", bitmap.width).put("pixel_height", bitmap.height)
-                } finally { bitmap.recycle() }
-            } else row.put("missing", "No system credential sheet: ${result.get()?.name ?: activePackage}")
-            mainNow { prompt.close() }
-            await { result.get() != null }
-            row.put("terminal_result", result.get()!!.name)
-            rows.put(row)
-        }
-        check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS))
-        Thread.sleep(700)
-        val cover = checkNotNull(uiAutomation.takeScreenshot())
-        try {
-            val file = java.io.File(directory, "polish-android-privacy-cover-$profile.png")
-            java.io.FileOutputStream(file).use { check(cover.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-            rows.put(JSONObject().put("screen_id", "privacy-cover").put("profile", profile)
-                .put("image", file.name).put("pixel_width", cover.width).put("pixel_height", cover.height)
-                .put("source", "actual owned emulator Recents; FLAG_SECURE remains enabled"))
-        } finally { cover.recycle() }
-        java.io.File(directory, "metrics-$profile.json").writeText(rows.toString(2))
-        finish(Activity.RESULT_OK, report)
-    }
+    private fun runPolishCredentialCatalog(profile: String, report: Bundle): Nothing =
+        error("The obsolete phone-credential catalog is unavailable: $profile/${report.size()}")
 
     private fun openFlutterSettings() {
         scrollFlutterToTop()
@@ -8956,7 +8928,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             click(activity, R.id.vault_native_recovery_primary)
             await { descendants(activity.window.decorView).filterIsInstance<Button>().any { it.text.toString() == "Fix a word to continue" && !it.isEnabled } }
-            mainNow { check(activity.testAuth.dialog == null) }
+            mainNow { check(activity.testAuth.overlay == null) }
             captureNativeFile(activity, checkNotNull(report), "restoreChecksumErrorPng")
             mainNow { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().last().performClick() }
             enterWord(activity, "art")
@@ -8984,13 +8956,21 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
-    private fun enterPublicTestWalletPasscode(activity: E2EMainActivity) {
+    private fun enterPublicTestWalletPasscode(
+        activity: E2EMainActivity,
+        setPasscode: Boolean = true,
+    ) {
         await {
             descendants(activity.window.decorView)
                 .filterIsInstance<WalletPasscodeOverlay>()
                 .singleOrNull()?.isShown == true
         }
-        listOf(R.string.native_wallet_set, R.string.native_wallet_confirm).forEach { title ->
+        val titles = if (setPasscode) {
+            listOf(R.string.native_wallet_set, R.string.native_wallet_confirm)
+        } else {
+            listOf(R.string.native_wallet_reauthorize)
+        }
+        titles.forEach { title ->
             mainNow {
                 val overlay = descendants(activity.window.decorView)
                     .filterIsInstance<WalletPasscodeOverlay>()
@@ -9332,7 +9312,7 @@ class RecoveryInstrumentation : Instrumentation() {
         var showing = false
         var failure: VaultFailureCode? = null
         await {
-            showing = activity.testAuth.dialog?.isShowing == true
+            showing = activity.testAuth.overlay?.isShown == true
             failure = (activity.recoveryResult?.exceptionOrNull() as? VaultFailure)?.code
             showing || failure != null
         }
@@ -9340,17 +9320,12 @@ class RecoveryInstrumentation : Instrumentation() {
             stage = "$stage / ${failure?.name}"
             throw VaultFailure(failure ?: VaultFailureCode.NATIVE)
         }
-        mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick() }
+        enterPublicTestWalletPasscode(activity, setPasscode = false)
     }
 
     private fun deny(activity: E2EMainActivity) {
-        await { activity.testAuth.dialog?.isShowing == true }
-        mainNow {
-            val button = checkNotNull(
-                activity.testAuth.dialog?.getButton(android.content.DialogInterface.BUTTON_NEGATIVE),
-            )
-            check(button.isEnabled && button.performClick())
-        }
+        await { activity.testAuth.overlay?.isShown == true }
+        mainNow { activity.testAuth.overlay!!.close() }
     }
 
     private fun await(predicate: () -> Boolean) {

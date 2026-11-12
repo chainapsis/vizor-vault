@@ -1,6 +1,5 @@
 package com.chainapsis.seal
 
-import android.app.AlertDialog
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
@@ -18,7 +17,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
 // This entire source set is excluded from production Release. It implements no
@@ -219,8 +217,21 @@ internal class E2EVaultKeys(
 ) : MultiWalletRootKeys {
     var cleanupNoop = false
     @Volatile var beforeRemoval: (() -> Unit)? = null
-    private val observation = VaultKeyObservation(36, 2, 256, 3, setOf("GCM"), setOf("NoPadding"),
-        true, true, true, 1, -1, true, false)
+    private val observation = VaultKeyObservation(
+        apiLevel = 36,
+        securityLevel = 2,
+        keySize = 256,
+        purposes = 3,
+        blockModes = setOf("GCM"),
+        encryptionPaddings = setOf("NoPadding"),
+        generated = true,
+        nonExportable = true,
+        authenticationRequired = false,
+        authenticationTypes = 0,
+        authenticationValiditySeconds = -1,
+        hardwareAuthentication = false,
+        onBodyReuse = false,
+    )
     override fun contains() = Files.exists(path)
     override fun observationForInventory(): VaultKeyObservation { check(contains()); return observation }
     override fun observationForInventory(form: AndroidVaultStorageForm): VaultKeyObservation {
@@ -261,8 +272,11 @@ internal class E2EVaultKeys(
     }
 }
 
-internal class E2EVaultAuthenticator(private val activity: E2EMainActivity) : VaultAuthenticator {
-    var dialog: AlertDialog? = null
+/** Test-only presenter for the production PIN overlay. It observes only lifecycle
+ * events; the public fixture PIN is entered by instrumentation through real keys. */
+internal class E2EWalletPasscodePresenter(private val activity: E2EMainActivity) : WalletPasscodePresenter {
+    var overlay: WalletPasscodeOverlay? = null
+        private set
     private var sequence = 0
     private val events = mutableListOf<org.json.JSONObject>()
     private var savedSigningSuccess: (() -> Unit)? = null
@@ -273,47 +287,36 @@ internal class E2EVaultAuthenticator(private val activity: E2EMainActivity) : Va
         if (source != null) value.put("source", source)
         events.add(value)
     }
-    override fun authenticate(cipher: Cipher, reason: VaultAuthReason, success: (Cipher?) -> Unit,
-        failure: (VaultFailureCode) -> Unit): AutoCloseable =
-        authenticateIntent(activity.getString(reason.resourceId), { success(cipher) }, failure)
-
-    fun authenticateIntent(reason: String, success: () -> Unit,
-        failure: (VaultFailureCode) -> Unit): AutoCloseable {
-        var completed = false
+    override fun present(
+        attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
+        completed: (Result<ByteArray?>) -> Unit,
+    ): AutoCloseable {
         val current = synchronized(this) { ++sequence }
         record(current, "presented")
-        fun resolve(source: String, allowed: Boolean) {
-            if (completed) { record(current, "lateIgnored", source); return }
-            completed = true
-            record(current, "resolved", source)
-            if (allowed) {
-                if (reason == "Sign the reviewed transaction." &&
+        lateinit var exact: WalletPasscodeOverlay
+        exact = WalletPasscodeOverlay(
+            activity = activity,
+            purpose = WalletPasscodePurpose.REAUTHORIZE,
+            attempt = attempt,
+            cancelAccepted = { done -> done(Result.success(Unit)) },
+            completed = { result ->
+                record(current, "resolved", if (result.isSuccess) "passcode" else "cancel")
+                if (overlay === exact) overlay = null
+                val deliver = { completed(result) }
+                if (result.isSuccess &&
                     activity.signingFaultScenario == SigningFaultScenario.BACKGROUND_HELD_SIGN_COMPLETION) {
-                    synchronized(this@E2EVaultAuthenticator) {
+                    synchronized(this) {
                         check(savedSigningSuccess == null)
-                        savedSigningSuccess = { success() }
+                        savedSigningSuccess = deliver
                     }
-                }
-                success()
-            } else failure(VaultFailureCode.DENIED)
-        }
-        val prompt = AlertDialog.Builder(activity)
-            .setTitle("Synthetic key access")
-            .setMessage("Test adapter. This does not verify Android authentication.")
-            .setPositiveButton("Allow") { _, _ -> resolve("allow", true) }
-            .setNeutralButton("Allow after delay") { _, _ ->
-                Handler(Looper.getMainLooper()).postDelayed({ resolve("delayedAllow", true) }, 1500)
-            }
-            .setNegativeButton("Deny") { _, _ -> resolve("deny", false) }
-            .setOnCancelListener { resolve("cancel", false) }
-            .create()
-        dialog = prompt
-        prompt.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        prompt.show()
+                } else deliver()
+            },
+        )
+        overlay = exact
+        exact.present(activity.findViewById(android.R.id.content))
         return AutoCloseable {
-            if (!completed) resolve("background", false)
-            prompt.dismiss()
-            if (dialog === prompt) dialog = null
+            exact.close()
+            if (overlay === exact && !exact.isShown) overlay = null
         }
     }
 
@@ -694,10 +697,10 @@ class E2EMainActivity : MainActivity() {
         check(walkthroughR3 && Looper.myLooper() == Looper.getMainLooper())
         val overlays = e2eViews(window.decorView).filterIsInstance<AndroidRecoveryOverlay>().toList()
         val authDelegate = walkthroughField(this, E2EMainActivity::class.java, "testAuth\$delegate") as Lazy<*>
-        val auth = if (authDelegate.isInitialized()) authDelegate.value as E2EVaultAuthenticator else null
+        val auth = if (authDelegate.isInitialized()) authDelegate.value as E2EWalletPasscodePresenter else null
         val state = org.json.JSONObject().put("overlayCount", overlays.size)
             .put("syntheticAuthInitialized", auth != null)
-            .put("dialogShowing", auth?.dialog?.isShowing == true)
+            .put("passcodeOverlayShowing", auth?.overlay?.isShown == true)
             .put("processCleanupFault", AndroidVaultStorageGate.process.hasCleanupFault)
             .put("activityRecoveryFault", walkthroughField(this, MainActivity::class.java, "recoveryFault") as Boolean)
             .put("activityWindowFocus", hasWindowFocus())
@@ -742,22 +745,9 @@ class E2EMainActivity : MainActivity() {
         state.put("operationPresent", operation != null)
         if (operation != null) {
             state.put("operationPhase", (walkthroughField(operation, operation.javaClass, "phase") as Enum<*>).name)
-                .put("authenticationAttempt", walkthroughField(operation, operation.javaClass, "authenticationAttempt") as Long)
                 .put("promptPresent", walkthroughField(operation, operation.javaClass, "prompt") != null)
-                .put("operationHandoffPresent", walkthroughField(operation, operation.javaClass, "handoff") != null)
         }
-        val handoff = walkthroughField(coordinator, AndroidVaultCoordinator::class.java, "credentialHandoff")
-        state.put("realCredentialHandoff", handoff is AndroidCredentialHandoff)
-        if (handoff is AndroidCredentialHandoff) {
-            val active = walkthroughField(handoff, AndroidCredentialHandoff::class.java, "active")
-            state.put("credentialHandoffActive", active != null)
-            if (active != null) {
-                for (field in listOf("acknowledged", "launched", "launchAcknowledged", "revoked", "sawPause", "sawStop")) {
-                    state.put("handoff_" + field, walkthroughField(active, active.javaClass, field) as Boolean)
-                }
-                state.put("handoffCompletionPending", walkthroughField(active, active.javaClass, "completion") != null)
-            }
-        }
+        state.put("phoneCredentialHandoffPresent", false)
         val sharedDelegate = walkthroughField(this, MainActivity::class.java, "sharedSpends\$delegate") as Lazy<*>
         state.put("sharedSpendInitialized", sharedDelegate.isInitialized())
         if (sharedDelegate.isInitialized()) {
@@ -1389,12 +1379,7 @@ class E2EMainActivity : MainActivity() {
         syncVaultDirectory(noBackupFilesDir.toPath())
         }
     }
-    override fun retirementCredentialPrompt(completion: (QrAutoCloseCredentialResult) -> Unit): AutoCloseable =
-        testAuth.authenticateIntent("Remove this wallet.",
-            { completion(QrAutoCloseCredentialResult.SUCCEEDED) },
-            { completion(QrAutoCloseCredentialResult.CANCELLED) })
-
-    internal val testAuth by lazy { E2EVaultAuthenticator(this) }
+    internal val testAuth by lazy { E2EWalletPasscodePresenter(this) }
     internal val testKeys by lazy {
         E2EVaultKeys(testRoot.resolve("key-marker")) {
             if (signingFaultScenario != null) signingFaultControl.keyLoadAttempt()
@@ -1403,6 +1388,8 @@ class E2EMainActivity : MainActivity() {
     internal var recoveryResult: Result<Unit>? = null
     internal var fileFailure: String? = null
     internal val inventoryReads = java.util.concurrent.atomic.AtomicInteger()
+    /** Successful command-5 JNI replies that returned the selected 80-byte material. */
+    internal val selectedPayloadReads = java.util.concurrent.atomic.AtomicInteger()
     @Volatile internal var signedFixtureResponse: ByteArray? = null
     @Volatile internal var sharedSpendReviewPacket: ByteArray? = null
     @Volatile internal var sharedSpendReviewStatus: Int? = null
@@ -1481,8 +1468,7 @@ class E2EMainActivity : MainActivity() {
 
     internal var componentOwner: AndroidVaultStorageGate.Owner? = null
     internal override fun createNativeVault(admission: AndroidRustAdmission,
-        owner: () -> AndroidVaultStorageGate.Owner, onAdmission: () -> Unit,
-        handoff: CredentialHandoff): AndroidVaultCoordinator {
+        owner: () -> AndroidVaultStorageGate.Owner, onAdmission: () -> Unit): AndroidVaultCoordinator {
         val exactOwner = { componentOwner ?: owner() }
         val native = object : VaultNativeAccess {
             override fun confirm(token: ByteArray, answers: ByteArray) = NativeBridge.vaultConfirm(token, answers).also {
@@ -1659,7 +1645,11 @@ class E2EMainActivity : MainActivity() {
                         command == 14 -> multiWalletCommandEvents.add("draft-14")
                         command == 4 -> multiWalletCommandEvents.add("ack-4")
                     }
-                    return WalletNative.call(command, *supplied)
+                    return WalletNative.call(command, *supplied).also { reply ->
+                        if (command == 5 && reply.outcome == 0 && reply.extra.size == 80) {
+                            selectedPayloadReads.incrementAndGet()
+                        }
+                    }
                 }
 
                 override fun clock(context: android.content.Context): ByteArray =
@@ -1669,39 +1659,6 @@ class E2EMainActivity : MainActivity() {
                     WalletNative.cancel(token, originalDocument)
 
                 override fun lock(): Boolean = WalletNative.lock()
-            }
-            val testHandoff = object : CredentialHandoff {
-                override fun begin(
-                    purpose: String,
-                    id: String?,
-                    remainingMs: Int,
-                    completion: (Result<CredentialHandoffTicket>) -> Unit,
-                ) {
-                    completion(
-                        Result.success(
-                            CredentialHandoffTicket(
-                                purpose,
-                                id,
-                                "multi-wallet-public-fixture",
-                            )
-                        )
-                    )
-                }
-
-                override fun beginNative(
-                    purpose: String,
-                    remainingMs: Int,
-                    completion: (Result<CredentialHandoffTicket>) -> Unit,
-                ) = begin(purpose, null, remainingMs, completion)
-
-                override fun launched(ticket: CredentialHandoffTicket) = true
-
-                override fun complete(
-                    ticket: CredentialHandoffTicket,
-                    delivery: () -> Unit,
-                ) = delivery()
-
-                override fun revoke(ticket: CredentialHandoffTicket) = Unit
             }
             return AndroidVaultCoordinator(
                 { storageOwner ->
@@ -1715,13 +1672,12 @@ class E2EMainActivity : MainActivity() {
                     )
                 },
                 admission,
-                testAuth,
                 E2EVaultScheduler(this),
                 sessions,
                 exactOwner,
                 onAdmission,
                 nativeAccess = native,
-                credentialHandoff = testHandoff,
+                passcodePresenter = testAuth,
             )
         }
         return AndroidVaultCoordinator({ storageOwner ->
@@ -1742,9 +1698,9 @@ class E2EMainActivity : MainActivity() {
                 }
             }
             AndroidVaultStore(testKeys, blobs, native, FileVaultExpectations(testRoot.resolve("vault")), storageOwner).coordinatorFixture()
-        }, admission, testAuth, E2EVaultScheduler(this), sessions, exactOwner, onAdmission,
+        }, admission, E2EVaultScheduler(this), sessions, exactOwner, onAdmission,
             nativeAccess = native,
-            credentialHandoff = handoff)
+            passcodePresenter = testAuth)
     }
 
     internal fun beginRestore() {
@@ -1818,12 +1774,12 @@ private fun AndroidVaultStore.coordinatorFixture():VaultProtectedStore {
     return object:VaultProtectedStore {
         override fun prepareCreation(profile:AndroidVaultProfile,passcode:ByteArray)=record.prepareCreation(profile)
         override fun preparePhraseReveal(handle:ByteArray)=record.preparePhraseReveal(handle)
-        override fun prepareSigning(lease:ByteArray)=record.prepareSigning(lease)
+        override fun prepareSigning(operation:ByteArray,begin:()->ByteArray)=record.prepareSigning(begin())
         override fun prepareSharedSpendSigning(lease:ByteArray)=record.prepareSharedSpendSigning(lease)
         override fun prepareIndependentBatchSigning(lease:ByteArray)=record.prepareIndependentBatchSigning(lease)
+        override fun prepareFrozenIndependentBatchSigning(operation:ByteArray,begin:()->ByteArray)=record.prepareIndependentBatchSigning(begin())
         override fun prepareRoundSigning(lease:ByteArray,terminal:ByteArray,onPublished:()->Unit)=record.prepareRoundSigning(lease,terminal,onPublished)
         override fun prepareNetworkEntry(token:ByteArray)=record.prepareNetworkEntry(token)
-        override fun prepareViewingInstall(token:ByteArray)=record.prepareViewingInstall(token)
         override fun preparePassphraseOpen(token:ByteArray)=record.preparePassphraseOpen(token)
         override fun preparePresentation(name:ByteArray,avatar:Int,session:ByteArray):VaultProtectedRead=error("No multi-wallet operation in single-record fixture")
         override fun prepareWalletAction(kind:Int,passcode:ByteArray,authorization:ByteArray):VaultProtectedRead=error("No multi-wallet operation in single-record fixture")

@@ -459,11 +459,11 @@ void main() {
           expect(pendingDock.left, dock.left);
           expect(pendingDock.right, dock.right);
           expect(
-            find.text(ScreenCopy.confirmWithScreenLock).hitTestable(),
+            find.text(ScreenCopy.enterWalletPasscode).hitTestable(),
             findsOneWidget,
           );
           await _capture(tester, boundary, name, 'approval');
-          finish.completeError(const NativeFailure('authentication_cancelled'));
+          finish.completeError(const NativeFailure('cancelled'));
           await approval;
           await _frames(tester);
           expect(controller.review, same(frozen));

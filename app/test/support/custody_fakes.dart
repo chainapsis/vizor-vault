@@ -155,7 +155,6 @@ class CustodyObservationNative implements NativeService {
           'securityLevel': profile == 'android-tee'
               ? 'trusted_environment'
               : 'strongbox',
-          'hardwareAuthentication': true,
         },
       ],
     };

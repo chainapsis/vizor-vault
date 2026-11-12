@@ -733,15 +733,8 @@ void _assertExpectedCatalogState(WidgetTester tester, String id) {
   if (id == 'protection-restore') {
     expect(find.text('Restore wallet'), findsOneWidget, reason: id);
     expect(find.text('Create wallet'), findsNothing, reason: id);
-    expect(find.text('Secure chip'), findsOneWidget, reason: id);
+    expect(find.text('Secure chip'), findsNothing, reason: id);
     expect(find.text('Other options'), findsNothing, reason: id);
-  }
-  if (id == 'recovery-unlock-android' || id == 'recovery-unlock-ios') {
-    expect(find.text('Trouble unlocking'), findsOneWidget, reason: id);
-    expect(find.text('Try your screen lock again'), findsOneWidget, reason: id);
-    expect(find.text('Unlock wallet'), findsOneWidget, reason: id);
-    expect(find.text('Ready to sign'), findsNothing, reason: id);
-    return;
   }
 }
 
@@ -1773,34 +1766,15 @@ void main() {
         rig.app.openRecoveryGuide();
         return _frame(viewport, boundary, ProductShell(controller: rig.app));
       });
-      for (final variant in const [
-        'exposure',
-        'unlock-android',
-        'unlock-ios',
-      ]) {
-        await capture('recovery-$variant', viewport, (boundary) async {
-          final rig = variant == 'exposure'
-              ? await _rig()
-              : await _codedProblemRig('IOS-K03');
-          rig.app.openRecoveryGuide(
-            topic: variant == 'exposure'
-                ? RecoveryTopic.phraseExposure
-                : RecoveryTopic.unlockHelp,
-          );
-          addTearDown(() {
-            rig.app.dispose();
-            rig.signer.dispose();
-          });
-          return _frame(
-            viewport,
-            boundary,
-            ProductShell(controller: rig.app),
-            platform: variant == 'unlock-ios'
-                ? TargetPlatform.iOS
-                : TargetPlatform.android,
-          );
+      await capture('recovery-exposure', viewport, (boundary) async {
+        final rig = await _rig();
+        rig.app.openRecoveryGuide(topic: RecoveryTopic.phraseExposure);
+        addTearDown(() {
+          rig.app.dispose();
+          rig.signer.dispose();
         });
-      }
+        return _frame(viewport, boundary, ProductShell(controller: rig.app));
+      });
       await capture('recovery-warning', viewport, (boundary) async {
         final rig = await _rig();
         addTearDown(() {
@@ -3104,22 +3078,6 @@ void main() {
         'phrase exposure guide',
         'Protect a fresh wallet',
         'Move funds to a freshly restored wallet and retire exposed words.',
-      ),
-      shown(
-        'Errors and recovery',
-        1,
-        'recovery-unlock-android',
-        'Android unlock help',
-        'Trouble unlocking',
-        'Try the Android screen lock again or review recovery.',
-      ),
-      shown(
-        'Errors and recovery',
-        1,
-        'recovery-unlock-ios',
-        'iOS unlock help',
-        'Trouble unlocking',
-        'Try the iOS device passcode again or review recovery.',
       ),
       absent(
         'Errors and recovery',

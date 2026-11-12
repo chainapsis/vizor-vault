@@ -174,12 +174,12 @@ void main() {
       expect(app.hasPassphraseWallet, isFalse);
       expect(
         AppCopy.optional(app.passphraseMessage),
-        contains('authentication was cancelled'),
+        equals('Opening cancelled.'),
       );
       await app.refreshInventory();
       expect(
         AppCopy.optional(app.passphraseMessage),
-        contains('authentication was cancelled'),
+        equals('Opening cancelled.'),
       );
     },
   );

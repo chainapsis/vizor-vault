@@ -67,7 +67,6 @@ Map<String, dynamic> _teeObservation() => {
       'id': 'android-tee',
       'status': 'available',
       'securityLevel': 'trusted_environment',
-      'hardwareAuthentication': true,
       'reason': 'A hardware-enforced TEE key was measured.',
     },
   ],
@@ -89,7 +88,6 @@ class ProductNative implements NativeService {
                 'id': 'android-strongbox',
                 'status': 'available',
                 'securityLevel': 'strongbox',
-                'hardwareAuthentication': true,
                 'reason': 'The disposable key matched the requested prototype profile.',
               },
             ],
@@ -134,15 +132,11 @@ Future<void> _reachProtection(
   );
   expect(find.byType(CheckboxListTile), findsNothing);
   for (final task in [
-    'Set a screen lock',
     'Install current OS updates',
     'Keep this phone offline',
     'Prepare a private space',
   ]) {
-    await tester.scrollUntilVisible(
-      find.text(task),
-      task == 'Set a screen lock' ? -200 : 200,
-    );
+    await tester.scrollUntilVisible(find.text(task), 200);
     await tester.ensureVisible(find.text(task));
     await tester.pumpAndSettle();
     expect(find.text(task).hitTestable(), findsOneWidget);
@@ -206,7 +200,10 @@ void main() {
     );
     expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsOneWidget);
     expect(find.byType(CheckboxListTile), findsNothing);
-    for (final task in ['Set a screen lock', 'Keep this phone offline']) {
+    for (final task in [
+      'Install current OS updates',
+      'Keep this phone offline',
+    ]) {
       await tester.scrollUntilVisible(find.text(task), 160);
       expect(find.text(task), findsOneWidget);
     }
@@ -218,7 +215,7 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsOneWidget);
+    expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsNothing);
     expect(
       find.widgetWithIcon(FilledButton, Icons.security_outlined),
       findsNothing,
@@ -259,7 +256,7 @@ void main() {
 
       expect(native.probeCalls, 1);
       expect(find.text('This phone can protect your wallet'), findsOneWidget);
-      expect(find.text('Secure chip'), findsOneWidget);
+      expect(find.text('Secure chip'), findsNothing);
       expect(
         find.widgetWithIcon(FilledButton, Icons.security_outlined),
         findsNothing,
@@ -367,7 +364,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(ChoiceChip), findsNothing);
         expect(find.text('This phone can protect your wallet'), findsOneWidget);
-        expect(find.text('Secure chip'), findsOneWidget);
+        expect(find.text('Secure chip'), findsNothing);
         expect(
           find.text(tee ? 'Android trusted environment' : 'Android StrongBox'),
           findsNothing,
@@ -520,23 +517,8 @@ void main() {
     expect(find.text('Recovery backup'), findsNothing);
     expect(find.text('Connection'), findsNothing);
     expect(find.text('Privacy'), findsNothing);
-    await tester.tap(vaultControl(VaultSemanticIds.settingsProtection));
-    await tester.pumpAndSettle();
-    expect(find.text('Protection details'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('Check device protection').hitTestable(),
-      120,
-      scrollable: find.byType(Scrollable).last,
-    );
-    final probesBeforeRetry = native.probeCalls;
-    await tester.tap(
-      vaultControl(VaultSemanticIds.setupCheckProtection).hitTestable(),
-    );
-    await tester.pumpAndSettle();
-    expect(native.probeCalls, probesBeforeRetry + 1);
-    await tester.tap(vaultControl(VaultSemanticIds.actionClose));
-    await tester.pumpAndSettle();
-    expect(find.byType(SettingsScreen), findsOneWidget);
+    expect(vaultControl(VaultSemanticIds.settingsProtection), findsNothing);
+
     vault.profile = null;
     vault.state = VaultState.inconsistent;
     await tester.pumpWidget(
@@ -753,7 +735,7 @@ void main() {
         await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
         await tester.pumpAndSettle();
         expect(find.byType(ChoiceChip), findsNothing);
-        expect(find.text('Secure chip'), findsOneWidget);
+        expect(find.text('Secure chip'), findsNothing);
         expect(find.text('Trusted environment'), findsNothing);
         final create = vaultControlDescendant<FilledButton>(
           VaultSemanticIds.setupCreate,
@@ -850,7 +832,7 @@ void main() {
   });
 
   testWidgets(
-    'an iOS metadata authentication requirement has a deliberate action',
+    'an iOS locked-keychain observation offers explicit wallet entry',
     (tester) async {
       final native = ProductNative();
       final signer = _controller(native);
@@ -877,7 +859,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Wallet locked'), findsOneWidget);
+      expect(find.text('Enter this wallet’s passcode'), findsOneWidget);
       expect(find.text('Wallet setup could not be confirmed'), findsNothing);
       expect(find.textContaining('Code:'), findsNothing);
       expect(vault.authenticatedInspections, 0);
@@ -2129,7 +2111,7 @@ void main() {
 
     for (final brightness in Brightness.values) {
       testWidgets(
-        'preparation short375 scrolls without moving its dock ${brightness.name}',
+        'short375 preparation uses available space and keeps its dock ${brightness.name}',
         (tester) async {
           tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
           tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
@@ -2155,7 +2137,7 @@ void main() {
                 find.descendant(of: scroll, matching: find.byType(Scrollable)),
               )
               .position;
-          expect(position.maxScrollExtent, greaterThan(0));
+          expect(position.maxScrollExtent, 0);
           final dock = find.byKey(
             const ValueKey('preparation-primary-action-dock'),
           );
@@ -2200,41 +2182,6 @@ void main() {
       },
     );
 
-    testWidgets(
-      'Protection details keep ADB manual and remove duplicate claims',
-      (tester) async {
-        await mount(tester, ConnectionFake());
-        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
-        await tester.pumpAndSettle();
-        await tester.ensureVisible(
-          vaultControl(VaultSemanticIds.settingsProtection),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(vaultControl(VaultSemanticIds.settingsProtection));
-        await tester.pumpAndSettle();
-        await tester.scrollUntilVisible(
-          find.text('USB debugging'),
-          160,
-          scrollable: find.byType(Scrollable).last,
-        );
-        expect(
-          find.descendant(
-            of: find.widgetWithText(VaultFactRow, 'USB debugging'),
-            matching: find.text('Check manually'),
-          ),
-          findsOneWidget,
-        );
-        expect(
-          find.textContaining('This app cannot verify either condition'),
-          findsNothing,
-        );
-        expect(
-          find.textContaining('this app cannot verify their state'),
-          findsNothing,
-        );
-        expect(tester.takeException(), isNull);
-      },
-    );
     for (final viewport in captureViewports) {
       for (final scenario in [
         'connection-home',

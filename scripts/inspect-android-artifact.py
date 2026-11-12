@@ -24,7 +24,6 @@ BASE_PACKAGE = "com.chainapsis.seal"
 def expected_permissions(signature_permission):
     return {
         "android.permission.CAMERA",
-        "android.permission.USE_BIOMETRIC",
         "android.permission.HIDE_OVERLAY_WINDOWS",
         signature_permission,
     }

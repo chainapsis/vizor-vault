@@ -23,11 +23,6 @@ enum NativeFailureKind {
   cancelled,
   denied,
   expired,
-  authenticationRequired,
-  authenticationFailed,
-  authenticationLocked,
-  authenticationTimeout,
-  authenticationUnavailable,
   networkMismatch,
   storage,
   custodyMissing,
@@ -52,13 +47,6 @@ final class NativeFailureInfo {
     'vault_cancelled' || 'cancelled' => NativeFailureKind.cancelled,
     'vault_denied' || 'denied' => NativeFailureKind.denied,
     'vault_expired' || 'expired' => NativeFailureKind.expired,
-    'vault_authentication_required' => NativeFailureKind.authenticationRequired,
-    'vault_authentication_cancelled' => NativeFailureKind.cancelled,
-    'vault_authentication_failed' => NativeFailureKind.authenticationFailed,
-    'vault_authentication_locked' => NativeFailureKind.authenticationLocked,
-    'vault_authentication_timeout' => NativeFailureKind.authenticationTimeout,
-    'vault_authentication_unavailable' =>
-      NativeFailureKind.authenticationUnavailable,
     'vault_network_mismatch' => NativeFailureKind.networkMismatch,
     'vault_storage' || 'storage' => NativeFailureKind.storage,
     'vault_custody_missing' => NativeFailureKind.custodyMissing,
@@ -92,9 +80,7 @@ final class NativeFailureInfo {
 
   bool terminalFor(NativeOperation operation) => switch (kind) {
     NativeFailureKind.unknown => false,
-    NativeFailureKind.authenticationRequired ||
-    NativeFailureKind.networkMismatch ||
-    NativeFailureKind.invalidInventory =>
+    NativeFailureKind.networkMismatch || NativeFailureKind.invalidInventory =>
       operation == NativeOperation.inventory,
     NativeFailureKind.refused
         when !const {

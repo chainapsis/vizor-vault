@@ -72,13 +72,13 @@ void main() {
         await tester.pumpWidget(subject(null));
         final dock = tester.getRect(find.byType(ReviewApprovalDock));
         final readyPill = tester.getRect(find.byType(SlideToApprove));
-        await tester.pumpWidget(subject(ScreenCopy.confirmWithScreenLock));
+        await tester.pumpWidget(subject(ScreenCopy.enterWalletPasscode));
         await tester.pump();
         final pendingDock = tester.getRect(find.byType(ReviewApprovalDock));
         expect(pendingDock.left, dock.left);
         expect(pendingDock.right, dock.right);
         expect(pendingDock.bottom, dock.bottom);
-        final caption = find.text(ScreenCopy.confirmWithScreenLock);
+        final caption = find.text(ScreenCopy.enterWalletPasscode);
         final captionRect = tester.getRect(caption);
         final pill = tester.getRect(
           find.byKey(const ValueKey('review-approval-progress')),

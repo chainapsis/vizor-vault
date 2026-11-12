@@ -378,26 +378,20 @@ class AndroidMultiWalletStoreTest {
         }
 
         fixture.finishRead(fixture.store.prepareNetworkEntry(networkToken)).fill(0)
-        fixture.finishRead(fixture.store.preparePhraseReveal(ByteArray(32) { 0x31 })).fill(0)
-        fixture.finishRead(fixture.store.prepareSigning(ByteArray(32) { 0x32 })).fill(0)
 
-        assertEquals(3, fixture.wallet.selectedReadNetworkTokens.size)
+        assertEquals(1, fixture.wallet.selectedReadNetworkTokens.size)
         assertArrayEquals(networkToken, fixture.wallet.selectedReadNetworkTokens[0])
-        assertTrue(fixture.wallet.selectedReadNetworkTokens[1].isEmpty())
-        assertTrue(fixture.wallet.selectedReadNetworkTokens[2].isEmpty())
         fixture.close()
     }
 
     @Test
-    fun passphraseReadForwardsItsNativeIntentButOrdinaryReadsDoNot() {
+    fun passphraseReadForwardsItsNativeIntent() {
         val fixture = fixture()
         fixture.installRootAndDocument()
         val token = ByteArray(32) { 0x26 }
         fixture.finishRead(fixture.store.preparePassphraseOpen(token)).fill(0)
-        fixture.finishRead(fixture.store.preparePhraseReveal(ByteArray(32) { 0x31 })).fill(0)
-        assertEquals(2, fixture.wallet.selectedReadNetworkTokens.size)
+        assertEquals(1, fixture.wallet.selectedReadNetworkTokens.size)
         assertArrayEquals(token, fixture.wallet.selectedReadNetworkTokens[0])
-        assertTrue(fixture.wallet.selectedReadNetworkTokens[1].isEmpty())
         fixture.close()
     }
 
@@ -413,15 +407,100 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
-    @Test fun missingDeviceCredentialRefusesProtectedReadBeforeKeyLookup() {
+    @Test fun missingDeviceCredentialDoesNotBlockHardwareRootRead() {
         val fixture = fixture()
         fixture.installRootAndDocument()
         val reads = fixture.keys.protectedLoads
         fixture.setDeviceSecure(false)
 
-        fixture.expectActionFailure(VaultFailureCode.AUTHENTICATION_UNAVAILABLE, kind = 1)
+        fixture.finishAction(kind = 1).fill(0)
 
-        assertEquals(reads, fixture.keys.protectedLoads)
+        assertEquals(reads + 1, fixture.keys.protectedLoads)
+        fixture.close()
+    }
+
+    @Test fun rootReadDoesNotRequireAnAuthenticatedCryptoObject() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val prepared = fixture.store.prepareWalletAction(1, PIN.copyOf(), ByteArray(0))
+        val lifetime = activeLifetime()
+        val ticket = lifetime.reserve()
+
+        val packet = try {
+            prepared.finish(null, lifetime, ticket)
+        } finally {
+            lifetime.cancel(ticket)
+            prepared.close()
+        }
+
+        assertEquals(0, ByteBuffer.wrap(packet).int)
+        packet.fill(0)
+        fixture.close()
+    }
+
+    @Test fun signingCannotBypassTheSelectedWalletPasscodePath() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val prepared = fixture.store.prepareSigning(ByteArray(32) { 0x41 }) { ByteArray(32) { 0x51 } }
+        val lifetime = activeLifetime()
+        val ticket = lifetime.reserve()
+
+        expect(VaultFailureCode.INVALID_INPUT) {
+            prepared.finish(null, lifetime, ticket)
+        }
+
+        assertEquals(0, fixture.wallet.selectedAuthorizationReservations)
+        prepared.close()
+        fixture.close()
+    }
+
+    @Test fun wrongWalletPasscodeIsChargedAndCannotAuthorizeSigning() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val operation = ByteArray(32) { 0x42 }
+        var begins = 0
+        val prepared = fixture.store.prepareSigning(operation) {
+            begins++
+            ByteArray(32) { 0x52 }
+        }
+        val lifetime = activeLifetime()
+        val ticket = lifetime.reserve()
+
+        expect(VaultFailureCode.PASSCODE_MISMATCH) {
+            prepared.finishWithPasscode(byteArrayOf(57, 57, 57, 57, 57, 57), lifetime, ticket)
+        }
+        assertEquals(1, fixture.wallet.selectedAuthorizationReservations)
+        assertEquals(0, fixture.wallet.authorizedSelectedReads)
+        assertEquals(0, begins)
+
+        val response = prepared.finishWithPasscode(PIN.copyOf(), lifetime, ticket)
+        assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x02), response)
+        assertEquals(2, fixture.wallet.selectedAuthorizationReservations)
+        assertEquals(1, fixture.wallet.authorizedSelectedReads)
+        assertEquals(1, begins)
+        assertArrayEquals(byteArrayOf(1) + operation, fixture.wallet.lastSelectedIntent)
+        response.fill(0)
+        lifetime.cancel(ticket)
+        prepared.close()
+        fixture.close()
+    }
+
+    @Test fun closingSelectedPasscodeBeforeSubmitDoesNotReserveAnAttempt() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val operation = ByteArray(32) { 0x43 }
+        listOf(
+            fixture.store.prepareSigning(operation) { ByteArray(32) { 0x53 } },
+            fixture.store.prepareFrozenIndependentBatchSigning(operation) { ByteArray(32) { 0x54 } },
+            fixture.store.prepareSharedSpendSigning(operation),
+            fixture.store.prepareRoundSigning(
+                operation,
+                ByteArray(32) { 0x55 },
+            ) {},
+        ).forEach(AutoCloseable::close)
+
+        assertEquals(0, fixture.wallet.selectedAuthorizationReservations)
+        assertEquals(0, fixture.wallet.authorizedSelectedReads)
         fixture.close()
     }
 
@@ -497,8 +576,6 @@ class AndroidMultiWalletStoreTest {
         private val owner = gate.reserveOwner()
         var files = files(directory)
             private set
-        var deviceSecure = true
-            private set
         var store = createStore()
             private set
 
@@ -508,7 +585,7 @@ class AndroidMultiWalletStoreTest {
         }
 
         fun setDeviceSecure(value: Boolean) {
-            deviceSecure = value
+            // Retained as a regression seam: screen-lock state no longer affects store access.
             store = createStore()
         }
 
@@ -588,7 +665,6 @@ class AndroidMultiWalletStoreTest {
             wallet = wallet,
             clock = { CLOCK.copyOf() },
             lockAdmission = WalletLockAdmission(),
-            deviceSecure = { deviceSecure },
         )
 
         override fun close() {
@@ -647,10 +723,10 @@ class AndroidMultiWalletStoreTest {
                 encryptionPaddings = setOf(KeyProperties.ENCRYPTION_PADDING_NONE),
                 generated = true,
                 nonExportable = true,
-                authenticationRequired = true,
-                authenticationTypes = AndroidVaultPolicy.AUTHENTICATION_TYPES,
-                authenticationValiditySeconds = 0,
-                hardwareAuthentication = true,
+                authenticationRequired = false,
+                authenticationTypes = 0,
+                authenticationValiditySeconds = -1,
+                hardwareAuthentication = false,
                 onBodyReuse = false,
             ),
         )
@@ -676,6 +752,11 @@ class AndroidMultiWalletStoreTest {
         var afterPresentationPrepare: (() -> Unit)? = null
         var requireProofForCancel = false
         val selectedReadNetworkTokens = mutableListOf<ByteArray>()
+        var selectedAuthorizationReservations = 0
+        var authorizedSelectedReads = 0
+        var lastSelectedIntent: ByteArray? = null
+        private var selectedAuthorization = false
+        private var selectedGrant = ByteArray(0)
         private var generation = 0
 
         override fun call(command: Int, vararg supplied: ByteArray): WalletReply = when (command) {
@@ -688,13 +769,34 @@ class AndroidMultiWalletStoreTest {
             2 -> {
                 lastReserveCounter?.fill(0)
                 lastReserveCounter = supplied[2].copyOf()
+                selectedAuthorization = supplied.getOrNull(7)?.contentEquals(byteArrayOf(7)) == true
+                if (selectedAuthorization) {
+                    selectedAuthorizationReservations++
+                    lastSelectedIntent?.fill(0)
+                    lastSelectedIntent = supplied[4].copyOf()
+                    if (!supplied[6].contentEquals(selectionSession)) return reply(outcome = 6)
+                }
                 reserve()
             }
-            3 -> prepare(supplied)
+            3 -> {
+                if (selectedAuthorization && !supplied[3].contentEquals(PIN)) {
+                    busy = false
+                    reply(outcome = 1, counter = ByteArray(128) { 0x32 })
+                } else prepare(supplied)
+            }
             4 -> acknowledge()
             5 -> {
                 selectedReadNetworkTokens.add(supplied.getOrNull(6)?.copyOf() ?: ByteArray(0))
-                reply(extra = selectedPayload.copyOf())
+                if (supplied.getOrNull(4)?.isNotEmpty() == true) {
+                    if (!supplied[4].contentEquals(lastSelectedIntent) ||
+                        !supplied[7].contentEquals(selectedGrant)) reply(outcome = 6)
+                    else {
+                        authorizedSelectedReads++
+                        selectedGrant.fill(0)
+                        selectedGrant = ByteArray(0)
+                        reply(extra = selectedPayload.copyOf())
+                    }
+                } else reply(extra = selectedPayload.copyOf())
             }
             7 -> reply(extra = byteArrayOf(1))
             8 -> reply(outcome = validationOutcome)
@@ -767,7 +869,12 @@ class AndroidMultiWalletStoreTest {
             val outcome = ackOutcome
             if (outcome != 7) busy = false
             afterAck?.also { afterAck = null }?.invoke()
-            return reply(outcome = outcome)
+            return if (outcome == 0 && selectedAuthorization) {
+                selectedAuthorization = false
+                selectedGrant.fill(0)
+                selectedGrant = token(generation + 200)
+                reply(outcome = outcome, token = selectedGrant.copyOf())
+            } else reply(outcome = outcome)
         }
 
         private fun token(value: Int) = ByteArray(32).also { it[31] = value.toByte() }

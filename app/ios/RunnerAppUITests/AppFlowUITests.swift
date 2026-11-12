@@ -228,6 +228,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private var app: XCUIApplication!
+  private var selectedPINPromptCount = 0
   private var nativeProducerLaunchAuthorized = false
   private var isCurrentSharedPairingTest: Bool {
     name.contains("testCurrentSharedPairingOrdinaryFlow")
@@ -638,6 +639,7 @@ final class AppFlowUITests: XCTestCase {
     }
   }
   override func setUpWithError() throws {
+    selectedPINPromptCount = 0
     if name.contains("testNameThemeKeyboardRenderedContentRegression") {
       try XCTSkipUnless(ProcessInfo.processInfo.environment["VAULT_NAME_THEME_REGRESSION"] == "1",
                         "Requires the real native presentation stores and normal app entry")
@@ -682,9 +684,6 @@ final class AppFlowUITests: XCTestCase {
     }
     if name.contains("testPassphraseWalletNativeFlow") {
       app.launchArguments += ["--seal-passphrase-e2e"]
-    }
-    if name.contains("testPhraseProtectedReadReturns") {
-      app.launchArguments += ["--seal-phrase-lifecycle-e2e"]
     }
     if name.contains("testSuccessfulCreationModeRestartAndRestore") {
       app.launchArguments += ["--seal-create-mode-e2e"]
@@ -746,10 +745,8 @@ final class AppFlowUITests: XCTestCase {
        name.contains("testAccountNameAndQrPresentationLifetime") ||
        name.contains("testR5NameThemeReentryNativeMetadata") ||
        name.contains("testNameThemeKeyboardRenderedContentRegression") ||
-       name.contains("testQrAutoCloseSettingsKeepsOnAfterUncompletedCredential") ||
        name.contains("testColdLaunchViewingLifetime") ||
-       name.contains("testSlideApprovalTouchTolerance") ||
-       name.contains("testRemovalCredentialCancellationRetryAndBackground") {
+       name.contains("testSlideApprovalTouchTolerance") {
       app.launchArguments += ["--seal-presentation-preferences-e2e", "--seal-presentation-fresh"]
     }
     if name.contains("testR5NameThemeDismissReentryNativeMetadata") ||
@@ -832,7 +829,6 @@ final class AppFlowUITests: XCTestCase {
     app.launch()
     fixtureNetworkActivationPending = !name.contains("testRuntimeNetworkWalletSwitching")
       && !name.contains("testSlideApprovalTouchTolerance")
-      && !name.contains("testQrAutoCloseSettingsKeepsOnAfterUncompletedCredential")
   }
 
   private func identifiedSettingsSwitch(identifier: String) -> XCUIElement? {
@@ -1424,7 +1420,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     recordDesignScreen("signing-round-w15-review.png")
     slideToApprove(identifier: "vault.review.approve")
-    authenticate("Allow")
+    enterSelectedWalletPIN(expectedPrompt: 1)
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-ordinary", suffix: "signed-response")
 
@@ -1552,7 +1548,7 @@ final class AppFlowUITests: XCTestCase {
     recordDesignScreen("\(profile)-details.png")
     tap(identifier: "vault.action.close")
     slideToApprove(identifier: "vault.review.approve", expectedLabel: "Slide to delegate")
-    authenticate("Allow")
+    enterSelectedWalletPIN(expectedPrompt: 1)
     captureCanonicalSigningRoundResponse(profile: profile, suffix: "signed-response")
     tap(identifier: "vault.response.done")
     waitForLockedHome()
@@ -1584,7 +1580,7 @@ final class AppFlowUITests: XCTestCase {
     waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     slideToApprove(identifier: "vault.review.approve")
-    authenticate("Allow")
+    enterSelectedWalletPIN(expectedPrompt: 1)
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-ordinary", suffix: "lifecycle-signed-response")
     tap(identifier: "vault.response.done")
@@ -1607,7 +1603,7 @@ final class AppFlowUITests: XCTestCase {
     wait("Request 1 of 2")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     slideToApprove(identifier: "vault.review.approve")
-    authenticate("Allow")
+    enterSelectedWalletPIN(expectedPrompt: 1)
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-two-round", suffix: "round-0-response")
 
@@ -1618,7 +1614,7 @@ final class AppFlowUITests: XCTestCase {
     wait("Request 2 of 2")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     slideToApprove(identifier: "vault.review.approve")
-    authenticate("Allow")
+    enterSelectedWalletPIN(expectedPrompt: 2)
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-two-round", suffix: "round-1-response")
     // Final-round Done retires the exact owner before returning Home.
@@ -1639,7 +1635,6 @@ final class AppFlowUITests: XCTestCase {
     DarwinSignal.post(fill)
     wait(for: [filled.expectation], timeout: 10)
     tap(identifier: "vault.native.passphrase.open")
-    authenticate("Allow")
     wait("Passphrase wallet opened.")
     wait("Close passphrase wallet")
 
@@ -1665,7 +1660,7 @@ final class AppFlowUITests: XCTestCase {
       )
       XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
       slideToApprove(identifier: "vault.review.approve")
-      authenticate("Allow")
+      enterSelectedWalletPIN(expectedPrompt: round + 1)
       captureCanonicalSigningRoundResponse(
         profile: "signing-round-hidden", suffix: "round-\(round)-response")
       if round == 0 {
@@ -3392,129 +3387,6 @@ final class AppFlowUITests: XCTestCase {
     recordDesignScreen("basic-home-after-back.png")
   }
 
-  func testQrAutoCloseSettingsKeepsOnAfterUncompletedCredential() throws {
-    XCTAssertNil(twoAppNamespace)
-    XCTAssertFalse(multipleRecipient || independentBatch)
-    restoreFixture()
-    openSettings()
-
-    let title = "Close QR screens automatically"
-    let rejection = "Unlock your phone to turn automatic closing off."
-    let reason = "Confirm your device passcode to keep QR screens open"
-    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-    func toggle() -> XCUIElement {
-      element(identifier: "vault.settings.qr_auto_close")
-    }
-    func assertNoGlobalTransition() {
-      for label in ["Opening your wallet…", "Storage could not be checked",
-                    "Your wallet data didn't pass its check", "Trouble unlocking?"] {
-        XCTAssertFalse(element(label).exists, "Settings must not enter a global storage/lock surface")
-      }
-      XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists,
-                     "Preference authentication must not use synthetic wallet key access")
-    }
-    func waitForReadyValue(_ value: String) {
-      let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-        assertNoGlobalTransition()
-        let control = toggle()
-        return control.exists && control.isEnabled && control.value as? String == value
-      }, object: nil)
-      wait(for: [settled], timeout: 15)
-    }
-    func ownedCredentialPrompt() -> XCUIElement? {
-      for application in [springboard, app!] {
-        let alert = application.alerts.firstMatch
-        guard alert.exists else { continue }
-        let containsReason = alert.label.contains(reason) || alert.descendants(matching: .any)
-          .matching(NSPredicate(format: "label CONTAINS %@", reason)).firstMatch.exists
-        if containsReason { return alert }
-      }
-      return nil
-    }
-
-    // An existing ON preference is not reset: this one-shot lane requires an
-    // observed OFF setting in the separately authorized isolated app sandbox.
-    waitForReadyValue("0")
-    XCTAssertTrue(toggle().label.contains(title))
-    XCTAssertFalse(springboard.alerts.firstMatch.exists)
-    XCTAssertFalse(app.alerts.firstMatch.exists)
-    recordDesignScreen("qr-auto-close-settings-read-off.png")
-    toggle().tap()
-    waitForReadyValue("1")
-    XCTAssertFalse(springboard.alerts.firstMatch.exists,
-                   "Enabling automatic closing must not request credentials")
-    XCTAssertFalse(app.alerts.firstMatch.exists)
-    recordDesignScreen("qr-auto-close-settings-enabled.png")
-
-    toggle().tap()
-    var actualPromptObserved = false
-    var cancelledActualPrompt = false
-    var observedFailureMessage = false
-    let terminal = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      assertNoGlobalTransition()
-      if let alert = ownedCredentialPrompt() {
-        actualPromptObserved = true
-        let cancel = alert.buttons.matching(NSPredicate(
-          format: "label == %@ OR label == %@", "Cancel", "취소")).firstMatch
-        guard !cancelledActualPrompt, cancel.exists, cancel.isHittable else { return false }
-        cancel.tap()
-        cancelledActualPrompt = true
-        return false
-      }
-      observedFailureMessage = self.element(rejection).exists
-      let control = toggle()
-      return (cancelledActualPrompt || observedFailureMessage) && control.exists &&
-        control.isEnabled && control.value as? String == "1"
-    }, object: nil)
-    wait(for: [terminal], timeout: 15)
-    XCTAssertFalse(springboard.alerts.firstMatch.exists)
-    XCTAssertFalse(app.alerts.firstMatch.exists)
-    assertNoGlobalTransition()
-    recordDesignScreen("qr-auto-close-settings-off-not-completed.png")
-
-    tap(identifier: "vault.action.back")
-    waitForLockedHome()
-    assertNoGlobalTransition()
-    // A new controller has no cached preference. Reuse the existing durable
-    // public fixture path without deleting or resetting the app-wide setting.
-    app.terminate()
-    app.launchArguments = [
-      "--seal-app-e2e", "--seal-presentation-preferences-e2e", "--seal-presentation-resume",
-    ]
-    launchOnFixtureNetwork()
-    authenticate("Allow")
-    waitForLockedHome()
-    assertNoGlobalTransition()
-    openSettings()
-    waitForReadyValue("1")
-    XCTAssertFalse(element("Check setting again").exists)
-    XCTAssertFalse(element(rejection).exists, "Reopening Settings must perform a fresh authoritative read")
-    tap(identifier: "vault.action.back")
-    waitForLockedHome()
-
-    // The product intentionally shares one message for denied/unavailable.
-    // Record the observed UI class without inventing an exact native result.
-    let evidence = try JSONSerialization.data(withJSONObject: [
-      "schema": "seal.ios-qr-auto-close-settings-ui.v1",
-      "syntheticCustodyOnly": true,
-      "preferenceAuthenticator": "real-device-passcode-access-control",
-      "initialValue": "off", "enabledWithoutPrompt": true, "finalValue": "on",
-      "authoritativeReadAfterColdRelaunch": true,
-      "actualCredentialPromptObserved": actualPromptObserved,
-      "actualCredentialPromptCancelled": cancelledActualPrompt,
-      "failureMessageObserved": observedFailureMessage,
-      "exactPublicMessage": observedFailureMessage ? rejection : "",
-      "outcomeObservation": cancelledActualPrompt
-        ? "actual-prompt-cancelled-on-preserved" : "visible-refusal-native-subtype-unknown",
-      "exactNativeFailureClassification": "not-observable-from-product-copy",
-      "physicalPasscodeSuccess": "open",
-    ], options: [.sortedKeys])
-    let attachment = XCTAttachment(data: evidence, uniformTypeIdentifier: "public.json")
-    attachment.name = "qr-auto-close-settings-ui.json"
-    attachment.lifetime = .keepAlways
-    add(attachment)
-  }
-
   func testAccountNameAndQrPresentationLifetime() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
@@ -3870,112 +3742,6 @@ final class AppFlowUITests: XCTestCase {
     assertPhraseViewClosesToHome()
   }
 
-  func testPhraseProtectedReadReturnsBeforeSceneActive() throws {
-    try runPhraseProtectedReadControlCenter(returnBeforeActive: true)
-  }
-
-  func testPhraseProtectedReadReturnsAfterSceneActive() throws {
-    try runPhraseProtectedReadControlCenter(returnBeforeActive: false)
-  }
-
-  private func runPhraseProtectedReadControlCenter(returnBeforeActive: Bool) throws {
-    XCTAssertNil(twoAppNamespace)
-    XCTAssertFalse(multipleRecipient || independentBatch)
-    restoreFixture()
-    openSettings()
-    tap(identifier: "vault.phrase.entry")
-    slideToApprove(identifier: "vault.phrase.approve")
-    let held = DarwinSignal(test: self,
-      name: "com.chainapsis.seal.phrase-lifecycle-e2e.held", oneShot: true)
-    authenticate("Hold public read")
-    wait(for: [held.expectation], timeout: 10)
-
-    let inactive = DarwinSignal(test: self,
-      name: "com.chainapsis.seal.phrase-lifecycle-e2e.inactive", oneShot: true)
-    openControlCenter()
-    wait(for: [inactive.expectation], timeout: 10)
-
-    var actualOrder = ["inactive"]
-    if returnBeforeActive {
-      let returned = DarwinSignal(test: self,
-        name: "com.chainapsis.seal.phrase-lifecycle-e2e.returned", oneShot: true)
-      DarwinSignal.post("com.chainapsis.seal.phrase-lifecycle-e2e.release")
-      wait(for: [returned.expectation], timeout: 10)
-      actualOrder.append("protectedReadReturned")
-    }
-
-    let active = DarwinSignal(test: self,
-      name: "com.chainapsis.seal.phrase-lifecycle-e2e.active", oneShot: true)
-    dismissControlCenter()
-    wait(for: [active.expectation], timeout: 10)
-    actualOrder.append("active")
-
-    if !returnBeforeActive {
-      let returned = DarwinSignal(test: self,
-        name: "com.chainapsis.seal.phrase-lifecycle-e2e.returned", oneShot: true)
-      DarwinSignal.post("com.chainapsis.seal.phrase-lifecycle-e2e.release")
-      wait(for: [returned.expectation], timeout: 10)
-      actualOrder.append("protectedReadReturned")
-    }
-
-    let wordsVisible = element(identifier: "vault.native.phrase.screen")
-      .waitForExistence(timeout: 10)
-    let unavailableVisible = element("Phrase viewing is unavailable on this device.").exists
-    attachPhraseLifecycleTrace(order: actualOrder, returnBeforeActive: returnBeforeActive,
-      wordsVisible: wordsVisible, unavailableVisible: unavailableVisible)
-    XCTAssertTrue(wordsVisible,
-      "Protected read returned across actual Control Center inactivity; observed: \(actualOrder); " +
-      "vaultUnavailableVisible=\(unavailableVisible)")
-
-    let background = DarwinSignal(test: self,
-      name: "com.chainapsis.seal.phrase-lifecycle-e2e.background", oneShot: true)
-    XCUIDevice.shared.press(.home)
-    wait(for: [background.expectation], timeout: 10)
-    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
-      app.state == .runningBackgroundSuspended)
-    let reactivated = DarwinSignal(test: self,
-      name: "com.chainapsis.seal.phrase-lifecycle-e2e.active", oneShot: true)
-    app.activate()
-    wait(for: [reactivated.expectation], timeout: 10)
-    wait("Phrase viewing cancelled.")
-    XCTAssertFalse(element("Your recovery words").exists)
-  }
-
-  private func openControlCenter() {
-    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-    let start = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.01))
-    let end = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.68))
-    start.press(forDuration: 0.05, thenDragTo: end)
-  }
-
-  private func dismissControlCenter() {
-    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-    let start = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
-    let end = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05))
-    start.press(forDuration: 0.05, thenDragTo: end)
-  }
-
-  private func attachPhraseLifecycleTrace(
-    order: [String], returnBeforeActive: Bool, wordsVisible: Bool, unavailableVisible: Bool
-  ) {
-    let data = try! JSONSerialization.data(withJSONObject: [
-      "schema": "seal.phrase-control-center-lifecycle.v1",
-      "actualOSLifecycle": true,
-      "controlCenter": true,
-      "publicSyntheticProtectedRead": true,
-      "realOSAuthenticationEstablished": false,
-      "returnBeforeActive": returnBeforeActive,
-      "observedOrder": order,
-      "wordsVisible": wordsVisible,
-      "vaultUnavailableVisible": unavailableVisible,
-    ], options: [.prettyPrinted, .sortedKeys])
-    let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
-    attachment.name = returnBeforeActive
-      ? "phrase-return-before-active.json" : "phrase-return-after-active.json"
-    attachment.lifetime = .keepAlways
-    add(attachment)
-  }
-
   func testUnifiedScanAddressOwnershipAndUnknownCancellation() throws {
     restoreFixture()
     let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "receive-addresses", withExtension: "json"))
@@ -4027,36 +3793,6 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
     try runNativeRecoveryAccountAddressPhraseAndRetirement(includeExpandedSigning: false)
-  }
-
-  func testRemovalCredentialCancellationRetryAndBackground() throws {
-    XCTAssertNil(twoAppNamespace)
-    restorePublicFixtureForPassphraseTest()
-    waitForLockedHome()
-    openSettings(); openRemoval()
-    tap(identifier: "vault.native.retirement.acknowledge")
-    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
-    tap(identifier: "vault.native.retirement.confirm")
-    XCTAssertTrue(app.alerts["vault.test.auth.dialog"].waitForExistence(timeout: 15))
-    XCUIDevice.shared.press(.home)
-    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
-    app.activate()
-    wait("Removal cancelled. Your wallet has not been removed by this attempt.")
-    tap(identifier: "vault.native.retirement.keep")
-    openRemoval()
-    tap(identifier: "vault.native.retirement.acknowledge")
-    tap(identifier: "vault.native.retirement.confirm"); authenticate("Deny")
-    waitForScreen(identifier: "vault.native.retirement.screen", expectedText: "Remove wallet from this phone")
-    XCTAssertTrue(element(identifier: "vault.native.retirement.confirm").isEnabled)
-    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
-    tap(identifier: "vault.native.retirement.confirm"); authenticate("Allow")
-    wait("Wallet removed from this phone. Any other copies are unchanged.")
-    wait("Create wallet")
-    let result = XCTAttachment(data: try JSONSerialization.data(withJSONObject: [
-      "syntheticOnly": true, "cases": ["noEntryPrompt", "pendingBackground", "deniedRetry", "approvedRemoval"],
-      "physicalCredential": "open", "protectedSeedRead": false], options: [.sortedKeys]),
-      uniformTypeIdentifier: "public.json")
-    result.name = "retirement-auth-journey.json"; result.lifetime = .keepAlways; add(result)
   }
 
   // Public-fixture semantic audit only. Do not call restoreFixture: that helper
@@ -4757,7 +4493,7 @@ final class AppFlowUITests: XCTestCase {
       for digit in 1...6 { app.buttons[String(digit)].tap() }
       wait("Enter it again")
       for digit in 1...6 { app.buttons[String(digit)].tap() }
-      authenticate("Allow")
+      XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     }
     waitForLockedHome()
     if captureDesign { recordDesignScreen("vault-persisted-home.png") }
@@ -4807,6 +4543,21 @@ final class AppFlowUITests: XCTestCase {
     let alert = app.alerts["vault.test.auth.dialog"]
     XCTAssertTrue(alert.waitForExistence(timeout: timeout))
     alert.buttons[action].tap()
+  }
+
+  private func enterSelectedWalletPIN(expectedPrompt: Int) {
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists,
+      "Selected-wallet authorization must not use the synthetic OS-authentication alert")
+    wait("Enter this wallet’s passcode")
+    selectedPINPromptCount += 1
+    XCTAssertEqual(selectedPINPromptCount, expectedPrompt,
+      "Each protected signing or phrase action must present exactly one fresh PIN prompt")
+    DarwinSignal.post("com.chainapsis.seal.signing-round-e2e.selected-pin-presented")
+    for digit in 1...6 {
+      let key = app.buttons[String(digit)]
+      XCTAssertTrue(key.exists && key.isEnabled && key.isHittable)
+      key.tap()
+    }
   }
   private func renderedConditionalLabel(regular: String, compact: String) -> String {
     let deadline = Date().addingTimeInterval(5)

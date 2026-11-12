@@ -10,7 +10,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_avatar.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/app_appearance.dart';
-import 'package:vault/data/privacy_events.dart';
 import 'package:vault/data/passphrase_service.dart';
 import 'package:vault/data/qr_auto_close_service.dart';
 import 'package:vault/data/recovery_service.dart';
@@ -58,28 +57,6 @@ class _Qr implements QrAutoCloseService {
   }
 }
 
-class _Handoffs implements CredentialHandoffEvents {
-  final events = StreamController<CredentialHandoffEvent>.broadcast(sync: true);
-  @override
-  Stream<CredentialHandoffEvent> get credentialHandoffs => events.stream;
-  bool send(String id, {required bool begin, bool launched = false}) {
-    final e = CredentialHandoffEvent.parse({
-      'version': 1,
-      'phase': launched
-          ? 'launched'
-          : begin
-          ? 'begin'
-          : 'end',
-      'purpose': 'qrPreference',
-      'id': id,
-      'token': 'ab' * 32,
-      if (begin) 'remainingMs': 120000 else 'reason': 'completed',
-    })!;
-    events.add(e);
-    return e.accepted;
-  }
-}
-
 class _Rig {
   final boundary = GlobalKey();
   final names = RecordingAccountDisplayNameStore();
@@ -90,12 +67,10 @@ class _Rig {
   );
   final passphrase = PassphraseFake();
   final qr = _Qr();
-  final handoffs = _Handoffs();
   late AppController app;
   late VaultController signer;
   late AppAppearanceController appearance;
   Future<void>? operation;
-  String? credentialId;
   Completer<Object?>? networkAck;
 
   Future<void> mount(WidgetTester t, {String name = 'Main'}) async {
@@ -140,14 +115,12 @@ class _Rig {
       accountDisplayNameStore: names,
       accountAvatarStore: avatars,
       qrAutoCloseService: qr,
-      credentialHandoffEvents: handoffs,
     );
     appearance = AppAppearanceController(_Appearance());
     addTearDown(() async {
       app.dispose();
       signer.dispose();
       appearance.dispose();
-      await handoffs.events.close();
     });
     var ready = false;
     unawaited(app.refreshInventory().then((_) => ready = true));
@@ -206,25 +179,15 @@ class _Rig {
   Future<void> pause(WidgetTester t) async {
     operation = app.setQrAutoClose(false);
     await t.pump();
-    credentialId = app.qrAutoClose.operationId!;
-    expect(handoffs.send(credentialId!, begin: true), isTrue);
-    expect(handoffs.send(credentialId!, begin: true, launched: true), isTrue);
     app.onLifecycle(AppLifecycleState.inactive);
-    app.onLifecycle(AppLifecycleState.hidden);
-    app.onLifecycle(AppLifecycleState.paused);
     await t.pump(const Duration(milliseconds: 16));
   }
 
   Future<void> resume(WidgetTester t) async {
-    expect(handoffs.send(credentialId!, begin: false), isTrue);
     qr.pending!.complete(
       const QrAutoCloseResult(
-        QrAutoClosePreference(
-          enabled: false,
-          revision: 2,
-          retryRequired: false,
-        ),
-        QrAutoCloseOutcome.committed,
+        QrAutoClosePreference(enabled: true, revision: 1, retryRequired: false),
+        QrAutoCloseOutcome.cancelled,
       ),
     );
     await t.pump();
@@ -311,7 +274,7 @@ void main() {
         brightness: Brightness.dark,
       ),
     ]) {
-      testWidgets('Name credential changed capture ${view.name}', (t) async {
+      testWidgets('Name cancellation capture ${view.name}', (t) async {
         configureCaptureViewport(t, view, safeArea: true, devicePixelRatio: 3);
         final r = _Rig();
         await r.mount(t);
@@ -329,7 +292,7 @@ void main() {
             'avatar_reads': r.avatars.loads,
             'nativeRuntime': false,
           };
-          final scenario = 'settings-name-credential-$phase';
+          final scenario = 'settings-name-cancellation-$phase';
           await captureDesignSurface(
             t,
             boundaryKey: r.boundary,
@@ -342,7 +305,7 @@ void main() {
           captures.add({
             'flow': 'Settings',
             'screen_id': 'settings',
-            'state': 'name-credential-$phase',
+            'state': 'name-cancellation-$phase',
             'viewport': view.name,
             'file': '$scenario-${view.name}.png',
             ...evidence,
@@ -352,12 +315,12 @@ void main() {
         expect(r.nameRow(t), 'Main');
         await snapshot('before');
         await r.pause(t);
-        expect(r.app.settingsAccountNamePresentation, isNull);
+        expect(r.nameRow(t), 'Main');
         await snapshot('paused');
         await r.resume(t);
         expect(r.nameRow(t), 'Main');
-        expect(r.app.accountNameAvailable, isFalse);
-        expect(r.app.signingAccountLabel, 'Account 0');
+        expect(r.app.accountNameAvailable, isTrue);
+        expect(r.app.signingAccountLabel, 'Main');
         expect(r.names.loads, loads);
         expect(r.vault.inspections, inspections);
         expect(r.avatars.loads, avatarReads);
@@ -369,7 +332,7 @@ void main() {
   }
 
   testWidgets(
-    'credential return retains acknowledged Main only in the visible Name row',
+    'cancelled preference change retains the acknowledged Main name',
     (t) async {
       final r = _Rig();
       await r.mount(t);
@@ -383,50 +346,46 @@ void main() {
       expect(r.names.loads, loads);
       expect(r.vault.inspections, inspections);
       expect(r.avatars.loads, avatarReads);
-      expect(r.app.accountNameAvailable, isFalse);
-      expect(r.app.accountDisplayName, AccountDisplayName.defaultAccount0);
-      expect(r.app.signingAccountLabel, 'Account 0');
+      expect(r.app.accountNameAvailable, isTrue);
+      expect(
+        r.app.accountDisplayName,
+        AccountDisplayName.fromLocalInput('Main'),
+      );
+      expect(r.app.signingAccountLabel, 'Main');
       expect(r.app.accountAvatar, AccountAvatar.profile06);
       expect(r.nameRow(t), 'Main');
     },
   );
   testWidgets(
-    'credential return retains acknowledged default Account 0 without admission',
+    'cancelled preference change retains the default Account 0 state',
     (t) async {
       final r = _Rig();
       await r.mount(t, name: '');
       await r.pause(t);
       await r.resume(t);
       expect(r.nameRow(t), 'Account 0');
-      expect(
-        r.app.settingsAccountNamePresentation,
-        AccountDisplayName.defaultAccount0,
-      );
-      expect(r.app.accountNameAvailable, isFalse);
+      expect(r.app.settingsAccountNamePresentation, isNull);
+      expect(r.app.accountNameAvailable, isTrue);
       expect(r.names.loads, 1);
     },
   );
-  testWidgets(
-    'actual background and detach discard the retained Settings name',
-    (t) async {
-      final r = _Rig();
-      await r.mount(t);
-      await r.pause(t);
-      await r.resume(t);
-      expect(
-        r.app.settingsAccountNamePresentation,
-        AccountDisplayName.fromLocalInput('Main'),
-      );
-      r.app.onLifecycle(AppLifecycleState.paused);
-      await t.pump();
-      expect(r.app.settingsAccountNamePresentation, isNull);
-      expect(find.byType(SettingsScreen), findsNothing);
-      expect(find.text('Main'), findsNothing);
-      r.app.onLifecycle(AppLifecycleState.detached);
-      await t.pump();
-      expect(r.app.settingsAccountNamePresentation, isNull);
-    },
-  );
+  testWidgets('actual background and detach discard the Settings name', (
+    t,
+  ) async {
+    final r = _Rig();
+    await r.mount(t);
+    await r.pause(t);
+    await r.resume(t);
+    expect(r.nameRow(t), 'Main');
+    r.app.onLifecycle(AppLifecycleState.paused);
+    await t.pump();
+    expect(r.app.settingsAccountNamePresentation, isNull);
+    expect(find.byType(SettingsScreen), findsNothing);
+    expect(find.text('Main'), findsNothing);
+    r.app.onLifecycle(AppLifecycleState.detached);
+    await t.pump();
+    expect(r.app.settingsAccountNamePresentation, isNull);
+  });
   for (final context in [
     WalletContextKind.passphrase,
     WalletContextKind.unavailable,

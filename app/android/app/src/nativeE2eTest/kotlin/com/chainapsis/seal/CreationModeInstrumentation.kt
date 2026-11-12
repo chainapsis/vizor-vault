@@ -56,7 +56,7 @@ class CreationModeInstrumentation : Instrumentation() {
             waitForIdleSync()
             await {
                 owned.hasWindowFocus() ||
-                    (phase == "relaunch" && owned.testAuth.dialog?.isShowing == true)
+                    (phase == "relaunch" && owned.testAuth.overlay?.isShown == true)
             }
 
             when (phase) {
@@ -339,10 +339,14 @@ class CreationModeInstrumentation : Instrumentation() {
     }
 
     private fun allow(owned: E2EMainActivity) {
-        await { owned.testAuth.dialog?.isShowing == true }
+        await { owned.testAuth.overlay?.isShown == true }
         mainNow {
-            val button = checkNotNull(owned.testAuth.dialog?.getButton(android.content.DialogInterface.BUTTON_POSITIVE))
-            check(button.isEnabled && button.performClick())
+            val overlay = checkNotNull(owned.testAuth.overlay)
+            val keys = descendants(overlay).filterIsInstance<Button>()
+                .filter { it.isShown && it.isEnabled }
+            listOf(1, 2, 3, 4, 5, 6).forEach { digit ->
+                check(keys.single { it.text.toString() == digit.toString() }.performClick())
+            }
         }
     }
 

@@ -37,18 +37,12 @@ class MainActivitySecretLockTest {
         val parent = FrameLayout(activity)
         val scheduler = RoundScheduler()
         val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
-            object : VaultAuthenticator {
-                override fun authenticate(cipher: Cipher, reason: VaultAuthReason, success: (Cipher?) -> Unit,
-                    failure: (VaultFailureCode) -> Unit): AutoCloseable = error("No authentication")
-            }, scheduler, Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+            scheduler, Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
                 arrayOf(VaultNativeSessions::class.java)) { _, method, _ ->
                     if (method.name == "beginPassphraseClose") ByteBuffer.allocate(36).putInt(15).array()
                     else error("No native session")
                 } as VaultNativeSessions,
             { error("No custody owner") }, {})
-        var revoked = false
-        val handoff = AndroidCredentialHandoff({ null }, { true }, { revoked = true }, { 100L },
-            { _, reply -> reply?.success(mapOf("version" to 1, "accepted" to true)); true })
         init {
             val fonts = File.createTempFile("vault-lock-test-fonts-", ".apk")
             ZipOutputStream(fonts.outputStream()).use { zip ->
@@ -62,12 +56,8 @@ class MainActivitySecretLockTest {
             check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
                 .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
             activity.setContentView(parent)
-            MainActivity::class.java.getDeclaredField("credentialHandoff\$delegate")
-                .apply { isAccessible = true }.set(activity, lazyOf(handoff))
             MainActivity::class.java.getDeclaredField("nativeVault\$delegate")
                 .apply { isAccessible = true }.set(activity, lazyOf(coordinator))
-            handoff.beginNative("creation", 120_000) { assertTrue(it.isSuccess); assertTrue(handoff.launched(it.getOrThrow())) }
-            assertTrue(handoff.isActive)
         }
         fun lock() {
             val receiver = MainActivity::class.java.getDeclaredField("screenOffReceiver")
@@ -78,8 +68,6 @@ class MainActivitySecretLockTest {
 
     @Test fun screenOffRetiresSelectedContextEvenWithoutAnActiveCredentialTicket() {
         val f = Fixture()
-        f.handoff.userLeft()
-        assertFalse(f.handoff.isActive)
         assertFalse(f.coordinator.isBusy)
         f.lock()
         assertTrue(f.coordinator.isBusy)
@@ -94,7 +82,6 @@ class MainActivitySecretLockTest {
         val session = AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE)
         var completions = 0
         val overlay = AndroidRecoveryOverlay(f.activity, session, AndroidVaultProfile.TEE, f.coordinator) {
-            assertTrue(f.revoked)
             assertEquals(VaultFailureCode.RECOVERY_INTERRUPTED, (it.exceptionOrNull() as VaultFailure).code)
             completions++
         }
@@ -103,7 +90,6 @@ class MainActivitySecretLockTest {
         val input = descendants(overlay).filterIsInstance<EditText>().single()
         input.setText("aaaa")
         f.lock()
-        assertTrue(f.revoked)
         assertEquals("", input.text.toString())
         assertEquals(AndroidRecoverySession.Phase.CLOSED, session.phase)
         assertNull(overlay.parent)
@@ -115,7 +101,7 @@ class MainActivitySecretLockTest {
         val f = Fixture()
         var completions = 0
         val overlay = AndroidPassphraseOverlay(f.activity, "public-lock-test", f.coordinator, { true }) {
-            assertTrue(f.revoked); completions++
+            completions++
         }
         f.parent.addView(overlay)
         set(f.activity, "passphraseOverlay", overlay)
@@ -133,7 +119,7 @@ class MainActivitySecretLockTest {
     @Test @Config(sdk = [30, 35]) fun screenOffConcealsAndErasesDisplayedWordsWithoutActivityPause() {
         val f = Fixture()
         val overlay = AndroidPhraseOverlay(f.activity, "public-phrase-test", f.coordinator, { true }) {
-            assertTrue(f.revoked)
+            Unit
         }
         val packet = ByteArray(52).also { it[51] = 102 }
         AndroidPhraseOverlay::class.java.getDeclaredField("words").apply { isAccessible = true }

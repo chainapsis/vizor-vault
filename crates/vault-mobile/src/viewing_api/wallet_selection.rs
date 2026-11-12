@@ -48,6 +48,7 @@ pub(crate) fn commit_setup_switch(ticket: SetupTicket) -> Result<SwitchTicket, V
 #[derive(Clone, Copy)]
 enum ReadScope {
     Ordinary,
+    Reauthorization(u64),
     Network(VaultNativeToken),
     Passphrase(VaultNativeToken),
 }
@@ -226,6 +227,9 @@ fn action_scope_is_current(owner: &ViewingOwner, scope: ReadScope) -> bool {
                 })
         }
         ReadScope::Ordinary => !selection_mutation_pending(owner),
+        ReadScope::Reauthorization(generation) => {
+            !selection_mutation_pending(owner) && owner.generation == generation
+        }
     }
 }
 
@@ -481,6 +485,24 @@ pub(crate) fn begin_presentation_action(expected: &[u8]) -> Result<WalletAction,
     Ok(action)
 }
 
+pub(crate) fn begin_read_authorization(expected: &[u8]) -> Result<WalletAction, MultiWalletError> {
+    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    if selection_mutation_pending(&owner) || expected != owner.wallet_epoch.to_le_bytes() {
+        return Err(MultiWalletError::StaleSelection);
+    }
+    let selected = owner
+        .wallet
+        .as_ref()
+        .ok_or(MultiWalletError::StaleSelection)?;
+    Ok(WalletAction {
+        epoch: owner.wallet_epoch,
+        selection: selected.selection(),
+        read_scope: ReadScope::Reauthorization(owner.generation),
+        network: crate::selected_network(),
+        activation: network::activation_epoch(),
+    })
+}
+
 pub(crate) fn rewrite_presentation(
     action: &WalletAction,
     document: &mut VaultDocument,
@@ -532,6 +554,7 @@ pub(crate) fn read_selected_for_network(
     read_selected_scoped(
         document,
         token.map_or(ReadScope::Ordinary, ReadScope::Network),
+        None,
     )
 }
 
@@ -552,15 +575,26 @@ pub(crate) fn read_selected_for_protected_intent(
             }
         }
     };
-    read_selected_scoped(document, scope)
+    read_selected_scoped(document, scope, None)
+}
+
+pub(crate) fn read_selected_authorized(
+    document: &VaultDocument,
+    action: &WalletAction,
+) -> Result<WalletRead, MultiWalletError> {
+    read_selected_scoped(document, action.read_scope, Some(action))
 }
 
 fn read_selected_scoped(
     document: &VaultDocument,
     scope: ReadScope,
+    expected: Option<&WalletAction>,
 ) -> Result<WalletRead, MultiWalletError> {
     let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    if !action_scope_is_current(&owner, scope) || owner.wallet_worker.strong_count() != 0 {
+    if !action_scope_is_current(&owner, scope)
+        || expected.is_some_and(|action| !matches_action(&owner, action))
+        || owner.wallet_worker.strong_count() != 0
+    {
         return Err(MultiWalletError::StaleSelection);
     }
     let selected = owner

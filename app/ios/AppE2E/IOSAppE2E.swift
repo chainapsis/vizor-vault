@@ -378,6 +378,10 @@ private let iosSigningRoundFinalHomeCallback: CFNotificationCallback = { _, _, _
   IOSSigningRoundE2E.observeFinalHome()
 }
 
+private let iosSigningRoundSelectedPINCallback: CFNotificationCallback = { _, _, _, _, _ in
+  IOSSigningRoundE2E.recordSelectedPINPrompt()
+}
+
 private let iosUnifiedScanExitCallback: CFNotificationCallback = { _, _, _, _, _ in
   DispatchQueue.main.async { IOSUnifiedScanE2E.observeExit() }
 }
@@ -788,8 +792,9 @@ private enum IOSDiceCreationE2E {
 
 /// Canonical signing-round coverage for the isolated Simulator app. The
 /// camera adapter injects only decoded public UR strings from the accepted
-/// fixture corpus; custody and authentication remain the existing synthetic
-/// AppE2E substitutes.
+/// fixture corpus. Custody uses the production multi-wallet transaction and
+/// signing authorization uses the actual native PIN controller with a public
+/// fixture PIN; no synthetic OS-authentication alert participates.
 private enum IOSSigningRoundE2E {
   enum Profile: String {
     case ordinary, twoRound = "two-round", hiddenContext = "hidden-context"
@@ -805,6 +810,7 @@ private enum IOSSigningRoundE2E {
   private static var approvals = 0
   private static var finishes = 0
   private static var redisplays = 0
+  private static var selectedPINPrompts = 0
   private static var scanBaselines: [[String: Int]] = []
   private static var nativeResults: [[String: Any]] = []
   private static var coordinatorRejects: [String] = []
@@ -845,6 +851,7 @@ private enum IOSSigningRoundE2E {
   private static var backgroundDrain: [String: Any]?
   private static var backgroundObserved = false
   private static var backgroundCompletionVerified = false
+  private static var selectedAuthorizations: [[String: Int]] = []
 
   static let profile: Profile? = {
     let arguments = ProcessInfo.processInfo.arguments
@@ -891,6 +898,22 @@ private enum IOSSigningRoundE2E {
       precondition(digest(ordinary) == "88865b90cba121464e44a12a854c75b1df67003e7b396ec9eebb64afec9737e7")
       if lifecycleCase != nil { precondition(profile == .ordinary) }
     }
+    CFNotificationCenterAddObserver(
+      CFNotificationCenterGetDarwinNotifyCenter(), nil,
+      iosSigningRoundSelectedPINCallback,
+      "com.chainapsis.seal.signing-round-e2e.selected-pin-presented" as CFString,
+      nil, .deliverImmediately)
+  }
+
+  static func recordSelectedPINPrompt() {
+    lock.lock()
+    let expected = usesSingleReview ? 1 : 2
+    precondition(selectedPINPrompts < expected)
+    selectedPINPrompts += 1
+    let current = selectedPINPrompts
+    lock.unlock()
+    NSLog("VAULT_SIGNING_ROUND_E2E selected_pin_prompt=%d expected=%d", current, expected)
+    DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
 
   static func recordScanStart(
@@ -904,13 +927,14 @@ private enum IOSSigningRoundE2E {
       precondition(approvals == 0 && finishes == 0)
     }
     let expected = partialCancelRescan
-      ? setupProtectedReads : scanBaselines.count + setupProtectedReads
+      ? setupProtectedReads : (scanBaselines.count * 2) + setupProtectedReads
     precondition(protectedReads == expected)
-    precondition(authenticationPresented == expected && authenticationResolved == expected)
+    precondition(authenticationPresented == 0 && authenticationResolved == 0)
     scanBaselines.append([
       "protectedReads": protectedReads,
       "authenticationPresented": authenticationPresented,
       "authenticationResolved": authenticationResolved,
+      "selectedPINPrompts": selectedPINPrompts,
     ])
   }
 
@@ -929,22 +953,21 @@ private enum IOSSigningRoundE2E {
       guard scans == 1, reviews == 1, approvals == 0, finishes == 0 else { return }
       expectedPhase = "review"
       precondition(protectedReads == setupProtectedReads
-        && authenticationPresented == setupProtectedReads
-        && authenticationResolved == setupProtectedReads)
+        && authenticationPresented == 0 && authenticationResolved == 0)
     case .retainedResponse:
       guard scans == 1, reviews == 1, approvals == 1, finishes == 1,
             redisplays == 1 else { return }
       expectedPhase = "retainedResponse"
-      let expected = setupProtectedReads + 1
+      let expected = setupProtectedReads + 2
       precondition(protectedReads == expected
-        && authenticationPresented == expected && authenticationResolved == expected)
+        && authenticationPresented == 0 && authenticationResolved == 0)
     case .hiddenContext:
       guard scans == 2, reviews == 2, approvals == 2, finishes == 2,
             redisplays == 2 else { return }
       expectedPhase = "hiddenContext"
-      let expected = setupProtectedReads + 2
+      let expected = setupProtectedReads + 4
       precondition(protectedReads == expected
-        && authenticationPresented == expected && authenticationResolved == expected)
+        && authenticationPresented == 0 && authenticationResolved == 0)
       precondition(passphraseContextStatus == 0 && passphraseContextKind == 1)
     }
     precondition(!ownerPresent && !cleanupFault)
@@ -1069,13 +1092,33 @@ private enum IOSSigningRoundE2E {
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
 
-  static func recordFinish(protectedReads: Int, result: VaultRoundResponseResult) {
+  static func recordFinish(
+    protectedReads: Int, authenticationPresented: Int,
+    authenticationResolved: Int, result: VaultRoundResponseResult
+  ) {
     lock.lock()
     precondition(scanBaselines.count > finishes)
-    precondition(protectedReads == scanBaselines[finishes]["protectedReads"]! + 1
+    let baseline = scanBaselines[finishes]
+    let rootRecordReadDelta = protectedReads - baseline["protectedReads"]!
+    let selectedPasscodePromptDelta = selectedPINPrompts - baseline["selectedPINPrompts"]!
+    let syntheticOsAuthenticationPromptDelta =
+      authenticationPresented - baseline["authenticationPresented"]!
+    let syntheticOsAuthenticationResolutionDelta =
+      authenticationResolved - baseline["authenticationResolved"]!
+    precondition(rootRecordReadDelta == 2
+      && selectedPasscodePromptDelta == 1
+      && syntheticOsAuthenticationPromptDelta == 0
+      && syntheticOsAuthenticationResolutionDelta == 0
       && approvals == finishes + 1)
     finishes += 1
     precondition(finishes <= (usesSingleReview ? 1 : 2))
+    precondition(selectedPINPrompts == finishes)
+    selectedAuthorizations.append([
+      "rootRecordReadDelta": rootRecordReadDelta,
+      "selectedPasscodePromptDelta": selectedPasscodePromptDelta,
+      "syntheticOsAuthenticationPromptDelta": syntheticOsAuthenticationPromptDelta,
+    ])
+    precondition(selectedAuthorizations.count == finishes)
     recordNativeResultLocked(
       stage: "finish", status: result.status, remainingMs: result.remaining_ms,
       usable: nonzero(result.response.display) && nonzero(result.response.acknowledgement))
@@ -1092,7 +1135,7 @@ private enum IOSSigningRoundE2E {
       precondition(scans == 2 && reviews == expectedSignatures)
       precondition(approvals == expectedSignatures && finishes == expectedSignatures)
       precondition(protectedReads
-        == scanBaselines[expectedSignatures - 1]["protectedReads"]! + 1)
+        == scanBaselines[expectedSignatures - 1]["protectedReads"]! + 2)
     }
     recordNativeResultLocked(
       stage: "redisplay", status: result.status, remainingMs: result.remaining_ms,
@@ -1146,12 +1189,17 @@ private enum IOSSigningRoundE2E {
 
   static func evidence() -> [String: Any] {
     lock.lock(); defer { lock.unlock() }
+    let expectedSelectedPINPrompts = usesSingleReview ? 1 : 2
     return [
       "profile": profile!.rawValue, "scanCount": scans, "reviewCalls": reviews,
       "approveCalls": approvals, "finishCalls": finishes, "redisplayCalls": redisplays,
       "finalHome": finalHome.map { $0 as Any } ?? NSNull(),
       "scanBaselines": scanBaselines, "unifiedHandoffs": IOSUnifiedScanE2E.records,
       "nativeResults": nativeResults, "coordinatorRejects": coordinatorRejects,
+      "selectedPINPrompts": selectedPINPrompts,
+      "expectedSelectedPINPrompts": expectedSelectedPINPrompts,
+      "selectedAuthorizations": selectedAuthorizations,
+      "syntheticOSAuthenticationPrompts": 0,
       "backgroundDrain": backgroundDrain.map { $0 as Any } ?? NSNull(),
       "backgroundCompletionVerified": backgroundCompletionVerified,
       "pairingSha256": usesHiddenContext
@@ -3212,8 +3260,7 @@ enum IOSAppE2E {
           }
         }
         return observation
-      }, testWalletAuthenticationAvailable: IOSSigningRoundE2E.enabled ? { true } : nil,
-      testMultiWallet: multiWallet)
+      }, testMultiWallet: multiWallet)
     IOSSigningFaultE2E.configureRuntimeSnapshot { bridge.appE2ERuntimeSnapshot() }
     IOSSigningRoundE2E.configureFinalHomeSnapshot { bridge.appE2ERuntimeSnapshot() }
     IOSUnifiedScanE2E.configure { bridge.appE2ERuntimeSnapshot() }
@@ -3244,6 +3291,14 @@ enum IOSAppE2E {
       authenticationResolved: authenticationEvents.filter {
         $0["event"] as? String == "resolved"
       }.count)
+  }
+
+  static func signingRoundAuthenticationCounts() -> (presented: Int, resolved: Int) {
+    precondition(IOSSigningRoundE2E.enabled)
+    return (
+      authenticationEvents.filter { $0["event"] as? String == "presented" }.count,
+      authenticationEvents.filter { $0["event"] as? String == "resolved" }.count
+    )
   }
 
   static func recoveryNative(_ direct: IOSDirectRecoveryNative) -> IOSRecoveryNative {
@@ -3887,20 +3942,6 @@ enum IOSAppE2E {
     }
   }
 
-  /// Presents the existing public-fixture authentication stand-in for an
-  /// isolated AppE2E lane. It never evaluates or represents OS authentication.
-  static func authenticateRetirementFixture(
-    completion: @escaping (IOSQrAutoCloseCredentialResult) -> Void) -> () -> Void {
-    let authentication = IOSAppE2EAuthentication()
-    DispatchQueue.global(qos: .userInitiated).async {
-      let (status, _) = authentication.authorize()
-      DispatchQueue.main.async {
-        completion(status == errSecSuccess ? .succeeded : .cancelled)
-      }
-    }
-    return { authentication.cancel() }
-  }
-
   static func authorizePublicFixture() -> (OSStatus, Bool) {
     IOSAppE2EAuthentication(denialStatus: errSecAuthFailed).authorize()
   }
@@ -4284,7 +4325,8 @@ enum IOSAppE2E {
     if IOSSigningRoundE2E.enabled {
       object["signingRound"] = IOSSigningRoundE2E.evidence()
       object["syntheticOnly"] = [
-        "vault custody", "authentication", "decoded camera frames", "logical camera lifecycle events",
+        "vault custody", "public fixture passcode", "decoded camera frames",
+        "logical camera lifecycle events",
       ]
       object["network"] = "testnet"
     }
@@ -4461,8 +4503,12 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     IOSAppE2E.recordSourcePartRoundResponse(result)
     IOSCanonicalPairedE2E.recordFinish(result)
     if IOSSigningRoundE2E.enabled {
+      let authenticationCounts = IOSAppE2E.signingRoundAuthenticationCounts()
       IOSSigningRoundE2E.recordFinish(
-        protectedReads: IOSAppE2E.keychain.reads, result: result)
+        protectedReads: IOSAppE2E.keychain.reads,
+        authenticationPresented: authenticationCounts.presented,
+        authenticationResolved: authenticationCounts.resolved,
+        result: result)
     }
     return result
   }
@@ -4574,14 +4620,10 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   }
 
   private static func fixtureMetadata() -> [String: Any] {
-    guard let access = SecAccessControlCreateWithFlags(
-      nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .devicePasscode, nil
-    ) else { preconditionFailure("Could not reconstruct public fixture metadata") }
     let identity = IOSVaultIdentity.bound
     var values = IOSVaultQueries.identity(identity)
-    values[kSecAttrAccessControl as String] = access
     values[kSecAttrGeneric as String] = identity.marker
-    values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
+    values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
     return values
   }
 
@@ -4615,8 +4657,9 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     let bytes = value as! CFData
     guard CFDataGetLength(bytes) == payloadBytes, let pointer = CFDataGetBytePtr(bytes) else { return errSecParam }
     records[account] = Data(bytes: pointer, count: payloadBytes)
-    values.removeValue(forKey: kSecUseAuthenticationContext as String)
-    values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
+    precondition(values[kSecUseAuthenticationContext as String] == nil)
+    precondition(values[kSecAttrAccessControl as String] == nil)
+    values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
     attributesByAccount[account] = values
     creationCount += 1
     persist(record)
@@ -4625,7 +4668,8 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
 
   func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
     let values = query as! [String: Any]
-    let context = values[kSecUseAuthenticationContext as String] as! LAContext
+    precondition(values[kSecUseAuthenticationContext as String] == nil)
+    precondition(values[kSecAttrAccessControl as String] == nil)
     lock.lock()
     let account = values[kSecAttrAccount as String] as? String ?? ""
     let data = records[account]
@@ -4642,45 +4686,30 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     lock.unlock()
     guard matchesIdentity, let data, let attributes else { return (errSecItemNotFound, nil) }
     if inventory {
-      precondition(context.interactionNotAllowed && context.touchIDAuthenticationAllowableReuseDuration == 0)
       return (errSecSuccess, attributes as CFDictionary)
     }
     precondition(attributesRequested && dataRequested)
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
-    precondition(!Thread.isMainThread && !context.interactionNotAllowed && context.touchIDAuthenticationAllowableReuseDuration == 0)
-    let (status, corruptFixture) = IOSAppE2EAuthentication().authorize()
+    precondition(!Thread.isMainThread)
     IOSPhraseLifecycleE2E.protectedReadReturned()
-    if status == errSecSuccess && IOSSigningFaultE2E.shouldCorruptProtectedRead() {
+    if IOSSigningFaultE2E.shouldCorruptProtectedRead() {
       let invalid = Data(repeating: 255, count: 80)
       lock.lock(); records[account] = invalid; corruptReadCount += 1; lock.unlock()
       DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
       var result = attributes
       result[kSecValueData as String] = invalid as CFData
-      return (status, result as CFDictionary)
+      return (errSecSuccess, result as CFDictionary)
     }
-    if status == errSecSuccess && corruptFixture {
-      // Persistent semantic corruption of this excluded public fixture only.
-      // Metadata remains valid so public inventory cannot validate the record.
-      let invalid = Data(repeating: 255, count: 80)
-      lock.lock(); records[account] = invalid; corruptReadCount += 1; lock.unlock()
-      DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
-      var result = attributes
-      result[kSecValueData as String] = invalid as CFData
-      return (status, result as CFDictionary)
-    }
-    if status == errSecSuccess { IOSSigningFaultE2E.protectedReadSucceeded() }
-    guard status == errSecSuccess else { return (status, nil) }
+    IOSSigningFaultE2E.protectedReadSucceeded()
     var result = attributes
     result[kSecValueData as String] = data as CFData
-    return (status, result as CFDictionary)
+    return (errSecSuccess, result as CFDictionary)
   }
 
   func delete(_ query: CFDictionary) -> OSStatus {
     let values = query as! [String: Any]
-    precondition(Set(values.keys) == Set(queryIdentity.keys).union([kSecUseAuthenticationContext as String]))
+    precondition(Set(values.keys) == Set(queryIdentity.keys))
     precondition(queryIdentity.allSatisfy { (values[$0.key] as? NSObject)?.isEqual($0.value) == true })
-    let context = values[kSecUseAuthenticationContext as String] as! LAContext
-    precondition(context.interactionNotAllowed && context.touchIDAuthenticationAllowableReuseDuration == 0)
     lock.lock(); defer { lock.unlock() }
     removalCount += 1
     let account = values[kSecAttrAccount as String] as? String ?? ""

@@ -199,7 +199,7 @@ void main() {
     'account-consent': ['Slide to show QR'],
     'account-reveal': ['Done'],
     'receive-verified': ['Hide and return home'],
-    'security': ['Protected by'],
+    'security': ['Close QR screens automatically'],
     'settings': ['Name'],
     'storage-fault': ['Review recovery steps'],
     'removal': ['Slide to remove'],

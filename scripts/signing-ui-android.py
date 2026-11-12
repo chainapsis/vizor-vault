@@ -21,7 +21,7 @@ TEST_PACKAGE = PACKAGE + ".test"
 TEST_ID = TEST_PACKAGE + "/com.chainapsis.seal.RecoveryInstrumentation"
 HEX = set("0123456789abcdef")
 SIGNING_SYNTHETIC_ONLY = [
-    "vault custody", "authentication", "decoded camera frames",
+    "vault custody", "public fixture passcode", "decoded camera frames",
     "logical camera lifecycle events",
 ]
 SYNTHETIC_LOGICAL_CLOSE_ORDER = [
@@ -431,6 +431,8 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
     fields = {
         "case", "round", "replay", "requestFrameCount", "requestSha256",
         "acceptedFixtureResponseSha256", "protectedReadDelta", "authenticationEventDelta",
+        "selectedPayloadReadDelta", "selectedPasscodePromptDelta",
+        "syntheticOsAuthenticationPromptDelta",
         "responseMatrices", "decodedResponseFrames", "displayedResponseFrames",
         "responsePixelEvidence", "responseCryptographicVerification",
     }
@@ -464,7 +466,13 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
             or value["requestFrameCount"] != request_count
             or value["requestSha256"] != sha_bytes(request)
             or value["acceptedFixtureResponseSha256"] != sha_bytes(response)
-            or value["protectedReadDelta"] != 1 or type(value["protectedReadDelta"]) is not int
+            or type(value["protectedReadDelta"]) is not int or value["protectedReadDelta"] < 0
+            or type(value["selectedPayloadReadDelta"]) is not int
+            or value["selectedPayloadReadDelta"] != 1
+            or type(value["selectedPasscodePromptDelta"]) is not int
+            or value["selectedPasscodePromptDelta"] != 1
+            or type(value["syntheticOsAuthenticationPromptDelta"]) is not int
+            or value["syntheticOsAuthenticationPromptDelta"] != 0
             or value["authenticationEventDelta"] != 2
             or type(value["authenticationEventDelta"]) is not int
             or value["responsePixelEvidence"] != "ZXing native-matrix raster and displayed screenshot crop"

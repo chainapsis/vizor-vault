@@ -50,7 +50,7 @@ class VaultProblemDetails extends StatelessWidget {
             inventoryDiagnostic == null &&
             retirementDiagnostic == null &&
             custody == null) ||
-        (problem.kind == VaultProblemKind.authenticationRequired &&
+        (problem.kind == VaultProblemKind.passcodeRequired &&
             entryCode == null &&
             entryDiagnostic == null)) {
       return null;

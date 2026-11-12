@@ -16,7 +16,6 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/vault_components.dart';
 import 'package:vault/ui/product_shell.dart';
-import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_controller.dart';
 
 import 'support/account_avatar_fakes.dart';
@@ -96,7 +95,7 @@ void main() {
         for (final outcome in _Outcome.values) {
           final scenario =
               '${profile.wireId}-${startsOnTestnet ? 'to-mainnet' : 'to-testnet'}-${outcome.name}';
-          testWidgets('$scenario Protection at16ms ${viewport.name}', (
+          testWidgets('$scenario QR preference at16ms ${viewport.name}', (
             tester,
           ) async {
             binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -183,30 +182,24 @@ void main() {
             await tester.pumpAndSettle();
             final scrollable = find.byType(Scrollable).last;
             await tester.scrollUntilVisible(
-              find.text('Protected by'),
+              find.text('Close QR screens automatically'),
               120,
               scrollable: scrollable,
             );
-            await tester.ensureVisible(find.text('Protected by'));
+            await tester.ensureVisible(
+              find.text('Close QR screens automatically'),
+            );
             await tester.pumpAndSettle();
-            Finder row() => find
-                .byType(VaultListRow)
-                .evaluate()
-                .where(
-                  (e) => (e.widget as VaultListRow).label == 'Protected by',
-                )
-                .map((e) => find.byWidget(e.widget))
-                .single;
+            Finder row() => find.byKey(const ValueKey('qr-auto-close-switch'));
             Finder group() => find
                 .ancestor(of: row(), matching: find.byType(VaultSurface))
                 .first;
             final idleGroup = tester.getRect(group());
             final idleRow = tester.getRect(row());
-            const label = 'Passcode and device passcode';
             void sample() {
               final currentGroup = tester.getRect(group());
               final currentRow = tester.getRect(row());
-              expect(tester.widget<VaultListRow>(row()).value, label);
+              expect(find.text('Protected by'), findsNothing);
               expect(currentGroup.size, idleGroup.size);
               expect(currentRow.size, idleRow.size);
               expect(

@@ -60,12 +60,11 @@ class VaultInspectContractTest {
         )
     }
 
-    @Test fun unavailableAuthenticationOrKeyDoesNotOpenThePINSurface() {
-        assertTrue(VaultInspectContract.mayPresentUnlock(VaultFailureCode.AUTHENTICATION_REQUIRED))
-        assertTrue(VaultInspectContract.mayPresentUnlock(VaultFailureCode.AUTHENTICATION_CANCELLED))
+    @Test fun passcodeRecoverableFailuresOpenThePINSurface() {
+        assertTrue(VaultInspectContract.mayPresentUnlock(VaultFailureCode.CANCELLED))
+        assertTrue(VaultInspectContract.mayPresentUnlock(VaultFailureCode.DENIED))
         assertTrue(VaultInspectContract.mayPresentUnlock(VaultFailureCode.EXPIRED))
-        assertFalse(VaultInspectContract.mayPresentUnlock(VaultFailureCode.AUTHENTICATION_UNAVAILABLE))
-        assertFalse(VaultInspectContract.mayPresentUnlock(VaultFailureCode.UNAVAILABLE))
+        assertTrue(VaultInspectContract.mayPresentUnlock(VaultFailureCode.UNAVAILABLE))
         assertFalse(VaultInspectContract.mayPresentUnlock(VaultFailureCode.CUSTODY_MISSING))
         assertFalse(VaultInspectContract.mayPresentUnlock(VaultFailureCode.STORAGE))
     }
@@ -92,21 +91,21 @@ class VaultInspectContractTest {
         assertEquals(
             VaultInspectContract.NativeEntry.UNLOCK,
             VaultInspectContract.nativeEntry(
-                viewingFailure = VaultFailureCode.AUTHENTICATION_REQUIRED,
+                viewingFailure = VaultFailureCode.UNAVAILABLE,
                 selectedWalletReady = false,
             ),
         )
         assertEquals(
-            VaultInspectContract.NativeEntry.UNAVAILABLE,
+            VaultInspectContract.NativeEntry.UNLOCK,
             VaultInspectContract.nativeEntry(
-                viewingFailure = VaultFailureCode.AUTHENTICATION_UNAVAILABLE,
+                viewingFailure = VaultFailureCode.UNAVAILABLE,
                 selectedWalletReady = false,
             ),
         )
         assertEquals(
-            VaultInspectContract.NativeEntry.LOCK_THEN_UNAVAILABLE,
+            VaultInspectContract.NativeEntry.LOCK_THEN_UNLOCK,
             VaultInspectContract.nativeEntry(
-                viewingFailure = VaultFailureCode.AUTHENTICATION_UNAVAILABLE,
+                viewingFailure = VaultFailureCode.UNAVAILABLE,
                 selectedWalletReady = true,
             ),
         )

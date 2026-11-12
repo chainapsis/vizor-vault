@@ -240,11 +240,10 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     super.viewWillDisappear(animated)
   }
 
-  func willResignActive(protectedReadHandoff: Bool) {
+  func willResignActive() {
     precondition(Thread.isMainThread)
     shield.isHidden = false
     setContentAccessibilityHidden(true)
-    if !authenticating || !protectedReadHandoff { cancel() }
   }
 
   func close(afterCleanup: ((Result<Void, IOSVaultFailure>) -> Void)? = nil) {
@@ -405,11 +404,11 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       showInputError(IOSNativeCopy.passphraseInvalid)
     case .failure(.resourceLimit):
       showInputError(IOSNativeCopy.passphraseTooLongRetry)
-    case .failure(.cancelled), .failure(.authenticationCancelled):
+    case .failure(.cancelled):
       showAuthenticationOutcome(IOSNativeCopy.passphraseUnlockCancelled, retryAllowed: true)
-    case .failure(.denied), .failure(.authenticationFailed), .failure(.authenticationTimeout):
+    case .failure(.denied), .failure(.expired):
       showAuthenticationOutcome(IOSNativeCopy.passphraseUnlockDeniedRetry, retryAllowed: true)
-    case .failure(.unavailable), .failure(.authenticationUnavailable), .failure(.authenticationLocked):
+    case .failure(.unavailable):
       showAuthenticationOutcome(IOSNativeCopy.passphraseUnlockUnavailable, retryAllowed: false)
     case .failure(let failure):
       complete(.failure(failure))

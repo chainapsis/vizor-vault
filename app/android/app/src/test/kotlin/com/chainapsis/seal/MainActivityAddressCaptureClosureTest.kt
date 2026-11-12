@@ -50,10 +50,7 @@ class MainActivityAddressCaptureClosureTest {
             MainActivity::class.java.getDeclaredField("nativeScope").apply { isAccessible = true }.set(activity, scope)
             MainActivity::class.java.getDeclaredField("currentCapture").apply { isAccessible = true }.set(activity, record)
             val vault = AndroidVaultCoordinator({ error("No protected store access") }, AndroidRustAdmission(),
-                object : VaultAuthenticator {
-                    override fun authenticate(cipher: Cipher, reason: VaultAuthReason, success: (Cipher?) -> Unit,
-                        failure: (VaultFailureCode) -> Unit): AutoCloseable = error("No authentication")
-                }, scheduler, Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+            scheduler, Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
                     arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
                 { owner }, {})
             addresses = AndroidVaultAddressScan(vault, scheduler, { true }, { registry.hasOwner },

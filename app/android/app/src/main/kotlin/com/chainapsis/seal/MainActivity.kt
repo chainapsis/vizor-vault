@@ -90,9 +90,8 @@ internal class WalletRetirementCoverGate {
 }
 
 internal fun shouldLockWalletForLifecycle(
-    credentialTransition: Boolean,
     cameraPermissionTransition: Boolean,
-): Boolean = !credentialTransition && !cameraPermissionTransition
+): Boolean = !cameraPermissionTransition
 
 internal fun dispatchWalletSystemBack(
     unlockVisible: Boolean,
@@ -104,7 +103,6 @@ internal fun dispatchWalletSystemBack(
 
 internal fun androidVaultChannelCode(code: VaultFailureCode): String = when (code) {
     VaultFailureCode.WALLET_FULL -> "vault_wallet_full"
-    VaultFailureCode.AUTHENTICATION_REQUIRED -> "vault_authentication_required"
     VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED -> "one_time_address_verification_disabled"
     VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE -> "one_time_address_verification_setting_unavailable"
     VaultFailureCode.UNSUPPORTED_REQUEST -> "vault_unsupported_request"
@@ -301,7 +299,6 @@ open class MainActivity : FlutterActivity() {
 
     private var qrPreferenceEpoch = 1L
     private var qrPreferenceRequestId: String? = null
-    private var qrPreferenceTicket: CredentialHandoffTicket? = null
     private var qrPreferencePolicyReady = false
     private var screenOffReceiverRegistered = false
     private val screenOffReceiver = object : BroadcastReceiver() {
@@ -468,8 +465,6 @@ open class MainActivity : FlutterActivity() {
         cameraPermission.background()
         vaultInspectEpoch += 1
         frozenPreview.clearAll()
-        // Every native credential intent is revoked, even without a QR-setting request.
-        credentialHandoff.screenLocked()
         nativeVault.retireForInactivity()
         lockWalletForLifecycle();walletFlow?.close()
         recoveryOverlay?.interrupt()
@@ -483,11 +478,10 @@ open class MainActivity : FlutterActivity() {
     private val qrAutoClose by lazy {
         QrAutoClosePreferenceTransactionCoordinator(
             store = presentationStore,
-            authenticator = AndroidQrAutoCloseCredentialAuthenticator(this),
             main = AndroidQrAutoCloseMainExecutor(),
             isIntentCurrent = { intent ->
-                qrPreferenceRequestId == intent.id && qrPreferenceEpoch == intent.foregroundEpoch && screenIsInteractive() &&
-                    (isForeground || qrPreferenceTicket?.id == intent.id)
+                qrPreferenceRequestId == intent.id && qrPreferenceEpoch == intent.foregroundEpoch &&
+                    screenIsInteractive() && isForeground
             },
             publish = { publication ->
                 rustAdmission.transition {
@@ -496,52 +490,6 @@ open class MainActivity : FlutterActivity() {
                     qrPreferencePolicyReady = bytes.size == 16 && packet.int == 0 &&
                         packet.int == if (publication.enabled) 1 else 2
                 }
-            },
-            beginCredentialHandoff = { intent, completion ->
-                val session = object : QrAutoCloseCredentialHandoffSession {
-                    var ticket: CredentialHandoffTicket? = null
-                    var closed = false
-                    var completing = false
-                    override fun launched(): Boolean = !closed && ticket?.let(credentialHandoff::launched) == true
-                    override fun complete(delivery: () -> Unit) {
-                        if (closed || completing) return
-                        completing = true
-                        val exact = ticket ?: return
-                        credentialHandoff.complete(exact) {
-                            if (!closed) {
-                                closed = true
-                                if (qrPreferenceTicket == exact) qrPreferenceTicket = null
-                                delivery()
-                            }
-                        }
-                    }
-                    override fun revoke() {
-                        if (closed) return
-                        closed = true
-                        ticket?.let { exact ->
-                            if (qrPreferenceTicket == exact) qrPreferenceTicket = null
-                            credentialHandoff.revoke(exact)
-                        }
-                    }
-                }
-                credentialHandoff.begin("qrPreference", intent.id, 120_000) { outcome ->
-                    val exact = outcome.getOrNull()
-                    if (exact != null && !session.closed &&
-                        qrPreferenceRequestId == intent.id && qrPreferenceEpoch == intent.foregroundEpoch) {
-                        session.ticket = exact
-                        qrPreferenceTicket = exact
-                        completion(true)
-                    } else {
-                        exact?.let(credentialHandoff::revoke)
-                        completion(false)
-                    }
-                }
-                // Capture this candidate before its asynchronous ACK, so a lost
-                // reply can still revoke exactly this handoff on timeout.
-                if (session.ticket == null) {
-                    session.ticket = credentialHandoff.pendingTicket("qrPreference", intent.id)
-                }
-                session
             },
         )
     }
@@ -559,30 +507,10 @@ open class MainActivity : FlutterActivity() {
     }
     private val cameraAdmissions = CameraAdmissionRegistry()
     private val rustAdmission = AndroidRustAdmission()
-    private val credentialHandoff: AndroidCredentialHandoff by lazy {
-        AndroidCredentialHandoff(
-            channel = { accountChannel },
-            foreground = { isForeground },
-            onRevoked = {
-                vaultInspectEpoch += 1
-                qrPreferenceEpoch += 1
-                qrAutoClose.cancelAll()
-                qrPreferenceTicket = null
-                nativeVault.retireForInactivity()
-                lockWalletForLifecycle();walletFlow?.close()
-                recoveryOverlay?.interrupt()
-                phraseOverlay?.interrupt()
-                passphraseOverlay?.close()
-                retirementFlow?.cancel {}
-                interruptScanOwners()
-            },
-        )
-    }
     internal val nativeVault: AndroidVaultCoordinator by lazy { createNativeVault(
         rustAdmission,
         { nativeScope?.owner ?: throw VaultFailure(VaultFailureCode.BUSY) },
         { cameraAdmissions.invalidate()?.invoke() },
-        credentialHandoff,
     ) }
     private val reviewScans by lazy { AndroidVaultReviewScan(
         nativeVault, SystemVaultScheduler(), { isForeground }, { cameraAdmissions.hasOwner },
@@ -750,9 +678,9 @@ open class MainActivity : FlutterActivity() {
     }
     internal open fun createNativeVault(
         admission: AndroidRustAdmission, owner: () -> AndroidVaultStorageGate.Owner,
-        onAdmission: () -> Unit, handoff: CredentialHandoff,
+        onAdmission: () -> Unit,
     ): AndroidVaultCoordinator = AndroidVaultCoordinator.forActivity(
-        this, admission, owner, onAdmission, handoff,
+        this, admission, owner, onAdmission,
     )
 
     internal open fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative =
@@ -773,7 +701,6 @@ open class MainActivity : FlutterActivity() {
     private var vaultInspectEpoch=0L
     private var phraseOverlay: AndroidPhraseOverlay? = null
     private var passphraseOverlay: AndroidPassphraseOverlay? = null
-    private var retirementFlow: AndroidVaultRetirementFlow? = null
     private var retirementBack: AutoCloseable? = null
     private var phraseStarting = false
     private var phraseFault = false
@@ -1287,53 +1214,6 @@ open class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun authenticateRetirement(completion: (QrAutoCloseCredentialResult) -> Unit): AutoCloseable {
-        var ticket: CredentialHandoffTicket? = null
-        var prompt: AutoCloseable? = null
-        var closed = false
-        try {
-            credentialHandoff.beginNative("retirement", 120_000) { result ->
-                val exact = result.getOrNull()
-                if (exact == null) completion(QrAutoCloseCredentialResult.UNAVAILABLE)
-                else {
-                    if (closed) { credentialHandoff.revoke(exact); return@beginNative }
-                    ticket = exact
-                    try {
-                        prompt = retirementCredentialPrompt { outcome ->
-                            credentialHandoff.complete(exact) { if (!closed) completion(outcome) }
-                        }
-                        if (!credentialHandoff.launched(exact)) {
-                            prompt?.close(); prompt = null
-                            if (!closed) completion(QrAutoCloseCredentialResult.CANCELLED)
-                        }
-                    } catch (_: Exception) {
-                        prompt?.close(); prompt = null
-                        credentialHandoff.revoke(exact)
-                        if (!closed) completion(QrAutoCloseCredentialResult.UNAVAILABLE)
-                    }
-                }
-            }
-        } catch (failure: Exception) {
-            prompt?.close(); ticket?.let(credentialHandoff::revoke)
-            throw failure
-        }
-        return AutoCloseable {
-            if (!closed) {
-                closed = true
-                prompt?.close(); prompt = null
-                ticket?.let(credentialHandoff::revoke); ticket = null
-            }
-        }
-    }
-
-    internal open fun retirementCredentialPrompt(completion: (QrAutoCloseCredentialResult) -> Unit): AutoCloseable =
-        AndroidDeviceCredentialPrompt.authenticate(
-            this,
-            getString(R.string.native_auth_retirement_title),
-            getString(R.string.native_auth_retirement_subtitle),
-            completion,
-        )
-
     internal open fun presentRecovery(
         mode: AndroidRecoverySession.Mode, profile: AndroidVaultProfile, completion: (Result<Unit>) -> Unit,
     ) {
@@ -1553,7 +1433,6 @@ open class MainActivity : FlutterActivity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         walletFlow?.let { handleWalletFlowBack(it); return }
-        retirementFlow?.let { it.cancel {}; return }
         passphraseOverlay?.let { it.close(); return }
         phraseOverlay?.let { it.close(); return }
         val overlay = recoveryOverlay
@@ -1648,10 +1527,7 @@ open class MainActivity : FlutterActivity() {
                             if(cleanup.isSuccess)result.success(mapOf("version" to 1,"id" to id,"status" to "cancelled"))
                             else result.error("vault_storage","Wallet removal closure was not confirmed.",null)
                         }
-                        else AndroidVaultRetirementRegistry.process.cancel(id) { outcome -> outcome.fold(
-                            { status -> result.success(mapOf("version" to 1, "id" to id, "status" to status.name.lowercase(java.util.Locale.ROOT))) },
-                            { failure -> result.error("vault_${((failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE).name.lowercase(java.util.Locale.ROOT)}", "Wallet removal closure was not confirmed.", null) },
-                        ) }
+                        else result.success(mapOf("version" to 1, "id" to id, "status" to "absent"))
                     }
                     "startVaultAddressScan" -> {
                         val id = VaultReviewScanRequest.parse(call.arguments)
@@ -2428,8 +2304,6 @@ open class MainActivity : FlutterActivity() {
         retryWalletLockOnForeground()
         nativeVault.resume()
         val cameraPermissionReturn = cameraPermission.resumeFromSystemPrompt()
-        credentialHandoff.resumed()
-        retirementFlow?.resume()
         // Inactivity discards every review, camera and key-access intent.
         if (!cameraPermissionReturn && !custodyBusy) resetNativeSession()
     }
@@ -2447,28 +2321,25 @@ open class MainActivity : FlutterActivity() {
         frozenPreview.clearAll()
         isForeground = false
         if (!screenIsInteractive()) cancelCredentialForScreenOff()
-        val credentialTransition = credentialHandoff.paused()
         val cameraPermissionTransition = cameraPermission.pauseForSystemPrompt()
         if (!cameraPermissionTransition) cameraPermission.background()
-        if (shouldLockWalletForLifecycle(credentialTransition, cameraPermissionTransition)) {
+        if (shouldLockWalletForLifecycle(cameraPermissionTransition)) {
             vaultInspectEpoch += 1
             lockWalletForLifecycle()
             walletFlow?.close()
         }
         qrPresentation.revokeAll()
-        if (!credentialTransition || !credentialHandoff.preservesRetirementOverlay) retirementFlow?.cancel {}
         val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || passphraseOverlay != null || phraseStarting || phraseFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
         reviewScans.interrupt()
-        interruptScanOwners(credentialTransition && credentialHandoff.preservesSharedSpend)
+        interruptScanOwners()
         accountDisplayId?.let { id ->
             coverAccountDisplay()
             accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to id))
         }
-        if (!credentialTransition || !credentialHandoff.preservesRecoveryOverlay) recoveryOverlay?.interrupt()
-        if (!credentialTransition || !credentialHandoff.preservesPhraseOverlay) phraseOverlay?.interrupt()
-        if (!credentialTransition || !credentialHandoff.preservesPassphraseOverlay) passphraseOverlay?.close()
-        val preserveNativeVault = cameraPermissionTransition ||
-            credentialTransition && credentialHandoff.preservesNativeVault
+        recoveryOverlay?.interrupt()
+        phraseOverlay?.interrupt()
+        passphraseOverlay?.close()
+        val preserveNativeVault = cameraPermissionTransition
         if (!preserveNativeVault) nativeVault.pause()
         cameraAdmissions.invalidate()?.invoke()
         if (!ownedReview && !preserveNativeVault) resetNativeSession()
@@ -2479,24 +2350,22 @@ open class MainActivity : FlutterActivity() {
         frozenPreview.clearAll()
         isForeground = false
         if (!screenIsInteractive()) cancelCredentialForScreenOff()
-        val credentialTransition = credentialHandoff.stopped()
-        if (shouldLockWalletForLifecycle(credentialTransition, cameraPermissionTransition = false)) {
+        if (shouldLockWalletForLifecycle(cameraPermissionTransition = false)) {
             lockWalletForLifecycle()
             walletFlow?.close()
         }
         qrPresentation.revokeAll()
-        if (!credentialTransition || !credentialHandoff.preservesRetirementOverlay) retirementFlow?.cancel {}
         val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || passphraseOverlay != null || phraseStarting || phraseFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
         reviewScans.interrupt()
-        interruptScanOwners(credentialTransition && credentialHandoff.preservesSharedSpend)
+        interruptScanOwners()
         if (accountDisplayId != null) coverAccountDisplay()
-        if (!credentialTransition || !credentialHandoff.preservesRecoveryOverlay) recoveryOverlay?.interrupt()
-        if (!credentialTransition || !credentialHandoff.preservesPhraseOverlay) phraseOverlay?.interrupt()
-        if (!credentialTransition || !credentialHandoff.preservesPassphraseOverlay) passphraseOverlay?.close()
-        if (!credentialTransition || !credentialHandoff.preservesNativeVault) nativeVault.stop()
+        recoveryOverlay?.interrupt()
+        phraseOverlay?.interrupt()
+        passphraseOverlay?.close()
+        nativeVault.stop()
         cameraPermission.background()
         cameraAdmissions.invalidate()?.invoke()
-        if (!ownedReview && (!credentialTransition || !credentialHandoff.preservesNativeVault)) resetNativeSession()
+        if (!ownedReview) resetNativeSession()
         super.onStop()
     }
 
@@ -2511,10 +2380,8 @@ open class MainActivity : FlutterActivity() {
         frozenPreview.clearAll()
         qrPreferenceEpoch += 1
         qrAutoClose.cancelAll()
-        credentialHandoff.userLeft()
         nativeVault.retireForInactivity()
         lockWalletForLifecycle();walletFlow?.close()
-        retirementFlow?.cancel {}
         super.onUserLeaveHint()
     }
 
@@ -2528,10 +2395,8 @@ open class MainActivity : FlutterActivity() {
         }
         qrPreferenceEpoch += 1
         qrAutoClose.cancelAll()
-        credentialHandoff.userLeft()
         lockWalletForLifecycle();walletFlow?.close()
         qrPresentation.revokeAll()
-        retirementFlow?.cancel {}
         accountExpiry?.let(accountHandler::removeCallbacks)
         accountExpiry = null
         recoveryOverlay?.interrupt()
@@ -3115,16 +2980,6 @@ open class MainActivity : FlutterActivity() {
                         }
                         return@runOnUiThread
                     }
-                    VaultInspectContract.NativeEntry.LOCK_THEN_UNAVAILABLE -> {
-                        lockVaultInspectSelection(requestEpoch, result) {
-                            result.error(
-                                vaultChannelCode(checkNotNull(nativeEntry.second)),
-                                "Device unlock is unavailable. Check your device lock, then try again.",
-                                null,
-                            )
-                        }
-                        return@runOnUiThread
-                    }
                     VaultInspectContract.NativeEntry.UNLOCK -> Unit
                 }
                 presentVaultInspectUnlock(requestEpoch, result)
@@ -3133,9 +2988,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun inspectVaultNativeEntry(): Pair<VaultInspectContract.NativeEntry, VaultFailureCode?> {
-        val deviceSecure = getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true
-        val viewingFailure = if (deviceSecure) nativeVault.viewingInventoryFailure()
-            else VaultFailureCode.AUTHENTICATION_UNAVAILABLE
+        val viewingFailure = nativeVault.viewingInventoryFailure()
         val selectedWalletReady = runCatching {
             WalletPresentation.binding().also { it.fill(0) }
         }.isSuccess

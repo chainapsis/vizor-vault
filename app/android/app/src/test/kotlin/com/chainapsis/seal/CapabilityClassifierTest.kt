@@ -6,21 +6,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CapabilityClassifierTest {
-    private val authentication =
-        AuthenticationAvailability(
-            strongBiometric = true,
-            deviceCredential = true,
-            combined = true,
-        )
-
     private fun matchingProbe(
         level: SecurityLevel,
         authenticationValiditySeconds: Int? = -1,
     ) =
         RawKeyProbe(
             securityLevel = level,
-            hardwareAuthentication = true,
-            userAuthenticationRequired = true,
+            hardwareAuthentication = false,
+            userAuthenticationRequired = false,
             authenticationTypesMatch = true,
             authenticationValiditySeconds = authenticationValiditySeconds,
         )
@@ -31,7 +24,6 @@ class CapabilityClassifierTest {
             CapabilityClassifier.classify(
                 apiLevel = 30,
                 hasStrongBoxFeature = true,
-                authentication = authentication,
                 strongBoxProbe = matchingProbe(SecurityLevel.STRONGBOX),
                 teeProbe = matchingProbe(SecurityLevel.TRUSTED_ENVIRONMENT),
             )
@@ -47,7 +39,6 @@ class CapabilityClassifierTest {
             CapabilityClassifier.classify(
                 apiLevel = 31,
                 hasStrongBoxFeature = true,
-                authentication = authentication,
                 strongBoxProbe = matchingProbe(SecurityLevel.STRONGBOX),
                 teeProbe = matchingProbe(SecurityLevel.TRUSTED_ENVIRONMENT),
             )
@@ -60,17 +51,16 @@ class CapabilityClassifierTest {
         assertTrue(profiles.all { it.status == ProbeStatus.AVAILABLE })
         assertEquals(SecurityLevel.STRONGBOX, profiles[0].securityLevel)
         assertEquals(SecurityLevel.TRUSTED_ENVIRONMENT, profiles[1].securityLevel)
-        assertTrue(profiles.all { it.hardwareAuthentication })
+        assertFalse(profiles.any { it.hardwareAuthentication })
     }
 
     @Test
-    fun `zero and negative one are both authentication per use`() {
+    fun `authentication validity metadata does not gate no-auth hardware keys`() {
         listOf(-1, 0).forEach { validitySeconds ->
             val (status, profiles) =
                 CapabilityClassifier.classify(
                     apiLevel = 35,
                     hasStrongBoxFeature = true,
-                    authentication = authentication,
                     strongBoxProbe =
                         matchingProbe(SecurityLevel.STRONGBOX, validitySeconds),
                     teeProbe =
@@ -83,21 +73,20 @@ class CapabilityClassifierTest {
     }
 
     @Test
-    fun `unknown and timed authentication validity are unsupported`() {
+    fun `unknown and timed authentication validity do not gate no-auth hardware keys`() {
         listOf<Int?>(null, -2, 1, 30).forEach { validitySeconds ->
             val (status, profiles) =
                 CapabilityClassifier.classify(
                     apiLevel = 35,
                     hasStrongBoxFeature = true,
-                    authentication = authentication,
                     strongBoxProbe =
                         matchingProbe(SecurityLevel.STRONGBOX, validitySeconds),
                     teeProbe =
                         matchingProbe(SecurityLevel.TRUSTED_ENVIRONMENT, validitySeconds),
                 )
 
-            assertEquals(ProbeStatus.UNSUPPORTED, status)
-            assertTrue(profiles.all { it.status == ProbeStatus.UNSUPPORTED })
+            assertEquals(ProbeStatus.AVAILABLE, status)
+            assertTrue(profiles.all { it.status == ProbeStatus.AVAILABLE })
         }
     }
 
@@ -106,7 +95,6 @@ class CapabilityClassifierTest {
         val details =
             capabilityObservationDetails(
                 apiLevel = 35,
-                authentication = authentication,
                 hasStrongBox = true,
                 strongBoxProbe = matchingProbe(SecurityLevel.STRONGBOX, 0),
                 teeProbe = matchingProbe(SecurityLevel.TRUSTED_ENVIRONMENT, 30),
@@ -122,7 +110,6 @@ class CapabilityClassifierTest {
             CapabilityClassifier.classify(
                 apiLevel = 31,
                 hasStrongBoxFeature = true,
-                authentication = authentication,
                 strongBoxProbe = matchingProbe(SecurityLevel.TRUSTED_ENVIRONMENT),
                 teeProbe = matchingProbe(SecurityLevel.TRUSTED_ENVIRONMENT),
             )
@@ -133,19 +120,18 @@ class CapabilityClassifierTest {
     }
 
     @Test
-    fun `missing secure hardware auth enforcement is unsupported`() {
+    fun `user authentication is not part of the hardware storage profile`() {
         val (_, profiles) =
             CapabilityClassifier.classify(
                 apiLevel = 31,
                 hasStrongBoxFeature = true,
-                authentication = authentication,
                 strongBoxProbe =
-                    matchingProbe(SecurityLevel.STRONGBOX).copy(hardwareAuthentication = false),
+                    matchingProbe(SecurityLevel.STRONGBOX),
                 teeProbe =
-                    matchingProbe(SecurityLevel.TRUSTED_ENVIRONMENT).copy(hardwareAuthentication = false),
+                    matchingProbe(SecurityLevel.TRUSTED_ENVIRONMENT),
             )
 
-        assertTrue(profiles.all { it.status == ProbeStatus.UNSUPPORTED })
+        assertTrue(profiles.all { it.status == ProbeStatus.AVAILABLE })
         assertTrue(profiles.none { it.hardwareAuthentication })
     }
 
@@ -155,7 +141,6 @@ class CapabilityClassifierTest {
             CapabilityClassifier.classify(
                 apiLevel = 31,
                 hasStrongBoxFeature = true,
-                authentication = authentication,
                 strongBoxProbe = matchingProbe(SecurityLevel.SOFTWARE),
                 teeProbe = matchingProbe(SecurityLevel.SOFTWARE),
             )
@@ -171,7 +156,6 @@ class CapabilityClassifierTest {
             CapabilityClassifier.classify(
                 apiLevel = 35,
                 hasStrongBoxFeature = true,
-                authentication = authentication,
                 strongBoxProbe = matchingProbe(SecurityLevel.UNKNOWN),
                 teeProbe = matchingProbe(SecurityLevel.UNKNOWN_SECURE),
             )
@@ -186,7 +170,6 @@ class CapabilityClassifierTest {
             CapabilityClassifier.classify(
                 apiLevel = 31,
                 hasStrongBoxFeature = true,
-                authentication = authentication,
                 strongBoxProbe = RawKeyProbe(failure = ProbeFailure.KEY_GENERATION_FAILED),
                 teeProbe = RawKeyProbe(failure = ProbeFailure.KEY_INSPECTION_FAILED),
             )
@@ -196,43 +179,32 @@ class CapabilityClassifierTest {
     }
 
     @Test
-    fun `unavailable authentication makes both profiles unsupported`() {
+    fun `missing screen lock does not block measured hardware storage`() {
         val (status, profiles) =
             CapabilityClassifier.classify(
                 apiLevel = 31,
                 hasStrongBoxFeature = true,
-                authentication =
-                    AuthenticationAvailability(
-                        strongBiometric = false,
-                        deviceCredential = false,
-                        combined = false,
-                    ),
-                strongBoxProbe = null,
-                teeProbe = null,
-            )
-
-        assertEquals(ProbeStatus.UNSUPPORTED, status)
-        assertTrue(profiles.all { it.status == ProbeStatus.UNSUPPORTED })
-        assertFalse(profiles.any { it.hardwareAuthentication })
-    }
-
-    @Test
-    fun `biometric availability cannot substitute for device credential`() {
-        val (status, profiles) =
-            CapabilityClassifier.classify(
-                apiLevel = 31,
-                hasStrongBoxFeature = true,
-                authentication = AuthenticationAvailability(
-                    strongBiometric = true,
-                    deviceCredential = false,
-                    combined = true,
-                ),
                 strongBoxProbe = matchingProbe(SecurityLevel.STRONGBOX),
                 teeProbe = matchingProbe(SecurityLevel.TRUSTED_ENVIRONMENT),
             )
 
-        assertEquals(ProbeStatus.UNSUPPORTED, status)
-        assertTrue(profiles.all { it.status == ProbeStatus.UNSUPPORTED })
+        assertEquals(ProbeStatus.AVAILABLE, status)
+        assertTrue(profiles.all { it.status == ProbeStatus.AVAILABLE })
+        assertFalse(profiles.any { it.hardwareAuthentication })
+    }
+
+    @Test
+    fun `biometric availability is irrelevant to measured hardware storage`() {
+        val (status, profiles) =
+            CapabilityClassifier.classify(
+                apiLevel = 31,
+                hasStrongBoxFeature = true,
+                strongBoxProbe = matchingProbe(SecurityLevel.STRONGBOX),
+                teeProbe = matchingProbe(SecurityLevel.TRUSTED_ENVIRONMENT),
+            )
+
+        assertEquals(ProbeStatus.AVAILABLE, status)
+        assertTrue(profiles.all { it.status == ProbeStatus.AVAILABLE })
     }
 
     @Test
@@ -241,7 +213,6 @@ class CapabilityClassifierTest {
             CapabilityClassifier.classify(
                 apiLevel = 31,
                 hasStrongBoxFeature = false,
-                authentication = authentication,
                 strongBoxProbe = null,
                 teeProbe = matchingProbe(SecurityLevel.TRUSTED_ENVIRONMENT),
             )
@@ -255,9 +226,8 @@ class CapabilityClassifierTest {
     fun `key policy mismatches reject only the affected profile`() {
         val mismatches =
             listOf(
-                matchingProbe(SecurityLevel.STRONGBOX).copy(userAuthenticationRequired = false),
+                matchingProbe(SecurityLevel.STRONGBOX).copy(userAuthenticationRequired = true),
                 matchingProbe(SecurityLevel.STRONGBOX).copy(authenticationTypesMatch = false),
-                matchingProbe(SecurityLevel.STRONGBOX).copy(authenticationValiditySeconds = 30),
             )
 
         mismatches.forEach { mismatchedProbe ->
@@ -265,7 +235,6 @@ class CapabilityClassifierTest {
                 CapabilityClassifier.classify(
                     apiLevel = 31,
                     hasStrongBoxFeature = true,
-                    authentication = authentication,
                     strongBoxProbe = mismatchedProbe,
                     teeProbe = matchingProbe(SecurityLevel.TRUSTED_ENVIRONMENT),
                 )
@@ -282,7 +251,6 @@ class CapabilityClassifierTest {
             CapabilityClassifier.classify(
                 apiLevel = 31,
                 hasStrongBoxFeature = true,
-                authentication = authentication,
                 strongBoxProbe = RawKeyProbe(failure = ProbeFailure.CLEANUP_FAILED),
                 teeProbe = matchingProbe(SecurityLevel.TRUSTED_ENVIRONMENT),
             )

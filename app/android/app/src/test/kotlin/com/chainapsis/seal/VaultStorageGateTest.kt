@@ -200,7 +200,7 @@ class VaultStorageGateTest {
 
     @Test fun cleanPreparationAndNativeFailuresReleaseTheirUseAfterCleanup() {
         val f = fixture()
-        f.keys.observed = f.keys.observed.copy(hardwareAuthentication = false)
+        f.keys.observed = f.keys.observed.copy(hardwareAuthentication = true)
         rejects(VaultFailureCode.UNAVAILABLE) { f.first.prepareCreation(AndroidVaultProfile.STRONGBOX) }
         assertNull(f.keys.current)
         f.remove().close()

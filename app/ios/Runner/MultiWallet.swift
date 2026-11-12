@@ -1,6 +1,5 @@
 import Darwin
 import Foundation
-import LocalAuthentication
 import Security
 
 /// Secret bytes never bridge to Swift String/Data or a Flutter channel.
@@ -148,6 +147,19 @@ enum IOSWalletAttemptKind: UInt8 {
   case oldPasscode = 3
   case newPasscode = 4
   case delete = 5
+}
+
+enum IOSSelectedReauthorizationPurpose: UInt8 {
+  case ordinarySign = 1
+  case sharedSpendFinish = 2
+  case signingRoundFinish = 3
+  case phrase = 4
+
+  func intent(token: VaultNativeToken) -> Data {
+    var value = Data([rawValue])
+    withUnsafeBytes(of: token) { value.append(contentsOf: $0) }
+    return value
+  }
 }
 
 enum IOSWalletNative {
@@ -526,30 +538,21 @@ enum IOSWalletRootQueries {
       kSecUseDataProtectionKeychain as String: true,
     ]
   }
-  static func addition(_ value: CFData, context: LAContext) -> CFDictionary? {
-    guard let access = SecAccessControlCreateWithFlags(
-      nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .devicePasscode, nil
-    ) else { return nil }
+  static func addition(_ value: CFData) -> CFDictionary {
     var query = identity()
-    query[kSecAttrAccessControl as String] = access
+    query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
     query[kSecAttrGeneric as String] = IOSWalletRootIdentity.bound.marker
     query[kSecValueData as String] = value
-    query[kSecUseAuthenticationContext as String] = context
     return query as CFDictionary
   }
-  static func retrieval(context: LAContext, returnData: Bool) -> CFDictionary {
+  static func retrieval(returnData: Bool) -> CFDictionary {
     var query = identity()
     query[kSecMatchLimit as String] = kSecMatchLimitOne
     query[kSecReturnAttributes as String] = true
     query[kSecReturnData as String] = returnData
-    query[kSecUseAuthenticationContext as String] = context
     return query as CFDictionary
   }
-  static func removal(context: LAContext) -> CFDictionary {
-    var query = identity()
-    query[kSecUseAuthenticationContext as String] = context
-    return query as CFDictionary
-  }
+  static func removal() -> CFDictionary { identity() as CFDictionary }
   static func validate(_ attributes: CFDictionary, requireData: Bool) throws -> CFData? {
     func value(_ key: CFString) -> CFTypeRef? {
       guard let raw = CFDictionaryGetValue(attributes, Unmanaged.passUnretained(key).toOpaque()) else { return nil }
@@ -562,9 +565,9 @@ enum IOSWalletRootQueries {
     let identity = IOSWalletRootIdentity.bound
     guard equals(value(kSecAttrService), identity.service as CFString, CFStringGetTypeID()),
           equals(value(kSecAttrAccount), identity.account as CFString, CFStringGetTypeID()),
-          equals(value(kSecAttrAccessible), kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, CFStringGetTypeID()),
+          equals(value(kSecAttrAccessible), kSecAttrAccessibleWhenUnlockedThisDeviceOnly, CFStringGetTypeID()),
           equals(value(kSecAttrGeneric), identity.marker as CFData, CFDataGetTypeID()),
-          value(kSecAttrAccessControl).map({ CFGetTypeID($0) == SecAccessControlGetTypeID() }) == true
+          value(kSecAttrAccessControl) == nil
     else { throw IOSVaultFailure.custodyCorrupt }
     if let synchronizable = value(kSecAttrSynchronizable) {
       guard CFGetTypeID(synchronizable) == CFBooleanGetTypeID(),
@@ -586,21 +589,12 @@ enum IOSWalletRootQueries {
 
 final class IOSWalletRootStore {
   let keychain: IOSVaultKeychain
-  let protectedReadHandoff: IOSWalletRootReadHandoff
-  init(
-    keychain: IOSVaultKeychain = IOSSystemVaultKeychain(),
-    protectedReadHandoff: IOSWalletRootReadHandoff = IOSWalletRootReadHandoff()
-  ) {
+  init(keychain: IOSVaultKeychain = IOSSystemVaultKeychain()) {
     self.keychain = keychain
-    self.protectedReadHandoff = protectedReadHandoff
   }
 
   func present() throws -> Bool {
-    let context = LAContext()
-    context.interactionNotAllowed = true
-    context.touchIDAuthenticationAllowableReuseDuration = 0
-    defer { context.invalidate() }
-    let (status, object) = keychain.copy(IOSWalletRootQueries.retrieval(context: context, returnData: false))
+    let (status, object) = keychain.copy(IOSWalletRootQueries.retrieval(returnData: false))
     switch status {
     case errSecItemNotFound: return false
     case errSecInteractionNotAllowed: return true
@@ -622,40 +616,23 @@ final class IOSWalletRootStore {
             let value = CFDataCreateWithBytesNoCopy(nil, pointer, root.count, kCFAllocatorNull)
       else { throw IOSVaultFailure.storage }
       let storeId = Data(bytes: pointer.advanced(by: 16), count: 16)
-      let context = LAContext()
-      context.interactionNotAllowed = true
-      context.touchIDAuthenticationAllowableReuseDuration = 0
-      defer { context.invalidate() }
-      guard let query = IOSWalletRootQueries.addition(value, context: context) else {
-        throw IOSVaultFailure.authenticationUnavailable
-      }
-      let status = keychain.add(query)
+      let status = keychain.add(IOSWalletRootQueries.addition(value))
       guard status == errSecSuccess else { throw IOSVaultFailure.keychain(status) }
       return storeId
     }
   }
 
   func removeUnclaimed() throws {
-    let context = LAContext()
-    context.interactionNotAllowed = true
-    context.touchIDAuthenticationAllowableReuseDuration = 0
-    defer { context.invalidate() }
-    let status = keychain.delete(IOSWalletRootQueries.removal(context: context))
+    let status = keychain.delete(IOSWalletRootQueries.removal())
     guard status == errSecSuccess || status == errSecItemNotFound else { throw IOSVaultFailure.storage }
   }
 
   func withFreshRoot<T>(
-    context: LAContext,
-    protectedReadCompleted: () -> Void = {},
     _ body: (UnsafeBufferPointer<UInt8>) throws -> T
   ) throws -> T {
-    defer { context.invalidate() }
-    let (status, object) = protectedReadHandoff.withProtectedRead {
-      keychain.copy(IOSWalletRootQueries.retrieval(context: context, returnData: true))
-    }
-    protectedReadCompleted()
+    let (status, object) = keychain.copy(IOSWalletRootQueries.retrieval(returnData: true))
     guard status == errSecSuccess else {
-      throw (IOSVaultFailure.signingAuthentication(status) ?? IOSVaultFailure.keychain(status)).custodyReadFailure
+      throw IOSVaultFailure.keychain(status).custodyReadFailure
     }
     guard let object, CFGetTypeID(object) == CFDictionaryGetTypeID() else { throw IOSVaultFailure.custodyCorrupt }
     let dictionary = unsafeBitCast(object, to: CFDictionary.self)
@@ -673,33 +650,6 @@ final class IOSWalletRootStore {
         try body(root)
       }
     }
-  }
-}
-
-/// Tracks only the synchronous protected Root64 Keychain copy. A queued wallet
-/// operation or a visible PIN/recovery flow is deliberately not a lifecycle
-/// handoff. The count covers the exact interval in which an OS authentication
-/// prompt may make the app temporarily inactive.
-final class IOSWalletRootReadHandoff {
-  private let lock = NSLock()
-  private var reads = 0
-
-  var isInFlight: Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return reads > 0
-  }
-
-  func withProtectedRead<T>(_ body: () throws -> T) rethrows -> T {
-    lock.lock()
-    reads += 1
-    lock.unlock()
-    defer {
-      lock.lock()
-      reads -= 1
-      lock.unlock()
-    }
-    return try body()
   }
 }
 
@@ -764,8 +714,6 @@ final class IOSMultiWalletStore {
     self.roots = roots
     self.clock = clock
   }
-
-  var hasProtectedRootReadInFlight: Bool { roots.protectedReadHandoff.isInFlight }
 
   private func acknowledge(
     _ receipt: IOSWalletFiles.CommitReceipt,
@@ -851,11 +799,8 @@ final class IOSMultiWalletStore {
       try files.reconcileEmptySetup(rootPresent: false)
       try files.clearPrepareOnly(rootPresent: false)
     case .rootOnly:
-      let context = LAContext()
-      context.touchIDAuthenticationAllowableReuseDuration = 0
-      context.localizedReason = IOSNativeCopy.unlockWalletAuthenticationReason
       do {
-        try reconcileRootOnly(context: context)
+        try reconcileRootOnly()
         return
       } catch let failure as IOSVaultFailure where Self.unusableUnclaimedRoot(failure) {
         guard try files.snapshot().document == nil else { throw failure }
@@ -904,11 +849,10 @@ final class IOSMultiWalletStore {
   }
 
   /// Reconciles a root whose Keychain add completed before empty-document commit.
-  /// The caller supplies a fresh authenticated context; no file lock spans the prompt.
-  func reconcileRootOnly(context: LAContext) throws {
+  func reconcileRootOnly() throws {
     guard try state() == .rootOnly else { return }
     let before = try files.snapshot()
-    try roots.withFreshRoot(context: context) { root in
+    try roots.withFreshRoot { root in
       let checked = try IOSWalletNative.call(
         8, root: root, counter: before.counter ?? Data(),
         clock: before.counter == nil ? Data() : try clock())
@@ -927,7 +871,7 @@ final class IOSMultiWalletStore {
 
   private static func unusableUnclaimedRoot(_ failure: IOSVaultFailure) -> Bool {
     switch failure {
-    case .custodyMissing, .custodyCorrupt, .authenticationUnavailable:
+    case .custodyMissing, .custodyCorrupt, .unavailable:
       return true
     default:
       return false
@@ -962,7 +906,6 @@ final class IOSMultiWalletStore {
     pin: IOSWalletPIN,
     material: UnsafeBufferPointer<UInt8> = .init(start: nil, count: 0),
     continuation: Data = Data(),
-    context: LAContext,
     current: @escaping () -> Bool
   ) throws -> IOSWalletAttemptResult {
     guard pin.isComplete, current() else { throw IOSVaultFailure.cancelled }
@@ -971,7 +914,7 @@ final class IOSMultiWalletStore {
     var pendingToken = Data()
     var releaseExpectedDocument: Data?
     do {
-      return try roots.withFreshRoot(context: context) { root in
+      return try roots.withFreshRoot { root in
       guard current() else { throw IOSVaultFailure.cancelled }
       let initial = try authenticatedOperationSnapshot(observed, root: root)
       let reservationClock = try clock()
@@ -1025,6 +968,93 @@ final class IOSMultiWalletStore {
     }
   }
 
+  /// Reserves the shared attempt budget before probing the selected wallet's
+  /// PIN. Success returns one one-use grant scoped to the exact native intent.
+  func reauthorizeSelected(
+    pin: IOSWalletPIN,
+    intent: Data,
+    selectedSession: IOSWalletSelectionSession,
+    current: @escaping () -> Bool
+  ) throws -> IOSWalletAttemptResult {
+    guard pin.isComplete, intent.count == 33, (1...4).contains(intent[0]),
+          intent.dropFirst().contains(where: { $0 != 0 }), current(),
+          try selectionSession() == selectedSession else {
+      throw IOSVaultFailure.cancelled
+    }
+    let observed = try files.operationSnapshot()
+    guard let document = observed.snapshot.document else {
+      throw IOSVaultFailure.custodyMissing
+    }
+    var pendingToken = Data()
+    do {
+      return try roots.withFreshRoot { root in
+        guard current(), try selectionSession() == selectedSession else {
+          throw IOSVaultFailure.cancelled
+        }
+        let initial = try authenticatedOperationSnapshot(observed, root: root)
+        let selectedCurrent = {
+          current() && (try? self.selectionSession()) == selectedSession
+        }
+        let reserved = try intent.withUnsafeBytes { intentBytes in
+          try IOSWalletNative.call(
+            2, root: root, document: document,
+            counter: initial.counter ?? Data(),
+            material: intentBytes.bindMemory(to: UInt8.self),
+            clock: try clock(), token: selectedSession.bytes, kind: Data([7]))
+        }
+        defer { reserved.close() }
+        guard let reserveOutcome = IOSWalletOutcome(rawValue: reserved.outcome) else {
+          throw IOSVaultFailure.storage
+        }
+        if reserveOutcome == .delayed, !reserved.counter.isEmpty {
+          _ = try files.checkpoint(
+            initial, bytes: reserved.counter, current: selectedCurrent)
+          return IOSWalletAttemptResult(
+            outcome: .delayed, delayMilliseconds: reserved.waitMs,
+            continuation: Data())
+        }
+        guard reserveOutcome == .ok, reserved.hasToken,
+              reserved.counter.count == IOSWalletFiles.counterBytes else {
+          return IOSWalletAttemptResult(
+            outcome: reserveOutcome, delayMilliseconds: reserved.waitMs,
+            continuation: reserved.hasToken ? reserved.token : Data())
+        }
+        pendingToken = reserved.token
+        let reservedSnapshot = try files.checkpoint(
+          initial, bytes: reserved.counter, current: selectedCurrent)
+        guard selectedCurrent() else { throw IOSVaultFailure.cancelled }
+        let prepared = try pin.withBytes { pinBytes in
+          try IOSWalletNative.call(
+            3, root: root, document: document,
+            counter: reservedSnapshot.counter ?? Data(), pin: pinBytes,
+            clock: try clock(), token: reserved.token)
+        }
+        defer { prepared.close() }
+        guard prepared.outcome == IOSWalletOutcome.pending.rawValue,
+              prepared.counter.count == IOSWalletFiles.counterBytes,
+              prepared.document.count == IOSWalletFiles.documentBytes,
+              prepared.hasToken else { throw IOSVaultFailure.storage }
+        pendingToken = prepared.token
+        let committed = try files.commit(
+          reservedSnapshot, document: prepared.document,
+          counter: prepared.counter, current: selectedCurrent)
+        let result = try acknowledge(
+          committed, token: prepared.token, current: selectedCurrent)
+        pendingToken.removeAll(keepingCapacity: false)
+        guard result.outcome != .ok ||
+                (result.continuation.count == 32 &&
+                 result.continuation.contains(where: { $0 != 0 })) else {
+          throw IOSVaultFailure.storage
+        }
+        return result
+      }
+    } catch {
+      try releaseNonRecoveryPending(
+        after: error, token: pendingToken,
+        expectedUnchangedDocument: nil)
+    }
+  }
+
   private func classifyDraftPrecommitStorage(
     expected: IOSWalletFiles.Snapshot,
     root: UnsafeBufferPointer<UInt8>
@@ -1053,7 +1083,6 @@ final class IOSMultiWalletStore {
     draftToken: VaultNativeToken,
     answers: IOSVaultAnswers,
     metadata: Data,
-    context: LAContext,
     current: @escaping () -> Bool
   ) throws -> IOSWalletAttemptResult {
     guard pin.isComplete, current(), metadata.count == 8,
@@ -1069,7 +1098,7 @@ final class IOSMultiWalletStore {
     var pendingToken = Data()
     var releaseExpectedDocument: Data?
     do {
-      return try roots.withFreshRoot(context: context) { root in
+      return try roots.withFreshRoot { root in
         guard current() else { throw IOSVaultFailure.cancelled }
         let initial = try authenticatedOperationSnapshot(observed, root: root)
         let reserved = try IOSWalletNative.call(
@@ -1183,7 +1212,6 @@ final class IOSMultiWalletStore {
     authorization: Data,
     material: UnsafeBufferPointer<UInt8>,
     metadata: Data,
-    context: LAContext,
     current: @escaping () -> Bool
   ) throws -> IOSWalletAttemptResult {
     guard authorization.count == 32, authorization.contains(where: { $0 != 0 }),
@@ -1200,7 +1228,7 @@ final class IOSMultiWalletStore {
     var pendingToken = Data()
     var releaseExpectedDocument: Data?
     do {
-      return try roots.withFreshRoot(context: context) { root in
+      return try roots.withFreshRoot { root in
       guard current() else { throw IOSVaultFailure.cancelled }
       let initial = try authenticatedOperationSnapshot(observed, root: root)
       let prepared = try IOSWalletNative.call(
@@ -1313,7 +1341,6 @@ final class IOSMultiWalletStore {
     name: String,
     avatar: UInt8,
     expectedSession: IOSWalletSelectionSession,
-    context: LAContext,
     current: @escaping () -> Bool
   ) throws -> IOSWalletPresentation {
     guard IOSVaultAccountName.canonical(name) == name, (0...15).contains(avatar), current() else {
@@ -1328,7 +1355,7 @@ final class IOSMultiWalletStore {
     var pendingToken = Data()
     var releaseExpectedDocument: Data?
     do {
-      return try roots.withFreshRoot(context: context) { root in
+      return try roots.withFreshRoot { root in
         guard current(), try selectionSession() == expectedSession else {
           throw IOSVaultFailure.cancelled
         }
@@ -1385,24 +1412,34 @@ final class IOSMultiWalletStore {
   /// A fresh root read produces one ephemeral canonical 80-byte payload for the
   /// existing signing/phrase primitives. The root itself is never validated as seed.
   func withSelectedPayload<T>(
-    context: LAContext,
     current: @escaping () -> Bool,
-    protectedReadCompleted: () -> Void = {},
     readIntent: Data = Data(),
+    authorizationIntent: Data = Data(),
+    authorizationGrant: Data = Data(),
     _ body: (UnsafeBufferPointer<UInt8>) throws -> T
   ) throws -> T {
+    let authorized = authorizationIntent.count == 33 &&
+      (1...4).contains(authorizationIntent[0]) &&
+      authorizationGrant.count == 32 &&
+      authorizationGrant.contains(where: { $0 != 0 })
+    guard (readIntent.isEmpty && authorized) ||
+            (authorizationIntent.isEmpty && authorizationGrant.isEmpty) else {
+      throw IOSVaultFailure.invalidInput
+    }
     let observed = try files.operationSnapshot()
     guard let document = observed.snapshot.document else { throw IOSVaultFailure.custodyMissing }
-    return try roots.withFreshRoot(
-      context: context, protectedReadCompleted: protectedReadCompleted
-    ) { root in
+    return try roots.withFreshRoot { root in
       guard current() else { throw IOSVaultFailure.cancelled }
       let snapshot = try authenticatedOperationSnapshot(observed, root: root)
       guard let authenticatedDocument = snapshot.document else {
         throw IOSVaultFailure.custodyMissing
       }
-      let selected = try IOSWalletNative.call(
-        5, root: root, document: authenticatedDocument, token: readIntent)
+      let selected = try authorizationIntent.withUnsafeBytes { intentBytes in
+        try IOSWalletNative.call(
+          5, root: root, document: authenticatedDocument,
+          material: intentBytes.bindMemory(to: UInt8.self), token: readIntent,
+          kind: authorizationGrant)
+      }
       defer { selected.close() }
       // Revoked selection authority is not evidence of damaged custody on disk.
       guard let outcome = IOSWalletOutcome(rawValue: selected.outcome) else {

@@ -394,7 +394,7 @@ void main() {
     expect(rig.retirement.cancellations, rig.retirement.launches);
   });
 
-  for (final code in ['vault_authentication_required', 'vault_storage']) {
+  for (final code in ['vault_unavailable', 'vault_storage']) {
     test(
       'cancelled removal does not hide a foreground $code failure',
       () async {

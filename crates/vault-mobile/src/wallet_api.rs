@@ -33,6 +33,7 @@ struct Gate {
     entry_deadline: Option<Instant>,
     change: Option<([u8; 32], Authorization)>,
     addition: Option<([u8; 32], AdditionAuthorization)>,
+    read: Option<([u8; 32], ReadAuthorization)>,
 }
 enum Entry {
     Reserved(Reserved),
@@ -51,12 +52,18 @@ struct AdditionAuthorization {
     counter: Vec<u8>,
     deadline: Instant,
 }
+struct ReadAuthorization {
+    action: WalletAction,
+    intent: [u8; 33],
+    deadline: Instant,
+}
 enum Operation {
     Open(selection::SetupTicket),
     Add(selection::SetupTicket),
     BeginChange(WalletAction),
     Change(Authorization),
     Remove(WalletAction),
+    Reauthorize(WalletAction, [u8; 33]),
 }
 struct Reserved {
     snapshot: Vec<u8>,
@@ -88,6 +95,7 @@ enum Publication {
     Opening(SwitchTicket, UnlockedWallet, CommittedDocument),
     ChangeAuthorization(Authorization),
     AdditionAuthorization(selection::SetupTicket, PreparedAddition),
+    ReadAuthorization(ReadAuthorization),
     Changed(WalletAction, SelectedWallet, Proof),
     Removal(selection::PreparedRemoval),
     RemovalDraining(selection::CommittedRemoval),
@@ -136,6 +144,7 @@ pub(crate) fn invalidate_pending() {
         gate.entry_deadline = None;
         gate.change = None;
         gate.addition = None;
+        gate.read = None;
     }
 }
 
@@ -148,6 +157,7 @@ fn gate() -> Result<std::sync::MutexGuard<'static, Gate>, MultiWalletError> {
             guard.entry_deadline = None;
             guard.change = None;
             guard.addition = None;
+            guard.read = None;
             Err(MultiWalletError::InvalidDocument)
         }
     }
@@ -237,6 +247,17 @@ fn refused(error: MultiWalletError) -> Vec<u8> {
 }
 
 fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
+    let read_intent = if f[7] == [7] {
+        let intent: [u8; 33] = f[4]
+            .try_into()
+            .map_err(|_| MultiWalletError::InvalidInput)?;
+        if !(1..=4).contains(&intent[0]) || intent[1..] == EMPTY_TOKEN {
+            return Err(MultiWalletError::InvalidInput);
+        }
+        Some(intent)
+    } else {
+        None
+    };
     let root = RootRecord::from_protected_record(f[0])?;
     let document = VaultDocument::open(&root, f[1])?;
     let now = clock(f[5])?;
@@ -263,10 +284,16 @@ fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         [6] | [4] => AttemptKind::Duplicate,
         [3] => AttemptKind::Change,
         [5] => AttemptKind::Delete,
+        [7] => AttemptKind::Reauthorize,
         _ => return Err(MultiWalletError::InvalidInput),
     };
     let mut gate = gate()?;
-    if gate.busy || gate.entry.is_some() || gate.addition.is_some() || workers_pending() {
+    if gate.busy
+        || gate.entry.is_some()
+        || gate.addition.is_some()
+        || gate.read.is_some()
+        || workers_pending()
+    {
         return Err(MultiWalletError::AttemptInProgress);
     }
     let reservation = match budget.begin(kind, now, &root) {
@@ -317,6 +344,13 @@ fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 return Err(MultiWalletError::StaleSelection);
             }
             Operation::Remove(action)
+        }
+        [7] => {
+            let action = selection::begin_read_authorization(f[6])?;
+            if !selection::document_is_current(&action, &document) {
+                return Err(MultiWalletError::StaleSelection);
+            }
+            Operation::Reauthorize(action, read_intent.ok_or(MultiWalletError::InvalidInput)?)
         }
         _ => return Err(MultiWalletError::InvalidDocument),
     };
@@ -482,6 +516,13 @@ fn expire_pending(now: Instant) -> Result<(), MultiWalletError> {
         {
             gate.addition = None;
         }
+        if gate
+            .read
+            .as_ref()
+            .is_some_and(|(_, auth)| auth.deadline <= now)
+        {
+            gate.read = None;
+        }
         if !gate.busy
             && (gate.entry_deadline.is_some_and(|deadline| deadline <= now)
                 || matches!(gate.entry.as_ref(), Some((_, Entry::Cancelling(_)))))
@@ -584,6 +625,19 @@ fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             Operation::Remove(action) => {
                 match selection::prepare_remove(action, &mut document, &root, &pin, &mut attempt) {
                     Ok(removal) => Publication::Removal(removal),
+                    Err(error) => Publication::Failure(error, None),
+                }
+            }
+            Operation::Reauthorize(action, intent) => {
+                match document.verify_selected_passcode(action.selection(), &pin, &mut attempt) {
+                    Ok(()) if selection::document_is_current(&action, &document) => {
+                        Publication::ReadAuthorization(ReadAuthorization {
+                            action,
+                            intent,
+                            deadline: Instant::now() + SESSION_TIMEOUT,
+                        })
+                    }
+                    Ok(()) => Publication::Failure(MultiWalletError::StaleSelection, None),
                     Err(error) => Publication::Failure(error, None),
                 }
             }
@@ -733,6 +787,20 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     return Err(MultiWalletError::StaleSelection);
                 }
                 gate.change = Some((token, auth));
+                gate.busy = false;
+                gate.entry_deadline = None;
+                return Ok(response(OK, 0, token, &[], &[], &[]));
+            }
+            Publication::ReadAuthorization(auth) => {
+                if auth.deadline <= Instant::now() || !selection::action_is_current(&auth.action) {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                let token = token()?;
+                let mut gate = gate()?;
+                if gate.epoch != epoch || !gate.busy {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                gate.read = Some((token, auth));
                 gate.busy = false;
                 gate.entry_deadline = None;
                 return Ok(response(OK, 0, token, &[], &[], &[]));
@@ -910,6 +978,9 @@ fn cancel(handle: &[u8], unchanged_document: &[u8]) -> Result<Vec<u8>, MultiWall
         {
             gate.change = None;
         }
+        if gate.read.as_ref().is_some_and(|(token, _)| handle == token) {
+            gate.read = None;
+        }
         if gate
             .addition
             .as_ref()
@@ -969,8 +1040,23 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let _worker = Worker::begin();
             let root = RootRecord::from_protected_record(f[0])?;
             let doc = VaultDocument::open(&root, f[1])?;
-            let read =
-                selection::read_selected_for_protected_intent(&doc, network_read_token(f[6])?)?;
+            let read = if f[6].is_empty() {
+                let auth = {
+                    let mut gate = gate()?;
+                    let (token, auth) =
+                        gate.read.as_ref().ok_or(MultiWalletError::StaleSelection)?;
+                    if f[7] != token || f[4] != auth.intent || auth.deadline <= Instant::now() {
+                        return Err(MultiWalletError::StaleSelection);
+                    }
+                    gate.read.take().ok_or(MultiWalletError::StaleSelection)?.1
+                };
+                selection::read_selected_authorized(&doc, &auth.action)?
+            } else {
+                if !f[4].is_empty() || !f[7].is_empty() {
+                    return Err(MultiWalletError::InvalidInput);
+                }
+                selection::read_selected_for_protected_intent(&doc, network_read_token(f[6])?)?
+            };
             let payload = read.canonical_payload()?;
             Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], payload.as_slice()))
         }
@@ -1042,7 +1128,11 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         12 => {
             let _worker = Worker::begin();
             let mut gate = gate()?;
-            if gate.busy || gate.entry.is_some() || gate.change.is_some() || gate.addition.is_some()
+            if gate.busy
+                || gate.entry.is_some()
+                || gate.change.is_some()
+                || gate.addition.is_some()
+                || gate.read.is_some()
             {
                 return Err(MultiWalletError::AttemptInProgress);
             }
@@ -1282,6 +1372,378 @@ mod tests {
             (prepared, committed)
         }
     }
+    #[test]
+    fn ordinary_selected_payload_requires_fresh_passcode_authorization() {
+        let _serial = crate::global_c_abi_test_guard();
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let unsigned = call(5, [&root, &added.doc, &[], &[], &[], &[], &[], &[]]);
+        assert_eq!(
+            unsigned.code, STALE,
+            "selected secret material must not be returned without fresh passcode approval"
+        );
+        assert!(unsigned.extra.is_empty());
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    fn reauthorize(
+        root: &[u8],
+        doc: &[u8],
+        counter: &[u8],
+        pin: &[u8],
+        intent: &[u8],
+        session: &[u8],
+    ) -> (Reply, Reply) {
+        let now = clock();
+        let reserved = call(2, [root, doc, counter, &[], intent, &now, session, &[7]]);
+        assert_eq!(reserved.code, OK);
+        let prepared = call(
+            3,
+            [
+                root,
+                doc,
+                &reserved.counter,
+                pin,
+                &[],
+                &now,
+                &reserved.token,
+                &[],
+            ],
+        );
+        assert_eq!(prepared.code, PENDING);
+        let committed = call(
+            4,
+            [
+                &[],
+                &prepared.doc,
+                &prepared.counter,
+                &[],
+                &[],
+                &[],
+                &prepared.token,
+                &[],
+            ],
+        );
+        (prepared, committed)
+    }
+
+    #[test]
+    fn selected_secret_read_grant_requires_durable_ack_and_is_exact_and_one_use() {
+        let _serial = crate::global_c_abi_test_guard();
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (mut current, done) =
+            round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        for purpose in 1..=4 {
+            let mut intent = [42; 33];
+            intent[0] = purpose;
+            let session = call(15, [&[]; 8]).extra;
+            let now = clock();
+            let reservation = call(
+                2,
+                [
+                    &root,
+                    &current.doc,
+                    &current.counter,
+                    &[],
+                    &intent,
+                    &now,
+                    &session,
+                    &[7],
+                ],
+            );
+            assert_eq!(reservation.code, OK);
+            let unacknowledged = call(
+                3,
+                [
+                    &root,
+                    &current.doc,
+                    &current.counter,
+                    b"012345",
+                    &[],
+                    &now,
+                    &reservation.token,
+                    &[],
+                ],
+            );
+            assert_eq!(
+                unacknowledged.code, STALE,
+                "PIN cannot be probed without the persisted reservation"
+            );
+            // Wrong readback consumes the exact reservation; it never grants a payload.
+            assert_eq!(
+                call(
+                    5,
+                    [
+                        &root,
+                        &current.doc,
+                        &[],
+                        &[],
+                        &intent,
+                        &[],
+                        &[],
+                        &reservation.token
+                    ]
+                )
+                .code,
+                STALE
+            );
+            let (next, granted) = reauthorize(
+                &root,
+                &current.doc,
+                &reservation.counter,
+                b"012345",
+                &intent,
+                &session,
+            );
+            assert_eq!(granted.code, OK);
+            assert!(granted.extra.is_empty());
+            let mut other = intent;
+            other[32] ^= 1;
+            assert_eq!(
+                call(
+                    5,
+                    [&root, &next.doc, &[], &[], &other, &[], &[], &granted.token]
+                )
+                .code,
+                STALE
+            );
+            let read = call(
+                5,
+                [
+                    &root,
+                    &next.doc,
+                    &[],
+                    &[],
+                    &intent,
+                    &[],
+                    &[],
+                    &granted.token,
+                ],
+            );
+            assert_eq!(read.code, OK);
+            assert_eq!(read.extra.len(), 80);
+            assert_eq!(
+                call(
+                    5,
+                    [
+                        &root,
+                        &next.doc,
+                        &[],
+                        &[],
+                        &intent,
+                        &[],
+                        &[],
+                        &granted.token
+                    ]
+                )
+                .code,
+                STALE
+            );
+            current = next;
+        }
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    #[test]
+    fn selected_reauthorization_charges_another_wallet_pin_and_rejects_cancel_lock_and_stale_session()
+     {
+        let _serial = crate::global_c_abi_test_guard();
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (first, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        let (second, done) = round(
+            &root,
+            &first.doc,
+            &first.counter,
+            b"123456",
+            material().as_slice(),
+            6,
+            &[],
+        );
+        assert_eq!(done.code, OK);
+        let session = call(15, [&[]; 8]).extra;
+        let binding = call(13, [&[]; 8]).extra;
+        let mut intent = [17; 33];
+        intent[0] = 3;
+        let (mut current, wrong) = reauthorize(
+            &root,
+            &second.doc,
+            &second.counter,
+            b"012345",
+            &intent,
+            &session,
+        );
+        assert_eq!(wrong.code, MISMATCH);
+        assert_ne!(
+            current.counter, second.counter,
+            "wrong selected-wallet PIN must consume the shared budget"
+        );
+        assert!(
+            call(13, [&[]; 8]).extra.as_slice() == binding.as_slice(),
+            "a valid PIN for another wallet must not switch wallets"
+        );
+        let root_record = RootRecord::from_protected_record(&root).unwrap();
+        let failures = |counter: &[u8]| {
+            AttemptBudget::restore(
+                &root_record,
+                Some(counter),
+                true,
+                Clock {
+                    boot: [1; 16],
+                    milliseconds: 0,
+                },
+            )
+            .unwrap()
+            .failures()
+        };
+        assert_eq!(failures(&current.counter), failures(&second.counter) + 1);
+        while failures(&current.counter) < 6 {
+            let (next, wrong) = reauthorize(
+                &root,
+                &current.doc,
+                &current.counter,
+                b"012345",
+                &intent,
+                &session,
+            );
+            assert_eq!(wrong.code, MISMATCH);
+            current = next;
+            if failures(&current.counter) == 6 {
+                assert_eq!(wrong.wait, 60_000);
+            }
+        }
+        // A different native intent still sees the same durable delay.
+        intent[32] ^= 1;
+        assert_eq!(
+            call(
+                2,
+                [
+                    &root,
+                    &current.doc,
+                    &current.counter,
+                    &[],
+                    &intent,
+                    &clock(),
+                    &session,
+                    &[7]
+                ]
+            )
+            .code,
+            DELAYED
+        );
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    #[test]
+    fn selected_read_authorization_cancel_or_lock_never_returns_payload() {
+        let _serial = crate::global_c_abi_test_guard();
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (mut current, done) =
+            round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let mut intent = [31; 33];
+        intent[0] = 4;
+        let session = call(15, [&[]; 8]).extra;
+        let (next, granted) = reauthorize(
+            &root,
+            &current.doc,
+            &current.counter,
+            b"012345",
+            &intent,
+            &session,
+        );
+        assert_eq!(granted.code, OK);
+        current = next;
+        assert_eq!(
+            call(10, [&[], &[], &[], &[], &[], &[], &granted.token, &[]]).code,
+            OK
+        );
+        assert_eq!(
+            call(
+                5,
+                [
+                    &root,
+                    &current.doc,
+                    &[],
+                    &[],
+                    &intent,
+                    &[],
+                    &[],
+                    &granted.token
+                ]
+            )
+            .code,
+            STALE
+        );
+        let (next, granted) = reauthorize(
+            &root,
+            &current.doc,
+            &current.counter,
+            b"012345",
+            &intent,
+            &session,
+        );
+        assert_eq!(granted.code, OK);
+        current = next;
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        assert_eq!(
+            call(
+                5,
+                [
+                    &root,
+                    &current.doc,
+                    &[],
+                    &[],
+                    &intent,
+                    &[],
+                    &[],
+                    &granted.token
+                ]
+            )
+            .code,
+            STALE
+        );
+        let (opened, done) = round(
+            &root,
+            &current.doc,
+            &current.counter,
+            b"012345",
+            &[],
+            1,
+            &[],
+        );
+        assert_eq!(done.code, OK);
+        assert_eq!(
+            call(
+                2,
+                [
+                    &root,
+                    &opened.doc,
+                    &opened.counter,
+                    &[],
+                    &intent,
+                    &clock(),
+                    &session,
+                    &[7]
+                ]
+            )
+            .code,
+            STALE
+        );
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
     #[test]
     fn passphrase_payload_read_requires_the_exact_submitted_native_intent() {
         let _serial = crate::global_c_abi_test_guard();
@@ -2033,7 +2495,7 @@ mod tests {
         let root = call(0, [&[]; 8]).extra;
         assert_eq!(root.len(), 64);
         let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        let (mut added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
         assert_eq!(done.code, OK);
         let now = clock();
         assert_eq!(
@@ -2063,7 +2525,23 @@ mod tests {
             .code,
             OK
         );
-        let read = call(5, [&root, &added.doc, &[], &[], &[], &[], &[], &[]]);
+        let mut intent = [23; 33];
+        intent[0] = 1;
+        let session = call(15, [&[]; 8]).extra;
+        let (authorized, grant) = reauthorize(
+            &root,
+            &added.doc,
+            &added.counter,
+            b"012345",
+            &intent,
+            &session,
+        );
+        assert_eq!(grant.code, OK);
+        added.counter = authorized.counter;
+        let read = call(
+            5,
+            [&root, &added.doc, &[], &[], &intent, &[], &[], &grant.token],
+        );
         assert_eq!(read.code, OK);
         assert!(read.extra.as_slice() == material().as_slice());
         let (old, auth) = round(&root, &added.doc, &added.counter, b"012345", &[], 3, &[]);
@@ -2272,10 +2750,7 @@ mod tests {
             );
             assert_eq!(closed.code, OK);
             assert!(selection::begin_action().is_ok());
-            assert_eq!(
-                call(5, [&root, &added.doc, &[], &[], &[], &[], &[], &[]]).code,
-                OK
-            );
+            assert_eq!(call(13, [&[]; 8]).code, OK);
             let (removed, done) =
                 round(&root, &added.doc, &settled_counter, b"012345", &[], 5, &[]);
             assert_eq!(done.code, OK);
@@ -2522,10 +2997,7 @@ mod tests {
             ],
         );
         assert_eq!(bad.code, INVALID);
-        assert_eq!(
-            call(5, [&root, &added.doc, &[], &[], &[], &[], &[], &[]]).code,
-            OK
-        );
+        assert_eq!(call(13, [&[]; 8]).code, OK);
         call(6, [&[]; 8]);
     }
 
@@ -3038,10 +3510,7 @@ mod tests {
             call(10, [&[], &[], &[], &[], &[], &[], &old.token, &[]]).code,
             OK
         );
-        assert_eq!(
-            call(5, [&root, &added.doc, &[], &[], &[], &[], &[], &[]]).code,
-            OK
-        );
+        assert_eq!(call(13, [&[]; 8]).code, OK);
         let staged = call(
             12,
             [

@@ -493,7 +493,7 @@ void main() {
         expect(controller.phase, AddressPhase.idle);
         expect(
           controllerMessageText(controller.message!),
-          'Authentication was not approved. Unlock your phone and try the address check again.',
+          'The address could not be checked. Retry while this app is active.',
         );
         expect(service.acknowledgements, [id]);
         expect(controller.verification, isNull);

@@ -14,16 +14,6 @@ String controllerMessageText(
   ControllerMessageCode.addressNetworkOrFormatMismatch => 'This address may use a different network or unsupported format. Check the selected network in both apps, then scan a receiving address again.',
   ControllerMessageCode.addressCheckFailed =>
     'The address could not be checked. Retry while this app is active.',
-  ControllerMessageCode.authenticationCancelled =>
-    'Authentication was cancelled. Start a new scan when you are ready.',
-  ControllerMessageCode.authenticationDenied => 'Authentication was not approved. Unlock your phone and try the address check again.',
-  ControllerMessageCode.signingAuthenticationFailed =>
-    'Device authentication failed. Try again to approve this request.',
-  ControllerMessageCode.signingAuthenticationLocked =>
-    'Device authentication is locked. Unlock your phone, then try again.',
-  ControllerMessageCode.signingAuthenticationTimeout =>
-    'Device authentication timed out. Try again to approve this request.',
-  ControllerMessageCode.signingAuthenticationUnavailable => 'Device authentication is unavailable. Check your device lock, then try again.',
   ControllerMessageCode.cameraPermissionRequired =>
     'Camera permission is required. Allow it in settings and retry.',
   ControllerMessageCode.cameraAccessReturnAndRetry =>
@@ -111,8 +101,6 @@ String controllerMessageText(
     'The setting could not be confirmed. Check it again.',
   ControllerMessageCode.qrSettingUnchecked =>
     'The setting could not be checked. Try again.',
-  ControllerMessageCode.qrSettingUnlockRequired =>
-    'Unlock your phone to turn automatic closing off.',
   ControllerMessageCode.qrSettingCheckBeforeContinuing =>
     'Check the setting before continuing.',
   ControllerMessageCode.experimentalSettingUnchecked =>

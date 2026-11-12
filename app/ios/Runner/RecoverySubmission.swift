@@ -1,5 +1,4 @@
 import Foundation
-import LocalAuthentication
 import UIKit
 
 protocol IOSRecoveryCommitter {
@@ -69,13 +68,9 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     self.presentPIN = presentPIN
     prepareStore = store.prepareEmptyStoreForRecoveryEntry
     addDraft = { pin, proof, token, current in
-      let context = LAContext()
-      defer { context.invalidate() }
-      context.touchIDAuthenticationAllowableReuseDuration = 0
-      context.localizedReason = IOSNativeCopy.unlockWalletAuthenticationReason
       return try store.addDraft(
         pin: pin, draftToken: token, answers: proof,
-        metadata: proof.additionMetadata, context: context, current: current)
+        metadata: proof.additionMetadata, current: current)
     }
     cleanupLock = store.lock
     abortDraft = vault_custody_abort
@@ -239,11 +234,6 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
       presentSetPIN(feedback: .delayed(milliseconds: value.delayMilliseconds))
     case .completed(let value):
       finish(.failure(IOSMultiWalletStore.failure(for: value.outcome)))
-    case .failed(let failure) where failure.isSigningAuthenticationOutcome:
-      // The Rust draft and its confirmation answers are still live because
-      // command 14 was never durably ACKed. Keep this submission open so the
-      // user can retry the same Save with a fresh protected read.
-      presentSetPIN()
     case .retryablePrecommitStorage:
       // Exact authenticated readback proved that the candidate document was not
       // published. Keep the same recovery owner and original Rust draft.

@@ -103,7 +103,7 @@ class _SlideToApproveState extends State<SlideToApprove>
     if (oldWidget.binding != widget.binding) {
       _resetForFreshIntent();
     } else if (!oldWidget.enabled && widget.enabled && _completed) {
-      // A rejected OS authentication attempt can restore the exact immutable
+      // Closing the native passcode keypad can restore the exact immutable
       // review. That is a fresh approval intent even though its binding stays
       // unchanged, so the one-use control must return to its start position.
       _resetForFreshIntent();

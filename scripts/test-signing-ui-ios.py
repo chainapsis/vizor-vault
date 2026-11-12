@@ -528,11 +528,16 @@ class SigningUiIosTest(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(AdapterError):
                 MODULE["validate_final_home"](value)
 
+    def selected_authorization(self):
+        return {"rootRecordReadDelta": 2, "selectedPasscodePromptDelta": 1,
+                "syntheticOsAuthenticationPromptDelta": 0}
+
     def test_actual_app_evidence_has_exact_profile_and_native_call_counts(self):
         evidence = {"schema": "seal.ios-signing-round-app-e2e.v2", "network": "testnet",
                     "syntheticOnly": MODULE["SIGNING_SYNTHETIC_ONLY"],
                     "signingRound": {"profile": "two-round", "scanCount": 2,
                                      "reviewCalls": 2, "approveCalls": 2, "finishCalls": 2,
+                                     "selectedAuthorizations": [self.selected_authorization() for _ in range(2)],
                                      "finalHome": self.final_home(),
                                      "unifiedHandoffs": [self.request_handoff()]}}
         MODULE["validate_app_evidence"](evidence, "two-round", 10)
@@ -575,6 +580,7 @@ class SigningUiIosTest(unittest.TestCase):
                     "syntheticOnly": MODULE["SIGNING_SYNTHETIC_ONLY"],
                     "signingRound": {"profile": "ordinary", "scanCount": 1,
                                      "reviewCalls": 1, "approveCalls": 1, "finishCalls": 1,
+                                     "selectedAuthorizations": [self.selected_authorization()],
                                      "finalHome": self.final_home(),
                                      "unifiedHandoffs": [self.request_handoff(9)]}}
         MODULE["validate_app_evidence"](evidence, "ordinary", 9)
@@ -582,6 +588,14 @@ class SigningUiIosTest(unittest.TestCase):
             lambda value: value.update(schema="seal.ios-signing-round-app-e2e.v1"),
             lambda value: value.update(syntheticOnly=["decoded camera frames"]),
             lambda value: value.pop("syntheticOnly"),
+            lambda value: value["signingRound"].pop("selectedAuthorizations"),
+            lambda value: value["signingRound"].update(selectedAuthorizations=[]),
+            lambda value: value["signingRound"]["selectedAuthorizations"][0].update(rootRecordReadDelta=1),
+            lambda value: value["signingRound"]["selectedAuthorizations"][0].update(selectedPasscodePromptDelta=0),
+            lambda value: value["signingRound"]["selectedAuthorizations"][0].update(selectedPasscodePromptDelta=2),
+            lambda value: value["signingRound"]["selectedAuthorizations"][0].update(selectedPasscodePromptDelta=True),
+            lambda value: value["signingRound"]["selectedAuthorizations"][0].update(syntheticOsAuthenticationPromptDelta=1),
+            lambda value: value["signingRound"]["selectedAuthorizations"][0].update(extra=True),
         ):
             changed = copy.deepcopy(evidence)
             mutate(changed)

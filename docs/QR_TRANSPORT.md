@@ -80,18 +80,11 @@ attempt, allocation or action limit changes. The shared reassembler keeps
 `new()` as Timed and adds explicit `new_untimed()`; both use actual monotonic
 elapsed time from one original epoch and reject backward time.
 
-Enabling saves immediately without authentication. Disabling keeps the saved
-and visible setting ON until one fresh device-credential authorization and an
-exact native storage commit succeed. The iOS boundary evaluates a fresh
-RAM-only `.devicePasscode` access control; Android explicitly uses
-`DEVICE_CREDENTIAL` with the non-CryptoObject prompt. Neither reads the seed,
-creates a persistent credential item nor reuses this authorization for signing.
-Actual passcode-only prompting remains a physical acceptance gate. Cancel,
-precommit failure, stale callbacks and real background leave ON. A lost reply
-reads authoritative native state rather than repeating authentication.
-Android also revokes a pending preference intent on screen-off independently of
-the credential Activity's expected pause/stop, and checks interactive state
-before committing. These software fences do not establish physical enforcement.
+Enabling and disabling save the app-wide preference through the same exact
+native commit/readback boundary, without a device-credential prompt, custody read
+or signing authorization. A failed commit leaves the authoritative preference
+visible; retry reads that native state. Existing exchanges retain their captured
+lifetime and never change with this setting.
 
 The bounded backup-excluded preference uses a canonical ON record; verified
 absence means OFF. Invalid or unreadable storage is conservatively ON with a

@@ -10,7 +10,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_avatar.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/passphrase_service.dart';
-import 'package:vault/data/privacy_events.dart';
 import 'package:vault/data/qr_auto_close_service.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/signer_network.dart';
@@ -33,7 +32,6 @@ enum _Outcome {
   nameFirst,
   avatarFirst,
   metadataDelay,
-  credential,
   background,
   detached,
   nameFailure,
@@ -115,28 +113,6 @@ final class _AvatarBundle extends CachingAssetBundle {
   Future<void> release() async {
     final bytes = await rootBundle.load(AccountAvatar.profile03.assetPath);
     requested!.complete(bytes);
-  }
-}
-
-final class _Handoffs implements CredentialHandoffEvents {
-  final events = StreamController<CredentialHandoffEvent>.broadcast(sync: true);
-  @override
-  Stream<CredentialHandoffEvent> get credentialHandoffs => events.stream;
-  void send(bool begin, {bool launched = false}) {
-    final event = CredentialHandoffEvent.parse({
-      'version': 1,
-      'phase': launched
-          ? 'launched'
-          : begin
-          ? 'begin'
-          : 'end',
-      'purpose': 'entry',
-      'id': null,
-      'token': 'ab' * 32,
-      if (begin) 'remainingMs': 120000 else 'reason': 'completed',
-    })!;
-    events.add(event);
-    expect(event.accepted, isTrue);
   }
 }
 
@@ -247,8 +223,6 @@ void main() {
               profile: RecoveryProfile.androidStrongBox.wireId,
             );
             final passphrase = PassphraseFake();
-            final handoffs = _Handoffs();
-            addTearDown(handoffs.events.close);
             final names = _Names();
             final metadata = _Metadata();
             final avatars = MemoryAvatarStore()
@@ -258,7 +232,6 @@ void main() {
               vaultService: vault,
               passphraseService: passphrase,
               accountDisplayNameStore: names,
-              credentialHandoffEvents: handoffs,
               accountAvatarStore: avatars,
               setupMetadataService: metadata,
               qrAutoCloseService: _Qr(),
@@ -358,7 +331,6 @@ void main() {
               _Outcome.nameFirst,
               _Outcome.avatarFirst,
               _Outcome.metadataDelay,
-              _Outcome.credential,
               _Outcome.background,
               _Outcome.detached,
             }.contains(outcome)) {
@@ -407,26 +379,6 @@ void main() {
               _expectTransitionPaint(tester, app, idleGeometry);
             }
 
-            if (outcome == _Outcome.credential) {
-              handoffs.send(true);
-              handoffs.send(true, launched: true);
-              for (final state in [
-                AppLifecycleState.inactive,
-                AppLifecycleState.hidden,
-                AppLifecycleState.paused,
-              ]) {
-                binding.handleAppLifecycleStateChanged(state);
-                app.onLifecycle(state);
-                binding.scheduleForcedFrame();
-                await pumpFrame();
-                _expectTransitionPaint(tester, app, idleGeometry);
-              }
-              handoffs.send(false);
-              binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-              app.onLifecycle(AppLifecycleState.resumed);
-              await pumpFrame();
-              _expectTransitionPaint(tester, app, idleGeometry);
-            }
             await capture('switch-pending');
             switch (outcome) {
               case _Outcome.cancel:
@@ -450,7 +402,6 @@ void main() {
               case _Outcome.nameFirst:
               case _Outcome.avatarFirst:
               case _Outcome.metadataDelay:
-              case _Outcome.credential:
               case _Outcome.background:
               case _Outcome.detached:
                 network = startsOnTestnet ? 1 : 2;
@@ -591,7 +542,6 @@ void main() {
                   _Outcome.nameFirst,
                   _Outcome.avatarFirst,
                   _Outcome.metadataDelay,
-                  _Outcome.credential,
                 }.contains(outcome) ||
                 outcome == _Outcome.prepaintCommit) {
               expect(_row(tester, 'Name').value, 'Target');

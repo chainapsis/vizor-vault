@@ -2,7 +2,6 @@ package com.chainapsis.seal
 
 import android.content.Context
 import android.content.pm.PackageManager
-import android.hardware.biometrics.BiometricManager
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
@@ -15,34 +14,19 @@ import javax.crypto.SecretKeyFactory
 internal class CapabilityProbe(private val context: Context) {
     fun probe(): Map<String, Any> {
         val apiLevel = Build.VERSION.SDK_INT
-        val biometricManager = context.getSystemService(BiometricManager::class.java)
-        val authentication =
-            AuthenticationAvailability(
-                strongBiometric =
-                    biometricManager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
-                        BiometricManager.BIOMETRIC_SUCCESS,
-                deviceCredential =
-                    biometricManager.canAuthenticate(BiometricManager.Authenticators.DEVICE_CREDENTIAL) ==
-                        BiometricManager.BIOMETRIC_SUCCESS,
-                combined =
-                    biometricManager.canAuthenticate(
-                        BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                            BiometricManager.Authenticators.DEVICE_CREDENTIAL,
-                    ) == BiometricManager.BIOMETRIC_SUCCESS,
-            )
         val hasStrongBox =
             context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
 
         // API 30 cannot distinguish TEE from StrongBox with KeyInfo. Do not
         // infer a profile from the feature flag or from a requested key spec.
         val strongBoxProbe =
-            if (Build.VERSION.SDK_INT >= 31 && hasStrongBox && authentication.deviceCredential) {
+            if (Build.VERSION.SDK_INT >= 31 && hasStrongBox) {
                 probeDisposableKey(requireStrongBox = true)
             } else {
                 null
             }
         val teeProbe =
-            if (Build.VERSION.SDK_INT >= 31 && authentication.deviceCredential) {
+            if (Build.VERSION.SDK_INT >= 31) {
                 probeDisposableKey(requireStrongBox = false)
             } else {
                 null
@@ -51,7 +35,6 @@ internal class CapabilityProbe(private val context: Context) {
             CapabilityClassifier.classify(
                 apiLevel = apiLevel,
                 hasStrongBoxFeature = hasStrongBox,
-                authentication = authentication,
                 strongBoxProbe = strongBoxProbe,
                 teeProbe = teeProbe,
             )
@@ -62,7 +45,6 @@ internal class CapabilityProbe(private val context: Context) {
             "details" to
                 capabilityObservationDetails(
                     apiLevel = apiLevel,
-                    authentication = authentication,
                     hasStrongBox = hasStrongBox,
                     strongBoxProbe = strongBoxProbe,
                     teeProbe = teeProbe,
@@ -90,11 +72,8 @@ internal class CapabilityProbe(private val context: Context) {
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .setRandomizedEncryptionRequired(true)
-                    .setUserAuthenticationRequired(true)
-                    .setUserAuthenticationParameters(
-                        0,
-                        KeyProperties.AUTH_DEVICE_CREDENTIAL,
-                    ).setIsStrongBoxBacked(requireStrongBox)
+                    .setUserAuthenticationRequired(false)
+                    .setIsStrongBoxBacked(requireStrongBox)
                     .build()
             val key =
                 KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEY_STORE)
@@ -109,7 +88,7 @@ internal class CapabilityProbe(private val context: Context) {
                     keyInfo.isUserAuthenticationRequirementEnforcedBySecureHardware,
                 userAuthenticationRequired = keyInfo.isUserAuthenticationRequired,
                 authenticationTypesMatch =
-                    keyInfo.userAuthenticationType == REQUESTED_AUTHENTICATION_TYPES,
+                    keyInfo.userAuthenticationType == 0,
                 authenticationValiditySeconds =
                     keyInfo.userAuthenticationValidityDurationSeconds,
             )
@@ -145,22 +124,17 @@ internal class CapabilityProbe(private val context: Context) {
 
     private companion object {
         const val ANDROID_KEY_STORE = "AndroidKeyStore"
-        const val REQUESTED_AUTHENTICATION_TYPES = KeyProperties.AUTH_DEVICE_CREDENTIAL
     }
 }
 
 internal fun capabilityObservationDetails(
     apiLevel: Int,
-    authentication: AuthenticationAvailability,
     hasStrongBox: Boolean,
     strongBoxProbe: RawKeyProbe?,
     teeProbe: RawKeyProbe?,
 ): List<String> =
     listOf(
         "Android API level: $apiLevel",
-        "Strong biometric: ${availability(authentication.strongBiometric)}",
-        "Device credential: ${availability(authentication.deviceCredential)}",
-        "Device credential auth-per-use policy: ${availability(authentication.deviceCredential)}",
         "StrongBox feature: ${availability(hasStrongBox)}",
         "StrongBox measured authentication validity seconds: ${measuredValidity(strongBoxProbe)}",
         "TEE measured authentication validity seconds: ${measuredValidity(teeProbe)}",

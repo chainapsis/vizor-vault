@@ -205,38 +205,9 @@ enum IOSNativeCopy {
   static var checked: String { text("native_common_checked") }
   static var removeWallet: String { text("native_retirement_remove") }
   static var keepWallet: String { text("native_retirement_keep") }
-  static var retirementAuthenticationCancelled: String { text("native_retirement_auth_cancelled") }
-  static var retirementAuthenticationFailed: String { text("native_retirement_auth_failed") }
-  static var retirementAuthenticationLocked: String { text("native_retirement_auth_locked") }
-  static var retirementAuthenticationTimeout: String { text("native_retirement_auth_timeout") }
-  static var retirementAuthenticationUnavailable: String { text("native_retirement_auth_unavailable") }
-  static var retirementUnlock: String {
-    text("native_retirement_unlock")
-  }
   static var finishingOnPhone: String { text("native_wallet_finishing_message") }
   static var retirementAcknowledgment: String {
     text("native_retirement_acknowledgment")
   }
 
-  static var qrAutoCloseAuthenticationReason: String {
-    text("native_auth_qr_auto_close")
-  }
-  static var retirementAuthenticationReason: String {
-    text("native_auth_retirement")
-  }
-  static var unlockWalletAuthenticationReason: String {
-    text("native_auth_network_entry")
-  }
-  static var unlockVaultAuthenticationReason: String {
-    text("native_auth_viewing_install")
-  }
-  static var signingAuthenticationReason: String {
-    text("native_auth_sign_transaction")
-  }
-  static var passphraseAuthenticationReason: String {
-    text("native_auth_open_passphrase_wallet")
-  }
-  static var phraseAuthenticationReason: String {
-    text("native_auth_view_recovery_words")
-  }
 }

@@ -13,7 +13,7 @@ class WalletFlowTest {
                 outcome = Result.success(AndroidWalletFlowOutcome.SETUP),
             )
             assertEquals(
-                VaultFailureCode.AUTHENTICATION_REQUIRED,
+                VaultFailureCode.UNAVAILABLE,
                 AndroidViewingBootstrapState.classify(nativeStatus = 1),
             )
 
@@ -53,7 +53,7 @@ class WalletFlowTest {
             assertEquals(listOf("cancel", "lock"), calls)
             assertTrue(authorization.all { it == 0.toByte() })
             assertEquals(
-                VaultFailureCode.AUTHENTICATION_REQUIRED,
+                VaultFailureCode.UNAVAILABLE,
                 AndroidViewingBootstrapState.classify(nativeStatus = 1),
             )
         } finally {
@@ -79,7 +79,7 @@ class WalletFlowTest {
             assertEquals(3, locks)
             assertTrue(authorization.all { it == 0.toByte() })
             assertEquals(
-                VaultFailureCode.AUTHENTICATION_REQUIRED,
+                VaultFailureCode.UNAVAILABLE,
                 AndroidViewingBootstrapState.classify(nativeStatus = 1),
             )
         } finally {
@@ -113,7 +113,7 @@ class WalletFlowTest {
             assertTrue(locked.isSuccess)
             assertEquals(listOf("cancel", "lock"), calls)
             assertEquals(
-                VaultFailureCode.AUTHENTICATION_REQUIRED,
+                VaultFailureCode.UNAVAILABLE,
                 AndroidViewingBootstrapState.classify(nativeStatus = 1),
             )
         } finally {

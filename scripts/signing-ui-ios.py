@@ -28,7 +28,7 @@ CAPTURE_POLICY = {"PreferredScreenCaptureFormat": "screenshot",
                   "SystemAttachmentLifetime": "keepNever",
                   "UserAttachmentLifetime": "keepAlways"}
 SIGNING_SYNTHETIC_ONLY = [
-    "vault custody", "authentication", "decoded camera frames",
+    "vault custody", "public fixture passcode", "decoded camera frames",
     "logical camera lifecycle events",
 ]
 SUPPLEMENT_SYNTHETIC_ONLY = ["decoded camera frames", "logical camera lifecycle events"]
@@ -771,6 +771,22 @@ def validate_app_evidence(value: object, profile: str, request_frame_count: int)
             or signing.get("finishCalls") != expected_count):
         raise AdapterError("application evidence does not match the executed signing profile")
     validate_final_home(signing.get("finalHome"))
+    authorizations = signing.get("selectedAuthorizations")
+    expected_authorization = {
+        "rootRecordReadDelta": 2,
+        "selectedPasscodePromptDelta": 1,
+        "syntheticOsAuthenticationPromptDelta": 0,
+    }
+    # These are observations from the test application's native Root64 queries
+    # and the actual selected-wallet keypad, not hardware authentication claims.
+    if (not isinstance(authorizations, list)
+            or len(authorizations) != expected_count
+            or any(not isinstance(item, dict)
+                   or set(item) != set(expected_authorization)
+                   or any(type(item[key]) is not int or item[key] != expected
+                          for key, expected in expected_authorization.items())
+                   for item in authorizations)):
+        raise AdapterError("each signing action requires one fresh selected-wallet PIN and no OS prompt")
     handoffs = signing.get("unifiedHandoffs")
     if not isinstance(handoffs, list) or len(handoffs) != 1:
         raise AdapterError("missing exact iOS unified logical-capture handoff")

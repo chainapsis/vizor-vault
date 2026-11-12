@@ -4,7 +4,7 @@ import '../data/retirement_diagnostic.dart';
 import '../data/vault_service.dart';
 
 enum VaultProblemKind {
-  authenticationRequired,
+  passcodeRequired,
   networkMismatch,
   unavailable,
   missing,
@@ -70,4 +70,4 @@ class VaultProblem {
           entryInspectionCode == 'vault_storage');
 }
 
-enum RecoveryTopic { deviceFault, phraseExposure, unlockHelp }
+enum RecoveryTopic { deviceFault, phraseExposure }

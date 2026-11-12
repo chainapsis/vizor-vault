@@ -112,6 +112,8 @@ class MultiWalletInstrumentation : Instrumentation() {
         })
         val keys = InstrumentationRootKeys()
         var exactOldDocumentCancelProofs = 0
+        var successfulSelectedPayloadReads = 0
+        var successfulReauthorizationGrants = 0
         WalletNative.call(0).use { generated ->
             check(generated.outcome == 0 && generated.extra.size == 64)
             val root = generated.extra
@@ -146,6 +148,12 @@ class MultiWalletInstrumentation : Instrumentation() {
                 val reply = WalletNative.call(command, *supplied)
                 if (command == 14 && reply.outcome == 7) {
                     stagingDraft = true
+                }
+                if (command == 4 && reply.outcome == 0 && reply.token.any { it != 0.toByte() }) {
+                    successfulReauthorizationGrants++
+                }
+                if (command == 5 && reply.outcome == 0 && reply.extra.size == 80) {
+                    successfulSelectedPayloadReads++
                 }
                 return reply
             }
@@ -383,6 +391,48 @@ class MultiWalletInstrumentation : Instrumentation() {
                     stale.fill(0)
                 }
             }
+            record("production-selected-read-requires-fresh-reauth-grant") {
+                val readsBefore = successfulSelectedPayloadReads
+                val grantsBefore = successfulReauthorizationGrants
+                val prepared = store.prepareSigning(ByteArray(32) { 0x41 }) {
+                    ByteArray(32) { 0x51 }
+                }
+                val lifetime = AndroidVaultLifetime().also { it.resume() }
+                val ticket = lifetime.reserve()
+                try {
+                    step = "selected-read-without-passcode"
+                    val blocked = runCatching {
+                        prepared.finish(prepared.cipher, lifetime, ticket)
+                    }.exceptionOrNull() as? VaultFailure
+                    check(blocked?.code == VaultFailureCode.INVALID_INPUT) {
+                        "no-PIN failure=${blocked?.code}"
+                    }
+                    step = "selected-read-without-passcode-counters"
+                    check(successfulReauthorizationGrants == grantsBefore) {
+                        "unexpected grant delta=${successfulReauthorizationGrants - grantsBefore}"
+                    }
+                    check(successfulSelectedPayloadReads == readsBefore) {
+                        "unexpected selected-read delta=${successfulSelectedPayloadReads - readsBefore}"
+                    }
+
+                    step = "selected-read-with-fresh-passcode"
+                    val afterMaterialRead = runCatching {
+                        prepared.finishWithPasscode(changed, lifetime, ticket).fill(0)
+                    }
+                    step = "selected-read-fresh-reauth-grant"
+                    check(successfulReauthorizationGrants == grantsBefore + 1) {
+                        val failure = afterMaterialRead.exceptionOrNull()
+                        "grant delta=${successfulReauthorizationGrants - grantsBefore}, failure=${failure?.javaClass?.simpleName}, code=${(failure as? VaultFailure)?.code}"
+                    }
+                    step = "selected-read-command-5-material"
+                    check(successfulSelectedPayloadReads == readsBefore + 1) {
+                        "selected-read delta=${successfulSelectedPayloadReads - readsBefore}, failure=${afterMaterialRead.exceptionOrNull()?.javaClass?.simpleName}"
+                    }
+                } finally {
+                    lifetime.cancel(ticket)
+                    prepared.close()
+                }
+            }
             record("production-old-pin-refused-and-new-pin-opens") {
                 check(WalletNative.lock())
                 step = "production-old-pin-call"
@@ -522,15 +572,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                     }
                     waitForIdleSync()
                 }
-                awaitCondition("coordinator-auth-prompt-or-terminal") {
-                    activity.testAuth.dialog?.isShowing == true || activity.recoveryResult != null
-                }
-                activity.recoveryResult?.getOrThrow()
-                runOnMainSync {
-                    activity.testAuth.dialog
-                        ?.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
-                        ?.performClick()
-                }
                 awaitCondition("coordinator-first-wallet-completion") {
                     activity.recoveryResult != null && !activity.nativeVault.isBusy &&
                             descendants(activity.window.decorView).none {
@@ -538,6 +579,8 @@ class MultiWalletInstrumentation : Instrumentation() {
                             }
                 }
                 checkNotNull(activity.recoveryResult).getOrThrow()
+                step = "coordinator-setup-viewing-status"
+                check(NativeBridge.viewingStatus() == 0)
 
                 step = "coordinator-durable-order"
                 val events = activity.multiWalletCommandSnapshot()
@@ -563,6 +606,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 step = "coordinator-native-inventory"
                 check(activity.inspectNativeInventory().state == VaultInventoryState.LOCKED)
                 val authenticationBeforeInspect = activity.testAuth.snapshot().toString()
+                val selectedPayloadReadsBeforeInspect = activity.selectedPayloadReads.get()
                 var inspection: Map<*, *>? = null
                 var inspectionFailure: String? = null
                 runOnMainSync {
@@ -594,7 +638,10 @@ class MultiWalletInstrumentation : Instrumentation() {
                 }
                 check(inspectionFailure == null)
                 check(inspection?.get("status") == "opened")
-                step = "coordinator-no-second-auth"
+                step = "coordinator-unlock-viewing-status"
+                check(NativeBridge.viewingStatus() == 0)
+                step = "coordinator-no-pin-read-or-second-auth"
+                check(activity.selectedPayloadReads.get() == selectedPayloadReadsBeforeInspect)
                 check(activity.testAuth.snapshot().toString() == authenticationBeforeInspect)
                 runOnMainSync {
                     check(descendants(activity.window.decorView).none { it is WalletPasscodeOverlay })
@@ -659,10 +706,10 @@ class MultiWalletInstrumentation : Instrumentation() {
                 encryptionPaddings = setOf(KeyProperties.ENCRYPTION_PADDING_NONE),
                 generated = true,
                 nonExportable = true,
-                authenticationRequired = true,
-                authenticationTypes = AndroidVaultPolicy.AUTHENTICATION_TYPES,
-                authenticationValiditySeconds = 0,
-                hardwareAuthentication = true,
+                authenticationRequired = false,
+                authenticationTypes = 0,
+                authenticationValiditySeconds = -1,
+                hardwareAuthentication = false,
                 onBodyReuse = false,
             ),
         )

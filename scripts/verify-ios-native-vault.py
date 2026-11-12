@@ -31,10 +31,25 @@ SIGNING_TESTS = [f"VaultTests/{name}()" for name in (
     "testMalformedNativeDisplayAllocationCannotPublishOrRetainLease",
     "testApprovalParserRejectsNoncanonicalVersionIdentityAndBindings",
     "testStaleApprovalPreservesReviewAndEveryCurrentBindingMismatchPreventsRead",
-    "testNativeApprovalUsesFreshReadOneResponseAndDistinctHiddenAck",
-    "testApprovalOnlyExactProtectedReadCanSurviveInactivityAndBackgroundAlwaysRetires",
+    "testNativeApprovalUsesSelectedAndPayloadReadsOneResponseAndDistinctHiddenAck",
+    "testApprovalInactiveDuringRootReadAlwaysRetiresAndDrainsOwner",
     "testApprovalOriginalDeadlineBoundsAuthenticationAndResponseConversion",
 )]
+# Fresh selected-wallet authorization is required independently of the native
+# signature/response fixtures. A passing old OS-authentication test cannot stand
+# in for these durable PIN/grant and cancellation boundaries.
+SELECTED_PIN_TESTS = [f"MultiWalletTests/{name}()" for name in (
+    "testSelectedReauthorizationRejectsIncompletePINAndMissingGrantWithoutRead",
+    "testSelectedReauthorizationOtherWalletPINMismatchChargesAttempt",
+    "testSelectedReauthorizationPersistsExactReservationBeforePINProbe",
+    "testSelectedReauthorizationMatchingGrantIsScopedAndOneUse",
+    "testSelectedAuthorizationCloseBeforeSixDigitsConsumesNoAttemptOrSign",
+)] + [f"VaultTests/{name}()" for name in (
+    "testSelectedAuthorizationCancellationReturnsTheCurrentReviewForRetry",
+    "testMissingSelectedReauthorizationReturnsUnavailableWithoutAdmissionDeadlock",
+    "testSelectedReauthorizationDocumentCorruptionKeepsCustodyClassificationAndInvalidatesViewing",
+)]
+
 SCAN_TESTS = [f"VaultTests/{name}()" for name in (
     "testSelectedNetworkEnforcesTheRealExpandedReviewProfilePolicy",
     "testCustodyAdmissionTicketIncludesTransitionAndRejectsStaleScanAdoption",
@@ -50,7 +65,7 @@ SCAN_TESTS = [f"VaultTests/{name}()" for name in (
     "testCameraRegistryRejectsOccupiedScanAndStaleViewAfterReplacement",
     "testReviewOwnerRequiresRevocationThenExactHiddenAcknowledgement",
     "testReviewOwnerLifecycleCancelsExactRequestWithoutIdleReset",
-    "testReviewOwnerInactivityCancelsViewingScanWithoutAuthenticationHandoff",
+    "testReviewOwnerInactivityCancelsViewingScan",
     "testReviewOwnerTransferDrainCancellationSuppressesPublicationAndWaitsForCleanup",
     "testReviewOwnerFinalCameraCommitRechecksDeadlineAndReentrantRevocation",
     "testReviewOwnerOccupiedCameraRejectsBeforeKeychainAndCleanupFaultNeverResets",
@@ -63,7 +78,7 @@ ADDRESS_TESTS = [f"VaultTests/{name}()" for name in (
     "testUnavailableViewingContextRejectsAddressWithoutProtectedReadOrReset",
     "testAddressOriginalDeadlineRejectsAfterNativeDerivationBeforePublication",
     "testAddressBackgroundDuringViewingDerivationDrainsBeforeHiddenAckAndNeverPublishes",
-    "testAddressResignOutsideOSAuthenticationCancelsViewingOperation",
+    "testAddressResignActiveCancelsViewingOperation",
     "testAddressUnknownExactCleanupSuppressesResultAndLatchesCustodyFault",
     "testAddressCompletionIsReservedBeforeReentryAndStopAcknowledgementCannotReviveCancellation",
     "testNativeAddressChannelOwnsPurposeStopsBeforeReadAndRejectsRawCandidateArguments",
@@ -76,7 +91,7 @@ PHRASE_TESTS = [f"VaultTests/{name}()" for name in (
     "testProtectedPhraseReadUsesFreshContextsExactOwnerAndOnlyIndividualIndices",
     "testPhraseDenialRetiresExactOwnerWithoutReadingWordsOrReset",
     "testPhraseConcealPrecedesErasureAndExactCancellation",
-    "testPhraseExpectedAuthenticationHandoffWaitsForActiveDelivery",
+    "testPhraseInactiveDuringRootReadCancelsAndDrainsBeforeReactivation",
     "testPhraseBackgroundDuringAuthBlocksReplacementUntilWorkerDrainAndRejectsLateRead",
     "testPhraseCancellationDuringNativeWriteErasesLateBufferBeforeDrain",
     "testPhraseActionDeadlineDoesNotExpireTransferredDisplay",
@@ -189,28 +204,27 @@ NATIVE_WORK_TESTS = [f"NativeWorkTests/{name}()" for name in (
 )]
 
 
-RETIREMENT_FLOW_TESTS = [f"RetirementTests/{name}()" for name in (
-    "testPreflightCancellationKeepsReservationUntilWorkerCloseDismissalAndReplies",
-    "testConfirmationCancellationNeverMutatesAndClosesOnlyOnWorker",
-    "testCommittedRemovalSurvivesBackgroundJoinsCancellationAndWaitsForDismissal",
-    "testFinalTapRechecksForegroundAndExactPresentationBeforeMutation",
-    "testBackgroundAfterWorkerPreflightCannotPublishConfirmation",
-    "testPreflightStorageFailureBlocksBeforeTerminalReply",
-    "testUnavailablePresentationCleanClosesAsCancellationWithoutPoisoningCustody",
-    "testCancellationCloseUncertaintyCannotReportCancelledOrReleaseCustody",
-    "testDeletionAndPostDeletionCloseFailuresNeverPublishRemoved",
-    "testUnknownDismissalLatchesFaultAndDuplicateCallbackCannotChangeReceipt",
-    "testRegistryExactReplayStaleCancelAndReplacementPreserveCurrentAttempt",
-    "testTerminalReentryCannotReleaseReservationOrAReplacementThroughOldDismissal",
-    "testForeignOwnerRejectsBeforePreflightWithoutPoisoningItsStorage",
-    "testCachedReceiptReleasesPresentationAndEngineReplyCaptures",
-)] + [f"VaultTests/{name}()" for name in (
+# Selected-wallet deletion is now the native PIN attempt flow, not the removed
+# single-record OS-authentication registry. Require its real store mutation,
+# late-success/failure reporting, exact cancellation and lifecycle drain tests.
+RETIREMENT_FLOW_TESTS = [f"VaultTests/{name}()" for name in (
     "testNativeRetirementPresentationDoesNotCancelDuringInitialAttachment",
-    "testRetirementChannelRejectsExpandedIntentAndReplaysExactTerminalAcrossBridges",
+    "testRetirementChannelRejectsExpandedIntentAndReturnsAbsentWithoutPINAttempt",
+    "testMultiWalletCancellationRequiresExactLaunchIdAndLockRequiresIdle",
     "testRetirementChannelRefusesLiveTypedReviewWithoutClearingIt",
-    "testRetirementFlowUsesOriginalPreparedIdentityBeforeKeychainMutation",
-    "testRetirementFlowRetainsRealPreparedAfterFirstCloseFailure",
-    "testCommittedRetirementRealWorkerDrainsAcrossBackgroundBeforeDismissalAndReply",
+)] + [f"MultiWalletTests/{name}()" for name in (
+    "testDeletePINUsesSelectedWalletNameAndApprovedHierarchy",
+    "testPINAttemptCancellationBeforeEntryNeverStartsWorker",
+    "testPINAttemptCancellationReportsLateDurableMutationAsSuccess",
+    "testPINAttemptCancellationPreservesDurableStorageFailure",
+    "testOutcomeMappingNeverTreatsAStorageOrPendingStateAsPINMismatch",
+    "testActualCABIAndIOSWalletFilesPreserveOtherWalletAfterSelectedDeletion",
+    "testDocumentCommitCancellationLatchesUncertaintyUntilAuthenticatedReread",
+    "testUncertainPresentationCommitLocksSelectedPlaintextBeforeReturningStorage",
+    "testNonRecoveryCommitTempFailuresMapToUnavailableAfterExactCleanup",
+    "testActualBackgroundInvokesMultiWalletLockToClearSelection",
+    "testForegroundCannotAdmitMultiWalletWorkUntilBackgroundLockDrains",
+    "testTimedOutBackgroundLockKeepsLocalFenceAndRetriesOnForeground",
 )]
 
 
@@ -299,7 +313,7 @@ def main():
     allowed_capture_skips = verify_skip_policy(summary, bundle)
     devices = summary["devicesAndConfigurations"]
     assert devices and all(item["device"]["platform"] == "iOS Simulator" for item in devices)
-    for test in SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS + PHRASE_TESTS + STORAGE_TESTS + GATE_TESTS + CUSTODY_GATE_TESTS + NATIVE_WORK_TESTS + RETIREMENT_FLOW_TESTS:
+    for test in SELECTED_PIN_TESTS + SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS + PHRASE_TESTS + STORAGE_TESTS + GATE_TESTS + CUSTODY_GATE_TESTS + NATIVE_WORK_TESTS + RETIREMENT_FLOW_TESTS:
         details = json.loads(subprocess.check_output([
             "xcrun", "xcresulttool", "get", "test-results", "test-details", "--path", str(bundle),
             "--test-id", test, "--compact",
@@ -308,7 +322,7 @@ def main():
         assert details["testRuns"] and all(run["result"] == "Passed" for run in details["testRuns"])
 
     response = attachment(bundle, TEST, "*native-vault-signing-response*", 70 * 1024)
-    approved = attachment(bundle, "VaultTests/testNativeApprovalUsesFreshReadOneResponseAndDistinctHiddenAck()",
+    approved = attachment(bundle, "VaultTests/testNativeApprovalUsesSelectedAndPayloadReadsOneResponseAndDistinctHiddenAck()",
                           "*native-approved-signing-response*", 1536)
     verify_response(approved, ROOT / "artifacts/ios-native-approved-response.cbor", args.network)
     artifact = ROOT / "artifacts/ios-native-vault-response.cbor"
@@ -316,6 +330,7 @@ def main():
     native_report = {
         "result": "passed", "xcresult": str(bundle), "test": TEST, "network": args.network,
         "passed_tests": summary["passedTests"], "allowed_capture_only_skips": allowed_capture_skips,
+        "required_selected_pin_tests": SELECTED_PIN_TESTS,
         "required_signing_tests": SIGNING_TESTS,
         "required_address_tests": ADDRESS_TESTS, "required_phrase_tests": PHRASE_TESTS, "required_storage_tests": STORAGE_TESTS,
         "required_gate_tests": GATE_TESTS,

@@ -22,12 +22,6 @@ internal enum class ProbeFailure {
     CLEANUP_FAILED,
 }
 
-internal data class AuthenticationAvailability(
-    val strongBiometric: Boolean,
-    val deviceCredential: Boolean,
-    val combined: Boolean,
-)
-
 internal data class RawKeyProbe(
     val securityLevel: SecurityLevel? = null,
     val hardwareAuthentication: Boolean = false,
@@ -49,7 +43,6 @@ internal data class ProfileResult(
             "id" to id,
             "status" to status.wireValue,
             "securityLevel" to securityLevel.wireValue,
-            "hardwareAuthentication" to hardwareAuthentication,
             "reason" to reason,
         )
 }
@@ -58,7 +51,6 @@ internal object CapabilityClassifier {
     fun classify(
         apiLevel: Int,
         hasStrongBoxFeature: Boolean,
-        authentication: AuthenticationAvailability,
         strongBoxProbe: RawKeyProbe?,
         teeProbe: RawKeyProbe?,
     ): Pair<ProbeStatus, List<ProfileResult>> {
@@ -81,7 +73,6 @@ internal object CapabilityClassifier {
                 classifyProbe(
                     id = "android-strongbox",
                     requiredLevel = SecurityLevel.STRONGBOX,
-                    authentication = authentication,
                     probe = strongBoxProbe,
                 )
             }
@@ -89,7 +80,6 @@ internal object CapabilityClassifier {
             classifyProbe(
                 id = "android-tee",
                 requiredLevel = SecurityLevel.TRUSTED_ENVIRONMENT,
-                authentication = authentication,
                 probe = teeProbe,
             )
         val overall =
@@ -106,15 +96,8 @@ internal object CapabilityClassifier {
     private fun classifyProbe(
         id: String,
         requiredLevel: SecurityLevel,
-        authentication: AuthenticationAvailability,
         probe: RawKeyProbe?,
     ): ProfileResult {
-        if (!authentication.deviceCredential) {
-            return unsupportedProfile(
-                id = id,
-                reason = "Device credential authentication is unavailable.",
-            )
-        }
         if (probe == null) {
             return unverifiedProfile(id, "The disposable Keystore probe did not run.")
         }
@@ -138,22 +121,13 @@ internal object CapabilityClassifier {
                 reason = "The generated key did not match the requested security level.",
             )
         }
-        if (!probe.hardwareAuthentication) {
+        if (probe.userAuthenticationRequired) {
             return ProfileResult(
                 id = id,
                 status = ProbeStatus.UNSUPPORTED,
                 securityLevel = actualLevel,
-                hardwareAuthentication = false,
-                reason = "User authentication was not enforced by secure hardware.",
-            )
-        }
-        if (!probe.userAuthenticationRequired) {
-            return ProfileResult(
-                id = id,
-                status = ProbeStatus.UNSUPPORTED,
-                securityLevel = actualLevel,
-                hardwareAuthentication = true,
-                reason = "The generated key did not require user authentication.",
+                hardwareAuthentication = probe.hardwareAuthentication,
+                reason = "The generated hardware key unexpectedly required user authentication.",
             )
         }
         if (!probe.authenticationTypesMatch) {
@@ -161,25 +135,16 @@ internal object CapabilityClassifier {
                 id = id,
                 status = ProbeStatus.UNSUPPORTED,
                 securityLevel = actualLevel,
-                hardwareAuthentication = true,
-                reason = "The generated key did not preserve the requested authentication types.",
-            )
-        }
-        if (!isPerUseAuthenticationValidity(probe.authenticationValiditySeconds)) {
-            return ProfileResult(
-                id = id,
-                status = ProbeStatus.UNSUPPORTED,
-                securityLevel = actualLevel,
-                hardwareAuthentication = true,
-                reason = "The generated key was not configured for authentication per use.",
+                hardwareAuthentication = probe.hardwareAuthentication,
+                reason = "The generated hardware key retained authentication types.",
             )
         }
         return ProfileResult(
             id = id,
             status = ProbeStatus.AVAILABLE,
             securityLevel = actualLevel,
-            hardwareAuthentication = true,
-            reason = "The disposable key matched the requested prototype profile.",
+            hardwareAuthentication = false,
+            reason = "The disposable key matched the requested hardware-backed, no-user-authentication profile.",
         )
     }
 

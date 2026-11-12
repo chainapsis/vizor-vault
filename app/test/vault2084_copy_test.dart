@@ -37,12 +37,6 @@ void main() {
   });
 
   test('approved conditional copy remains exact', () {
-    expect(ScreenCopy.androidScreenLockOff, 'Screen lock is off');
-    expect(ScreenCopy.iosPasscodeOff, 'Screen lock is off');
-    expect(
-      ScreenCopy.screenLockRecoveryWarning,
-      'Set a screen lock in this phone’s Settings, then try again.',
-    );
     expect(
       AppCopy.message(AppMessage.removalUnconfirmed),
       'Wallet removal could not be confirmed. Check this wallet before trying again.',

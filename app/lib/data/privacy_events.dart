@@ -7,100 +7,6 @@ import 'native_service.dart';
 
 enum PrivateOperation { account, reviewScan, addressScan, unifiedScan }
 
-enum CredentialHandoffPurpose {
-  entry,
-  signing,
-  qrPreference,
-  creation,
-  legacySigning,
-  phraseReveal,
-  passphraseOpen,
-  retirement,
-}
-
-/// A native credential UI transition, never authorization to read or sign.
-final class CredentialHandoffEvent {
-  CredentialHandoffEvent._(
-    this.purpose,
-    this.id,
-    this.token,
-    this.begin,
-    this.launched,
-    this.remainingMs,
-    this.revoked,
-  );
-
-  final CredentialHandoffPurpose purpose;
-  final String? id;
-  final String token;
-  final bool begin;
-  final bool launched;
-  final int? remainingMs;
-  final bool revoked;
-  bool _accepted = false;
-  bool get accepted => _accepted;
-
-  void accept() => _accepted = true;
-
-  static CredentialHandoffEvent? parse(Object? arguments) {
-    if (arguments is! Map ||
-        arguments['version'] is! int ||
-        arguments['version'] != 1 ||
-        !isPrivateOperationId(arguments['token'])) {
-      return null;
-    }
-    final purpose = switch (arguments['purpose']) {
-      'entry' => CredentialHandoffPurpose.entry,
-      'signing' => CredentialHandoffPurpose.signing,
-      'qrPreference' => CredentialHandoffPurpose.qrPreference,
-      'creation' => CredentialHandoffPurpose.creation,
-      'legacySigning' => CredentialHandoffPurpose.legacySigning,
-      'phraseReveal' => CredentialHandoffPurpose.phraseReveal,
-      'passphraseOpen' => CredentialHandoffPurpose.passphraseOpen,
-      'retirement' => CredentialHandoffPurpose.retirement,
-      _ => null,
-    };
-    if (purpose == null ||
-        (const {
-              CredentialHandoffPurpose.signing,
-              CredentialHandoffPurpose.qrPreference,
-            }.contains(purpose)
-            ? !isPrivateOperationId(arguments['id'])
-            : arguments['id'] != null)) {
-      return null;
-    }
-    final begin = arguments['phase'] == 'begin';
-    final launched = arguments['phase'] == 'launched';
-    final keys = begin || launched
-        ? const {'version', 'phase', 'purpose', 'id', 'token', 'remainingMs'}
-        : const {'version', 'phase', 'purpose', 'id', 'token', 'reason'};
-    if (arguments.length != keys.length ||
-        !arguments.keys.every(keys.contains)) {
-      return null;
-    }
-    if (begin || launched) {
-      final remaining = arguments['remainingMs'];
-      if (remaining is! int || remaining < 1 || remaining > 120000) return null;
-    } else if (arguments['phase'] != 'end' ||
-        !const {'completed', 'revoked'}.contains(arguments['reason'])) {
-      return null;
-    }
-    return CredentialHandoffEvent._(
-      purpose,
-      arguments['id'] as String?,
-      arguments['token'] as String,
-      begin,
-      launched,
-      begin || launched ? arguments['remainingMs'] as int : null,
-      arguments['reason'] == 'revoked',
-    );
-  }
-}
-
-abstract interface class CredentialHandoffEvents {
-  Stream<CredentialHandoffEvent> get credentialHandoffs;
-}
-
 final class WalletSelectionRetirement {
   WalletSelectionRetirement(this.epoch);
   final int epoch;
@@ -168,8 +74,7 @@ class PrivacyRevocation {
 
 /// The sole incoming handler for the shared native channel. Services subscribe
 /// by purpose and controllers match the exact current operation before hiding.
-class PlatformPrivacyEvents
-    implements CredentialHandoffEvents, WalletSelectionEvents {
+class PlatformPrivacyEvents implements WalletSelectionEvents {
   PlatformPrivacyEvents._() {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'cameraPermissionTicketArmed') {
@@ -196,10 +101,6 @@ class PlatformPrivacyEvents
         _unifiedScanEvents.add(call.arguments);
       } else if (call.method == 'selectedScanStateChanged') {
         _selectedScanStateChanges.add(call.arguments);
-      } else if (call.method == 'credentialHandoff') {
-        final event = CredentialHandoffEvent.parse(call.arguments);
-        if (event != null) _credentialHandoffs.add(event);
-        return {'version': 1, 'accepted': event?.accepted ?? false};
       } else if (call.method == 'walletSelectionRetired') {
         final event = WalletSelectionRetirement.parse(call.arguments);
         if (event == null) return null;
@@ -237,8 +138,6 @@ class PlatformPrivacyEvents
   final _selectedScanStateChanges = StreamController<Object?>.broadcast(
     sync: true,
   );
-  final _credentialHandoffs =
-      StreamController<CredentialHandoffEvent>.broadcast(sync: true);
   final _walletSelectionsRetired =
       StreamController<WalletSelectionRetirement>.broadcast(sync: true);
 
@@ -252,10 +151,6 @@ class PlatformPrivacyEvents
 
   Stream<Object?> get selectedScanStateChanges =>
       _selectedScanStateChanges.stream;
-
-  @override
-  Stream<CredentialHandoffEvent> get credentialHandoffs =>
-      _credentialHandoffs.stream;
 
   @override
   Stream<WalletSelectionRetirement> get walletSelectionsRetired =>

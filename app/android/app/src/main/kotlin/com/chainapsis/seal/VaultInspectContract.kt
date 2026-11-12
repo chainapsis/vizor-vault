@@ -8,7 +8,6 @@ internal object VaultInspectContract {
         OPENED,
         UNLOCK,
         LOCK_THEN_UNLOCK,
-        LOCK_THEN_UNAVAILABLE,
         UNAVAILABLE,
     }
 
@@ -40,21 +39,16 @@ internal object VaultInspectContract {
     ): NativeEntry = when {
         lockDrainPending -> NativeEntry.UNAVAILABLE
         viewingFailure == null && selectedWalletReady -> NativeEntry.OPENED
-        viewingFailure == VaultFailureCode.AUTHENTICATION_UNAVAILABLE && selectedWalletReady ->
-            NativeEntry.LOCK_THEN_UNAVAILABLE
         viewingFailure == null || selectedWalletReady -> NativeEntry.LOCK_THEN_UNLOCK
         mayPresentUnlock(checkNotNull(viewingFailure)) -> NativeEntry.UNLOCK
         else -> NativeEntry.UNAVAILABLE
     }
 
-    /** A known unavailable authenticator/key is reported directly, without collecting a PIN. */
+    /** A locked viewing context can be restored only by the selected wallet passcode flow. */
     fun mayPresentUnlock(failure: VaultFailureCode): Boolean = when (failure) {
-        VaultFailureCode.AUTHENTICATION_REQUIRED,
+        VaultFailureCode.UNAVAILABLE,
         VaultFailureCode.CANCELLED,
         VaultFailureCode.DENIED,
-        VaultFailureCode.AUTHENTICATION_CANCELLED,
-        VaultFailureCode.AUTHENTICATION_FAILED,
-        VaultFailureCode.AUTHENTICATION_TIMEOUT,
         VaultFailureCode.EXPIRED,
         VaultFailureCode.INACTIVE,
         VaultFailureCode.BUSY -> true

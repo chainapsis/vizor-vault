@@ -167,26 +167,6 @@ struct IOSAppE2ERuntimeSnapshot {
 }
 #endif
 
-private final class IOSQrPreferenceBridgeSession: IOSQrAutoCloseCredentialHandoffSession {
-  var onComplete: ((@escaping () -> Void) -> Void)?
-  var onRevoke: (() -> Void)?
-  private(set) var closed = false
-  private var completing = false
-  func complete(_ delivery: @escaping () -> Void) {
-    guard !closed, !completing else { return }
-    completing = true
-    onComplete?(delivery)
-  }
-  func finish() { closed = true; onComplete = nil; onRevoke = nil }
-  func revoke() {
-    guard !closed else { return }
-    closed = true
-    let body = onRevoke
-    onComplete = nil; onRevoke = nil
-    body?()
-  }
-}
-
 final class NativeBridge {
   #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
   static let shared = IOSAppE2E.makeBridge()
@@ -215,6 +195,7 @@ final class NativeBridge {
   private var walletAttemptRequestId: String?
   private var walletPasscodeChange: IOSWalletPasscodeChangeFlow?
   private var walletPasscodeChangeRequestId: String?
+  private var selectedReauthorizationFlow: IOSWalletPINAttemptFlow?
   private let multiWalletMutationLock = NSLock()
   private var multiWalletMutationEpoch: UInt64 = 1
   private var multiWalletBackgroundLockPending = false
@@ -223,8 +204,6 @@ final class NativeBridge {
   private var multiWalletRetirementRenderEpoch: Int64?
   private var multiWalletForegroundResumePending = false
   private var multiWalletCleanupFault = false
-  private let retirements: IOSVaultRetirementRegistry
-  private var retirementActiveObserver: NSObjectProtocol?
   private var storageGate: IOSVaultStorageGate { vault.storageGate }
   private lazy var genericWork = IOSGenericNativeWork(gate: storageGate)
   private lazy var cameraPermission = IOSCameraPermissionOwner(gate: storageGate)
@@ -266,13 +245,9 @@ final class NativeBridge {
   }
   private var qrPreferenceEpoch: UInt64 = 1
   private var qrPreferenceRequestId: String?
-  private var qrPreferenceHandoffId: String?
-  private var qrPreferenceDelivery: (() -> Void)?
-  private var qrPreferenceHandoffSession: IOSQrPreferenceBridgeSession?
   private var qrPreferencePolicyReady = false
   private lazy var qrAutoClose = IOSQrAutoClosePreferenceTransactionCoordinator(
     store: presentationStore,
-    authenticator: IOSQrAutoCloseCredentialAuthenticator(),
     mainExecutor: IOSQrAutoCloseMainExecutor(),
     isIntentCurrent: { [unowned self] intent in
       self.qrPreferenceRequestId == intent.id && self.qrPreferenceEpoch == intent.foregroundEpoch
@@ -283,64 +258,6 @@ final class NativeBridge {
       }
       self.qrPreferencePolicyReady = result.status == 0 &&
         result.lifetime_kind == (publication.enabled ? 1 : 2)
-    },
-    beginCredentialHandoff: { [unowned self] intent, completion in
-      let session = IOSQrPreferenceBridgeSession()
-      guard self.qrPreferenceRequestId == intent.id,
-            self.qrPreferenceEpoch == intent.foregroundEpoch,
-            self.lifecycleGate.ticketIfActive() != nil,
-            let token = IOSSharedSpendCoordinator.randomDisplayId(),
-            let channel = self.channel else {
-        completion(false); return session
-      }
-      self.qrPreferenceHandoffSession = session
-      func sendEnd(_ reason: String) {
-        channel.invokeMethod("credentialHandoff", arguments: [
-          "version": 1, "phase": "end", "purpose": "qrPreference",
-          "id": intent.id, "token": token, "reason": reason,
-        ])
-      }
-      session.onRevoke = { [weak self, weak session] in
-        guard let self else { return }
-        if self.qrPreferenceHandoffSession === session {
-          self.qrPreferenceHandoffSession = nil
-          self.qrPreferenceHandoffId = nil
-          self.qrPreferenceDelivery = nil
-        }
-        sendEnd("revoked")
-      }
-      session.onComplete = { [weak self, weak session] delivery in
-        guard let self, let session, !session.closed,
-              self.qrPreferenceHandoffSession === session else { return }
-        let finish = { [weak self, weak session] in
-          guard let self, let session, !session.closed,
-                self.qrPreferenceHandoffSession === session else { return }
-          self.qrPreferenceHandoffSession = nil
-          self.qrPreferenceHandoffId = nil
-          session.finish()
-          sendEnd("completed")
-          delivery()
-        }
-        if self.lifecycleGate.ticketIfActive() == nil { self.qrPreferenceDelivery = finish }
-        else { finish() }
-      }
-      channel.invokeMethod("credentialHandoff", arguments: [
-        "version": 1, "phase": "begin", "purpose": "qrPreference",
-        "id": intent.id, "token": token, "remainingMs": 120000,
-      ]) { [weak self, weak session] reply in
-        guard let self, let session, !session.closed,
-              self.qrPreferenceHandoffSession === session,
-              self.qrPreferenceRequestId == intent.id,
-              self.qrPreferenceEpoch == intent.foregroundEpoch,
-              self.lifecycleGate.ticketIfActive() != nil,
-              let value = reply as? [String: Any], value.count == 2,
-              value["version"] as? Int == 1, value["accepted"] as? Bool == true else {
-          completion(false); return
-        }
-        self.qrPreferenceHandoffId = intent.id
-        completion(true)
-      }
-      return session
     })
   private var qrPresentation: IOSQrPresentationController<IOSSceneQrPresentationEffects>?
   private let idlePreferences = IOSIdlePreferenceController.shared
@@ -784,11 +701,6 @@ final class NativeBridge {
     rustAdmission = admission
     vault = IOSVaultCoordinator(admission: admission)
     multiWallet = IOSMultiWalletStore()
-    retirements = .process
-  }
-
-  deinit {
-    if let retirementActiveObserver { NotificationCenter.default.removeObserver(retirementActiveObserver) }
   }
 
   #if DEBUG
@@ -889,7 +801,6 @@ final class NativeBridge {
   private var testInventory: (() -> IOSVaultInventory)?
   private var testInventoryObservation: (() -> IOSVaultInventoryObservation)?
   private var testSelectedWalletReady: (() -> Bool)?
-  private var testWalletAuthenticationAvailable: (() -> Bool)?
   private var testCapabilities: (() -> [String: Any])?
   private var testBeforeGenericDispatch: (() -> Void)?
   private var testGenericResult: ((Data?) -> Data?)?
@@ -899,29 +810,24 @@ final class NativeBridge {
   var testMultiWalletBackgroundLockDidFinish: (() -> Void)?
   var testMultiWalletRetirementRenderDidAccept: ((Int64) -> Void)?
   var testMultiWalletBackgroundLockDeadline: (() -> TimeInterval)?
-  var testRootReadInactivityDecision: ((Bool) -> Void)?
   var testUnifiedSelectedCleanupObserver: ((IOSUnifiedScanCommand.Selection, String, Bool) -> Void)?
   init(testVault: IOSVaultCoordinator, admission: IOSRustAdmission,
        testPresentationSafe: (() -> Bool)? = nil, testCameraAuthorized: (() -> Bool)? = nil,
        testInventory: (() -> IOSVaultInventory)? = nil, testCapabilities: (() -> [String: Any])? = nil,
        testInventoryObservation: (() -> IOSVaultInventoryObservation)? = nil,
        testSelectedWalletReady: (() -> Bool)? = nil,
-       testWalletAuthenticationAvailable: (() -> Bool)? = nil,
        testBeforeGenericDispatch: (() -> Void)? = nil, testGenericResult: ((Data?) -> Data?)? = nil,
        testGenericReset: (() -> Bool)? = nil,
        testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)? = nil,
-       testRetirements: IOSVaultRetirementRegistry = IOSVaultRetirementRegistry(),
        testMultiWallet: IOSMultiWalletStore = IOSMultiWalletStore()) {
     vault = testVault
     multiWallet = testMultiWallet
-    retirements = testRetirements
     rustAdmission = admission
     self.testPresentationSafe = testPresentationSafe
     self.testCameraAuthorized = testCameraAuthorized
     self.testInventory = testInventory
     self.testInventoryObservation = testInventoryObservation
     self.testSelectedWalletReady = testSelectedWalletReady
-    self.testWalletAuthenticationAvailable = testWalletAuthenticationAvailable
     self.testCapabilities = testCapabilities
     self.testBeforeGenericDispatch = testBeforeGenericDispatch
     self.testGenericResult = testGenericResult
@@ -998,19 +904,6 @@ final class NativeBridge {
     guard hasSelection else { return .absent }
     return vault.passphraseContextKind() == .unavailable
       ? .selectedWithoutViewing : .ready
-  }
-
-  private func walletAuthenticationIsAvailable() -> Bool {
-    #if DEBUG
-    if let testWalletAuthenticationAvailable {
-      return testWalletAuthenticationAvailable()
-    }
-    #endif
-    let context = LAContext()
-    context.touchIDAuthenticationAllowableReuseDuration = 0
-    defer { context.invalidate() }
-    var error: NSError?
-    return context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
   }
 
   private func lockMultiWalletForRecoveryEntry() throws {
@@ -1148,12 +1041,8 @@ final class NativeBridge {
       },
       attempt: { pin, current in
         guard use.isCurrent, current() else { throw IOSVaultFailure.cancelled }
-        let context = LAContext()
-        defer { context.invalidate() }
-        context.touchIDAuthenticationAllowableReuseDuration = 0
-        context.localizedReason = IOSNativeCopy.unlockWalletAuthenticationReason
         return try store.perform(
-          kind: kind, pin: pin, context: context,
+          kind: kind, pin: pin,
           current: { use.isCurrent && current() })
       },
       revokedSuccessCleanup: revokedSuccessCleanup,
@@ -1176,6 +1065,103 @@ final class NativeBridge {
     }) { result in
       releaseOwnership()
       completion(result)
+    }
+  }
+
+  private final class SelectedGrantCleanup {
+    private let lock = NSLock()
+    private var token = Data()
+
+    func retain(_ value: Data) {
+      lock.lock(); token = value; lock.unlock()
+    }
+
+    func transfer() -> Data {
+      lock.lock(); defer { lock.unlock() }
+      let value = token
+      token.removeAll(keepingCapacity: false)
+      return value
+    }
+
+    func release(using store: IOSMultiWalletStore) throws {
+      let value = transfer()
+      if !value.isEmpty { try store.releasePending(value) }
+    }
+  }
+
+  private func beginSelectedReauthorization(
+    _ request: IOSSelectedReauthorizationRequest,
+    completion: @escaping (Result<Data, IOSVaultFailure>) -> Void
+  ) {
+    precondition(Thread.isMainThread)
+    guard selectedReauthorizationFlow == nil, walletAttempt == nil,
+          walletPasscodeChange == nil, request.intent.count == 33,
+          lifecycleGate.ticketIfActive() != nil else {
+      completion(.failure(.busy)); return
+    }
+    let selectedSession: IOSWalletSelectionSession
+    do { selectedSession = try multiWallet.selectionSession() }
+    catch {
+      completion(.failure((error as? IOSVaultFailure) ?? .storage)); return
+    }
+    var presenter = recoveryPresentationSource()
+    while let next = presenter?.presentedViewController { presenter = next }
+    guard let presenter, presenter.viewIfLoaded?.window != nil,
+          presenter.presentedViewController == nil,
+          !presenter.isBeingDismissed, !presenter.isBeingPresented else {
+      completion(.failure(.inactive)); return
+    }
+    multiWalletMutationLock.lock()
+    let mutationTicket = multiWalletMutationEpoch
+    multiWalletMutationLock.unlock()
+    let current = { [weak self] in
+      guard let self else { return false }
+      self.multiWalletMutationLock.lock()
+      defer { self.multiWalletMutationLock.unlock() }
+      return self.multiWalletMutationEpoch == mutationTicket &&
+        (try? self.multiWallet.selectionSession()) == selectedSession
+    }
+    let cleanup = SelectedGrantCleanup()
+    let flow = IOSWalletPINAttemptFlow(
+      purpose: .authorize,
+      worker: rustQueue,
+      presenter: { controller in
+        guard current(), presenter.viewIfLoaded?.window != nil,
+              presenter.presentedViewController == nil,
+              !presenter.isBeingDismissed else {
+          throw IOSVaultFailure.inactive
+        }
+        presenter.present(controller, animated: false)
+      },
+      attempt: { pin, attemptCurrent in
+        let result = try self.multiWallet.reauthorizeSelected(
+          pin: pin, intent: request.intent,
+          selectedSession: selectedSession,
+          current: { current() && attemptCurrent() })
+        if result.outcome == .ok { cleanup.retain(result.continuation) }
+        return result
+      },
+      revokedSuccessCleanup: { try cleanup.release(using: self.multiWallet) })
+    selectedReauthorizationFlow = flow
+    flow.start { [weak self, weak flow] result in
+      guard let self else {
+        completion(.failure(.cancelled)); return
+      }
+      if self.selectedReauthorizationFlow === flow {
+        self.selectedReauthorizationFlow = nil
+      }
+      switch result {
+      case .success(let value) where value.outcome == .ok:
+        let grant = cleanup.transfer()
+        guard grant.count == 32, grant.contains(where: { $0 != 0 }) else {
+          completion(.failure(.storage)); return
+        }
+        completion(.success(grant))
+      case .success(let value):
+        completion(.failure(IOSMultiWalletStore.failure(for: value.outcome)))
+      case .failure(let failure):
+        completion(.failure(failure))
+      }
     }
   }
 
@@ -1828,18 +1814,13 @@ final class NativeBridge {
   }
 
   func configure(messenger: FlutterBinaryMessenger, presenter: @escaping () -> UIViewController?) {
-    if retirementActiveObserver == nil {
-      retirementActiveObserver = NotificationCenter.default.addObserver(
-        forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
-      ) { [weak self] _ in
-        // Scene activation can precede the aggregate application state. Resume
-        // only from this real event, after UIKit finishes delivering it.
-        DispatchQueue.main.async { [weak self] in self?.retirements.resume() }
-      }
-    }
     _ = qrAutoClose.read()
     bootstrapOneTimeAddressVerification()
     recoveryPresentationSource = presenter
+    vault.installSelectedReauthorization { [weak self] request, completion in
+      guard let self else { completion(.failure(.cancelled)); return }
+      self.beginSelectedReauthorization(request, completion: completion)
+    }
     let window: () -> UIWindow? = { [weak self] in
       self?.recoveryPresentationSource().flatMap { $0.viewIfLoaded?.window }
     }
@@ -1870,7 +1851,6 @@ final class NativeBridge {
   func resetSensitiveState() {
     scanPreviewPresentation.clearAll()
     qrPreferenceEpoch &+= 1
-    qrPreferenceDelivery = nil
     qrAutoClose.cancelAll()
     // Close the admission gate before waiting on the Rust queue. A nativeCall
     // already queued for the old generation will be rejected before dispatch.
@@ -1881,7 +1861,6 @@ final class NativeBridge {
     if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: "background") }
     else { IOSAppE2E.recordPresentationBackgroundIfPending() }
     #endif
-    retirements.interrupt()
     cameraPermission.interrupt()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
     let externalOwner = phraseAdmission.unavailable || passphraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault || cameraAdmissions.hasOwner
@@ -1895,6 +1874,7 @@ final class NativeBridge {
     closeGenericCamera()
     revokeAccountDisplay(cancelPending: true)
     recoveryPresenter?.interrupt()
+    selectedReauthorizationFlow?.cancel()
     phrasePresenter?.interrupt()
     passphrasePresenter?.close()
     // Invalidate protected retrieval before waiting on Rust. Authentication runs
@@ -1928,9 +1908,6 @@ final class NativeBridge {
 
   func willResignActive() {
     scanPreviewPresentation.clearAll()
-    if qrPreferenceRequestId != nil && qrPreferenceHandoffId == nil {
-      qrAutoClose.cancelAll()
-    }
     cameraPermission.willResignActive()
     lifecycleGate.didBecomeInactive()
     multiWalletForegroundResumePending = false
@@ -1938,37 +1915,26 @@ final class NativeBridge {
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: "inactive") }
     #endif
-    retirements.inactive()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
     let externalOwner = phraseAdmission.unavailable || passphraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault || cameraAdmissions.hasOwner
     revokeAccountDisplay(cancelPending: false)
-    let rootReadHandoff = multiWallet.hasProtectedRootReadInFlight
-    if !rootReadHandoff { recoveryPresenter?.interrupt() }
-    #if DEBUG
-    testRootReadInactivityDecision?(rootReadHandoff)
-    #endif
-    // Only an expected protected Keychain read may survive temporary inactivity.
-    // The privacy cover stays visible; actual background always resets everything.
+    // Temporary inactivity (for example Control Center) keeps native setup
+    // behind the privacy cover. Actual background retires it in resetSensitiveState().
     closeGenericCamera()
-    let preferenceHandoff = qrPreferenceHandoffId != nil || retirements.hasCredentialHandoff
-    let handoff = vault.willResignActive(
-      allowIdleReset: !externalOwner && !preferenceHandoff && !rootReadHandoff)
-    phrasePresenter?.willResignActive(protectedReadHandoff: handoff)
-    passphrasePresenter?.willResignActive(protectedReadHandoff: handoff)
-    reviewScans.interrupt(protectedReadHandoff: handoff)
+    vault.willResignActive(allowIdleReset: !externalOwner)
+    phrasePresenter?.willResignActive()
+    passphrasePresenter?.willResignActive()
+    reviewScans.interrupt()
     // SceneDelegate's opaque cover conceals a transient inactive interval.
     // Actual background still retires these owners in didEnterBackground().
     if !unifiedScans.ownsSelected(.address) {
-      addressScans.interrupt(protectedReadHandoff: handoff)
+      addressScans.interrupt()
     }
     unifiedScans.didBecomeInactive()
   }
 
   func didBecomeActive() {
     lifecycleGate.didBecomeActive()
-    let preferenceDelivery = qrPreferenceDelivery
-    qrPreferenceDelivery = nil
-    preferenceDelivery?()
     guard !multiWalletBackgroundLockPending else {
       multiWalletForegroundResumePending = true
       startMultiWalletBackgroundLockAttemptIfIdle()
@@ -1980,7 +1946,6 @@ final class NativeBridge {
   private func resumeCustodyAfterBackgroundLock() {
     precondition(Thread.isMainThread)
     vault.didBecomeActive()
-    retirements.resume()
     cameraPermission.didBecomeActive()
     NotificationCenter.default.post(name: Self.custodyResumed, object: nil)
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
@@ -2293,17 +2258,7 @@ final class NativeBridge {
       if call.method == "cancelVaultRetirement" {
         guard let flow = walletAttempt, case .delete? = walletAttemptKind,
               walletAttemptRequestId == id else {
-          retirements.cancel(id: id) { outcome in
-            switch outcome {
-            case .success(let status):
-              result(["version": 1, "id": id,
-                      "status": status == .cancelled ? "cancelled" : "absent"])
-            case .failure(let failure):
-              result(Self.flutterError(
-                code: failure.channelCode,
-                message: "Wallet removal closure was not confirmed."))
-            }
-          }
+          result(["version": 1, "id": id, "status": "absent"])
           return
         }
         flow.cancelReporting { outcome in
@@ -3357,13 +3312,6 @@ final class NativeBridge {
         result(["version": 2, "status": "opened", "inventory": observation.wire])
         return
       }
-      guard walletAuthenticationIsAvailable() else {
-        storageObservation.close()
-        let failure = IOSVaultFailure.authenticationUnavailable
-        result(Self.flutterError(code: failure.channelCode,
-          message: "Vault authentication is unavailable now."))
-        return
-      }
       storageObservation.close()
       if case .selectedWithoutViewing = selectedReadiness {
         do { try lockMultiWalletForRecoveryEntry() }
@@ -3700,13 +3648,9 @@ final class NativeBridge {
         guard current() else { throw IOSVaultFailure.cancelled }
         let existing = try self.multiWallet.selectedPresentation()
         guard existing.session == expectedSession else { throw IOSVaultFailure.cancelled }
-        let context = LAContext()
-        defer { context.invalidate() }
-        context.touchIDAuthenticationAllowableReuseDuration = 0
-        context.localizedReason = IOSNativeCopy.unlockWalletAuthenticationReason
         outcome = .success(try self.multiWallet.updateSelectedPresentation(
           name: name ?? existing.name, avatar: avatar ?? existing.avatar,
-          expectedSession: expectedSession, context: context, current: current))
+          expectedSession: expectedSession, current: current))
       } catch { outcome = .failure((error as? IOSVaultFailure) ?? .storage) }
       DispatchQueue.main.async {
         if case .failure(.storage) = outcome { use.block() }
@@ -3929,17 +3873,12 @@ struct IOSCapabilityReport: Equatable {
 enum IOSCapabilityClassifier {
   static func classify(
     isSimulator: Bool,
-    policyAvailable: Bool,
-    policyErrorCode: Int?,
-    accessControlCreated: Bool,
     randomStatus: OSStatus,
     preflightCleanupStatus: OSStatus,
     addStatus: OSStatus,
     cleanupStatus: OSStatus
   ) -> IOSCapabilityReport {
-    let probeSucceeded = policyAvailable
-      && accessControlCreated
-      && randomStatus == errSecSuccess
+    let probeSucceeded = randomStatus == errSecSuccess
       && preflightCleanupStatus == errSecSuccess
       && addStatus == errSecSuccess
       && cleanupStatus == errSecSuccess
@@ -3960,10 +3899,7 @@ enum IOSCapabilityClassifier {
     if isSimulator {
       return IOSCapabilityReport(
         status: .unverified,
-        details: [
-          "Simulator results cannot validate device custody or passcode authentication.",
-          probeDetail,
-        ],
+        details: [probeDetail],
         profileStatus: .unverified,
         profileReason: probeSucceeded
           ? "The simulator exposed the required APIs, but only a physical-device run can validate this profile."
@@ -3972,11 +3908,9 @@ enum IOSCapabilityClassifier {
     }
 
     guard probeSucceeded else {
-      let knownUnavailablePolicy = (!policyAvailable
-        && policyErrorCode == LAError.Code.passcodeNotSet.rawValue)
-        || addStatus == errSecAuthFailed
+      let knownUnavailableKeychain = addStatus == errSecAuthFailed
         || addStatus == errSecNotAvailable
-      let failureStatus: IOSCapabilityReport.Status = knownUnavailablePolicy
+      let failureStatus: IOSCapabilityReport.Status = knownUnavailableKeychain
         ? .unsupported
         : .unverified
       return IOSCapabilityReport(
@@ -3987,9 +3921,6 @@ enum IOSCapabilityClassifier {
         ],
         profileStatus: failureStatus,
         profileReason: failureReason(
-          policyAvailable: policyAvailable,
-          policyErrorCode: policyErrorCode,
-          accessControlCreated: accessControlCreated,
           randomStatus: randomStatus,
           preflightCleanupStatus: preflightCleanupStatus,
           addStatus: addStatus,
@@ -4001,7 +3932,6 @@ enum IOSCapabilityClassifier {
     return IOSCapabilityReport(
       status: .available,
       details: [
-        "This runtime accepted a disposable device-only, device-passcode Keychain item.",
         "API availability and item creation do not validate custody, prompt behavior, migration, backup, or update preservation.",
         "Physical G2 validation remains deferred.",
       ],
@@ -4011,23 +3941,11 @@ enum IOSCapabilityClassifier {
   }
 
   private static func failureReason(
-    policyAvailable: Bool,
-    policyErrorCode: Int?,
-    accessControlCreated: Bool,
     randomStatus: OSStatus,
     preflightCleanupStatus: OSStatus,
     addStatus: OSStatus,
     cleanupStatus: OSStatus
   ) -> String {
-    if !policyAvailable {
-      if policyErrorCode == LAError.Code.passcodeNotSet.rawValue {
-        return "Device-owner authentication is unavailable because no device passcode is set."
-      }
-      return "The device-owner authentication policy could not be verified (LAError \(policyErrorCode.map(String.init) ?? "unknown"))."
-    }
-    if !accessControlCreated {
-      return "The runtime could not create a device-passcode access-control policy."
-    }
     if randomStatus != errSecSuccess {
       return "The runtime could not generate synthetic probe bytes (OSStatus \(randomStatus))."
     }
@@ -4035,9 +3953,6 @@ enum IOSCapabilityClassifier {
       return "The runtime could not remove an item left by an earlier probe (OSStatus \(preflightCleanupStatus))."
     }
     if addStatus != errSecSuccess {
-      if addStatus == errSecAuthFailed || addStatus == errSecNotAvailable {
-        return "The device-passcode Keychain policy is unavailable. Confirm that a device passcode is set."
-      }
       return "The runtime rejected the disposable protected Keychain item (OSStatus \(addStatus))."
     }
     return "The runtime could not remove the disposable Keychain item (OSStatus \(cleanupStatus))."
@@ -4056,33 +3971,6 @@ enum IOSCapabilityProbe {
   }
 
   private static func runSerially() -> IOSCapabilityReport {
-    let context = LAContext()
-    defer { context.invalidate() }
-    // Creating and exercising the exact Keychain ACL is the capability probe.
-    // A preliminary LA policy evaluation could show a second OS prompt and is
-    // not evidence that the protected record itself can be read.
-    let policyAvailable = true
-    let policyError: NSError? = nil
-
-    var accessControlError: Unmanaged<CFError>?
-    guard let accessControl = SecAccessControlCreateWithFlags(
-      nil,
-      kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
-      .devicePasscode,
-      &accessControlError
-    ) else {
-      return IOSCapabilityClassifier.classify(
-        isSimulator: isSimulator,
-        policyAvailable: policyAvailable,
-        policyErrorCode: policyError?.code,
-        accessControlCreated: false,
-        randomStatus: errSecSuccess,
-        preflightCleanupStatus: errSecSuccess,
-        addStatus: errSecParam,
-        cleanupStatus: errSecSuccess
-      )
-    }
-
     let identity: [CFString: Any] = [
       kSecClass: kSecClassGenericPassword,
       kSecAttrService: service,
@@ -4095,9 +3983,6 @@ enum IOSCapabilityProbe {
     guard preflightCleanupStatus == errSecSuccess else {
       return IOSCapabilityClassifier.classify(
         isSimulator: isSimulator,
-        policyAvailable: policyAvailable,
-        policyErrorCode: policyError?.code,
-        accessControlCreated: true,
         randomStatus: errSecSuccess,
         preflightCleanupStatus: preflightCleanupStatus,
         addStatus: errSecSuccess,
@@ -4121,9 +4006,6 @@ enum IOSCapabilityProbe {
     guard randomStatus == errSecSuccess else {
       return IOSCapabilityClassifier.classify(
         isSimulator: isSimulator,
-        policyAvailable: policyAvailable,
-        policyErrorCode: policyError?.code,
-        accessControlCreated: true,
         randomStatus: randomStatus,
         preflightCleanupStatus: errSecSuccess,
         addStatus: errSecSuccess,
@@ -4132,7 +4014,9 @@ enum IOSCapabilityProbe {
     }
 
     var addQuery = identity
-    addQuery[kSecAttrAccessControl] = accessControl
+    addQuery[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    addQuery[kSecAttrSynchronizable] = false
+    addQuery[kSecUseDataProtectionKeychain] = true
     addQuery[kSecValueData] = synthetic
     let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
     let cleanupStatus = addStatus == errSecSuccess
@@ -4141,9 +4025,6 @@ enum IOSCapabilityProbe {
 
     return IOSCapabilityClassifier.classify(
       isSimulator: isSimulator,
-      policyAvailable: policyAvailable,
-      policyErrorCode: policyError?.code,
-      accessControlCreated: true,
       randomStatus: errSecSuccess,
       preflightCleanupStatus: errSecSuccess,
       addStatus: addStatus,

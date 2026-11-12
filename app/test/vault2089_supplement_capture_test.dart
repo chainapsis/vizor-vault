@@ -87,26 +87,6 @@ const _scenarios = <_Scenario>[
     controls: [],
   ),
   (
-    id: 'v12-authentication-failed',
-    caption: 'V12 authentication failed above the retained review.',
-    controls: ['Slide to send'],
-  ),
-  (
-    id: 'v12-authentication-locked',
-    caption: 'V12 authentication locked above the retained review.',
-    controls: ['Slide to send'],
-  ),
-  (
-    id: 'v12-authentication-timeout',
-    caption: 'V12 authentication timeout above the retained review.',
-    controls: ['Slide to send'],
-  ),
-  (
-    id: 'v12-authentication-unavailable',
-    caption: 'V12 authentication unavailable above the retained review.',
-    controls: ['Slide to send'],
-  ),
-  (
     id: 'v10-camera-permission-denied',
     caption: 'V10 unified camera permission denied.',
     controls: ['Open settings', 'Try again', 'Close'],
@@ -117,8 +97,8 @@ const _scenarios = <_Scenario>[
     controls: ['Try again', 'Close'],
   ),
   (
-    id: 'address-authentication-denied',
-    caption: 'address-check authentication denial.',
+    id: 'address-check-denied',
+    caption: 'keyless address-check refusal.',
     controls: ['Close'],
   ),
   (
@@ -568,60 +548,6 @@ Future<void> _prepare(
       );
       expect(find.byType(HomeScreen), findsOneWidget);
       expect(find.text(_exposureAction), findsNothing);
-    case 'v12-authentication-failed' ||
-        'v12-authentication-locked' ||
-        'v12-authentication-timeout' ||
-        'v12-authentication-unavailable':
-      final failure = switch (scene.id) {
-        'v12-authentication-failed' => 'authentication_failed',
-        'v12-authentication-locked' => 'authentication_locked',
-        'v12-authentication-timeout' => 'authentication_timeout',
-        _ => 'authentication_unavailable',
-      };
-      final expected = switch (failure) {
-        'authentication_failed' =>
-          SharedRequestController.authenticationFailedMessage,
-        'authentication_locked' =>
-          SharedRequestController.authenticationLockedMessage,
-        'authentication_timeout' =>
-          SharedRequestController.authenticationTimeoutMessage,
-        _ => SharedRequestController.authenticationUnavailableMessage,
-      };
-      final service = RecordingSharedSpendService(canonicalRound: true)
-        ..onFinish = (id, binding) async => throw NativeFailure(failure);
-      final controller = await _review(tester, service);
-      addTearDown(() async {
-        if (controller.hasOwner) {
-          await tester.runAsync(() => controller.close(terminal: true));
-        }
-        controller.dispose();
-        await service.dispose();
-      });
-      final retained = controller.review;
-      await tester.runAsync(controller.approve);
-      expect(controller.phase, RequestPhase.reviewing);
-      expect(controller.message, expected);
-      expect(controller.review, same(retained));
-      expect(controller.canApprove, isTrue);
-      await tester.pumpWidget(
-        _frame(
-          viewport,
-          boundary,
-          SharedRequestScreen(
-            controller: controller,
-            onExit: () => controller.close(terminal: true),
-            presentationService: _Presentation(),
-          ),
-        ),
-      );
-      await _pump(tester);
-      expect(find.text(controllerMessageText(expected)), findsOneWidget);
-      expect(find.byKey(const ValueKey('shared-bound-review')), findsOneWidget);
-      expect(
-        find.bySemanticsIdentifier(VaultSemanticIds.reviewApprove),
-        findsOneWidget,
-      );
-      expect(find.text(_exposureAction), findsNothing);
     case 'v10-camera-permission-denied' || 'v10-app-settings-launch-failed':
       final signer = VaultController(CustodyObservationNative());
       final unified = RecordingUnifiedScanService();
@@ -672,7 +598,7 @@ Future<void> _prepare(
         findsOneWidget,
       );
       expect(find.text(_exposureAction), findsNothing);
-    case 'address-authentication-denied':
+    case 'address-check-denied':
       final service = RecordingAddressService()
         ..onVerify = (id, handle) async =>
             throw const NativeFailure('vault_denied');
@@ -698,7 +624,7 @@ Future<void> _prepare(
       expect(controller.phase, AddressPhase.idle);
       expect(
         controller.message?.code,
-        ControllerMessageCode.authenticationDenied,
+        ControllerMessageCode.addressCheckFailed,
       );
       await tester.pumpWidget(
         _frame(
@@ -715,7 +641,7 @@ Future<void> _prepare(
       expect(
         find.text(
           controllerMessageText(
-            const ControllerMessage(ControllerMessageCode.authenticationDenied),
+            const ControllerMessage(ControllerMessageCode.addressCheckFailed),
           ),
         ),
         findsOneWidget,
@@ -832,7 +758,7 @@ String _renderPath(String id) => switch (id) {
     'SharedRequestScreen review after public approval failure',
   'v10-camera-permission-denied' || 'v10-app-settings-launch-failed' =>
     'ProductShell > UnifiedScanScreen from public controller methods',
-  'address-authentication-denied' =>
+  'address-check-denied' =>
     'AddressScreen from public scan and verification events',
   'signed-response-expired-actions' =>
     'SharedRequestScreen timed response expiry',

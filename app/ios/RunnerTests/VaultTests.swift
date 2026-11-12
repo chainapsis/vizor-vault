@@ -114,13 +114,13 @@ private final class SyntheticVaultKeychain: IOSVaultKeychain {
 }
 
 /// Test-only Root64 Keychain for exercising the production multi-wallet read
-/// path. It records the protected-read context but models no OS authentication.
+/// path. Root64 is a WhenUnlocked item with no ACL or authentication context.
 private final class SyntheticWalletRootKeychain: IOSVaultKeychain {
   private let lock = NSLock()
   private var record: Data?
   private var metadata: [String: Any]?
   private(set) var readPolicies: [(
-    context: LAContext, noninteractive: Bool, reuse: TimeInterval, reason: String
+    hasAuthenticationContext: Bool, hasAccessControl: Bool
   )] = []
   var onCopy: (() -> Void)?
   var protectedCopyFailure: OSStatus?
@@ -141,22 +141,25 @@ private final class SyntheticWalletRootKeychain: IOSVaultKeychain {
     lock.lock()
     defer { lock.unlock() }
     guard record == nil else { return errSecDuplicateItem }
+    guard values[kSecAttrAccessible as String] as? String ==
+            kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String,
+          values[kSecAttrAccessControl as String] == nil,
+          values[kSecUseAuthenticationContext as String] == nil else {
+      return errSecParam
+    }
     record = Data(bytes: pointer, count: CFDataGetLength(value))
-    values.removeValue(forKey: kSecUseAuthenticationContext as String)
-    values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
     metadata = values
     return errSecSuccess
   }
 
   func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
     let values = query as! [String: Any]
-    let context = values[kSecUseAuthenticationContext as String] as! LAContext
     lock.lock()
     let returnsData = values[kSecReturnData as String] as? Bool == true
     if returnsData {
-      readPolicies.append((context, context.interactionNotAllowed,
-                           context.touchIDAuthenticationAllowableReuseDuration,
-                           context.localizedReason))
+      readPolicies.append((
+        values[kSecUseAuthenticationContext as String] != nil,
+        values[kSecAttrAccessControl as String] != nil))
       protectedQueryFlags.append((
         values[kSecReturnAttributes as String] as? Bool == true,
         true,
@@ -779,7 +782,7 @@ final class VaultTests: XCTestCase {
     let pin = IOSWalletPIN()
     [UInt8(1), 2, 3, 4, 5, 6].forEach { XCTAssertTrue(pin.append($0)) }
     let authorization = try store.perform(
-      kind: .add, pin: pin, context: LAContext(), current: { true })
+      kind: .add, pin: pin, current: { true })
     XCTAssertEqual(authorization.outcome, .ok)
     XCTAssertEqual(authorization.continuation.count, 32)
 
@@ -795,8 +798,7 @@ final class VaultTests: XCTestCase {
       start: try XCTUnwrap(completed.response.data), count: completed.response.len)
     let added = try store.finishAddition(
       authorization: authorization.continuation, material: payload,
-      metadata: Data([2]) + Data("2026-11".utf8),
-      context: LAContext(), current: { true })
+      metadata: Data([2]) + Data("2026-11".utf8), current: { true })
     XCTAssertEqual(added.outcome, .ok)
 
     return (store, rootKeychain, directory)
@@ -816,7 +818,35 @@ final class VaultTests: XCTestCase {
       admission: admission, now: now, sessions: sessions,
       capturePassphraseAttemptDelivery: capturePassphraseAttemptDelivery,
       testMultiWallet: store)
+    installFixedSelectedReauthorization(on: coordinator, store: store)
     return (coordinator, rootKeychain, directory)
+  }
+
+  private func installFixedSelectedReauthorization(
+    on coordinator: IOSVaultCoordinator,
+    store: IOSMultiWalletStore
+  ) {
+    let worker = DispatchQueue(label: "vault-tests-selected-reauthorization")
+    onMain {
+      coordinator.installSelectedReauthorization { request, completion in
+        worker.async {
+          let outcome: Result<Data, IOSVaultFailure>
+          do {
+            let pin = IOSWalletPIN()
+            [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = pin.append($0) }
+            let result = try store.reauthorizeSelected(
+              pin: pin, intent: request.intent,
+              selectedSession: try store.selectionSession(), current: { true })
+            outcome = result.outcome == .ok
+              ? .success(result.continuation)
+              : .failure(IOSMultiWalletStore.failure(for: result.outcome))
+          } catch {
+            outcome = .failure((error as? IOSVaultFailure) ?? .storage)
+          }
+          DispatchQueue.main.async { completion(outcome) }
+        }
+      }
+    }
   }
 
   private final class FirstFramePreviewLayer: AVCaptureVideoPreviewLayer {
@@ -1051,8 +1081,6 @@ final class VaultTests: XCTestCase {
         ack.sendActions(for: .touchUpInside)
       }
       try NativePolishCapture.captureState("retire-checked", profile: profile, controller: removal, test: self)
-      onMain { removal.setAuthenticating(true) }
-      try NativePolishCapture.captureState("retire-pending", profile: profile, controller: removal, test: self)
       onMain { removal.dismissVerified { _ in removalDone.fulfill() } }
       wait(for: [removalDone], timeout: 8)
       try polishOnMain {
@@ -1497,10 +1525,6 @@ final class VaultTests: XCTestCase {
           .first { $0.configuration?.title == "I have a recovery copy or have verified that my funds moved" })
         acknowledgment.sendActions(for: .touchUpInside)
         try NativePolishCapture.record("remove-native-confirm-selected", profile: profile, controller: removal, test: self)
-        removal.setAuthenticating(true)
-        try NativePolishCapture.record("remove-native-auth-pending", profile: profile, controller: removal, test: self)
-        removal.setAuthenticating(false)
-        try NativePolishCapture.record("remove-native-auth-cancelled", profile: profile, controller: removal, test: self)
         removal.disable()
         try NativePolishCapture.record("remove-native-busy", profile: profile, controller: removal, test: self)
         removal.dismissVerified { _ in removalDone.fulfill() }
@@ -1773,33 +1797,21 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testRetirementChannelRejectsExpandedIntentAndReplaysExactTerminalAcrossBridges() {
-    let registry = IOSVaultRetirementRegistry(), gate = IOSVaultStorageGate()
+  func testRetirementChannelRejectsExpandedIntentAndReturnsAbsentWithoutPINAttempt() {
     let expected = SyntheticVaultExpectations(present: true), id = String(repeating: "a", count: 64)
-    let closed = expectation(description: "native cancelled receipt cached")
-    onMain {
-      registry.launch(id: id, create: {
-        IOSVaultRetirementFlow(id: id, gate: gate, applicationActive: { true }, foreground: { true }, presentationCurrent: { true },
-          prepare: { _ in try expected.prepareRemoval() }, perform: { _, _ in XCTFail("Cancellation cannot delete") }, finalize: { _ in XCTFail("Cancellation cannot finalize") },
-          present: { _, cancel in cancel() }, disable: {}, dismiss: { $0(.success(())) })
-      }) { result in XCTAssertEqual(try? result.get(), .cancelled); closed.fulfill() }
-    }
-    wait(for: [closed], timeout: 8)
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: expected)
-    let bridge = NativeBridge(testVault: coordinator, admission: IOSRustAdmission(), testRetirements: registry)
+    let bridge = NativeBridge(testVault: coordinator, admission: IOSRustAdmission())
     let messenger = NativeBridgeTestMessenger()
     onMain { bridge.configure(messenger: messenger, presenter: { nil }) }
     for method in ["launchVaultRetirement", "cancelVaultRetirement"] {
       let result = bridgeCall(messenger, method, ["version": 1, "id": id])
-      if method == "launchVaultRetirement" {
-        // Selected-slot removal requires its own fresh native PIN presentation;
-        // an unrelated registry-only cancellation cannot authorize that launch.
-        XCTAssertEqual((result as? FlutterError)?.code, "vault_busy")
-      } else {
+      if method == "cancelVaultRetirement" {
         let reply = result as? [String: Any]
         XCTAssertEqual(Set(reply?.keys.map { $0 } ?? []), ["version", "id", "status"])
         XCTAssertEqual(reply?["id"] as? String, id)
-        XCTAssertEqual(reply?["status"] as? String, "cancelled")
+        XCTAssertEqual(reply?["status"] as? String, "absent")
+      } else {
+        XCTAssertEqual((result as? FlutterError)?.code, "vault_busy")
       }
       for invalid in [["version": true, "id": id], ["version": 1.0, "id": id],
                       ["version": 1, "id": id, "approved": true], ["version": 1, "id": "bad"]] as [[String: Any]] {
@@ -1808,7 +1820,7 @@ final class VaultTests: XCTestCase {
     }
     let stale = bridgeCall(messenger, "cancelVaultRetirement", ["version": 1, "id": String(repeating: "b", count: 64)]) as? [String: Any]
     XCTAssertEqual(stale?["status"] as? String, "absent")
-    XCTAssertTrue(expected.present); XCTAssertFalse(gate.hasCleanupFault)
+    XCTAssertTrue(expected.present); XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
   func testMultiWalletCancellationRequiresExactLaunchIdAndLockRequiresIdle() {
@@ -1902,94 +1914,6 @@ final class VaultTests: XCTestCase {
     let closed = try XCTUnwrap(bridgeCall(messenger, "acknowledgeVaultReviewScanHidden", arguments) as? [String: Any])
     XCTAssertEqual(closed["status"] as? String, "closed")
     XCTAssertFalse(coordinator.hasCleanupFault)
-  }
-
-  func testRetirementFlowUsesOriginalPreparedIdentityBeforeKeychainMutation() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: SyntheticVaultFileProtection())
-    try marker.commitNew()
-    let keychain = RemovalKeychain(), gate = IOSVaultStorageGate(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker, storageGate: gate, sessions: sessions)
-    let finished = expectation(description: "replacement refused before Keychain")
-    var flow: IOSVaultRetirementFlow!
-    onMain {
-      flow = IOSVaultRetirementFlow(id: "replacement", gate: gate, applicationActive: { true }, foreground: { true }, presentationCurrent: { true },
-        prepare: { try coordinator.prepareRetirement($0) }, perform: { try coordinator.performRetirement($0, prepared: $1) }, finalize: { try coordinator.confirmRetirement($0) },
-        present: { confirm, _ in
-          try FileManager.default.moveItem(at: marker.directory.appendingPathComponent("vault.expected"), to: root.appendingPathComponent("retained"))
-          try marker.commitNew(); confirm()
-        }, disable: {}, dismiss: { $0(.success(())) },
-        authenticate: { reply in reply(.succeeded); return {} })
-      flow.start { XCTAssertEqual($0.failure, .storage); finished.fulfill() }
-    }
-    wait(for: [finished], timeout: 8)
-    XCTAssertTrue(keychain.events.isEmpty); XCTAssertTrue(try marker.read()); XCTAssertTrue(gate.hasCleanupFault)
-    XCTAssertEqual(sessions.resets, 1)
-  }
-
-  func testRetirementFlowRetainsRealPreparedAfterFirstCloseFailure() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: SyntheticVaultFileProtection())
-    try marker.commitNew()
-    var closes = 0
-    marker.testBeforeRemoval = { step in if step == "close" { closes += 1; throw IOSVaultFailure.storage } }
-    let gate = IOSVaultStorageGate(), registry = IOSVaultRetirementRegistry(), keychain = RemovalKeychain()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker, storageGate: gate)
-    weak var held: IOSPreparedVaultExpectationRemoval?
-    let finished = expectation(description: "first close uncertainty preserved")
-    onMain {
-      registry.launch(id: "uncertain", create: {
-        IOSVaultRetirementFlow(id: "uncertain", gate: gate, applicationActive: { true }, foreground: { true }, presentationCurrent: { true },
-          prepare: { removal in let prepared = try coordinator.prepareRetirement(removal); held = prepared; return prepared },
-          perform: { try coordinator.performRetirement($0, prepared: $1) }, finalize: { try coordinator.confirmRetirement($0) }, present: { confirm, _ in confirm() }, disable: {}, dismiss: { $0(.success(())) },
-          authenticate: { reply in reply(.succeeded); return {} })
-      }) { XCTAssertEqual($0.failure, .storage); XCTAssertNotNil(held); finished.fulfill() }
-    }
-    wait(for: [finished], timeout: 8)
-    XCTAssertEqual(closes, 1); XCTAssertNotNil(held); XCTAssertTrue(gate.hasCleanupFault)
-    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence", "key-absence"])
-    XCTAssertFalse(try marker.read())
-    onMain { registry.cancel(id: "uncertain") { XCTAssertEqual($0.failure, .storage) } }
-    XCTAssertEqual(closes, 1); XCTAssertNotNil(held)
-  }
-
-  func testCommittedRetirementRealWorkerDrainsAcrossBackgroundBeforeDismissalAndReply() {
-    let keychain = RemovalKeychain(), expected = SyntheticVaultExpectations(present: true), sessions = FaultVaultSessions()
-    let gate = IOSVaultStorageGate()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: expected, storageGate: gate, sessions: sessions)
-    let entered = expectation(description: "actual irreversible worker entered"), ready = expectation(description: "worker drained before dismissal")
-    let finished = expectation(description: "original launch replied"), joined = expectation(description: "exact cancel joined commit")
-    let release = DispatchSemaphore(value: 0)
-    keychain.onDelete = { entered.fulfill(); XCTAssertEqual(release.wait(timeout: .now() + 8), .success) }
-    var active = true, flow: IOSVaultRetirementFlow!
-    var dismiss: ((Result<Void, IOSVaultFailure>) -> Void)?
-    onMain {
-      coordinator.didBecomeActive()
-      flow = IOSVaultRetirementFlow(id: "committed", gate: gate, applicationActive: { true }, foreground: { active }, presentationCurrent: { true },
-        prepare: { try coordinator.prepareRetirement($0) }, perform: { try coordinator.performRetirement($0, prepared: $1) }, finalize: { try coordinator.confirmRetirement($0) },
-        present: { confirm, _ in confirm() }, disable: {}, dismiss: { dismiss = $0; ready.fulfill() },
-        authenticate: { reply in reply(.succeeded); return {} })
-      flow.start { result in
-        XCTAssertEqual(try? result.get(), .removed); self.expectRemovalBlocked(gate, by: .busy); finished.fulfill()
-      }
-    }
-    wait(for: [entered], timeout: 8)
-    onMain {
-      active = false; coordinator.didEnterBackground()
-      flow.cancel { result in XCTAssertEqual(try? result.get(), .removed); self.expectRemovalBlocked(gate, by: .busy); joined.fulfill() }
-      self.expectRemovalBlocked(gate, by: .busy); XCTAssertNil(dismiss)
-      XCTAssertFalse(coordinator.hasCleanupFault); XCTAssertEqual(sessions.resets, 1)
-    }
-    release.signal(); wait(for: [ready], timeout: 8)
-    onMain {
-      self.expectRemovalBlocked(gate, by: .busy); XCTAssertFalse(expected.present)
-      let completion = dismiss; dismiss = nil; completion?(.success(()))
-    }
-    wait(for: [finished, joined], timeout: 8)
-    XCTAssertFalse(gate.hasCleanupFault); XCTAssertEqual(sessions.resets, 1)
-    let replacement = try! gate.reserveOwner(); replacement.close()
   }
 
   private func genericCall(_ messenger: NativeBridgeTestMessenger, _ command: [String: Any]) -> Any? {
@@ -3147,6 +3071,11 @@ final class VaultTests: XCTestCase {
     marker.onRemoval = { entered.fulfill(); _ = drain.wait(timeout: .now() + 8) }
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
     onMain {
+      coordinator.installSelectedReauthorization { _, completion in
+        completion(.failure(.custodyMissing))
+      }
+    }
+    onMain {
       coordinator.didBecomeActive()
       coordinator.removeConfirmedVault { result in
         XCTAssertNil(result.failure); XCTAssertFalse(coordinator.isBusy); finished.fulfill()
@@ -3614,7 +3543,7 @@ final class VaultTests: XCTestCase {
     keychain.protectedCopyFailure = errSecAuthFailed
     let denied = expectation(description: "credential denial is retryable")
     submitPassphrase(coordinator, first: "same", confirmation: "same") { result in
-      XCTAssertEqual(result.failure, .authenticationFailed); denied.fulfill()
+      XCTAssertEqual(result.failure, .denied); denied.fulfill()
     }
     wait(for: [denied], timeout: 8)
     XCTAssertTrue(coordinator.isBusy)
@@ -3628,7 +3557,9 @@ final class VaultTests: XCTestCase {
     wait(for: [opened], timeout: 8)
     let retryReads = keychain.readPolicies.dropFirst(baselineReads)
     XCTAssertEqual(retryReads.count, 2)
-    XCTAssertEqual(Set(retryReads.map { ObjectIdentifier($0.context) }).count, 2)
+    XCTAssertTrue(retryReads.allSatisfy {
+      !$0.hasAuthenticationContext && !$0.hasAccessControl
+    })
     XCTAssertEqual(sessions.passphraseBegins, 1)
     XCTAssertEqual(sessions.passphraseSubmits, 1)
     XCTAssertEqual(sessions.passphrasePrepares, 1)
@@ -3657,7 +3588,7 @@ final class VaultTests: XCTestCase {
     }
     let denied = expectation(description: "first attempt becomes retry-ready")
     submitPassphrase(coordinator, first: "same", confirmation: "same") { result in
-      XCTAssertEqual(result.failure, .authenticationFailed); denied.fulfill()
+      XCTAssertEqual(result.failure, .denied); denied.fulfill()
     }
     wait(for: [denied], timeout: 8)
     XCTAssertEqual(attemptDeliveries.count, 1)
@@ -3808,7 +3739,7 @@ final class VaultTests: XCTestCase {
     submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in }
     wait(for: [reading], timeout: 8)
     onMain {
-      XCTAssertTrue(coordinator.willResignActive(allowIdleReset: false))
+      coordinator.willResignActive(allowIdleReset: false)
       coordinator.didEnterBackground(allowIdleReset: false)
       coordinator.cancelPassphrase(id: "passphrase") { result in
         XCTAssertEqual(try? result.get(), true)
@@ -3866,7 +3797,7 @@ final class VaultTests: XCTestCase {
     beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
     submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in }
     wait(for: [opened], timeout: 8)
-    onMain { XCTAssertFalse(coordinator.willResignActive(allowIdleReset: false)) }
+    onMain { coordinator.willResignActive(allowIdleReset: false) }
     awaitCleanup(coordinator)
     onMain {
       XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase)
@@ -4490,9 +4421,8 @@ final class VaultTests: XCTestCase {
       XCTAssertNil(words.wordIndex(at: 0)); XCTAssertFalse(coordinator.isBusy)
     }
     let phraseReads = keychain.readPolicies.dropFirst(setupReads)
-    XCTAssertEqual(Set(phraseReads.map { ObjectIdentifier($0.context) }).count, 2)
     XCTAssertTrue(phraseReads.allSatisfy {
-      !$0.noninteractive && $0.reuse == 0 && $0.reason == "Authenticate to view your recovery words."
+      !$0.hasAuthenticationContext && !$0.hasAccessControl
     })
     XCTAssertEqual(sessions.phraseBegins, 2); XCTAssertEqual(sessions.phraseWrites, 2)
     XCTAssertEqual(sessions.begins, 0); XCTAssertEqual(sessions.resets, 0)
@@ -4509,6 +4439,7 @@ final class VaultTests: XCTestCase {
       testKeychain: SyntheticVaultKeychain(),
       testExpectations: SyntheticVaultExpectations(),
       sessions: sessions, testMultiWallet: store)
+    installFixedSelectedReauthorization(on: coordinator, store: store)
     onMain { coordinator.didBecomeActive() }
 
     XCTAssertEqual(vault_viewing_status(), 0)
@@ -4551,8 +4482,7 @@ final class VaultTests: XCTestCase {
       testExpectations: SyntheticVaultExpectations(),
       admission: admission, sessions: sessions, testMultiWallet: store)
     let bridge = NativeBridge(
-      testVault: coordinator, admission: admission,
-      testWalletAuthenticationAvailable: { true }, testMultiWallet: store)
+      testVault: coordinator, admission: admission, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
     try onMain {
@@ -4612,13 +4542,39 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(vault_viewing_status(), 0)
     XCTAssertEqual(keychain.readPolicies.count, readsBeforeUnlock + 1)
 
-    let words = try XCTUnwrap(revealPhrase(coordinator))
+    let phraseAuthorized = expectation(description: "selected phrase reauthorization completed")
+    var revealedWords: IOSPhraseWords?
+    onMain {
+      coordinator.revealPhrase(id: "phrase", conceal: { _ in }) { result in
+        XCTAssertNil(result.failure)
+        revealedWords = try? result.get()
+        phraseAuthorized.fulfill()
+      }
+    }
+    let phrasePINShown = expectation(for: NSPredicate { _, _ in
+      var visible = false
+      self.onMain {
+        visible = presenter.presentedViewController is IOSWalletPINViewController
+      }
+      return visible
+    }, evaluatedWith: presenter)
+    wait(for: [phrasePINShown], timeout: 2)
+    onMain {
+      let controller = presenter.presentedViewController as! IOSWalletPINViewController
+      for digit in 1...6 {
+        NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }
+          .first { $0.title(for: .normal) == String(digit) }?
+          .sendActions(for: .touchUpInside)
+      }
+    }
+    wait(for: [phraseAuthorized], timeout: 8)
+    let words = try XCTUnwrap(revealedWords)
     XCTAssertEqual(words.wordIndex(at: 23), 102)
     closePhrase(coordinator)
     XCTAssertEqual(vault_viewing_status(), 0)
     XCTAssertEqual(store.observation().state, .locked)
     XCTAssertEqual(vault_viewing_status(), 0)
-    XCTAssertEqual(keychain.readPolicies.count, readsBeforeUnlock + 2)
+    XCTAssertEqual(keychain.readPolicies.count, readsBeforeUnlock + 3)
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertFalse(coordinator.hasCleanupFault)
     XCTAssertEqual(sessions.resets, 0)
@@ -4733,7 +4689,7 @@ final class VaultTests: XCTestCase {
     }
     onMain { coordinator.didBecomeActive() }
     keychain.protectedCopyFailure = errSecAuthFailed
-    XCTAssertNil(revealPhrase(coordinator, expected: .authenticationFailed))
+    XCTAssertNil(revealPhrase(coordinator, expected: .denied))
     XCTAssertFalse(coordinator.isBusy); XCTAssertFalse(coordinator.hasCleanupFault)
     XCTAssertEqual(sessions.phraseWrites, 0); XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
     keychain.protectedCopyFailure = nil
@@ -4765,7 +4721,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
   }
 
-  func testPhraseExpectedAuthenticationHandoffWaitsForActiveDelivery() throws {
+  func testPhraseInactiveDuringRootReadCancelsAndDrainsBeforeReactivation() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
     defer {
@@ -4773,24 +4729,30 @@ final class VaultTests: XCTestCase {
       try? FileManager.default.removeItem(at: directory)
     }
     onMain { coordinator.didBecomeActive() }
-    let reading = expectation(description: "fresh key access"), computed = expectation(description: "word derivation done")
-    let resume = DispatchSemaphore(value: 0), delivered = expectation(description: "active native delivery")
+    let reading = expectation(description: "fresh key access")
+    let resume = DispatchSemaphore(value: 0)
+    let cancelled = expectation(description: "inactive read cancelled")
     keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
-    sessions.afterPhraseWrite = { computed.fulfill() }
     var deliveries = 0
     onMain { coordinator.revealPhrase(id: "phrase", conceal: { _ in }) { result in
-      XCTAssertNil(result.failure); deliveries += 1; delivered.fulfill()
+      XCTAssertEqual(result.failure, .phraseInterrupted)
+      deliveries += 1
+      cancelled.fulfill()
     } }
     wait(for: [reading], timeout: 8)
-    onMain { XCTAssertTrue(coordinator.willResignActive(allowIdleReset: false)) }
-    resume.signal(); wait(for: [computed], timeout: 8)
-    onMain { XCTAssertEqual(deliveries, 0); coordinator.didBecomeActive() }
-    wait(for: [delivered], timeout: 8)
-    closePhrase(coordinator)
-    XCTAssertEqual(deliveries, 1); XCTAssertEqual(sessions.resets, 0)
+    onMain { coordinator.willResignActive(allowIdleReset: false) }
+    resume.signal()
+    wait(for: [cancelled], timeout: 8)
+    awaitCleanup(coordinator)
+    onMain { coordinator.didBecomeActive() }
+    XCTAssertEqual(deliveries, 1)
+    XCTAssertEqual(sessions.phraseWrites, 0)
+    XCTAssertEqual(sessions.cancellations, 1)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+    XCTAssertEqual(sessions.resets, 0)
   }
 
-  func testPhraseAuthenticationSurvivesDuplicateInactiveAndActiveCallbacks() throws {
+  func testPhraseDuplicateInactiveCallbacksCancelOnceAndCleanup() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
     defer {
@@ -4800,48 +4762,40 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
 
     let reading = expectation(description: "protected read is in flight")
-    let computed = expectation(description: "native phrase is ready while inactive")
-    let delivered = expectation(description: "phrase delivers once after active callbacks")
+    let cancelled = expectation(description: "phrase cancels once")
     let resume = DispatchSemaphore(value: 0)
     let diagnostics = IOSPhraseDiagnosticTrace()
     keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
-    sessions.afterPhraseWrite = { computed.fulfill() }
     var deliveries = 0
-    var words: IOSPhraseWords?
     onMain {
       coordinator.revealPhrase(
         id: "phrase", conceal: { _ in },
         diagnostics: diagnostics
       ) { result in
-        XCTAssertNil(result.failure)
-        words = try? result.get()
+        XCTAssertEqual(result.failure, .phraseInterrupted)
         deliveries += 1
-        delivered.fulfill()
+        cancelled.fulfill()
       }
     }
 
     wait(for: [reading], timeout: 8)
     onMain {
-      XCTAssertTrue(coordinator.willResignActive(allowIdleReset: false))
-      XCTAssertTrue(coordinator.willResignActive(allowIdleReset: false))
+      coordinator.willResignActive(allowIdleReset: false)
+      coordinator.willResignActive(allowIdleReset: false)
     }
     resume.signal()
-    wait(for: [computed], timeout: 8)
+    wait(for: [cancelled], timeout: 8)
+    awaitCleanup(coordinator)
     onMain {
-      XCTAssertEqual(deliveries, 0)
       coordinator.didBecomeActive()
       coordinator.didBecomeActive()
     }
-    wait(for: [delivered], timeout: 8)
     XCTAssertEqual(deliveries, 1)
-    XCTAssertEqual(words?.wordIndex(at: 0), 0)
-    XCTAssertEqual(words?.wordIndex(at: 23), 102)
-    XCTAssertNil(diagnostics.wire)
-    closePhrase(coordinator)
-    XCTAssertNil(words?.wordIndex(at: 0))
+    XCTAssertNotNil(diagnostics.wire)
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertFalse(coordinator.hasCleanupFault)
-    XCTAssertEqual(sessions.phraseWrites, 1)
+    XCTAssertEqual(sessions.phraseWrites, 0)
+    XCTAssertEqual(sessions.cancellations, 1)
     XCTAssertEqual(sessions.resets, 0)
     XCTAssertEqual(vault_viewing_status(), 0)
   }
@@ -4896,10 +4850,10 @@ final class VaultTests: XCTestCase {
     let diagnostics = IOSPhraseDiagnosticTrace()
 
     XCTAssertNil(revealPhrase(
-      coordinator, expected: .authenticationFailed, diagnostics: diagnostics))
+      coordinator, expected: .denied, diagnostics: diagnostics))
     XCTAssertEqual(diagnostics.wire?["version"] as? Int, 1)
     XCTAssertEqual(diagnostics.wire?["phase"] as? String, "protected-read")
-    XCTAssertEqual(diagnostics.wire?["reason"] as? String, "auth-failed")
+    XCTAssertEqual(diagnostics.wire?["reason"] as? String, "denied")
     XCTAssertNil(diagnostics.wire?["osStatus"])
     XCTAssertNil(diagnostics.wire?["nativeStatus"])
     XCTAssertEqual(sessions.phraseWrites, 0,
@@ -5146,12 +5100,12 @@ final class VaultTests: XCTestCase {
       }
       wait(for: [done], timeout: 8)
       XCTAssertGreaterThanOrEqual(checks, captureCheck); XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
-      XCTAssertEqual(keychain.readPolicies.count, setupReads + 1)
+      XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
       onMain { window.isHidden = true; previous?.makeKey() }
     }
   }
 
-  func testPhraseCaptureUnknownDuringProtectedReadStaysShieldedUntilSafe() throws {
+  func testPhraseCaptureUnknownDuringRootReadStaysShieldedUntilSafe() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
     defer {
@@ -5161,10 +5115,19 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
     let setupReads = keychain.readPolicies.count
     let reading = expectation(description: "protected copy blocked")
+    let rendered = expectation(description: "phrase derivation finished")
     let resume = DispatchSemaphore(value: 0)
     let focused = expectation(description: "words focused after capture becomes safe")
     let done = expectation(description: "exact phrase owner closed")
-    keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+    var rootReads = 0
+    keychain.onCopy = {
+      rootReads += 1
+      if rootReads == 2 {
+        reading.fulfill()
+        _ = resume.wait(timeout: .now() + 8)
+      }
+    }
+    sessions.afterPhraseWrite = { rendered.fulfill() }
     var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
     var capture = IOSPhraseViewController.CaptureState.safe
     var focusCount = 0
@@ -5194,7 +5157,7 @@ final class VaultTests: XCTestCase {
     }
     wait(for: [reading], timeout: 8)
     onMain {
-      XCTAssertTrue(coordinator.phrasePresentationState(id: "phrase-capture-wait").protectedRead)
+      XCTAssertTrue(coordinator.phrasePresentationIsCurrent(id: "phrase-capture-wait"))
       capture = .unknown
       controller.testCaptureChanged()
       XCTAssertTrue(controller.testShieldVisible)
@@ -5202,15 +5165,7 @@ final class VaultTests: XCTestCase {
         .allSatisfy { $0.accessibilityLabel?.hasPrefix("Recovery word ") != true })
     }
     resume.signal()
-    let readFinished = expectation(for: NSPredicate { _, _ in
-      var finished = false
-      self.onMain {
-        let state = coordinator.phrasePresentationState(id: "phrase-capture-wait")
-        finished = state.current && !state.protectedRead
-      }
-      return finished
-    }, evaluatedWith: controller)
-    wait(for: [readFinished], timeout: 8)
+    wait(for: [rendered], timeout: 8)
     onMain {
       XCTAssertTrue(controller.testShieldVisible)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
@@ -5231,11 +5186,11 @@ final class VaultTests: XCTestCase {
     }
     wait(for: [done], timeout: 8)
     XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 1)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
     onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
   }
 
-  func testPhraseOwnerInvalidationWhileCaptureUnknownRetiresBeforeDisplay() throws {
+  func testPhraseOwnerInvalidationAfterRootReadRetiresBeforeDisplay() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
     defer {
@@ -5245,11 +5200,20 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
     let setupReads = keychain.readPolicies.count
     let reading = expectation(description: "protected copy blocked")
+    let rendered = expectation(description: "phrase derivation finished")
     let resume = DispatchSemaphore(value: 0)
     let neverFocused = expectation(description: "invalidated words never focused")
     neverFocused.isInverted = true
     let done = expectation(description: "invalidated phrase owner retired")
-    keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+    var rootReads = 0
+    keychain.onCopy = {
+      rootReads += 1
+      if rootReads == 2 {
+        reading.fulfill()
+        _ = resume.wait(timeout: .now() + 8)
+      }
+    }
+    sessions.afterPhraseWrite = { rendered.fulfill() }
     var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
     var capture = IOSPhraseViewController.CaptureState.safe
     let root = try coordinator.storageGate.reserveOwner()
@@ -5274,19 +5238,11 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(controller.testShieldVisible)
     }
     resume.signal()
-    let readFinished = expectation(for: NSPredicate { _, _ in
-      var finished = false
-      self.onMain {
-        let state = coordinator.phrasePresentationState(id: "phrase-owner-invalidated")
-        finished = state.current && !state.protectedRead
-      }
-      return finished
-    }, evaluatedWith: controller)
-    wait(for: [readFinished], timeout: 8)
+    wait(for: [rendered], timeout: 8)
     onMain {
       root.close()
       XCTAssertFalse(root.isCurrent)
-      XCTAssertFalse(coordinator.phrasePresentationState(id: "phrase-owner-invalidated").current)
+      XCTAssertFalse(coordinator.phrasePresentationIsCurrent(id: "phrase-owner-invalidated"))
       capture = .safe
       controller.testCaptureChanged()
       XCTAssertTrue(controller.testShieldVisible)
@@ -5297,11 +5253,11 @@ final class VaultTests: XCTestCase {
     wait(for: [neverFocused], timeout: 0.2)
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 1)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
     onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
   }
 
-  func testPhraseCaptureDetectedDuringProtectedReadCancelsAfterExactDrain() throws {
+  func testPhraseCaptureDetectedDuringRootReadCancelsAfterExactDrain() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
     defer {
@@ -5313,7 +5269,14 @@ final class VaultTests: XCTestCase {
     let reading = expectation(description: "protected copy blocked")
     let resume = DispatchSemaphore(value: 0)
     let done = expectation(description: "captured phrase read drained")
-    keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+    var rootReads = 0
+    keychain.onCopy = {
+      rootReads += 1
+      if rootReads == 2 {
+        reading.fulfill()
+        _ = resume.wait(timeout: .now() + 8)
+      }
+    }
     var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
     var capture = IOSPhraseViewController.CaptureState.safe
     onMain {
@@ -5342,11 +5305,11 @@ final class VaultTests: XCTestCase {
     wait(for: [done], timeout: 8)
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 1)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
     onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
   }
 
-  func testVisiblePhraseAlwaysCancelsOnStaleProtectedReadHandoff() throws {
+  func testVisiblePhraseAlwaysCancelsWhenAppResignsActive() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
     defer {
@@ -5377,7 +5340,8 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(controller.testShieldVisible)
       XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
         .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true }.count, 24)
-      controller.willResignActive(protectedReadHandoff: true)
+      coordinator.willResignActive(allowIdleReset: false)
+      controller.willResignActive()
       XCTAssertTrue(controller.testShieldVisible)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
         .allSatisfy { $0.accessibilityLabel?.hasPrefix("Recovery word ") != true && $0.accessibilityValue == nil })
@@ -5385,7 +5349,7 @@ final class VaultTests: XCTestCase {
     wait(for: [done], timeout: 8)
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 1)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
     onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
   }
 
@@ -5417,7 +5381,7 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(result.failure, .recoveryScreenshotExposure)
         XCTAssertTrue(controller.testShieldVisible)
         XCTAssertFalse(disabled)
-        XCTAssertFalse(coordinator.phrasePresentationState(id: "phrase-screenshot").current)
+        XCTAssertFalse(coordinator.phrasePresentationIsCurrent(id: "phrase-screenshot"))
         XCTAssertFalse(coordinator.isBusy)
         done.fulfill()
       }
@@ -5434,7 +5398,7 @@ final class VaultTests: XCTestCase {
       NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
       XCTAssertTrue(controller.testShieldVisible)
       XCTAssertFalse(disabled)
-      XCTAssertFalse(coordinator.phrasePresentationState(id: "phrase-screenshot").current)
+      XCTAssertFalse(coordinator.phrasePresentationIsCurrent(id: "phrase-screenshot"))
       XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
         .allSatisfy { $0.accessibilityLabel?.hasPrefix("Recovery word ") != true && $0.accessibilityValue == nil })
       NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
@@ -5444,7 +5408,7 @@ final class VaultTests: XCTestCase {
     wait(for: [done], timeout: 8)
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 1)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
     onMain {
       XCTAssertEqual(completions, 1)
       window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
@@ -5518,7 +5482,7 @@ final class VaultTests: XCTestCase {
         XCTAssertTrue(phrase.testShieldVisible)
         XCTAssertTrue(bridge.hasPhrasePresentation)
         XCTAssertTrue(coordinator.isBusy)
-        XCTAssertTrue(coordinator.phrasePresentationState(id: id).protectedRead)
+        XCTAssertTrue(coordinator.phrasePresentationIsCurrent(id: id))
         XCTAssertEqual(completions, 0)
         XCTAssertEqual(sessions.cancellations, 0)
         XCTAssertNil(window.viewWithTag(0x5345414C), "A non-exposure screenshot must not strand a scene cover")
@@ -5544,7 +5508,7 @@ final class VaultTests: XCTestCase {
         // Both production observers are registered; do not call either handler directly.
         NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
         XCTAssertTrue(phrase.testShieldVisible)
-        XCTAssertFalse(coordinator.phrasePresentationState(id: id).current)
+        XCTAssertFalse(coordinator.phrasePresentationIsCurrent(id: id))
         XCTAssertTrue(NativeRecoveryTestUI.descendants(phrase.view).allSatisfy {
           $0.accessibilityLabel?.hasPrefix("Recovery word ") != true && $0.accessibilityValue == nil
         })
@@ -5805,7 +5769,7 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(owner.hasOwner); XCTAssertEqual(sessions.resets, 0)
   }
 
-  func testAddressResignOutsideOSAuthenticationCancelsViewingOperation() {
+  func testAddressResignActiveCancelsViewingOperation() {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
     let processed = expectation(description: "address native derivation paused before delivery")
     let resume = DispatchSemaphore(value: 0)
@@ -5822,9 +5786,8 @@ final class VaultTests: XCTestCase {
     wait(for: [processed], timeout: 8)
     onMain {
       active = false
-      let handoff = coordinator.willResignActive(allowIdleReset: false)
-      XCTAssertFalse(handoff)
-      owner.interrupt(protectedReadHandoff: handoff)
+      coordinator.willResignActive(allowIdleReset: false)
+      owner.interrupt()
     }
     resume.signal(); wait(for: [delivered], timeout: 8)
     acknowledgeAddress(owner)
@@ -6701,22 +6664,15 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(owner.isBusy)
   }
 
-  func testAuthenticationHandoffIsLimitedToProtectedReadAndNeverBackground() {
+  func testInactiveAlwaysCancelsPendingSecretWorkAndAllowsReplacement() {
     let lifetime = IOSVaultLifetime()
     lifetime.didBecomeActive()
     let first = lifetime.reserve()!
-    XCTAssertTrue(lifetime.beginProtectedRead(first))
-    XCTAssertTrue(lifetime.willResignActive())
-    lifetime.endProtectedRead(first)
-    XCTAssertTrue(lifetime.isCurrent(first))
-    XCTAssertFalse(lifetime.finishIfActive(first))
-    // Another interruption after the OS read returned must cancel this intent.
-    XCTAssertFalse(lifetime.willResignActive())
+    lifetime.willResignActive()
     XCTAssertFalse(lifetime.isCurrent(first))
+    XCTAssertFalse(lifetime.finishIfActive(first))
     lifetime.didBecomeActive()
     let second = lifetime.reserve()!
-    XCTAssertTrue(lifetime.beginProtectedRead(second))
-    XCTAssertTrue(lifetime.willResignActive())
     lifetime.didEnterBackground()
     XCTAssertFalse(lifetime.isCurrent(second))
     lifetime.didBecomeActive()
@@ -6730,7 +6686,7 @@ final class VaultTests: XCTestCase {
     let lifetime = IOSVaultLifetime()
     lifetime.didBecomeActive()
     let old = lifetime.reserve()!
-    XCTAssertFalse(lifetime.willResignActive())
+    lifetime.willResignActive()
     var commits = 0
     XCTAssertNil(lifetime.commitIfActive(old) { commits += 1 })
     lifetime.didBecomeActive()
@@ -7039,7 +6995,7 @@ final class VaultTests: XCTestCase {
     onMain {
       XCTAssertEqual(
         coordinator.classifyInventory(observation).failure,
-        .authenticationRequired)
+        .unavailable)
     }
     XCTAssertEqual(keychain.readPolicies.count, protectedReads,
       "Cold classification must not start a Root64 protected read")
@@ -7083,8 +7039,7 @@ final class VaultTests: XCTestCase {
       testExpectations: SyntheticVaultExpectations(),
       admission: admission, sessions: sessions, testMultiWallet: store)
     let bridge = NativeBridge(
-      testVault: coordinator, admission: admission,
-      testWalletAuthenticationAvailable: { true }, testMultiWallet: store)
+      testVault: coordinator, admission: admission, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
     try onMain {
@@ -7229,8 +7184,7 @@ final class VaultTests: XCTestCase {
       testExpectations: SyntheticVaultExpectations(),
       admission: admission, sessions: sessions, testMultiWallet: store)
     let bridge = NativeBridge(
-      testVault: coordinator, admission: admission,
-      testWalletAuthenticationAvailable: { true }, testMultiWallet: store)
+      testVault: coordinator, admission: admission, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     onMain {
       bridge.configure(messenger: messenger, presenter: { nil })
@@ -7266,7 +7220,7 @@ final class VaultTests: XCTestCase {
     onMain {
       XCTAssertEqual(
         coordinator.classifyInventory(IOSVaultInventoryObservation(.locked)).failure,
-        .authenticationRequired)
+        .unavailable)
     }
   }
 
@@ -7336,7 +7290,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(Set(IOSVaultInventory.empty.wire.keys), ["version", "state"])
   }
 
-  func testDeliberateInventoryAuthenticatesOnlyAttributesAndClosesItsExactOwner() {
+  func testDeliberateInventoryUsesNoACLRootAndClosesItsExactOwner() {
     let fixture: (IOSMultiWalletStore, SyntheticWalletRootKeychain, URL)
     do { fixture = try actualMultiWalletStore() }
     catch { XCTFail("Failed to create actual multi-wallet fixture: \(error)"); return }
@@ -7411,14 +7365,12 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(keychain.protectedQueryFlags.last?.data, true)
     XCTAssertEqual(keychain.protectedQueryFlags.last?.reference, false)
     XCTAssertEqual(keychain.protectedQueryFlags.last?.persistentReference, false)
-    for policy in keychain.readPolicies.dropFirst(setupReads) {
-      var error: NSError?
-      XCTAssertFalse(policy.context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
-      XCTAssertEqual(error?.code, LAError.invalidContext.rawValue)
-    }
+    XCTAssertTrue(keychain.readPolicies.dropFirst(setupReads).allSatisfy {
+      !$0.hasAuthenticationContext && !$0.hasAccessControl
+    })
   }
 
-  func testInventoryAuthenticationWaitsForForegroundWithoutStartingAnotherQuery() {
+  func testInventoryReadSurvivesInactiveWithoutStartingAnotherQuery() {
     let fixture: (IOSMultiWalletStore, SyntheticWalletRootKeychain, URL)
     do { fixture = try actualMultiWalletStore() }
     catch { XCTFail("Failed to create actual multi-wallet fixture: \(error)"); return }
@@ -7457,7 +7409,7 @@ final class VaultTests: XCTestCase {
         previous?.makeKey()
       }
     }
-    let inspected = expectation(description: "Root64 read entered authentication inactivity")
+    let inspected = expectation(description: "Root64 read entered transient inactivity")
     let finished = expectation(description: "vaultInspect published after foreground return")
     let resume = DispatchSemaphore(value: 0)
     defer { resume.signal() }
@@ -7505,7 +7457,7 @@ final class VaultTests: XCTestCase {
     XCTAssertNoThrow(try gate.acquireObservation().close())
   }
 
-  func testAuthenticatedInventoryRetriesCancellationAndDenialBeforeCleanup() {
+  func testAuthenticatedInventoryKeepsRootReadCancellationAndDenialTerminal() {
     for (status, label): (OSStatus, String) in [
       (errSecUserCanceled, "cancelled"),
       (errSecAuthFailed, "failed"),
@@ -7543,7 +7495,7 @@ final class VaultTests: XCTestCase {
         bridge.didBecomeActive()
       }
 
-      let finished = expectation(description: "current Root64 provider retry succeeded after \(label)")
+      let finished = expectation(description: "current Root64 provider returned terminal \(label)")
       var response: Any?
       var responseCount = 0
       onMain {
@@ -7570,52 +7522,23 @@ final class VaultTests: XCTestCase {
             .sendActions(for: .touchUpInside)
         }
       }
-      let retryShown = expectation(for: NSPredicate { _, _ in
-        var visible = false
-        self.onMain {
-          let current = presenter.presentedViewController as? IOSWalletPINViewController
-          visible = current != nil && current !== firstController
-        }
-        return visible
-      }, evaluatedWith: presenter)
-      wait(for: [retryShown], timeout: 8)
-
-      XCTAssertNil(response, "Authentication \(label) must not publish a terminal reply")
-      XCTAssertEqual(responseCount, 0)
-      XCTAssertEqual(keychain.readPolicies.count, readsBefore + 1)
-      XCTAssertEqual(keychain.readPolicies.last?.noninteractive, false)
-      XCTAssertEqual(keychain.readPolicies.last?.reuse, 0)
-      XCTAssertThrowsError(try store.selectedPresentation(),
-        "A cancelled or denied Root64 read must leave no selected wallet")
-      XCTAssertThrowsError(try gate.acquireObservation()) { error in
-        XCTAssertEqual(error as? IOSVaultFailure, .busy,
-          "The retry keypad must retain the exact storage owner")
-      }
-      if let context = keychain.readPolicies.last?.context {
-        var error: NSError?
-        XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
-        XCTAssertEqual(error?.code, LAError.invalidContext.rawValue)
-      }
-
-      keychain.protectedCopyFailure = nil
-      onMain {
-        let controller = presenter.presentedViewController as! IOSWalletPINViewController
-        for digit in 1...6 {
-          NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }
-            .first { $0.title(for: .normal) == String(digit) }?
-            .sendActions(for: .touchUpInside)
-        }
-      }
       wait(for: [finished], timeout: 8)
 
-      let opened = response as? [String: Any]
       XCTAssertEqual(responseCount, 1)
-      XCTAssertEqual(opened?["version"] as? Int, 2)
-      XCTAssertEqual(opened?["status"] as? String, "opened")
-      XCTAssertEqual(keychain.readPolicies.count, readsBefore + 2)
-      XCTAssertNoThrow(try store.selectedPresentation())
+      if status == errSecUserCanceled {
+        XCTAssertEqual((response as? [String: Any])?["status"] as? String, "cancelled")
+      } else {
+        XCTAssertEqual((response as? FlutterError)?.code, IOSVaultFailure.denied.channelCode)
+      }
+      XCTAssertEqual(keychain.readPolicies.count, readsBefore + 1)
+      XCTAssertEqual(keychain.readPolicies.last?.hasAuthenticationContext, false)
+      XCTAssertEqual(keychain.readPolicies.last?.hasAccessControl, false)
+      XCTAssertThrowsError(try store.selectedPresentation(),
+        "A cancelled or denied Root64 read must leave no selected wallet")
+      XCTAssertNil(firstController.presentingViewController,
+        "A Root64 read failure must not present a second PIN keypad")
       do { let observation = try gate.acquireObservation(); observation.close() }
-      catch { XCTFail("Successful retry did not release storage admission: \(error)") }
+      catch { XCTFail("Terminal Root64 failure did not release storage admission: \(error)") }
       onMain {
         window.isHidden = true
         window.rootViewController = nil
@@ -7651,13 +7574,11 @@ final class VaultTests: XCTestCase {
       admission: admission, storageGate: gate, sessions: sessions)
     var observation = IOSVaultInventoryObservation(.empty)
     var ready = false
-    var authenticationAvailable = true
     var presenterRequests = 0
     let bridge = NativeBridge(
       testVault: coordinator, admission: admission,
       testInventoryObservation: { observation },
-      testSelectedWalletReady: { ready },
-      testWalletAuthenticationAvailable: { authenticationAvailable })
+      testSelectedWalletReady: { ready })
     let messenger = NativeBridgeTestMessenger()
     onMain {
       bridge.configure(messenger: messenger, presenter: {
@@ -7697,18 +7618,6 @@ final class VaultTests: XCTestCase {
       "Unavailable authentication or key storage must not open the PIN keypad")
 
     observation = IOSVaultInventoryObservation(.locked, recoveryEligible: true)
-    authenticationAvailable = false
-    let authenticationUnavailable = bridgeCall(
-      messenger, "vaultInspect", ["version": 2]) as? FlutterError
-    XCTAssertEqual(authenticationUnavailable?.message,
-      "Vault authentication is unavailable now.")
-    XCTAssertEqual(
-      authenticationUnavailable?.code, "vault_authentication_unavailable")
-    XCTAssertNil(authenticationUnavailable?.details)
-    XCTAssertEqual(presenterRequests, 0,
-      "An occupied store without device authentication must not open the PIN keypad")
-
-    authenticationAvailable = true
     ready = true
     sessions.passphraseStatusOverride = {
       VaultPassphraseContextStateResult(status: 0, kind: 1)
@@ -7738,13 +7647,8 @@ final class VaultTests: XCTestCase {
       testKeychain: SyntheticVaultKeychain(),
       testExpectations: SyntheticVaultExpectations(),
       admission: admission, testMultiWallet: store)
-    var authenticationChecks = 0
     let bridge = NativeBridge(
-      testVault: coordinator, admission: admission,
-      testWalletAuthenticationAvailable: {
-        authenticationChecks += 1
-        return true
-      }, testMultiWallet: store)
+      testVault: coordinator, admission: admission, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     var recoveryPINs: [IOSWalletPINViewController] = []
     var bridgePresenterRequests = 0
@@ -7830,8 +7734,6 @@ final class VaultTests: XCTestCase {
       "locked")
     XCTAssertEqual(recoveryPINs.count, 2,
       "Inspecting the selected wallet must not present another numeric PIN")
-    XCTAssertEqual(authenticationChecks, 0,
-      "The already-selected OPENED path must not ask device authentication availability")
     XCTAssertEqual(bridgePresenterRequests, 0,
       "The already-selected OPENED path must not request an unlock presenter")
     XCTAssertEqual(rootKeychain.readPolicies.count, protectedReadsAfterSetup,
@@ -7847,8 +7749,7 @@ final class VaultTests: XCTestCase {
       testVault: coordinator, admission: admission,
       testInventoryObservation: {
         IOSVaultInventoryObservation(.locked, recoveryEligible: true)
-      }, testSelectedWalletReady: { false },
-      testWalletAuthenticationAvailable: { true })
+      }, testSelectedWalletReady: { false })
     let messenger = NativeBridgeTestMessenger()
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
     try onMain {
@@ -8316,7 +8217,7 @@ final class VaultTests: XCTestCase {
       testVault: coordinator, admission: admission,
       testInventoryObservation: {
         IOSVaultInventoryObservation(.locked, recoveryEligible: true)
-      }, testWalletAuthenticationAvailable: { true }, testMultiWallet: store)
+      }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
     try onMain {
@@ -8537,6 +8438,13 @@ final class VaultTests: XCTestCase {
       XCTAssertNil(revealPhrase(coordinator, expected: .custodyCorrupt))
       XCTAssertEqual(keychain.readPolicies.count, setupReads,
         "Malformed document metadata must fail before Root64 authentication")
+      onMain {
+        XCTAssertEqual(
+          coordinator.classifyInventory(IOSVaultInventoryObservation(.locked)).failure,
+          .unavailable)
+      }
+      XCTAssertNil(scan(coordinator, expected: .unavailable),
+        "A corrupt selected-wallet document must invalidate the process viewing state")
       XCTAssertEqual(chmod(document.path, 0o600), 0)
     }
 
@@ -8571,10 +8479,10 @@ final class VaultTests: XCTestCase {
         keychain.onCopy = nil
         keychain.replaceSyntheticRecord(nil)
       }
-      let words = try XCTUnwrap(revealPhrase(coordinator))
-      closePhrase(coordinator)
-      XCTAssertNil(words.wordIndex(at: 0))
-      XCTAssertNil(revealPhrase(coordinator, expected: .custodyMissing))
+      XCTAssertNil(revealPhrase(coordinator, expected: .custodyMissing),
+        "C2 may authenticate the original Root64, but the protected read must reject its disappearance")
+      XCTAssertNil(revealPhrase(coordinator, expected: .cancelled),
+        "The first missing-Root failure invalidates viewing before another phrase owner can begin")
       XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
       XCTAssertNil(keychain.syntheticRecord(),
         "A disappearing Root64 must not be silently repaired")
@@ -9089,11 +8997,107 @@ final class VaultTests: XCTestCase {
     }
   }
 
+  func testSelectedAuthorizationCancellationReturnsTheCurrentReviewForRetry() throws {
+    let sessions = FaultVaultSessions()
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(),
+      sessions: sessions, testMultiWallet: store)
+    onMain {
+      coordinator.didBecomeActive()
+      coordinator.installSelectedReauthorization { _, completion in
+        completion(.failure(.cancelled))
+      }
+    }
+    let reviewed = reviewedSigningOperation()
+    let cancelled = expectation(description: "selected authorization cancelled")
+    onMain {
+      coordinator.finishSigning(binding: reviewed.binding, deadline: reviewed.deadline) { result in
+        XCTAssertEqual(result.failure, .cancelled)
+        cancelled.fulfill()
+      }
+    }
+    wait(for: [cancelled], timeout: 8)
+    XCTAssertEqual(sessions.begins, 0,
+      "Cancelling the keypad must not begin signing")
+
+    installFixedSelectedReauthorization(on: coordinator, store: store)
+    let retried = expectation(description: "same review signs after authorization retry")
+    onMain {
+      coordinator.finishSigning(binding: reviewed.binding, deadline: reviewed.deadline) { result in
+        XCTAssertNil(result.failure)
+        retried.fulfill()
+      }
+    }
+    wait(for: [retried], timeout: 8)
+    XCTAssertEqual(sessions.begins, 1)
+    awaitCleanup(coordinator)
+  }
+
+  func testMissingSelectedReauthorizationReturnsUnavailableWithoutAdmissionDeadlock() throws {
+    let sessions = FaultVaultSessions()
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(),
+      sessions: sessions, testMultiWallet: store)
+    onMain { coordinator.didBecomeActive() }
+
+    XCTAssertNil(revealPhrase(coordinator, expected: .unavailable))
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+
+    installFixedSelectedReauthorization(on: coordinator, store: store)
+    let words = try XCTUnwrap(revealPhrase(coordinator))
+    XCTAssertEqual(words.wordIndex(at: 23), 102)
+    closePhrase(coordinator)
+  }
+
+  func testSelectedReauthorizationDocumentCorruptionKeepsCustodyClassificationAndInvalidatesViewing() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let document = directory.appendingPathComponent("wallets.bin")
+    XCTAssertEqual(chmod(document.path, 0o644), 0)
+    defer { XCTAssertEqual(chmod(document.path, 0o600), 0) }
+
+    let reviewed = reviewedSigningOperation()
+    let rejected = expectation(description: "corrupt C2 document remains a custody failure")
+    onMain {
+      coordinator.finishSigning(binding: reviewed.binding, deadline: reviewed.deadline) { result in
+        XCTAssertEqual(result.failure, .custodyCorrupt)
+        rejected.fulfill()
+      }
+    }
+    wait(for: [rejected], timeout: 8)
+    XCTAssertEqual(sessions.begins, 0,
+      "C2 document corruption must fail before a signing lease begins")
+    onMain {
+      XCTAssertEqual(
+        coordinator.classifyInventory(IOSVaultInventoryObservation(.locked)).failure,
+        .unavailable)
+    }
+    XCTAssertNil(scan(coordinator, expected: .unavailable))
+  }
+
   func testTransientProtectedAuthenticationFailuresPreserveProcessView() {
     for (status, failure): (OSStatus, IOSVaultFailure) in [
-      (errSecUserCanceled, .authenticationCancelled),
-      (errSecAuthFailed, .authenticationFailed),
-      (errSecInteractionNotAllowed, .authenticationUnavailable),
+      (errSecUserCanceled, .cancelled),
+      (errSecAuthFailed, .denied),
+      (errSecInteractionNotAllowed, .unavailable),
     ] {
       let fixture: (IOSVaultCoordinator, SyntheticWalletRootKeychain, URL)
       do { fixture = try actualMultiWalletCoordinator(sessions: FaultVaultSessions()) }
@@ -9230,7 +9234,7 @@ final class VaultTests: XCTestCase {
     XCTAssertNotNil(revealPhrase(coordinator))
     closePhrase(coordinator)
     XCTAssertEqual(sessions.phraseWrites, 1)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 2,
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 3,
       "An ordinary protected read must remain valid after the cached return")
   }
 
@@ -9249,7 +9253,7 @@ final class VaultTests: XCTestCase {
     let stale = try store.selectionSession()
     _ = try store.updateSelectedPresentation(
       name: "Advanced session", avatar: 2, expectedSession: stale,
-      context: LAContext(), current: { true })
+      current: { true })
     XCTAssertNotEqual(try store.selectionSession(), stale)
     let originalNetwork = IOSVaultNetwork.selected
     let target: IOSVaultNetwork = originalNetwork == .mainnet ? .testnet : .mainnet
@@ -9334,9 +9338,9 @@ final class VaultTests: XCTestCase {
     XCTAssertNil(revealPhrase(coordinator, expected: .custodyMissing))
     keychain.replaceSyntheticRecord(root)
     for (status, failure): (OSStatus, IOSVaultFailure) in [
-      (errSecUserCanceled, .authenticationCancelled),
-      (errSecAuthFailed, .authenticationFailed),
-      (errSecInteractionNotAllowed, .authenticationUnavailable),
+      (errSecUserCanceled, .cancelled),
+      (errSecAuthFailed, .denied),
+      (errSecInteractionNotAllowed, .unavailable),
       (errSecDecode, .custodyCorrupt),
     ] {
       keychain.protectedCopyFailure = status
@@ -9349,7 +9353,7 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testProtectedReadHandoffWithholdsResultUntilActive() {
+  func testInactiveDuringRootReadCancelsApprovalAndSuppressesResult() {
     let sessions = FaultVaultSessions()
     let fixture: (IOSVaultCoordinator, SyntheticWalletRootKeychain, URL)
     do { fixture = try actualMultiWalletCoordinator(sessions: sessions) }
@@ -9363,37 +9367,33 @@ final class VaultTests: XCTestCase {
     let reviewed = reviewedSigningOperation()
     let setupReads = keychain.readPolicies.count
     let reading = expectation(description: "approval protected copy pending")
-    let readReturned = expectation(description: "approval protected copy returned")
+    let cancelled = expectation(description: "approval cancelled")
     let resume = DispatchSemaphore(value: 0)
     defer { resume.signal(); awaitCleanup(coordinator) }
     keychain.onCopy = {
       reading.fulfill()
       _ = resume.wait(timeout: .now() + 8)
-      DispatchQueue.main.async { readReturned.fulfill() }
     }
     var approvals = 0
-    let done = expectation(description: "approval delivered only when active")
     onMain {
       coordinator.finishSigning(binding: reviewed.binding, deadline: reviewed.deadline) { result in
-        XCTAssertNil(result.failure)
+        XCTAssertEqual(result.failure, .cancelled)
         approvals += 1
-        done.fulfill()
+        cancelled.fulfill()
       }
     }
     wait(for: [reading], timeout: 8)
-    onMain { XCTAssertTrue(coordinator.willResignActive(allowIdleReset: false)) }
+    onMain { coordinator.willResignActive(allowIdleReset: false) }
     resume.signal()
-    wait(for: [readReturned], timeout: 8)
-    XCTAssertEqual(approvals, 0)
+    wait(for: [cancelled], timeout: 8)
+    awaitCleanup(coordinator)
+    XCTAssertEqual(approvals, 1)
     XCTAssertTrue(sessions.renderedResponses.isEmpty)
     onMain { coordinator.didBecomeActive() }
-    wait(for: [done], timeout: 8)
-    XCTAssertEqual(approvals, 1)
     XCTAssertEqual(keychain.readPolicies.count, setupReads + 1)
-    XCTAssertEqual(sessions.beginResults, [0])
-    XCTAssertTrue(coordinator.isBusy)
-    discard(coordinator)
+    XCTAssertTrue(sessions.beginResults.isEmpty)
     XCTAssertFalse(coordinator.isBusy)
+    XCTAssertFalse(coordinator.hasCleanupFault)
     XCTAssertEqual(sessions.resets, 0)
   }
 
@@ -9411,8 +9411,9 @@ final class VaultTests: XCTestCase {
     let reviewed = reviewedSigningOperation()
     let setupReads = keychain.readPolicies.count
     let reading = expectation(description: "approval copy pending before background")
+    let cancelledDone = expectation(description: "late C2 result observes background cancellation")
     let resume = DispatchSemaphore(value: 0)
-    defer { resume.signal(); awaitCleanup(coordinator) }
+    defer { resume.signal() }
     keychain.onCopy = {
       reading.fulfill()
       _ = resume.wait(timeout: .now() + 8)
@@ -9422,26 +9423,37 @@ final class VaultTests: XCTestCase {
       coordinator.finishSigning(binding: reviewed.binding, deadline: reviewed.deadline) { result in
         XCTAssertEqual(result.failure, .cancelled)
         cancelled += 1
+        cancelledDone.fulfill()
       }
     }
     wait(for: [reading], timeout: 8)
     onMain {
       coordinator.didEnterBackground(allowIdleReset: false)
       coordinator.didBecomeActive()
-      XCTAssertTrue(coordinator.isBusy)
-      coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .busy) }
+      XCTAssertFalse(coordinator.isBusy,
+        "C2 authorization happens before a signing lease or coordinator operation begins")
     }
     XCTAssertEqual(cancelled, 0)
     XCTAssertEqual(sessions.resets, 0)
     keychain.onCopy = nil
     resume.signal()
-    awaitCleanup(coordinator)
+    wait(for: [cancelledDone], timeout: 8)
     XCTAssertEqual(cancelled, 1)
     XCTAssertTrue(sessions.renderedResponses.isEmpty)
+    XCTAssertTrue(sessions.beginResults.isEmpty)
+    let retried = expectation(description: "preserved review signs after background cancellation")
+    onMain {
+      coordinator.finishSigning(binding: reviewed.binding, deadline: reviewed.deadline) { result in
+        XCTAssertNil(result.failure)
+        retried.fulfill()
+      }
+    }
+    wait(for: [retried], timeout: 8)
     XCTAssertEqual(sessions.beginResults, [0])
+    awaitCleanup(coordinator)
     XCTAssertEqual(export(coordinator), currentAccountPairingDisplayFixture())
     XCTAssertEqual(cancelled, 1)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 1)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 3)
     XCTAssertEqual(sessions.resets, 0)
   }
 
@@ -9538,7 +9550,7 @@ final class VaultTests: XCTestCase {
     let value = display.withBytes { try! JSONSerialization.jsonObject(with: Data(buffer: $0)) as! [String: Any] }!
     XCTAssertEqual(value["kind"] as? String, "signingResponse")
     XCTAssertEqual(sessions.renderedResponses.count, 1)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 1)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
     onMain {
       XCTAssertTrue(coordinator.isBusy)
       coordinator.renderSigningResponse { XCTAssertEqual($0.failure, .busy) }
@@ -9668,7 +9680,7 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testNativeApprovalUsesFreshReadOneResponseAndDistinctHiddenAck() {
+  func testNativeApprovalUsesSelectedAndPayloadReadsOneResponseAndDistinctHiddenAck() {
     let sessions = FaultVaultSessions()
     let fixture: (IOSVaultCoordinator, SyntheticWalletRootKeychain, URL)
     do { fixture = try actualMultiWalletCoordinator(sessions: sessions) }
@@ -9696,7 +9708,7 @@ final class VaultTests: XCTestCase {
       owner.approve(IOSVaultReviewApproval.parse(fields)!) { XCTAssertEqual($0.failure, .busy) }
     }
     wait(for: [ready], timeout: 8)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 1)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
     XCTAssertEqual(sessions.beginResults, [0])
     XCTAssertEqual(sessions.begins, 1)
     XCTAssertEqual(sessions.renderedResponses.count, 1)
@@ -9718,7 +9730,7 @@ final class VaultTests: XCTestCase {
     attachment.name = "native-approved-signing-response.cbor"; attachment.lifetime = .keepAlways; add(attachment)
   }
 
-  func testApprovalOnlyExactProtectedReadCanSurviveInactivityAndBackgroundAlwaysRetires() {
+  func testApprovalInactiveDuringRootReadAlwaysRetiresAndDrainsOwner() {
     for background in [false, true] {
       let sessions = FaultVaultSessions()
       let fixture: (IOSVaultCoordinator, SyntheticWalletRootKeychain, URL)
@@ -9739,14 +9751,13 @@ final class VaultTests: XCTestCase {
       keychain.onCopy = { entered.fulfill(); _ = resume.wait(timeout: .now() + 8) }
       let completed = expectation(description: "approval completes once")
       onMain { owner.approve(IOSVaultReviewApproval.parse(fields)!) {
-        XCTAssertEqual($0.failure, background ? .cancelled : nil); completed.fulfill()
+        XCTAssertEqual($0.failure, .cancelled); completed.fulfill()
       } }
       wait(for: [entered], timeout: 8)
       onMain {
         foreground = false
-        let handoff = coordinator.willResignActive(allowIdleReset: false)
-        XCTAssertTrue(handoff)
-        owner.interrupt(protectedReadHandoff: handoff)
+        coordinator.willResignActive(allowIdleReset: false)
+        owner.interrupt()
         XCTAssertTrue(owner.hasOwner)
         XCTAssertTrue(sessions.renderedResponses.isEmpty)
         if background {
@@ -9758,9 +9769,9 @@ final class VaultTests: XCTestCase {
       resume.signal()
       onMain { foreground = true; coordinator.didBecomeActive() }
       wait(for: [completed], timeout: 8)
-      if !background { onMain { owner.cancel(id: fields["id"] as! String) } }
       acknowledgeReview(owner, id: fields["id"] as! String)
-      XCTAssertEqual(sessions.renderedResponses.count, background ? 0 : 1)
+      XCTAssertEqual(sessions.renderedResponses.count, 0)
+      XCTAssertFalse(owner.hasCleanupFault)
       XCTAssertEqual(sessions.resets, 0)
     }
   }
@@ -9790,11 +9801,13 @@ final class VaultTests: XCTestCase {
       if point == 2 { sessions.afterRender = { clock.set(220) } }
       let done = expectation(description: "original approval deadline cannot renew")
       onMain { owner.approve(IOSVaultReviewApproval.parse(fields)!) {
-        XCTAssertEqual($0.failure, .expired); done.fulfill()
+        XCTAssertEqual($0.failure, .expired,
+          "point \(point), reads \(keychain.readPolicies.count), busy \(coordinator.isBusy)")
+        done.fulfill()
       } }
       wait(for: [done], timeout: 8)
       acknowledgeReview(owner, id: fields["id"] as! String)
-      XCTAssertEqual(sessions.begins, point == 0 ? 0 : 1)
+      XCTAssertEqual(sessions.begins, point == 2 ? 1 : 0)
       XCTAssertEqual(sessions.resets, 0)
     }
   }
@@ -10170,7 +10183,7 @@ final class VaultTests: XCTestCase {
     let ticket = lifetime.reserve(deadline: 100.1)!
     clock.set(100.1)
     XCTAssertEqual(lifetime.currentFailure(ticket), .expired)
-    XCTAssertFalse(lifetime.beginProtectedRead(ticket))
+    XCTAssertFalse(lifetime.isCurrent(ticket))
     XCTAssertNil(lifetime.commitIfActive(ticket) { XCTFail("Expired material must not persist") })
     XCTAssertFalse(lifetime.finishIfActive(ticket))
     lifetime.cancel(ticket)
@@ -10198,12 +10211,12 @@ final class VaultTests: XCTestCase {
     let delivered = expectation(description: "account reveal ready")
     onMain { coordinator.exportAccount(id: Self.accountRevealId) { _ in delivered.fulfill() } }
     wait(for: [delivered], timeout: 8)
-    onMain { XCTAssertFalse(coordinator.willResignActive()) }
+    onMain { coordinator.willResignActive() }
     awaitCleanup(coordinator)
     onMain {
       coordinator.didEnterBackground()
       coordinator.didEnterBackground()
-      XCTAssertFalse(coordinator.willResignActive())
+      coordinator.willResignActive()
       XCTAssertEqual(sessions.resets, 1)
       coordinator.didBecomeActive()
       coordinator.didEnterBackground()
@@ -10847,7 +10860,7 @@ final class VaultTests: XCTestCase {
       let camera = registry.reserve(viewId: 4, handle: handle)!
       onMain {
         if reviewing { XCTAssertTrue(owner.completeReview(handle, binding: reviewBinding(handle)) { registry.complete(camera) }) }
-        XCTAssertFalse(coordinator.willResignActive(allowIdleReset: false))
+        coordinator.willResignActive(allowIdleReset: false)
         owner.interrupt()
         coordinator.didEnterBackground(allowIdleReset: false)
         owner.interrupt()
@@ -10892,7 +10905,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.resets, 0)
   }
 
-  func testReviewOwnerInactivityCancelsViewingScanWithoutAuthenticationHandoff() {
+  func testReviewOwnerInactivityCancelsViewingScan() {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
     let clock = VaultTestClock()
@@ -10917,9 +10930,8 @@ final class VaultTests: XCTestCase {
     wait(for: [reading], timeout: 8)
     onMain {
       foreground = false
-      let handoff = coordinator.willResignActive(allowIdleReset: false)
-      XCTAssertFalse(handoff)
-      owner.interrupt(protectedReadHandoff: handoff)
+      coordinator.willResignActive(allowIdleReset: false)
+      owner.interrupt()
       // The outer review owner is not published until coordinator delivery.
       XCTAssertFalse(owner.hasOwner)
       XCTAssertFalse(owner.requiresPrivacyCover)
@@ -11987,19 +11999,15 @@ final class QrCameraTeardownTests: XCTestCase {
 
 
 extension VaultTests {
-  func testSigningAuthenticationClassificationUsesOnlyObservedKeychainFacts() {
+  func testSigningKeychainClassificationUsesGenericFailureClasses() {
     let cases: [(OSStatus, IOSVaultFailure)] = [
-      (errSecUserCanceled, .authenticationCancelled), (errSecAuthFailed, .authenticationFailed),
-      (errSecInteractionNotAllowed, .authenticationUnavailable), (errSecNotAvailable, .authenticationUnavailable),
+      (errSecUserCanceled, .cancelled), (errSecAuthFailed, .denied),
+      (errSecInteractionNotAllowed, .unavailable), (errSecNotAvailable, .unavailable),
     ]
     for (status, expected) in cases {
-      XCTAssertEqual(IOSVaultFailure.signingAuthentication(status), expected)
-      XCTAssertTrue(expected.isSigningAuthenticationOutcome)
-      XCTAssertNotEqual(IOSVaultFailure.signingAuthentication(status), .authenticationLocked)
-      XCTAssertNotEqual(IOSVaultFailure.signingAuthentication(status), .authenticationTimeout)
+      XCTAssertEqual(IOSVaultFailure.keychain(status), expected)
     }
-    XCTAssertNil(IOSVaultFailure.signingAuthentication(errSecDecode))
-    XCTAssertFalse(IOSVaultFailure.denied.isSigningAuthenticationOutcome)
+    XCTAssertEqual(IOSVaultFailure.keychain(errSecDecode), .corrupt)
   }
 
   func testInactiveCameraPermissionQueryIsNotReportedAsPermissionDenial() {
@@ -12015,10 +12023,10 @@ extension VaultTests {
     }
   }
 
-  func testProtectedSigningAuthFailureRollsBackBeforeTypedCallbackAndBlocksOnUncertainRollback() throws {
+  func testProtectedSigningKeychainFailureRollsBackBeforeCallbackAndBlocksOnUncertainRollback() throws {
     for (status, expected): (OSStatus, IOSVaultFailure) in [
-      (errSecUserCanceled, .authenticationCancelled), (errSecAuthFailed, .authenticationFailed),
-      (errSecInteractionNotAllowed, .authenticationUnavailable),
+      (errSecUserCanceled, .cancelled), (errSecAuthFailed, .denied),
+      (errSecInteractionNotAllowed, .unavailable),
     ] {
       for rollbackFails in [false, true] {
         let sessions = FaultVaultSessions(), clock = VaultTestClock()

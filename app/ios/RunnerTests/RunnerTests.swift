@@ -493,9 +493,6 @@ class RunnerTests: XCTestCase {
   func testSimulatorResultIsAlwaysUnverified() {
     let report = IOSCapabilityClassifier.classify(
       isSimulator: true,
-      policyAvailable: true,
-      policyErrorCode: nil,
-      accessControlCreated: true,
       randomStatus: errSecSuccess,
       preflightCleanupStatus: errSecSuccess,
       addStatus: errSecSuccess,
@@ -506,12 +503,9 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(report.profileStatus, .unverified)
   }
 
-  func testPhysicalRuntimeNeedsEveryProbeStep() {
+  func testPhysicalRuntimeNeedsEveryKeychainProbeStep() {
     let report = IOSCapabilityClassifier.classify(
       isSimulator: false,
-      policyAvailable: true,
-      policyErrorCode: nil,
-      accessControlCreated: true,
       randomStatus: errSecSuccess,
       preflightCleanupStatus: errSecSuccess,
       addStatus: errSecSuccess,
@@ -527,9 +521,6 @@ class RunnerTests: XCTestCase {
   func testCleanupFailureIsUnverifiedAndDoesNotClaimRemoval() {
     let report = IOSCapabilityClassifier.classify(
       isSimulator: false,
-      policyAvailable: true,
-      policyErrorCode: nil,
-      accessControlCreated: true,
       randomStatus: errSecSuccess,
       preflightCleanupStatus: errSecSuccess,
       addStatus: errSecSuccess,
@@ -545,9 +536,6 @@ class RunnerTests: XCTestCase {
   func testRandomFailureIsReportedAtRandomStage() {
     let report = IOSCapabilityClassifier.classify(
       isSimulator: false,
-      policyAvailable: true,
-      policyErrorCode: nil,
-      accessControlCreated: true,
       randomStatus: errSecNotAvailable,
       preflightCleanupStatus: errSecSuccess,
       addStatus: errSecSuccess,
@@ -558,44 +546,9 @@ class RunnerTests: XCTestCase {
     XCTAssertTrue(report.profileReason.contains("synthetic probe bytes"))
   }
 
-  func testKnownUnavailablePolicyIsUnsupported() {
-    let report = IOSCapabilityClassifier.classify(
-      isSimulator: false,
-      policyAvailable: false,
-      policyErrorCode: LAError.Code.passcodeNotSet.rawValue,
-      accessControlCreated: false,
-      randomStatus: errSecSuccess,
-      preflightCleanupStatus: errSecSuccess,
-      addStatus: errSecSuccess,
-      cleanupStatus: errSecSuccess
-    )
-
-    XCTAssertEqual(report.status, .unsupported)
-    XCTAssertEqual(report.profileStatus, .unsupported)
-  }
-
-  func testTransientPolicyFailureIsUnverified() {
-    let report = IOSCapabilityClassifier.classify(
-      isSimulator: false,
-      policyAvailable: false,
-      policyErrorCode: LAError.Code.notInteractive.rawValue,
-      accessControlCreated: false,
-      randomStatus: errSecSuccess,
-      preflightCleanupStatus: errSecSuccess,
-      addStatus: errSecSuccess,
-      cleanupStatus: errSecSuccess
-    )
-
-    XCTAssertEqual(report.status, .unverified)
-    XCTAssertTrue(report.profileReason.contains("not be verified"))
-  }
-
   func testAddFailureIsUnverifiedAndReportedAtAddStage() {
     let report = IOSCapabilityClassifier.classify(
       isSimulator: false,
-      policyAvailable: true,
-      policyErrorCode: nil,
-      accessControlCreated: true,
       randomStatus: errSecSuccess,
       preflightCleanupStatus: errSecSuccess,
       addStatus: errSecInteractionNotAllowed,
@@ -606,12 +559,9 @@ class RunnerTests: XCTestCase {
     XCTAssertTrue(report.profileReason.contains("protected Keychain item"))
   }
 
-  func testPasscodeUnavailableAddFailureIsUnsupported() {
+  func testKeychainUnavailableAddFailureIsUnsupported() {
     let report = IOSCapabilityClassifier.classify(
       isSimulator: false,
-      policyAvailable: true,
-      policyErrorCode: nil,
-      accessControlCreated: true,
       randomStatus: errSecSuccess,
       preflightCleanupStatus: errSecSuccess,
       addStatus: errSecAuthFailed,
@@ -619,15 +569,12 @@ class RunnerTests: XCTestCase {
     )
 
     XCTAssertEqual(report.status, .unsupported)
-    XCTAssertTrue(report.profileReason.contains("device-passcode"))
+    XCTAssertTrue(report.profileReason.contains("Keychain item"))
   }
 
   func testPreviousProbeCleanupFailureIsUnverifiedAndReported() {
     let report = IOSCapabilityClassifier.classify(
       isSimulator: false,
-      policyAvailable: true,
-      policyErrorCode: nil,
-      accessControlCreated: true,
       randomStatus: errSecSuccess,
       preflightCleanupStatus: errSecInteractionNotAllowed,
       addStatus: errSecSuccess,

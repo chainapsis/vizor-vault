@@ -49,11 +49,6 @@ const _responseFailureCodes = {
   'expired',
   'denied',
   'unavailable',
-  'authentication_cancelled',
-  'authentication_failed',
-  'authentication_locked',
-  'authentication_timeout',
-  'authentication_unavailable',
   'already_exists',
   'missing',
   'corrupt',
@@ -229,18 +224,6 @@ final class SharedRequestController extends ChangeNotifier {
   static const cameraUnavailableMessage = ControllerMessage(
     ControllerMessageCode.cameraAccessRetry,
   );
-  static const authenticationFailedMessage = ControllerMessage(
-    ControllerMessageCode.signingAuthenticationFailed,
-  );
-  static const authenticationLockedMessage = ControllerMessage(
-    ControllerMessageCode.signingAuthenticationLocked,
-  );
-  static const authenticationTimeoutMessage = ControllerMessage(
-    ControllerMessageCode.signingAuthenticationTimeout,
-  );
-  static const authenticationUnavailableMessage = ControllerMessage(
-    ControllerMessageCode.signingAuthenticationUnavailable,
-  );
   static const _nativeCameraResultCodes = {
     'camera_inactive',
     'camera_invalid_frame',
@@ -280,13 +263,6 @@ final class SharedRequestController extends ChangeNotifier {
   SharedReviewReady? _review;
   SharedSpendResponse? _response;
   SharedResponseFrameSource? _responseSource;
-  String? _credentialHandoffToken;
-  String? _credentialHandoffId;
-  bool _credentialHandoffUsed = false;
-  bool _credentialHandoffCompleted = false;
-  bool _credentialHandoffLaunched = false;
-  Duration? _credentialHandoffDeadline;
-  Timer? _credentialHandoffTimer;
   Duration? _deadline;
   QrLifetime? _budgetLifetime;
   int _generation = 0;
@@ -485,103 +461,6 @@ final class SharedRequestController extends ChangeNotifier {
     return previous is SharedRoundReviewReady
         ? previous.review.roundCount
         : null;
-  }
-
-  bool get hasCredentialHandoff =>
-      _credentialHandoffToken != null &&
-      _credentialHandoffId == _operation?.id &&
-      !_credentialHandoffCompleted &&
-      _operation?.cleanup == null &&
-      phase == RequestPhase.authorizing;
-
-  bool get hasLaunchedCredentialHandoff =>
-      hasCredentialHandoff &&
-      _credentialHandoffLaunched &&
-      _credentialHandoffDeadline != null &&
-      _now() < _credentialHandoffDeadline!;
-
-  bool beginCredentialHandoff(String id, String token, int remainingMs) {
-    if (_disposed ||
-        !_active ||
-        phase != RequestPhase.authorizing ||
-        _operation?.id != id ||
-        _operation?.cleanup != null ||
-        _review == null ||
-        !isPrivateOperationId(token) ||
-        remainingMs < 1 ||
-        remainingMs > 120000 ||
-        _credentialHandoffUsed ||
-        _credentialHandoffToken != null) {
-      return false;
-    }
-    _credentialHandoffId = id;
-    _credentialHandoffToken = token;
-    _credentialHandoffUsed = true;
-    _credentialHandoffCompleted = false;
-    _credentialHandoffLaunched = false;
-    _credentialHandoffDeadline = _now() + Duration(milliseconds: remainingMs);
-    _armCredentialHandoffTimer(id, token, Duration(milliseconds: remainingMs));
-    return true;
-  }
-
-  bool markCredentialHandoffLaunched(String id, String token, int remainingMs) {
-    final deadline = _credentialHandoffDeadline;
-    final now = _now();
-    if (_disposed ||
-        !hasCredentialHandoff ||
-        _credentialHandoffId != id ||
-        _credentialHandoffToken != token ||
-        _credentialHandoffLaunched ||
-        deadline == null ||
-        deadline <= now ||
-        remainingMs < 1 ||
-        remainingMs > 120000) {
-      return false;
-    }
-    final reportedDeadline = now + Duration(milliseconds: remainingMs);
-    final tightened = reportedDeadline < deadline ? reportedDeadline : deadline;
-    _credentialHandoffDeadline = tightened;
-    _credentialHandoffLaunched = true;
-    _armCredentialHandoffTimer(id, token, tightened - now);
-    return true;
-  }
-
-  void _armCredentialHandoffTimer(String id, String token, Duration remaining) {
-    _credentialHandoffTimer?.cancel();
-    _credentialHandoffTimer = Timer(remaining, () {
-      if (_credentialHandoffId == id && _credentialHandoffToken == token) {
-        _clearCredentialHandoff();
-        unawaited(close(message: expiredMessage));
-      }
-    });
-  }
-
-  bool endCredentialHandoff(String id, String token, {required bool revoked}) {
-    if (_credentialHandoffId != id ||
-        _credentialHandoffToken != token ||
-        (_credentialHandoffCompleted && !revoked)) {
-      return false;
-    }
-    if (revoked) {
-      _clearCredentialHandoff();
-      unawaited(close());
-    } else {
-      // Native END may precede Flutter resume. Bound the delivery tail with
-      // the original timer, while removing the Activity-pause exemption.
-      _credentialHandoffCompleted = true;
-      _credentialHandoffLaunched = false;
-    }
-    return true;
-  }
-
-  void _clearCredentialHandoff() {
-    _credentialHandoffTimer?.cancel();
-    _credentialHandoffTimer = null;
-    _credentialHandoffId = null;
-    _credentialHandoffToken = null;
-    _credentialHandoffCompleted = false;
-    _credentialHandoffLaunched = false;
-    _credentialHandoffDeadline = null;
   }
 
   bool get hasTimedBudget => _budgetLifetime is TimedQrLifetime;
@@ -1379,7 +1258,6 @@ final class SharedRequestController extends ChangeNotifier {
     _review = presentedReview;
     _response = pending;
     _responseCompletedNormally = false;
-    _clearCredentialHandoff();
     _responseSource?.close();
     _responseSource = SharedResponseFrameSource(
       service: _service,
@@ -1423,13 +1301,9 @@ final class SharedRequestController extends ChangeNotifier {
     final reviewDeadline = _deadline;
 
     phase = RequestPhase.authorizing;
-    // One credential Activity transition per approval. END cannot make a
-    // consumed ticket renewable while the same native finish call is pending.
-    _credentialHandoffUsed = false;
     message = null;
-    // Native bounds authorization and returns the exact remaining response
-    // budget. Do not extrapolate the visible review countdown across the OS
-    // authentication handoff.
+    // Native bounds approval and returns the exact remaining response budget.
+    // Do not extrapolate the visible review countdown while approval is pending.
     _clearBudget();
     _notify();
 
@@ -1514,14 +1388,9 @@ final class SharedRequestController extends ChangeNotifier {
         return;
       }
       if (identical(_operation, current)) {
-        final authenticationMessage = failure is NativeFailure
-            ? _authenticationRecoveryMessage(failure.code)
-            : null;
-        final authenticationOutcome =
-            failure is NativeFailure &&
-            (failure.code == 'authentication_cancelled' ||
-                authenticationMessage != null);
-        if (authenticationOutcome &&
+        final approvalCancelled =
+            failure is NativeFailure && failure.code == 'cancelled';
+        if (approvalCancelled &&
             identical(_review, frozen) &&
             current.cleanup == null) {
           final restored = switch (reviewLifetime) {
@@ -1534,7 +1403,7 @@ final class SharedRequestController extends ChangeNotifier {
           if (restored != null) {
             _approvalAttempt++;
             phase = RequestPhase.reviewing;
-            message = authenticationMessage;
+            message = null;
             _setPhaseBudget(restored, visibleCountdown: true);
             _notify();
             return;
@@ -1698,7 +1567,6 @@ final class SharedRequestController extends ChangeNotifier {
       _retainedResponseTimer?.cancel();
       _signedResponseExpired = false;
     }
-    _clearCredentialHandoff();
     final current = _operation;
     if (current?.cleanup case final pending?) {
       if (terminal) current!.terminalCleanup = true;
@@ -2017,15 +1885,6 @@ final class SharedRequestController extends ChangeNotifier {
             ),
   };
 
-  ControllerMessage? _authenticationRecoveryMessage(String code) =>
-      switch (code) {
-        'authentication_failed' => authenticationFailedMessage,
-        'authentication_locked' => authenticationLockedMessage,
-        'authentication_timeout' => authenticationTimeoutMessage,
-        'authentication_unavailable' => authenticationUnavailableMessage,
-        _ => null,
-      };
-
   void _observeLifetime(
     _SharedRequestOperation operation,
     QrLifetime lifetime,
@@ -2197,14 +2056,6 @@ final class SharedRequestController extends ChangeNotifier {
       _notify();
     } else if (!hasOwner &&
         (phase == RequestPhase.idle || phase == RequestPhase.blocked)) {
-      _notify();
-    } else if (hasLaunchedCredentialHandoff &&
-        const {
-          AppLifecycleState.hidden,
-          AppLifecycleState.paused,
-        }.contains(state)) {
-      // Only exact native evidence of a launched credential window bridges
-      // its framework Activity transition. Reservation alone cannot do so.
       _notify();
     } else {
       unawaited(close(terminal: true));

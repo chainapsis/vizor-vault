@@ -423,11 +423,9 @@ final class IOSVaultAddressScan {
     retire(current, reason: .cancelled); return true
   }
   func cancelHandle(_ handle: String) { precondition(Thread.isMainThread); if let current = operation, current.hex == handle { retire(current, reason: .cancelled) } }
-  func interrupt(protectedReadHandoff: Bool = false) {
+  func interrupt() {
     precondition(Thread.isMainThread)
     guard let current = operation else { return }
-    if current.phase == .authorizing, protectedReadHandoff,
-       current.lifetime.failure(now: now()) == nil { return }
     retire(current, reason: current.lifetime.failure(now: now()) ?? .cancelled)
   }
   func acknowledgeHidden(id: String, completion: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {

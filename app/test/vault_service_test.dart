@@ -450,7 +450,7 @@ void main() {
       'vault_storage': 'APP-I03',
       'invalid_vault_inventory': 'APP-I04',
       'provider-private-context': 'APP-I05',
-      'vault_authentication_required': 'APP-I10',
+      'vault_authentication_required': 'APP-I05',
     }.entries) {
       expect(VaultInspectionCode.fromFailure(entry.key).wireId, entry.value);
     }

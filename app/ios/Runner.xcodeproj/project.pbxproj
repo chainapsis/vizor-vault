@@ -15,7 +15,6 @@
 		D2C0A1100000000100000002 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = D2C0A1100000000200000002 /* Localizable.xcstrings */; };
 		7D5345414C00000100000091 /* QrLifetime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000091 /* QrLifetime.swift */; };
 		7D5345414C00000100000090 /* QrAutoClosePreferenceTransaction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000090 /* QrAutoClosePreferenceTransaction.swift */; };
-		7D5345414C0000010000002C /* RetirementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000002C /* RetirementTests.swift */; };
 		7D5345414C0000010000002B /* RetirementViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000002B /* RetirementViewController.swift */; };
 		7D5345414C00000100000041 /* PresentationPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000041 /* PresentationPreferences.swift */; };
 		7D5345414C0000010000002A /* VaultRetirement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000002A /* VaultRetirement.swift */; };
@@ -125,7 +124,6 @@
 		D2C0A1100000000200000002 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		7D5345414C00000200000091 /* QrLifetime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrLifetime.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000090 /* QrAutoClosePreferenceTransaction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrAutoClosePreferenceTransaction.swift; sourceTree = "<group>"; };
-		7D5345414C0000020000002C /* RetirementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RetirementTests.swift; sourceTree = "<group>"; };
 		7D5345414C0000020000002B /* RetirementViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RetirementViewController.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000041 /* PresentationPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationPreferences.swift; sourceTree = "<group>"; };
 		7D5345414C0000020000002A /* VaultRetirement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultRetirement.swift; sourceTree = "<group>"; };
@@ -241,7 +239,6 @@
 				7D4F5449564B000200000001 /* one-time-mixed-round-review.json */,
 				7D5345414C00000200000027 /* VaultStorageGateTests.swift */,
 				7D5345414C00000200000029 /* NativeWorkTests.swift */,
-				7D5345414C0000020000002C /* RetirementTests.swift */,
 				7D5345414C00000200000008 /* RecoveryTests.swift */,
 				7D4D57414C00000200000003 /* MultiWalletTests.swift */,
 				7D5345414C00000200000005 /* account-export.cbor */,
@@ -624,7 +621,6 @@
 				F26000000000000100000001 /* PrivacyCoverAppearanceTests.swift in Sources */,
 				7D5345414C00000100000027 /* VaultStorageGateTests.swift in Sources */,
 				7D5345414C00000100000029 /* NativeWorkTests.swift in Sources */,
-				7D5345414C0000010000002C /* RetirementTests.swift in Sources */,
 				7D5345414C00000100000008 /* RecoveryTests.swift in Sources */,
 				7D4D57414C00000100000003 /* MultiWalletTests.swift in Sources */,
 				7D5041535300000100000062 /* PassphraseTests.swift in Sources */,

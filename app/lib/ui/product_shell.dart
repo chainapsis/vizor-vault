@@ -4,7 +4,6 @@ import 'copy/shell_copy.dart';
 import 'copy/app_copy.dart';
 import 'copy/app_messages.dart';
 import 'copy/controller_copy.dart';
-import 'copy/controller_messages.dart';
 import 'copy/model_copy.dart';
 
 import 'dart:async';
@@ -519,7 +518,7 @@ class StorageScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final loading = controller.stage == AppStage.loading;
     final problem = controller.storageProblem;
-    final locked = problem.kind == VaultProblemKind.authenticationRequired;
+    final locked = problem.kind == VaultProblemKind.passcodeRequired;
     return Scaffold(
       appBar: loading
           ? null
@@ -545,8 +544,8 @@ class StorageScreen extends StatelessWidget {
                 : const SizedBox.shrink(),
             supplement:
                 loading ||
-                    ((controller.inventory?.recoveryEligible != true ||
-                            locked) &&
+                    locked ||
+                    (controller.inventory?.recoveryEligible != true &&
                         !problem.canInspect)
                 ? null
                 : VaultSurface(
@@ -569,15 +568,11 @@ class StorageScreen extends StatelessWidget {
                               controller.inventory?.recoveryEligible == true)
                             const Divider(height: 1),
                           VaultListRow(
-                            label: locked
-                                ? ShellCopy.troubleUnlocking
-                                : ShellCopy.reviewRecoverySteps,
+                            label: ShellCopy.reviewRecoverySteps,
                             semanticsIdentifier: VaultSemanticIds.recoverySteps,
                             onTap: controller.canOpenRecoveryGuide
                                 ? () => controller.openRecoveryGuide(
-                                    topic: locked
-                                        ? RecoveryTopic.unlockHelp
-                                        : RecoveryTopic.deviceFault,
+                                    topic: RecoveryTopic.deviceFault,
                                   )
                                 : null,
                           ),
@@ -654,14 +649,6 @@ class PreparationScreen extends StatelessWidget {
                   children: [
                     const _PreparationStepRow(
                       step: 1,
-                      glyph: VaultGlyph.phoneLock,
-                      title: ShellCopy.setAScreenLock,
-                      description:
-                          ShellCopy.useThisPhoneSPasscodePINPatternOrPassword,
-                    ),
-                    Divider(height: 1, color: Theme.of(context).dividerColor),
-                    const _PreparationStepRow(
-                      step: 2,
                       glyph: VaultGlyph.update,
                       title: ShellCopy.installCurrentOSUpdates,
                       description: ShellCopy
@@ -677,7 +664,7 @@ class PreparationScreen extends StatelessWidget {
                 key: ValueKey('preparation-private-space-card'),
                 padding: EdgeInsets.symmetric(horizontal: 16),
                 child: _PreparationStepRow(
-                  step: 4,
+                  step: 3,
                   glyph: VaultGlyph.eyeOff,
                   title: ShellCopy.prepareAPrivateSpace,
                   description: ShellCopy
@@ -858,7 +845,7 @@ class _PreparationOfflineCard extends StatelessWidget {
             MergeSemantics(
               child: Row(
                 children: [
-                  const _PreparationStepMark(3, VaultGlyph.airplane),
+                  const _PreparationStepMark(2, VaultGlyph.airplane),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
@@ -1239,14 +1226,7 @@ class ProtectionScreen extends StatelessWidget {
                           : available
                           ? ShellCopy.thisPhoneCanProtectYourWallet
                           : ShellCopy.thisPhoneCanTProtectAWalletYet,
-                      body: capability == null
-                          ? ShellCopy
-                                .aSupportedScreenLockIsRequiredToProtectRecoveryWords
-                          : available
-                          ? ShellCopy
-                                .yourScreenLockProtectsRecoveryWordsOnThisPhone
-                          : ShellCopy
-                                .setAScreenLockThenCheckAgainIfProtectionStays,
+                      // Revised device-protection explanation awaits copy approval.
                     ),
                   ),
                 ),
@@ -1256,15 +1236,6 @@ class ProtectionScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (available) ...[
-                        VaultListRow(
-                          label: ShellCopy.protectedBy,
-                          value: capability?.platform == CapabilityPlatform.ios
-                              ? ShellCopy.devicePasscode
-                              : ShellCopy.secureChip,
-                        ),
-                        const Divider(height: 1),
-                      ],
                       VaultDetailsRow(
                         label: ShellCopy.details,
                         semanticsIdentifier:
@@ -1782,107 +1753,6 @@ class _CheckWalletButtonState extends State<_CheckWalletButton> {
   );
 }
 
-class _ConnectionChecklist extends StatelessWidget {
-  const _ConnectionChecklist({required this.state, this.framed = false});
-  final ConnectionStateController? state;
-  final bool framed;
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([state]),
-    builder: (context, _) {
-      final observation =
-          state?.observation ??
-          const ConnectionObservation.unknown(ConnectionSupport.staticOnly);
-      if (observation.support != ConnectionSupport.observed) {
-        return const Text(
-          ShellCopy.checkAirplaneModeWiFiBluetoothCellularAndNFCIn,
-        );
-      }
-      String label(ConnectionSetting setting) => switch (setting) {
-        ConnectionSetting.on => ShellCopy.on,
-        ConnectionSetting.off => ShellCopy.off,
-        ConnectionSetting.unknown => ShellCopy.checkManually,
-      };
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (framed)
-            VaultSurface(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: _rows(context, observation, label),
-            )
-          else
-            _rows(context, observation, label),
-          const SizedBox(height: 12),
-          const Text(
-            ShellCopy.cellularNFCAndUSBConnectionsAreNotFullyCheckedConfirm,
-          ),
-        ],
-      );
-    },
-  );
-
-  Widget _rows(
-    BuildContext context,
-    ConnectionObservation observation,
-    String Function(ConnectionSetting) label,
-  ) => Column(
-    children: [
-      for (final row in [
-        (
-          ShellCopy.airplaneMode,
-          label(observation.airplaneMode),
-          observation.airplaneMode == ConnectionSetting.off,
-        ),
-        (
-          ShellCopy.wiFi,
-          label(observation.wifi),
-          observation.wifi == ConnectionSetting.on,
-        ),
-        (
-          ShellCopy.bluetooth,
-          label(observation.bluetooth),
-          observation.bluetooth == ConnectionSetting.on,
-        ),
-        (
-          ShellCopy.uSBDebugging,
-          observation.usbDebugging == UsbDebuggingSetting.on
-              ? ShellCopy.on
-              : ShellCopy.checkManually,
-          observation.usbDebugging == UsbDebuggingSetting.on,
-        ),
-      ])
-        Padding(
-          padding: EdgeInsets.symmetric(vertical: framed ? 16 : 4),
-          child: VaultFactRow(
-            label: row.$1,
-            value: row.$2,
-            valueStyle: Theme.of(context).textTheme.bodyMedium,
-            valueChild: row.$3
-                ? Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      VaultIcon(
-                        VaultGlyph.warning,
-                        size: 18,
-                        color: context.warningMark,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        row.$2,
-                        style: Theme.of(context).textTheme.bodyMedium
-                            ?.copyWith(color: context.warningMark),
-                      ),
-                    ],
-                  )
-                : null,
-          ),
-        ),
-    ],
-  );
-}
-
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
@@ -2315,19 +2185,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ),
   );
 
-  void _showProtection(BuildContext context) {
-    unawaited(
-      showVaultSheet<void>(
-        context,
-        builder: (context, onClose) => _ProtectionSheet(
-          controller: controller,
-          connectionState: widget.connectionState,
-          onClose: onClose,
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final networkPaintPending = _networkPaintPending();
@@ -2568,15 +2425,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _homeImageRow(context),
                 ]),
               _group(context, ShellCopy.protection, [
-                VaultListRow(
-                  label: ShellCopy.protectedBy,
-                  semanticsIdentifier: VaultSemanticIds.settingsProtection,
-                  value: visuals.hasVault
-                      ? ShellCopy.passcodeAndDevicePasscode
-                      : visuals.protectionLabel,
-                  // The explanation is unchanged while its revised copy is held.
-                  onTap: () => _showProtection(context),
-                ),
+                // The revised protection label/explanation awaits copy approval.
                 if (visuals.hasVault) ...[
                   // The uncertain-change result copy is awaiting approval.
                   // Keep this dependent entry unavailable until it is resolved.
@@ -2599,12 +2448,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 if (controller.qrAutoClose.message case final message?)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(
-                      message.code ==
-                              ControllerMessageCode.qrSettingUnlockRequired
-                          ? ShellCopy.useYourScreenLockToTurnAutomaticClosingOff
-                          : controllerMessageText(message),
-                    ),
+                    child: Text(controllerMessageText(message)),
                   ),
                 if (controller.qrAutoClose.retryRequired)
                   VaultListRow(
@@ -2713,386 +2557,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   );
 }
 
-/// Public paint only. Every callback still uses the current admission guards.
-class _ProtectionSheet extends StatefulWidget {
-  const _ProtectionSheet({
-    required this.controller,
-    required this.connectionState,
-    required this.onClose,
-  });
-  final AppController controller;
-  final ConnectionStateController? connectionState;
-  final VoidCallback? onClose;
-  @override
-  State<_ProtectionSheet> createState() => _ProtectionSheetState();
-}
-
-class _ProtectionSheetState extends State<_ProtectionSheet> {
-  bool _report = false;
-  AppController get controller => widget.controller;
-
-  void _check() {
-    if (controller.busy) return;
-    setState(() => _report = true);
-    unawaited(controller.runCapabilityProbe());
-  }
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([
-      widget.controller,
-      if (widget.connectionState != null) widget.connectionState!,
-    ]),
-    builder: (context, _) {
-      final reduced = VaultMotion.reduced(context);
-      final step = _ProtectionStep(
-        key: ValueKey(_report),
-        title: _report
-            ? ShellCopy.deviceProtection
-            : ShellCopy.protectionDetails,
-        onBack: _report ? () => setState(() => _report = false) : null,
-        onClose: widget.onClose,
-        child: _report ? _observation(context) : _details(context),
-      );
-      return PopScope(
-        canPop: !_report,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop && _report) setState(() => _report = false);
-        },
-        child: reduced
-            ? KeyedSubtree(
-                key: const ValueKey('protection-sheet-size'),
-                child: step,
-              )
-            : AnimatedSize(
-                key: const ValueKey('protection-sheet-size'),
-                duration: VaultMotion.page,
-                curve: VaultMotion.enter,
-                alignment: Alignment.bottomCenter,
-                child: AnimatedSwitcher(
-                  duration: VaultMotion.page,
-                  // Only the incoming step determines height. Retaining both steps
-                  // would delay shrinking until the outgoing animation completed.
-                  layoutBuilder: (current, _) =>
-                      current ?? const SizedBox.shrink(),
-                  transitionBuilder: (child, animation) => AnimatedBuilder(
-                    animation: animation,
-                    child: child,
-                    builder: (context, child) => Opacity(
-                      opacity: animation.value,
-                      child: Transform.translate(
-                        offset: Offset(
-                          (_report ? 24 : -24) *
-                              (1 -
-                                  VaultMotion.enter.transform(animation.value)),
-                          0,
-                        ),
-                        child: child,
-                      ),
-                    ),
-                  ),
-                  child: step,
-                ),
-              ),
-      );
-    },
-  );
-
-  Widget _checkButton(
-    BuildContext context, {
-    required String label,
-    required String semanticsIdentifier,
-    required VoidCallback? onPressed,
-  }) {
-    final theme = Theme.of(context);
-    return Theme(
-      data: theme.copyWith(
-        filledButtonTheme: FilledButtonThemeData(
-          style: (theme.filledButtonTheme.style ?? const ButtonStyle())
-              .copyWith(
-                minimumSize: const WidgetStatePropertyAll(Size.fromHeight(48)),
-                backgroundColor: WidgetStatePropertyAll(
-                  theme.brightness == Brightness.dark
-                      ? AppColors.darkRaised
-                      : AppColors.lightGround,
-                ),
-                foregroundColor: WidgetStatePropertyAll(
-                  theme.colorScheme.onSurface,
-                ),
-                padding: const WidgetStatePropertyAll(
-                  EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                ),
-                textStyle: const WidgetStatePropertyAll(
-                  TextStyle(
-                    fontFamily: VaultType.uiFamily,
-                    fontSize: 16,
-                    height: 24 / 16,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
-        ),
-      ),
-      child: VaultButton(
-        label: label,
-        semanticsIdentifier: semanticsIdentifier,
-        loading: controller.signer.busy,
-        onPressed: onPressed,
-      ),
-    );
-  }
-
-  Widget _details(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      VaultFactRow(
-        label: ShellCopy.protectedBy,
-        value: _SettingsVisuals(controller).protectionLabel,
-        labelStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          fontSize: 15,
-          height: 22 / 15,
-          fontWeight: FontWeight.w400,
-          color: context.secondaryText,
-        ),
-        valueStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          fontSize: 15,
-          height: 22 / 15,
-          fontWeight: FontWeight.w500,
-          color: Theme.of(context).colorScheme.onSurface,
-        ),
-      ),
-      if (widget.connectionState?.observation.support ==
-          ConnectionSupport.observed) ...[
-        const SizedBox(height: 12),
-        _ConnectionChecklist(state: widget.connectionState, framed: false),
-      ],
-      const SizedBox(height: 16),
-      const Text(ShellCopy.everyProtectedActionUsesThisPhoneSScreenLock),
-      const SizedBox(height: 16),
-      const Text(ShellCopy.keepThisPhoneSOSCurrent),
-      const SizedBox(height: 24),
-      _checkButton(
-        context,
-        label: ShellCopy.checkDeviceProtection,
-        semanticsIdentifier: VaultSemanticIds.setupCheckProtection,
-        onPressed: controller.busy ? null : _check,
-      ),
-    ],
-  );
-
-  Widget _observation(BuildContext context) {
-    final assessment = controller.signer.capability;
-    final secondary = Theme.of(context).textTheme.bodySmall
-        ?.copyWith(color: context.secondaryText);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (assessment == null)
-          const Text(ShellCopy.deviceProtectionNotChecked)
-        else ...[
-          Text(
-            assessment.reportValid
-                ? ShellCopy.protectionObservation(
-                    assessment.platformLabel,
-                    assessment.physicalValidation,
-                  )
-                : assessment.platformLabel,
-            style: secondary,
-          ),
-          for (final profile in assessment.profiles) ...[
-            const SizedBox(height: 16),
-            VaultFactRow(
-              label: profile.name,
-              valueChild: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (profile.status == CapabilityStatus.available) ...[
-                    VaultIcon(
-                      VaultGlyph.checkCircle,
-                      size: 16,
-                      color: context.positiveMark,
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                  Flexible(
-                    child: Text(
-                      profile.statusLabel,
-                      style: profile.status == CapabilityStatus.available
-                          ? TextStyle(color: context.positiveMark)
-                          : null,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(profile.reason, style: secondary),
-          ],
-          for (final detail in assessment.presentationDetails)
-            if (!assessment.profiles.any(
-              (profile) => profile.reason == detail,
-            )) ...[
-              const SizedBox(height: 12),
-              Text(detail, style: secondary),
-            ],
-        ],
-        const SizedBox(height: 24),
-        _checkButton(
-          context,
-          label: ShellCopy.checkProtectionAgain,
-          semanticsIdentifier: VaultSemanticIds.settingsRecheck,
-          onPressed: controller.busy ? null : controller.runCapabilityProbe,
-        ),
-      ],
-    );
-  }
-}
-
-class _ProtectionStep extends StatelessWidget {
-  const _ProtectionStep({
-    super.key,
-    required this.title,
-    required this.child,
-    required this.onClose,
-    this.onBack,
-  });
-  final String title;
-  final Widget child;
-  final VoidCallback? onClose, onBack;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final iconStyle = IconButton.styleFrom(
-      backgroundColor: theme.colorScheme.surfaceContainerHighest,
-      shape: const StadiumBorder(),
-      minimumSize: const Size.square(VaultSheetTokens.closeSize),
-      maximumSize: const Size.square(VaultSheetTokens.closeSize),
-      padding: EdgeInsets.zero,
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    );
-    return DefaultTextStyle.merge(
-      style: const TextStyle(fontSize: 15, height: 22 / 15),
-      child: Stack(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              VaultSheetTokens.side,
-              VaultSheetTokens.top,
-              VaultSheetTokens.side,
-              VaultSheetTokens.bottom,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                LayoutBuilder(
-                  builder: (context, bounds) {
-                    final left = onBack == null
-                        ? 0.0
-                        : VaultSheetTokens.titleClearance;
-                    final measurement = TextPainter(
-                      text: TextSpan(
-                        text: title,
-                        style: DefaultTextStyle.of(context).style
-                            .merge(VaultSheetTokens.title),
-                      ),
-                      textDirection: Directionality.of(context),
-                      textScaler: MediaQuery.textScalerOf(context),
-                      maxLines: 1,
-                    )..layout();
-                    final belowControls =
-                        measurement.width >
-                        bounds.maxWidth -
-                            left -
-                            VaultSheetTokens.titleClearance;
-                    final titleOffset = !belowControls && onBack != null
-                        ? VaultSheetTokens.closeTop +
-                              VaultSheetTokens.closeSize / 2 -
-                              VaultSheetTokens.top -
-                              measurement.height / 2
-                        : 0.0;
-                    measurement.dispose();
-                    return Padding(
-                      padding: EdgeInsets.only(
-                        top: belowControls
-                            ? VaultSheetTokens.closeTop +
-                                  VaultSheetTokens.closeSize +
-                                  VaultSheetTokens.titleGap -
-                                  VaultSheetTokens.top
-                            : 0,
-                        left: belowControls ? 0 : left,
-                        right: belowControls
-                            ? 0
-                            : VaultSheetTokens.titleClearance,
-                      ),
-                      child: Transform.translate(
-                        offset: Offset(0, titleOffset),
-                        child: Text(title, style: VaultSheetTokens.title),
-                      ),
-                    );
-                  },
-                ),
-                const SizedBox(height: VaultSheetTokens.titleGap),
-                Flexible(
-                  child: ScrollAffordance(
-                    expand: false,
-                    topFadeHeight: 20,
-                    bottomFadeHeight: 28,
-                    fadeColor: theme.colorScheme.surface,
-                    builder: (scroll) =>
-                        SingleChildScrollView(controller: scroll, child: child),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (onBack != null)
-            Positioned(
-              top: VaultSheetTokens.closeTop,
-              left: VaultSheetTokens.side,
-              child: VaultIdentifiedSemantics(
-                identifier: VaultSemanticIds.actionBack,
-                child: IconButton(
-                  tooltip: ShellCopy.back,
-                  onPressed: onBack,
-                  style: iconStyle,
-                  icon: const VaultIcon(VaultGlyph.back, size: 20),
-                ),
-              ),
-            ),
-          Positioned(
-            top: VaultSheetTokens.closeTop,
-            right: VaultSheetTokens.side,
-            child: VaultIdentifiedSemantics(
-              identifier: VaultSemanticIds.actionClose,
-              child: IconButton(
-                tooltip: ScreenCopy.close,
-                onPressed: onClose,
-                style: iconStyle,
-                icon: const VaultIcon(
-                  VaultGlyph.close,
-                  size: VaultSheetTokens.closeGlyph,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 final class _SettingsVisuals {
   _SettingsVisuals(AppController controller)
-    : protectionLabel = switch (controller.inventory?.profile) {
-        'android-strongbox' || 'android-tee' => ShellCopy.secureChip,
-        'ios-keychain-device-passcode' => ShellCopy.devicePasscode,
-        _ => ShellCopy.notSetUp,
-      },
-      hasVault = controller.hasLockedVault,
+    : hasVault = controller.hasLockedVault,
       passphraseSelected = controller.hasPassphraseWallet,
       nameAction =
           !controller.busy &&
@@ -3145,7 +2612,7 @@ final class _SettingsVisuals {
       passphraseAction,
       retirementVisible,
       retirementAction;
-  final String name, avatarLabel, protectionLabel;
+  final String name, avatarLabel;
   final AccountAvatar? avatar;
 }
 
@@ -3203,10 +2670,7 @@ class _CapabilityReport extends StatelessWidget {
           if (profile.securityLevel case final level?) ...[
             const SizedBox(height: 4),
             Text(
-              ShellCopy.reportedLevel(
-                level,
-                profile.hardwareAuthentication == true,
-              ),
+              ShellCopy.reportedLevel(level),
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: context.secondaryText),
             ),

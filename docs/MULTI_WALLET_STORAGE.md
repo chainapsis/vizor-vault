@@ -11,11 +11,13 @@ passphrase derivation are unchanged.
 
 ## Authorities and lifetime
 
-Native authenticated key access supplies a `RootRecord` for one protected action.
-It is a distinct type and encoding, never a seed payload or an input to the old
-80-byte seed validator. The root key must be read with fresh OS authorization for
-signing and phrase viewing. Rust cannot prove OS authorization or filesystem
-durability; the platform adapter owns those facts.
+Native device-bound key access supplies a `RootRecord` for one action. It is a
+distinct type and encoding, never a seed payload or an input to the old 80-byte
+seed validator. No wallet flow requests OS credential authentication. Signing
+and phrase viewing require a fresh six-digit passcode for the exact selected
+wallet; opening a wallet alone never authorizes a later signing action. Rust
+verifies the passcode and one-use read grant. The native adapter owns hardware
+policy validation, PIN presentation and filesystem durability.
 
 `RootRecord`, `Passcode`, `WalletPlaintext`, selected keys and temporary derived
 keys own stable boxed zeroizing allocations. They have no Debug, Clone, serde,
@@ -185,12 +187,13 @@ Unknown commit results block further mutation until verified. Native adapters im
 
 ## Global attempt policy
 
-`AttemptBudget` is pure logic, not an OS authentication substitute. Native calls
-`begin` only after successful OS authorization. OS cancellation before then
-changes nothing. `begin` conservatively reserves one guess and returns an
-`AttemptReservation`, which cannot probe. Native durably publishes its encrypted
-checkpoint and supplies exact readback to `acknowledge_reserved` to obtain the
-single-use `Attempt`. All unlock, duplicate, change and delete probes use it.
+`AttemptBudget` is shared by unlock, duplicate, change, delete, signing and phrase
+passcode checks. Native calls `begin` only after a complete six-digit submission.
+Opening or dismissing the keypad before submission changes nothing. `begin`
+conservatively reserves one guess and returns an `AttemptReservation`, which
+cannot probe. Native durably publishes its encrypted checkpoint and supplies
+exact readback to `acknowledge_reserved` to obtain the single-use `Attempt`.
+No passcode comparison runs before that durable reservation.
 
 A successful existing credential refunds only its own reservation, never old
 failures. An available duplicate candidate is a no-match probe and remains
@@ -302,7 +305,7 @@ The token is not authority before submission, after cancel/commit, or after Lock
 Other selection/network transitions still block it. A retained read loses its
 payload authority immediately on token retirement or Lock, before worker drain.
 
-A native authenticated read precedes reserving a guess. The reservation is
+A native device-bound root read follows a complete PIN submission and precedes reserving a guess. The reservation is
 fsynced and read back before probing. The settlement and candidate document are
 then written and read back before ACK can publish a selection or changed key.
 New-wallet duplicate checks retain the recovery draft and only a derived slot
@@ -310,8 +313,8 @@ key until the candidate is accepted. Production creation stages an approved
 current draft through native command 14, without consuming it. One bounded
 zeroizing material copy exists for that storage operation only, and account
 material derivation runs outside the draft mutex. An exact authenticated
-post-fsync document ACK consumes the original draft; cancellation, authentication
-denial, staging failure and wrong readback before that ACK leave it retryable.
+post-fsync document ACK consumes the original draft; cancellation, staging
+failure and wrong readback before that ACK leave it retryable.
 Actual background/reset still discards the draft. Full capacity is terminal and
 discards the unused draft. The native add operation uses one fresh-root read for
 the duplicate check and staged addition, with no root kept during PIN input.
@@ -344,16 +347,25 @@ required before another mutation. The root and other slots are never deleted by
 selected-wallet removal.
 
 Android stores the distinct 64-byte root in a distinct AES-GCM envelope under a
-new, per-use-authenticated hardware Keystore alias. Root/document/counter/journal
+new hardware Keystore alias with `setUserAuthenticationRequired(false)`. Its
+actual StrongBox/TEE level, AES-256/GCM policy and nonexportability are still
+checked; software or unverifiable keys remain unsupported. Root/document/counter/journal
 files are under the no-backup directory and existing backup/transfer exclusions.
-iOS uses a distinct device-only, passcode-ACL Keychain identity and excludes its
-private document directory from backup. The old 80-byte seed is never parsed as
+iOS uses a distinct nonsynchronizing `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`
+Keychain identity without `SecAccessControl` or `LAContext`, and excludes its
+private document directory from backup. This class prevents access while the
+phone is locked without requiring a configured phone passcode. The choice follows
+[Apple Keychain data protection](https://support.apple.com/guide/security/keychain-data-protection-secb0694df1a/web).
+Android's [key-generation policy](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder#setUserAuthenticationRequired(boolean))
+separately controls user authentication; disabling it does not establish hardware
+backing, which remains independently verified. Old authentication-required keys
+or ACL-bearing Root64 records are rejected, without conversion or migration. The old 80-byte seed is never parsed as
 a root or adopted as compatibility data. Existing signing/phrase primitives
 receive only operation-local canonical wallet material after a fresh root read.
 
 Android uses BOOT_COUNT with elapsedRealtime; iOS uses KERN_BOOTTIME with
 mach_continuous_time. Clock regression uses the conservative reboot behavior.
-Hardware attributes, actual OS credential behavior, reinstall/Offload retention
+Hardware attributes, locked-device Keychain behavior, reinstall/Offload retention
 and power-loss durability require physical acceptance; injected filesystem cuts
 and simulator tests do not establish them.
 
@@ -388,8 +400,8 @@ accepts only `{version: 2}` and returns one exact tagged result:
 
 - `opened` plus the version-one locked inventory, only after native confirms
   both the selected slot key and its live viewing identity.
-- `observed` plus a non-locked inventory. No keypad is offered when device
-  credentials or the protected key are unavailable.
+- `observed` plus a non-locked inventory. A genuinely unavailable protected key
+  remains an error; the absence of a configured device screen lock is not a gate.
 - `setup`, only after the unlock-only **Create or restore a wallet** action
   clears its input, drains the native owner and confirms full Lock.
 - `cancelled`, a drained deliberate dismissal that requires explicit retry.
@@ -418,3 +430,34 @@ Name, avatar and setup provenance belong to the selected encrypted slot. Theme,
 Home image, Experimental one-time verification and QR auto-close remain app-wide
 preferences. Network choice is process-local and survives selected-wallet Lock;
 only a cold process starts on Mainnet. It is neither slot metadata nor a QR-supplied value.
+
+## Fresh selected-wallet authorization
+
+Before showing a signing or phrase keypad, native captures command 15's selected
+session and the existing immutable operation token. An intent is one purpose byte
+(1 ordinary sign, 2 shared/independent finish, 3 round/vote finish, 4 phrase)
+followed by that 32-byte native token. This grants no signing permission.
+
+On six-digit submit, command 2 uses kind 7, the intent and captured session. Its
+reservation checkpoint is durably written and read back before command 3 probes
+the PIN. The PIN must open exactly the captured wallet id, slot and generation;
+another wallet's valid PIN is a charged mismatch and never switches selection.
+The settled document/counter must also be durably written/read back before
+command 4 publishes a 32-byte one-use read grant. No seed is retained waiting for
+input or durable acknowledgement.
+
+Command 5 consumes the exact grant and intent once, under the unchanged selected
+session, document, network/activation and viewing generation. Ordinary command 5
+without a grant is stale. Lock, cancellation, expiry or a changed selection revoke
+the grant. The existing exact network-entry and hidden-passphrase tokens remain
+narrow PIN-free command 5 scopes; they cannot authorize signing or phrase display.
+Successful setup/unlock already publishes viewing identity at durable selection
+commit and does not perform an additional secret read.
+
+The native keypad stays over the immutable review. Closing it before submission
+returns to that review with the original deadline and zero signatures. Each
+explicit signing action asks once: one ordinary payment, one independent batch,
+or one reviewed continuation round (including voting), regardless of the number
+of PCZT members in that reviewed action. No OS credential handoff exception
+survives. Mere inactive presentation conceals secrets; actual background or phone
+lock retires setup and selected material under the existing cleanup rules.

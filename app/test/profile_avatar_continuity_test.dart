@@ -10,7 +10,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_avatar.dart';
 import 'package:vault/data/app_appearance.dart';
 import 'package:vault/data/passphrase_service.dart';
-import 'package:vault/data/privacy_events.dart';
 import 'package:vault/data/qr_auto_close_service.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/signer_network.dart';
@@ -37,12 +36,9 @@ class _Appearance implements AppAppearanceStore {
 }
 
 class _Qr implements QrAutoCloseService {
-  _Qr({this.credential = false});
-  final bool credential;
-  Completer<QrAutoCloseResult>? pending;
   @override
-  Future<QrAutoClosePreference> read() async => QrAutoClosePreference(
-    enabled: credential,
+  Future<QrAutoClosePreference> read() async => const QrAutoClosePreference(
+    enabled: false,
     revision: 1,
     retryRequired: false,
   );
@@ -53,32 +49,7 @@ class _Qr implements QrAutoCloseService {
     String id, {
     required bool enabled,
     required int expectedRevision,
-  }) {
-    pending = Completer<QrAutoCloseResult>();
-    return pending!.future;
-  }
-}
-
-class _Handoffs implements CredentialHandoffEvents {
-  final events = StreamController<CredentialHandoffEvent>.broadcast(sync: true);
-  @override
-  Stream<CredentialHandoffEvent> get credentialHandoffs => events.stream;
-  bool send(String id, {required bool begin, bool launched = false}) {
-    final event = CredentialHandoffEvent.parse({
-      'version': 1,
-      'phase': launched
-          ? 'launched'
-          : begin
-          ? 'begin'
-          : 'end',
-      'purpose': 'qrPreference',
-      'id': id,
-      'token': 'ab' * 32,
-      if (begin) 'remainingMs': 120000 else 'reason': 'completed',
-    })!;
-    events.add(event);
-    return event.accepted;
-  }
+  }) async => throw UnimplementedError();
 }
 
 void _validateCaptureDestination(String directory, String source) {
@@ -144,12 +115,7 @@ void main() {
     }
   });
   for (final avatar in [AccountAvatar.profile03, AccountAvatar.profile06]) {
-    for (final scenario in [
-      'quiet-recheck',
-      'foreground',
-      'network',
-      'credential',
-    ]) {
+    for (final scenario in ['quiet-recheck', 'foreground', 'network']) {
       testWidgets(
         '$scenario retains only verified ${avatar.id} presentation at 16ms',
         (t) async {
@@ -196,9 +162,7 @@ void main() {
             profile: RecoveryProfile.androidStrongBox.wireId,
           );
           final passphrase = PassphraseFake();
-          final qr = _Qr(credential: scenario == 'credential');
-          final handoffs = _Handoffs();
-          addTearDown(handoffs.events.close);
+          final qr = _Qr();
           final app = AppController(
             signer,
             vaultService: vault,
@@ -207,7 +171,6 @@ void main() {
             accountDisplayNameStore: EditorStore(),
             accountAvatarStore: avatars,
             qrAutoCloseService: qr,
-            credentialHandoffEvents: handoffs,
           );
           final appearance = AppAppearanceController(_Appearance());
           addTearDown(() {
@@ -254,15 +217,10 @@ void main() {
             passphrase.onContext = () => contextAck.future;
           }
           Future<void>? operation;
-          final originalInspections = vault.inspections;
-          final originalReads = avatars.loads;
-          String? credentialId;
           final frames = <Map<String, Object?>>[];
           for (var f = 0; f < 26; f++) {
             if (f == 1) {
-              if (scenario == 'credential') {
-                operation = app.setQrAutoClose(false);
-              } else if (scenario == 'network') {
+              if (scenario == 'network') {
                 operation = app.switchNetwork(true);
               } else if (scenario == 'foreground') {
                 app.onLifecycle(AppLifecycleState.paused);
@@ -270,33 +228,6 @@ void main() {
               } else {
                 operation = app.refreshInventory();
               }
-            }
-            if (scenario == 'credential') {
-              if (f == 3) {
-                credentialId = app.qrAutoClose.operationId!;
-                expect(handoffs.send(credentialId, begin: true), isTrue);
-                expect(
-                  handoffs.send(credentialId, begin: true, launched: true),
-                  isTrue,
-                );
-                app.onLifecycle(AppLifecycleState.inactive);
-              }
-              if (f == 4) app.onLifecycle(AppLifecycleState.hidden);
-              if (f == 5) app.onLifecycle(AppLifecycleState.paused);
-              if (f == 9) {
-                expect(handoffs.send(credentialId!, begin: false), isTrue);
-                qr.pending!.complete(
-                  const QrAutoCloseResult(
-                    QrAutoClosePreference(
-                      enabled: false,
-                      revision: 2,
-                      retryRequired: false,
-                    ),
-                    QrAutoCloseOutcome.committed,
-                  ),
-                );
-              }
-              if (f == 13) app.onLifecycle(AppLifecycleState.resumed);
             }
             if (f == 5 && scenario == 'network') {
               expect(networkAck, isNotNull);
@@ -384,29 +315,6 @@ void main() {
             }
           }
           await operation;
-          if (scenario == 'credential') {
-            expect(
-              vault.inspections,
-              originalInspections,
-              reason: 'Credential resume must not add inventory checks',
-            );
-            expect(
-              avatars.loads,
-              originalReads,
-              reason: 'Preserve ACK presentation without another native read',
-            );
-            expect(
-              frames
-                  .where((v) => (v['frame'] as int) >= 13)
-                  .every(
-                    (v) => (v['rendered_images'] as List).every(
-                      (id) => id == avatar.id,
-                    ),
-                  ),
-              isTrue,
-              reason: 'A completed credential handoff must restore the existing ACK image instead of leaving the default',
-            );
-          }
           expect(app.accountAvatar, avatar);
           expect(avatars.saves, 0);
           expect(t.takeException(), isNull);

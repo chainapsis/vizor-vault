@@ -210,11 +210,9 @@ final class IOSRecoveryViewController: UIViewController {
       shield.topAnchor.constraint(equalTo: view.topAnchor), shield.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
     column.accessibilityElementsHidden = true
-    for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification] {
-      observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-        self?.interruptSetup()
-      })
-    }
+    observers.append(NotificationCenter.default.addObserver(
+      forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+    ) { [weak self] _ in self?.interruptSetup() })
     observers.append(NotificationCenter.default.addObserver(forName: UIApplication.userDidTakeScreenshotNotification,
       object: nil, queue: .main) { [weak self] _ in self?.screenshotTaken() })
     observers.append(NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification,

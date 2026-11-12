@@ -12,14 +12,12 @@ class CapabilityProfile {
     required this.status,
     required this.reason,
     this.securityLevel,
-    this.hardwareAuthentication,
   });
 
   final String id;
   final CapabilityStatus status;
   final String reason;
   final String? securityLevel;
-  final bool? hardwareAuthentication;
 }
 
 class CapabilityAssessment {
@@ -184,7 +182,6 @@ class CapabilityAssessment {
 
     if (platform == CapabilityPlatform.android) {
       final securityLevel = value['securityLevel'];
-      final hardwareAuthentication = value['hardwareAuthentication'];
       const levels = {
         'strongbox',
         'trusted_environment',
@@ -193,16 +190,14 @@ class CapabilityAssessment {
         'unknown',
         'unverified',
       };
-      if (securityLevel is! String ||
-          !levels.contains(securityLevel) ||
-          hardwareAuthentication is! bool) {
+      if (securityLevel is! String || !levels.contains(securityLevel)) {
         return null;
       }
       if (status == CapabilityStatus.available) {
         final expectedLevel = id == 'android-strongbox'
             ? 'strongbox'
             : 'trusted_environment';
-        if (securityLevel != expectedLevel || !hardwareAuthentication) {
+        if (securityLevel != expectedLevel) {
           return null;
         }
       }
@@ -210,7 +205,6 @@ class CapabilityAssessment {
         id: id,
         status: status,
         securityLevel: securityLevel,
-        hardwareAuthentication: hardwareAuthentication,
         reason: reason,
       );
     }

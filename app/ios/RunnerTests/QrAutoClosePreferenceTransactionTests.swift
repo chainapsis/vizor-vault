@@ -1,18 +1,7 @@
-import LocalAuthentication
-import Security
 import XCTest
 @testable import Runner
 
 final class QrAutoClosePreferenceTransactionTests: XCTestCase {
-  func testCredentialPolicyUsesDevicePasscodeOnlyRAMAccessControl() {
-    XCTAssertEqual(IOSQrAutoCloseCredentialPolicy.flags, .devicePasscode)
-    XCTAssertEqual(IOSQrAutoCloseCredentialPolicy.operation, .useItem)
-    XCTAssertTrue(CFEqual(
-      IOSQrAutoCloseCredentialPolicy.accessibility,
-      kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
-    ))
-  }
-
   func testPreferenceDefaultsOffAndPersistsCanonicalOn() throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -84,7 +73,7 @@ final class QrAutoClosePreferenceTransactionTests: XCTestCase {
     }
   }
 
-  func testEnableCommitsImmediatelyWithoutCredentialPrompt() throws {
+  func testEnableCommitsSynchronously() throws {
     let fixture = Fixture(initial: .off)
     let initial = fixture.coordinator.read()
     var result: IOSQrAutoCloseTransactionResult? = nil
@@ -96,291 +85,124 @@ final class QrAutoClosePreferenceTransactionTests: XCTestCase {
       foregroundEpoch: 4
     ) { result = $0 }
 
-    XCTAssertTrue(fixture.authenticator.requests.isEmpty)
     XCTAssertEqual(result?.outcome, .committed)
     XCTAssertEqual(result?.publication.enabled, true)
     XCTAssertEqual(result?.publication.revision, 1)
+    XCTAssertEqual(fixture.store.enableCalls, 1)
   }
 
-  func testDisableKeepsOnWhilePendingAndExactDuplicatesShareOnePromptAndResult() throws {
+  func testDisableCommitsSynchronouslyWithExactIntentGuard() throws {
     let fixture = Fixture(initial: .on)
     let initial = fixture.coordinator.read()
-    var results: [IOSQrAutoCloseTransactionResult] = []
-    for _ in 0..<2 {
-      try fixture.coordinator.set(
+    var guardedIntent: IOSQrAutoCloseDisableIntent? = nil
+    fixture.intentGuard = {
+      guardedIntent = $0
+      return true
+    }
+    var result: IOSQrAutoCloseTransactionResult? = nil
+
+    try fixture.coordinator.set(
+      id: Self.idA,
+      enabled: false,
+      expectedRevision: initial.revision,
+      foregroundEpoch: 9
+    ) { result = $0 }
+
+    XCTAssertEqual(
+      guardedIntent,
+      try IOSQrAutoCloseDisableIntent(
         id: Self.idA,
-        enabled: false,
         expectedRevision: initial.revision,
         foregroundEpoch: 9
-      ) { results.append($0) }
-    }
-
-    XCTAssertEqual(fixture.authenticator.requests.count, 1)
-    XCTAssertEqual(fixture.store.observation, .on)
-    XCTAssertEqual(fixture.handoff.begins.count, 1)
-    XCTAssertTrue(fixture.handoff.ends.isEmpty)
-    fixture.authenticator.complete(at: 0, result: .succeeded)
-
-    XCTAssertEqual(results.count, 2)
-    XCTAssertTrue(results.allSatisfy { $0.outcome == .committed })
-    XCTAssertTrue(results.allSatisfy { !$0.publication.enabled && $0.publication.revision == 1 })
-    XCTAssertEqual(fixture.handoff.ends.map { $0.1 }, [.completed])
+      )
+    )
+    XCTAssertEqual(result?.outcome, .committed)
+    XCTAssertEqual(result?.publication.enabled, false)
+    XCTAssertEqual(result?.publication.revision, 1)
+    XCTAssertEqual(fixture.store.disableCalls, 1)
   }
 
-  func testForeignAndLateCredentialCallbacksCannotCommitReplacement() throws {
+  func testStaleDisableIntentCannotCommit() throws {
     let fixture = Fixture(initial: .on)
+    fixture.intentGuard = { _ in false }
     let initial = fixture.coordinator.read()
-    var results: [IOSQrAutoCloseTransactionResult] = []
+    var result: IOSQrAutoCloseTransactionResult? = nil
+
     try fixture.coordinator.set(
       id: Self.idA,
       enabled: false,
       expectedRevision: initial.revision,
       foregroundEpoch: 3
-    ) { results.append($0) }
-    let request = try XCTUnwrap(fixture.authenticator.requests.first)
-    request.completion(
-      try IOSQrAutoCloseDisableIntent(
-        id: Self.idB,
-        expectedRevision: initial.revision,
-        foregroundEpoch: 3
-      ),
-      .succeeded
-    )
-    XCTAssertTrue(results.isEmpty)
-    XCTAssertEqual(fixture.store.observation, .on)
+    ) { result = $0 }
 
-    XCTAssertEqual(fixture.coordinator.cancel(id: Self.idA), .closed)
-    request.completion(request.intent, .succeeded)
-    XCTAssertEqual(results.map(\.outcome), [.cancelled])
+    XCTAssertEqual(result?.outcome, .cancelled)
+    XCTAssertEqual(result?.publication, initial)
+    XCTAssertEqual(fixture.store.disableCalls, 0)
     XCTAssertEqual(fixture.store.observation, .on)
   }
 
-  func testLateCallbackCannotCommitAnIdenticalReplacementIntent() throws {
+  func testInvalidDisableIntentThrowsBeforeStoreMutation() {
     let fixture = Fixture(initial: .on)
     let initial = fixture.coordinator.read()
-    var oldOutcomes: [IOSQrAutoCloseTransactionOutcome] = []
-    var newOutcomes: [IOSQrAutoCloseTransactionOutcome] = []
-    try fixture.coordinator.set(
-      id: Self.idA,
-      enabled: false,
-      expectedRevision: initial.revision,
-      foregroundEpoch: 5
-    ) { oldOutcomes.append($0.outcome) }
-    let old = try XCTUnwrap(fixture.authenticator.requests.first)
-    _ = fixture.coordinator.cancel(id: Self.idA)
-    try fixture.coordinator.set(
-      id: Self.idA,
-      enabled: false,
-      expectedRevision: initial.revision,
-      foregroundEpoch: 5
-    ) { newOutcomes.append($0.outcome) }
 
-    old.completion(old.intent, .succeeded)
-    XCTAssertEqual(oldOutcomes, [.cancelled])
-    XCTAssertTrue(newOutcomes.isEmpty)
+    XCTAssertThrowsError(try fixture.coordinator.set(
+      id: "not-an-intent-id",
+      enabled: false,
+      expectedRevision: initial.revision,
+      foregroundEpoch: 3,
+      completion: { _ in XCTFail("Invalid intent must not complete") }
+    ))
     XCTAssertEqual(fixture.store.disableCalls, 0)
-
-    fixture.authenticator.complete(at: 1, result: .succeeded)
-    XCTAssertEqual(newOutcomes, [.committed])
-    XCTAssertEqual(fixture.store.disableCalls, 1)
   }
 
-  func testStaleLifecycleSuccessAndTimeoutCloseHandoffWithoutStoreMutation() throws {
+  func testStaleRevisionAndMatchingStableValueRemainUnchanged() throws {
     let fixture = Fixture(initial: .on)
     let initial = fixture.coordinator.read()
     var outcomes: [IOSQrAutoCloseTransactionOutcome] = []
+
     try fixture.coordinator.set(
       id: Self.idA,
       enabled: false,
+      expectedRevision: initial.revision + 1,
+      foregroundEpoch: 1
+    ) { outcomes.append($0.outcome) }
+    try fixture.coordinator.set(
+      id: Self.idA,
+      enabled: true,
       expectedRevision: initial.revision,
       foregroundEpoch: 1
     ) { outcomes.append($0.outcome) }
-    fixture.intentCurrent = false
-    fixture.authenticator.complete(at: 0, result: .succeeded)
-    XCTAssertEqual(outcomes, [.cancelled])
-    XCTAssertEqual(fixture.store.disableCalls, 0)
 
-    fixture.intentCurrent = true
+    XCTAssertEqual(outcomes, [.unchanged, .unchanged])
+    XCTAssertEqual(fixture.store.enableCalls, 0)
+    XCTAssertEqual(fixture.store.disableCalls, 0)
+  }
+
+  func testRetryableMatchingValueStillAttemptsStoreCommit() throws {
+    let fixture = Fixture(initial: .unavailable)
+    let initial = fixture.coordinator.read()
+    var result: IOSQrAutoCloseTransactionResult? = nil
+
     try fixture.coordinator.set(
-      id: Self.idB,
-      enabled: false,
+      id: Self.idA,
+      enabled: true,
       expectedRevision: initial.revision,
       foregroundEpoch: 2
-    ) { outcomes.append($0.outcome) }
-    fixture.mainExecutor.fireTimeout()
-    XCTAssertEqual(outcomes, [.cancelled, .cancelled])
-    XCTAssertEqual(fixture.store.observation, .on)
-    XCTAssertEqual(fixture.handoff.ends.map { $0.1 }, [.revoked, .revoked])
-  }
-
-  func testPromptWaitsForAcceptedHandoffAcknowledgement() throws {
-    let fixture = Fixture(initial: .on)
-    fixture.handoff.acceptImmediately = false
-    let initial = fixture.coordinator.read()
-    var result: IOSQrAutoCloseTransactionResult? = nil
-
-    try fixture.coordinator.set(
-      id: Self.idA,
-      enabled: false,
-      expectedRevision: initial.revision,
-      foregroundEpoch: 6
-    ) { result = $0 }
-    XCTAssertEqual(fixture.handoff.begins.count, 1)
-    XCTAssertTrue(fixture.authenticator.requests.isEmpty)
-    XCTAssertNil(result)
-    XCTAssertEqual(fixture.store.observation, .on)
-
-    fixture.handoff.reply(at: 0, accepted: true)
-    XCTAssertEqual(fixture.authenticator.requests.count, 1)
-    XCTAssertNil(result)
-  }
-
-  func testReentrantCancelBeforeBeginReturnsRevokesReturnedSessionWithoutPrompt() throws {
-    let fixture = Fixture(initial: .on)
-    let initial = fixture.coordinator.read()
-    fixture.handoff.duringBegin = { _ = fixture.coordinator.cancel(id: Self.idA) }
-    var result: IOSQrAutoCloseTransactionResult? = nil
-
-    try fixture.coordinator.set(
-      id: Self.idA,
-      enabled: false,
-      expectedRevision: initial.revision,
-      foregroundEpoch: 13
     ) { result = $0 }
 
-    XCTAssertEqual(result?.outcome, .cancelled)
-    XCTAssertTrue(fixture.authenticator.requests.isEmpty)
-    XCTAssertEqual(fixture.handoff.ends.map { $0.1 }, [.revoked])
-    XCTAssertEqual(fixture.store.observation, .on)
-  }
-
-  func testRejectedHandoffAcknowledgementCancelsAndRevokesExactSession() throws {
-    let fixture = Fixture(initial: .on)
-    fixture.handoff.acceptImmediately = false
-    let initial = fixture.coordinator.read()
-    var result: IOSQrAutoCloseTransactionResult? = nil
-    try fixture.coordinator.set(
-      id: Self.idA,
-      enabled: false,
-      expectedRevision: initial.revision,
-      foregroundEpoch: 7
-    ) { result = $0 }
-
-    fixture.handoff.reply(at: 0, accepted: false)
-
-    XCTAssertEqual(result?.outcome, .cancelled)
-    XCTAssertTrue(fixture.authenticator.requests.isEmpty)
-    XCTAssertEqual(fixture.handoff.ends.map { $0.1 }, [.revoked])
-    XCTAssertEqual(fixture.store.observation, .on)
-  }
-
-  func testAcceptedAcknowledgementAfterCancelOnlyRevokesHandoff() throws {
-    let fixture = Fixture(initial: .on)
-    fixture.handoff.acceptImmediately = false
-    let initial = fixture.coordinator.read()
-    var outcomes: [IOSQrAutoCloseTransactionOutcome] = []
-    try fixture.coordinator.set(
-      id: Self.idA,
-      enabled: false,
-      expectedRevision: initial.revision,
-      foregroundEpoch: 8
-    ) { outcomes.append($0.outcome) }
-
-    XCTAssertEqual(fixture.coordinator.cancel(id: Self.idA), .closed)
-    fixture.handoff.reply(at: 0, accepted: true)
-
-    XCTAssertEqual(outcomes, [.cancelled])
-    XCTAssertTrue(fixture.authenticator.requests.isEmpty)
-    XCTAssertEqual(fixture.handoff.ends.map { $0.1 }, [.revoked])
-    XCTAssertEqual(fixture.store.observation, .on)
-  }
-
-  func testLostHandoffAcknowledgementStillTimesOutFromOriginalStart() throws {
-    let fixture = Fixture(initial: .on)
-    fixture.handoff.acceptImmediately = false
-    let initial = fixture.coordinator.read()
-    var result: IOSQrAutoCloseTransactionResult? = nil
-    try fixture.coordinator.set(
-      id: Self.idA,
-      enabled: false,
-      expectedRevision: initial.revision,
-      foregroundEpoch: 10
-    ) { result = $0 }
-
-    fixture.mainExecutor.fireTimeout()
-
-    XCTAssertEqual(result?.outcome, .cancelled)
-    XCTAssertTrue(fixture.authenticator.requests.isEmpty)
-    XCTAssertEqual(fixture.handoff.ends.map { $0.1 }, [.revoked])
-    XCTAssertEqual(fixture.store.observation, .on)
-  }
-
-  func testAuthenticatedDisableWaitsForCompletedHandoffDelivery() throws {
-    let fixture = Fixture(initial: .on)
-    fixture.handoff.deliverCompletedImmediately = false
-    let initial = fixture.coordinator.read()
-    var result: IOSQrAutoCloseTransactionResult? = nil
-    try fixture.coordinator.set(
-      id: Self.idA,
-      enabled: false,
-      expectedRevision: initial.revision,
-      foregroundEpoch: 11
-    ) { result = $0 }
-
-    fixture.authenticator.complete(at: 0, result: .succeeded)
-    XCTAssertNil(result)
-    XCTAssertEqual(fixture.store.disableCalls, 0)
-    XCTAssertEqual(fixture.store.observation, .on)
-    XCTAssertEqual(fixture.handoff.ends.map { $0.1 }, [.completed])
-
-    fixture.handoff.deliver(at: 0)
     XCTAssertEqual(result?.outcome, .committed)
-    XCTAssertEqual(fixture.store.disableCalls, 1)
-    XCTAssertEqual(fixture.store.observation, .off)
+    XCTAssertEqual(fixture.store.enableCalls, 1)
+    XCTAssertEqual(result?.publication.retryRequired, false)
   }
 
-  func testCancellationWhileCompletedDeliveryIsDeferredRevokesAndFencesLateDelivery() throws {
+  func testCancelAPIsHaveNoPendingTransaction() {
     let fixture = Fixture(initial: .on)
-    fixture.handoff.deliverCompletedImmediately = false
-    let initial = fixture.coordinator.read()
-    var outcomes: [IOSQrAutoCloseTransactionOutcome] = []
-    try fixture.coordinator.set(
-      id: Self.idA,
-      enabled: false,
-      expectedRevision: initial.revision,
-      foregroundEpoch: 12
-    ) { outcomes.append($0.outcome) }
-    fixture.authenticator.complete(at: 0, result: .succeeded)
+    _ = fixture.coordinator.read()
 
+    XCTAssertEqual(fixture.coordinator.cancel(id: Self.idA), .absent)
     fixture.coordinator.cancelAll()
-    fixture.handoff.deliver(at: 0)
-
-    XCTAssertEqual(outcomes, [.cancelled])
+    XCTAssertEqual(fixture.store.enableCalls, 0)
     XCTAssertEqual(fixture.store.disableCalls, 0)
-    XCTAssertEqual(fixture.store.observation, .on)
-    XCTAssertEqual(fixture.handoff.ends.map { $0.1 }, [.completed, .revoked])
-  }
-
-  func testDeniedUnavailableAndCancellationLeaveAuthoritativePolicyOn() throws {
-    let terminalResults: [(IOSQrAutoCloseCredentialResult, IOSQrAutoCloseTransactionOutcome)] = [
-      (.denied, .denied), (.locked, .denied), (.timedOut, .unavailable),
-      (.unavailable, .unavailable), (.cancelled, .cancelled),
-    ]
-    for (terminal, expected) in terminalResults {
-      let fixture = Fixture(initial: .on)
-      let initial = fixture.coordinator.read()
-      var result: IOSQrAutoCloseTransactionResult? = nil
-      try fixture.coordinator.set(
-        id: Self.idA,
-        enabled: false,
-        expectedRevision: initial.revision,
-        foregroundEpoch: 0
-      ) { result = $0 }
-      fixture.authenticator.complete(at: 0, result: terminal)
-      XCTAssertEqual(result?.outcome, expected)
-      XCTAssertEqual(result?.publication.enabled, true)
-      XCTAssertEqual(fixture.store.disableCalls, 0)
-    }
   }
 
   func testRevisionChangesOnlyWhenEffectiveObservationChanges() {
@@ -400,20 +222,25 @@ final class QrAutoClosePreferenceTransactionTests: XCTestCase {
   }
 
   private static let idA = String(repeating: "a", count: 64)
-  private static let idB = String(repeating: "b", count: 64)
 }
 
 private final class QrAutoCloseFakeStore: IOSQrAutoClosePreferenceStoring {
   var observation: IOSQrAutoClosePreferenceObservation
   var enableCalls = 0
   var disableCalls = 0
-  init(_ observation: IOSQrAutoClosePreferenceObservation) { self.observation = observation }
+
+  init(_ observation: IOSQrAutoClosePreferenceObservation) {
+    self.observation = observation
+  }
+
   func readQrAutoClosePreference() -> IOSQrAutoClosePreferenceObservation { observation }
+
   func enableQrAutoClose() -> IOSQrAutoClosePreferenceCommit {
     enableCalls += 1
     observation = .on
     return .committed(observation, .confirmed)
   }
+
   func disableQrAutoClose() -> IOSQrAutoClosePreferenceCommit {
     disableCalls += 1
     observation = .off
@@ -421,153 +248,24 @@ private final class QrAutoCloseFakeStore: IOSQrAutoClosePreferenceStoring {
   }
 }
 
-private final class QrAutoCloseFakeAuthenticator: IOSQrAutoCloseCredentialAuthenticating {
-  final class Request {
-    let intent: IOSQrAutoCloseDisableIntent
-    let completion: (IOSQrAutoCloseDisableIntent, IOSQrAutoCloseCredentialResult) -> Void
-    var cancelled = false
-    init(
-      intent: IOSQrAutoCloseDisableIntent,
-      completion: @escaping (IOSQrAutoCloseDisableIntent, IOSQrAutoCloseCredentialResult) -> Void
-    ) {
-      self.intent = intent
-      self.completion = completion
-    }
-  }
-  var requests: [Request] = []
-  func authenticate(
-    intent: IOSQrAutoCloseDisableIntent,
-    completion: @escaping (IOSQrAutoCloseDisableIntent, IOSQrAutoCloseCredentialResult) -> Void
-  ) -> IOSQrAutoCloseCancellable {
-    let request = Request(intent: intent, completion: completion)
-    requests.append(request)
-    return IOSQrAutoCloseCancellation { request.cancelled = true }
-  }
-  func complete(at index: Int, result: IOSQrAutoCloseCredentialResult) {
-    let request = requests[index]
-    request.completion(request.intent, result)
-  }
-}
-
 private final class QrAutoCloseFakeMainExecutor: IOSQrAutoCloseMainExecuting {
-  final class Task {
-    let body: () -> Void
-    var cancelled = false
-    init(_ body: @escaping () -> Void) { self.body = body }
-  }
-  var tasks: [Task] = []
   func requireMain() {}
-  func main(_ body: @escaping () -> Void) { body() }
-  func timeout(
-    after seconds: TimeInterval,
-    _ body: @escaping () -> Void
-  ) -> IOSQrAutoCloseCancellable {
-    XCTAssertEqual(seconds, iosQrAutoCloseAuthenticationTimeout)
-    let task = Task(body)
-    tasks.append(task)
-    return IOSQrAutoCloseCancellation { task.cancelled = true }
-  }
-  func fireTimeout() { tasks.last(where: { !$0.cancelled })?.body() }
-}
-
-private final class QrAutoCloseFakeHandoff {
-  enum EndReason: Equatable { case completed, revoked }
-  final class Begin {
-    let intent: IOSQrAutoCloseDisableIntent
-    let acknowledgement: (Bool) -> Void
-    let session: Session
-    init(
-      intent: IOSQrAutoCloseDisableIntent,
-      acknowledgement: @escaping (Bool) -> Void,
-      session: Session
-    ) {
-      self.intent = intent
-      self.acknowledgement = acknowledgement
-      self.session = session
-    }
-  }
-  final class Session: IOSQrAutoCloseCredentialHandoffSession {
-    weak var owner: QrAutoCloseFakeHandoff?
-    let intent: IOSQrAutoCloseDisableIntent
-    var ended = false
-    init(owner: QrAutoCloseFakeHandoff, intent: IOSQrAutoCloseDisableIntent) {
-      self.owner = owner
-      self.intent = intent
-    }
-    func complete(_ delivery: @escaping () -> Void) {
-      guard !ended, let owner else { return }
-      owner.ends.append((intent, .completed, delivery))
-      if owner.deliverCompletedImmediately { delivery() }
-    }
-    func revoke() {
-      guard !ended, let owner else { return }
-      ended = true
-      owner.ends.append((intent, .revoked, {}))
-    }
-  }
-  var acceptImmediately = true
-  var deliverCompletedImmediately = true
-  var duringBegin: (() -> Void)?
-  var begins: [Begin] = []
-  var ends: [(
-    IOSQrAutoCloseDisableIntent,
-    EndReason,
-    () -> Void
-  )] = []
-  func begin(
-    intent: IOSQrAutoCloseDisableIntent,
-    acknowledgement: @escaping (Bool) -> Void
-  ) -> IOSQrAutoCloseCredentialHandoffSession {
-    let session = Session(owner: self, intent: intent)
-    begins.append(Begin(
-      intent: intent,
-      acknowledgement: acknowledgement,
-      session: session
-    ))
-    if acceptImmediately { acknowledgement(true) }
-    duringBegin?()
-    return session
-  }
-  func reply(at index: Int, accepted: Bool) { begins[index].acknowledgement(accepted) }
-  func deliver(at index: Int) { ends[index].2() }
 }
 
 private final class Fixture {
   let store: QrAutoCloseFakeStore
-  let authenticator = QrAutoCloseFakeAuthenticator()
   let mainExecutor = QrAutoCloseFakeMainExecutor()
-  let handoff = QrAutoCloseFakeHandoff()
   var publications: [IOSQrAutoClosePolicyPublication] = []
-  var intentCurrent = true
+  var intentGuard: (IOSQrAutoCloseDisableIntent) -> Bool = { _ in true }
+
   lazy var coordinator = IOSQrAutoClosePreferenceTransactionCoordinator(
     store: store,
-    authenticator: authenticator,
     mainExecutor: mainExecutor,
-    isIntentCurrent: { [weak self] _ in self?.intentCurrent == true },
-    publish: { [weak self] in self?.publications.append($0) },
-    beginCredentialHandoff: { [weak self] intent, acknowledgement in
-      guard let self else { fatalError("Fixture released") }
-      return self.handoff.begin(intent: intent, acknowledgement: acknowledgement)
-    }
+    isIntentCurrent: { [weak self] in self?.intentGuard($0) == true },
+    publish: { [weak self] in self?.publications.append($0) }
   )
+
   init(initial: IOSQrAutoClosePreferenceObservation) {
     store = QrAutoCloseFakeStore(initial)
-  }
-}
-
-
-extension QrAutoClosePreferenceTransactionTests {
-  func testDeviceCredentialClassifierOnlyCallsExplicitUserCancellationCancelled() {
-    let cases: [(LAError.Code, IOSQrAutoCloseCredentialResult)] = [
-      (.userCancel, .cancelled), (.authenticationFailed, .denied),
-      (.biometryLockout, .locked), (.appCancel, .unavailable),
-      (.systemCancel, .unavailable), (.passcodeNotSet, .unavailable),
-      (.invalidContext, .unavailable), (.notInteractive, .unavailable), (.userFallback, .unavailable),
-    ]
-    for (code, expected) in cases {
-      XCTAssertEqual(IOSQrAutoCloseCredentialAuthenticator.classify(
-        NSError(domain: LAError.errorDomain, code: code.rawValue)), expected)
-    }
-    XCTAssertEqual(IOSQrAutoCloseCredentialAuthenticator.classify(nil), .unavailable)
   }
 }

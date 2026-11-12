@@ -52,7 +52,7 @@ internal class WalletPasscode : AutoCloseable {
     }
 }
 
-internal enum class WalletPasscodePurpose { UNLOCK, SET, DELETE, OLD_PASSCODE }
+internal enum class WalletPasscodePurpose { UNLOCK, SET, DELETE, OLD_PASSCODE, REAUTHORIZE }
 
 /**
  * The owner conceals synchronously before cancelling accepted work. Only the callback
@@ -400,6 +400,7 @@ internal class WalletPasscodeOverlay(
                 purpose == WalletPasscodePurpose.SET && first != null -> R.string.native_wallet_confirm
                 purpose == WalletPasscodePurpose.SET -> R.string.native_wallet_set
                 purpose == WalletPasscodePurpose.DELETE -> R.string.native_wallet_remove
+                purpose == WalletPasscodePurpose.REAUTHORIZE -> R.string.native_wallet_reauthorize
                 else -> R.string.native_wallet_enter
             }
         )
@@ -456,10 +457,6 @@ internal class WalletPasscodeOverlay(
                             VaultFailureCode.CANCELLED,
                             VaultFailureCode.DENIED,
                             VaultFailureCode.EXPIRED,
-                            VaultFailureCode.AUTHENTICATION_CANCELLED,
-                            VaultFailureCode.AUTHENTICATION_FAILED,
-                            VaultFailureCode.AUTHENTICATION_LOCKED,
-                            VaultFailureCode.AUTHENTICATION_TIMEOUT,
                         )
                     ) showFeedback(failure) else finish(result)
                 }
@@ -498,26 +495,18 @@ internal class WalletPasscodeOverlay(
                 tick.run()
             }
 
-            VaultFailureCode.CANCELLED,
-            VaultFailureCode.AUTHENTICATION_CANCELLED -> {
-                message.setText(R.string.native_auth_cancelled)
+            VaultFailureCode.CANCELLED -> {
+                message.setText(R.string.native_wallet_cancelled)
                 enableKeys(true)
             }
 
-            VaultFailureCode.DENIED,
-            VaultFailureCode.AUTHENTICATION_FAILED -> {
-                message.setText(R.string.native_auth_failed)
+            VaultFailureCode.DENIED -> {
+                message.setText(R.string.native_wallet_no_match)
                 enableKeys(true)
             }
 
-            VaultFailureCode.AUTHENTICATION_LOCKED -> {
-                message.setText(R.string.native_auth_locked)
-                enableKeys(true)
-            }
-
-            VaultFailureCode.EXPIRED,
-            VaultFailureCode.AUTHENTICATION_TIMEOUT -> {
-                message.setText(R.string.native_auth_timeout)
+            VaultFailureCode.EXPIRED -> {
+                message.setText(R.string.native_wallet_expired)
                 enableKeys(true)
             }
 
