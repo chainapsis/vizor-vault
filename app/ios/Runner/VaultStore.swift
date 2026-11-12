@@ -1662,8 +1662,9 @@ final class IOSRustAdmission {
   }
 }
 
-/// Temporary inactivity blocks new secret work but preserves an already admitted
-/// owner behind the scene privacy cover. Actual background invalidates it.
+/// Temporary inactivity blocks new secret work. Only an explicitly admitted
+/// selected-wallet authorization may remain behind the scene privacy cover.
+/// Actual background always invalidates it.
 final class IOSVaultLifetime {
   struct Ticket: Equatable {
     fileprivate let generation: UInt64
@@ -1737,9 +1738,10 @@ final class IOSVaultLifetime {
     return ticket
   }
 
-  func willResignActive() {
+  func willResignActive(preserveAdmittedOperation: Bool = false) {
     lock.lock()
     active = false
+    if !preserveAdmittedOperation { invalidateLocked() }
     lock.unlock()
   }
 
@@ -2592,10 +2594,22 @@ final class IOSVaultCoordinator {
 
   func willResignActive(allowIdleReset: Bool = true) {
     precondition(Thread.isMainThread)
-    lifetime.willResignActive()
-    // Control Center, Notification Center and other transient inactive states
-    // are concealed by the scene/native shields. Keep the exact request and
-    // any selected-wallet PIN attempt so foreground return can resume them.
+    let preserveSelectedAuthorization: Bool
+    if let operation, !operation.delivered,
+       case .read(let intent) = operation.intent,
+       selectedReauthorizationRequest(for: intent) != nil {
+      preserveSelectedAuthorization = true
+    } else {
+      preserveSelectedAuthorization = false
+    }
+    lifetime.willResignActive(
+      preserveAdmittedOperation: preserveSelectedAuthorization)
+    guard !preserveSelectedAuthorization else { return }
+    if let display = phraseDisplay {
+      retirePhraseDisplay(display, failure: .phraseInterrupted)
+    }
+    cancelAndResetOwner(
+      allowIdleReset: allowIdleReset, closeSelectedContext: false)
   }
 
   func didEnterBackground(allowIdleReset: Bool = true) {

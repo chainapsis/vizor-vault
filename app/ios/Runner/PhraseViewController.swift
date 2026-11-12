@@ -15,6 +15,7 @@ final class IOSPhraseViewController: UIViewController {
   private var cleanupResult: Result<Void, IOSVaultFailure>?
   private var closeWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
   private var closed = false
+  private var startScheduled = false
   private var started = false
   private var hasShownWords = false
   private let voiceOverNotice = IOSRecoveryVoiceOverNotice()
@@ -107,7 +108,7 @@ final class IOSPhraseViewController: UIViewController {
       observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
         guard let self else { return }
         if let scene = note.object as? UIWindowScene, scene !== self.attachedScene { return }
-        self.resumeWhenSafe()
+        self.didBecomeActive()
       })
     }
     if #available(iOS 17.0, *) {
@@ -125,19 +126,46 @@ final class IOSPhraseViewController: UIViewController {
       completeIfReady()
       return
     }
-    guard !started else { return }
+    guard !started else { resumeWhenSafe(); return }
     attachedWindow = view.window
     attachedScene = view.window?.windowScene
     if #unavailable(iOS 17.0), let screen = view.window?.windowScene?.screen {
       observers.append(NotificationCenter.default.addObserver(forName: UIScreen.capturedDidChangeNotification,
         object: screen, queue: .main) { [weak self] _ in self?.captureChanged() })
     }
-    guard captureState() == .safe else {
+    scheduleStart()
+  }
+
+  private func scheduleStart() {
+    guard !closed, !started, !startScheduled else { return }
+    startScheduled = true
+    // viewDidAppear can still be inside UIKit's presentation transition. The
+    // selected-wallet PIN must be presented from the stable phrase owner.
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.startScheduled = false
+      self.startIfReady()
+    }
+  }
+
+  private func startIfReady() {
+    guard !closed, !started else { return }
+    guard attachedWindow === view.window, attachedScene === view.window?.windowScene,
+          storageOwner.isCurrent else {
+      finish(.failure(.cancelled)); return
+    }
+    let capture = captureState()
+    guard capture == .safe else {
       diagnostics.fail("capture-unsafe")
-      finish(.failure(captureState() == .captured ? .screenCaptureActive : .unavailable)); return
+      finish(.failure(capture == .captured ? .screenCaptureActive : .unavailable)); return
     }
     guard UIApplication.shared.applicationState == .active,
-          attachedScene?.activationState == .foregroundActive else { finish(.failure(.inactive)); return }
+          attachedScene?.activationState == .foregroundActive else {
+      shield.isHidden = false
+      setPrivateAccessibilityHidden(true)
+      diagnostics.mark("phrase-waiting-display")
+      return
+    }
     do {
       try IOSRecoveryStyle.registerFonts()
       let entryContent = shield.subviews
@@ -190,6 +218,12 @@ final class IOSPhraseViewController: UIViewController {
     // retires the phrase owner through NativeBridge.resetSensitiveState().
     shield.isHidden = false
     setPrivateAccessibilityHidden(true)
+  }
+  func didBecomeActive() {
+    precondition(Thread.isMainThread)
+    guard !closed else { return }
+    if !started { scheduleStart() }
+    else { resumeWhenSafe() }
   }
 
   private func captureState() -> CaptureState {

@@ -1945,6 +1945,7 @@ final class NativeBridge {
   private func resumeCustodyAfterBackgroundLock() {
     precondition(Thread.isMainThread)
     vault.didBecomeActive()
+    phrasePresenter?.didBecomeActive()
     cameraPermission.didBecomeActive()
     NotificationCenter.default.post(name: Self.custodyResumed, object: nil)
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
