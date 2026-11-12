@@ -102,6 +102,7 @@ class _PrivateRead {
   final String id;
   final PrivateOperationLease lease;
   ProtectedReadReturn readReturn = ProtectedReadReturn.notAttempted;
+  bool inventoryObservationRequested = false;
   Future<void>? cleanup;
   int? cleanupEpoch;
   int? cleanupRoute;
@@ -2237,7 +2238,7 @@ class AppController extends ChangeNotifier {
           _blockAfterCleanup();
           if (!closedNormally &&
               read.readReturn == ProtectedReadReturn.returned) {
-            await _requestInventory(_InventoryReason.protectedReadReturn);
+            await _observePhraseRead(read);
           }
           if (closedNormally &&
               !_disposed &&
@@ -2250,6 +2251,15 @@ class AppController extends ChangeNotifier {
         }
       }
     }
+  }
+
+  Future<void> _observePhraseRead(_PrivateRead read) async {
+    if (!read.readReturn.requiresObservation ||
+        read.inventoryObservationRequested) {
+      return;
+    }
+    read.inventoryObservationRequested = true;
+    await _requestInventory(_InventoryReason.protectedReadReturn);
   }
 
   Future<void> closePhraseView() {
@@ -2287,6 +2297,16 @@ class AppController extends ChangeNotifier {
         _phraseId = null;
         _phraseAttemptFailure = null;
         _settleOperation(lease, PrivateCloseOutcome.released);
+        // A passive read on the storage-problem origin must not become a
+        // startup retry that routes to Home. Observe while still on the phrase
+        // route, then restore that origin through its existing route fence.
+        if (_phraseOrigin == AppStage.storageBlocked && read != null) {
+          await _observePhraseRead(read);
+          if (_disposed || epoch != _phraseEpoch) {
+            done.complete();
+            return;
+          }
+        }
         _dispatch(
           _phraseOrigin == AppStage.storageBlocked
               ? AppEvent.storageFault
@@ -2299,10 +2319,8 @@ class AppController extends ChangeNotifier {
         }
         notifyListeners();
       }
-      if (!_disposed &&
-          epoch == _phraseEpoch &&
-          read?.readReturn.requiresObservation == true) {
-        await _requestInventory(_InventoryReason.protectedReadReturn);
+      if (!_disposed && epoch == _phraseEpoch && read != null) {
+        await _observePhraseRead(read);
       }
       done.complete();
     }());

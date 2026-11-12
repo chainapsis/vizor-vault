@@ -14,6 +14,7 @@ import 'package:vault/ui/vault_problem.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig, settle;
+import 'account_name_editor_test.dart' show flushEditor;
 import 'support/design_capture.dart' show loadCaptureFonts;
 import 'support/vault_semantic_finders.dart';
 
@@ -142,9 +143,20 @@ void main() {
         final reads = rig.vault.inspections;
         final authentications = rig.vault.authenticatedInspections;
         final viewing = rig.app.launchPhraseView();
-        await tester.pumpAndSettle();
-        expect(rig.app.stage, AppStage.phraseView);
-        expect(vaultControl(VaultSemanticIds.screenPhrase), findsOneWidget);
+        // The origin is visible while its fresh observation is deliberately
+        // pending; its busy indicator must not be awaited to quiescence.
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(rig.app.stage, AppStage.shell);
+        expect(
+          vaultControl(
+            origin == 'settings'
+                ? VaultSemanticIds.screenSettings
+                : VaultSemanticIds.screenHome,
+          ),
+          findsOneWidget,
+        );
+        expect(vaultControl(VaultSemanticIds.screenPhrase), findsNothing);
         expect(rig.vault.inspections, reads + 1);
         observation.complete(
           VaultInventory.fromNative({
@@ -154,6 +166,10 @@ void main() {
             'recoveryEligible': true,
           }),
         );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(rig.app.inventoryBusy, isFalse);
+        await flushEditor(tester);
         await viewing;
         await tester.pumpAndSettle();
         expectOrigin(origin);
@@ -211,15 +227,19 @@ void main() {
     expect(rig.phrase.cancellations, isEmpty);
   });
 
-  test('cancelled native viewing keeps its confirmation route', () async {
-    rig.phrase.onLaunch = () async => PhraseOutcome.cancelled;
-    rig.app.openPhraseView();
-    rig.app.acknowledgePhrase(true);
-    await rig.app.launchPhraseView();
-    expect(rig.app.stage, AppStage.phraseView);
-    expect(rig.app.phraseAcknowledged, isFalse);
-    expect(rig.phrase.cancellations, isEmpty);
-  });
+  test(
+    'cancelled native viewing returns to its origin without an error',
+    () async {
+      rig.phrase.onLaunch = () async => PhraseOutcome.cancelled;
+      rig.app.openPhraseView();
+      rig.app.acknowledgePhrase(true);
+      await rig.app.launchPhraseView();
+      expectOrigin('home');
+      expect(rig.app.phraseAcknowledged, isFalse);
+      expect(rig.app.phraseMessage, isNull);
+      expect(rig.phrase.cancellations, isEmpty);
+    },
+  );
 
   test(
     'denied native viewing keeps its failure on the confirmation route',
