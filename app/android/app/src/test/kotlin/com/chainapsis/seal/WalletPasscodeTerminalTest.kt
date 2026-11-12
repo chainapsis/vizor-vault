@@ -161,16 +161,28 @@ class WalletPasscodeTerminalTest {
             try {
                 overlay.present(root)
                 paint(root)
+                // Settle initial window/insets layout before comparing PIN phases.
+                paint(root)
                 val dots = descendants(overlay).single {
                     it.contentDescription == activity.getString(R.string.native_wallet_digits_entered, 0)
                 }
                 val before = IntArray(2).also(dots::getLocationOnScreen)[1]
+                val key = descendants(overlay).filterIsInstance<Button>().single { it.text.toString() == "1" }
+                val keypadBefore = IntArray(2).also(key::getLocationOnScreen).toList() + key.height
                 for (digit in 1..6) descendants(overlay).filterIsInstance<Button>()
                     .single { it.text.toString() == digit.toString() }.performClick()
                 paint(root)
                 paint(root)
                 val after = IntArray(2).also(dots::getLocationOnScreen)[1]
                 assertEquals("dot row moved at font scale $scale", before, after)
+                assertEquals(keypadBefore, IntArray(2).also(key::getLocationOnScreen).toList() + key.height)
+                descendants(overlay).single {
+                    it.contentDescription == activity.getString(R.string.native_wallet_back)
+                }.performClick()
+                paint(root)
+                paint(root)
+                assertEquals(before, IntArray(2).also(dots::getLocationOnScreen)[1])
+                assertEquals(keypadBefore, IntArray(2).also(key::getLocationOnScreen).toList() + key.height)
             } finally {
                 overlay.close()
                 shadowOf(Looper.getMainLooper()).idle()

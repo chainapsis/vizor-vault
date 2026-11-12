@@ -2667,6 +2667,7 @@ final class MultiWalletTests: XCTestCase {
     RunLoop.main.run(until: Date().addingTimeInterval(
       IOSNativeEntryAppearance.duration + 0.1))
     let stationaryChrome = controller.testStationaryPhaseChrome
+    let stationaryDots = controller.testIndicators.convert(controller.testIndicators.bounds, to: controller.view)
     let stationaryFrames = stationaryChrome.map {
       $0.convert($0.bounds, to: controller.view)
     }
@@ -2691,6 +2692,8 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [phaseVisible], timeout: 1)
     XCTAssertEqual(events, ["callback", "phase"])
     XCTAssertEqual(controller.testPresentedPINCount, 0)
+    XCTAssertEqual(controller.testIndicators.convert(controller.testIndicators.bounds, to: controller.view),
+      stationaryDots, "Entering the complete PIN must not move the dot row")
     XCTAssertNotNil(controller.viewIfLoaded?.window,
       "PIN phase replacement must keep the exact presented controller")
     for (index, view) in stationaryChrome.enumerated() {
@@ -2763,9 +2766,22 @@ final class MultiWalletTests: XCTestCase {
 
       controller.replace(
         purpose: .confirm, feedback: .none,
+        phaseBackAction: {
+          controller.replace(purpose: .set, feedback: .none,
+            completion: { _ in }, reduceMotion: true)
+        },
         completion: { _ in }, reduceMotion: true)
       settle(controller)
       assertCopyFits(controller)
+      XCTAssertEqual(controller.testIndicators.convert(
+        controller.testIndicators.bounds, to: controller.view), indicatorFrame)
+      XCTAssertEqual(controller.testKeypadArea.convert(
+        controller.testKeypadArea.bounds, to: controller.view), keypadFrame)
+      let back = descendants(controller.view).compactMap { $0 as? UIButton }
+        .first { $0.accessibilityIdentifier == "native.wallet.pin.back" }!
+      back.sendActions(for: .touchUpInside)
+      settle(controller)
+      XCTAssertEqual(controller.testPhasePurpose, .set)
       XCTAssertEqual(controller.testIndicators.convert(
         controller.testIndicators.bounds, to: controller.view), indicatorFrame)
       XCTAssertEqual(controller.testKeypadArea.convert(
