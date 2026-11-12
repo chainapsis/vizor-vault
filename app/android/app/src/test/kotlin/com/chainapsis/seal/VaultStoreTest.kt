@@ -768,6 +768,8 @@ class VaultStoreTest {
         rejected.forEach { assertFalse(AndroidVaultPolicy.accepts(AndroidVaultProfile.STRONGBOX, it)) }
         assertTrue(AndroidVaultPolicy.accepts(AndroidVaultProfile.TEE, good.copy(securityLevel = 1)))
         assertFalse(AndroidVaultPolicy.accepts(AndroidVaultProfile.TEE, good))
+        assertTrue(WalletRootKeyAdmission.accepts(AndroidVaultProfile.TEE, good.copy(securityLevel = 1)))
+        assertFalse(WalletRootKeyAdmission.accepts(AndroidVaultProfile.TEE, good.copy(securityLevel = 0)))
     }
 
     @Test fun roundTripPersistsOnlyAuthenticatedCiphertextAndWipesOwnedPlaintext() {
