@@ -16,7 +16,8 @@ import org.robolectric.annotation.Config
 class MainActivityAddressCaptureClosureTest {
     private class Reply : MethodChannel.Result {
         var value: Any? = null; var error: String? = null
-        override fun success(result: Any?) { value = result }
+        var onSuccess: () -> Unit = {}
+        override fun success(result: Any?) { value = result; onSuccess() }
         override fun error(code: String, message: String?, details: Any?) { error = code }
         override fun notImplemented() = fail("Unexpected method")
     }
@@ -64,8 +65,8 @@ class MainActivityAddressCaptureClosureTest {
             MainActivity::class.java.getDeclaredField("addressScans\$delegate").apply { isAccessible = true }.set(activity, lazyOf(addresses))
         }
         fun args() = mapOf<String, Any?>("version" to 1, "id" to id)
-        fun call(handler: String, method: String, args: Map<String, Any?>): Reply {
-            val result = Reply()
+        fun call(handler: String, method: String, args: Map<String, Any?>, onSuccess: () -> Unit = {}): Reply {
+            val result = Reply().also { it.onSuccess = onSuccess }
             val fn = MainActivity::class.java.getDeclaredMethod(handler, MethodCall::class.java, MethodChannel.Result::class.java).apply { isAccessible = true }
             assertEquals(true, fn.invoke(activity, MethodCall(method, args), result))
             return result
@@ -100,6 +101,27 @@ class MainActivityAddressCaptureClosureTest {
         f.scheduler.drain()
         assertNull(logical.error); assertFalse(f.owner.isCurrent); assertFalse(f.addresses.hasOwner)
         assertEquals(1, f.releases)
+    }
+    @Test fun logicalHiddenReplyFollowsCaptureAndOwnerRelease() {
+        val f = Fixture()
+        f.call("handleAddressCloseCall", "cancelVaultAddressScan", f.args())
+        f.scheduler.drain()
+        f.call("handleScanPresentationCall", "acknowledgeScanPresentation",
+            f.args() + mapOf("handle" to f.selected, "selection" to "address"))
+        var replies = 0
+        val logical = f.call("handleAddressCloseCall", "acknowledgeVaultAddressScanHidden", f.args()) {
+            assertTrue(f.record.closedAndDrained)
+            assertTrue(f.record.presentationReleased)
+            assertFalse(f.owner.isCurrent)
+            assertFalse(f.addresses.hasOwner)
+            val field = MainActivity::class.java.getDeclaredField("nativeScope").apply { isAccessible = true }
+            assertNull(field.get(f.activity))
+            assertNotNull(f.gate.observationTicket())
+            replies++
+        }
+        f.scheduler.drain()
+        assertNull(logical.error)
+        assertEquals(1, replies)
     }
     @Test fun foreignAddressCancellationCannotConsumeTheCurrentPreparedAlias() {
         val f = Fixture()

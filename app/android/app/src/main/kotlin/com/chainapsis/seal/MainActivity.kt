@@ -1102,13 +1102,16 @@ open class MainActivity : FlutterActivity() {
         } else {
             val scope = nativeScope?.takeIf { it.kind == ScopeKind.ADDRESS && it.id == id }
             addressScans.acknowledgeHidden(id) { cleanup ->
+                // Check the capture against its live scope before terminal
+                // delivery releases that scope for the next observation.
+                val captureClosed = cleanup.isSuccess && retireDirectCapture(id)
                 val deliver = {
                     if (cleanup.isFailure) result.error("vault_storage", "Private address closure was not confirmed.", null)
-                    else if (!retireDirectCapture(id)) result.error("vault_storage", "Camera closure was not confirmed.", null)
+                    else if (!captureClosed) result.error("vault_storage", "Camera closure was not confirmed.", null)
                     else result.success(mapOf("version" to 1, "status" to if (cleanup.getOrThrow()) "closed" else "absent"))
                 }
-                if (cleanup.isSuccess) clearScanPrivacy(ScopeKind.ADDRESS, id)
-                if (scope != null) finishScope(scope, cleanup.isSuccess, deliver) else deliver()
+                if (captureClosed) clearScanPrivacy(ScopeKind.ADDRESS, id)
+                if (scope != null) finishScope(scope, captureClosed, deliver) else deliver()
             }
         }
         return true
