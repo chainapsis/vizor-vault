@@ -1385,6 +1385,7 @@ private final class IOSObservedSystemKeychain: IOSVaultKeychain {
   private var protectedReadCount = 0
   private var inventoryReadCount = 0
   private var deletionCount = 0
+  private var fixturePreparation: [String: Any]?
   private var latestAttributes: [String: Any]?
 
   var additions: Int { locked { additionCount } }
@@ -1392,10 +1393,23 @@ private final class IOSObservedSystemKeychain: IOSVaultKeychain {
   var inventoryReads: Int { locked { inventoryReadCount } }
   var deletions: Int { locked { deletionCount } }
 
+  func prepareEmptyOwnedKeychain() {
+    precondition(IOSSystemKeychainE2E.enabled
+      && Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
+    let query = IOSWalletRootQueries.removal()
+    precondition(matchesRootIdentity(query as! [String: Any]))
+    let prior = system.copy(IOSWalletRootQueries.retrieval(returnData: false))
+    let status = system.delete(query)
+    precondition(status == errSecSuccess || status == errSecItemNotFound)
+    locked {
+      fixturePreparation = ["priorMetadataStatus": Int(prior.0),
+                            "scopedRootDeletionStatus": Int(status)]
+    }
+  }
+
   func add(_ query: CFDictionary) -> OSStatus {
     let values = query as! [String: Any]
     precondition(matchesRootIdentity(values))
-    precondition(values[kSecUseAuthenticationContext as String] == nil)
     precondition(values[kSecAttrAccessControl as String] == nil)
     precondition((values[kSecAttrAccessible as String] as? String)
       == (kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String))
@@ -1448,13 +1462,19 @@ private final class IOSObservedSystemKeychain: IOSVaultKeychain {
         "protectedReads": protectedReadCount,
         "inventoryReads": inventoryReadCount,
         "deletions": deletionCount,
+        "fixturePreparation": fixturePreparation.map { $0 as Any } ?? NSNull(),
         "latestAttributes": latestAttributes.map { $0 as Any } ?? NSNull(),
       ]
     }
   }
 
   private func matchesRootIdentity(_ values: [String: Any]) -> Bool {
-    IOSWalletRootQueries.identity().allSatisfy { key, expected in
+    let contextKey = kSecUseAuthenticationContext as String
+    guard let context = values[contextKey] as? LAContext,
+          context.interactionNotAllowed else { return false }
+    // The product creates a fresh query-only context for every operation.
+    // Compare the stable identity fields, not two distinct LAContext objects.
+    return IOSWalletRootQueries.identity().filter { $0.key != contextKey }.allSatisfy { key, expected in
       guard let actual = values[key] else { return false }
       return (actual as? NSObject)?.isEqual(expected) == true
     }
@@ -3559,6 +3579,9 @@ enum IOSAppE2E {
       let directory = IOSWalletFiles.forApp().directory
       precondition(!FileManager.default.fileExists(atPath: directory.path),
         "The System Keychain lane requires a fresh app container")
+      // Only this isolated public-fixture lane may remove its previous root,
+      // and only after proving the test app has no wallet document to retain.
+      IOSSystemKeychainE2E.keychain.prepareEmptyOwnedKeychain()
       let root = IOSWalletRootStore(keychain: IOSSystemKeychainE2E.keychain)
       precondition((try? root.present()) == false,
         "The System Keychain lane requires an empty owned Simulator Keychain")
