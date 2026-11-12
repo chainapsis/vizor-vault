@@ -2109,6 +2109,7 @@ class AppController extends ChangeNotifier {
     }
     _phraseOrigin = stage;
     _newPrivateRoute();
+    _phraseRead = null;
     phraseAcknowledged = false;
     phraseMessage = null;
     _phraseAttemptFailure = null;
@@ -2155,10 +2156,10 @@ class AppController extends ChangeNotifier {
         return;
       }
       _phraseAttemptFailure = null;
-      closedNormally = outcome == PhraseOutcome.closed;
+      closedNormally = true;
       phraseMessage = outcome == PhraseOutcome.closed
           ? AppMessage.phraseHidden
-          : AppMessage.phraseCancelled;
+          : null;
     } on NativeFailure catch (failure) {
       if (_disposed || epoch != _phraseEpoch) {
         if (failure is CustodyFault) {
@@ -2227,7 +2228,8 @@ class AppController extends ChangeNotifier {
         if (!_disposed && epoch == _phraseEpoch) {
           _settleOperation(lease, PrivateCloseOutcome.released);
           _blockAfterCleanup();
-          if (read.readReturn == ProtectedReadReturn.returned) {
+          if (!closedNormally &&
+              read.readReturn == ProtectedReadReturn.returned) {
             await _requestInventory(_InventoryReason.protectedReadReturn);
           }
           if (closedNormally &&
@@ -2257,7 +2259,10 @@ class AppController extends ChangeNotifier {
 
     phraseAcknowledged = false;
     final id = _phraseId;
-    final read = _phraseRead?.id == id && id != null ? _phraseRead : null;
+    // A terminal native reply clears _phraseId before this route closes. Keep
+    // its exact completed read so the restored Settings surface gets a fresh
+    // presentation read after lifecycle concealment invalidated its caches.
+    final read = id == null || _phraseRead?.id == id ? _phraseRead : null;
     _phraseRead = read;
     if (read != null) {
       read.cleanup = done.future;
@@ -2289,7 +2294,6 @@ class AppController extends ChangeNotifier {
       }
       if (!_disposed &&
           epoch == _phraseEpoch &&
-          id != null &&
           read?.readReturn.requiresObservation == true) {
         await _requestInventory(_InventoryReason.protectedReadReturn);
       }

@@ -544,6 +544,12 @@ final class AppFlowUITests: XCTestCase {
     return value
   }
 
+  private var isWalkthroughFlowMotionCapture: Bool {
+    let value = ProcessInfo.processInfo.environment["VAULT_FLOW_CAPTURE_VARIANT"]
+    precondition(value == nil || value == "walkthrough")
+    return value == "walkthrough"
+  }
+
   private func amount(_ value: Int64) -> String {
     String(format: "%lld.%08lld ZEC", value / 100_000_000, value % 100_000_000)
   }
@@ -4389,6 +4395,16 @@ final class AppFlowUITests: XCTestCase {
     enterFlowMotionPIN("123456")
     wait("Enter it again")
     flowMotionEvent("repeat-pin-ready")
+    if isWalkthroughFlowMotionCapture {
+      flowMotionEvent("repeat-pin-wrong-action-start")
+      enterFlowMotionPIN("654321")
+      wait("Set a passcode")
+      flowMotionEvent("confirmation-mismatch-returned-to-set")
+      flowMotionEvent("set-pin-retry-action-start")
+      enterFlowMotionPIN("123456")
+      wait("Enter it again")
+      flowMotionEvent("repeat-pin-retry-ready")
+    }
     flowMotionEvent("repeat-pin-action-start")
     enterFlowMotionPIN("123456")
     waitForFlowMotionHome()
@@ -4484,7 +4500,15 @@ final class AppFlowUITests: XCTestCase {
     flowMotionEvent("approve-slide-action-start")
     slideToApprove(identifier: "vault.review.approve")
     flowMotionEvent("signing-pin-action-start")
-    enterSelectedWalletPIN(expectedPrompt: 1)
+    enterSelectedWalletPIN(
+      isWalkthroughFlowMotionCapture ? "000000" : "123456",
+      expectedPrompt: 1)
+    if isWalkthroughFlowMotionCapture {
+      XCTAssertTrue(waitForFlowMotionPinReady())
+      flowMotionEvent("signing-pin-wrong")
+      flowMotionEvent("signing-pin-retry-action-start")
+      enterFlowMotionPIN("123456")
+    }
     flowMotionEvent("signing-pin-entered")
     waitForScreen(identifier: "vault.screen.response", expectedText: "Scan response")
     waitForQrFrame(identifierPrefix: "vault.qr.response.frame.")
@@ -4501,13 +4525,48 @@ final class AppFlowUITests: XCTestCase {
     flowMotionEvent("home-ready")
     flowMotionEvent("open-settings-action-start")
     openSettings()
+    var walkthroughReturn: (name: String, avatar: String, phraseFrame: CGRect)?
     flowMotionEvent("view-phrase-action-start")
-    tap(identifier: "vault.phrase.entry")
+    if isWalkthroughFlowMotionCapture {
+      waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+      let name = element(identifier: "vault.settings.name").label
+      let avatar = element(identifier: "vault.settings.profile_image").label
+      XCTAssertFalse(name.contains("Couldn't load"))
+      XCTAssertFalse(avatar.contains("Image unavailable"))
+      reveal(identifier: "vault.phrase.entry")
+      let phraseEntry = element(identifier: "vault.phrase.entry")
+      walkthroughReturn = (name, avatar, phraseEntry.frame)
+      phraseEntry.tap()
+    } else {
+      tap(identifier: "vault.phrase.entry")
+    }
     XCTAssertTrue(element(identifier: "vault.phrase.approve").waitForExistence(timeout: 120))
     flowMotionEvent("phrase-consent-ready")
     flowMotionEvent("phrase-approve-action-start")
     slideToApprove(identifier: "vault.phrase.approve")
     flowMotionEvent("phrase-pin-action-start")
+    if isWalkthroughFlowMotionCapture {
+      prepareSelectedWalletPIN(expectedPrompt: 1)
+      flowMotionEvent("phrase-pin-back-action-start")
+      tap(identifier: "native.wallet.pin.back")
+      waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+      guard let expected = walkthroughReturn else {
+        XCTFail("Walkthrough Settings baseline was not recorded")
+        return
+      }
+      let returnedPhraseEntry = element(identifier: "vault.phrase.entry")
+      XCTAssertTrue(returnedPhraseEntry.exists && returnedPhraseEntry.isHittable)
+      XCTAssertEqual(
+        returnedPhraseEntry.frame.minY, expected.phraseFrame.minY, accuracy: 1)
+      flowMotionEvent("phrase-pin-cancelled-to-settings")
+      reveal(identifier: "vault.settings.name")
+      XCTAssertEqual(element(identifier: "vault.settings.name").label, expected.name)
+      XCTAssertEqual(
+        element(identifier: "vault.settings.profile_image").label, expected.avatar)
+      XCTAssertFalse(element("Viewing stopped").exists)
+      awaitFlowMotionRecorderStop(flow: flow)
+      return
+    }
     enterSelectedWalletPIN(expectedPrompt: 1)
     waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your recovery words")
     XCTAssertEqual(
@@ -4982,7 +5041,7 @@ final class AppFlowUITests: XCTestCase {
     alert.buttons[action].tap()
   }
 
-  private func enterSelectedWalletPIN(expectedPrompt: Int) {
+  private func prepareSelectedWalletPIN(expectedPrompt: Int) {
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists,
       "Selected-wallet authorization must not use the synthetic OS-authentication alert")
     wait("Enter this wallet’s passcode")
@@ -4990,7 +5049,14 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertEqual(selectedPINPromptCount, expectedPrompt,
       "Each protected signing or phrase action must present exactly one fresh PIN prompt")
     DarwinSignal.post("com.chainapsis.seal.signing-round-e2e.selected-pin-presented")
-    for digit in 1...6 {
+  }
+
+  private func enterSelectedWalletPIN(
+    _ pin: String = "123456",
+    expectedPrompt: Int
+  ) {
+    prepareSelectedWalletPIN(expectedPrompt: expectedPrompt)
+    for digit in pin {
       let key = app.buttons[String(digit)]
       XCTAssertTrue(key.exists && key.isEnabled && key.isHittable)
       key.tap()

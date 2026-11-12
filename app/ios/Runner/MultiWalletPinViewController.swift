@@ -36,12 +36,13 @@ enum IOSWalletPINPurpose: Equatable {
 enum IOSWalletPINFeedback: Equatable {
   case none
   case mismatch
+  case confirmationMismatch
   case duplicate
   case delayed(milliseconds: UInt64)
 
   var immediateMessage: String? {
     switch self {
-    case .none: return nil
+    case .none, .confirmationMismatch: return nil
     case .mismatch: return IOSNativeCopy.walletPINMismatch
     case .duplicate: return IOSNativeCopy.walletPINDuplicate
     case .delayed: return nil
@@ -62,8 +63,16 @@ final class IOSWalletPINViewController: UIViewController {
   private var phaseBackAction: (() -> Void)?
   private var setupAction: (() -> Void)?
   private var pin = IOSWalletPIN()
+  // Presentation-only count. It never contains digit values and may outlive
+  // the secret PIN just long enough to render the accepted sixth dot.
+  private var presentedPINCount = 0
   private let shield = UIView()
   private let indicators = UIStackView()
+  private let phaseCopySlot = UIView()
+  private var phaseCopySlotHeightConstraint: NSLayoutConstraint!
+  private var phaseMeasurementStacks: [UIStackView] = []
+  private var measuringPhaseCopy = false
+  private let indicatorContainer = UIView()
   private let header = UIStackView()
   private let back = UIButton(type: .custom)
   private lazy var titleLabel = IOSNativeTextLabel(size: 15, weight: "Medium", lineHeight: 20)
@@ -74,6 +83,10 @@ final class IOSWalletPINViewController: UIViewController {
   private let keypadArea = UIStackView()
   private let entryAppearance = IOSNativeEntryAppearance()
   private var phaseAnimator: UIViewPropertyAnimator?
+  private var completedPINDisplayLink: CADisplayLink?
+  private var completedPINDisplayTicksRemaining = 0
+  private var pendingPhaseReduceMotion: Bool?
+  private var pendingPhaseContentOffset: CGPoint?
   // Construct font-bearing views only after viewDidLoad registers the bundled
   // UIKit fonts. Cold unlock can be the first native controller in the process.
   private lazy var feedbackLabel = IOSNativeTextLabel(
@@ -92,6 +105,12 @@ final class IOSWalletPINViewController: UIViewController {
   var testPhaseFeedback: IOSWalletPINFeedback { feedback }
   var testPhaseContent: [UIView] { [scroll] }
   var testStationaryPhaseChrome: [UIView] { [header, keypadArea] }
+  var testPresentedPINCount: Int { presentedPINCount }
+  var testIndicators: UIView { indicators }
+  var testKeypadArea: UIView { keypadArea }
+  var testPromptLabel: UILabel { promptLabel }
+  var testDetailLabel: UILabel { detailLabel }
+  var testConfirmationMismatchSignaled: (() -> Void)?
   var testShieldVisible: Bool { !shield.isHidden }
   #endif
 
@@ -156,17 +175,43 @@ final class IOSWalletPINViewController: UIViewController {
     let column = UIStackView()
     column.axis = .vertical
     column.alignment = .center
-    column.spacing = 12
+    column.spacing = 0
     column.translatesAutoresizingMaskIntoConstraints = false
     scroll.addSubview(column)
 
     promptLabel.textAlignment = .center
-    column.addArrangedSubview(promptLabel)
     detailLabel.textAlignment = .center
     detailLabel.textColor = IOSRecoveryStyle.secondary
     detailLabel.numberOfLines = 0
     detailLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 310).isActive = true
-    column.addArrangedSubview(detailLabel)
+    let phaseCopy = UIStackView(arrangedSubviews: [promptLabel, detailLabel])
+    phaseCopy.axis = .vertical
+    phaseCopy.alignment = .center
+    phaseCopy.spacing = 12
+    phaseCopy.translatesAutoresizingMaskIntoConstraints = false
+    phaseCopySlot.translatesAutoresizingMaskIntoConstraints = false
+    phaseCopySlot.addSubview(phaseCopy)
+    column.addArrangedSubview(phaseCopySlot)
+    phaseCopySlotHeightConstraint = phaseCopySlot.heightAnchor.constraint(equalToConstant: 1)
+    phaseMeasurementStacks = [IOSWalletPINPurpose.set, .confirm].map {
+      makePhaseMeasurement(for: $0)
+    }
+    phaseMeasurementStacks.forEach { measurement in
+      phaseCopySlot.addSubview(measurement)
+      NSLayoutConstraint.activate([
+        measurement.topAnchor.constraint(equalTo: phaseCopySlot.topAnchor),
+        measurement.leadingAnchor.constraint(equalTo: phaseCopySlot.leadingAnchor),
+        measurement.trailingAnchor.constraint(equalTo: phaseCopySlot.trailingAnchor),
+      ])
+    }
+    NSLayoutConstraint.activate([
+      phaseCopySlot.widthAnchor.constraint(equalTo: column.widthAnchor),
+      phaseCopySlotHeightConstraint,
+      phaseCopy.topAnchor.constraint(equalTo: phaseCopySlot.topAnchor),
+      phaseCopy.leadingAnchor.constraint(equalTo: phaseCopySlot.leadingAnchor),
+      phaseCopy.trailingAnchor.constraint(equalTo: phaseCopySlot.trailingAnchor),
+      phaseCopy.bottomAnchor.constraint(lessThanOrEqualTo: phaseCopySlot.bottomAnchor),
+    ])
 
     indicators.axis = .horizontal
     indicators.alignment = .center
@@ -197,7 +242,6 @@ final class IOSWalletPINViewController: UIViewController {
     indicatorStatus.axis = .vertical
     indicatorStatus.alignment = .center
     indicatorStatus.spacing = 16
-    let indicatorContainer = UIView()
     indicatorContainer.translatesAutoresizingMaskIntoConstraints = false
     indicatorStatus.translatesAutoresizingMaskIntoConstraints = false
     indicatorContainer.addSubview(indicatorStatus)
@@ -206,7 +250,9 @@ final class IOSWalletPINViewController: UIViewController {
       indicatorStatus.centerYAnchor.constraint(equalTo: indicatorContainer.centerYAnchor),
       indicatorContainer.heightAnchor.constraint(equalToConstant: 66),
     ])
-    column.setCustomSpacing(24, after: column.arrangedSubviews.last!)
+    let phaseSpacing = UIView()
+    phaseSpacing.heightAnchor.constraint(equalToConstant: 24).isActive = true
+    column.addArrangedSubview(phaseSpacing)
     column.addArrangedSubview(indicatorContainer)
 
     let keypad = UIStackView()
@@ -296,6 +342,11 @@ final class IOSWalletPINViewController: UIViewController {
     beginCountdownIfNeeded()
   }
 
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    updatePhaseCopySlotHeight()
+  }
+
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     attachedScene = view.window?.windowScene
@@ -308,6 +359,50 @@ final class IOSWalletPINViewController: UIViewController {
   override func viewWillDisappear(_ animated: Bool) {
     shield.isHidden = false
     super.viewWillDisappear(animated)
+  }
+
+  private func makePhaseMeasurement(for purpose: IOSWalletPINPurpose) -> UIStackView {
+    let prompt = IOSNativeTitleLabel(size: 28)
+    prompt.text = purpose.prompt
+    prompt.textAlignment = .center
+    let detail = IOSNativeTextLabel(size: 16, weight: "Regular", lineHeight: 24)
+    detail.text = purpose.detail
+    detail.textAlignment = .center
+    detail.textColor = IOSRecoveryStyle.secondary
+    detail.widthAnchor.constraint(lessThanOrEqualToConstant: 310).isActive = true
+    let stack = UIStackView(arrangedSubviews: [prompt, detail])
+    stack.axis = .vertical
+    stack.alignment = .center
+    stack.spacing = 12
+    stack.alpha = 0
+    stack.isUserInteractionEnabled = false
+    stack.accessibilityElementsHidden = true
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    return stack
+  }
+
+  private func updatePhaseCopySlotHeight() {
+    guard !measuringPhaseCopy, phaseCopySlot.bounds.width > 0 else { return }
+    measuringPhaseCopy = true
+    defer { measuringPhaseCopy = false }
+    let target = CGSize(
+      width: phaseCopySlot.bounds.width,
+      height: UIView.layoutFittingCompressedSize.height)
+    let height = phaseMeasurementStacks.map { measurement -> CGFloat in
+      measurement.bounds.size.width = target.width
+      measurement.setNeedsLayout()
+      measurement.layoutIfNeeded()
+      return measurement.systemLayoutSizeFitting(
+        target,
+        withHorizontalFittingPriority: .required,
+        verticalFittingPriority: .fittingSizeLevel).height
+    }.max() ?? 0
+    let rounded = ceil(height)
+    guard rounded > 0, abs(phaseCopySlotHeightConstraint.constant - rounded) > 0.5 else {
+      return
+    }
+    phaseCopySlotHeightConstraint.constant = rounded
+    view.setNeedsLayout()
   }
 
   private func keypadRow(_ buttons: [UIButton]) -> UIStackView {
@@ -330,25 +425,64 @@ final class IOSWalletPINViewController: UIViewController {
   }
   private func append(_ digit: UInt8) {
     guard !closed, acceptingInput, displayIsSafe(), pin.append(digit) else { return }
+    presentedPINCount = pin.length
     refreshIndicators()
-    if pin.isComplete { submitPIN() }
+    if pin.isComplete {
+      beginCompletedPINPresentation()
+      submitPIN()
+    }
   }
   private func removeDigit() {
     guard !closed, acceptingInput else { return }
     pin.removeLast()
+    presentedPINCount = pin.length
     refreshIndicators()
   }
   private func refreshIndicators() {
     for (index, view) in indicators.arrangedSubviews.enumerated() {
-      let filled = index < pin.length
+      let filled = index < presentedPINCount
       view.backgroundColor = filled ? IOSRecoveryStyle.heading : .clear
       view.layer.borderWidth = filled ? 0 : 1.5
     }
-    indicators.accessibilityValue = IOSNativeCopy.walletPINProgress(pin.length)
+    indicators.accessibilityValue = IOSNativeCopy.walletPINProgress(presentedPINCount)
   }
-  private func beginCountdownIfNeeded() {
+  private func beginCompletedPINPresentation() {
+    completedPINDisplayLink?.invalidate()
+    completedPINDisplayTicksRemaining = 2
+    let link = CADisplayLink(target: self, selector: #selector(completedPINDisplayTick))
+    completedPINDisplayLink = link
+    link.add(to: .main, forMode: .common)
+  }
+  @objc private func completedPINDisplayTick() {
+    guard completedPINDisplayTicksRemaining > 1 else {
+      completedPINDisplayLink?.invalidate()
+      completedPINDisplayLink = nil
+      completedPINDisplayTicksRemaining = 0
+      if let reduceMotion = pendingPhaseReduceMotion {
+        let contentOffset = pendingPhaseContentOffset ?? scroll.contentOffset
+        pendingPhaseReduceMotion = nil
+        pendingPhaseContentOffset = nil
+        commitPhasePresentation(
+          reduceMotion: reduceMotion, preserving: contentOffset)
+      }
+      return
+    }
+    completedPINDisplayTicksRemaining -= 1
+  }
+  private func cancelCompletedPINPresentation() {
+    completedPINDisplayLink?.invalidate()
+    completedPINDisplayLink = nil
+    completedPINDisplayTicksRemaining = 0
+    pendingPhaseReduceMotion = nil
+    pendingPhaseContentOffset = nil
+  }
+  private func prepareCountdownDeadlineIfNeeded() {
     guard case .delayed(let milliseconds) = feedback else { return }
     countdownDeadline = IOSMonotonicClock.now() + TimeInterval(milliseconds) / 1_000
+  }
+  private func beginCountdownIfNeeded() {
+    guard case .delayed = feedback else { return }
+    if countdownDeadline == nil { prepareCountdownDeadlineIfNeeded() }
     setKeypadEnabled(false)
     refreshCountdown()
     guard countdownDeadline != nil else { return }
@@ -396,6 +530,7 @@ final class IOSWalletPINViewController: UIViewController {
     countdownTimer?.invalidate()
     countdownTimer = nil
     countdownDeadline = nil
+    cancelCompletedPINPresentation()
     pin.erase()
     shield.isHidden = false
     entryAppearance.conceal()
@@ -424,6 +559,7 @@ final class IOSWalletPINViewController: UIViewController {
     acceptingInput = false
     setKeypadEnabled(false)
     pin.erase()
+    presentedPINCount = 0
     refreshIndicators()
     self.phaseBackAction = nil
     phaseBackAction()
@@ -434,7 +570,6 @@ final class IOSWalletPINViewController: UIViewController {
     setKeypadEnabled(false)
     let submitted = pin
     pin = IOSWalletPIN()
-    refreshIndicators()
     let callback = completion
     completion = nil
     inFlightCancellation = callback
@@ -446,6 +581,7 @@ final class IOSWalletPINViewController: UIViewController {
     countdownTimer?.invalidate()
     countdownTimer = nil
     countdownDeadline = nil
+    cancelCompletedPINPresentation()
     shield.isHidden = false
     entryAppearance.conceal()
     phaseAnimator?.stopAnimation(true)
@@ -475,6 +611,7 @@ final class IOSWalletPINViewController: UIViewController {
     guard !closed else {
       completion(.failure(.inactive)); return
     }
+    let contentOffset = scroll.contentOffset
     phaseAnimator?.stopAnimation(true)
     phaseAnimator = nil
     countdownTimer?.invalidate()
@@ -490,9 +627,24 @@ final class IOSWalletPINViewController: UIViewController {
     self.completion = completion
     inFlightCancellation = nil
     acceptingInput = true
+    prepareCountdownDeadlineIfNeeded()
+    if completedPINDisplayLink != nil {
+      pendingPhaseReduceMotion = reduceMotion
+      pendingPhaseContentOffset = contentOffset
+      return
+    }
+    commitPhasePresentation(reduceMotion: reduceMotion, preserving: contentOffset)
+  }
+
+  private func commitPhasePresentation(
+    reduceMotion: Bool,
+    preserving contentOffset: CGPoint
+  ) {
+    presentedPINCount = pin.length
     applyPhaseCopy()
     refreshIndicators()
     beginCountdownIfNeeded()
+    presentConfirmationMismatchSignal(reduceMotion: reduceMotion)
     #if DEBUG
     testPhaseChanged?(purpose, feedback)
     #endif
@@ -504,6 +656,7 @@ final class IOSWalletPINViewController: UIViewController {
     guard !reduceMotion else {
       content.forEach { $0.alpha = 1; $0.transform = .identity }
       UIAccessibility.post(notification: .screenChanged, argument: indicators)
+      scroll.setContentOffset(contentOffset, animated: false)
       return
     }
     content.forEach {
@@ -517,8 +670,23 @@ final class IOSWalletPINViewController: UIViewController {
     animator.addCompletion { [weak self] _ in
       self?.phaseAnimator = nil
       UIAccessibility.post(notification: .screenChanged, argument: self?.indicators)
+      self?.scroll.setContentOffset(contentOffset, animated: false)
     }
     animator.startAnimation()
+  }
+
+  private func presentConfirmationMismatchSignal(reduceMotion: Bool) {
+    guard feedback == .confirmationMismatch else { return }
+    UINotificationFeedbackGenerator().notificationOccurred(.error)
+    #if DEBUG
+    testConfirmationMismatchSignaled?()
+    #endif
+    guard !reduceMotion else { return }
+    let animation = CAKeyframeAnimation(keyPath: "transform.translation.x")
+    animation.values = [0, -8, 8, -6, 6, -3, 3, 0]
+    animation.duration = 0.32
+    animation.calculationMode = .cubic
+    indicators.layer.add(animation, forKey: "confirmation-mismatch")
   }
 
   func finishPresentation() {
@@ -529,6 +697,7 @@ final class IOSWalletPINViewController: UIViewController {
     countdownTimer?.invalidate()
     countdownTimer = nil
     countdownDeadline = nil
+    cancelCompletedPINPresentation()
     pin.erase()
     shield.isHidden = false
     entryAppearance.conceal()
@@ -1093,7 +1262,9 @@ final class IOSWalletPasscodeChangeFlow {
       case .failure(let failure): self.cancelFromPresentedPIN(failure)
       case .success(let confirmation):
         guard let firstNewPIN, firstNewPIN.matches(confirmation) else {
-          confirmation.erase(); self.presentNewPIN(); return
+          confirmation.erase()
+          self.presentNewPIN(feedback: .confirmationMismatch)
+          return
         }
         confirmation.erase()
         self.firstNewPIN = nil

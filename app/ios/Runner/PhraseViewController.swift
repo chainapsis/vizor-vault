@@ -18,6 +18,7 @@ final class IOSPhraseViewController: UIViewController {
   private var startScheduled = false
   private var started = false
   private var hasShownWords = false
+  private(set) var cancelledByUser = false
   private let voiceOverNotice = IOSRecoveryVoiceOverNotice()
   private var disappearanceStarted = false
   private var disappeared = false
@@ -208,7 +209,13 @@ final class IOSPhraseViewController: UIViewController {
     precondition(Thread.isMainThread)
     if completion == nil, let cleanupResult { afterCleanup?(cleanupResult); return }
     if let afterCleanup { closeWaiters.append(afterCleanup) }
+    cancelledByUser = true
     finish(.failure(.cancelled))
+  }
+  func selectedPINCancelledByUser() {
+    precondition(Thread.isMainThread)
+    guard !closed else { return }
+    cancelledByUser = true
   }
   func interrupt() { precondition(Thread.isMainThread); finish(.failure(.phraseInterrupted)) }
   func willResignActive() {
@@ -384,9 +391,9 @@ final class IOSPhraseViewController: UIViewController {
       if case .failure(.storage) = result { storageOwner.block() }
       let callback = completion; completion = nil
       let callbacks = closeWaiters; closeWaiters.removeAll()
+      storageOwner.close()
       callback?(result)
       callbacks.forEach { $0(cleanupResult ?? .failure(.storage)) }
-      storageOwner.close()
       return
     }
     guard !dismissalScheduled else { return }

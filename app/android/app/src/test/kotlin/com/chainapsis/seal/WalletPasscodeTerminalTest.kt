@@ -2,6 +2,8 @@ package com.chainapsis.seal
 
 import android.app.Activity
 import android.os.Looper
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -19,6 +21,13 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31])
 class WalletPasscodeTerminalTest {
+    private fun paint(root: ViewGroup) {
+        root.measure(View.MeasureSpec.makeMeasureSpec(390, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(844, View.MeasureSpec.EXACTLY))
+        root.layout(0, 0, 390, 844)
+        root.draw(Canvas(Bitmap.createBitmap(390, 844, Bitmap.Config.ARGB_8888)))
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(20))
+    }
     private fun descendants(view: View): List<View> = listOf(view) +
         if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) }
         else emptyList()
@@ -29,6 +38,37 @@ class WalletPasscodeTerminalTest {
                 .single { it.text.toString() == digit.toString() }.performClick()
         }
         shadowOf(Looper.getMainLooper()).idle()
+        (overlay.parent as? ViewGroup)?.let(::paint)
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun acceptedPinIsMovedImmediatelyWhileTheSixthDotStillPaints() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = activityController.get()
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        var attempts = 0
+        val overlay = WalletPasscodeOverlay(activity, WalletPasscodePurpose.UNLOCK,
+            attempt = { _, _ -> attempts++ }, cancelAccepted = { it(Result.success(Unit)) }, completed = {})
+        try {
+            overlay.present(root)
+            paint(root)
+            for (digit in 1..6) descendants(overlay).filterIsInstance<Button>()
+                .single { it.text.toString() == digit.toString() }.performClick()
+            assertEquals(1, attempts)
+            val dots = descendants(overlay).single {
+                it.contentDescription == activity.getString(R.string.native_wallet_digits_entered, 6)
+            }
+            val bitmap = Bitmap.createBitmap(dots.width, dots.height, Bitmap.Config.ARGB_8888)
+            dots.draw(Canvas(bitmap))
+            val step = (32 * activity.resources.displayMetrics.density + .5f).toInt()
+            assertEquals(NativeVizorStyle(activity).heading,
+                bitmap.getPixel((dots.width + step * 5) / 2, dots.height / 2))
+        } finally {
+            overlay.close()
+            shadowOf(Looper.getMainLooper()).idle()
+            activityController.pause().stop().destroy()
+        }
     }
 
     @Test fun terminalCleanupPublishesBehindAnOpaqueReturnCoverWithoutWaitingForAnimation() {
@@ -79,11 +119,98 @@ class WalletPasscodeTerminalTest {
             assertEquals(root, overlay.parent)
             assertEquals(window, overlay.windowToken)
             val title = descendants(overlay).filterIsInstance<NativeVizorTitle>().single()
+            assertEquals(activity.getString(R.string.native_wallet_set), title.text.toString().replace("\n", " "))
+            paint(root)
             assertEquals(activity.getString(R.string.native_wallet_confirm), title.text.toString().replace("\n", " "))
-            assertEquals(0f, title.alpha)
             assertEquals(140L, title.animate().duration)
             submit(overlay)
             assertEquals(1, attempts)
+        } finally {
+            overlay.close()
+            shadowOf(Looper.getMainLooper()).idle()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun setAndConfirmKeepTheSameDotRowAtNormalAndLargeText() {
+        for (scale in listOf(1f, 2f)) {
+            val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+            val activity = controller.get()
+            val config = android.content.res.Configuration(activity.resources.configuration).apply { fontScale = scale }
+            @Suppress("DEPRECATION")
+            activity.resources.updateConfiguration(config, activity.resources.displayMetrics)
+            val root = FrameLayout(activity)
+            activity.setContentView(root)
+            val overlay = WalletPasscodeOverlay(activity, WalletPasscodePurpose.SET,
+                attempt = { _, _ -> error("confirmation must precede the native attempt") },
+                cancelAccepted = { it(Result.success(Unit)) }, completed = {})
+            try {
+                overlay.present(root)
+                paint(root)
+                val dots = descendants(overlay).single {
+                    it.contentDescription == activity.getString(R.string.native_wallet_digits_entered, 0)
+                }
+                val before = IntArray(2).also(dots::getLocationOnScreen)[1]
+                for (digit in 1..6) descendants(overlay).filterIsInstance<Button>()
+                    .single { it.text.toString() == digit.toString() }.performClick()
+                paint(root)
+                paint(root)
+                val after = IntArray(2).also(dots::getLocationOnScreen)[1]
+                assertEquals("dot row moved at font scale $scale", before, after)
+            } finally {
+                overlay.close()
+                shadowOf(Looper.getMainLooper()).idle()
+                controller.pause().stop().destroy()
+            }
+        }
+    }
+
+    @Test fun confirmationMismatchSignalsWithoutStartingANativeAttempt() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        var attempts = 0
+        val overlay = WalletPasscodeOverlay(activity, WalletPasscodePurpose.SET,
+            attempt = { _, _ -> attempts++ }, cancelAccepted = { it(Result.success(Unit)) }, completed = {})
+        try {
+            overlay.present(root)
+            submit(overlay)
+            repeat(6) { descendants(overlay).filterIsInstance<Button>()
+                .single { it.text.toString() == "0" }.performClick() }
+            paint(root)
+            assertEquals(0, attempts)
+            assertEquals(android.view.HapticFeedbackConstants.REJECT,
+                shadowOf(overlay).lastHapticFeedbackPerformed())
+            assertEquals(activity.getString(R.string.native_wallet_set),
+                descendants(overlay).filterIsInstance<NativeVizorTitle>().single().text.toString().replace("\n", " "))
+        } finally {
+            overlay.close()
+            shadowOf(Looper.getMainLooper()).idle()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun backBeforeTheSubmittedDotFrameCannotRestoreTheConfirmationPhase() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        val overlay = WalletPasscodeOverlay(activity, WalletPasscodePurpose.SET,
+            attempt = { _, _ -> error("no confirmed passcode") },
+            cancelAccepted = { it(Result.success(Unit)) }, completed = {})
+        try {
+            overlay.present(root)
+            paint(root)
+            for (digit in 1..6) descendants(overlay).filterIsInstance<Button>()
+                .single { it.text.toString() == digit.toString() }.performClick()
+            descendants(overlay).single {
+                it.contentDescription == activity.getString(R.string.native_wallet_back)
+            }.performClick()
+            paint(root)
+            paint(root)
+            assertEquals(activity.getString(R.string.native_wallet_set),
+                descendants(overlay).filterIsInstance<NativeVizorTitle>().single().text.toString().replace("\n", " "))
         } finally {
             overlay.close()
             shadowOf(Looper.getMainLooper()).idle()
@@ -205,7 +332,7 @@ class WalletPasscodeTerminalTest {
             assertEquals(
                 activity.getString(R.string.native_wallet_no_match),
                 descendants(overlay).filterIsInstance<TextView>()
-                    .single { it.text == activity.getString(R.string.native_wallet_no_match) }
+                    .single { it.text.toString() == activity.getString(R.string.native_wallet_no_match) }
                     .text.toString(),
             )
             submit(overlay)

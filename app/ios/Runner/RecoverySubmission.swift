@@ -198,7 +198,9 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
         case .failure(let failure): self.deferPINFailureOrFinish(failure)
         case .success(let confirmation):
           guard let firstPIN, firstPIN.matches(confirmation) else {
-            confirmation.erase(); self.presentSetPIN(); return
+            confirmation.erase()
+            self.presentSetPIN(feedback: .confirmationMismatch)
+            return
           }
           confirmation.erase()
           self.runAvailabilityCheck(pin: firstPIN)

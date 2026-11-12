@@ -43,15 +43,17 @@ void main() {
     }
   });
 
-  testWidgets('a confirmed setup blocks Home until reveal or skip completes', (
+  testWidgets('a confirmed setup reveals Home without a Continue overlay', (
     tester,
   ) async {
     var scans = 0;
     await tester.pumpWidget(page(onScan: () => ++scans));
     expect(find.byKey(const ValueKey('vault-entry-reveal')), findsOneWidget);
     expect(find.bySemanticsLabel('Scan request'), findsNothing);
-    await tester.tap(vaultControl(VaultSemanticIds.actionContinue));
-    await tester.pump();
+    expect(vaultControl(VaultSemanticIds.actionContinue), findsNothing);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(vaultControl(VaultSemanticIds.actionContinue), findsNothing);
+    await tester.pump(VaultMotion.paperReveal);
     expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
     expect(find.bySemanticsLabel('Scan request'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('scan-request-test-action')));

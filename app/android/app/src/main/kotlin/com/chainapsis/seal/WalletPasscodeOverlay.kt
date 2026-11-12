@@ -1,12 +1,15 @@
 package com.chainapsis.seal
 
 import android.app.Activity
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -73,6 +76,12 @@ internal class WalletPasscodeOverlay(
     private var first: ByteArray? = null
     private var active = true
     private var running = false
+    private var presentedCount = 0
+    private var phaseInputPending = false
+    private var pendingPhase: (() -> Unit)? = null
+    private var phaseScheduled = false
+    private var phaseGeneration = 0L
+    private var confirmationShake: ObjectAnimator? = null
     private val finished = AtomicBoolean(false)
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private val handler = Handler(Looper.getMainLooper())
@@ -88,7 +97,9 @@ internal class WalletPasscodeOverlay(
             "lnum"
         isAccessibilityHeading = true
     }
-    private var description: TextView? = null
+    private var description: FrameLayout? = null
+    private var setDescription: TextView? = null
+    private var confirmDescription: TextView? = null
     private val message = NativeVizorText(context, 14f, 20f).apply {
         gravity = Gravity.CENTER
         setTextColor(style.warning)
@@ -104,9 +115,9 @@ internal class WalletPasscodeOverlay(
 
             val start = (width - step * 5) / 2f
             repeat(6) { i ->
-                paint.color = if (i < input.count) style.heading else style.secondary
+                paint.color = if (i < presentedCount) style.heading else style.secondary
                 paint.style =
-                    if (i < input.count) Paint.Style.FILL else Paint.Style.STROKE
+                    if (i < presentedCount) Paint.Style.FILL else Paint.Style.STROKE
                 paint.strokeWidth =
                     dp(1.5f).toFloat()
                 canvas.drawCircle(
@@ -115,6 +126,18 @@ internal class WalletPasscodeOverlay(
                     dp(7).toFloat(),
                     paint
                 )
+            }
+            if (pendingPhase != null && !phaseScheduled) {
+                phaseScheduled = true
+                val generation = phaseGeneration
+                postOnAnimation {
+                    if (generation != phaseGeneration || !active || finished.get()) return@postOnAnimation
+                    val update = pendingPhase
+                    pendingPhase = null
+                    phaseScheduled = false
+                    phaseInputPending = false
+                    update?.invoke()
+                }
             }
         }
     }
@@ -185,11 +208,13 @@ internal class WalletPasscodeOverlay(
             close.contentDescription = resources.getString(R.string.native_wallet_back)
             close.setOnClickListener {
                 if (purpose == WalletPasscodePurpose.SET && first != null && !running) {
+                    cancelPendingPhase()
                     input.close()
                     first?.fill(0)
                     first = null
                     refreshIndicators()
                     updateTitle()
+                    enableKeys(true)
                 } else close()
             }
             headerRow.removeView(close)
@@ -212,19 +237,21 @@ internal class WalletPasscodeOverlay(
             setPadding(dp(8), dp(56), dp(8), dp(16))
         }
         body.addView(title, LinearLayout.LayoutParams(-1, -2))
-        if (purpose == WalletPasscodePurpose.SET || purpose == WalletPasscodePurpose.OLD_PASSCODE) body.addView(
-            NativeVizorText(
-                context,
-                16f,
-                24f
-            ).apply {
-                text = resources.getString(R.string.native_wallet_set_body)
-                gravity =
-                    Gravity.CENTER
-                setTextColor(style.secondary)
-                description = this
-                visibility = if (purpose == WalletPasscodePurpose.SET) View.VISIBLE else View.GONE
-            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+        if (purpose == WalletPasscodePurpose.SET || purpose == WalletPasscodePurpose.OLD_PASSCODE) {
+            val slot = FrameLayout(context)
+            for (copy in listOf(R.string.native_wallet_set_body, R.string.native_wallet_confirm_body)) {
+                val label = NativeVizorText(context, 16f, 24f).apply {
+                    setText(copy)
+                    gravity = Gravity.CENTER
+                    setTextColor(style.secondary)
+                }
+                slot.addView(label, LayoutParams(-1, -2))
+                if (copy == R.string.native_wallet_set_body) setDescription = label
+                else confirmDescription = label
+            }
+            description = slot
+            body.addView(slot, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+        }
         if (purpose == WalletPasscodePurpose.DELETE) body.addView(
             NativeVizorText(
                 context,
@@ -288,7 +315,7 @@ internal class WalletPasscodeOverlay(
                         elevation = 0f
                         filterTouchesWhenObscured = true
                         setOnClickListener {
-                            if (active && !running && SystemClock.elapsedRealtime() >= waitUntil) {
+                            if (active && !running && !phaseInputPending && SystemClock.elapsedRealtime() >= waitUntil) {
                                 if (digit >= 0) input.append(digit) else input.erase()
                                 dots.contentDescription = resources.getString(
                                     R.string.native_wallet_digits_entered,
@@ -384,12 +411,43 @@ internal class WalletPasscodeOverlay(
 
     private fun dp(value: Int) = dp(value.toFloat())
     private fun dp(value: Float) = (value * resources.displayMetrics.density + .5f).toInt()
-    private fun refreshIndicators() {
+    private fun refreshIndicators(count: Int = input.count) {
+        presentedCount = count
         dots.contentDescription = resources.getString(
             R.string.native_wallet_digits_entered,
-            input.count
+            presentedCount
         )
         dots.invalidate()
+    }
+
+    private fun afterSubmittedDotPaint(update: () -> Unit) {
+        phaseInputPending = true
+        enableKeys(false)
+        phaseGeneration++
+        pendingPhase = update
+        phaseScheduled = false
+        dots.invalidate()
+    }
+
+    private fun cancelPendingPhase() {
+        phaseGeneration++
+        pendingPhase = null
+        phaseScheduled = false
+        phaseInputPending = false
+        confirmationShake?.cancel()
+        confirmationShake = null
+        dots.translationX = 0f
+    }
+
+    private fun signalConfirmationMismatch() {
+        performHapticFeedback(HapticFeedbackConstants.REJECT)
+        if (!ValueAnimator.areAnimatorsEnabled()) return
+        confirmationShake?.cancel()
+        confirmationShake = ObjectAnimator.ofFloat(dots, View.TRANSLATION_X,
+            0f, -dp(8).toFloat(), dp(8).toFloat(), -dp(6).toFloat(), dp(6).toFloat(), 0f).apply {
+            duration = 320
+            start()
+        }
     }
 
     private fun enableKeys(enabled: Boolean) {
@@ -398,7 +456,10 @@ internal class WalletPasscodeOverlay(
 
     private fun updateTitle() {
         description?.visibility = if (purpose == WalletPasscodePurpose.SET) View.VISIBLE else View.GONE
-        description?.setText(if (first != null) R.string.native_wallet_confirm_body else R.string.native_wallet_set_body)
+        // INVISIBLE children still measure, so both phases share the larger
+        // real text height without shrinking the description at large text.
+        setDescription?.visibility = if (first == null) View.VISIBLE else View.INVISIBLE
+        confirmDescription?.visibility = if (first != null) View.VISIBLE else View.INVISIBLE
         title.setText(
             when {
                 purpose == WalletPasscodePurpose.SET && first != null -> R.string.native_wallet_confirm
@@ -414,25 +475,23 @@ internal class WalletPasscodeOverlay(
         if (purpose == WalletPasscodePurpose.SET && first == null) {
             first = input.copyComplete()
             input.close()
-            dots.contentDescription =
-                resources.getString(
-                    R.string.native_wallet_digits_entered,
-                    0
-                )
-            refreshIndicators()
-            NativeEntryMotion.changeBody(this, listOfNotNull(title, description, message, dots)) { updateTitle() }
+            afterSubmittedDotPaint {
+                refreshIndicators()
+                NativeEntryMotion.changeBody(this, listOfNotNull(title, description, message, dots)) { updateTitle() }
+                enableKeys(true)
+            }
             return
         }
         if (purpose == WalletPasscodePurpose.SET && !input.matches(checkNotNull(first))) {
             first?.fill(0)
             first = null
             input.close()
-            dots.contentDescription = resources.getString(
-                R.string.native_wallet_digits_entered,
-                0
-            )
-            refreshIndicators()
-            NativeEntryMotion.changeBody(this, listOfNotNull(title, description, message, dots)) { updateTitle() }
+            afterSubmittedDotPaint {
+                refreshIndicators()
+                NativeEntryMotion.changeBody(this, listOfNotNull(title, description, message, dots)) { updateTitle() }
+                signalConfirmationMismatch()
+                enableKeys(true)
+            }
             return
         }
         val digits = input.copyComplete()
@@ -440,7 +499,9 @@ internal class WalletPasscodeOverlay(
         first?.fill(0)
         first =
             null
-        refreshIndicators()
+        // Move the secret to the worker immediately; retain only a public count
+        // while the actual attempt runs. Cleanup never waits for a draw.
+        refreshIndicators(6)
         running = true
         enableKeys(false)
         message.text = ""
@@ -544,6 +605,7 @@ internal class WalletPasscodeOverlay(
 
     /** Conceal before terminal cleanup and erase the entered digits immediately. */
     fun conceal() {
+        cancelPendingPhase()
         if (returnCover == null) returnCover = NativeEntryMotion.installFlutterReturnCover(this)
         visibility = INVISIBLE
         input.close()

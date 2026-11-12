@@ -395,7 +395,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         enabled: _allowsIosEdgeBack,
         onBack: () => unawaited(_goBack()),
         child: VaultPageTransition(
-          key: ValueKey(controller.walletPresentationEpoch),
+          key: ValueKey((controller.walletPresentationEpoch, _entrySerial)),
           identity: _pageIdentity,
           retainOutgoing: _ordinaryPage,
           animate: _ordinaryPage && _entrySerial == 0,
@@ -2309,6 +2309,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         padding: const EdgeInsets.only(bottom: VaultSpacing.md),
         child: ScrollAffordance(
           builder: (scroll) => ListView(
+            key: const PageStorageKey('vault-settings-scroll'),
             controller: scroll,
             padding: const EdgeInsets.only(top: 20),
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,

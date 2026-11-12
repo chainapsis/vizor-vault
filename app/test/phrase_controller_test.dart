@@ -3,6 +3,7 @@ import 'package:vault/ui/copy/vault_copy.dart';
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/widgets.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/native_support_diagnostic.dart';
 import 'package:vault/data/phrase_service.dart';
@@ -15,6 +16,9 @@ import 'support/phrase_fakes.dart';
 import 'support/address_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/account_avatar_fakes.dart';
+import 'account_name_app_controller_test.dart'
+    show RecordingAccountDisplayNameStore;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -49,6 +53,51 @@ void main() {
     await app.refreshInventory();
     app.openPhraseView();
   }
+
+  test('deliberate native keypad cancellation returns to Settings without a problem', () async {
+    await app.refreshInventory();
+    app.selectSection(AppSection.settings);
+    app.openPhraseView();
+    phrase.onLaunch = () async => PhraseOutcome.cancelled;
+    app.acknowledgePhrase(true);
+    await app.launchPhraseView();
+    expect(app.stage, AppStage.shell);
+    expect(app.section, AppSection.settings);
+    expect(app.phraseMessage, isNull);
+    expect(app.storageProblem.primaryPhraseCode, isNull);
+    expect(app.busy, isFalse);
+  });
+
+  test('a hidden native phrase return reloads name and avatar after restoring Settings', () async {
+    app.dispose();
+    final names = RecordingAccountDisplayNameStore();
+    final avatars = MemoryAvatarStore();
+    app = AppController(
+      signer,
+      vaultService: vault,
+      passphraseService: PassphraseFake(),
+      phraseService: phrase,
+      accountDisplayNameStore: names,
+      accountAvatarStore: avatars,
+    );
+    await app.refreshInventory();
+    app.selectSection(AppSection.settings);
+    app.openPhraseView();
+    final returned = Completer<PhraseOutcome>();
+    phrase.onLaunch = () => returned.future;
+    app.acknowledgePhrase(true);
+    final viewing = app.launchPhraseView();
+    await Future<void>.delayed(Duration.zero);
+    final initialNameLoads = names.loads;
+    final initialAvatarLoads = avatars.loads;
+    app.onLifecycle(AppLifecycleState.hidden);
+    app.onLifecycle(AppLifecycleState.resumed);
+    returned.complete(PhraseOutcome.closed);
+    await viewing;
+    expect(app.stage, AppStage.shell);
+    expect(names.loads, greaterThan(initialNameLoads));
+    expect(avatars.loads, greaterThan(initialAvatarLoads));
+  });
 
   NativeSupportDiagnostic diagnostic(String phase, String reason) =>
       NativeSupportDiagnostic.fromNative({

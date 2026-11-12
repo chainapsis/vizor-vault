@@ -1,0 +1,110 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/welcome_screen.dart';
+
+import 'account_name_app_controller_test.dart'
+    show RecordingAccountDisplayNameStore;
+import 'support/account_avatar_fakes.dart';
+import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
+
+void main() {
+  testWidgets('completed setup cannot retain Welcome behind Home reveal', (
+    tester,
+  ) async {
+    final signer = VaultController(CustodyObservationNative());
+    final vault = MemoryVaultService();
+    final recovery = RecordingRecoveryService();
+    final app = AppController(
+      signer,
+      vaultService: vault,
+      passphraseService: PassphraseFake(),
+      recoveryService: recovery,
+      accountDisplayNameStore: RecordingAccountDisplayNameStore(),
+      accountAvatarStore: MemoryAvatarStore(),
+    );
+    addTearDown(() {
+      app.dispose();
+      signer.dispose();
+    });
+    await app.refreshInventory();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: app),
+      ),
+    );
+    expect(find.byType(WelcomeScreen), findsOneWidget);
+    // Restore/setup can launch a native modal before the next Flutter frame.
+    app.begin();
+    app.inspectProtection();
+    await app.runCapabilityProbe();
+    recovery.onLaunch = () async {
+      vault
+        ..state = VaultState.locked
+        ..profile = RecoveryProfile.androidStrongBox.wireId;
+      return RecoveryOutcome.completed;
+    };
+    await app.launchRecovery(RecoveryMode.create);
+    expect(app.stage, AppStage.shell);
+    await tester.pump();
+    expect(find.byType(WelcomeScreen, skipOffstage: false), findsNothing);
+    expect(find.text('Continue', skipOffstage: false), findsNothing);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('Settings keeps its scroll offset across the phrase route', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final signer = VaultController(CustodyObservationNative());
+    final app = AppController(
+      signer,
+      vaultService: MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      ),
+      passphraseService: PassphraseFake(),
+      accountDisplayNameStore: RecordingAccountDisplayNameStore(),
+      accountAvatarStore: MemoryAvatarStore(),
+    );
+    addTearDown(() {
+      app.dispose();
+      signer.dispose();
+    });
+    await app.refreshInventory();
+    app.selectSection(AppSection.settings);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: app),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Finder scrollable() => find
+        .descendant(
+          of: find.byType(SettingsScreen),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.drag(scrollable(), const Offset(0, -550));
+    await tester.pumpAndSettle();
+    final before = tester.state<ScrollableState>(scrollable()).position.pixels;
+    expect(before, greaterThan(0));
+    app.openPhraseView();
+    await tester.pumpAndSettle();
+    await app.closePhraseView();
+    await tester.pumpAndSettle();
+    final after = tester.state<ScrollableState>(scrollable()).position.pixels;
+    expect(after, closeTo(before, .01));
+  });
+}

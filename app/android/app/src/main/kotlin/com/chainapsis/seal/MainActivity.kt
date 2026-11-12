@@ -262,9 +262,9 @@ open class MainActivity : FlutterActivity() {
         }
         // This helper is terminal only: exact native cleanup and hidden ACK
         // already precede delivery. A lost terminal callback cannot revive them.
-        runCatching(delivery)
         if (!verified) scope.owner.abandon() else scope.owner.close()
         if (nativeScope === scope) nativeScope = null
+        runCatching(delivery)
     }
     private fun finishScope(kind: ScopeKind, id: String, verified: Boolean, delivery: () -> Unit) {
         val scope = nativeScope?.takeIf { it.kind == kind && it.id == id }

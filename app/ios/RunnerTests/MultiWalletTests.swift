@@ -2574,6 +2574,7 @@ final class MultiWalletTests: XCTestCase {
 
   func testPINNativeCallbackPrecedesSameControllerPhaseMotion() {
     XCTAssertEqual(IOSWalletPINViewController.phaseDuration, 0.14, accuracy: 0.000_001)
+    let phaseVisible = expectation(description: "confirmation phase visible after completed PIN frame")
     var events: [String] = []
     var submitted: IOSWalletPIN?
     var controller: IOSWalletPINViewController!
@@ -2588,27 +2589,103 @@ final class MultiWalletTests: XCTestCase {
     RunLoop.main.run(until: Date().addingTimeInterval(
       IOSNativeEntryAppearance.duration + 0.1))
     let stationaryChrome = controller.testStationaryPhaseChrome
+    let stationaryFrames = stationaryChrome.map {
+      $0.convert($0.bounds, to: controller.view)
+    }
     stationaryChrome.forEach { view in
       XCTAssertEqual(view.alpha, 1)
       XCTAssertEqual(view.transform, .identity)
     }
     controller.testPhaseChanged = { purpose, _ in
-      if purpose == .confirm { events.append("phase") }
+      if purpose == .confirm {
+        events.append("phase")
+        phaseVisible.fulfill()
+      }
     }
     enter([1, 2, 3, 4, 5, 6], in: controller)
 
-    XCTAssertEqual(events, ["callback", "phase"])
+    XCTAssertEqual(events, ["callback"],
+      "The accepted PIN callback must not wait for presentation")
+    XCTAssertNotNil(submitted, "The secret PIN must transfer immediately")
+    XCTAssertEqual(controller.testPresentedPINCount, 6,
+      "The non-secret presentation count keeps the accepted sixth dot visible")
     XCTAssertEqual(controller.testPhasePurpose, .confirm)
+    wait(for: [phaseVisible], timeout: 1)
+    XCTAssertEqual(events, ["callback", "phase"])
+    XCTAssertEqual(controller.testPresentedPINCount, 0)
     XCTAssertNotNil(controller.viewIfLoaded?.window,
       "PIN phase replacement must keep the exact presented controller")
-    stationaryChrome.forEach { view in
+    for (index, view) in stationaryChrome.enumerated() {
       XCTAssertEqual(view.alpha, 1)
       XCTAssertEqual(view.transform, .identity)
-      XCTAssertTrue(view.layer.animationKeys()?.isEmpty ?? true,
+      XCTAssertEqual(view.convert(view.bounds, to: controller.view), stationaryFrames[index],
         "Header and keypad must stay fixed during same-window phase feedback")
     }
     submitted?.erase()
     controller.finishPresentation()
+  }
+
+  func testPINSetAndConfirmUseOneStationaryCopySlot() {
+    func settle(_ controller: IOSWalletPINViewController) {
+      for _ in 0..<3 {
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+      }
+    }
+    func assertCopyFits(_ controller: IOSWalletPINViewController) {
+      for label in [controller.testPromptLabel, controller.testDetailLabel]
+          where !label.isHidden {
+        let required = label.sizeThatFits(CGSize(
+          width: label.bounds.width, height: .greatestFiniteMagnitude))
+        XCTAssertGreaterThanOrEqual(label.bounds.height + 0.5, required.height,
+          "PIN phase copy must not be clipped")
+      }
+    }
+    func assertStationary(_ controller: IOSWalletPINViewController) {
+      controller.testPhaseContent.forEach {
+        $0.layer.removeAllAnimations()
+        $0.alpha = 1
+        $0.transform = .identity
+      }
+      settle(controller)
+      assertCopyFits(controller)
+      let indicatorFrame = controller.testIndicators.convert(
+        controller.testIndicators.bounds, to: controller.view)
+      let keypadFrame = controller.testKeypadArea.convert(
+        controller.testKeypadArea.bounds, to: controller.view)
+
+      controller.replace(
+        purpose: .confirm, feedback: .none,
+        completion: { _ in }, reduceMotion: true)
+      settle(controller)
+      assertCopyFits(controller)
+      XCTAssertEqual(controller.testIndicators.convert(
+        controller.testIndicators.bounds, to: controller.view), indicatorFrame)
+      XCTAssertEqual(controller.testKeypadArea.convert(
+        controller.testKeypadArea.bounds, to: controller.view), keypadFrame)
+    }
+
+    let controller = IOSWalletPINViewController(purpose: .set) { _ in }
+    attachIfNeeded(controller)
+    assertStationary(controller)
+    controller.finishPresentation()
+
+    let host = UIViewController()
+    host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 568)
+    let accessibility = IOSWalletPINViewController(purpose: .set) { _ in }
+    host.addChild(accessibility)
+    host.setOverrideTraitCollection(
+      UITraitCollection(preferredContentSizeCategory: .accessibilityLarge),
+      forChild: accessibility)
+    host.view.addSubview(accessibility.view)
+    accessibility.view.frame = host.view.bounds
+    accessibility.didMove(toParent: host)
+    XCTAssertEqual(
+      accessibility.traitCollection.preferredContentSizeCategory,
+      .accessibilityLarge)
+    XCTAssertGreaterThan(accessibility.testDetailLabel.font.pointSize, 16)
+    assertStationary(accessibility)
+    accessibility.finishPresentation()
   }
 
   func testPINReducedMotionPhaseIsStaticAndCancellationCannotResurrectIt() {
@@ -3161,6 +3238,71 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(terminals, 1)
     XCTAssertEqual(additions, 1)
     XCTAssertEqual(aborts, 0)
+  }
+
+  func testRecoveryConfirmationMismatchReturnsToSetWithNonverbalSignal() throws {
+    let gate = IOSVaultStorageGate()
+    let owner = try gate.reserveOwner()
+    defer { owner.close() }
+    let presented = expectation(description: "PIN controller presented")
+    let confirmation = expectation(description: "confirmation phase")
+    let mismatch = expectation(description: "nonverbal confirmation mismatch")
+    let cleanup = expectation(description: "mismatch fixture cleaned up")
+    var controller: IOSWalletPINViewController!
+    var mismatchSignals = 0
+    let committer = IOSMultiWalletRecoveryCommitter(
+      storageOwner: owner,
+      worker: DispatchQueue(label: "multi-wallet-recovery-confirm-mismatch"),
+      presentPIN: { purpose, feedback, completion in
+        controller = IOSWalletPINViewController(
+          purpose: purpose, feedback: feedback, completion: completion)
+        controller.testConfirmationMismatchSignaled = {
+          mismatchSignals += 1
+          mismatch.fulfill()
+        }
+        controller.testPhaseChanged = { purpose, feedback in
+          if purpose == .confirm { confirmation.fulfill() }
+          if feedback == .confirmationMismatch {
+            XCTAssertEqual(purpose, .set)
+          }
+        }
+        presented.fulfill()
+        return controller
+      },
+      prepareStore: {},
+      addDraft: { _, _, _, _ in
+        XCTFail("A mismatched confirmation must not reach Rust storage")
+        throw IOSVaultFailure.storage
+      },
+      cleanupLock: {},
+      abortDraft: { _ in 0 })
+
+    let answers = [UInt8](repeating: 5, count: 6)
+    XCTAssertTrue(answers.withUnsafeBytes {
+      committer.protectRecovery(
+        token: VaultNativeToken(), answers: $0,
+        deadline: IOSMonotonicClock.now() + 30) { result in
+          if case .failure(.cancelled) = result { return }
+          XCTFail("Expected fixture cancellation, got \(result)")
+        }
+    })
+
+    wait(for: [presented], timeout: 1)
+    enter([1, 2, 3, 4, 5, 6], in: controller)
+    wait(for: [confirmation], timeout: 1)
+    enter([6, 5, 4, 3, 2, 1], in: controller)
+    wait(for: [mismatch], timeout: 1)
+    XCTAssertEqual(mismatchSignals, 1)
+    XCTAssertEqual(controller.testPhasePurpose, .set)
+    XCTAssertEqual(controller.testPhaseFeedback, .confirmationMismatch)
+    XCTAssertNotNil(controller.testIndicators.layer.animation(
+      forKey: "confirmation-mismatch"))
+    XCTAssertFalse(descendants(controller.view).compactMap { ($0 as? UILabel)?.text }
+      .contains(IOSNativeCopy.walletPINMismatch),
+      "Confirmation mismatch must not borrow the unlock-error copy")
+
+    committer.cancelRecovery { _ in cleanup.fulfill() }
+    wait(for: [cleanup], timeout: 2)
   }
 
   func testRecoveryConfirmBackReturnsToSetInSameControllerWithoutConsumingDraft() throws {

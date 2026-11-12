@@ -988,8 +988,8 @@ final class NativeBridge {
         if self.recoveryPresenter === presented { self.recoveryPresenter = nil }
         self.recoveryAdmission.finish(result)
         if case .failure(.storage) = result { root.block() }
-        completion(result)
         root.close()
+        completion(result)
       }
     presented = controller
     recoveryPresenter = controller
@@ -1164,6 +1164,12 @@ final class NativeBridge {
       case .success(let value):
         completion(.failure(IOSMultiWalletStore.failure(for: value.outcome)))
       case .failure(let failure):
+        if failure == .cancelled, current(),
+           self.lifecycleGate.ticketIfActive() != nil,
+           let phrase = presenter as? IOSPhraseViewController,
+           self.phrasePresenter === phrase {
+          phrase.selectedPINCancelledByUser()
+        }
         completion(.failure(failure))
       }
     }
@@ -3062,9 +3068,8 @@ final class NativeBridge {
         if !self.requiresPrivacyCover { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
         switch completion {
         case .success: result(["version": 1, "id": id, "status": "closed"])
-        case .failure(.cancelled):
-          result(Self.flutterError(code: "vault_cancelled", message: "Phrase viewing was cancelled.",
-            diagnostic: presented.supportDiagnostic))
+        case .failure(.cancelled) where presented.cancelledByUser:
+          result(["version": 1, "id": id, "status": "cancelled"])
         case .failure(let failure):
           result(Self.flutterError(code: failure.channelCode, message: "Phrase viewing did not complete.",
             diagnostic: presented.supportDiagnostic))

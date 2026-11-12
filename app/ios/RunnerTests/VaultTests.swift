@@ -120,7 +120,7 @@ private final class SyntheticWalletRootKeychain: IOSVaultKeychain {
   private var record: Data?
   private var metadata: [String: Any]?
   private(set) var readPolicies: [(
-    hasAuthenticationContext: Bool, hasAccessControl: Bool
+    hasAuthenticationContext: Bool, hasAccessControl: Bool, noninteractive: Bool
   )] = []
   var onCopy: (() -> Void)?
   var protectedCopyFailure: OSStatus?
@@ -132,6 +132,8 @@ private final class SyntheticWalletRootKeychain: IOSVaultKeychain {
 
   func add(_ query: CFDictionary) -> OSStatus {
     var values = query as! [String: Any]
+    guard let context = values.removeValue(forKey: kSecUseAuthenticationContext as String) as? LAContext,
+          context.interactionNotAllowed else { return errSecInteractionNotAllowed }
     guard let raw = values.removeValue(forKey: kSecValueData as String) else {
       return errSecParam
     }
@@ -143,8 +145,7 @@ private final class SyntheticWalletRootKeychain: IOSVaultKeychain {
     guard record == nil else { return errSecDuplicateItem }
     guard values[kSecAttrAccessible as String] as? String ==
             kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String,
-          values[kSecAttrAccessControl as String] == nil,
-          values[kSecUseAuthenticationContext as String] == nil else {
+          values[kSecAttrAccessControl as String] == nil else {
       return errSecParam
     }
     record = Data(bytes: pointer, count: CFDataGetLength(value))
@@ -154,12 +155,15 @@ private final class SyntheticWalletRootKeychain: IOSVaultKeychain {
 
   func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
     let values = query as! [String: Any]
+    guard let context = values[kSecUseAuthenticationContext as String] as? LAContext,
+          context.interactionNotAllowed else { return (errSecInteractionNotAllowed, nil) }
     lock.lock()
     let returnsData = values[kSecReturnData as String] as? Bool == true
     if returnsData {
       readPolicies.append((
         values[kSecUseAuthenticationContext as String] != nil,
-        values[kSecAttrAccessControl as String] != nil))
+        values[kSecAttrAccessControl as String] != nil,
+        context.interactionNotAllowed))
       protectedQueryFlags.append((
         values[kSecReturnAttributes as String] as? Bool == true,
         true,
@@ -4397,7 +4401,7 @@ final class VaultTests: XCTestCase {
     }
     let phraseReads = keychain.readPolicies.dropFirst(setupReads)
     XCTAssertTrue(phraseReads.allSatisfy {
-      !$0.hasAuthenticationContext && !$0.hasAccessControl
+      $0.hasAuthenticationContext && $0.noninteractive && !$0.hasAccessControl
     })
     XCTAssertEqual(sessions.phraseBegins, 2); XCTAssertEqual(sessions.phraseWrites, 2)
     XCTAssertEqual(sessions.begins, 0); XCTAssertEqual(sessions.resets, 0)
@@ -4828,7 +4832,7 @@ final class VaultTests: XCTestCase {
     XCTAssertNil(protectedTrace.wire?["osStatus"])
     XCTAssertNil(protectedTrace.wire?["nativeStatus"])
     XCTAssertTrue(keychain.readPolicies.suffix(1).allSatisfy {
-      !$0.hasAuthenticationContext && !$0.hasAccessControl
+      $0.hasAuthenticationContext && $0.noninteractive && !$0.hasAccessControl
     })
     XCTAssertEqual(sessions.phraseWrites, 0,
       "Malformed Root64 attributes must fail before purpose-specific native use")
@@ -4865,7 +4869,7 @@ final class VaultTests: XCTestCase {
     XCTAssertNil(diagnostics.wire?["osStatus"])
     XCTAssertNil(diagnostics.wire?["nativeStatus"])
     XCTAssertTrue(keychain.readPolicies.suffix(1).allSatisfy {
-      !$0.hasAuthenticationContext && !$0.hasAccessControl
+      $0.hasAuthenticationContext && $0.noninteractive && !$0.hasAccessControl
     })
     XCTAssertEqual(sessions.phraseWrites, 0,
       "Root64 authentication failure must precede purpose-specific native use")
@@ -5088,6 +5092,47 @@ final class VaultTests: XCTestCase {
       words.close()
       XCTAssertTrue((0..<48).allSatisfy { pointer![$0] == 0 })
       XCTAssertNil(words.wordIndex(at: 23))
+    }
+  }
+
+  func testPhraseTerminalReturnReleasesRootAndDistinguishesUserCancel() throws {
+    for deliberate in [true, false] {
+      let sessions = FaultVaultSessions()
+      let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+      defer {
+        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      onMain { coordinator.didBecomeActive() }
+      let done = expectation(description: "terminal phrase return owns no storage lease")
+      var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
+      onMain {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+          .first { $0.activationState == .foregroundActive }!
+        previous = scene.windows.first { $0.isKeyWindow }
+        let presenter = UIViewController()
+        window = UIWindow(windowScene: scene)
+        window.rootViewController = presenter
+        window.makeKeyAndVisible()
+        controller = IOSPhraseViewController(id: "phrase", coordinator: coordinator,
+          storageOwner: try! coordinator.storageGate.reserveOwner()) { result in
+          XCTAssertEqual(result.failure, .cancelled)
+          XCTAssertEqual(controller.cancelledByUser, deliberate)
+          do {
+            let subsequent = try coordinator.storageGate.reserveOwner()
+            subsequent.close()
+          } catch { XCTFail("Terminal callback still holds the phrase storage owner: \(error)") }
+          done.fulfill()
+        }
+        controller.setTestCapture { .safe }
+        controller.testScreenFocus = { _ in
+          if deliberate { controller.close() }
+          else { presenter.dismiss(animated: false) }
+        }
+        presenter.present(controller, animated: false)
+      }
+      wait(for: [done], timeout: 10)
+      onMain { window.isHidden = true; previous?.makeKey() }
     }
   }
 
@@ -7231,7 +7276,7 @@ final class VaultTests: XCTestCase {
     let words = revealPhrase(coordinator)
     XCTAssertEqual(words?.wordIndex(at: 23), 102)
     XCTAssertTrue(keychain.readPolicies.suffix(2).allSatisfy {
-      !$0.hasAuthenticationContext && !$0.hasAccessControl
+      $0.hasAuthenticationContext && $0.noninteractive && !$0.hasAccessControl
     })
     XCTAssertEqual(sessions.phraseWrites, 1,
       "Root64 without an ACL must remain readable")
@@ -7437,7 +7482,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(keychain.protectedQueryFlags.last?.reference, false)
     XCTAssertEqual(keychain.protectedQueryFlags.last?.persistentReference, false)
     XCTAssertTrue(keychain.readPolicies.dropFirst(setupReads).allSatisfy {
-      !$0.hasAuthenticationContext && !$0.hasAccessControl
+      $0.hasAuthenticationContext && $0.noninteractive && !$0.hasAccessControl
     })
   }
 
@@ -7600,7 +7645,8 @@ final class VaultTests: XCTestCase {
         (response as? FlutterError)?.code,
         IOSVaultFailure.custodyCorrupt.channelCode)
       XCTAssertEqual(keychain.readPolicies.count, readsBefore + 1)
-      XCTAssertEqual(keychain.readPolicies.last?.hasAuthenticationContext, false)
+      XCTAssertEqual(keychain.readPolicies.last?.hasAuthenticationContext, true)
+      XCTAssertEqual(keychain.readPolicies.last?.noninteractive, true)
       XCTAssertEqual(keychain.readPolicies.last?.hasAccessControl, false)
       XCTAssertThrowsError(try store.selectedPresentation(),
         "A terminal corrupt Root64 read must leave no selected wallet")
@@ -9647,7 +9693,7 @@ final class VaultTests: XCTestCase {
       mutate(keychain)
       XCTAssertNil(revealPhrase(coordinator, expected: expected))
       XCTAssertTrue(keychain.readPolicies.suffix(1).allSatisfy {
-        !$0.hasAuthenticationContext && !$0.hasAccessControl
+        $0.hasAuthenticationContext && $0.noninteractive && !$0.hasAccessControl
       })
     }
 
@@ -9899,7 +9945,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.renderedResponses.count, 1)
     XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
     XCTAssertTrue(keychain.readPolicies.suffix(2).allSatisfy {
-      !$0.hasAuthenticationContext && !$0.hasAccessControl
+      $0.hasAuthenticationContext && $0.noninteractive && !$0.hasAccessControl
     })
     onMain {
       XCTAssertTrue(coordinator.isBusy)
