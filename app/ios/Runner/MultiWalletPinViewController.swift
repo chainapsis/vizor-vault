@@ -55,6 +55,10 @@ enum IOSWalletPINFeedback: Equatable {
 final class IOSWalletPINViewController: UIViewController {
   typealias Completion = (Result<IOSWalletPIN, IOSVaultFailure>) -> Void
   static let phaseDuration: TimeInterval = 0.14
+  override var preferredStatusBarStyle: UIStatusBarStyle {
+    traitCollection.userInterfaceStyle == .dark ? .lightContent : .darkContent
+  }
+  override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .none }
   private var purpose: IOSWalletPINPurpose
   private var walletName: String?
   private var feedback: IOSWalletPINFeedback
@@ -132,6 +136,7 @@ final class IOSWalletPINViewController: UIViewController {
     // A PIN covers its owning recovery/removal controller without dismissing it.
     // Actual background and capture still revoke through the existing observers.
     modalPresentationStyle = .overFullScreen
+    modalPresentationCapturesStatusBarAppearance = true
     isModalInPresentation = true
   }
   required init?(coder: NSCoder) { nil }
@@ -340,6 +345,18 @@ final class IOSWalletPINViewController: UIViewController {
       }
     }
     beginCountdownIfNeeded()
+  }
+
+  override func viewWillAppear(_ animated: Bool) {
+    super.viewWillAppear(animated)
+    setNeedsStatusBarAppearanceUpdate()
+  }
+
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+      setNeedsStatusBarAppearanceUpdate()
+    }
   }
 
   override func viewDidLayoutSubviews() {

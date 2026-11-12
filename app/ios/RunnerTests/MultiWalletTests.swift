@@ -7,6 +7,10 @@ import Flutter
 #endif
 @testable import Runner
 
+private final class PINStatusBarTestPresenter: UIViewController {
+  override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+}
+
 private func freshNoninteractiveContext() -> LAContext {
   let context = LAContext()
   context.interactionNotAllowed = true
@@ -2546,6 +2550,61 @@ final class MultiWalletTests: XCTestCase {
     controller.testCaptureTraitChanged()
     wait(for: [retired], timeout: 1)
     XCTAssertTrue(controller.view.subviews.last?.accessibilityElementsHidden == true)
+  }
+
+  func testPINOwnsStatusBarOverDarkPresenterAndTracksAppearance() {
+    let done = expectation(description: "PIN status bar follows its own background")
+    onMain {
+      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }!
+      let previous = scene.windows.first { $0.isKeyWindow }
+      let window = UIWindow(windowScene: scene)
+      let presenter = PINStatusBarTestPresenter()
+      presenter.overrideUserInterfaceStyle = .dark
+      presenter.view.backgroundColor = .black
+      window.rootViewController = presenter
+      window.makeKeyAndVisible()
+      let pin = IOSWalletPINViewController(purpose: .unlock) { _ in }
+      pin.overrideUserInterfaceStyle = .light
+      pin.testDisplaySafety = { true }
+      presenter.present(pin, animated: false)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+        XCTAssertTrue(pin.modalPresentationCapturesStatusBarAppearance)
+        XCTAssertEqual(pin.preferredStatusBarStyle, .darkContent)
+        XCTAssertEqual(scene.statusBarManager?.statusBarStyle, .darkContent)
+        print("PIN_STATUS_BAR light observed=\(scene.statusBarManager?.statusBarStyle.rawValue ?? -1)")
+        pin.overrideUserInterfaceStyle = .dark
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+          XCTAssertEqual(pin.preferredStatusBarStyle, .lightContent)
+          XCTAssertEqual(scene.statusBarManager?.statusBarStyle, .lightContent)
+          print("PIN_STATUS_BAR dark observed=\(scene.statusBarManager?.statusBarStyle.rawValue ?? -1)")
+          pin.finishPresentation()
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            XCTAssertNil(presenter.presentedViewController)
+            XCTAssertEqual(scene.statusBarManager?.statusBarStyle, .lightContent)
+            window.isHidden = true
+            previous?.makeKey()
+            done.fulfill()
+          }
+        }
+      }
+    }
+    wait(for: [done], timeout: 5)
+  }
+
+  func testEveryPINPurposeUsesItsOwnStatusBarAppearance() {
+    onMain {
+      for purpose in [IOSWalletPINPurpose.unlock, .set, .confirm, .authorize, .delete] {
+        let pin = IOSWalletPINViewController(purpose: purpose) { _ in }
+        pin.loadViewIfNeeded()
+        XCTAssertEqual(pin.modalPresentationStyle, .overFullScreen)
+        XCTAssertTrue(pin.modalPresentationCapturesStatusBarAppearance)
+        for style in [UIUserInterfaceStyle.light, .dark] {
+          pin.overrideUserInterfaceStyle = style
+          XCTAssertEqual(pin.preferredStatusBarStyle, style == .dark ? .lightContent : .darkContent)
+        }
+      }
+    }
   }
 
   func testLaunchStoryboardUsesNativeGroundInBothAppearances() {
