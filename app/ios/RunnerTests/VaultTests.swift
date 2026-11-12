@@ -817,6 +817,18 @@ final class VaultTests: XCTestCase {
     now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
     capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)? = nil
   ) throws -> (IOSVaultCoordinator, SyntheticWalletRootKeychain, URL) {
+    let (coordinator, rootKeychain, _, directory) = try actualMultiWalletCoordinatorWithStore(
+      sessions: sessions, admission: admission, now: now,
+      capturePassphraseAttemptDelivery: capturePassphraseAttemptDelivery)
+    return (coordinator, rootKeychain, directory)
+  }
+
+  private func actualMultiWalletCoordinatorWithStore(
+    sessions: IOSVaultNativeSessions,
+    admission: IOSRustAdmission = IOSRustAdmission(),
+    now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
+    capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)? = nil
+  ) throws -> (IOSVaultCoordinator, SyntheticWalletRootKeychain, IOSMultiWalletStore, URL) {
     let (store, rootKeychain, directory) = try actualMultiWalletStore()
 
     let coordinator = IOSVaultCoordinator(
@@ -826,7 +838,7 @@ final class VaultTests: XCTestCase {
       capturePassphraseAttemptDelivery: capturePassphraseAttemptDelivery,
       testMultiWallet: store)
     installFixedSelectedReauthorization(on: coordinator, store: store)
-    return (coordinator, rootKeychain, directory)
+    return (coordinator, rootKeychain, store, directory)
   }
 
   private func installFixedSelectedReauthorization(
@@ -5449,7 +5461,7 @@ final class VaultTests: XCTestCase {
   func testScreenshotNotificationPreservesPhraseExposureWithBothActualObservers() throws {
     for sceneObserverFirst in [true, false] {
       let sessions = FaultVaultSessions(), admission = IOSRustAdmission()
-      let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
+      let (coordinator, keychain, store, directory) = try actualMultiWalletCoordinatorWithStore(
         sessions: sessions, admission: admission)
       defer {
         XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
@@ -5464,7 +5476,19 @@ final class VaultTests: XCTestCase {
       let reading = expectation(description: "phrase read waits behind its shield")
       let resume = DispatchSemaphore(value: 0)
       defer { resume.signal() }
-      keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+      let setupReads = keychain.readPolicies.count
+      let readLock = NSLock()
+      var readCount = 0
+      keychain.onCopy = {
+        readLock.lock()
+        readCount += 1
+        let isPayloadRead = readCount == 2
+        readLock.unlock()
+        if isPayloadRead {
+          reading.fulfill()
+          _ = resume.wait(timeout: .now() + 8)
+        }
+      }
       var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
       var completions = 0
       onMain {
@@ -5480,6 +5504,7 @@ final class VaultTests: XCTestCase {
         sceneDelegate.testNativeBridge = bridge
         if sceneObserverFirst { XCTAssertTrue(sceneDelegate.testInstallCaptureObserver()) }
         bridge.configure(messenger: messenger, presenter: { presenter })
+        installFixedSelectedReauthorization(on: coordinator, store: store)
         bridge.didBecomeActive()
         messenger.call("launchPhraseView", arguments: ["version": 1, "id": id]) { response in
           completions += 1
@@ -5540,6 +5565,7 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(completions, 1)
         XCTAssertEqual(sessions.cancellations, 1)
         XCTAssertEqual(sessions.resets, 0)
+        XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
         window.isHidden = true
         window.rootViewController = nil
         sceneDelegate.window = nil
@@ -5609,7 +5635,7 @@ final class VaultTests: XCTestCase {
 
   func testNativePhraseChannelUsesExactIdsBlocksResetAndRepliesAfterDismissal() throws {
     let sessions = FaultVaultSessions(), admission = IOSRustAdmission()
-    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
+    let (coordinator, keychain, store, directory) = try actualMultiWalletCoordinatorWithStore(
       sessions: sessions, admission: admission)
     defer {
       XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
@@ -5621,13 +5647,24 @@ final class VaultTests: XCTestCase {
     let id = String(repeating: "a", count: 64), other = String(repeating: "b", count: 64)
     let closed = expectation(description: "launch terminal after native dismissal")
     let read = expectation(description: "phrase protected read starts after native presentation")
+    let setupReads = keychain.readPolicies.count
+    let readLock = NSLock()
+    var readCount = 0
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
-    keychain.onCopy = { read.fulfill() }
+    keychain.onCopy = {
+      readLock.lock()
+      readCount += 1
+      let isPayloadRead = readCount == 2
+      readLock.unlock()
+      if isPayloadRead { read.fulfill() }
+    }
     onMain {
       let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }!
       previous = scene.windows.first { $0.isKeyWindow }
       presenter = UIViewController(); window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
-      bridge.configure(messenger: messenger, presenter: { presenter }); bridge.didBecomeActive()
+      bridge.configure(messenger: messenger, presenter: { presenter })
+      installFixedSelectedReauthorization(on: coordinator, store: store)
+      bridge.didBecomeActive()
       messenger.call("launchPhraseView", arguments: ["version": true, "id": id]) { XCTAssertEqual(($0 as? FlutterError)?.code, "invalid_argument") }
       messenger.call("launchPhraseView", arguments: ["version": 1, "id": id]) { response in
         let error = response as? FlutterError
@@ -5670,6 +5707,7 @@ final class VaultTests: XCTestCase {
     }
     wait(for: [closed, first, second], timeout: 8)
     XCTAssertEqual(sessions.resets, 0); XCTAssertEqual(sessions.cancellations, 1)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
     onMain { window.isHidden = true; previous?.makeKey() }
   }
 
@@ -6957,13 +6995,14 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       testKeychain: legacyKeychain, testExpectations: SyntheticVaultExpectations(),
       sessions: sessions, testMultiWallet: store)
+    installFixedSelectedReauthorization(on: coordinator, store: store)
     onMain { coordinator.didBecomeActive() }
     XCTAssertEqual(store.observation().state, .locked)
     let readsBeforeReveal = rootKeychain.readPolicies.count
     let words = try XCTUnwrap(revealPhrase(coordinator))
     XCTAssertEqual(words.wordIndex(at: 23), 102)
     closePhrase(coordinator)
-    XCTAssertEqual(rootKeychain.readPolicies.count, readsBeforeReveal + 1)
+    XCTAssertEqual(rootKeychain.readPolicies.count, readsBeforeReveal + 2)
     XCTAssertNotNil(export(coordinator))
     XCTAssertEqual(legacyKeychain.data(obsolete), previous)
     XCTAssertTrue(legacyKeychain.queriedIdentities.isEmpty,
@@ -10306,6 +10345,7 @@ final class VaultTests: XCTestCase {
     if let failure { throw failure }
     wait(for: [done], timeout: 8)
     XCTAssertEqual(export(coordinator), currentAccountPairingDisplayFixture())
+    installFixedSelectedReauthorization(on: coordinator, store: store)
     let signed = expectation(description: "restored native vault signs original PCZT")
     let reviewed = reviewedSigningOperation()
     onMain { coordinator.finishSigning(binding: reviewed.binding, deadline: reviewed.deadline) { result in
