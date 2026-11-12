@@ -4,8 +4,6 @@ import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/native_outcome.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/vault_service.dart';
-import 'package:vault/ui/copy/model_copy.dart';
-import 'package:vault/ui/vault_problem.dart';
 
 void main() {
   test('storage channel classification retains its fixed support reason', () {
