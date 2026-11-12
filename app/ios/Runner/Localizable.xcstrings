@@ -199,6 +199,17 @@
         }
       }
     },
+    "native_wallet_lock_unconfirmed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close and reopen this app before another protected action."
+          }
+        }
+      }
+    },
     "native_close": {
       "extractionState": "manual",
       "localizations": {

@@ -219,6 +219,7 @@ final class NativeBridge {
   private var multiWalletMutationEpoch: UInt64 = 1
   private var multiWalletBackgroundLockPending = false
   private var multiWalletBackgroundLockAttemptInFlight = false
+  private var multiWalletBackgroundLockFailed = false
   private var multiWalletRetirementRenderEpoch: Int64?
   private var multiWalletForegroundResumePending = false
   private var multiWalletCleanupFault = false
@@ -695,6 +696,10 @@ final class NativeBridge {
   var requiresPrivacyCover: Bool {
     multiWalletBackgroundLockPending || multiWalletRetirementRenderEpoch != nil ||
       scanPreviewPresentation.requiresPrivacyCover || hasPrivateAccountDisplay || reviewScans.requiresPrivacyCover || sharedSpends.requiresPrivacyCover || signingRounds.requiresPrivacyCover || addressScans.requiresPrivacyCover || unifiedScans.requiresPrivacyCover || recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault
+  }
+  var walletLockFailureRequiresGuidance: Bool {
+    precondition(Thread.isMainThread)
+    return multiWalletBackgroundLockPending && multiWalletBackgroundLockFailed
   }
   static let accountDisplayClosed = Notification.Name("com.chainapsis.seal.accountDisplayClosed")
   static let accountDisplayRevoked = Notification.Name("com.chainapsis.seal.accountDisplayRevoked")
@@ -1267,6 +1272,7 @@ final class NativeBridge {
           DispatchQueue.main.async {
             self.multiWalletBackgroundLockAttemptInFlight = false
             self.multiWalletBackgroundLockPending = false
+            self.multiWalletBackgroundLockFailed = false
             let resume = self.multiWalletForegroundResumePending &&
               self.lifecycleGate.ticketIfActive() != nil
             self.multiWalletForegroundResumePending = false
@@ -1282,6 +1288,11 @@ final class NativeBridge {
           let retryableDrain = (error as? IOSVaultFailure) == .busy
           DispatchQueue.main.async {
             self.multiWalletBackgroundLockAttemptInFlight = false
+            if !retryableDrain {
+              self.multiWalletBackgroundLockFailed = true
+              // Keep concealment and refresh its existing restart guidance.
+              NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
+            }
             // Keep only the selection-admission fence. Foreground activation
             // retries the exact command-6 drain; no custody file write occurred.
             let retry = retryableDrain && self.multiWalletForegroundResumePending &&

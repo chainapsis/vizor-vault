@@ -198,6 +198,67 @@ final class PrivacyCoverAppearanceTests: XCTestCase {
     }
   }
 
+  func testWalletLockGuidanceStaysOpaqueReadableAndUniqueUntilSafeRemoval() throws {
+    try onMain {
+      for style in [UIUserInterfaceStyle.light, .dark] {
+        let rig = Rig()
+        let window = window()
+        window.overrideUserInterfaceStyle = style
+        rig.appearance.install(in: window, tag: tag)
+        let cover = try XCTUnwrap(window.viewWithTag(tag))
+        rig.appearance.removeIfSafe(in: window, tag: tag, foregroundActive: true,
+          captureSafe: true, cleanupRequiresCover: false)
+        let staleFade = try XCTUnwrap(rig.animators.first)
+
+        rig.appearance.setWalletLockFailureGuidance(true, in: window, tag: tag)
+        rig.appearance.install(in: window, tag: tag)
+        rig.appearance.setWalletLockFailureGuidance(true, in: window, tag: tag)
+        staleFade.complete()
+
+        let labels = cover.subviews.compactMap { $0 as? UILabel }
+        XCTAssertEqual(labels.count, 1)
+        let guidance = try XCTUnwrap(labels.first)
+        XCTAssertEqual(guidance.text, "Close and reopen this app before another protected action.")
+        XCTAssertEqual(guidance.textColor?.resolvedColor(with: window.traitCollection),
+          IOSRecoveryStyle.heading.resolvedColor(with: window.traitCollection))
+        XCTAssertTrue(guidance.isAccessibilityElement)
+        XCTAssertFalse(cover.accessibilityElementsHidden)
+        XCTAssertTrue(cover.accessibilityViewIsModal)
+        XCTAssertTrue(window.viewWithTag(tag) === cover)
+        XCTAssertEqual(cover.alpha, 1)
+        XCTAssertTrue(cover.isOpaque)
+        XCTAssertEqual(staleFade.stoppedWithoutFinishing, true)
+
+        rig.appearance.removeIfSafe(in: window, tag: tag, foregroundActive: true,
+          captureSafe: true, cleanupRequiresCover: true)
+        XCTAssertEqual(rig.animators.count, 1)
+        XCTAssertTrue(window.viewWithTag(tag) === cover)
+      }
+    }
+  }
+
+  func testClearingWalletLockGuidanceRestoresTheCoveredDecorationAndAccessibility() throws {
+    try onMain {
+      let rig = Rig()
+      let window = window()
+      rig.appearance.install(in: window, tag: tag)
+      let cover = try XCTUnwrap(window.viewWithTag(tag))
+      let decoration = UIImageView()
+      cover.addSubview(decoration)
+      rig.appearance.setWalletLockFailureGuidance(true, in: window, tag: tag)
+      XCTAssertTrue(decoration.isHidden)
+
+      rig.appearance.setWalletLockFailureGuidance(false, in: window, tag: tag)
+
+      XCTAssertTrue(cover.subviews.compactMap { $0 as? UILabel }.isEmpty)
+      XCTAssertFalse(decoration.isHidden)
+      XCTAssertTrue(cover.accessibilityElementsHidden)
+      XCTAssertFalse(cover.accessibilityViewIsModal)
+      XCTAssertEqual(cover.alpha, 1)
+      XCTAssertTrue(window.viewWithTag(tag) === cover)
+    }
+  }
+
   func testReduceMotionRemovesImmediatelyOnlyAfterSameSafeGate() throws {
     try onMain {
       let rig = Rig()

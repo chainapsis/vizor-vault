@@ -147,6 +147,43 @@ final class IOSPrivacyCoverAppearance {
     animator.startAnimation()
   }
 
+  func setWalletLockFailureGuidance(_ visible: Bool, in window: UIWindow, tag: Int) {
+    precondition(Thread.isMainThread)
+    guard let cover = window.viewWithTag(tag), cover.superview === window else { return }
+    let guidanceTag = 0x4C4F434B
+    if !visible {
+      cover.viewWithTag(guidanceTag)?.removeFromSuperview()
+      cover.subviews.compactMap { $0 as? UIImageView }.forEach { $0.isHidden = false }
+      cover.accessibilityElementsHidden = true
+      cover.accessibilityViewIsModal = false
+      return
+    }
+    cancelRemoval(in: window)
+    restoreOpaque(cover, in: window)
+    cover.subviews.compactMap { $0 as? UIImageView }.forEach { $0.isHidden = true }
+    cover.accessibilityElementsHidden = false
+    cover.accessibilityViewIsModal = true
+    guard cover.viewWithTag(guidanceTag) == nil else { return }
+    let guidance = UILabel()
+    guidance.tag = guidanceTag
+    guidance.text = IOSNativeCopy.walletLockUnconfirmed
+    guidance.font = UIFontMetrics(forTextStyle: .body).scaledFont(
+      for: .systemFont(ofSize: 16))
+    guidance.adjustsFontForContentSizeCategory = true
+    guidance.textColor = IOSRecoveryStyle.heading
+    guidance.textAlignment = .center
+    guidance.numberOfLines = 0
+    guidance.isAccessibilityElement = true
+    guidance.accessibilityIdentifier = "vault.native.wallet.lock_failure"
+    guidance.translatesAutoresizingMaskIntoConstraints = false
+    cover.addSubview(guidance)
+    NSLayoutConstraint.activate([
+      guidance.leadingAnchor.constraint(equalTo: cover.safeAreaLayoutGuide.leadingAnchor, constant: 32),
+      guidance.trailingAnchor.constraint(equalTo: cover.safeAreaLayoutGuide.trailingAnchor, constant: -32),
+      guidance.centerYAnchor.constraint(equalTo: cover.safeAreaLayoutGuide.centerYAnchor),
+    ])
+  }
+
   private func cancelRemoval(in window: UIWindow) {
     guard let removal = removals.removeValue(forKey: ObjectIdentifier(window)) else { return }
     removal.animator.stopAnimation(true)
@@ -189,6 +226,10 @@ final class IOSScanPreviewHost: UIView {
 
   static func installPrivacyCover(in window: UIWindow) {
     privacyCoverAppearance.install(in: window, tag: privacyCoverTag)
+  }
+
+  static func setWalletLockFailureGuidance(_ visible: Bool, in window: UIWindow) {
+    privacyCoverAppearance.setWalletLockFailureGuidance(visible, in: window, tag: privacyCoverTag)
   }
 
   static func removePrivacyCoverIfSafe(in window: UIWindow, captureSafe: Bool,

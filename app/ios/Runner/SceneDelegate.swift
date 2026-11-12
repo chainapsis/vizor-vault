@@ -88,6 +88,7 @@ class SceneDelegate: FlutterSceneDelegate {
 
   private func removePrivacyCoverIfSafe() {
     guard let window else { return }
+    if nativeBridge.walletLockFailureRequiresGuidance { installPrivacyCover() }
     IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window,
       captureSafe: captureObserver?.isSafe == true,
       cleanupRequiresCover: nativeBridge.requiresPrivacyCover)
@@ -96,6 +97,8 @@ class SceneDelegate: FlutterSceneDelegate {
   private func installPrivacyCover() {
     guard let window else { return }
     IOSScanPreviewHost.installPrivacyCover(in: window)
+    IOSScanPreviewHost.setWalletLockFailureGuidance(
+      nativeBridge.walletLockFailureRequiresGuidance, in: window)
   }
 
 }

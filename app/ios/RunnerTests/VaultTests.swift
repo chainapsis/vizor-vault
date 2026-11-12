@@ -7983,6 +7983,133 @@ final class VaultTests: XCTestCase {
     wait(for: [lockFinished], timeout: 1)
   }
 
+  func testNonRetryableWalletLockFailureShowsGuidanceWithoutRemovingPrivacyCover() throws {
+    let guidanceText = "Close and reopen this app before another protected action."
+    for failure in [IOSVaultFailure.storage, .native] {
+      let admission = IOSRustAdmission()
+      let bridge = NativeBridge(
+        testVault: IOSVaultCoordinator(admission: admission), admission: admission)
+      let messenger = NativeBridgeTestMessenger()
+      var sceneDelegate: SceneDelegate!
+      var window: UIWindow!, previous: UIWindow?, scene: UIWindowScene!
+      let firstFinished = expectation(description: "non-retryable background Lock finished")
+      let retryFinished = expectation(description: "foreground Lock still fails")
+      var completions = 0
+      bridge.testMultiWalletBackgroundLock = { throw failure }
+      bridge.testMultiWalletBackgroundLockDidFinish = {
+        completions += 1
+        if completions == 1 { firstFinished.fulfill() }
+        else if completions == 2 { retryFinished.fulfill() }
+        else { XCTFail("A terminal Lock error must not spin in a retry loop") }
+      }
+      messenger.outboundReply = { call, respond in
+        guard call.method == "walletSelectionRetired",
+              let arguments = call.arguments as? [String: Any] else {
+          respond(nil); return
+        }
+        respond(["version": 1, "epoch": arguments["epoch"]!, "rendered": true])
+      }
+      try onMain {
+        scene = try XCTUnwrap(UIApplication.shared.connectedScenes
+          .compactMap { $0 as? UIWindowScene }
+          .first { $0.activationState == .foregroundActive })
+        previous = scene.windows.first { $0.isKeyWindow }
+        let presenter = UIViewController()
+        window = UIWindow(windowScene: scene)
+        window.rootViewController = presenter
+        window.makeKeyAndVisible()
+        sceneDelegate = SceneDelegate()
+        sceneDelegate.window = window
+        sceneDelegate.testNativeBridge = bridge
+        XCTAssertTrue(sceneDelegate.testInstallCaptureObserver())
+        bridge.configure(messenger: messenger, presenter: { presenter })
+        bridge.didBecomeActive()
+        IOSScanPreviewHost.installPrivacyCover(in: window)
+        bridge.resetSensitiveState()
+      }
+      defer {
+        onMain {
+          sceneDelegate = nil
+          window.isHidden = true
+          previous?.makeKey()
+        }
+      }
+      wait(for: [firstFinished], timeout: 2)
+      try onMain {
+        let cover = try XCTUnwrap(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
+        let guidance = NativeRecoveryTestUI.descendants(cover)
+          .compactMap { $0 as? UILabel }.filter { $0.text == guidanceText }
+        XCTAssertEqual(guidance.count, 1,
+          "A non-PENDING Rust Lock failure must show the existing restart guidance")
+        XCTAssertFalse(cover.accessibilityElementsHidden)
+        XCTAssertTrue(cover.accessibilityViewIsModal,
+          "The guidance must not expose the covered wallet's accessibility tree")
+        XCTAssertEqual(cover.alpha, 1)
+        XCTAssertTrue(cover.isOpaque)
+        XCTAssertTrue(window.subviews.last === cover)
+        XCTAssertTrue(bridge.testMultiWalletBackgroundLockIsPending)
+        XCTAssertTrue(bridge.requiresPrivacyCover)
+        sceneDelegate.sceneDidBecomeActive(scene)
+      }
+      wait(for: [retryFinished], timeout: 2)
+      try onMain {
+        let cover = try XCTUnwrap(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
+        XCTAssertEqual(NativeRecoveryTestUI.descendants(cover)
+          .compactMap { $0 as? UILabel }.filter { $0.text == guidanceText }.count, 1)
+        XCTAssertTrue(bridge.requiresPrivacyCover)
+        XCTAssertTrue(bridge.testMultiWalletBackgroundLockIsPending)
+        XCTAssertEqual(cover.alpha, 1)
+        XCTAssertTrue(cover.isOpaque)
+      }
+    }
+  }
+
+  func testWalletLockFailureGuidanceClearsOnlyAfterSuccessfulLockRetry() {
+    let admission = IOSRustAdmission()
+    let bridge = NativeBridge(
+      testVault: IOSVaultCoordinator(admission: admission), admission: admission)
+    let messenger = NativeBridgeTestMessenger()
+    let failed = expectation(description: "Lock failed without a retryable response")
+    let locked = expectation(description: "foreground retry finally locked")
+    let rendered = expectation(description: "retired frame acknowledged")
+    var reply: ((Any?) -> Void)?, epoch: Any?
+    messenger.outboundReply = { call, respond in
+      guard call.method == "walletSelectionRetired",
+            let arguments = call.arguments as? [String: Any] else {
+        respond(nil); return
+      }
+      epoch = arguments["epoch"]
+      reply = respond
+    }
+    bridge.testMultiWalletBackgroundLock = { throw IOSVaultFailure.storage }
+    bridge.testMultiWalletBackgroundLockDidFinish = { failed.fulfill() }
+    onMain {
+      bridge.configure(messenger: messenger, presenter: { nil })
+      bridge.didBecomeActive()
+      bridge.resetSensitiveState()
+    }
+    wait(for: [failed], timeout: 2)
+    onMain {
+      XCTAssertTrue(bridge.walletLockFailureRequiresGuidance)
+      XCTAssertTrue(bridge.requiresPrivacyCover)
+      XCTAssertFalse(bridge.testMultiWalletBackgroundLockHasCleanupFault)
+      bridge.testMultiWalletBackgroundLock = {}
+      bridge.testMultiWalletBackgroundLockDidFinish = { locked.fulfill() }
+      bridge.didBecomeActive()
+    }
+    wait(for: [locked], timeout: 2)
+    onMain {
+      XCTAssertFalse(bridge.walletLockFailureRequiresGuidance)
+      XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
+      XCTAssertTrue(bridge.requiresPrivacyCover,
+        "Successful retry cannot bypass the exact retired-frame acknowledgement")
+      bridge.testMultiWalletRetirementRenderDidAccept = { _ in rendered.fulfill() }
+      reply?(["version": 1, "epoch": epoch!, "rendered": true])
+    }
+    wait(for: [rendered], timeout: 2)
+    onMain { XCTAssertFalse(bridge.requiresPrivacyCover) }
+  }
+
   func testWalletSelectionRetirementCoverWaitsForLockAfterExactRenderAck() {
     let admission = IOSRustAdmission()
     let bridge = NativeBridge(
