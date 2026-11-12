@@ -285,17 +285,65 @@ class MultiWalletInstrumentation : Instrumentation() {
             var response: ByteArray? = null
             try {
                 step = "actual-keystore-public-restore-entry"
-                runOnMainSync { activity.beginRestore() }
-                repeat(24) { position ->
-                    runOnMainSync {
-                        val input = descendants(activity.window.decorView)
-                            .filterIsInstance<EditText>()
-                            .single { it.id == R.id.vault_native_recovery_word_input }
-                        val word = if (position == 23) "art" else "abandon"
-                        input.setText(word)
-                        input.setSelection(word.length)
-                        input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
+                var launchState = JSONObject()
+                runOnMainSync {
+                    val foreground = MainActivity::class.java.getDeclaredField("isForeground")
+                        .apply { isAccessible = true }.getBoolean(activity)
+                    launchState = JSONObject().put("nativeForeground", foreground)
+                        .put("windowFocus", activity.hasWindowFocus())
+                        .put("custodyBusy", activity.recoveryCustodyBusy())
+                        .put("custodyFault", activity.recoveryCustodyFault())
+                    activity.beginRestore()
+                }
+                val launchFailure = activity.recoveryResult?.exceptionOrNull()
+                launchState.put("rejectionCode", (launchFailure as? VaultFailure)?.code?.name ?: "none")
+                java.io.File(location, "actual-keystore-launch-state.json").writeText(launchState.toString(2))
+                check(launchFailure == null) { "Restore launch rejected: $launchState" }
+                val inputWaitStarted = android.os.SystemClock.elapsedRealtime()
+                try {
+                    awaitCondition("actual-keystore-first-restore-input") {
+                        var ready = false
+                        runOnMainSync {
+                            val inputs = descendants(activity.window.decorView).filterIsInstance<EditText>()
+                                .filter { it.id == R.id.vault_native_recovery_word_input }
+                            val input = inputs.singleOrNull()
+                            launchState.put("lastWindowFocus", activity.hasWindowFocus())
+                                .put("lastInputCount", inputs.size)
+                                .put("lastInputShown", input?.isShown == true)
+                                .put("lastInputFocused", input?.hasFocus() == true)
+                                .put("lastActivityDestroyed", activity.isDestroyed)
+                                .put("lastOverlayCount", descendants(activity.window.decorView)
+                                    .filterIsInstance<AndroidRecoveryOverlay>().size)
+                            // A real user activates this rendered field before typing.
+                            // Do not treat startActivitySync as a focused first frame.
+                            if (activity.hasWindowFocus() && input?.isShown == true) {
+                                input.performClick()
+                                input.requestFocus()
+                                ready = input.hasFocus()
+                            }
+                        }
+                        activity.recoveryResult?.exceptionOrNull()?.let { throw it }
+                        ready
                     }
+                } finally {
+                    launchState.put("firstVisibleFocusedInputWaitMs", android.os.SystemClock.elapsedRealtime() - inputWaitStarted)
+                    java.io.File(location, "actual-keystore-launch-state.json").writeText(launchState.toString(2))
+                }
+                repeat(24) { position ->
+                    step = "actual-keystore-public-restore-word-$position"
+                    var editorFailure: Throwable? = null
+                    runOnMainSync {
+                        try {
+                            val input = descendants(activity.window.decorView)
+                                .filterIsInstance<EditText>()
+                                .single { it.id == R.id.vault_native_recovery_word_input }
+                            val word = if (position == 23) "art" else "abandon"
+                            input.setText(word)
+                            input.setSelection(word.length)
+                            input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
+                        } catch (failure: Throwable) { editorFailure = failure }
+                    }
+                    editorFailure?.let { throw it }
                     waitForIdleSync()
                 }
                 awaitCondition("actual-keystore-restore-review") {
