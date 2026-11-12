@@ -708,6 +708,9 @@ final class AppFlowUITests: XCTestCase {
       app.launchEnvironment["VAULT_FLOW_CAPTURE_RUN_ID"] = flowMotionCaptureRunId
       if flowMotionCaptureFlow == "6" {
         app.launchArguments += ["--seal-signing-round-e2e", "ordinary"]
+        if isWalkthroughFlowMotionCapture {
+          app.launchEnvironment["VAULT_FLOW_CAPTURE_VARIANT"] = "walkthrough"
+        }
       }
     }
     try prepareR3CreatedSelection()

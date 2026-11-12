@@ -1249,11 +1249,17 @@ private enum IOSSigningRoundE2E {
       authenticationPresented - baseline["authenticationPresented"]!
     let syntheticOsAuthenticationResolutionDelta =
       authenticationResolved - baseline["authenticationResolved"]!
-    precondition(rootRecordReadDelta == 2
+    // Only this capture adds one rejected PIN before the successful attempt.
+    // Keep every ordinary signing lane's exact two-read assertion unchanged.
+    let expectedRootReads = IOSFlowMotionCaptureE2E.enabled &&
+      ProcessInfo.processInfo.environment["VAULT_FLOW_CAPTURE_VARIANT"] == "walkthrough"
+      ? 3 : 2
+    precondition(rootRecordReadDelta == expectedRootReads
       && selectedPasscodePromptDelta == 1
       && syntheticOsAuthenticationPromptDelta == 0
       && syntheticOsAuthenticationResolutionDelta == 0
-      && approvals == finishes + 1)
+      && approvals == finishes + 1,
+      "Root reads \(rootRecordReadDelta), expected \(expectedRootReads); selected prompts \(selectedPasscodePromptDelta)")
     finishes += 1
     precondition(finishes <= (usesSingleReview ? 1 : 2))
     precondition(selectedPINPrompts == finishes)
