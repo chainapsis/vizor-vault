@@ -371,6 +371,19 @@ final class IOSVaultReviewScan {
     retire(current, reason: current.lifetime.failure(now: now()) ?? .cancelled)
   }
 
+  /// Transient scene inactivity blocks new work at NativeBridge's lifecycle
+  /// gate. Preserve only the exact immutable review whose selected-wallet PIN
+  /// authorization is already in flight; every other phase keeps the strict
+  /// interruption behavior. Actual background still calls `interrupt()`.
+  func interruptForTransientInactive() {
+    precondition(Thread.isMainThread)
+    guard let current = operation else { return }
+    guard current.phase == .authorizing else {
+      interrupt()
+      return
+    }
+  }
+
   func cancelHandle(_ handle: String) {
     precondition(Thread.isMainThread)
     guard let current = operation, current.hex == handle else { return }

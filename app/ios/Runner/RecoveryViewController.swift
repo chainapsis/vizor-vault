@@ -90,6 +90,7 @@ final class IOSRecoveryViewController: UIViewController {
   private var completion: ((Result<Void, IOSVaultFailure>) -> Void)?
   private var session: IOSRecoverySession?
   private var submission: IOSRecoverySubmission?
+  private var showingPasscodeDraftWords = false
   private var closed = false
   private var started = false
   private var disappearanceStarted = false
@@ -252,7 +253,9 @@ final class IOSRecoveryViewController: UIViewController {
       idle.beginSecret(owner: secretWakeOwner)
       let session = try IOSRecoverySession(mode: mode, native: native, cleanupFailure: cleanupFailure)
       self.session = session
-      submission = IOSRecoverySubmission(session: session, committer: committer)
+      let submission = IOSRecoverySubmission(session: session, committer: committer)
+      self.submission = submission
+      configurePasscodeBack(for: submission)
       started = true
       try render()
       let entryContent = [scroll, entryHeader, primary].compactMap { $0 }
@@ -319,7 +322,8 @@ final class IOSRecoveryViewController: UIViewController {
   }
   private func interruptSetup() {
     // Once persistence has started, retain its existing uncertainty handling.
-    let knownDraft = session != nil && session?.phase != .committing
+    let knownDraft = session != nil &&
+      (session?.phase != .committing || showingPasscodeDraftWords)
     finish(.failure(knownDraft ? .recoveryInterrupted : .inactive))
   }
   private func screenshotTaken() {
@@ -329,6 +333,7 @@ final class IOSRecoveryViewController: UIViewController {
     case .revealing, .diceBase: visibleWords = true
     case .entering: visibleWords = session.selectedCount > 0 || session.prefixLength > 0
     case .confirming: visibleWords = session.answerCount > 0 || session.prefixLength > 0
+    case .committing: visibleWords = showingPasscodeDraftWords
     default: visibleWords = false
     }
     if visibleWords && shield.isHidden { finish(.failure(.recoveryScreenshotExposure)) }
@@ -375,7 +380,27 @@ final class IOSRecoveryViewController: UIViewController {
       focusTarget = nil
       finish(.failure(.native))
     case .committing:
-      focusTarget = addCenteredStatus(IOSNativeCopy.protectingVault, body: IOSNativeCopy.protectingVaultDetail)
+      if showingPasscodeDraftWords {
+        focusTarget = addSetupHeading(
+          mode == .restore ? IOSNativeCopy.checkRecoveryWords : IOSNativeCopy.writeDownRecoveryWords)
+        addText(
+          mode == .restore
+            ? IOSNativeCopy.checkRecoveryWordsDetail
+            : IOSNativeCopy.writeDownRecoveryWordsDetail)
+        column.addArrangedSubview(wordGrid((0..<24).map {
+          IOSRecoveryWordView(session, $0, passcodeBackDraft: true)
+        }))
+        let save = addPinnedPrimary(IOSNativeCopy.saveWallet) { [weak self] in
+          guard let self, self.submission?.resumePasscodeEntry() == true else { return }
+          self.showingPasscodeDraftWords = false
+          self.idle.endSecret(owner: self.secretWakeOwner)
+          self.mutate { try self.render() }
+        }
+        save.accessibilityIdentifier = IOSNativeAccessibilityID.recoverySave
+      } else {
+        focusTarget = addCenteredStatus(
+          IOSNativeCopy.protectingVault, body: IOSNativeCopy.protectingVaultDetail)
+      }
     case .closed: focusTarget = nil
     }
     if postFocus, let focusTarget { postScreenFocus(focusTarget) }
@@ -692,13 +717,16 @@ final class IOSRecoveryViewController: UIViewController {
       if case .failure(let failure) = old.close() { throw failure }
       let fresh = try IOSRecoverySession(mode: mode, native: native, cleanupFailure: cleanupFailure)
       session = fresh
-      submission = IOSRecoverySubmission(session: fresh, committer: committer)
+      let submission = IOSRecoverySubmission(session: fresh, committer: committer)
+      self.submission = submission
+      configurePasscodeBack(for: submission)
       try render()
       scroll.setContentOffset(.zero, animated: false)
     } catch { finish(.failure(error as? IOSVaultFailure ?? .native)) }
   }
 
   private func submitRecovery() throws {
+    showingPasscodeDraftWords = false
     idle.endSecret(owner: secretWakeOwner)
     try submission?.submit { self.finish($0) }
     if !closed { try render() }
@@ -850,6 +878,7 @@ final class IOSRecoveryViewController: UIViewController {
   private func finish(_ result: Result<Void, IOSVaultFailure>) {
     guard !closed else { return }
     closed = true
+    showingPasscodeDraftWords = false
     shield.isHidden = false
     column.accessibilityElementsHidden = true
     clearColumn()
@@ -863,6 +892,23 @@ final class IOSRecoveryViewController: UIViewController {
     }
     if let submission { submission.cancel(completion: complete) }
     else { complete(session?.close() ?? .success(())) }
+  }
+
+  private func configurePasscodeBack(for submission: IOSRecoverySubmission) {
+    submission.setPasscodeBackHandler { [weak self, weak submission] in
+      guard let self, self.submission === submission, !self.closed,
+            self.session?.phase == .committing else { return }
+      guard self.displayIsSafe() else {
+        self.finish(.failure(self.captureFailure))
+        return
+      }
+      self.showingPasscodeDraftWords = true
+      self.idle.beginSecret(owner: self.secretWakeOwner)
+      self.mutate {
+        try self.render()
+        self.scroll.setContentOffset(.zero, animated: false)
+      }
+    }
   }
   private func completeIfReady() {
     guard let result = finishResult, completion != nil else { return }
@@ -1970,10 +2016,17 @@ final class IOSSecretWordGrid: UIStackView {
 }
 
 private final class IOSRecoveryWordView: IOSSecretWordCell {
-  init(_ session: IOSRecoverySession, _ position: Int, activation: (() -> Void)? = nil) {
+  init(_ session: IOSRecoverySession, _ position: Int,
+       passcodeBackDraft: Bool = false, activation: (() -> Void)? = nil) {
     super.init(position: position,
       label: session.phase == .diceBase ? IOSNativeCopy.startingWord(position + 1) : IOSNativeCopy.recoveryWord(position + 1),
-      readWord: { guard let index = try? session.wordIndex(at: position) else { return nil }; return session.dictionary[index] },
+      readWord: {
+        let index = passcodeBackDraft
+          ? try? session.passcodeBackWordIndex(at: position)
+          : try? session.wordIndex(at: position)
+        guard let index else { return nil }
+        return session.dictionary[index]
+      },
       activation: activation)
   }
   required init?(coder: NSCoder) { nil }

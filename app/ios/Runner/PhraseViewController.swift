@@ -140,7 +140,6 @@ final class IOSPhraseViewController: UIViewController {
           attachedScene?.activationState == .foregroundActive else { finish(.failure(.inactive)); return }
     do {
       try IOSRecoveryStyle.registerFonts()
-      configureUnlockStatus()
       let entryContent = shield.subviews
       entryAppearance.prepare(entryContent, over: shield)
       entryAppearance.reveal(entryContent)
@@ -250,7 +249,14 @@ final class IOSPhraseViewController: UIViewController {
       } else { failPresentation(phase: "phrase-presentation") }
       return
     }
-    if words != nil, !hasShownWords { render() }
+    if words != nil {
+      if hasShownWords {
+        setPrivateAccessibilityHidden(false)
+        shield.isHidden = true
+      } else {
+        render()
+      }
+    }
   }
 
   private func screenshotTaken() {
@@ -379,18 +385,6 @@ final class IOSPhraseViewController: UIViewController {
     for stack in [column, header, dock] {
       stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
     }
-  }
-  private func configureUnlockStatus() {
-    let status = IOSNativeStatusContent(title: IOSNativeCopy.phraseUnlockTitle,
-      body: IOSNativeCopy.phraseUnlockBody)
-    status.translatesAutoresizingMaskIntoConstraints = false
-    shield.addSubview(status)
-    NSLayoutConstraint.activate([
-      status.leadingAnchor.constraint(equalTo: shield.leadingAnchor),
-      status.trailingAnchor.constraint(equalTo: shield.trailingAnchor),
-      status.topAnchor.constraint(equalTo: shield.topAnchor),
-      status.bottomAnchor.constraint(equalTo: shield.bottomAnchor),
-    ])
   }
   private func postScreenFocus(_ target: UIView) {
     DispatchQueue.main.async { [weak self, weak target] in

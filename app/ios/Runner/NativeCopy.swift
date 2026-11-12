@@ -10,8 +10,6 @@ enum IOSNativeCopy {
   static var walletLockUnconfirmed: String { text("native_wallet_lock_unconfirmed") }
   static var passphraseSpaceWarning: String { text("native_passphrase_space_warning") }
   static var passphraseTooLongRetry: String { text("native_passphrase_too_long_retry") }
-  static var passphraseUnlockDeniedRetry: String { text("native_passphrase_unlock_denied_retry") }
-  static var passphraseUnlockUnavailable: String { text("native_passphrase_unlock_unavailable") }
 
   private static func text(_ key: String) -> String {
     Bundle.main.localizedString(forKey: key, value: nil, table: "Localizable")
@@ -27,8 +25,6 @@ enum IOSNativeCopy {
   static var recoveryWordInput: String { text("native_recovery_word_input") }
 
   static var phraseExpiry: String { text("native_phrase_expiry") }
-  static var phraseUnlockTitle: String { text("native_phrase_unlock_title") }
-  static var phraseUnlockBody: String { text("native_phrase_unlock_body") }
   static var phraseTitle: String { text("native_phrase_title") }
   static var hideRecoveryWords: String { text("native_phrase_hide") }
   static var phraseWarning: String {
@@ -59,11 +55,6 @@ enum IOSNativeCopy {
   static var passphrasesDoNotMatch: String { text("native_passphrase_mismatch") }
   static var passphraseInvalid: String { text("native_passphrase_invalid") }
   static var passphraseTooLong: String { text("native_passphrase_too_long") }
-  static var tryPasscodeAgain: String { text("native_passphrase_try_passcode_again") }
-  static var passphraseUnlockCancelled: String {
-    text("native_passphrase_unlock_cancelled")
-  }
-
   static var walletPINUnlockTitle: String { text("native_multi_wallet_pin_unlock_title") }
   static var walletPINNewWalletTitle: String { text("native_multi_wallet_pin_new_wallet_title") }
   static var walletPINDeleteTitle: String { text("native_multi_wallet_pin_delete_title") }

@@ -326,6 +326,8 @@ private final class ManualRecoveryCommitter: IOSRecoveryCommitter {
   var cancels = 0
   var restored = false
   var deadline: TimeInterval?
+  var passcodeBackHandler: (() -> Void)?
+  var passcodeResumeCount = 0
   func protectRecovery(token: VaultNativeToken, answers: UnsafeRawBufferPointer, deadline: TimeInterval,
                        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool {
     if !accept { completion(.failure(.busy)); return false }
@@ -348,6 +350,14 @@ private final class ManualRecoveryCommitter: IOSRecoveryCommitter {
     cancels += 1
     if let token { XCTAssertEqual(vault_custody_abort(token), 0); self.token = nil }
     cleanup = completion
+  }
+  func setPasscodeBackHandler(_ handler: @escaping () -> Void) {
+    passcodeBackHandler = handler
+  }
+  func resumePasscodeEntry() -> Bool {
+    guard submitted != nil else { return false }
+    passcodeResumeCount += 1
+    return true
   }
 }
 
@@ -1129,8 +1139,8 @@ final class RecoveryTests: XCTestCase {
         window.overrideUserInterfaceStyle = profile.style
         let shared = UIViewController()
         shared.view.backgroundColor = IOSRecoveryStyle.ground
-        status = IOSNativeStatusContent(title: IOSNativeCopy.phraseUnlockTitle,
-          body: IOSNativeCopy.phraseUnlockBody)
+        status = IOSNativeStatusContent(title: IOSNativeCopy.backupConfirmed,
+          body: IOSNativeCopy.backupConfirmedDetail)
         status.translatesAutoresizingMaskIntoConstraints = false
         shared.view.addSubview(status)
         NSLayoutConstraint.activate([
@@ -2220,7 +2230,7 @@ final class RecoveryTests: XCTestCase {
     XCTAssertTrue(accepted)
   }
 
-  func testAcceptedNativeRestoreCompletionTransfersCancellationAndErasesEditorState() throws {
+  func testAcceptedNativeRestoreCompletionTransfersDraftAndRetainsWordsUntilTerminalClose() throws {
     let native = RecoveryFaultNative()
     let session = try IOSRecoverySession(mode: .restore, native: native)
     try restoreWords(session)
@@ -2237,8 +2247,37 @@ final class RecoveryTests: XCTestCase {
     }))
     XCTAssertEqual(session.phase, .committing)
     XCTAssertEqual(session.answerCount, 0)
-    XCTAssertEqual(session.selectedCount, 0)
+    XCTAssertEqual(session.selectedCount, 24)
+    XCTAssertNil(try session.wordIndex(at: 23))
+    XCTAssertNotNil(try session.passcodeBackWordIndex(at: 23))
     XCTAssertNoThrow(try session.close().get())
+    XCTAssertEqual(session.selectedCount, 0)
+    XCTAssertEqual(native.aborts, 0)
+  }
+
+  func testAcceptedNativeCreateCompletionRetainsExactDraftUntilTerminalClose() throws {
+    let native = RecoveryFaultNative()
+    native.publicDisplay = true
+    let session = try IOSRecoverySession(mode: .create, native: native)
+    let original = try (0..<24).map { try XCTUnwrap(session.wordIndex(at: $0)) }
+    try session.beginConfirmation()
+    try fillPublicConfirmation(session)
+    XCTAssertEqual(try session.checkConfirmation(), .matched)
+    XCTAssertTrue(try session.commit(confirmed: { token, answers in
+      XCTAssertEqual(answers.count, 6)
+      XCTAssertEqual(vault_custody_abort(token), 0)
+      return true
+    }, restored: { _ in
+      XCTFail("Create must not use the restore admission path")
+      return false
+    }))
+    XCTAssertEqual(session.phase, .committing)
+    XCTAssertEqual(session.answerCount, 0)
+    XCTAssertEqual(session.selectedCount, 24)
+    XCTAssertNil(try session.wordIndex(at: 0))
+    XCTAssertEqual(try (0..<24).map { try session.passcodeBackWordIndex(at: $0) }, original.map(Optional.some))
+    XCTAssertNoThrow(try session.close().get())
+    XCTAssertEqual(session.selectedCount, 0)
     XCTAssertEqual(native.aborts, 0)
   }
 
@@ -3198,6 +3237,117 @@ extension RecoveryTests {
 
 
 extension RecoveryTests {
+  func testPasscodeBackShowsAllExactDraftWordsAndResumesSameDeadline() throws {
+    let shown = expectation(description: "restore shown")
+    let done = expectation(description: "explicit close drained")
+    let committer = ManualRecoveryCommitter()
+    var disabled = false
+    var ui: NativeRecoveryTestUI!
+    try onMain {
+      let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
+      ui = try NativeRecoveryTestUI(IOSRecoveryViewController(
+        testMode: .restore, committer: committer, capture: { .safe }, idle: idle
+      ) { result in
+        self.assertFailure(result, .cancelled)
+        done.fulfill()
+      }, shown: { shown.fulfill() })
+    }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      try ui.restoreAndConfirm()
+      let exactDeadline = try XCTUnwrap(committer.deadline)
+      XCTAssertFalse(disabled, "Passcode entry is not a secret-word presentation")
+      committer.passcodeBackHandler?()
+      XCTAssertTrue(disabled, "Back to the exact words must reacquire the secret wake lease")
+      XCTAssertFalse(ui.controller.testShieldVisible)
+      let cells = NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? IOSSecretWordCell }
+      XCTAssertEqual(cells.count, 24)
+      let cellsByIdentifier = Dictionary(uniqueKeysWithValues: cells.compactMap { cell in
+        cell.accessibilityIdentifier.map { ($0, cell) }
+      })
+      let values = (1...24).map { position in
+        cellsByIdentifier[IOSNativeAccessibilityID.recoveryWord(position)]?.accessibilityValue
+      }
+      XCTAssertEqual(values.compactMap { $0 }, Array(repeating: "abandon", count: 23) + ["art"])
+      try ui.click(IOSNativeCopy.saveWallet)
+      XCTAssertEqual(committer.passcodeResumeCount, 1)
+      XCTAssertEqual(committer.deadline, exactDeadline,
+        "Back and resume must not extend the admitted recovery deadline")
+      XCTAssertFalse(disabled)
+      ui.controller.close()
+      XCTAssertEqual(committer.cancels, 1)
+      committer.cleanup?(.success(()))
+    }
+    wait(for: [done], timeout: 8)
+    onMain { ui.window.isHidden = true }
+  }
+
+  func testPasscodeBackScreenshotConcealsWordsReleasesWakeAndCleansDraft() throws {
+    let shown = expectation(description: "restore shown")
+    let done = expectation(description: "screenshot cleanup drained")
+    let committer = ManualRecoveryCommitter()
+    var disabled = false
+    var ui: NativeRecoveryTestUI!
+    try onMain {
+      let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
+      ui = try NativeRecoveryTestUI(IOSRecoveryViewController(
+        testMode: .restore, committer: committer, capture: { .safe }, idle: idle
+      ) { result in
+        self.assertFailure(result, .recoveryScreenshotExposure)
+        done.fulfill()
+      }, shown: { shown.fulfill() })
+    }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      try ui.restoreAndConfirm()
+      committer.passcodeBackHandler?()
+      XCTAssertTrue(disabled)
+      ui.controller.testScreenshotTaken()
+      XCTAssertTrue(ui.controller.testShieldVisible)
+      XCTAssertFalse(disabled)
+      XCTAssertEqual(committer.cancels, 1)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .allSatisfy { $0.accessibilityValue == nil })
+      committer.cleanup?(.success(()))
+    }
+    wait(for: [done], timeout: 8)
+    onMain { ui.window.isHidden = true }
+  }
+
+  func testPasscodeBackActualBackgroundConcealsWordsAndInterruptsKnownDraft() throws {
+    let shown = expectation(description: "restore shown")
+    let done = expectation(description: "background cleanup drained")
+    let committer = ManualRecoveryCommitter()
+    var disabled = false
+    var ui: NativeRecoveryTestUI!
+    try onMain {
+      let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
+      ui = try NativeRecoveryTestUI(IOSRecoveryViewController(
+        testMode: .restore, committer: committer, capture: { .safe }, idle: idle
+      ) { result in
+        self.assertFailure(result, .recoveryInterrupted)
+        done.fulfill()
+      }, shown: { shown.fulfill() })
+    }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      try ui.restoreAndConfirm()
+      committer.passcodeBackHandler?()
+      XCTAssertTrue(disabled)
+      NotificationCenter.default.post(
+        name: UIApplication.didEnterBackgroundNotification, object: nil)
+      XCTAssertTrue(ui.controller.testShieldVisible)
+      XCTAssertFalse(disabled)
+      XCTAssertEqual(committer.cancels, 1)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .allSatisfy { $0.accessibilityValue == nil })
+      committer.cleanup?(.success(()))
+    }
+    wait(for: [done], timeout: 8)
+    onMain { ui.window.isHidden = true }
+  }
+
   func testDiceEntryScreenshotDoesNotInventExposureOrCancelItsDraft() throws {
     let shown = expectation(description: "dice controls shown"), done = expectation(description: "explicit close")
     let native = RecoveryFaultNative(); native.publicDisplay = true

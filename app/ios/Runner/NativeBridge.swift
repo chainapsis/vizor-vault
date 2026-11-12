@@ -1923,7 +1923,7 @@ final class NativeBridge {
     vault.willResignActive(allowIdleReset: !externalOwner)
     phrasePresenter?.willResignActive()
     passphrasePresenter?.willResignActive()
-    reviewScans.interrupt()
+    reviewScans.interruptForTransientInactive()
     // SceneDelegate's opaque cover conceals a transient inactive interval.
     // Actual background still retires these owners in didEnterBackground().
     if !unifiedScans.ownsSelected(.address) {

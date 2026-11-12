@@ -7,6 +7,8 @@ protocol IOSRecoveryCommitter {
   func completeRestoredDraft(token: VaultNativeToken, deadline: TimeInterval,
                              completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool
   func cancelRecovery(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void)
+  func setPasscodeBackHandler(_ handler: @escaping () -> Void)
+  @discardableResult func resumePasscodeEntry() -> Bool
 }
 
 /// Recovery remains live for a duplicate-PIN retry. Every terminal result,
@@ -52,6 +54,8 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   private weak var pinController: IOSWalletPINViewController?
   private var terminal: ((Result<Void, IOSVaultFailure>) -> Void)?
   private var cleanupWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
+  private var passcodeBackHandler: (() -> Void)?
+  private var waitingForPasscodeResume = false
   private var started = false
   private var running = false
   private var closed = false
@@ -157,11 +161,16 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   private func presentSetPIN(feedback: IOSWalletPINFeedback = .none) {
     precondition(Thread.isMainThread)
     guard lifetime.isCurrent, use?.isCurrent == true else { finish(.failure(.cancelled)); return }
+    waitingForPasscodeResume = false
     firstPIN?.erase(); firstPIN = nil
     do {
       let controller = try presentPIN(.set, feedback) { [weak self] result in
         guard let self else { return }
         switch result {
+        case .failure(.cancelled) where self.lifetime.isCurrent:
+          self.pinController = nil
+          self.waitingForPasscodeResume = true
+          self.passcodeBackHandler?()
         case .failure(let failure): self.finish(.failure(failure))
         case .success(let pin): self.firstPIN = pin; self.presentConfirmation()
         }
@@ -177,6 +186,10 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
       let controller = try presentPIN(.confirm, .none) { [weak self, weak firstPIN] result in
         guard let self else { return }
         switch result {
+        case .failure(.cancelled) where self.lifetime.isCurrent:
+          self.firstPIN?.erase()
+          self.firstPIN = nil
+          self.presentSetPIN()
         case .failure(let failure): self.finish(.failure(failure))
         case .success(let confirmation):
           guard let firstPIN, firstPIN.matches(confirmation) else {
@@ -251,11 +264,28 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     if !running { finish(.failure(.cancelled)) }
   }
 
+  func setPasscodeBackHandler(_ handler: @escaping () -> Void) {
+    precondition(Thread.isMainThread)
+    passcodeBackHandler = handler
+  }
+
+  @discardableResult
+  func resumePasscodeEntry() -> Bool {
+    precondition(Thread.isMainThread)
+    guard waitingForPasscodeResume, lifetime.isCurrent, !closed, !running else {
+      return false
+    }
+    presentSetPIN()
+    return true
+  }
+
   private func finish(_ result: Result<Void, IOSVaultFailure>) {
     precondition(Thread.isMainThread)
     guard !closed else { return }
     closed = true
     lifetime.revoke()
+    waitingForPasscodeResume = false
+    passcodeBackHandler = nil
     firstPIN?.erase(); firstPIN = nil
     proof?.erase()
     var token = token
@@ -305,6 +335,15 @@ final class IOSRecoverySubmission {
     self.session = session
     self.committer = committer
     self.now = now
+  }
+
+  func setPasscodeBackHandler(_ handler: @escaping () -> Void) {
+    committer.setPasscodeBackHandler(handler)
+  }
+
+  @discardableResult
+  func resumePasscodeEntry() -> Bool {
+    ownsCustody && !closing && !delivered && committer.resumePasscodeEntry()
   }
 
   func submit(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) throws {

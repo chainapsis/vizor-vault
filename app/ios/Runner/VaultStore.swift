@@ -1662,8 +1662,8 @@ final class IOSRustAdmission {
   }
 }
 
-/// Every inactive transition invalidates pending secret work. Native in-app PIN
-/// modals keep UIApplication active and therefore do not need a lifecycle exception.
+/// Temporary inactivity blocks new secret work but preserves an already admitted
+/// owner behind the scene privacy cover. Actual background invalidates it.
 final class IOSVaultLifetime {
   struct Ticket: Equatable {
     fileprivate let generation: UInt64
@@ -1740,7 +1740,6 @@ final class IOSVaultLifetime {
   func willResignActive() {
     lock.lock()
     active = false
-    invalidateLocked()
     lock.unlock()
   }
 
@@ -2594,8 +2593,9 @@ final class IOSVaultCoordinator {
   func willResignActive(allowIdleReset: Bool = true) {
     precondition(Thread.isMainThread)
     lifetime.willResignActive()
-    if let display = phraseDisplay { retirePhraseDisplay(display, failure: .phraseInterrupted) }
-    cancelAndResetOwner(allowIdleReset: allowIdleReset, closeSelectedContext: false)
+    // Control Center, Notification Center and other transient inactive states
+    // are concealed by the scene/native shields. Keep the exact request and
+    // any selected-wallet PIN attempt so foreground return can resume them.
   }
 
   func didEnterBackground(allowIdleReset: Bool = true) {

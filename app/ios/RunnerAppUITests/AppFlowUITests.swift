@@ -281,10 +281,14 @@ final class AppFlowUITests: XCTestCase {
     return nil
   }
   private var isIOSSigningFaultBatch: Bool { name.contains("testIOSSigningFaultBatch") }
+  private var isSystemKeychainRestoreSignTest: Bool {
+    name.contains("testSystemKeychainRestoreLockOpenSignAndVerifyOriginalPCZT")
+  }
   private var signingRoundProfile: String? {
     if name.contains("testCanonicalSigningRoundVotingSingle") { return "voting-single" }
     if name.contains("testCanonicalSigningRoundVotingMulti") { return "voting-multi" }
     if name.contains("testCanonicalSigningRoundOrdinaryDone") ||
+        isSystemKeychainRestoreSignTest ||
         name.contains("testSigningRoundPartialCancelRescan") ||
         name.contains("testCanonicalSigningRoundReviewBackgroundDrain") ||
         name.contains("testCanonicalSigningRoundRetainedResponseBackgroundDrain") {
@@ -669,6 +673,15 @@ final class AppFlowUITests: XCTestCase {
     }
     if let signingRoundProfile {
       app.launchArguments += ["--seal-signing-round-e2e", signingRoundProfile]
+    }
+    if isSystemKeychainRestoreSignTest {
+      let runId = try XCTUnwrap(
+        ProcessInfo.processInfo.environment["VAULT_IOS_SYSTEM_KEYCHAIN_RUN_ID"])
+      guard runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
+        throw NSError(domain: "SystemKeychainE2ESelection", code: 1)
+      }
+      app.launchArguments += ["--seal-system-keychain-e2e"]
+      app.launchEnvironment["VAULT_IOS_SYSTEM_KEYCHAIN_RUN_ID"] = runId
     }
     if name.contains("testSharedSpendPartialCancelRescan") {
       app.launchArguments += ["--seal-unified-partial-cancel-rescan-e2e"]
@@ -1430,6 +1443,53 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
     assertFinalSigningHomeHasNoResponseCard()
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+  }
+
+  /// U2 regression: restoring the known public phrase creates the real Root64
+  /// record through Security.framework, commit locks it, the native PIN flow opens the exact
+  /// selected wallet, and the real Rust grant signs the accepted request.
+  /// The focused host runner must decode these QR attachments and pass them to
+  /// verify_signing_round_app_response against the original PCZT fixture.
+  func testSystemKeychainRestoreLockOpenSignAndVerifyOriginalPCZT() throws {
+    XCTAssertTrue(isSystemKeychainRestoreSignTest)
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+
+    // This public 24-word vector goes through IOSDirectRecoveryNative and the
+    // product recovery UI. No Root64 bytes or ciphertext are injected.
+    restoreFixture()
+    waitForLockedHome()
+
+    tap(identifier: "vault.action.scan_request")
+    allowCameraIfPrompted()
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    slideToApprove(identifier: "vault.review.approve")
+    enterSelectedWalletPIN(expectedPrompt: 1)
+    let responseFrames = captureCanonicalSigningRoundResponse(
+      profile: "signing-round-system-keychain", suffix: "signed-response")
+    XCTAssertGreaterThan(responseFrames, 0)
+
+    tap(identifier: "vault.response.done")
+    waitForLockedHome()
+    assertFinalSigningHomeHasNoResponseCard()
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+
+    let receipt = try JSONSerialization.data(withJSONObject: [
+      "schema": "seal.ios-system-keychain-restore-sign-ui.v1",
+      "systemKeychainRequired": true,
+      "syntheticStorageAllowed": false,
+      "syntheticAuthenticationAllowed": false,
+      "nativeRecoveryRequired": true,
+      "generatedCreateRouteExercised": false,
+      "walletCreationRoute": "restore-known-public-recovery-phrase",
+      "rustPINGrantRequired": true,
+      "responseFrames": responseFrames,
+      "originalPCZTVerificationRequiredByHost": true,
+    ], options: [.sortedKeys])
+    let attachment = XCTAttachment(data: receipt, uniformTypeIdentifier: "public.json")
+    attachment.name = "system-keychain-restore-lock-open-sign.json"
+    attachment.lifetime = .keepAlways
+    add(attachment)
   }
 
   func testSharedSpendPartialCancelRescan() throws {
@@ -3925,7 +3985,6 @@ final class AppFlowUITests: XCTestCase {
     wait(for: [filled.expectation], timeout: 10)
     tap(identifier: "vault.native.passphrase.open")
     authenticate("Deny")
-    wait("Unlock was cancelled. Try again to open this wallet.")
     wait("Try passcode again")
     recordDesignScreen("passphrase-overlay-retry.png")
     capturePassphraseEvidence("denied")

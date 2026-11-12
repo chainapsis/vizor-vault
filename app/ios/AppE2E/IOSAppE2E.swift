@@ -4,7 +4,6 @@ import CryptoKit
 import Darwin
 import Flutter
 import Foundation
-import LocalAuthentication
 import Security
 import UIKit
 
@@ -867,8 +866,21 @@ private enum IOSSigningRoundE2E {
     Thread.isMainThread && scans == 2 && (profile == .twoRound || profile == .hiddenContext)
   }
   // Setup starts on Mainnet; the real Settings switch derives Testnet with
-  // one protected read after the real Root64 setup read. Opening a hidden wallet adds one more.
-  private static var setupProtectedReads: Int { usesHiddenContext ? 3 : 2 }
+  // one protected read after the real Root64 setup read. The System Keychain
+  // route snapshots its actual setup-complete Root64 read count at the first
+  // scan boundary. Signing still proves the exact +2 Root64 read, +1 selected
+  // PIN and +1 native-finish deltas independently. Opening a hidden wallet adds
+  // one more only in the synthetic-custody lane.
+  private static var systemSetupProtectedReads: Int?
+  private static var setupProtectedReads: Int {
+    if IOSSystemKeychainE2E.enabled {
+      guard let systemSetupProtectedReads else {
+        preconditionFailure("System Keychain setup read baseline was not captured")
+      }
+      return systemSetupProtectedReads
+    }
+    return usesHiddenContext ? 3 : 2
+  }
   private static var usesSingleReview: Bool {
     profile == .ordinary || profile == .votingSingle || profile == .votingMulti
   }
@@ -921,6 +933,15 @@ private enum IOSSigningRoundE2E {
   ) {
     lock.lock(); defer { lock.unlock() }
     precondition(IOSVaultNetwork.selected == .testnet)
+    if IOSSystemKeychainE2E.enabled && scanBaselines.isEmpty {
+      precondition(systemSetupProtectedReads == nil)
+      precondition(scans == 0 && reviews == 0 && approvals == 0 && finishes == 0)
+      precondition(selectedPINPrompts == 0)
+      precondition(IOSSystemKeychainE2E.keychain.additions == 1)
+      precondition(protectedReads > 0
+        && protectedReads == IOSSystemKeychainE2E.keychain.protectedReads)
+      systemSetupProtectedReads = protectedReads
+    }
     let partialCancelRescan = IOSUnifiedScanE2E.partialCancelRescanRound
     if partialCancelRescan {
       precondition(scanBaselines.count < 2 && scans == scanBaselines.count)
@@ -928,7 +949,8 @@ private enum IOSSigningRoundE2E {
     }
     let expected = partialCancelRescan
       ? setupProtectedReads : (scanBaselines.count * 2) + setupProtectedReads
-    precondition(protectedReads == expected)
+    precondition(protectedReads == expected,
+      "Protected read baseline mismatch: actual \(protectedReads), expected \(expected)")
     precondition(authenticationPresented == 0 && authenticationResolved == 0)
     scanBaselines.append([
       "protectedReads": protectedReads,
@@ -1198,6 +1220,9 @@ private enum IOSSigningRoundE2E {
       "nativeResults": nativeResults, "coordinatorRejects": coordinatorRejects,
       "selectedPINPrompts": selectedPINPrompts,
       "expectedSelectedPINPrompts": expectedSelectedPINPrompts,
+      "setupProtectedReads": IOSSystemKeychainE2E.enabled
+        ? systemSetupProtectedReads.map { $0 as Any } ?? NSNull()
+        : setupProtectedReads,
       "selectedAuthorizations": selectedAuthorizations,
       "syntheticOSAuthenticationPrompts": 0,
       "backgroundDrain": backgroundDrain.map { $0 as Any } ?? NSNull(),
@@ -1219,6 +1244,190 @@ private enum IOSSigningRoundE2E {
 
   private static func digest(_ data: Data) -> String {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+  }
+}
+
+/// One focused U2 lane uses Security.framework and the product ciphertext
+/// store end to end. The wrapper below observes the exact system results; it
+/// never changes a query or returned attribute and never retains root bytes.
+private final class IOSObservedSystemKeychain: IOSVaultKeychain {
+  private let system = IOSSystemVaultKeychain()
+  private let lock = NSLock()
+  private var additionCount = 0
+  private var protectedReadCount = 0
+  private var inventoryReadCount = 0
+  private var deletionCount = 0
+  private var latestAttributes: [String: Any]?
+
+  var additions: Int { locked { additionCount } }
+  var protectedReads: Int { locked { protectedReadCount } }
+  var inventoryReads: Int { locked { inventoryReadCount } }
+  var deletions: Int { locked { deletionCount } }
+
+  func add(_ query: CFDictionary) -> OSStatus {
+    let values = query as! [String: Any]
+    precondition(matchesRootIdentity(values))
+    precondition(values[kSecUseAuthenticationContext as String] == nil)
+    precondition(values[kSecAttrAccessControl as String] == nil)
+    precondition((values[kSecAttrAccessible as String] as? String)
+      == (kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String))
+    guard let raw = values[kSecValueData as String],
+          CFGetTypeID(raw as CFTypeRef) == CFDataGetTypeID(),
+          CFDataGetLength(unsafeBitCast(raw as CFTypeRef, to: CFData.self))
+            == IOSWalletRootQueries.recordBytes else { return errSecParam }
+    let status = system.add(query)
+    if status == errSecSuccess { locked { additionCount += 1 } }
+    return status
+  }
+
+  func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
+    let values = query as! [String: Any]
+    precondition(matchesRootIdentity(values))
+    let wantsData = values[kSecReturnData as String] as? Bool == true
+    let result = system.copy(query)
+    guard result.0 == errSecSuccess, let object = result.1,
+          CFGetTypeID(object) == CFDictionaryGetTypeID() else { return result }
+    let attributes = unsafeBitCast(object, to: CFDictionary.self)
+    do {
+      _ = try IOSWalletRootQueries.validate(attributes, requireData: wantsData)
+    } catch {
+      preconditionFailure("System Keychain returned attributes rejected by the product validator")
+    }
+    let snapshot = Self.attributeEvidence(attributes, includesData: wantsData)
+    locked {
+      latestAttributes = snapshot
+      if wantsData { protectedReadCount += 1 } else { inventoryReadCount += 1 }
+    }
+    return result
+  }
+
+  func delete(_ query: CFDictionary) -> OSStatus {
+    let values = query as! [String: Any]
+    precondition(matchesRootIdentity(values))
+    let status = system.delete(query)
+    if status == errSecSuccess { locked { deletionCount += 1 } }
+    return status
+  }
+
+  var evidence: [String: Any] {
+    locked {
+      [
+        "adapter": "IOSSystemVaultKeychain-observed-without-mutation",
+        "systemSecurityFramework": true,
+        "queryOrAttributesRewritten": false,
+        "rootBytesRetainedByHarness": false,
+        "additions": additionCount,
+        "protectedReads": protectedReadCount,
+        "inventoryReads": inventoryReadCount,
+        "deletions": deletionCount,
+        "latestAttributes": latestAttributes.map { $0 as Any } ?? NSNull(),
+      ]
+    }
+  }
+
+  private func matchesRootIdentity(_ values: [String: Any]) -> Bool {
+    IOSWalletRootQueries.identity().allSatisfy { key, expected in
+      guard let actual = values[key] else { return false }
+      return (actual as? NSObject)?.isEqual(expected) == true
+    }
+  }
+
+  private func locked<T>(_ body: () -> T) -> T {
+    lock.lock(); defer { lock.unlock() }
+    return body()
+  }
+
+  private static func attributeEvidence(
+    _ attributes: CFDictionary, includesData: Bool
+  ) -> [String: Any] {
+    let values = attributes as! [String: Any]
+    let sync = values[kSecAttrSynchronizable as String]
+    let access = values[kSecAttrAccessControl as String]
+    var result: [String: Any] = [
+      "includesData": includesData,
+      "serviceMatches": (values[kSecAttrService as String] as? String)
+        == IOSWalletRootIdentity.bound.service,
+      "accountMatches": (values[kSecAttrAccount as String] as? String)
+        == IOSWalletRootIdentity.bound.account,
+      "accessibleMatches": (values[kSecAttrAccessible as String] as? String)
+        == (kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String),
+      "markerType": cfTypeName(values[kSecAttrGeneric as String]),
+      "synchronizableType": cfTypeName(sync),
+      "accessControlType": cfTypeName(access),
+      "accessControlPresent": access != nil,
+    ]
+    if let sync {
+      let reference = sync as CFTypeRef
+      if CFGetTypeID(reference) == CFBooleanGetTypeID() {
+        result["synchronizableValue"] = CFBooleanGetValue(
+          unsafeBitCast(reference, to: CFBoolean.self))
+      } else if CFGetTypeID(reference) == CFNumberGetTypeID() {
+        var number = 0.0
+        precondition(CFNumberGetValue(
+          unsafeBitCast(reference, to: CFNumber.self), .doubleType, &number))
+        result["synchronizableValue"] = number
+      }
+    }
+    if includesData, let raw = values[kSecValueData as String],
+       CFGetTypeID(raw as CFTypeRef) == CFDataGetTypeID() {
+      result["dataBytes"] = CFDataGetLength(
+        unsafeBitCast(raw as CFTypeRef, to: CFData.self))
+    }
+    return result
+  }
+
+  private static func cfTypeName(_ value: Any?) -> String {
+    guard let value else { return "absent" }
+    let type = CFGetTypeID(value as CFTypeRef)
+    if type == CFBooleanGetTypeID() { return "CFBoolean" }
+    if type == CFNumberGetTypeID() { return "CFNumber" }
+    if type == CFStringGetTypeID() { return "CFString" }
+    if type == CFDataGetTypeID() { return "CFData" }
+    if type == SecAccessControlGetTypeID() { return "SecAccessControl" }
+    return "CFType(\(type))"
+  }
+}
+
+private enum IOSSystemKeychainE2E {
+  static var enabled: Bool {
+    ProcessInfo.processInfo.arguments.contains("--seal-system-keychain-e2e")
+  }
+  static let keychain = IOSObservedSystemKeychain()
+  static var runId: String {
+    ProcessInfo.processInfo.environment["VAULT_IOS_SYSTEM_KEYCHAIN_RUN_ID"] ?? ""
+  }
+
+  static func validateLaunch() {
+    guard enabled else { return }
+    precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
+    precondition(IOSSigningRoundE2E.profile == .ordinary)
+    precondition(IOSSigningRoundE2E.lifecycleCase == nil)
+    precondition(runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
+    precondition(!IOSCreationModeE2E.enabled && !IOSDiceCreationE2E.enabled)
+  }
+
+  static var evidence: [String: Any] {
+    [
+      "schema": "seal.ios-system-keychain-restore-sign.v1",
+      "runId": runId,
+      "systemKeychainExercised": true,
+      "systemCiphertextStorageExercised": true,
+      "simulatorDataProtectionObservable": false,
+      "physicalDataProtectionValidated": false,
+      "fileProtectionSetterExecuted": true,
+      "fileProtectionMetadataVerifier": "test-only Simulator POSIX and backup-exclusion check",
+      "actualFilePermissionsAndBackupExclusion": true,
+      "actualFullFsync": true,
+      "syntheticKeychain": false,
+      "syntheticStorage": false,
+      "syntheticAuthentication": false,
+      "nativeRecovery": "IOSDirectRecoveryNative",
+      "walletCreationRoute": "restore-known-public-recovery-phrase",
+      "generatedCreateRouteExercised": false,
+      "rootStore": "IOSWalletRootStore",
+      "pinAuthorization": "IOSWalletPINAttemptFlow and Rust one-time grant",
+      "keychain": keychain.evidence,
+    ]
   }
 }
 
@@ -1363,7 +1572,7 @@ enum IOSAppE2E {
     guard IOSSigningRoundE2E.lifecycleCase != nil else { return }
     IOSSigningRoundE2E.recordBackgroundDrain(
       ownerPresent: ownerPresent, cleanupFault: cleanupFault,
-      protectedReads: keychain.reads,
+      protectedReads: signingProtectedReads,
       authenticationPresented: authenticationEvents.filter {
         $0["event"] as? String == "presented"
       }.count,
@@ -3101,6 +3310,7 @@ enum IOSAppE2E {
     if IOSCreationModeE2E.enabled { IOSCreationModeE2E.validateLaunch() }
     if IOSDiceCreationE2E.enabled { IOSDiceCreationE2E.validateLaunch() }
     if IOSSigningRoundE2E.enabled { IOSSigningRoundE2E.validateLaunch() }
+    IOSSystemKeychainE2E.validateLaunch()
     precondition([IOSCurrentSharedPairingE2E.isEnabled, IOSCanonicalPairedE2E.isEnabled,
                   IOSNativeProducerE2E.isEnabled, IOSSigningRoundE2E.enabled]
       .filter { $0 }.count <= 1)
@@ -3217,7 +3427,34 @@ enum IOSAppE2E {
     // This excluded signing catalog uses the production root/document/selected-slot
     // transaction. Only its OS Keychain/authentication adapter is synthetic.
     let multiWallet: IOSMultiWalletStore
-    if IOSSigningRoundE2E.enabled {
+    if IOSSystemKeychainE2E.enabled {
+      let directory = IOSWalletFiles.forApp().directory
+      precondition(!FileManager.default.fileExists(atPath: directory.path),
+        "The System Keychain lane requires a fresh app container")
+      let root = IOSWalletRootStore(keychain: IOSSystemKeychainE2E.keychain)
+      precondition((try? root.present()) == false,
+        "The System Keychain lane requires an empty owned Simulator Keychain")
+      // Simulator Foundation does not report NSFileProtectionKey even after
+      // the real protection setter succeeds. This focused test adapter verifies
+      // only that metadata assertion by inode, while production checks and the
+      // actual files, permissions, backup exclusion and F_FULLFSYNC stay intact.
+      let files = IOSWalletFiles(
+        directory: directory,
+        testProtectionVerification: { location in
+          let attributes = try FileManager.default.attributesOfItem(
+            atPath: location.path)
+          var isDirectory: ObjCBool = false
+          guard FileManager.default.fileExists(
+                  atPath: location.path, isDirectory: &isDirectory),
+                (attributes[.posixPermissions] as? NSNumber)?.intValue ==
+                  (isDirectory.boolValue ? 0o700 : 0o600),
+                try location.resourceValues(forKeys: [.isExcludedFromBackupKey])
+                  .isExcludedFromBackup == true else {
+            throw IOSVaultFailure.corrupt
+          }
+        })
+      multiWallet = IOSMultiWalletStore(files: files, roots: root)
+    } else if IOSSigningRoundE2E.enabled {
       let directory = IOSWalletFiles.forApp().directory
       if FileManager.default.fileExists(atPath: directory.path) {
         try! FileManager.default.removeItem(at: directory)
@@ -3239,10 +3476,16 @@ enum IOSAppE2E {
       sessions: IOSAppE2ESessions(), testMultiWallet: multiWallet)
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
       testCapabilities: {
-        ["platform": "ios", "status": "available", "physicalValidation": false,
-         "details": ["Synthetic test Keychain only. No OS custody evidence."],
-         "profiles": [["id": "ios-keychain-device-passcode", "status": "available",
-                       "reason": "Excluded Simulator test adapter."]]]
+        if IOSSystemKeychainE2E.enabled {
+          return ["platform": "ios", "status": "available", "physicalValidation": false,
+                  "details": ["Actual Simulator Security.framework Keychain and product PIN custody."],
+                  "profiles": [["id": "ios-keychain-device-passcode", "status": "available",
+                                "reason": "Focused owned-Simulator System Keychain lane."]]]
+        }
+        return ["platform": "ios", "status": "available", "physicalValidation": false,
+                "details": ["Synthetic test Keychain only. No OS custody evidence."],
+                "profiles": [["id": "ios-keychain-device-passcode", "status": "available",
+                              "reason": "Excluded Simulator test adapter."]]]
       }, testInventoryObservation: {
         if IOSSigningRoundE2E.enabled { return multiWallet.observation() }
         let observation = IOSVaultInventory.observe(keychain: keychain, expectations: activeExpectations())
@@ -3284,7 +3527,7 @@ enum IOSAppE2E {
   static func recordUnifiedSigningScanStartForE2E() {
     guard IOSSigningRoundE2E.enabled else { return }
     IOSSigningRoundE2E.recordScanStart(
-      protectedReads: keychain.reads,
+      protectedReads: signingProtectedReads,
       authenticationPresented: authenticationEvents.filter {
         $0["event"] as? String == "presented"
       }.count,
@@ -3299,6 +3542,12 @@ enum IOSAppE2E {
       authenticationEvents.filter { $0["event"] as? String == "presented" }.count,
       authenticationEvents.filter { $0["event"] as? String == "resolved" }.count
     )
+  }
+
+  static var signingProtectedReads: Int {
+    IOSSystemKeychainE2E.enabled
+      ? IOSSystemKeychainE2E.keychain.protectedReads
+      : keychain.reads
   }
 
   static func recoveryNative(_ direct: IOSDirectRecoveryNative) -> IOSRecoveryNative {
@@ -3323,7 +3572,7 @@ enum IOSAppE2E {
     precondition(Thread.isMainThread && captures.count < 4)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordScanStart(
-        protectedReads: keychain.reads,
+        protectedReads: signingProtectedReads,
         authenticationPresented: authenticationEvents.filter {
           $0["event"] as? String == "presented"
         }.count,
@@ -4324,10 +4573,19 @@ enum IOSAppE2E {
     ]
     if IOSSigningRoundE2E.enabled {
       object["signingRound"] = IOSSigningRoundE2E.evidence()
-      object["syntheticOnly"] = [
-        "vault custody", "public fixture passcode", "decoded camera frames",
-        "logical camera lifecycle events",
-      ]
+      if IOSSystemKeychainE2E.enabled {
+        object["systemKeychainE2E"] = IOSSystemKeychainE2E.evidence
+        object["nativeCreations"] = IOSSystemKeychainE2E.keychain.additions
+        object["protectedReads"] = IOSSystemKeychainE2E.keychain.protectedReads
+        object["syntheticOnly"] = [
+          "decoded camera frames", "logical camera lifecycle events",
+        ]
+      } else {
+        object["syntheticOnly"] = [
+          "vault custody", "public fixture passcode", "decoded camera frames",
+          "logical camera lifecycle events",
+        ]
+      }
       object["network"] = "testnet"
     }
     if IOSUnifiedScanE2E.supplement {
@@ -4479,7 +4737,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     IOSCanonicalPairedE2E.recordReview(result)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordReview(
-        protectedReads: IOSAppE2E.keychain.reads, result: result)
+        protectedReads: IOSAppE2E.signingProtectedReads, result: result)
     }
     return result
   }
@@ -4491,7 +4749,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     IOSCanonicalPairedE2E.recordApproval(result)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordApproval(
-        protectedReads: IOSAppE2E.keychain.reads, result: result)
+        protectedReads: IOSAppE2E.signingProtectedReads, result: result)
     }
     return result
   }
@@ -4505,7 +4763,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     if IOSSigningRoundE2E.enabled {
       let authenticationCounts = IOSAppE2E.signingRoundAuthenticationCounts()
       IOSSigningRoundE2E.recordFinish(
-        protectedReads: IOSAppE2E.keychain.reads,
+        protectedReads: IOSAppE2E.signingProtectedReads,
         authenticationPresented: authenticationCounts.presented,
         authenticationResolved: authenticationCounts.resolved,
         result: result)
@@ -4517,7 +4775,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     IOSCanonicalPairedE2E.recordRedisplay(result, response: response)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordRedisplay(
-        protectedReads: IOSAppE2E.keychain.reads, result: result)
+        protectedReads: IOSAppE2E.signingProtectedReads, result: result)
     }
     return result
   }

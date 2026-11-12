@@ -26,7 +26,6 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private var started = false
   private var closed = false
   private var authenticating = false
-  private var retryOnly = false
   private var returnCover: UIView?
   private var observers: [NSObjectProtocol] = []
   private weak var attachedWindow: UIWindow?
@@ -182,8 +181,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     submitButton.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseOpen
     cancelButton.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseCancel
     submitButton.addAction(UIAction { [weak self] _ in
-      guard let self else { return }
-      self.retryOnly ? self.retryAuthentication() : self.submit()
+      self?.submit()
     }, for: .touchUpInside)
     cancelButton.addAction(UIAction { [weak self] _ in self?.cancel() }, for: .touchUpInside)
     dock.addArrangedSubview(submitButton)
@@ -287,7 +285,6 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   }
 
   @objc private func inputChanged() {
-    guard !retryOnly else { return }
     updateSpaceWarning()
     updateSubmitAvailability()
   }
@@ -337,7 +334,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   }
 
   private func submit() {
-    guard !closed, !authenticating, !retryOnly else { return }
+    guard !closed, !authenticating else { return }
     guard hasInitialInput else {
       showInputError(IOSNativeCopy.passphraseRequired)
       return
@@ -376,12 +373,6 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     }
   }
 
-  private func retryAuthentication() {
-    guard !closed, !authenticating else { return }
-    beginAuthentication()
-    coordinator.retryPassphraseAuthentication(id: id) { [weak self] result in self?.attemptFinished(result) }
-  }
-
   private func beginAuthentication() {
     authenticating = true
     updateSubmitAvailability()
@@ -405,44 +396,22 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     case .failure(.resourceLimit):
       showInputError(IOSNativeCopy.passphraseTooLongRetry)
     case .failure(.cancelled):
-      showAuthenticationOutcome(IOSNativeCopy.passphraseUnlockCancelled, retryAllowed: true)
-    case .failure(.denied), .failure(.expired):
-      showAuthenticationOutcome(IOSNativeCopy.passphraseUnlockDeniedRetry, retryAllowed: true)
+      complete(.failure(.cancelled))
+    case .failure(.denied):
+      complete(.failure(.denied))
+    case .failure(.expired):
+      complete(.failure(.expired))
     case .failure(.unavailable):
-      showAuthenticationOutcome(IOSNativeCopy.passphraseUnlockUnavailable, retryAllowed: false)
+      complete(.failure(.unavailable))
     case .failure(let failure):
       complete(.failure(failure))
     }
   }
 
   private func showInputError(_ message: String) {
-    retryOnly = false
-    setInputFieldsHidden(false)
-    submitButton.isHidden = false
-    setCancelTitle(IOSNativeCopy.cancel)
-    setSubmitTitle(IOSNativeCopy.openWallet)
     updateSubmitAvailability()
     revealInput(restoreKeyboard: true)
     showError(message)
-  }
-
-  private func showAuthenticationOutcome(_ message: String, retryAllowed: Bool) {
-    retryOnly = true
-    setInputFieldsHidden(true)
-    submitButton.isHidden = !retryAllowed
-    setSubmitTitle(IOSNativeCopy.tryPasscodeAgain)
-    setCancelTitle(retryAllowed ? IOSNativeCopy.cancel : IOSNativeCopy.close)
-    submitButton.isEnabled = retryAllowed
-    revealInput(focus: retryAllowed ? submitButton : cancelButton)
-    showError(message)
-  }
-
-  private func setInputFieldsHidden(_ hidden: Bool) {
-    let fields: [UIView] = [firstLabel, first, confirmationLabel, confirmation]
-    fields.forEach { $0.isHidden = hidden }
-    firstGroup.isHidden = hidden
-    confirmationGroup.isHidden = hidden
-    if hidden { spaceWarningGroup.isHidden = true }
   }
 
   func textFieldDidBeginEditing(_ textField: UITextField) { updateInputBorders() }
@@ -458,16 +427,6 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     super.traitCollectionDidChange(previousTraitCollection)
     updateInputBorders()
   }
-  private func setCancelTitle(_ title: String) {
-    cancelButton.accessibilityLabel = title
-  }
-
-  private func setSubmitTitle(_ title: String) {
-    guard var configuration = submitButton.configuration else { return }
-    configuration.title = title
-    submitButton.configuration = configuration
-  }
-
   private func setContentAccessibilityHidden(_ hidden: Bool) {
     if hidden { entryAppearance.conceal() }
     column.accessibilityElementsHidden = hidden
@@ -485,7 +444,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       guard let self, !self.closed, self.displayIsSafe() else { return }
       if restoreKeyboard {
         guard self.started, self.storageOwner.isCurrent,
-              !self.authenticating, !self.retryOnly,
+              !self.authenticating,
               self.viewIfLoaded?.window != nil,
               !self.firstGroup.isHidden, !self.confirmationGroup.isHidden,
               !self.first.isHidden, !self.confirmation.isHidden,

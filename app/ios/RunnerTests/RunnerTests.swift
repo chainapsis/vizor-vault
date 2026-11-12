@@ -1,5 +1,4 @@
 import Flutter
-import LocalAuthentication
 import Security
 import UIKit
 import XCTest

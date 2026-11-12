@@ -292,6 +292,16 @@ final class IOSRecoverySession {
     return indices.index(at: position)
   }
 
+  /// Read-only access for the exact draft shown after Back from passcode setup.
+  /// Ordinary committing state remains unreadable so no other persistence path
+  /// can treat transferred draft indices as generally visible.
+  func passcodeBackWordIndex(at position: Int) throws -> Int? {
+    try requireLive()
+    guard phase == .committing, selectedCount == 24,
+          (0..<selectedCount).contains(position) else { return nil }
+    return indices.index(at: position)
+  }
+
   var readyForConfirmation: Bool {
     phase == .entering && selectedCount == 24 &&
       editingPosition == nil && prefixLength == 0
@@ -447,9 +457,28 @@ final class IOSRecoverySession {
     guard (isRestore || (phase == .backupConfirmed && confirmationVerified && answerCount == 3)), let token else {
       throw IOSVaultFailure.bindingMismatch
     }
+    // The passcode controller may return to the exact 24-word draft after
+    // admission. Re-read those indices from the still-owned Rust draft before
+    // transfer so both creation and restoration retain one native-only,
+    // read-only presentation without reconstructing a phrase.
+    do { try readWords() }
+    catch { let cleanup = close(); throw cleanup.failure ?? error }
     phase = .committing
     let accepted = isRestore ? restored(token) : answers.borrow { confirmed(token, $0) }
-    if accepted { eraseToken(); eraseBuffers() }
+    // The committer owns the native draft after admission, but the recovery
+    // controller retains its native word indices while passcode setup is
+    // pending. Back can therefore reveal the same draft without reconstructing
+    // or exporting the phrase. Final completion/cancellation closes the session
+    // and erases these buffers.
+    if accepted {
+      eraseToken()
+      // Only the 24 word indices remain for the explicit passcode Back path.
+      // Confirmation answers and challenge positions are no longer needed once
+      // native admission has synchronously consumed them.
+      answers.erase(); positions.erase(); erasePrefix()
+      answerCount = 0; hasChallenge = false
+      confirmationVerified = false; confirmationMismatch = false
+    }
     else if let failure = close().failure { throw failure }
     return accepted
   }
