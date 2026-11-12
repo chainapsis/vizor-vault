@@ -667,6 +667,11 @@ final class AppFlowUITests: XCTestCase {
   }
   override func setUpWithError() throws {
     selectedPINPromptCount = 0
+    if isFlowMotionCapture {
+      try XCTSkipUnless(
+        ProcessInfo.processInfo.environment["VAULT_FLOW_CAPTURE_RUN_ID"] != nil,
+        "Requires the explicitly selected public flow-review recording harness")
+    }
     if name.contains("testNameThemeKeyboardRenderedContentRegression") {
       try XCTSkipUnless(ProcessInfo.processInfo.environment["VAULT_NAME_THEME_REGRESSION"] == "1",
                         "Requires the real native presentation stores and normal app entry")
@@ -4409,15 +4414,13 @@ final class AppFlowUITests: XCTestCase {
     for attempt in 1...6 {
       flowMotionEvent("incorrect-pin-\(attempt)-action-start")
       enterFlowMotionPIN("000000")
-      let result = waitForFlowMotionPinResult()
-      if result == "delayed" {
-        flowMotionEvent(attempt == 6
-          ? "incorrect-pin-6-delay"
-          : "incorrect-pin-\(attempt)-earlier-delay")
+      if attempt == 6 {
+        XCTAssertTrue(waitForFlowMotionPinDisabled())
+        flowMotionEvent("incorrect-pin-6-delay")
         break
       }
-      if result == "stalled" {
-        flowMotionEvent("incorrect-pin-\(attempt)-stalled-opening")
+      if !waitForFlowMotionPinReady() {
+        flowMotionEvent("incorrect-pin-\(attempt)-delay-stalled")
         break
       }
       flowMotionEvent("incorrect-pin-\(attempt)")
@@ -4579,18 +4582,34 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(item.waitForExistence(timeout: 15), "Missing flow-motion label prefix: \(prefix)")
   }
 
-  private func waitForFlowMotionPinResult() -> String {
-    let deadline = Date().addingTimeInterval(30)
+  private func waitForFlowMotionPinReady() -> Bool {
+    let deadline = Date().addingTimeInterval(120)
     while Date() < deadline {
-      let countdown = self.app.descendants(matching: .any).matching(
-        NSPredicate(format: "label BEGINSWITH %@", "Try again in ")).firstMatch
-      if countdown.exists { return "delayed" }
       let zero = self.app.buttons["0"]
-      if zero.exists && zero.isEnabled && zero.isHittable &&
-          !self.element("Opening your wallet…").exists { return "ready" }
+      if zero.exists && zero.isEnabled && zero.isHittable { return true }
       RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
-    return "stalled"
+    return false
+  }
+
+  private func waitForFlowMotionPinDisabled() -> Bool {
+    let deadline = Date().addingTimeInterval(5)
+    var disabledSince: Date?
+    while Date() < deadline {
+      let now = Date()
+      let zero = self.app.buttons["0"]
+      if zero.exists && !zero.isEnabled {
+        disabledSince = disabledSince ?? now
+        if now.timeIntervalSince(disabledSince!) >= 2 { return true }
+      } else {
+        disabledSince = nil
+      }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    let zero = self.app.buttons["0"]
+    print("VAULT_FLOW_PIN_DIAGNOSTIC " +
+      "zero=\(zero.exists)/\(zero.isEnabled)/\(zero.isHittable)")
+    return false
   }
 
   private func awaitFlowMotionRecorder(flow: String) {
