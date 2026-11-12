@@ -211,7 +211,8 @@ private struct IOSWalletWriteFailure: Error {
 }
 private enum IOSWalletCommitFailure: Error { case noDocumentWrite }
 
-/// Ciphertext-only single writer. A fresh root is authenticated outside this lock.
+/// Ciphertext-only single writer. Protected actions authenticate roots outside
+/// this lock; unclaimed-root observation holds its explicit inspection fence.
 final class IOSWalletFiles {
   static let documentBytes = 1_652
   static let counterBytes = 128
@@ -341,12 +342,23 @@ final class IOSWalletFiles {
     }
     clearUncertainty()
   }}
-  /// Check the real noninteractive Root64 read while ciphertext writers are
-  /// fenced. This does not open wallet payloads or authorize a selected wallet.
-  func validateRootForObservation(_ validate: () throws -> Void) throws { try locked {
+  /// Validate an unclaimed Root64 before allowing setup. Occupied-wallet
+  /// observations stay metadata-only; actual protected actions validate their
+  /// fresh root separately. Fence writers through the zero-slot proof and read.
+  func validateUnclaimedRootForObservation(_ validate: () throws -> Void) throws { try locked {
     guard !uncertain else { throw IOSVaultFailure.storage }
     let before = try snapshot()
     let prepared = try journal()
+    if let document = before.document {
+      let hint = try IOSWalletNative.call(7, document: document)
+      defer { hint.close() }
+      guard hint.outcome == IOSWalletOutcome.ok.rawValue, hint.extraCount == 1 else {
+        throw IOSVaultFailure.corrupt
+      }
+      let occupied = try hint.withExtra { $0[0] }
+      guard occupied == 0 || occupied == 1 else { throw IOSVaultFailure.corrupt }
+      if occupied == 1 { return }
+    }
     try validate()
     try requireSnapshot(before)
     guard try journal() == prepared else { throw IOSVaultFailure.storage }
@@ -840,9 +852,9 @@ final class IOSMultiWalletStore {
     do {
       present = try roots.present()
       if present {
-        // Attributes alone cannot establish whether an opaque ACL permits a
-        // noninteractive read, nor validate Root64's length/native format.
-        try files.validateRootForObservation {
+        // Before setup, attributes alone cannot establish whether an opaque
+        // ACL permits a noninteractive read or Root64 has a valid native format.
+        try files.validateUnclaimedRootForObservation {
           try roots.withFreshRoot { _ in () }
         }
       }

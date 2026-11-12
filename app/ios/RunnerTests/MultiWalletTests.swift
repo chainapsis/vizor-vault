@@ -1680,7 +1680,7 @@ final class MultiWalletTests: XCTestCase {
     assertBoundedNoninteractiveCopies(keychain, copies: 1, deletes: 0)
   }
 
-  func testCurrentAttributesWithUnreadableRootPreserveOccupiedDocumentAndStopRetrying() throws {
+  func testUnreadableRootPreservesOccupiedDocumentAndFailsProtectedOpenWithoutUi() throws {
     XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
     defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
     let directory = FileManager.default.temporaryDirectory
@@ -1703,7 +1703,12 @@ final class MultiWalletTests: XCTestCase {
     keychain.protectedCopyFailure = errSecInteractionNotAllowed
     keychain.resetMetrics()
 
-    for _ in 0..<3 { XCTAssertEqual(store.observation().state, .unavailable) }
+    XCTAssertEqual(store.observation().state, .locked)
+    XCTAssertEqual(keychain.protectedCopyCount, 0,
+      "Occupied passive observation must not add a protected Root64 read")
+    XCTAssertThrowsError(try store.perform(kind: .unlock, pin: pin([1, 2, 3, 4, 5, 6]), current: { true })) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .custodyCorrupt)
+    }
     XCTAssertEqual(try walletFiles.snapshot(), before)
     XCTAssertEqual(keychain.root, root)
     XCTAssertEqual(keychain.protectedCopyCount, 1)
