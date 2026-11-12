@@ -66,6 +66,17 @@ class MainActivitySecretLockTest {
         }
     }
 
+    @Test fun phrasePinEntryDoesNotClaimThatAnOsAuthenticationPromptIsOpen() {
+        val f = Fixture()
+        val overlay = AndroidPhraseOverlay(f.activity, "public-phrase-pin-test", f.coordinator, { true }) { Unit }
+        f.parent.addView(overlay)
+        val visibleCopy = descendants(overlay).filterIsInstance<android.widget.TextView>()
+            .filter { it.visibility == View.VISIBLE }.map { it.text.toString() }
+        assertFalse(visibleCopy.contains("Complete the system key-access prompt on this device."))
+        assertFalse(visibleCopy.contains("Unlock to view recovery words"))
+        assertTrue(descendants(overlay).any { it.contentDescription == "Cancel" })
+    }
+
     @Test fun screenOffRetiresSelectedContextEvenWithoutAnActiveCredentialTicket() {
         val f = Fixture()
         assertFalse(f.coordinator.isBusy)

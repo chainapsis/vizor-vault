@@ -84,14 +84,6 @@ internal class AndroidPhraseOverlay(
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         header.addView(NativeVizorHeader(context, null,
             nativeSecretWordClose(context, resources.getString(R.string.native_cancel), ground, heading) { close() }))
-        column.addView(nativeVizorGlyph(context, NativeVizorGlyph.LOCK, heading, circled = true),
-            LinearLayout.LayoutParams(dp(64), dp(64)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(24) })
-        column.addView(heading(resources.getString(R.string.native_phrase_unlock_title), 28f, NativeVizorTitleRole.STATUS).apply {
-            maxWidth = dp(310)
-        }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-        column.addView(text(resources.getString(R.string.native_phrase_unlock_body), 16f, regular, body, 10).apply {
-            maxWidth = dp(310); gravity = Gravity.CENTER
-        }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         dock.visibility = View.GONE
     }
 
