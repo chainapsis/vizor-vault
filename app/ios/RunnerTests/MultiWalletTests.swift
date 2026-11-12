@@ -2822,10 +2822,42 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(controller.testPhasePurpose, .unlock)
   }
 
-  func testPINBackDuringNativeAttemptWaitsForDrainAndNeverResurrectsPhase() throws {
+  func testPINNavigationStaysDisabledUntilTheNextPhaseIsApplied() throws {
+    for purpose in [IOSWalletPINPurpose.unlock, .confirm] {
+      var submissions = 0, cancellations = 0, navigation = 0
+      let controller = IOSWalletPINViewController(
+        purpose: purpose, setupAction: { navigation += 1 }
+      ) { result in
+        switch result {
+        case .success(let pin): submissions += 1; pin.erase()
+        case .failure: cancellations += 1
+        }
+      }
+      enter([1, 2, 3, 4, 5, 6], in: controller)
+      let button = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UIButton }
+        .first { $0.accessibilityIdentifier == (purpose == .unlock
+          ? "native.wallet.pin.setup" : "native.wallet.pin.back") })
+      XCTAssertFalse(button.isEnabled)
+      button.sendActions(for: .touchUpInside)
+      XCTAssertEqual(submissions, 1)
+      XCTAssertEqual(cancellations, 0)
+      XCTAssertEqual(navigation, 0)
+      controller.replace(purpose: purpose, feedback: .mismatch,
+        setupAction: { navigation += 1 }, phaseBackAction: { navigation += 1 },
+        completion: { _ in }, reduceMotion: true)
+      RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+      XCTAssertTrue(button.isEnabled)
+      button.sendActions(for: .touchUpInside)
+      XCTAssertEqual(navigation, 1)
+      controller.finishPresentation()
+    }
+  }
+
+  func testPINBackDuringNativeAttemptCannotCancelUntilItsResultArrives() throws {
     let started = expectation(description: "PIN worker started")
     let drained = expectation(description: "PIN worker drained")
     let delivered = expectation(description: "cancellation delivered after drain")
+    let retry = expectation(description: "result makes the same PIN interactive again")
     let allowReturn = DispatchSemaphore(value: 0)
     var controller: IOSWalletPINViewController!
     var phaseChanges = 0
@@ -2835,12 +2867,12 @@ final class MultiWalletTests: XCTestCase {
       worker: DispatchQueue(label: "multi-wallet-motion-cancel-drain"),
       presenter: {
         controller = $0
-        controller.testPhaseChanged = { _, _ in phaseChanges += 1 }
+        controller.testPhaseChanged = { _, _ in phaseChanges += 1; retry.fulfill() }
       },
       attempt: { _, current in
         started.fulfill()
         _ = allowReturn.wait(timeout: .now() + 2)
-        XCTAssertFalse(current())
+        XCTAssertTrue(current())
         workerReturned = true
         drained.fulfill()
         return IOSWalletAttemptResult(
@@ -2856,11 +2888,15 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [started], timeout: 1)
     let back = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UIButton }
       .first { $0.accessibilityIdentifier == "native.wallet.pin.back" })
+    XCTAssertFalse(back.isEnabled)
     back.sendActions(for: .touchUpInside)
-    XCTAssertTrue(controller.testShieldVisible)
+    XCTAssertFalse(controller.testShieldVisible)
     allowReturn.signal()
-    wait(for: [drained, delivered], timeout: 2)
-    XCTAssertEqual(phaseChanges, 0)
+    wait(for: [drained, retry], timeout: 2)
+    XCTAssertTrue(back.isEnabled)
+    back.sendActions(for: .touchUpInside)
+    wait(for: [delivered], timeout: 2)
+    XCTAssertEqual(phaseChanges, 1)
   }
 
   func testPasscodeChangeCancellationReleasesOldAuthorizationAfterWorkerDrain() {
@@ -3460,14 +3496,14 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(returnedToWords, 0)
   }
 
-  func testRecoveryBackDuringAcceptedDraftWorkerRevokesAndDrainsWithoutPhaseResurrection() throws {
+  func testRecoveryBackDuringAcceptedDraftWorkerKeepsTheDraftAndCompletes() throws {
     let gate = IOSVaultStorageGate()
     let owner = try gate.reserveOwner()
     defer { owner.close() }
     let presented = expectation(description: "PIN controller presented")
     let confirm = expectation(description: "confirmation phase")
     let workerStarted = expectation(description: "draft worker started")
-    let terminal = expectation(description: "terminal cancellation after worker drain")
+    let terminal = expectation(description: "successful draft addition after ignored Back")
     let allowReturn = DispatchSemaphore(value: 0)
     var controller: IOSWalletPINViewController!
     var phaseEvents: [IOSWalletPINPurpose] = []
@@ -3489,9 +3525,9 @@ final class MultiWalletTests: XCTestCase {
       addDraft: { _, _, _, current in
         workerStarted.fulfill()
         _ = allowReturn.wait(timeout: .now() + 2)
-        XCTAssertFalse(current())
+        XCTAssertTrue(current())
         return IOSWalletAttemptResult(
-          outcome: .stale, delayMilliseconds: 0, continuation: Data())
+          outcome: .ok, delayMilliseconds: 0, continuation: Data())
       },
       cleanupLock: {},
       abortDraft: { _ in aborts += 1; return 0 })
@@ -3502,8 +3538,8 @@ final class MultiWalletTests: XCTestCase {
         token: VaultNativeToken(), answers: $0,
         deadline: IOSMonotonicClock.now() + 30
       ) { result in
-        if case .failure(.cancelled) = result { terminal.fulfill() }
-        else { XCTFail("Expected cancellation after the accepted worker drained") }
+        if case .success = result { terminal.fulfill() }
+        else { XCTFail("Back must not discard the accepted recovery addition") }
       }
     })
     wait(for: [presented], timeout: 1)
@@ -3513,12 +3549,13 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [workerStarted], timeout: 1)
     let back = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UIButton }
       .first { $0.accessibilityIdentifier == "native.wallet.pin.back" })
+    XCTAssertFalse(back.isEnabled)
     back.sendActions(for: .touchUpInside)
-    XCTAssertTrue(controller.testShieldVisible)
+    XCTAssertFalse(controller.testShieldVisible)
     allowReturn.signal()
     wait(for: [terminal], timeout: 2)
     XCTAssertEqual(phaseEvents, [.confirm])
-    XCTAssertEqual(aborts, 1)
+    XCTAssertEqual(aborts, 0)
   }
 
   func testRecoveryCancellationAbortsDraftLocksSelectionAndDrainsOwnerUse() {

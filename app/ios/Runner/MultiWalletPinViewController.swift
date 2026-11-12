@@ -542,7 +542,7 @@ final class IOSWalletPINViewController: UIViewController {
     finish(.failure(.screenCaptureActive))
   }
   private func requestSetup() {
-    guard !closed, let action = setupAction else { return }
+    guard !closed, acceptingInput, setup.isEnabled, let action = setupAction else { return }
     closed = true
     countdownTimer?.invalidate()
     countdownTimer = nil
@@ -564,7 +564,7 @@ final class IOSWalletPINViewController: UIViewController {
   }
   private func requestBack() {
     precondition(Thread.isMainThread)
-    guard !closed else { return }
+    guard !closed, acceptingInput, back.isEnabled else { return }
     guard purpose == .confirm, acceptingInput, let phaseBackAction else {
       finish(.failure(.cancelled))
       return
@@ -585,6 +585,8 @@ final class IOSWalletPINViewController: UIViewController {
     guard !closed, acceptingInput else { return }
     acceptingInput = false
     setKeypadEnabled(false)
+    back.isEnabled = false
+    setup.isEnabled = false
     let submitted = pin
     pin = IOSWalletPIN()
     let callback = completion
@@ -741,8 +743,10 @@ final class IOSWalletPINViewController: UIViewController {
     detailLabel.text = detail
     detailLabel.isHidden = detail == nil
     back.isHidden = purpose == .unlock
+    back.isEnabled = true
     back.isAccessibilityElement = purpose != .unlock
     setup.isHidden = purpose != .unlock || setupAction == nil
+    setup.isEnabled = true
     setup.isAccessibilityElement = !setup.isHidden
     feedbackLabel.text = feedback.immediateMessage
     setKeypadEnabled(true)
