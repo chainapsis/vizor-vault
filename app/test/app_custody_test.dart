@@ -441,7 +441,7 @@ void main() {
   );
 
   test(
-    'a deliberate wallet entry retries after a locked-keychain observation',
+    'a deliberate wallet entry retries after a keychain failure observation',
     () async {
       vault.onInventory = () async => VaultInventory.fromNative({
         'version': 1,
@@ -457,7 +457,7 @@ void main() {
       });
       await app.refreshInventory();
       expect(app.stage, AppStage.storageBlocked);
-      expect(app.storageProblem.title, 'Enter this wallet’s passcode');
+      expect(app.storageProblem.title, 'Storage could not be checked');
       expect(vault.authenticatedInspections, 0);
       await app.inspectStorage();
       expect(vault.authenticatedInspections, 1);

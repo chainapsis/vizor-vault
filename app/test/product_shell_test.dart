@@ -832,7 +832,7 @@ void main() {
   });
 
   testWidgets(
-    'an iOS locked-keychain observation offers explicit wallet entry',
+    'an iOS keychain failure offers explicit storage recheck without an OS unlock action',
     (tester) async {
       final native = ProductNative();
       final signer = _controller(native);
@@ -859,7 +859,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Enter this wallet’s passcode'), findsOneWidget);
+      expect(find.text('Storage could not be checked'), findsOneWidget);
+      expect(find.text('Enter this wallet’s passcode'), findsNothing);
+      expect(find.text('Unlock wallet'), findsNothing);
       expect(find.text('Wallet setup could not be confirmed'), findsNothing);
       expect(find.textContaining('Code:'), findsNothing);
       expect(vault.authenticatedInspections, 0);
