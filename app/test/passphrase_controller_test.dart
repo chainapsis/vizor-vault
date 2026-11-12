@@ -85,6 +85,22 @@ void main() {
     expect(vault.authenticatedInspections, 1);
   });
 
+  test(
+    'hidden wallet cannot enter removal or turn STALE into a storage fault',
+    () async {
+      await app.refreshInventory();
+      expect(app.canOpenRetirement, isTrue);
+      await app.openPassphraseWallet();
+      expect(app.canOpenRetirement, isFalse);
+      app.openRetirement();
+      await app.launchRetirement();
+      expect(app.stage, AppStage.shell);
+      expect(app.custodyFault, isNull);
+      await app.closePassphraseWallet();
+      expect(app.canOpenRetirement, isTrue);
+    },
+  );
+
   test('pending native input blocks routes, duplicate opens and inventory inspection', () async {
     await app.refreshInventory();
     final pending = Completer<PassphraseOutcome>();

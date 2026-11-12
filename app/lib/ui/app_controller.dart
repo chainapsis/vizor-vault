@@ -37,7 +37,7 @@ import 'qr_auto_close_controller.dart';
 import 'one_time_address_verification_controller.dart';
 
 export 'app_state.dart' show AppStage;
-import 'request_controller.dart' show RequestPhase;
+import 'request_phase.dart' show RequestPhase;
 import 'vault_controller.dart';
 import 'shared_request_controller.dart';
 import 'address_controller.dart';
@@ -249,6 +249,11 @@ final class _ObservedAccountDisplayNameStore
   final int Function() _sessionEpoch;
 
   @override
+  bool get canBindSelection =>
+      _delegate is! SelectedAccountNameStore ||
+      (_delegate as SelectedAccountNameStore).canBindSelection;
+
+  @override
   AccountDisplayNameStore bindSelection() => _ObservedAccountDisplayNameStore(
     _delegate is SelectedAccountNameStore
         ? (_delegate as SelectedAccountNameStore).bindSelection()
@@ -388,8 +393,11 @@ class AppController extends ChangeNotifier {
             .walletSelectionsRetired
             .listen((event) {
               if (_disposed || event.epoch <= _lastNativeWalletRetirement) {
+                event.acknowledgeFrame(rendered: false);
                 return;
               }
+              _pendingRetirementFrame?.acknowledgeFrame(rendered: false);
+              _pendingRetirementFrame = event;
               _lastNativeWalletRetirement = event.epoch;
               _retireWalletForBackground();
               // Let any lifecycle event already queued with native retirement
@@ -422,6 +430,21 @@ class AppController extends ChangeNotifier {
 
   /// Ends retained page subtrees as well as model publications at wallet Lock.
   int get walletPresentationEpoch => _walletEntryEpoch;
+  WalletSelectionRetirement? _pendingRetirementFrame;
+
+  /// Called only by the rendered route boundary, never by a lifecycle timer.
+  void acknowledgeRetiredWalletFrame(int presentationEpoch) {
+    if (_disposed ||
+        presentationEpoch != _walletEntryEpoch ||
+        _walletEntryState != WalletEntryState.closed) {
+      return;
+    }
+    final pending = _pendingRetirementFrame;
+    if (pending == null) return;
+    _pendingRetirementFrame = null;
+    pending.acknowledgeFrame(rendered: true);
+  }
+
   int _walletEntryEpoch = 0;
   bool _walletLockPending = false;
   bool _restartAfterBackground = false;
@@ -3261,6 +3284,7 @@ class AppController extends ChangeNotifier {
       (inventory != null && inventory!.state != VaultState.empty);
   bool get canOpenRetirement =>
       _walletEntryState == WalletEntryState.opened &&
+      !hasPassphraseWallet &&
       !_disposed &&
       _active &&
       !busy &&
@@ -3276,6 +3300,7 @@ class AppController extends ChangeNotifier {
       }.contains(stage);
   bool get canLaunchRetirement =>
       _walletEntryState == WalletEntryState.opened &&
+      !hasPassphraseWallet &&
       !_disposed &&
       _active &&
       !busy &&
@@ -3887,6 +3912,8 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _pendingRetirementFrame?.acknowledgeFrame(rendered: false);
+    _pendingRetirementFrame = null;
     _restoreEntryIntent = null;
     ++_passphraseEpoch;
     ++_walletContextEpoch;

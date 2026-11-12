@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/privacy_events.dart';
@@ -36,19 +38,28 @@ void main() {
           .walletSelectionsRetired
           .listen(events.add);
       const codec = StandardMethodCodec();
-      Future<void> send(Object arguments) async {
+      Future<void> send(Object arguments, void Function(Object?) reply) async {
         await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .handlePlatformMessage(
               'com.chainapsis.seal/native',
               codec.encodeMethodCall(
                 MethodCall('walletSelectionRetired', arguments),
               ),
-              (_) {},
+              (value) =>
+                  reply(value == null ? null : codec.decodeEnvelope(value)),
             );
       }
 
-      await send({'version': 1, 'epoch': 2});
-      await send({'version': 1, 'epoch': 3, 'wallet': 'unexpected'});
+      final replies = <Object?>[];
+      unawaited(send({'version': 1, 'epoch': 2}, replies.add));
+      await Future<void>.delayed(Duration.zero);
+      expect(replies, isEmpty);
+      events.single.acknowledgeFrame(rendered: true);
+      await Future<void>.delayed(Duration.zero);
+      expect(replies, [
+        {'version': 1, 'epoch': 2, 'rendered': true},
+      ]);
+      await send({'version': 1, 'epoch': 3, 'wallet': 'unexpected'}, (_) {});
       expect(events.map((event) => event.epoch), [2]);
       await subscription.cancel();
     },

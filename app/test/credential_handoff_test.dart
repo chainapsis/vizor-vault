@@ -13,7 +13,7 @@ import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
-import 'package:vault/ui/request_controller.dart';
+import 'package:vault/ui/request_phase.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 

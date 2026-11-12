@@ -19,7 +19,7 @@ import 'independent_batch_review_body.dart';
 import 'lazy_qr_frame_player.dart';
 import 'qr_camera.dart';
 import 'qr_presentation_surface.dart';
-import 'request_controller.dart' show RequestPhase;
+import 'request_phase.dart' show RequestPhase;
 import 'review_presentation.dart';
 import 'review_route.dart';
 import 'scroll_affordance.dart';

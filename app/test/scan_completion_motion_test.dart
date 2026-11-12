@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
-import 'package:vault/ui/request_controller.dart';
+import 'package:vault/ui/request_phase.dart';
 import 'package:vault/ui/scan_completion_motion.dart';
 import 'package:vault/ui/shared_scan_layout.dart';
 

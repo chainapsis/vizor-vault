@@ -15,7 +15,7 @@ import '../data/qr_lifetime.dart';
 import '../data/signer_network.dart';
 import '../data/spend_review.dart';
 import 'copy/controller_messages.dart';
-import 'request_controller.dart';
+import 'request_phase.dart';
 import 'private_operation.dart';
 
 Duration Function() _sharedRequestClock() {

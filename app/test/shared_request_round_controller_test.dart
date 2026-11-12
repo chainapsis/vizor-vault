@@ -6,7 +6,7 @@ import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/data/shared_spend_service.dart';
-import 'package:vault/ui/request_controller.dart';
+import 'package:vault/ui/request_phase.dart';
 import 'package:vault/ui/copy/controller_messages.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';

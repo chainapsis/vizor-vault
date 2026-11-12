@@ -22,7 +22,7 @@ import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/copy/controller_messages.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/product_shell.dart';
-import 'package:vault/ui/request_controller.dart';
+import 'package:vault/ui/request_phase.dart';
 import 'package:vault/ui/settings_toggle.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';

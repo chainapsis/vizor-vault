@@ -19,7 +19,7 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/action_dock.dart';
-import 'package:vault/ui/request_controller.dart';
+import 'package:vault/ui/request_phase.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/slide_to_approve.dart';

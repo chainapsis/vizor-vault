@@ -61,6 +61,7 @@ abstract interface class AccountDisplayNameStore {
 
 /// Native adapters freeze the exact selected session when an editor opens.
 abstract interface class SelectedAccountNameStore {
+  bool get canBindSelection;
   AccountDisplayNameStore bindSelection();
 }
 
@@ -85,6 +86,10 @@ final class AccountDisplayNameController extends ChangeNotifier {
 
   AccountDisplayName get value => _committed;
   bool get busy => _pendingOperations != 0;
+  bool get canBeginEdit =>
+      !_disposed &&
+      (_store is! SelectedAccountNameStore ||
+          (_store as SelectedAccountNameStore).canBindSelection);
   AccountNameEdit beginEdit() => AccountNameEdit._(
     _sessionGeneration,
     _store is SelectedAccountNameStore

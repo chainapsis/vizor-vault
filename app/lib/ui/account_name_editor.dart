@@ -12,6 +12,7 @@ Future<bool?> showAccountNameEditorSheet(
   BuildContext context, {
   required AccountDisplayNameController controller,
 }) async {
+  if (!controller.canBeginEdit) return false;
   final saving = ValueNotifier(false);
   try {
     return await showVaultDetailsSheet<bool>(

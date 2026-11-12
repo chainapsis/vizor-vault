@@ -1,13 +1,17 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/vault_service.dart';
+import 'package:vault/data/presentation_preferences_service.dart';
+import 'package:vault/data/wallet_selection_session.dart';
 import 'package:vault/ui/account_name_editor.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 
@@ -90,7 +94,6 @@ void main() {
       find.byKey(const ValueKey('account-name-input')),
     );
     expect(field.controller!.text, 'Main');
-    final lateSubmit = field.onSubmitted!;
     final locked = Completer<void>();
     rig.vault.onLock = () => locked.future;
     rig.vault.onEntry = () async => const VaultEntryCancelled();
@@ -103,9 +106,89 @@ void main() {
     rig.names.stored = AccountDisplayName.fromLocalInput('Second');
     rig.vault.onEntry = null;
     await rig.app.inspectStorage();
-    lateSubmit('Old wallet name');
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(rig.names.stored!.customLabel, 'Second');
   });
+
+  testWidgets(
+    'an in-flight Save is refused by its original session while the editor is alive',
+    (tester) async {
+      const channel = MethodChannel('com.chainapsis.seal/native');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      WalletSelectionSession.observe('0100000000000000');
+      final controller = AccountDisplayNameController(
+        PlatformAccountDisplayNameStore(),
+      );
+      addTearDown(controller.dispose);
+      final write = Completer<Object?>();
+      var writes = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'vaultPresentationWrite');
+        expect((call.arguments as Map)['session'], '0100000000000000');
+        writes++;
+        return write.future;
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AccountNameEditor(
+              controller: controller,
+              onFinished: (_) => fail('stale Save accepted'),
+            ),
+          ),
+        ),
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('account-name-input')),
+        'Old wallet name',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(writes, 1);
+      controller.invalidate();
+      WalletSelectionSession.observe('0200000000000000');
+      expect(find.byType(AccountNameEditor), findsOneWidget);
+      write.completeError(PlatformException(code: 'vault_inactive'));
+      await tester.pumpAndSettle();
+      expect(controller.value.isDefault, isTrue);
+      expect(find.text(ScreenCopy.accountNameSaveFailed), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'retirement ACK waits for the new closed-wallet frame, even with reduced motion',
+    (tester) async {
+      final rig = RetirementRig();
+      addTearDown(rig.dispose);
+      await rig.app.refreshInventory();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: ProductShell(controller: rig.app),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final oldEpoch = rig.app.walletPresentationEpoch;
+      final lock = Completer<void>();
+      rig.vault.onLock = () => lock.future;
+      rig.vault.onEntry = () async => const VaultEntryCancelled();
+      final retirement = rig.walletSelections.retire(1);
+      var acknowledged = false;
+      unawaited(retirement.rendered.then((value) => acknowledged = value));
+      rig.app.acknowledgeRetiredWalletFrame(oldEpoch);
+      await tester.idle();
+      expect(acknowledged, isFalse);
+      await tester.pump();
+      expect(find.byType(HomeScreen), findsNothing);
+      expect(await retirement.rendered, isTrue);
+      lock.complete();
+      await tester.pumpAndSettle();
+    },
+  );
 }

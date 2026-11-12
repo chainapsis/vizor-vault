@@ -17,7 +17,7 @@ import 'package:vault/data/unified_scan_service.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/copy/controller_messages.dart';
 import 'package:vault/ui/private_operation.dart';
-import 'package:vault/ui/request_controller.dart';
+import 'package:vault/ui/request_phase.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 
 import 'support/shared_spend_fixture_service.dart';

@@ -10,7 +10,7 @@ import 'copy/controller_messages.dart';
 import 'copy/screen_copy.dart';
 import 'vault_motion.dart';
 import 'qr_camera.dart';
-import 'request_controller.dart';
+import 'request_phase.dart';
 import 'shared_scan_layout.dart';
 import 'shared_request_controller.dart';
 import 'task_components.dart';

@@ -11,9 +11,14 @@ import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/phrase_service.dart';
 import 'package:vault/data/retirement_service.dart';
 import 'package:vault/data/vault_service.dart';
+import 'package:vault/data/account_service.dart';
+import 'package:vault/data/address_service.dart';
+import 'package:vault/data/qr_lifetime.dart';
 import 'package:vault/ui/app_controller.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig, settle;
+import 'account_service_test.dart' show fixture;
+import 'support/address_fakes.dart' show addressResult;
 
 VaultInventory occupied() => VaultInventory.fromNative({
   'version': 1,
@@ -154,15 +159,20 @@ void main() {
     },
   );
 
-  test('adding Welcome Back returns to numeric entry without exposing a former wallet', () async {
+  test('adding Welcome Back waits for numeric entry without exposing a former wallet', () async {
     await rig.app.refreshInventory();
     await rig.app.addWallet();
-    rig.vault.onEntry = () async => const VaultEntryCancelled();
-    await rig.app.goBack();
+    final entered = Completer<VaultEntryResult>();
+    rig.vault.onEntry = () => entered.future;
+    final back = rig.app.goBack();
+    await settle();
     expect(rig.app.walletEntryState, WalletEntryState.closed);
-    expect(rig.app.stage, AppStage.storageBlocked);
+    expect(rig.app.stage, AppStage.loading);
     expect(rig.app.hasLockedVault, isFalse);
     expect(rig.vault.authenticatedInspections, 2);
+    entered.complete(VaultEntryOpened(occupied()));
+    await back;
+    expect(rig.app.walletEntryState, WalletEntryState.opened);
   });
 
   test('Lock clears old network diagnostics and late avatar read', () async {
@@ -184,18 +194,24 @@ void main() {
   });
 
   test(
-    'successful Add enters the new selected wallet without a second PIN entry',
+    'successful Add publishes only the new native selected-wallet proof',
     () async {
       await rig.app.refreshInventory();
       await rig.app.addWallet();
+      var selectedProofReads = 0;
       rig.recovery.onLaunch = () async {
         rig.names.stored = AccountDisplayName.fromLocalInput('Added');
+        rig.vault.onEntry = () async {
+          selectedProofReads++;
+          return VaultEntryOpened(occupied());
+        };
         return RecoveryOutcome.completed;
       };
       await rig.app.beginRestore();
       expect(rig.app.stage, AppStage.shell);
       expect(rig.app.walletEntryState, WalletEntryState.opened);
       expect(rig.app.accountDisplayName.customLabel, 'Added');
+      expect(selectedProofReads, 1);
     },
   );
 
@@ -303,5 +319,70 @@ void main() {
     expect(rig.app.hasLockedVault, isFalse);
     expect(rig.app.accountNameAvailable, isFalse);
     expect(rig.vault.walletLocks, 1);
+  });
+
+  test('explicit Lock ignores a retired request review event', () async {
+    await rig.app.refreshInventory();
+    await rig.app.openRequestReview();
+    final id = rig.app.requests.operationId!;
+    await rig.app.closeRequestReview();
+    rig.vault.onEntry = () async => const VaultEntryCancelled();
+    await rig.app.lockWallet();
+    expect(rig.vault.walletLocks, 1);
+    rig.request.emitReview(id);
+    await settle();
+    expect(rig.app.requests.review, isNull);
+    expect(rig.app.requests.response, isNull);
+    expect(rig.request.approvals, isEmpty);
+    expect(rig.app.hasLockedVault, isFalse);
+  });
+
+  test('explicit Lock erases a late address verification', () async {
+    await rig.app.refreshInventory();
+    rig.app.openAddressCheck();
+    await rig.app.addresses.start();
+    final id = rig.app.addresses.operationId!,
+        handle = rig.app.addresses.scanHandle!;
+    final result = Completer<AddressVerification>();
+    rig.address.onVerify = (_, _) => result.future;
+    rig.app.addresses.acceptCameraResult(id, handle, {
+      'ok': true,
+      'handle': handle,
+      'status': 'addressAccepted',
+    });
+    await settle();
+    await rig.app.closeAddressCheck();
+    rig.vault.onEntry = () async => const VaultEntryCancelled();
+    await rig.app.lockWallet();
+    expect(rig.vault.walletLocks, 1);
+    final retired = addressResult(id, handle);
+    result.complete(retired);
+    await settle();
+    expect(rig.app.addresses.verification, isNull);
+    expect(retired.isClosed, isTrue);
+    expect(rig.app.hasLockedVault, isFalse);
+  });
+
+  test('explicit Lock erases late account QR modules', () async {
+    await rig.app.refreshInventory();
+    final result = Completer<AccountDisplay>();
+    rig.account.onReveal = () => result.future;
+    rig.app.openAccountReveal();
+    rig.app.acknowledgeAccount(true);
+    final revealing = rig.app.revealAccount();
+    await settle();
+    await rig.app.closeAccountReveal();
+    rig.vault.onEntry = () async => const VaultEntryCancelled();
+    await rig.app.lockWallet();
+    expect(rig.vault.walletLocks, 1);
+    final retired = AccountDisplay.fromNative(
+      fixture(),
+      lifetime: const UntimedQrLifetime(),
+    );
+    result.complete(retired);
+    await revealing;
+    expect(retired.isClosed, isTrue);
+    expect(rig.app.accountDisplay, isNull);
+    expect(rig.app.hasLockedVault, isFalse);
   });
 }

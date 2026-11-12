@@ -26,7 +26,7 @@ import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/review_details_components.dart';
 import 'package:vault/ui/review_route.dart';
 import 'package:vault/ui/review_presentation.dart';
-import 'package:vault/ui/request_controller.dart';
+import 'package:vault/ui/request_phase.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/passphrase_wallet_badge.dart';

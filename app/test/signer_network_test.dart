@@ -11,18 +11,15 @@ import 'package:vault/data/account_service.dart';
 import 'package:vault/data/address_service.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/review.dart';
-import 'package:vault/data/review_scan_service.dart';
 import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/main.dart';
-import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/independent_batch_fakes.dart';
 import 'support/multiple_recipient_fakes.dart';
-import 'support/request_fakes.dart';
 import 'support/passphrase_fakes.dart';
 
 Map<String, dynamic> jsonFixture(String path) =>
@@ -227,22 +224,6 @@ void main() {
       );
     },
   );
-
-  test('every supported profile can change the request owner', () async {
-    final service = RecordingReviewScanService();
-    final controller = RequestController(
-      service,
-      camera: RequestCamera(),
-      waitForHiddenFrame: () async {},
-    );
-    addTearDown(controller.dispose);
-    addTearDown(service.privacy.close);
-    controller.selectProfile(ReviewScanProfile.multipleRecipientV1);
-    expect(controller.selectedProfile, ReviewScanProfile.multipleRecipientV1);
-    await controller.start();
-    expect(service.startProfiles.single, controller.selectedProfile);
-    await controller.close();
-  });
 
   testWidgets('Home displays the selected network', (tester) async {
     final signer = VaultController(CustodyObservationNative());

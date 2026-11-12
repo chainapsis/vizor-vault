@@ -8,7 +8,7 @@ import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/spend_review.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/request_controller.dart';
+import 'package:vault/ui/request_phase.dart';
 import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';

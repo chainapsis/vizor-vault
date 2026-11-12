@@ -59,6 +59,8 @@ final class PlatformAccountDisplayNameStore
   PlatformAccountDisplayNameStore({this.expectedNetwork, this.selectedSession});
   final String? selectedSession;
   @override
+  bool get canBindSelection => WalletSelectionSession.latest != null;
+  @override
   AccountDisplayNameStore bindSelection() => PlatformAccountDisplayNameStore(
     expectedNetwork: expectedNetwork,
     selectedSession: WalletSelectionSession.parse(

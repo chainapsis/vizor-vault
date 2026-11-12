@@ -13,7 +13,12 @@ class RecordingWalletSelectionEvents implements WalletSelectionEvents {
   @override
   Stream<WalletSelectionRetirement> get walletSelectionsRetired =>
       events.stream;
-  void retire(int epoch) => events.add(WalletSelectionRetirement(epoch));
+  WalletSelectionRetirement retire(int epoch) {
+    final event = WalletSelectionRetirement(epoch);
+    events.add(event);
+    return event;
+  }
+
   Future<void> close() => events.close();
 }
 

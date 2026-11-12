@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'design_tokens.dart';
-import 'request_controller.dart' show RequestPhase;
+import 'request_phase.dart' show RequestPhase;
 
 /// Ephemeral presentation of one selected scan, never native admission state.
 class ScanCompletionVisual {

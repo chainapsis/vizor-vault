@@ -102,8 +102,14 @@ abstract interface class CredentialHandoffEvents {
 }
 
 final class WalletSelectionRetirement {
-  const WalletSelectionRetirement(this.epoch);
+  WalletSelectionRetirement(this.epoch);
   final int epoch;
+  final _frame = Completer<bool>();
+
+  Future<bool> get rendered => _frame.future;
+  void acknowledgeFrame({required bool rendered}) {
+    if (!_frame.isCompleted) _frame.complete(rendered);
+  }
 
   static WalletSelectionRetirement? parse(Object? value) {
     if (value is! Map ||
@@ -196,7 +202,13 @@ class PlatformPrivacyEvents
         return {'version': 1, 'accepted': event?.accepted ?? false};
       } else if (call.method == 'walletSelectionRetired') {
         final event = WalletSelectionRetirement.parse(call.arguments);
-        if (event != null) _walletSelectionsRetired.add(event);
+        if (event == null) return null;
+        _walletSelectionsRetired.add(event);
+        return {
+          'version': 1,
+          'epoch': event.epoch,
+          'rendered': await event.rendered,
+        };
       }
       return null;
     });

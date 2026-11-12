@@ -35,7 +35,7 @@ import 'home_art_controller.dart';
 import 'home_image_picker.dart';
 import 'home_presentation.dart';
 import 'qr_camera.dart';
-import 'request_controller.dart';
+import 'request_phase.dart';
 import 'scan_presentation_commit.dart';
 import 'shared_request_controller.dart';
 import 'shared_request_screen.dart';
@@ -101,18 +101,24 @@ class ProductShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
-    builder: (context, _) => _WalletRouteBoundary(
-      key: ValueKey(controller.walletPresentationEpoch),
-      allowApplicationBack:
-          controller.stage == AppStage.welcome &&
-          controller.walletEntryState != WalletEntryState.adding,
-      child: _ProductShellPage(
-        controller: controller,
-        cameraBuilder: cameraBuilder,
-        connectionState: connectionState,
-        applicationSettingsService: applicationSettingsService,
-      ),
-    ),
+    builder: (context, _) {
+      final epoch = controller.walletPresentationEpoch;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        controller.acknowledgeRetiredWalletFrame(epoch);
+      });
+      return _WalletRouteBoundary(
+        key: ValueKey(controller.walletPresentationEpoch),
+        allowApplicationBack:
+            controller.stage == AppStage.welcome &&
+            controller.walletEntryState != WalletEntryState.adding,
+        child: _ProductShellPage(
+          controller: controller,
+          cameraBuilder: cameraBuilder,
+          connectionState: connectionState,
+          applicationSettingsService: applicationSettingsService,
+        ),
+      );
+    },
   );
 }
 
@@ -3091,6 +3097,7 @@ final class _SettingsVisuals {
       nameAction =
           !controller.busy &&
           !controller.accountNames.busy &&
+          controller.accountNames.canBeginEdit &&
           !controller.hasPassphraseWallet &&
           controller.hasLockedVault,
       avatarAction = controller.canEditAccountAvatar,
