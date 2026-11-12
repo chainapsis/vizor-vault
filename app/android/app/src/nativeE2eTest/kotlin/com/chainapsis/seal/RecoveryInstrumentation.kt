@@ -64,6 +64,7 @@ class RecoveryInstrumentation : Instrumentation() {
         OPEN_SETTINGS("vault.action.open_settings"),
         CONNECTION_SETTINGS("vault.connection_settings.open"),
     }
+    private var flowMotionArguments: Bundle? = null
     private var nativeMotionProfile: String? = null
     private var polishProfile: String? = null
     private var nativeRemoveControls: String? = null
@@ -128,6 +129,7 @@ class RecoveryInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         val lane = arguments?.getString("lane")
+        if (lane == "flow-motion-review") flowMotionArguments = arguments
         nativeMotionProfile = arguments?.getString("nativeMotionProfile")?.also {
             check(it in setOf("light", "dark", "reduced-light", "reduced-dark"))
         }
@@ -322,6 +324,10 @@ class RecoveryInstrumentation : Instrumentation() {
             return
         }
         try {
+            flowMotionArguments?.let {
+                FlowMotionReviewCapture(this, it).run()
+                return
+            }
             nativeMotionProfile?.let {
                 runNativeMotionCatalog(it, report)
                 return

@@ -551,6 +551,8 @@ internal class E2EDirectDiceWordRelay {
 }
 
 class E2EMainActivity : MainActivity() {
+    internal val flowMotionMode by lazy { intent.getBooleanExtra("vaultFlowMotionCapture", false) }
+    private var flowMotionCreates = 0
     internal val creationMode by lazy { intent.getBooleanExtra("vaultCreationMode", false) }
     internal val multiWalletStoreMode by lazy {
         intent.getBooleanExtra("vaultMultiWalletStoreMode", false)
@@ -646,6 +648,34 @@ class E2EMainActivity : MainActivity() {
     }
 
     internal override fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative {
+        if (flowMotionMode) {
+            check(!walkthroughR3 && !creationMode && !directDiceLane)
+            val direct = DirectRecoveryNative(resetIfOwned)
+            // Review-video fixture only. The CREATE UI uses a publicly known
+            // restored draft; generated-backup correctness is not asserted.
+            var expected = intArrayOf(0, 0, 102)
+            return object : RecoveryNative by direct {
+                override fun create(): ByteArray {
+                    val second = flowMotionCreates++ > 0
+                    val checksum = java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(ByteArray(32) { if (second) 0xff.toByte() else 0 })[0].toInt() and 255
+                    val last = (if (second) 7 shl 8 else 0) or checksum
+                    expected = intArrayOf(if (second) 2047 else 0, if (second) 2047 else 0, last)
+                    val words = ByteArray(48)
+                    java.nio.ByteBuffer.wrap(words).also { out ->
+                        repeat(23) { out.putShort((if (second) 2047 else 0).toShort()) }
+                        out.putShort(last.toShort())
+                    }
+                    return try { direct.restore(words) } finally { words.fill(0) }
+                }
+                override fun challenge(token: ByteArray) = byteArrayOf(0, 0, 0, 0, 0, 11, 23)
+                override fun checkConfirmation(token: ByteArray, answers: ByteArray): Long {
+                    check(answers.size == 6)
+                    val input = java.nio.ByteBuffer.wrap(answers)
+                    return if (expected.all { input.short.toInt() and 65535 == it }) 2L else (24L shl 32) or 2L
+                }
+            }
+        }
         if (walkthroughR3) check(recoveryNativeOverride == null && !creationMode && !directDiceLane)
         recoveryNativeOverride?.let { return it }
         val direct = DirectRecoveryNative(resetIfOwned)
@@ -1695,7 +1725,15 @@ class E2EMainActivity : MainActivity() {
                         command == 14 -> multiWalletCommandEvents.add("draft-14")
                         command == 4 -> multiWalletCommandEvents.add("ack-4")
                     }
-                    return WalletNative.call(command, *supplied).also { reply ->
+                    // Normalize only the review-video public CREATE fixture to
+                    // its real restored-draft proof at the excluded test seam.
+                    // The product store/keys/PIN transaction remains unchanged.
+                    val fields = if (flowMotionMode && command == 14) supplied.map { it.copyOf() }.toTypedArray()
+                        .also { it[3].fill(0); it[3] = ByteArray(0); it[7][0] = 2 } else supplied
+                    val outcome = try { WalletNative.call(command, *fields) }
+                        finally { if (fields !== supplied) fields.forEach { it.fill(0) } }
+                    return outcome.also { reply ->
+                        if (flowMotionMode) multiWalletCommandEvents.add("call-$command-result-${reply.outcome}")
                         if (command == 5 && reply.outcome == 0 && reply.extra.size == 80) {
                             selectedPayloadReads.incrementAndGet()
                         }

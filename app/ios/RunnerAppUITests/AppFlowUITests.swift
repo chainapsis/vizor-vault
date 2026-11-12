@@ -229,6 +229,7 @@ final class AppFlowUITests: XCTestCase {
 
   private var app: XCUIApplication!
   private var selectedPINPromptCount = 0
+  private var flowMotionEventIndex = 0
   private var nativeProducerLaunchAuthorized = false
   private var isCurrentSharedPairingTest: Bool {
     name.contains("testCurrentSharedPairingOrdinaryFlow")
@@ -521,6 +522,28 @@ final class AppFlowUITests: XCTestCase {
     ProcessInfo.processInfo.environment["VAULT_SIGNING_PROFILE"] == "independent_transaction_batch_v1"
   }
 
+  private var isFlowMotionCapture: Bool {
+    name.contains("testFlowMotionReview")
+  }
+
+  private var flowMotionCaptureRunId: String {
+    let value = ProcessInfo.processInfo.environment["VAULT_FLOW_CAPTURE_RUN_ID"] ?? ""
+    precondition(value.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
+    return value
+  }
+
+  private var flowMotionCaptureTheme: String {
+    let value = ProcessInfo.processInfo.environment["VAULT_FLOW_CAPTURE_THEME"] ?? ""
+    precondition(["light", "dark"].contains(value))
+    return value
+  }
+
+  private var flowMotionCaptureFlow: String {
+    let value = ProcessInfo.processInfo.environment["VAULT_FLOW_CAPTURE_FLOW"] ?? ""
+    precondition((1...8).map(String.init).contains(value))
+    return value
+  }
+
   private func amount(_ value: Int64) -> String {
     String(format: "%lld.%08lld ZEC", value / 100_000_000, value % 100_000_000)
   }
@@ -666,6 +689,16 @@ final class AppFlowUITests: XCTestCase {
     continueAfterFailure = false
     app = XCUIApplication(bundleIdentifier: "com.chainapsis.seal.e2e")
     app.launchArguments = ["--seal-app-e2e"]
+    if isFlowMotionCapture {
+      app.launchArguments += [
+        "--seal-flow-motion-capture-e2e", "-AppleInterfaceStyle",
+        flowMotionCaptureTheme == "dark" ? "Dark" : "Light",
+      ]
+      app.launchEnvironment["VAULT_FLOW_CAPTURE_RUN_ID"] = flowMotionCaptureRunId
+      if flowMotionCaptureFlow == "6" {
+        app.launchArguments += ["--seal-signing-round-e2e", "ordinary"]
+      }
+    }
     try prepareR3CreatedSelection()
     if name.contains("testSharedSpendV2SigningFlow") ||
         name.contains("testSharedSpendPartialCancelRescan") {
@@ -4292,6 +4325,331 @@ final class AppFlowUITests: XCTestCase {
 
   private func openSettings() {
     tap(identifier: "vault.settings.entry")
+  }
+
+  func testFlowMotionReview() throws {
+    let flow = flowMotionCaptureFlow
+    if flow != "1" { restoreFlowMotionWallet(pin: "123456", selectTestnet: flow == "6") }
+    switch flow {
+    case "1": try runFlowMotionCreation(flow: flow)
+    case "2": runFlowMotionCorrectUnlock(flow: flow)
+    case "3": runFlowMotionIncorrectUnlock(flow: flow)
+    case "4": runFlowMotionLockAndReopen(flow: flow)
+    case "5": runFlowMotionAddWallet(flow: flow)
+    case "6": runFlowMotionSigning(flow: flow)
+    case "7": runFlowMotionRecoveryWords(flow: flow)
+    case "8": runFlowMotionRemoval(flow: flow)
+    default: preconditionFailure("Invalid flow-motion selection")
+    }
+  }
+
+  private func runFlowMotionCreation(flow: String) throws {
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    awaitFlowMotionRecorder(flow: flow)
+    flowMotionEvent("welcome-ready")
+    flowMotionEvent("create-action-start")
+    tap(identifier: "vault.setup.create")
+    flowMotionEvent("create-entered")
+    flowMotionEvent("prepare-actions-start")
+    tap(identifier: "vault.setup.check_protection")
+    tap(identifier: "vault.setup.check_protection")
+    wait("Create wallet")
+    flowMotionEvent("native-create-action-start")
+    tap(identifier: "vault.setup.create")
+    wait("Write down your recovery words")
+    XCTAssertEqual(
+      readNativeWordGrid(expectedPublic: true),
+      [String](repeating: "abandon", count: 23) + ["art"])
+    flowMotionEvent("public-words-ready")
+    flowMotionEvent("backup-written-action-start")
+    tap(identifier: "vault.native.recovery.backup_written")
+    for _ in 0..<3 {
+      let prompt = app.staticTexts.matching(
+        NSPredicate(format: "label MATCHES %@", "^Enter word [0-9]+$"))
+        .firstMatch
+      XCTAssertTrue(prompt.waitForExistence(timeout: 10))
+      let position = try XCTUnwrap(Int(
+        prompt.label.replacingOccurrences(of: "Enter word ", with: "")))
+      enterRecoveryWord(position == 24 ? "art" : "abandon")
+    }
+    flowMotionEvent("confirmation-action-start")
+    tap(identifier: "vault.native.recovery.confirm")
+    wait("Backup confirmed")
+    flowMotionEvent("synthetic-public-backup-confirmed")
+    flowMotionEvent("save-action-start")
+    tap(identifier: "vault.native.recovery.save")
+    wait("Set a passcode")
+    flowMotionEvent("set-pin-ready")
+    flowMotionEvent("set-pin-action-start")
+    enterFlowMotionPIN("123456")
+    wait("Enter it again")
+    flowMotionEvent("repeat-pin-ready")
+    flowMotionEvent("repeat-pin-action-start")
+    enterFlowMotionPIN("123456")
+    waitForFlowMotionHome()
+    flowMotionEvent("home-ready")
+    awaitFlowMotionRecorderStop(flow: flow)
+  }
+
+  private func runFlowMotionCorrectUnlock(flow: String) {
+    lockFlowMotionWallet()
+    awaitFlowMotionRecorder(flow: flow)
+    flowMotionEvent("unlock-ready")
+    flowMotionEvent("unlock-pin-action-start")
+    enterFlowMotionPIN("123456")
+    waitForFlowMotionHome()
+    flowMotionEvent("home-ready")
+    awaitFlowMotionRecorderStop(flow: flow)
+  }
+
+  private func runFlowMotionIncorrectUnlock(flow: String) {
+    lockFlowMotionWallet()
+    awaitFlowMotionRecorder(flow: flow)
+    flowMotionEvent("unlock-ready")
+    for attempt in 1...6 {
+      flowMotionEvent("incorrect-pin-\(attempt)-action-start")
+      enterFlowMotionPIN("000000")
+      let result = waitForFlowMotionPinResult()
+      if result == "delayed" {
+        flowMotionEvent(attempt == 6
+          ? "incorrect-pin-6-delay"
+          : "incorrect-pin-\(attempt)-earlier-delay")
+        break
+      }
+      if result == "stalled" {
+        flowMotionEvent("incorrect-pin-\(attempt)-stalled-opening")
+        break
+      }
+      flowMotionEvent("incorrect-pin-\(attempt)")
+    }
+    awaitFlowMotionRecorderStop(flow: flow)
+  }
+
+  private func runFlowMotionLockAndReopen(flow: String) {
+    awaitFlowMotionRecorder(flow: flow)
+    flowMotionEvent("home-ready")
+    flowMotionEvent("open-settings-action-start")
+    openSettings()
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+    flowMotionEvent("settings-ready")
+    flowMotionEvent("lock-wallet-action-start")
+    tap(identifier: "vault.settings.lock_wallet")
+    wait("Enter passcode")
+    flowMotionEvent("locked")
+    flowMotionEvent("reopen-pin-action-start")
+    enterFlowMotionPIN("123456")
+    waitForFlowMotionHome()
+    flowMotionEvent("home-reopened")
+    awaitFlowMotionRecorderStop(flow: flow)
+  }
+
+  private func runFlowMotionAddWallet(flow: String) {
+    awaitFlowMotionRecorder(flow: flow)
+    flowMotionEvent("home-ready")
+    flowMotionEvent("first-add-action-start")
+    openSettings()
+    tap(identifier: "vault.settings.add_wallet")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    flowMotionEvent("add-wallet-ready")
+    let back = app.buttons["Back"]
+    XCTAssertTrue(back.waitForExistence(timeout: 10) && back.isHittable)
+    flowMotionEvent("add-back-action-start")
+    back.tap()
+    wait("Enter passcode")
+    flowMotionEvent("add-wallet-back-unlock")
+    flowMotionEvent("add-back-pin-action-start")
+    enterFlowMotionPIN("123456")
+    waitForFlowMotionHome()
+    flowMotionEvent("second-add-action-start")
+    openSettings()
+    tap(identifier: "vault.settings.add_wallet")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    flowMotionEvent("second-add-ready")
+    restoreFlowMotionWallet(pin: "654321", selectTestnet: false, recordEvents: true)
+    flowMotionEvent("second-wallet-home")
+    awaitFlowMotionRecorderStop(flow: flow)
+  }
+
+  private func runFlowMotionSigning(flow: String) {
+    awaitFlowMotionRecorder(flow: flow)
+    flowMotionEvent("home-ready")
+    flowMotionEvent("scan-request-action-start")
+    tap(identifier: "vault.action.scan_request")
+    allowCameraIfPrompted()
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
+    flowMotionEvent("review-ready")
+    flowMotionEvent("approve-slide-action-start")
+    slideToApprove(identifier: "vault.review.approve")
+    flowMotionEvent("signing-pin-action-start")
+    enterSelectedWalletPIN(expectedPrompt: 1)
+    flowMotionEvent("signing-pin-entered")
+    waitForScreen(identifier: "vault.screen.response", expectedText: "Scan response")
+    waitForQrFrame(identifierPrefix: "vault.qr.response.frame.")
+    flowMotionEvent("response-qr-ready")
+    flowMotionEvent("done-action-start")
+    tap(identifier: "vault.response.done")
+    waitForFlowMotionHome()
+    flowMotionEvent("done-home")
+    awaitFlowMotionRecorderStop(flow: flow)
+  }
+
+  private func runFlowMotionRecoveryWords(flow: String) {
+    awaitFlowMotionRecorder(flow: flow)
+    flowMotionEvent("home-ready")
+    flowMotionEvent("open-settings-action-start")
+    openSettings()
+    flowMotionEvent("view-phrase-action-start")
+    tap(identifier: "vault.phrase.entry")
+    XCTAssertTrue(element(identifier: "vault.phrase.approve").waitForExistence(timeout: 120))
+    flowMotionEvent("phrase-consent-ready")
+    flowMotionEvent("phrase-approve-action-start")
+    slideToApprove(identifier: "vault.phrase.approve")
+    flowMotionEvent("phrase-pin-action-start")
+    enterSelectedWalletPIN(expectedPrompt: 1)
+    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your recovery words")
+    XCTAssertEqual(
+      readNativeWordGrid(identifierNamespace: "vault.native.phrase.word", expectedPublic: true),
+      [String](repeating: "abandon", count: 23) + ["art"])
+    flowMotionEvent("public-recovery-words-ready")
+    flowMotionEvent("phrase-close-action-start")
+    tap(identifier: "vault.native.phrase.close")
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+    flowMotionEvent("phrase-closed")
+    awaitFlowMotionRecorderStop(flow: flow)
+  }
+
+  private func runFlowMotionRemoval(flow: String) {
+    awaitFlowMotionRecorder(flow: flow)
+    flowMotionEvent("home-ready")
+    flowMotionEvent("open-settings-action-start")
+    openSettings()
+    flowMotionEvent("remove-wallet-action-start")
+    tap(identifier: "vault.retirement.entry")
+    flowMotionEvent("remove-slide-action-start")
+    slideToApprove(identifier: "vault.retirement.approve")
+    flowMotionEvent("remove-pin-action-start")
+    enterSelectedWalletPIN(expectedPrompt: 1)
+    wait("Wallet removed")
+    flowMotionEvent("wallet-removed")
+    awaitFlowMotionRecorderStop(flow: flow)
+  }
+
+  private func restoreFlowMotionWallet(
+    pin: String,
+    selectTestnet: Bool,
+    recordEvents: Bool = false
+  ) {
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    if recordEvents { flowMotionEvent("second-restore-action-start") }
+    tap(identifier: "vault.setup.restore")
+    wait("Restore wallet")
+    for position in 0..<24 { enterRecoveryWord(position == 23 ? "art" : "abandon") }
+    wait("Check your 24 words")
+    XCTAssertEqual(
+      readNativeWordGrid(expectedPublic: true),
+      [String](repeating: "abandon", count: 23) + ["art"])
+    if recordEvents { flowMotionEvent("second-restore-confirm-action-start") }
+    tap(identifier: "vault.native.recovery.restore")
+    wait("Set a passcode")
+    if recordEvents { flowMotionEvent("second-set-pin-action-start") }
+    enterFlowMotionPIN(pin)
+    wait("Enter it again")
+    if recordEvents { flowMotionEvent("second-repeat-pin-action-start") }
+    enterFlowMotionPIN(pin)
+    waitForFlowMotionHome()
+    if selectTestnet { selectFixtureNetworkAfterWalletReady() }
+  }
+
+  private func lockFlowMotionWallet() {
+    openSettings()
+    tap(identifier: "vault.settings.lock_wallet")
+    wait("Enter passcode")
+  }
+
+  private func waitForFlowMotionHome() {
+    wait(identifier: "vault.screen.home")
+    reveal(identifier: "vault.action.scan_request")
+    XCTAssertTrue(element(identifier: "vault.action.scan_request").isHittable)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+  }
+
+  private func waitForFlowMotionLabelPrefix(_ prefix: String) {
+    let item = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+    XCTAssertTrue(item.waitForExistence(timeout: 15), "Missing flow-motion label prefix: \(prefix)")
+  }
+
+  private func waitForFlowMotionPinResult() -> String {
+    let deadline = Date().addingTimeInterval(30)
+    while Date() < deadline {
+      let countdown = self.app.descendants(matching: .any).matching(
+        NSPredicate(format: "label BEGINSWITH %@", "Try again in ")).firstMatch
+      if countdown.exists { return "delayed" }
+      let zero = self.app.buttons["0"]
+      if zero.exists && zero.isEnabled && zero.isHittable &&
+          !self.element("Opening your wallet…").exists { return "ready" }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    return "stalled"
+  }
+
+  private func awaitFlowMotionRecorder(flow: String) {
+    publishFlowMotionControl("ready", values: ["flow": flow])
+    print("VAULT_FLOW_CAPTURE_READY flow=\(flow) run=\(flowMotionCaptureRunId) " +
+      "uptime=\(ProcessInfo.processInfo.systemUptime)")
+    XCTAssertTrue(waitForFlowMotionControl("go"))
+  }
+
+  private func flowMotionEvent(_ name: String) {
+    flowMotionEventIndex += 1
+    publishFlowMotionControl(
+      String(format: "event-%03d", flowMotionEventIndex), values: ["name": name])
+    print("VAULT_FLOW_CAPTURE_EVENT name=\(name) " +
+      "uptime=\(ProcessInfo.processInfo.systemUptime)")
+  }
+
+  private func awaitFlowMotionRecorderStop(flow: String) {
+    publishFlowMotionControl("stop-ready", values: ["flow": flow])
+    print("VAULT_FLOW_CAPTURE_STOP_READY flow=\(flow) " +
+      "uptime=\(ProcessInfo.processInfo.systemUptime)")
+    XCTAssertTrue(waitForFlowMotionControl("stopped"))
+  }
+
+  private var flowMotionControlDirectory: URL {
+    FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("flow-motion", isDirectory: true)
+      .appendingPathComponent(flowMotionCaptureRunId, isDirectory: true)
+  }
+
+  private func publishFlowMotionControl(
+    _ name: String,
+    values: [String: String]
+  ) {
+    let manager = FileManager.default
+    try! manager.createDirectory(
+      at: flowMotionControlDirectory, withIntermediateDirectories: true)
+    var record = values
+    record["runId"] = flowMotionCaptureRunId
+    record["theme"] = flowMotionCaptureTheme
+    record["simulatorUptime"] = String(ProcessInfo.processInfo.systemUptime)
+    let data = try! JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])
+    try! data.write(
+      to: flowMotionControlDirectory.appendingPathComponent(name + ".json"),
+      options: [.atomic])
+  }
+
+  private func waitForFlowMotionControl(_ name: String) -> Bool {
+    let path = flowMotionControlDirectory.appendingPathComponent(name + ".json").path
+    let deadline = Date().addingTimeInterval(60)
+    while Date() < deadline {
+      if FileManager.default.fileExists(atPath: path) { return true }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    }
+    return false
+  }
+
+  private func enterFlowMotionPIN(_ pin: String) {
+    for digit in pin { app.buttons[String(digit)].tap() }
   }
 
   /// Generated provenance, the native editor, backup challenge, commit,

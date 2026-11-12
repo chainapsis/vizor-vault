@@ -964,7 +964,7 @@ final class NativeBridge {
     let native: IOSRecoveryNative = directNative
     #endif
     weak var presented: IOSRecoveryViewController?
-    let committer = IOSMultiWalletRecoveryCommitter(
+    let concreteCommitter = IOSMultiWalletRecoveryCommitter(
       store: multiWallet, storageOwner: root, worker: rustQueue,
       presentPIN: { purpose, feedback, completion in
         guard let recovery = presented, recovery.viewIfLoaded?.window != nil,
@@ -976,6 +976,11 @@ final class NativeBridge {
         recovery.present(controller, animated: false)
         return controller
       })
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+    let committer: IOSRecoveryCommitter = IOSAppE2E.recoveryCommitter(concreteCommitter)
+    #else
+    let committer: IOSRecoveryCommitter = concreteCommitter
+    #endif
     let controller = IOSRecoveryViewController(mode: mode, native: native,
       committer: committer,
       cleanupFailure: { [recoveryAdmission] in root.block(); recoveryAdmission.latchFault() }) { [weak self] result in

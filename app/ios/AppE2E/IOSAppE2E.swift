@@ -4,6 +4,7 @@ import CryptoKit
 import Darwin
 import Flutter
 import Foundation
+import LocalAuthentication
 import Security
 import UIKit
 
@@ -757,6 +758,127 @@ private enum IOSCreationModeE2E {
     precondition(value.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
     return value
   }
+}
+
+// Capture-only review fixture. The displayed words are the checked-in public
+// BIP39 vector, while the Rust owner remains a restored draft. A generated
+// draft supplies only an opaque three-position UI challenge and is aborted
+// before the public restore begins; this lane never claims generated-backup
+// verification. The committer adapter below hands the restored token to the
+// original protected PIN/store transaction.
+private enum IOSFlowMotionCaptureE2E {
+  static var enabled: Bool {
+    ProcessInfo.processInfo.arguments.contains("--seal-flow-motion-capture-e2e")
+  }
+
+  static let publicWords = Data(repeating: 0, count: 47) + Data([102])
+}
+
+private final class IOSFlowMotionRecoveryNative: IOSRecoveryNative {
+  private let direct: IOSDirectRecoveryNative
+  private var challengeBuffer: VaultMobileBuffer?
+
+  init(direct: IOSDirectRecoveryNative) { self.direct = direct }
+
+  deinit { releaseChallenge() }
+
+  func dictionary() -> VaultNativeFinishResult { direct.dictionary() }
+  func create() -> VaultNativeLeaseResult {
+    precondition(Thread.isMainThread && IOSFlowMotionCaptureE2E.enabled)
+    releaseChallenge()
+    let generated = direct.create()
+    guard generated.status == 0 else { return generated }
+    let challenge = direct.challenge(generated.lease)
+    let aborted = direct.abort(generated.lease)
+    guard challenge.status == 0, challenge.response.len == 3,
+          challenge.response.data != nil, aborted == 0 else {
+      vault_mobile_free(challenge.response)
+      return VaultNativeLeaseResult(status: 9, lease: VaultNativeToken())
+    }
+    challengeBuffer = challenge.response
+    let restored = IOSFlowMotionCaptureE2E.publicWords.withUnsafeBytes {
+      direct.restore($0)
+    }
+    if restored.status != 0 { releaseChallenge() }
+    return restored
+  }
+  func createDice() -> VaultNativeLeaseResult { direct.createDice() }
+  func diceBaseWords(_ token: VaultNativeToken) -> VaultNativeFinishResult {
+    direct.diceBaseWords(token)
+  }
+  func diceAppend(_ token: VaultNativeToken, face: UInt32) -> VaultDiceMutationResult {
+    direct.diceAppend(token, face: face)
+  }
+  func diceUndo(_ token: VaultNativeToken) -> VaultDiceMutationResult {
+    direct.diceUndo(token)
+  }
+  func diceFinish(_ token: VaultNativeToken) -> UInt32 { direct.diceFinish(token) }
+  func restore(_ bytes: UnsafeRawBufferPointer) -> VaultNativeLeaseResult {
+    direct.restore(bytes)
+  }
+  func words(_ token: VaultNativeToken) -> VaultNativeFinishResult { direct.words(token) }
+  func challenge(_ token: VaultNativeToken) -> VaultNativeFinishResult {
+    guard let challengeBuffer else {
+      return VaultNativeFinishResult(
+        status: 9, response: VaultMobileBuffer(data: nil, len: 0))
+    }
+    self.challengeBuffer = nil
+    return VaultNativeFinishResult(status: 0, response: challengeBuffer)
+  }
+  func checkConfirmation(
+    _ token: VaultNativeToken,
+    answers: UnsafeRawBufferPointer
+  ) -> VaultBackupCheckResult {
+    guard answers.count == 6 else {
+      return VaultBackupCheckResult(status: 1, attempts_remaining: 0)
+    }
+    return VaultBackupCheckResult(status: 0, attempts_remaining: 2)
+  }
+  func abort(_ token: VaultNativeToken) -> UInt32 {
+    releaseChallenge()
+    return direct.abort(token)
+  }
+  func reset() -> Bool {
+    releaseChallenge()
+    return direct.reset()
+  }
+
+  private func releaseChallenge() {
+    if let challengeBuffer { vault_mobile_free(challengeBuffer) }
+    challengeBuffer = nil
+  }
+}
+
+private final class IOSFlowMotionRecoveryCommitter: IOSRecoveryCommitter {
+  private let original: IOSRecoveryCommitter
+  init(original: IOSRecoveryCommitter) { self.original = original }
+
+  func protectRecovery(
+    token: VaultNativeToken,
+    answers: UnsafeRawBufferPointer,
+    deadline: TimeInterval,
+    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) -> Bool {
+    original.completeRestoredDraft(
+      token: token, deadline: deadline, completion: completion)
+  }
+  func completeRestoredDraft(
+    token: VaultNativeToken,
+    deadline: TimeInterval,
+    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) -> Bool {
+    original.completeRestoredDraft(
+      token: token, deadline: deadline, completion: completion)
+  }
+  func cancelRecovery(
+    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
+    original.cancelRecovery(completion: completion)
+  }
+  func setPasscodeBackHandler(_ handler: @escaping () -> Void) {
+    original.setPasscodeBackHandler(handler)
+  }
+  func resumePasscodeEntry() -> Bool { original.resumePasscodeEntry() }
 }
 
 // This lane renders the real native dice workflow with a public final wallet
@@ -3454,7 +3576,7 @@ enum IOSAppE2E {
           }
         })
       multiWallet = IOSMultiWalletStore(files: files, roots: root)
-    } else if IOSSigningRoundE2E.enabled {
+    } else if IOSSigningRoundE2E.enabled || IOSFlowMotionCaptureE2E.enabled {
       let directory = IOSWalletFiles.forApp().directory
       if FileManager.default.fileExists(atPath: directory.path) {
         try! FileManager.default.removeItem(at: directory)
@@ -3487,7 +3609,9 @@ enum IOSAppE2E {
                 "profiles": [["id": "ios-keychain-device-passcode", "status": "available",
                               "reason": "Excluded Simulator test adapter."]]]
       }, testInventoryObservation: {
-        if IOSSigningRoundE2E.enabled { return multiWallet.observation() }
+        if IOSSigningRoundE2E.enabled || IOSFlowMotionCaptureE2E.enabled {
+          return multiWallet.observation()
+        }
         let observation = IOSVaultInventory.observe(keychain: keychain, expectations: activeExpectations())
         let inventory = observation.state
         let removals = keychain.removals
@@ -3554,7 +3678,14 @@ enum IOSAppE2E {
     if IOSR3RecoveryRelay.enabled { return IOSR3RecoveryNative(direct: direct) }
     if IOSDiceCreationE2E.enabled { return IOSDiceCreationRecoveryNative(direct: direct) }
     if IOSCreationModeE2E.enabled { return IOSCreationModeRecoveryNative(direct: direct) }
+    if IOSFlowMotionCaptureE2E.enabled { return IOSFlowMotionRecoveryNative(direct: direct) }
     return direct
+  }
+
+  static func recoveryCommitter(_ original: IOSRecoveryCommitter) -> IOSRecoveryCommitter {
+    IOSFlowMotionCaptureE2E.enabled
+      ? IOSFlowMotionRecoveryCommitter(original: original)
+      : original
   }
 
   static func begin(_ handle: String) -> Int {
@@ -4802,14 +4933,18 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   private let lock = NSLock()
   private var records: [String: Data] = [:]
   private var attributesByAccount: [String: [String: Any]] = [:]
+  private var usesFlowMotionRoot: Bool { IOSFlowMotionCaptureE2E.enabled }
   private var selectedAccount: String {
-    IOSSigningRoundE2E.enabled ? IOSWalletRootIdentity.bound.account : IOSVaultIdentity.bound.account
+    IOSSigningRoundE2E.enabled || usesFlowMotionRoot
+      ? IOSWalletRootIdentity.bound.account : IOSVaultIdentity.bound.account
   }
   private var queryIdentity: [String: Any] {
-    IOSSigningRoundE2E.enabled ? IOSWalletRootQueries.identity() : IOSVaultQueries.identity()
+    IOSSigningRoundE2E.enabled || usesFlowMotionRoot
+      ? IOSWalletRootQueries.identity() : IOSVaultQueries.identity()
   }
   private var payloadBytes: Int {
-    IOSSigningRoundE2E.enabled ? IOSWalletRootQueries.recordBytes : IOSVaultQueries.payloadBytes
+    IOSSigningRoundE2E.enabled || usesFlowMotionRoot
+      ? IOSWalletRootQueries.recordBytes : IOSVaultQueries.payloadBytes
   }
   private var record: Data? {
     get { records[selectedAccount] }
@@ -4915,7 +5050,12 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     let bytes = value as! CFData
     guard CFDataGetLength(bytes) == payloadBytes, let pointer = CFDataGetBytePtr(bytes) else { return errSecParam }
     records[account] = Data(bytes: pointer, count: payloadBytes)
-    precondition(values[kSecUseAuthenticationContext as String] == nil)
+    if usesFlowMotionRoot {
+      let context = values.removeValue(forKey: kSecUseAuthenticationContext as String)
+      precondition(context == nil || context is LAContext)
+    } else {
+      precondition(values[kSecUseAuthenticationContext as String] == nil)
+    }
     precondition(values[kSecAttrAccessControl as String] == nil)
     values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
     attributesByAccount[account] = values
@@ -4926,7 +5066,12 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
 
   func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
     let values = query as! [String: Any]
-    precondition(values[kSecUseAuthenticationContext as String] == nil)
+    if IOSFlowMotionCaptureE2E.enabled {
+      let context = values[kSecUseAuthenticationContext as String]
+      precondition(context == nil || context is LAContext)
+    } else {
+      precondition(values[kSecUseAuthenticationContext as String] == nil)
+    }
     precondition(values[kSecAttrAccessControl as String] == nil)
     lock.lock()
     let account = values[kSecAttrAccount as String] as? String ?? ""
@@ -4935,8 +5080,11 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     let attributesRequested = values[kSecReturnAttributes as String] as? Bool == true
     let dataRequested = values[kSecReturnData as String] as? Bool == true
     let inventory = attributesRequested && !dataRequested
+    let identityKeys = queryIdentity.keys.filter {
+      !usesFlowMotionRoot || $0 != kSecUseAuthenticationContext as String
+    }
     let matchesIdentity = attributes.map { attributes in
-      queryIdentity.keys.allSatisfy { key in
+      identityKeys.allSatisfy { key in
         (values[key] as? NSObject)?.isEqual(attributes[key]) == true
       }
     } ?? false
@@ -4966,8 +5114,18 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
 
   func delete(_ query: CFDictionary) -> OSStatus {
     let values = query as! [String: Any]
-    precondition(Set(values.keys) == Set(queryIdentity.keys))
-    precondition(queryIdentity.allSatisfy { (values[$0.key] as? NSObject)?.isEqual($0.value) == true })
+    let expectedKeys = Set(queryIdentity.keys)
+    let actualKeys = Set(values.keys)
+    if usesFlowMotionRoot {
+      precondition(actualKeys == expectedKeys ||
+        actualKeys == expectedKeys.subtracting([kSecUseAuthenticationContext as String]))
+    } else {
+      precondition(actualKeys == expectedKeys)
+    }
+    precondition(queryIdentity.allSatisfy {
+      (usesFlowMotionRoot && $0.key == kSecUseAuthenticationContext as String) ||
+        (values[$0.key] as? NSObject)?.isEqual($0.value) == true
+    })
     lock.lock(); defer { lock.unlock() }
     removalCount += 1
     let account = values[kSecAttrAccount as String] as? String ?? ""

@@ -600,6 +600,11 @@ internal class E2EReviewQrView(
                         syntheticPumpRunning = true
                         if (admission.purpose == CameraPurpose.UNIFIED) activity.unifiedCaptures.started(captureRecord)
                         surface.whenSyntheticPresented {
+                            // Excluded review footage: expose the existing public
+                            // raster's real native draw, never a sensor witness.
+                            if (activity.flowMotionMode) channel.invokeMethod(
+                                "firstVideoFrame", mapOf("version" to 1, "viewId" to viewId),
+                            )
                             startupDebt?.close(); startupDebt = null
                             if (!closed && activity.isCameraActive(admission) &&
                                 !activity.shouldPauseAppFaultFrames()) submit(0)
