@@ -606,6 +606,57 @@ void main() {
     expect(rig.vault.capacityReads, 1);
   });
 
+  test(
+    'foreground transfer failure directly revokes native addition authority',
+    () async {
+      await rig.app.refreshInventory();
+      await rig.app.addWallet();
+      rig.vault.onBeginAddition = () async =>
+          throw const NativeFailure('vault_inactive');
+      await rig.app.begin();
+      expect(rig.vault.walletLocks, 1);
+      expect(rig.app.walletEntryState, WalletEntryState.closed);
+      expect(rig.app.hasWalletAdditionRoute, isFalse);
+      expect(rig.recovery.calls, isEmpty);
+    },
+  );
+
+  test('capacity failure after transfer revokes authority before reporting storage failure', () async {
+    await rig.app.refreshInventory();
+    await rig.app.addWallet();
+    await rig.app.begin();
+    await rig.app.goBack();
+    expect(rig.app.walletEntryState, WalletEntryState.adding);
+    rig.vault.onCapacityReached = () async =>
+        throw const NativeFailure('vault_inventory_unavailable');
+    await rig.app.begin();
+    expect(rig.vault.walletLocks, 1);
+    expect(rig.app.walletEntryState, WalletEntryState.closed);
+    expect(rig.app.hasWalletAdditionRoute, isFalse);
+    expect(rig.app.stage, AppStage.storageBlocked);
+    expect(rig.recovery.calls, isEmpty);
+  });
+
+  for (final code in ['vault_busy', 'vault_inactive']) {
+    test(
+      'transient capacity $code before transfer leaves Welcome retryable',
+      () async {
+        await rig.app.refreshInventory();
+        await rig.app.addWallet();
+        rig.vault.onCapacityReached = () async => throw NativeFailure(code);
+        await rig.app.begin();
+        expect(rig.app.stage, AppStage.welcome);
+        expect(rig.app.walletEntryState, WalletEntryState.opened);
+        expect(rig.vault.walletAdditions, 0);
+        expect(rig.vault.walletLocks, 0);
+        rig.vault.onCapacityReached = null;
+        await rig.app.begin();
+        expect(rig.app.stage, AppStage.checklist);
+        expect(rig.vault.walletAdditions, 1);
+      },
+    );
+  }
+
   test('adding Welcome Back waits for numeric entry without exposing a former wallet', () async {
     await rig.app.refreshInventory();
     await rig.app.addWallet();

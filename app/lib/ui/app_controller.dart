@@ -1466,17 +1466,7 @@ class AppController extends ChangeNotifier {
       return !_additionCancelRequested;
     } catch (_) {
       if (current()) {
-        _retireWalletPresentation();
-        _walletLockPending = true;
-        _inventoryRequiresAuthentication = true;
-        recoveryMessage = AppMessage.custodyCleanupUncertain;
-        _dispatch(AppEvent.storageFault);
-        if (!_active) {
-          _pendingInventory = (
-            reason: _InventoryReason.coldEntry,
-            authenticate: false,
-          );
-        }
+        await _revokeFailedSetupAddition();
       }
       return false;
     } finally {
@@ -1487,6 +1477,31 @@ class AppController extends ChangeNotifier {
         await _lockAndEnterWallet();
       }
       if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<void> _revokeFailedSetupAddition() async {
+    // The transfer may have succeeded before its result became unavailable.
+    // Revoke the native one-use authority now, under the existing operation,
+    // rather than relying on a later Flutter lifecycle or retry to issue Lock.
+    var locked = false;
+    try {
+      await _vault.lockWallet();
+      locked = true;
+    } catch (_) {
+      // Preserve a lock fence when the native cleanup ACK is unavailable.
+    }
+    if (_disposed) return;
+    _retireWalletPresentation();
+    _walletLockPending = !locked;
+    _inventoryRequiresAuthentication = true;
+    recoveryMessage = AppMessage.custodyCleanupUncertain;
+    _dispatch(AppEvent.storageFault);
+    if (!_active) {
+      _pendingInventory = (
+        reason: _InventoryReason.coldEntry,
+        authenticate: false,
+      );
     }
   }
 
@@ -3532,7 +3547,23 @@ class AppController extends ChangeNotifier {
         stage == AppStage.welcome;
     if (!current) return false;
     if (failure != null) {
-      _dispatch(AppEvent.storageFault, from: route);
+      if (_walletEntryState == WalletEntryState.adding) {
+        final lease = _beginOperation(PrivateOperationKind.walletLock);
+        if (lease == null) return false;
+        try {
+          await _revokeFailedSetupAddition();
+        } finally {
+          _settleOperation(lease, PrivateCloseOutcome.released);
+        }
+      } else if (failure is NativeFailure &&
+          NativeFailureInfo(failure).deferred) {
+        // No transfer happened: temporary non-admission leaves the same open
+        // selection on Welcome, so a deliberate button press may retry.
+        return false;
+      } else {
+        _additionWelcome = false;
+        _dispatch(AppEvent.storageFault, from: route);
+      }
       notifyListeners();
       return false;
     }
