@@ -810,6 +810,7 @@ final class NativeBridge {
   var testMultiWalletBackgroundLockDidFinish: (() -> Void)?
   var testMultiWalletRetirementRenderDidAccept: ((Int64) -> Void)?
   var testBeforeWalletAdditionTransfer: (() -> Void)?
+  var testAfterWalletAdditionTransfer: (() -> Void)?
   var testMultiWalletBackgroundLockDeadline: (() -> TimeInterval)?
   var testUnifiedSelectedCleanupObserver: ((IOSUnifiedScanCommand.Selection, String, Bool) -> Void)?
   init(testVault: IOSVaultCoordinator, admission: IOSRustAdmission,
@@ -3250,8 +3251,11 @@ final class NativeBridge {
                   isCurrent()
                 })
               }
-              if case .failure = transfer, isCurrent() {
-                do { try self.multiWallet.lockUntilSettled(current: isCurrent) }
+              #if DEBUG
+              self.testAfterWalletAdditionTransfer?()
+              #endif
+              if case .failure = transfer {
+                do { try self.multiWallet.lockUntilSettled() }
                 catch { transfer = .failure(IOSVaultFailure.storage) }
               }
               DispatchQueue.main.async {
@@ -3260,6 +3264,29 @@ final class NativeBridge {
                 if case .failure(let error) = transfer,
                    (error as? IOSVaultFailure) == .storage {
                   root.block()
+                }
+                if case .success = transfer, !deliveredCurrent {
+                  self.rustQueue.async {
+                    let revokeFailure: IOSVaultFailure?
+                    do {
+                      try self.multiWallet.lockUntilSettled()
+                      revokeFailure = nil
+                    } catch {
+                      revokeFailure = .storage
+                    }
+                    DispatchQueue.main.async {
+                      if revokeFailure == .storage { root.block() }
+                      use.close(); root.close()
+                      if let revokeFailure {
+                        result(Self.flutterError(code: revokeFailure.channelCode,
+                          message: "Wallet lock did not complete."))
+                      } else {
+                        result(Self.flutterError(code: "vault_inactive",
+                          message: "Recovery was interrupted."))
+                      }
+                    }
+                  }
+                  return
                 }
                 use.close(); root.close()
                 switch transfer {
