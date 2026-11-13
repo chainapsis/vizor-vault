@@ -4684,7 +4684,11 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.settings.add_wallet")
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     flowMotionEvent("addition-welcome-open")
-    tap(identifier: "vault.action.back")
+    // Welcome exposes its existing public Back button without a task-row ID.
+    let welcomeBack = app.buttons.matching(NSPredicate(format: "label == %@", "Back"))
+    XCTAssertEqual(welcomeBack.count, 1)
+    XCTAssertTrue(welcomeBack.firstMatch.isHittable)
+    welcomeBack.firstMatch.tap()
     waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
     flowMotionEvent("addition-back-kept-settings")
     tap(identifier: "vault.settings.add_wallet")
