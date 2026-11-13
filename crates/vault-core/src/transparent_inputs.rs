@@ -28,6 +28,13 @@ const SIGHASH_ALL: u8 = 1;
 const ACCOUNT_INDEX: u32 = 0;
 const HARDENED: u32 = 1 << 31;
 
+fn fixed_account_pubkey_encoding(encoded: Vec<u8>) -> [u8; 65] {
+    encoded.try_into().unwrap_or_else(|_| {
+        // A serializer contract failure must not format its public viewing-key bytes.
+        panic!("transparent account public keys have a fixed encoding")
+    })
+}
+
 /// Public transparent account material authenticated with the ordinary account.
 #[derive(Clone)]
 pub struct TransparentAccountContext {
@@ -75,10 +82,7 @@ impl TransparentAccountContext {
     }
 
     pub fn serialized_account_pubkey(&self) -> [u8; 65] {
-        self.account_pubkey
-            .serialize()
-            .try_into()
-            .expect("transparent account public keys have a fixed encoding")
+        fixed_account_pubkey_encoding(self.account_pubkey.serialize())
     }
 
     /// Verifies that this retained public context belongs to the freshly
@@ -789,6 +793,22 @@ pub(crate) fn with_public_fixture_internal_change_output(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_public_key_encoding_never_enters_a_panic_payload() {
+        let result = std::panic::catch_unwind(|| fixed_account_pubkey_encoding(vec![0x5a; 64]));
+        let payload = result.expect_err("the serializer length contract must remain strict");
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied());
+        assert_eq!(
+            message,
+            Some("transparent account public keys have a fixed encoding")
+        );
+        assert_eq!(fixed_account_pubkey_encoding(vec![0x5a; 65]), [0x5a; 65]);
+    }
+
     #[cfg(feature = "native-vault")]
     use pczt::roles::redactor::Redactor;
 
