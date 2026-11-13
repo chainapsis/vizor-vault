@@ -284,6 +284,13 @@ class MultiWalletInstrumentation : Instrumentation() {
             val fixtureRoot = activity.testRoot
             var response: ByteArray? = null
             try {
+                // Activity creation precedes Flutter's first storage observation.
+                // Wait for that public read to release its gate before setup.
+                step = "actual-keystore-initial-inventory"
+                awaitCondition("actual-keystore-initial-inventory") {
+                    activity.lastInventoryState == VaultInventoryState.EMPTY
+                }
+                waitForIdleSync()
                 step = "actual-keystore-public-restore-entry"
                 var launchState = JSONObject()
                 runOnMainSync {
