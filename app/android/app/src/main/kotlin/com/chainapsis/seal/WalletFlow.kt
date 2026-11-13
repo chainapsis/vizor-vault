@@ -82,7 +82,8 @@ internal class AndroidWalletFlow(
         var step = kind
         val next = WalletPasscodeOverlay(activity, screen, { pin, reply ->
             val submittedStep = step
-            coordinator.walletAction(submittedStep, pin, authorization) { result ->
+            coordinator.walletAction(submittedStep, pin, authorization,
+                concealExpired = { overlay?.interrupt(VaultFailure(VaultFailureCode.EXPIRED)) }) { result ->
                 val packet = result.getOrNull()
                 if (packet == null) {
                     reply(

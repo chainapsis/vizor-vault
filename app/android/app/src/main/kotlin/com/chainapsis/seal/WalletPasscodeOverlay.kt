@@ -636,18 +636,19 @@ internal class WalletPasscodeOverlay(
             IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
 
-    override fun close() {
+    override fun close() = interrupt(VaultFailure(
+        VaultFailureCode.CANCELLED, cancelledByUser = cancelledByUser,
+    ))
+
+    fun interrupt(failure: VaultFailure) {
         if (!active) return
-        active =
-            false
+        active = false
         conceal()
         handler.removeCallbacks(tick)
         cancelAccepted { cleanup ->
             handler.post {
                 finish(
-                    if (cleanup.isSuccess) Result.failure(VaultFailure(
-                        VaultFailureCode.CANCELLED, cancelledByUser = cancelledByUser,
-                    )) else Result.failure(
+                    if (cleanup.isSuccess) Result.failure(failure) else Result.failure(
                         VaultFailure(VaultFailureCode.STORAGE)
                     )
                 )

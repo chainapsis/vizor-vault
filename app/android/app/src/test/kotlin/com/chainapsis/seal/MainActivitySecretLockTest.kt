@@ -208,6 +208,76 @@ class MainActivitySecretLockTest {
         }
     }
 
+    @Test fun walletFlowExpiryConcealsTheRealPinBeforeAStalledWorkerCanDrain() {
+        val f = Fixture()
+        val gate = AndroidVaultStorageGate()
+        val owner = gate.reserveOwner()
+        var preparedClosed = 0
+        var completions = 0
+        var outcome: Result<AndroidWalletFlowOutcome>? = null
+        var latePacket: ByteArray? = null
+        val store = Proxy.newProxyInstance(VaultProtectedStore::class.java.classLoader,
+            arrayOf(VaultProtectedStore::class.java)) { _, method, _ ->
+            check(method.name == "prepareWalletAction")
+            object : VaultProtectedRead {
+                override val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
+                    ticket: AndroidVaultLifetime.Ticket): ByteArray =
+                    ByteBuffer.allocate(44).putInt(0).putLong(0).put(ByteArray(32)).array()
+                        .also { latePacket = it }
+                override fun close() { preparedClosed++ }
+            }
+        } as VaultProtectedStore
+        val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+            arrayOf(VaultNativeSessions::class.java)) { _, method, _ ->
+            check(method.name == "beginPassphraseClose")
+            ByteBuffer.allocate(36).putInt(15).array()
+        } as VaultNativeSessions
+        val coordinator = AndroidVaultCoordinator({ store }, AndroidRustAdmission(), f.scheduler,
+            sessions, { owner }, {}, nativeAccess = SyntheticVaultNative())
+        val flow = AndroidWalletFlow(f.activity, coordinator, java.util.concurrent.Executor { it.run() }, 1) {
+            outcome = it
+            completions++
+        }
+        try {
+            coordinator.resume()
+            flow.present()
+            val content = f.activity.findViewById<ViewGroup>(android.R.id.content)
+            val pin = descendants(content).filterIsInstance<WalletPasscodeOverlay>().single()
+            for (digit in 1..6) descendants(pin).filterIsInstance<android.widget.Button>()
+                .single { it.text.toString() == digit.toString() }.performClick()
+            assertTrue(pin.blocksUserBack)
+            // Finish preparation, then deliberately leave the read queued behind a stalled worker.
+            f.scheduler.workers.removeFirst()()
+            while (f.scheduler.mains.isNotEmpty()) f.scheduler.mains.removeFirst()()
+            assertEquals(1, f.scheduler.workers.size)
+            val timeout = f.scheduler.timers.single { !it.closed }
+            f.scheduler.clock = timeout.due
+            timeout.close()
+            timeout.body()
+
+            assertEquals("Expiry must conceal on main without waiting for the worker", View.INVISIBLE, pin.visibility)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, pin.importantForAccessibility)
+            assertEquals(0, preparedClosed)
+            assertEquals(0, completions)
+            assertTrue(coordinator.isBusy)
+            assertNull(gate.observationTicket())
+
+            // Only the exact queued worker and its cleanup may release custody and deliver a terminal result.
+            repeat(4) {
+                f.scheduler.drain()
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            }
+            assertEquals(1, preparedClosed)
+            assertEquals(1, completions)
+            assertEquals(VaultFailureCode.EXPIRED, (outcome!!.exceptionOrNull() as VaultFailure).code)
+            assertTrue(checkNotNull(latePacket).all { it == 0.toByte() })
+            assertNull(pin.parent)
+            assertFalse(coordinator.isBusy)
+            assertFalse(coordinator.hasCleanupFault)
+        } finally { flow.close(); owner.close() }
+    }
+
     @Test fun screenOffRetiresSelectedContextEvenWithoutAnActiveCredentialTicket() {
         val f = Fixture()
         assertFalse(f.coordinator.isBusy)

@@ -436,7 +436,12 @@ internal class AndroidVaultCoordinator(
             val passcodeRetry: (VaultFailureCode, () -> Boolean) -> Unit,
         ) : Intent
         class Presentation(val name:ByteArray,val avatar:Int,val session:ByteArray):Intent
-        class Wallet(val kind:Int,val passcode:ByteArray,val authorization:ByteArray):Intent
+        class Wallet(
+            val kind: Int,
+            val passcode: ByteArray,
+            val authorization: ByteArray,
+            val concealExpired: () -> Unit,
+        ) : Intent
         class NetworkEntry(val token: ByteArray) : Intent
         class AccountExport(
             val id: String,
@@ -804,12 +809,18 @@ internal class AndroidVaultCoordinator(
         if(name.size>128||avatar !in 0..15||session.size!=8){completion(Result.failure(VaultFailure(VaultFailureCode.INVALID_INPUT)));return false}
         return start(Intent.Presentation(name.copyOf(),avatar,session.copyOf()),completion)
     }
-    fun walletAction(kind:Int,passcode:ByteArray,authorization:ByteArray=ByteArray(0),completion:(Result<ByteArray?>)->Unit):Boolean {
+    fun walletAction(
+        kind: Int,
+        passcode: ByteArray,
+        authorization: ByteArray = ByteArray(0),
+        concealExpired: () -> Unit = {},
+        completion: (Result<ByteArray?>) -> Unit,
+    ): Boolean {
         scheduler.requireMain()
         if(kind !in setOf(1,3,4,5) || passcode.size!=6 || passcode.any{it.toInt() !in 48..57}){
             completion(Result.failure(VaultFailure(VaultFailureCode.INVALID_INPUT)));return false
         }
-        return start(Intent.Wallet(kind,passcode.copyOf(),authorization.copyOf()),completion)
+        return start(Intent.Wallet(kind,passcode.copyOf(),authorization.copyOf(),concealExpired),completion)
     }
 
     fun viewingInventoryFailure(): VaultFailureCode? =
@@ -1640,6 +1651,11 @@ internal class AndroidVaultCoordinator(
         if (operation !== current) return
         val protectedAction = current.intent !is Intent.AccountExport
         retire(current, VaultFailure(VaultFailureCode.EXPIRED))
+        // Revoke first. Conceal on main even if the exact worker and its
+        // custody cleanup cannot drain yet; never release that custody early.
+        (current.intent as? Intent.Wallet)?.let { intent ->
+            if (runCatching(intent.concealExpired).isFailure) cleanupFault = true
+        }
         if (protectedAction) retireForInactivity()
     }
 
