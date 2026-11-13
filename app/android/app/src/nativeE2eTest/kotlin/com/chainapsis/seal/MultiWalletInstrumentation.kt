@@ -48,7 +48,7 @@ class MultiWalletInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         requestedCase = arguments?.getString("case") ?: "all"
-        check(requestedCase in setOf("all", "native-flow", "keystore-policy", "actual-keystore-flow"))
+        check(requestedCase in setOf("all", "native-flow", "keystore-policy", "actual-keystore-flow", "temporary-cleanup"))
         start()
     }
 
@@ -61,6 +61,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 "multi-wallet-phase3-${System.nanoTime()}"
             ).apply { mkdirs() }
             when (requestedCase) {
+                "temporary-cleanup" -> actualFilesystemTemporaryCleanup()
                 "keystore-policy" -> realKeyStorePolicy()
                 "actual-keystore-flow" -> actualKeystoreFlow()
                 else -> nativeFlow()
@@ -269,7 +270,38 @@ class MultiWalletInstrumentation : Instrumentation() {
         key.authenticationTypes == 1 && key.authenticationValiditySeconds in setOf(-1, 0) &&
         key.hardwareAuthentication && !key.onBodyReuse
 
+    private fun actualFilesystemTemporaryCleanup() {
+        record("actual-filesystem-abandoned-wallet-temporary-cleanup") {
+            val directory = location.toPath().resolve("temporary-cleanup")
+            Files.createDirectory(directory)
+            android.system.Os.chmod(directory.toString(), 0x1c0)
+            val committed = mapOf(
+                "wallets.bin" to ByteArray(1652) { 0x51 },
+                "attempts.bin" to ByteArray(128) { 0x52 },
+                "root.bin" to ByteArray(103) { 0x53 },
+                "root.prepare" to ByteArray(25) { 0x54 },
+            )
+            committed.forEach { (name, bytes) ->
+                val path = directory.resolve(name)
+                Files.write(path, bytes)
+                android.system.Os.chmod(path.toString(), 0x180)
+            }
+            val files = AndroidWalletFiles(directory)
+            val temporary = directory.resolve(".wallet-12345678-1234-1234-1234-123456789abc.tmp")
+            for (size in listOf(0, 1, 128, 1652)) {
+                Files.write(temporary, ByteArray(size) { 0x5a })
+                android.system.Os.chmod(temporary.toString(), 0x180)
+                files.removeAbandonedTemporaries()
+                check(!Files.exists(temporary))
+                committed.forEach { (name, bytes) ->
+                    check(Files.readAllBytes(directory.resolve(name)).contentEquals(bytes))
+                }
+            }
+        }
+    }
+
     private fun actualKeystoreFlow() {
+        actualFilesystemTemporaryCleanup()
         record("actual-android-keystore-create-lock-unlock-sign") {
             check(WalletNative.lock())
             check(NativeBridge.signerNetwork() == 1) { "A cold process must start Mainnet" }
