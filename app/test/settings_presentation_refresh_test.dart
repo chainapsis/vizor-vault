@@ -402,7 +402,12 @@ void main() {
           await tester.pump(const Duration(milliseconds: 16));
           expect(app.accountNames.busy, isFalse);
           expect(app.accountPresentationRefreshing, isTrue);
-          expect(app.accountNameAvailable, isFalse);
+          expect(
+            app.accountNameAvailable,
+            isTrue,
+            reason: 'same-wallet reread retains the previously confirmed name',
+          );
+          expect(app.accountDisplayName.customLabel, 'Travel');
         }
         pending.complete(null);
         await refresh;

@@ -33,27 +33,32 @@ void main() {
       expect(rig.app.hasLockedVault, isFalse);
     },
   );
-  testWidgets('adding Welcome has Back and returns to numeric entry', (
-    tester,
-  ) async {
-    final rig = RetirementRig();
-    addTearDown(rig.dispose);
-    await rig.app.refreshInventory();
-    await rig.app.addWallet();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: ProductShell(controller: rig.app),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.byTooltip('Back'), findsOneWidget);
-    rig.vault.onEntry = () async => const VaultEntryCancelled();
-    await tester.tap(find.byTooltip('Back'));
-    await tester.pumpAndSettle();
-    expect(rig.app.walletEntryState, WalletEntryState.closed);
-    expect(rig.app.hasLockedVault, isFalse);
-  });
+  testWidgets(
+    'untouched adding Welcome has Back and returns to the opened Settings',
+    (tester) async {
+      final rig = RetirementRig();
+      addTearDown(rig.dispose);
+      await rig.app.refreshInventory();
+      await rig.app.addWallet();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: rig.app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Back'), findsOneWidget);
+      rig.vault.onEntry = () async => const VaultEntryCancelled();
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(rig.app.walletEntryState, WalletEntryState.opened);
+      expect(rig.app.hasLockedVault, isTrue);
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.section, AppSection.settings);
+      expect(rig.vault.walletLocks, 0);
+      expect(rig.vault.authenticatedInspections, 1);
+    },
+  );
   testWidgets('wallet status screens have only approved copy and actions', (
     tester,
   ) async {

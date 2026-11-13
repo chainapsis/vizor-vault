@@ -229,7 +229,11 @@ void main() {
       expect(find.text('Couldn’t load. Tap to retry.'), findsOneWidget);
       await tester.tap(vaultControl(VaultSemanticIds.actionBack));
       await pumpProductFrames(tester);
-      expect(find.text('Account 0'), findsOneWidget);
+      expect(
+        find.text('Account 0'),
+        findsNothing,
+        reason: 'an unconfirmed name stays blank until a fresh native read',
+      );
       expect(find.textContaining('Main'), findsNothing);
       expect(find.textContaining(attempted), findsNothing);
 
