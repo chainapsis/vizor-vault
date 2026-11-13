@@ -543,6 +543,25 @@ void main() {
   );
 
   test(
+    'guide return retains identity until delayed presentation settles',
+    () async {
+      avatars.stored = AccountAvatar.profile03;
+      await app.refreshInventory();
+      app.openRecoveryGuide();
+      app.openRetirement();
+      await app.closeRetirement();
+      final name = Completer<AccountDisplayName?>();
+      names.onLoad = () => name.future;
+      final closing = app.closeRecoveryGuide();
+      await settleUntil(() => names.loads == 2);
+      expect(app.homeAccountLabel, 'Main');
+      expect(app.homeAvatarReady, isTrue);
+      name.complete(AccountDisplayName.fromLocalInput('Main'));
+      await closing;
+    },
+  );
+
+  test(
     'failed same-wallet name reread keeps the confirmed Home name',
     () async {
       await app.refreshInventory();

@@ -3165,7 +3165,10 @@ class AppController extends ChangeNotifier {
     _retirementOrigin = stage;
     ++_navigationEpoch;
     ++_inventoryEpoch;
-    _invalidateAccountName();
+    _invalidateAccountName(
+      preserveHomePresentation: true,
+      preserveAvatarPresentation: true,
+    );
     // Public intent and cancellation must preserve eligible late custody faults.
     // Their generations change only after verified removal and a fresh empty read.
     retirementMessage = null;
