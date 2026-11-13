@@ -282,6 +282,15 @@ internal class AndroidRecoveryOverlay(
                     id = R.id.vault_native_recovery_dice_face
                     contentDescription = resources.nativeFormat(R.string.native_recovery_dice_face, face)
                 }.also(diceFaceControls::add)
+                SensitiveAccessibility.protect(
+                    key,
+                    nodeDescription = { resources.nativeFormat(R.string.native_recovery_dice_face, face) },
+                    eventDescription = {
+                        resources.nativeFormat(R.string.native_recovery_dice_count,
+                            session.diceCount, AndroidRecoverySession.MIN_DICE_ROLLS)
+                    },
+                    suppressActivationEvents = true,
+                )
                 row.addView(key, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
                     marginStart = dp(4); marginEnd = dp(4)
                 })

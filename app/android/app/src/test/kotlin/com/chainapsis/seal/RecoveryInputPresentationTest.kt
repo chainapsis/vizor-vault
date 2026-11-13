@@ -498,6 +498,112 @@ class RecoveryInputPresentationTest {
         }
     }
 
+    @Test @Config(sdk = [33])
+    fun walletDigitActivationNeverPublishesThePressedSourceButTalkBackStillEntersDigits() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = activityController.get()
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        val manager = activity.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+        shadowOf(manager).setEnabled(true)
+        val overlay = WalletPasscodeOverlay(activity, WalletPasscodePurpose.UNLOCK,
+            { _, _ -> error("One digit must not authorize anything") },
+            { done -> done(Result.success(Unit)) }, {})
+        try {
+            overlay.present(parent)
+            val key = descendants(overlay).filterIsInstance<Button>().single { it.text.toString() == "1" }
+            val emitted = mutableListOf<Int>()
+            (key.parent as ViewGroup).accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onRequestSendAccessibilityEvent(host: ViewGroup, child: View,
+                    event: android.view.accessibility.AccessibilityEvent): Boolean {
+                    if (child === key) emitted.add(event.eventType)
+                    return false
+                }
+            }
+            key.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
+            assertEquals(listOf(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED), emitted)
+            emitted.clear()
+            listOf(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED,
+                android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED,
+                android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SELECTED).forEach { type ->
+                    key.sendAccessibilityEvent(type)
+                    val unchecked = android.view.accessibility.AccessibilityEvent.obtain(type)
+                    key.accessibilityDelegate.sendAccessibilityEventUnchecked(key, unchecked)
+                    unchecked.recycle()
+                }
+            assertTrue("Activation events still identify the digit through their source node", emitted.isEmpty())
+            assertEquals("1", key.createAccessibilityNodeInfo().contentDescription)
+            assertTrue(key.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null))
+            assertTrue(emitted.none { it == android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED })
+            val count = descendants(overlay).single {
+                it.contentDescription?.toString() == activity.getString(R.string.native_wallet_digits_entered, 1)
+            }
+            assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, count.accessibilityLiveRegion)
+        } finally {
+            overlay.close()
+            shadowOf(Looper.getMainLooper()).idle()
+            activityController.pause().stop().destroy()
+            check(fonts.delete())
+        }
+    }
+
+    @Test @Config(sdk = [33])
+    fun diceDigitActivationNeverPublishesItsSourceAndCountRemainsReadable() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = activityController.get()
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+        val native = SyntheticRecoveryNative()
+        val session = AndroidRecoverySession(native, SystemClock::elapsedRealtime, AndroidRecoverySession.Mode.CREATE_DICE)
+        session.finishDiceBasePreview()
+        val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
+            RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+                arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
+            { error("No custody owner") }, {})
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        shadowOf(activity.getSystemService(android.view.accessibility.AccessibilityManager::class.java)).setEnabled(true)
+        val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator) {}
+        try {
+            overlay.present(parent)
+            val key = descendants(overlay).filterIsInstance<Button>().single { it.text.toString() == "3" }
+            val emitted = mutableListOf<Int>()
+            (key.parent as ViewGroup).accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onRequestSendAccessibilityEvent(host: ViewGroup, child: View,
+                    event: android.view.accessibility.AccessibilityEvent): Boolean {
+                    if (child === key) emitted.add(event.eventType)
+                    return false
+                }
+            }
+            listOf(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED,
+                android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED,
+                android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SELECTED).forEach { type ->
+                    key.sendAccessibilityEvent(type)
+                    val unchecked = android.view.accessibility.AccessibilityEvent.obtain(type)
+                    key.accessibilityDelegate.sendAccessibilityEventUnchecked(key, unchecked)
+                    unchecked.recycle()
+                }
+            assertTrue("Dice activation events still identify the roll through their source node", emitted.isEmpty())
+            assertTrue(key.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null))
+            assertEquals(1, session.diceCount)
+            assertEquals(activity.resources.nativeFormat(R.string.native_recovery_dice_face, 3),
+                key.createAccessibilityNodeInfo().contentDescription)
+            assertTrue(emitted.none { it == android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED })
+            assertTrue(descendants(overlay).filterIsInstance<TextView>().any {
+                it.text.toString() == activity.resources.nativeFormat(R.string.native_recovery_dice_count,
+                    1, AndroidRecoverySession.MIN_DICE_ROLLS)
+            })
+        } finally {
+            overlay.close()
+            activityController.pause().stop().destroy()
+            check(fonts.delete())
+        }
+    }
+
     @Test fun unlockHasNoCloseWhileDeleteUsesBackAndTheCanonicalDefaultLabel() {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = activityController.get()

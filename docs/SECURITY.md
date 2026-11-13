@@ -523,3 +523,18 @@ pass in each desktop and mobile lane. This records bounded remediation evidence,
 not complete companion, runtime, final-artifact, release or physical audit closure.
 
 Reports distinguish core tests, mock or host QR tests, Flutter builds, Android builds, iOS builds, Android Keystore security levels, iOS Keychain and LocalAuthentication behavior, real camera QR behavior, Vizor test-chain broadcast, platform-specific offline updates, and independent build comparison. Mock cryptography, a simulator or emulator, a source manifest or entitlement file, or one successful example cannot be promoted into evidence for another layer. The offline signer makes no production-readiness or real-funds claim before an independent security review and a separate delivery agreement.
+
+## Android numeric accessibility events
+
+Passcode and dice keys suppress app-generated click, input-focus and selection
+events, including unchecked dispatch: removing an event's text alone leaves
+its source node identifying the pressed key. Static key labels and accessibility
+exploration focus remain available to TalkBack; separate polite count feedback
+reports entered digits or roll count without their values. This reduces passive
+activation transcripts, especially on API 30–33. It is not a trusted input path.
+An enabled service can still query or invoke exposed nodes, and during TalkBack
+exploration it can observe accessibility-focus events. API 34+ sensitive-data
+filtering still admits services that declare themselves accessibility tools.
+Screen observers, spoken output and a compromised OS remain residual risks;
+the app neither detects nor blocks accessibility services. The native keys retain
+the existing [Android sensitive-data marking](https://developer.android.com/reference/android/view/View#setAccessibilityDataSensitive(int)).

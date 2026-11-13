@@ -17,8 +17,9 @@ internal object SensitiveAccessibility {
         view: View,
         nodeDescription: () -> String,
         eventDescription: () -> String,
+        suppressActivationEvents: Boolean = false,
     ) {
-        view.accessibilityDelegate = SecretDelegate(nodeDescription, eventDescription)
+        view.accessibilityDelegate = SecretDelegate(nodeDescription, eventDescription, suppressActivationEvents)
         if (Build.VERSION.SDK_INT >= 34) {
             // Android 14 filters sensitive nodes/events to services declared as
             // accessibility tools. Older releases have no equivalent OS trust
@@ -30,7 +31,19 @@ internal object SensitiveAccessibility {
     private class SecretDelegate(
         private val nodeDescription: () -> String,
         private val eventDescription: () -> String,
+        private val suppressActivationEvents: Boolean,
     ) : View.AccessibilityDelegate() {
+        private fun blocks(type: Int): Boolean = suppressActivationEvents &&
+            (type == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+                type == AccessibilityEvent.TYPE_VIEW_FOCUSED ||
+                type == AccessibilityEvent.TYPE_VIEW_SELECTED)
+
+        override fun sendAccessibilityEvent(host: View, eventType: Int) {
+            // Redacting text is insufficient: the event source still identifies
+            // the static digit node. Keep accessibility exploration focus usable.
+            if (!blocks(eventType)) super.sendAccessibilityEvent(host, eventType)
+        }
+
         override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
             super.onInitializeAccessibilityNodeInfo(host, info)
             redactNode(info)
@@ -57,12 +70,14 @@ internal object SensitiveAccessibility {
             host: View,
             event: AccessibilityEvent
         ): Boolean {
+            if (blocks(event.eventType)) return true
             val populated = super.dispatchPopulateAccessibilityEvent(host, event)
             redactEvent(event)
             return populated
         }
 
         override fun sendAccessibilityEventUnchecked(host: View, event: AccessibilityEvent) {
+            if (blocks(event.eventType)) return
             redactEvent(event)
             super.sendAccessibilityEventUnchecked(host, event)
         }

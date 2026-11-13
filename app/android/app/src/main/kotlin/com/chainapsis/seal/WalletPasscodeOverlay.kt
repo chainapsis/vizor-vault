@@ -252,6 +252,7 @@ internal class WalletPasscodeOverlay(
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
         body.addView(dots, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(28) })
         dots.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        dots.accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         dots.contentDescription =
             resources.getString(R.string.native_wallet_digits_entered, 0)
         body.addView(message, LinearLayout.LayoutParams(-1, dp(48)))
@@ -316,11 +317,11 @@ internal class WalletPasscodeOverlay(
                     SensitiveAccessibility.protect(
                         key,
                         nodeDescription = { nodeLabel },
-                        // TalkBack retains distinct static key labels. Activation
-                        // events carry only a generic action so they do not form a
-                        // PIN transcript. Before API 34 Android cannot restrict
-                        // nodes to declared accessibility tools, so a service that
-                        // actively queries or invokes keys can still observe them.
+                        // Static labels remain for TalkBack exploration. Drop
+                        // activation/input-focus/selection events altogether;
+                        // their source would identify the pressed digit even
+                        // after payload redaction. Exploration is a residual risk.
+                        suppressActivationEvents = true,
                         eventDescription = {
                             resources.getString(
                                 if (digit >= 0) R.string.native_wallet_enter else
