@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import android.provider.Settings
 import android.system.Os
+import android.system.OsConstants
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
@@ -212,6 +213,18 @@ private fun identifyAndroidWalletFile(path: Path): VaultTemporaryIdentity {
     return VaultTemporaryIdentity(stat.st_dev, stat.st_ino)
 }
 
+private fun inspectAbandonedWalletTemporary(path: Path): VaultTemporaryIdentity {
+    val descriptor = Os.open(path.toString(),
+        OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0)
+    try {
+        val stat = Os.fstat(descriptor)
+        validateVaultTemporaryAttributesAtMost(VaultTemporaryAttributes(
+            OsConstants.S_ISREG(stat.st_mode), stat.st_size, stat.st_uid, stat.st_nlink, stat.st_mode,
+        ), 1652, Os.getuid())
+        return VaultTemporaryIdentity(stat.st_dev, stat.st_ino)
+    } finally { Os.close(descriptor) }
+}
+
 /** Ciphertext files only. Authentication UI runs before entering this single writer.
  * Any uncertain write blocks mutation until authenticated reread explicitly reconciles it. */
 internal class AndroidWalletFiles(
@@ -228,6 +241,7 @@ internal class AndroidWalletFiles(
     private val sync: (Path) -> Unit = ::syncVaultDirectory,
     private val identify: (Path) -> VaultTemporaryIdentity = ::identifyAndroidWalletFile,
     private val delete: (Path) -> Unit = Files::delete,
+    private val inspectAbandoned: (Path) -> VaultTemporaryIdentity = ::inspectAbandonedWalletTemporary,
 ) {
     private var uncertain: Boolean
         get() = synchronized(LOCK) { directory.toAbsolutePath().normalize() in FAULTS }
@@ -242,6 +256,30 @@ internal class AndroidWalletFiles(
     private val counterPath get() = directory.resolve("attempts.bin")
     private val preparePath get() = directory.resolve("root.prepare")
     private val rootPath get() = directory.resolve("root.bin")
+
+    fun removeAbandonedTemporaries() = synchronized(LOCK) {
+        requireAvailable()
+        val attributes = try {
+            Files.readAttributes(directory, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        } catch (_: java.nio.file.NoSuchFileException) { return@synchronized }
+        if (!attributes.isDirectory || attributes.isSymbolicLink) throw VaultFailure(VaultFailureCode.STORAGE)
+        var removed = false
+        try {
+            Files.newDirectoryStream(directory).use { entries ->
+                for (path in entries) {
+                    if (!ABANDONED_TEMPORARY.matches(path.fileName.toString())) continue
+                    // Startup recovery principle: KeystoneHQ/keystone3-firmware 3.2.0,
+                    // 3690bf1f, src/main.c:83-86 and src/managers/account_manager.c:755-799; no code reused.
+                    val expected = inspectAbandoned(path)
+                    if (identify(path) != expected) throw VaultFailure(VaultFailureCode.STORAGE)
+                    delete(path)
+                    removed = true
+                }
+            }
+        } finally {
+            if (removed) sync(directory)
+        }
+    }
 
     private data class CounterObservation(
         val bytes: ByteArray?,
@@ -728,6 +766,9 @@ internal class AndroidWalletFiles(
     }
 
     companion object {
+        private val ABANDONED_TEMPORARY = Regex(
+            "\\.wallet-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.tmp",
+        )
         private val LOCK = Any()
 
         private val FAULTS = mutableSetOf<Path>()

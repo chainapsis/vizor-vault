@@ -44,6 +44,70 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test
+    fun startupRemovesOnlyAbandonedWalletTemporaryFilesWithoutChangingCommittedRecords() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val document = fixture.files.document()!!
+        val root = fixture.files.rootRecord()!!
+        val directory = fixture.files.directory
+        val temporary = directory.resolve(".wallet-12345678-1234-1234-1234-123456789abc.tmp")
+        val unrelated = directory.resolve(".wallet-not-a-uuid.tmp")
+        Files.write(unrelated, byteArrayOf(0x56))
+        for (size in listOf(0, 1, 128, 1652)) {
+            Files.write(temporary, ByteArray(size) { 0x5a })
+            Files.setPosixFilePermissions(temporary, PosixFilePermissions.fromString("rw-------"))
+            assertEquals(VaultInventoryState.LOCKED, fixture.cleanupInventory().state)
+            assertFalse(Files.exists(temporary))
+            assertArrayEquals(document, fixture.files.document())
+            assertArrayEquals(root, fixture.files.rootRecord())
+            assertArrayEquals(byteArrayOf(0x56), Files.readAllBytes(unrelated))
+        }
+        fixture.close()
+    }
+
+    @Test
+    fun abandonedTemporaryCleanupFailureIsReadOnlyAndRetryable() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val document = fixture.files.document()!!
+        val temporary = fixture.files.directory.resolve(".wallet-12345678-1234-1234-1234-123456789abc.tmp")
+        Files.write(temporary, byteArrayOf(0x56))
+        Files.setPosixFilePermissions(temporary, PosixFilePermissions.fromString("rw-------"))
+        fixture.replaceFiles(delete = { path ->
+            if (path == temporary) throw java.io.IOException("Public fixture cleanup unavailable")
+            Files.delete(path)
+        })
+        assertEquals(VaultInventoryState.UNAVAILABLE, fixture.cleanupInventory().state)
+        assertTrue(Files.exists(temporary))
+        assertArrayEquals(document, fixture.files.document())
+        fixture.replaceFiles()
+        assertEquals(VaultInventoryState.LOCKED, fixture.cleanupInventory().state)
+        assertFalse(Files.exists(temporary))
+        fixture.close()
+    }
+
+    @Test
+    fun abandonedTemporaryLinksNeverFollowOrRemoveCommittedWalletData() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val directory = fixture.files.directory
+        val current = directory.resolve("wallets.bin")
+        val document = Files.readAllBytes(current)
+        val temporary = directory.resolve(".wallet-12345678-1234-1234-1234-123456789abc.tmp")
+        Files.createSymbolicLink(temporary, current)
+        assertEquals(VaultInventoryState.UNAVAILABLE, fixture.cleanupInventory().state)
+        assertTrue(Files.isSymbolicLink(temporary))
+        assertArrayEquals(document, Files.readAllBytes(current))
+        Files.delete(temporary)
+        Files.createLink(temporary, current)
+        assertEquals(VaultInventoryState.UNAVAILABLE, fixture.cleanupInventory().state)
+        assertTrue(Files.exists(temporary))
+        assertArrayEquals(document, Files.readAllBytes(current))
+        Files.delete(temporary)
+        fixture.close()
+    }
+
+    @Test
     fun publicCapacityReadDistinguishesEmptyPartialAndFullStores() {
         val fixture = fixture()
         assertFalse(fixture.capacityReached())
@@ -1451,6 +1515,12 @@ class AndroidMultiWalletStoreTest {
         { FileChannel.open(it, READ).use { channel -> channel.force(true) } },
         ::identifyJvmWalletFile,
         delete,
+        { temporary ->
+            val size = Files.size(temporary)
+            if (size > 1652) throw VaultFailure(VaultFailureCode.STORAGE)
+            val inspected = inspectJvmVaultTemporary(temporary, size.toInt())
+            try { inspected.identity } finally { inspected.bytes.fill(0) }
+        },
     )
 
     private fun expect(code: VaultFailureCode, action: () -> Unit) {

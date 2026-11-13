@@ -1184,6 +1184,7 @@ internal class AndroidMultiWalletStore(
             wallet: WalletNativeClient,
             retireUnused: Boolean,
         ): AndroidVaultInventory = try {
+            files.removeAbandonedTemporaries()
             val root = files.rootRecord()
             if (root == null) {
                 val snapshot = files.legacyRetirementSnapshot(null)
