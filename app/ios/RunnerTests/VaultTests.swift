@@ -7121,12 +7121,12 @@ final class VaultTests: XCTestCase {
     let protectedReads = keychain.readPolicies.count
     let observation = store.observation()
     XCTAssertEqual(observation.state, .unavailable)
-    XCTAssertNil(observation.issue)
+    XCTAssertEqual(observation.issue, .interactionRequired)
     onMain {
       XCTAssertEqual(try? coordinator.classifyInventory(observation).get().state, .unavailable)
     }
     XCTAssertEqual(keychain.readPolicies.count, protectedReads,
-      "Unusable Root64 metadata must not start another protected read")
+      "Unavailable Root64 metadata must not start another protected read")
   }
 
   func testColdBootstrapAuthenticatesOneCombinedResultBeforeReadyAndPassiveK03Reuse() throws {
