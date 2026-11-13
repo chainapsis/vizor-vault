@@ -4619,6 +4619,24 @@ final class MultiWalletTests: XCTestCase {
         presenter.present(controller, animated: false)
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertNotNil(controller.viewIfLoaded?.window)
+        let enteringViews = controller.view.subviews.filter {
+          $0 is UIStackView || $0 is UIScrollView
+        }
+        let settled = {
+          enteringViews.allSatisfy { view in
+            let presentation = view.layer.presentation()
+            return view.alpha >= 0.999 && view.transform == .identity
+              && (presentation?.opacity ?? view.layer.opacity) >= 0.999
+              && CATransform3DIsIdentity(presentation?.transform ?? view.layer.transform)
+          }
+        }
+        let appearanceDeadline = Date().addingTimeInterval(2)
+        while !settled(), Date() < appearanceDeadline {
+          _ = RunLoop.main.run(mode: .default,
+            before: min(appearanceDeadline, Date().addingTimeInterval(0.02)))
+        }
+        XCTAssertFalse(enteringViews.isEmpty)
+        XCTAssertTrue(settled(), "Capture must wait for the native entry fade and rise to finish")
         controller.view.frame = CGRect(origin: .zero, size: profile.size)
         controller.view.setNeedsLayout()
         controller.view.layoutIfNeeded()
