@@ -1,4 +1,4 @@
-//! Native Rust selection boundary. Swift/Kotlin adapters and FFI are intentionally phase two.
+//! Native Rust selection and one-use wallet-setup admission boundary.
 
 use super::*;
 use vault_core::multi_wallet::{
@@ -14,6 +14,123 @@ pub(crate) struct SetupTicket {
     network: NetworkId,
     activation: u64,
 }
+pub(super) enum AdditionSetup {
+    Draining {
+        switch: SwitchTicket,
+        network: NetworkId,
+        activation: u64,
+    },
+    Pending(SetupTicket),
+    Active(SetupTicket),
+}
+
+/// Transfer an exact open selection into keyless setup authority after its drain.
+/// `false` means only this transition's old claims are still draining.
+pub(crate) fn begin_addition() -> Result<bool, VaultNativeStatus> {
+    let _entry = crate::network_api::entry();
+    let prior = {
+        let mut owner = healthy_lock()?;
+        match owner.wallet_addition.take() {
+            Some(AdditionSetup::Draining {
+                switch,
+                network,
+                activation,
+            }) => Some((switch, network, activation)),
+            Some(other) => {
+                owner.wallet_addition = Some(other);
+                return Err(VaultNativeStatus::ViewingStale);
+            }
+            None => None,
+        }
+    };
+    let (switch, network, activation) = if let Some(prior) = prior {
+        prior
+    } else {
+        let source = begin_action()?;
+        let switch = start_switch(Some(&source), true, None)?;
+        (switch, source.network, source.activation)
+    };
+    let status = poll_switch(&switch);
+    if !matches!(status, VaultNativeStatus::Ok | VaultNativeStatus::Pending) {
+        return Err(status);
+    }
+    let mut owner = healthy_lock()?;
+    if !owner.wallet_transition
+        || owner.wallet_epoch != switch.epoch
+        || owner.wallet_addition.is_some()
+        || crate::selected_network() != network
+        || network::activation_epoch() != activation
+        || network::mutation_pending(&owner)
+    {
+        return Err(VaultNativeStatus::ViewingStale);
+    }
+    if status == VaultNativeStatus::Pending {
+        owner.wallet_addition = Some(AdditionSetup::Draining {
+            switch,
+            network,
+            activation,
+        });
+        return Ok(false);
+    }
+    owner.wallet_transition = false;
+    owner.wallet_addition = Some(AdditionSetup::Pending(SetupTicket {
+        epoch: owner.wallet_epoch,
+        network,
+        activation,
+    }));
+    Ok(true)
+}
+
+fn addition_setup_is_current(owner: &ViewingOwner, ticket: &SetupTicket) -> bool {
+    owner.wallet.is_none()
+        && !owner.wallet_transition
+        && owner.wallet_epoch == ticket.epoch
+        && crate::selected_network() == ticket.network
+        && network::activation_epoch() == ticket.activation
+        && !network::mutation_pending(owner)
+}
+
+/// A second entry cannot claim an already admitted recovery flow.
+pub(crate) fn claim_addition() -> Result<(), VaultNativeStatus> {
+    let _entry = crate::network_api::entry();
+    let mut owner = healthy_lock()?;
+    match owner.wallet_addition.take() {
+        Some(AdditionSetup::Pending(ticket)) if addition_setup_is_current(&owner, &ticket) => {
+            owner.wallet_addition = Some(AdditionSetup::Active(ticket));
+            Ok(())
+        }
+        other => {
+            owner.wallet_addition = other;
+            Err(VaultNativeStatus::ViewingStale)
+        }
+    }
+}
+
+pub(crate) fn take_addition_setup() -> Result<SetupTicket, VaultNativeStatus> {
+    let _entry = crate::network_api::entry();
+    let mut owner = healthy_lock()?;
+    match owner.wallet_addition.take() {
+        Some(AdditionSetup::Active(ticket)) if addition_setup_is_current(&owner, &ticket) => {
+            Ok(ticket)
+        }
+        other => {
+            owner.wallet_addition = other;
+            Err(VaultNativeStatus::ViewingStale)
+        }
+    }
+}
+
+/// Only the exact, durably acknowledged duplicate-PIN result may retry this flow.
+pub(crate) fn return_addition_setup(ticket: SetupTicket) -> Result<(), VaultNativeStatus> {
+    let _entry = crate::network_api::entry();
+    let mut owner = healthy_lock()?;
+    if !addition_setup_is_current(&owner, &ticket) || owner.wallet_addition.is_some() {
+        return Err(VaultNativeStatus::ViewingStale);
+    }
+    owner.wallet_addition = Some(AdditionSetup::Active(ticket));
+    Ok(())
+}
+
 pub(crate) fn begin_setup() -> Result<SetupTicket, VaultNativeStatus> {
     let _entry = crate::network_api::entry();
     let owner = healthy_lock()?;
@@ -90,6 +207,7 @@ fn start_switch(
     if action.is_some_and(|action| !matches_action(&owner, action)) {
         return Err(VaultNativeStatus::ViewingStale);
     }
+    owner.wallet_addition = None;
     owner.wallet = None;
     owner.wallet_epoch = owner
         .wallet_epoch

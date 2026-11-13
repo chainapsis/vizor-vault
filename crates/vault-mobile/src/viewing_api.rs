@@ -135,6 +135,7 @@ pub(super) struct ViewingOwner {
     wallet: Option<Arc<vault_core::multi_wallet::SelectedWallet>>,
     wallet_epoch: u64,
     wallet_transition: bool,
+    wallet_addition: Option<wallet_selection::AdditionSetup>,
     wallet_worker: std::sync::Weak<()>,
     network: network::ViewingNetworkState,
     pub(super) generation: u64,
@@ -1414,6 +1415,7 @@ fn invalidate_viewing(switch_epoch: Option<u64>) -> VaultNativeStatus {
                 return Err(VaultNativeStatus::ViewingStale);
             }
         } else {
+            owner.wallet_addition = None;
             owner.wallet = None;
             owner.wallet_epoch = owner
                 .wallet_epoch
