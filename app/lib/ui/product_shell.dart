@@ -109,7 +109,7 @@ class ProductShell extends StatelessWidget {
         key: ValueKey(controller.walletPresentationEpoch),
         allowApplicationBack:
             controller.stage == AppStage.welcome &&
-            controller.walletEntryState != WalletEntryState.adding,
+            !controller.hasWalletAdditionRoute,
         child: _ProductShellPage(
           controller: controller,
           cameraBuilder: cameraBuilder,
@@ -168,7 +168,6 @@ class _ProductShellPage extends StatefulWidget {
 }
 
 class _ProductShellPageState extends State<_ProductShellPage> {
-  RecoveryMode _setupMode = RecoveryMode.create;
   late int _seenSetupSerial;
   int _entrySerial = 0;
   RemainingRoundExitFence? _remainingRoundExitFence;
@@ -227,7 +226,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }
 
   void _begin(RecoveryMode mode) {
-    setState(() => _setupMode = mode);
     if (mode == RecoveryMode.restore) {
       unawaited(controller.beginRestore());
     } else {
@@ -387,7 +385,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     builder: (context, _) => PopScope(
       canPop:
           controller.stage == AppStage.welcome &&
-          controller.walletEntryState != WalletEntryState.adding,
+          !controller.hasWalletAdditionRoute,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_goBack());
       },
@@ -421,7 +419,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               binding: controller.setupInterruptionReceipt,
               onRendered: controller.acknowledgeSetupInterruption,
               child: WelcomeScreen(
-                onBack: controller.walletEntryState == WalletEntryState.adding
+                onBack: controller.hasWalletAdditionRoute
                     ? () => unawaited(controller.goBack())
                     : null,
                 onCreate: () => _begin(RecoveryMode.create),
@@ -443,7 +441,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             ),
             AppStage.protection => ProtectionScreen(
               controller: controller,
-              setupMode: _setupMode,
+              setupMode: controller.setupMode,
             ),
             AppStage.accountReveal => AccountScreen(controller: controller),
             AppStage.phraseView => PhraseScreen(

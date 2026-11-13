@@ -49,6 +49,7 @@ enum AppEvent {
   retirementVerified,
   walletEntryClosed,
   walletSetup,
+  walletSetupReturned,
   walletCapacityReached,
   backToWelcome,
   backToChecklist,
@@ -103,6 +104,9 @@ final class AppState {
             AppStage.shell,
           }.contains(_stage) =>
         AppStage.welcome,
+      AppEvent.walletSetupReturned
+          when _stage == AppStage.welcome || _stage == AppStage.walletFull =>
+        AppStage.shell,
       AppEvent.walletCapacityReached
           when _stage == AppStage.welcome ||
               _stage == AppStage.protection ||

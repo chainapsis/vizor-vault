@@ -65,6 +65,36 @@ void main() {
     },
   );
 
+  test(
+    'addition transfer admits only exact locked or full acknowledgements',
+    () async {
+      for (final entry in {
+        'locked': WalletAdditionResult.locked,
+        'full': WalletAdditionResult.full,
+      }.entries) {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'beginWalletAddition');
+          expect(call.arguments, {'version': 1});
+          return {'version': 1, 'status': entry.key};
+        });
+        expect(await PlatformVaultService().beginWalletAddition(), entry.value);
+      }
+      for (final invalid in [
+        null,
+        {'version': 1.0, 'status': 'locked'},
+        {'version': 2, 'status': 'locked'},
+        {'version': 1, 'status': 'pending'},
+        {'version': 1, 'status': 'locked', 'permit': 1},
+      ]) {
+        messenger.setMockMethodCallHandler(channel, (_) async => invalid);
+        await expectLater(
+          PlatformVaultService().beginWalletAddition(),
+          fails('wallet_lock_unconfirmed'),
+        );
+      }
+    },
+  );
+
   test('inventory accepts only the defined storage states and profiles', () {
     for (final state in const {
       VaultState.empty,

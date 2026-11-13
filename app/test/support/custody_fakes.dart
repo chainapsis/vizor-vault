@@ -13,8 +13,8 @@ class RecordingWalletSelectionEvents implements WalletSelectionEvents {
   @override
   Stream<WalletSelectionRetirement> get walletSelectionsRetired =>
       events.stream;
-  WalletSelectionRetirement retire(int epoch) {
-    final event = WalletSelectionRetirement(epoch);
+  WalletSelectionRetirement retire(int epoch, {bool forAddition = false}) {
+    final event = WalletSelectionRetirement(epoch, forAddition: forAddition);
     events.add(event);
     return event;
   }
@@ -65,11 +65,20 @@ class MemoryVaultService implements VaultService {
         ? capacityReachedValue
         : await onCapacityReached!();
   }
+
   Future<VaultInventory> Function()? onInspect;
   Future<VaultEntryResult> Function()? onEntry;
   Future<void> Function()? onLock;
   Future<PasscodeChangeOutcome> Function(String)? onChangePasscode;
   Future<PasscodeChangeOutcome> Function(String)? onCancelPasscodeChange;
+  int walletAdditions = 0;
+  Future<WalletAdditionResult> Function()? onBeginAddition;
+  @override
+  Future<WalletAdditionResult> beginWalletAddition() async {
+    walletAdditions++;
+    return await onBeginAddition?.call() ?? WalletAdditionResult.locked;
+  }
+
   int walletLocks = 0;
   @override
   Future<void> lockWallet() async {

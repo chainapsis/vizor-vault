@@ -344,6 +344,21 @@ class AppController extends ChangeNotifier {
               _pendingRetirementFrame?.acknowledgeFrame(rendered: false);
               _pendingRetirementFrame = event;
               _lastNativeWalletRetirement = event.epoch;
+              if (event.forAddition) {
+                if ((!_additionTransferInFlight &&
+                        _walletEntryState != WalletEntryState.adding) ||
+                    !_active) {
+                  _pendingRetirementFrame = null;
+                  event.acknowledgeFrame(rendered: false);
+                  return;
+                }
+                if (_walletEntryState != WalletEntryState.adding) {
+                  _retireWalletPresentation(forAddition: true);
+                  _walletEntryState = WalletEntryState.adding;
+                }
+                notifyListeners();
+                return;
+              }
               _retireWalletForBackground();
               // Let any lifecycle event already queued with native retirement
               // settle first. A foreground-only retirement still needs entry,
@@ -378,19 +393,41 @@ class AppController extends ChangeNotifier {
 
   /// Called only by the rendered route boundary, never by a lifecycle timer.
   void acknowledgeRetiredWalletFrame(int presentationEpoch) {
-    if (_disposed ||
-        presentationEpoch != _walletEntryEpoch ||
-        _walletEntryState != WalletEntryState.closed) {
+    if (_disposed || presentationEpoch != _walletEntryEpoch) return;
+    final pending = _pendingRetirementFrame;
+    if (pending == null ||
+        _additionPresentationCovered ||
+        _additionTransferInFlight) {
       return;
     }
-    final pending = _pendingRetirementFrame;
-    if (pending == null) return;
+    if (pending.forAddition) {
+      if (!const {
+        AppStage.checklist,
+        AppStage.protection,
+        AppStage.loading,
+        AppStage.storageBlocked,
+      }.contains(stage)) {
+        return;
+      }
+    } else if (_walletEntryState != WalletEntryState.closed) {
+      return;
+    }
     _pendingRetirementFrame = null;
     pending.acknowledgeFrame(rendered: true);
   }
 
   int _walletEntryEpoch = 0;
   bool _walletLockPending = false;
+  bool _additionWelcome = false;
+  bool _additionTransferInFlight = false;
+  bool _additionPresentationCovered = false;
+  bool _additionCancelRequested = false;
+  int _additionIntentEpoch = 0;
+  bool get hasWalletAdditionRoute =>
+      _additionWelcome ||
+      _additionTransferInFlight ||
+      _walletEntryState == WalletEntryState.adding;
+  RecoveryMode setupMode = RecoveryMode.create;
   bool _capacityBusy = false;
   int _capacityEpoch = 0;
   bool _restartAfterBackground = false;
@@ -676,6 +713,7 @@ class AppController extends ChangeNotifier {
   // while the completed setup's existing inventory proof is still in flight.
   // This is presentation only: admission, cleanup and inventory are unchanged.
   bool get recoveryPresentationCovered =>
+      _additionPresentationCovered ||
       recoveryBusy ||
       (_expectedCreatedProfile != null &&
           const {AppStage.checklist, AppStage.protection}.contains(stage));
@@ -1105,6 +1143,7 @@ class AppController extends ChangeNotifier {
       !addresses.hasCleanupFault;
 
   bool get _canSetUpObservedStore =>
+      (_additionWelcome && _walletEntryState == WalletEntryState.opened) ||
       (_walletEntryState == WalletEntryState.closed &&
           inventory?.state == VaultState.empty) ||
       (_walletEntryState == WalletEntryState.adding &&
@@ -1215,7 +1254,7 @@ class AppController extends ChangeNotifier {
       _requestInventory(_InventoryReason.foreground);
 
   Future<void> inspectStorage() => _walletLockPending
-      ? _lockAndEnterWallet(add: false)
+      ? _lockAndEnterWallet()
       : _requestInventory(_InventoryReason.manualRetry, authenticate: true);
 
   bool get canManageWallet =>
@@ -1230,10 +1269,13 @@ class AppController extends ChangeNotifier {
       !addresses.hasOwner &&
       !unified.busy;
 
-  Future<void> lockWallet() => _lockAndEnterWallet(add: false);
+  Future<void> lockWallet() => _lockAndEnterWallet();
   Future<void> addWallet() async {
     if (!canManageWallet) return;
-    await _lockAndEnterWallet(add: true);
+    _additionWelcome = true;
+    section = AppSection.home;
+    _dispatch(AppEvent.walletSetup);
+    notifyListeners();
   }
 
   Future<void> closeWalletFull() async {
@@ -1241,8 +1283,14 @@ class AppController extends ChangeNotifier {
         !_active ||
         busy ||
         (stage != AppStage.walletFull &&
-            !(stage == AppStage.welcome &&
-                _walletEntryState == WalletEntryState.adding))) {
+            !(stage == AppStage.welcome && hasWalletAdditionRoute))) {
+      return;
+    }
+    if (_additionWelcome && _walletEntryState == WalletEntryState.opened) {
+      _additionWelcome = false;
+      section = AppSection.settings;
+      _dispatch(AppEvent.walletSetupReturned);
+      notifyListeners();
       return;
     }
     _walletEntryState = WalletEntryState.closed;
@@ -1257,7 +1305,14 @@ class AppController extends ChangeNotifier {
 
   /// Drops display caches and publication epochs, without editing stored metadata
   /// or abandoning native owners that still have to drain.
-  void _retireWalletPresentation() {
+  void _retireWalletPresentation({bool forAddition = false}) {
+    _additionWelcome = false;
+    if (!forAddition) {
+      ++_additionIntentEpoch;
+      _additionTransferInFlight = false;
+      _additionPresentationCovered = false;
+      _additionCancelRequested = false;
+    }
     _walletEntryState = WalletEntryState.closed;
     ++_walletEntryEpoch;
     ++_inventoryEpoch;
@@ -1289,14 +1344,13 @@ class AppController extends ChangeNotifier {
     section = AppSection.home;
   }
 
-  Future<void> _lockAndEnterWallet({required bool add}) async {
+  Future<void> _lockAndEnterWallet() async {
     if (!_walletLockPending && !canManageWallet) return;
     if (_disposed || !_active || walletEntryBusy || !_privateOwner.isIdle) {
       return;
     }
     final lease = _beginOperation(PrivateOperationKind.walletLock);
     if (lease == null) return;
-    final observed = inventory;
     _walletLockPending = true;
     _retireWalletPresentation();
     _dispatch(AppEvent.walletEntryClosed);
@@ -1321,18 +1375,12 @@ class AppController extends ChangeNotifier {
       requests.acceptVerifiedWalletLock();
       await _vault.verifyNetwork();
       if (_disposed || !_active || epoch != _walletEntryEpoch) return;
-      if (add) {
-        _walletEntryState = WalletEntryState.adding;
-        inventory = observed;
-        _dispatch(AppEvent.walletSetup);
-      } else {
-        inventory = null;
-        _dispatch(AppEvent.walletEntryClosed);
-        _pendingInventory = (
-          reason: _InventoryReason.coldEntry,
-          authenticate: false,
-        );
-      }
+      inventory = null;
+      _dispatch(AppEvent.walletEntryClosed);
+      _pendingInventory = (
+        reason: _InventoryReason.coldEntry,
+        authenticate: false,
+      );
     } catch (_) {
       if (!_disposed && epoch == _walletEntryEpoch) {
         // No custody file mutation is involved. Keep a retryable lock fence,
@@ -1349,6 +1397,96 @@ class AppController extends ChangeNotifier {
         await _drainInventory();
       }
     }
+  }
+
+  Future<bool> _beginSetupAddition() async {
+    if (_walletEntryState == WalletEntryState.adding) return true;
+    if (!_additionWelcome) return true; // Initial empty-store setup.
+    if (_disposed ||
+        !_active ||
+        _walletEntryState != WalletEntryState.opened ||
+        !_privateOwner.isIdle) {
+      return false;
+    }
+    final lease = _beginOperation(PrivateOperationKind.walletLock);
+    if (lease == null) return false;
+    final intent = ++_additionIntentEpoch;
+    _additionTransferInFlight = true;
+    _additionPresentationCovered = true;
+    _additionCancelRequested = false;
+    notifyListeners();
+    bool current() =>
+        !_disposed &&
+        intent == _additionIntentEpoch &&
+        _privateOwner.owns(lease);
+    try {
+      await requests.close(terminal: true);
+      await addresses.close();
+      await unified.close();
+      if (!current()) return false;
+      if (!_active) throw const NativeFailure('vault_inactive');
+      if (requests.hasCleanupFault ||
+          addresses.hasCleanupFault ||
+          unified.hasCleanupFault) {
+        throw const NativeFailure('wallet_lock_unconfirmed');
+      }
+      final result = await _vault.beginWalletAddition();
+      if (!current()) return false;
+      if (!_active) throw const NativeFailure('vault_inactive');
+      if (result == WalletAdditionResult.full) {
+        // Native rechecks capacity before issuing/locking. A retirement here
+        // would contradict its ACK and must never resurrect a retired wallet.
+        if (_walletEntryState != WalletEntryState.opened || !_additionWelcome) {
+          throw const NativeFailure('wallet_lock_unconfirmed');
+        }
+        _additionTransferInFlight = false;
+        _additionPresentationCovered = false;
+        if (_additionCancelRequested) {
+          _additionCancelRequested = false;
+          _additionWelcome = false;
+          section = AppSection.settings;
+          _dispatch(AppEvent.walletSetupReturned);
+        } else {
+          _dispatch(AppEvent.walletCapacityReached);
+        }
+        return false;
+      }
+      if (_walletEntryState != WalletEntryState.adding) {
+        _retireWalletPresentation(forAddition: true);
+        _walletEntryState = WalletEntryState.adding;
+      }
+      _walletLockPending = false;
+      requests.acceptVerifiedWalletLock();
+      return !_additionCancelRequested;
+    } catch (_) {
+      if (current()) {
+        _retireWalletPresentation();
+        _walletLockPending = true;
+        _inventoryRequiresAuthentication = true;
+        recoveryMessage = AppMessage.custodyCleanupUncertain;
+        _dispatch(AppEvent.storageFault);
+        if (!_active) {
+          _pendingInventory = (
+            reason: _InventoryReason.coldEntry,
+            authenticate: false,
+          );
+        }
+      }
+      return false;
+    } finally {
+      final cancelled = current() && _additionCancelRequested;
+      _settleOperation(lease, PrivateCloseOutcome.released);
+      if (cancelled) {
+        _walletLockPending = true;
+        await _lockAndEnterWallet();
+      }
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  void _setupAdditionRouteReady() {
+    _additionTransferInFlight = false;
+    _additionPresentationCovered = false;
   }
 
   Future<void> _requestInventory(
@@ -1385,7 +1523,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (_walletLockPending) {
-      await _lockAndEnterWallet(add: false);
+      await _lockAndEnterWallet();
       return;
     }
     final request = _pendingInventory!;
@@ -2056,6 +2194,13 @@ class AppController extends ChangeNotifier {
       }
       _settleOperation(lease, PrivateCloseOutcome.released);
       final completedInventoryBeforeReturn = _completedInventorySerial;
+      if (!_disposed &&
+          _walletEntryState == WalletEntryState.adding &&
+          outcome != RecoveryOutcome.completed) {
+        _walletEntryState = WalletEntryState.closed;
+        _walletLockPending = true;
+        if (stage != AppStage.walletFull) _dispatch(AppEvent.walletEntryClosed);
+      }
       if (!_disposed) {
         await _requestInventory(_InventoryReason.protectedReadReturn);
         if (!_active) {
@@ -3291,11 +3436,13 @@ class AppController extends ChangeNotifier {
     _cancelRestoreEntry();
     _restoreEntryRoute = false;
     retirementMessage = null;
+    setupMode = RecoveryMode.create;
     final available = await _checkSetupCapacity();
-    if (!available) return;
+    if (!available || !await _beginSetupAddition()) return;
     if (_dispatch(AppEvent.beginSetup)) {
       recoveryMessage = null;
     }
+    _setupAdditionRouteReady();
     notifyListeners();
   }
 
@@ -3304,12 +3451,19 @@ class AppController extends ChangeNotifier {
     retirementMessage = null;
     recoveryMessage = null;
     selectedProfile = null;
+    setupMode = RecoveryMode.restore;
     final available = await _checkSetupCapacity();
-    if (!available || stage != AppStage.welcome || !_canEnterRestore) return;
+    if (!available ||
+        stage != AppStage.welcome ||
+        !_canEnterRestore ||
+        !await _beginSetupAddition()) {
+      return;
+    }
     final intent = ++_navigationEpoch;
     _restoreEntryIntent = intent;
     _restoreEntryRoute = true;
     _dispatch(AppEvent.restoreEntry);
+    _setupAdditionRouteReady();
     notifyListeners();
 
     await signer.probe();
@@ -3439,7 +3593,21 @@ class AppController extends ChangeNotifier {
 
   Future<void> goBack() async {
     if (stage == AppStage.welcome &&
-        _walletEntryState == WalletEntryState.adding) {
+        _additionWelcome &&
+        _capacityBusy &&
+        _walletEntryState == WalletEntryState.opened) {
+      ++_capacityEpoch;
+      _additionWelcome = false;
+      section = AppSection.settings;
+      _dispatch(AppEvent.walletSetupReturned);
+      notifyListeners();
+      return;
+    }
+    if (_additionTransferInFlight) {
+      _additionCancelRequested = true;
+      return;
+    }
+    if (stage == AppStage.welcome && hasWalletAdditionRoute) {
       await closeWalletFull();
       return;
     }

@@ -8,7 +8,8 @@ import 'native_service.dart';
 enum PrivateOperation { account, reviewScan, addressScan, unifiedScan }
 
 final class WalletSelectionRetirement {
-  WalletSelectionRetirement(this.epoch);
+  WalletSelectionRetirement(this.epoch, {this.forAddition = false});
+  final bool forAddition;
   final int epoch;
   final _frame = Completer<bool>();
 
@@ -17,7 +18,10 @@ final class WalletSelectionRetirement {
     if (!_frame.isCompleted) _frame.complete(rendered);
   }
 
-  static WalletSelectionRetirement? parse(Object? value) {
+  static WalletSelectionRetirement? parse(
+    Object? value, {
+    bool forAddition = false,
+  }) {
     if (value is! Map ||
         value.length != 2 ||
         !value.keys.every(const {'version', 'epoch'}.contains) ||
@@ -27,7 +31,10 @@ final class WalletSelectionRetirement {
         (value['epoch'] as int) < 1) {
       return null;
     }
-    return WalletSelectionRetirement(value['epoch'] as int);
+    return WalletSelectionRetirement(
+      value['epoch'] as int,
+      forAddition: forAddition,
+    );
   }
 }
 
@@ -101,8 +108,12 @@ class PlatformPrivacyEvents implements WalletSelectionEvents {
         _unifiedScanEvents.add(call.arguments);
       } else if (call.method == 'selectedScanStateChanged') {
         _selectedScanStateChanges.add(call.arguments);
-      } else if (call.method == 'walletSelectionRetired') {
-        final event = WalletSelectionRetirement.parse(call.arguments);
+      } else if (call.method == 'walletSelectionRetired' ||
+          call.method == 'walletAdditionRetired') {
+        final event = WalletSelectionRetirement.parse(
+          call.arguments,
+          forAddition: call.method == 'walletAdditionRetired',
+        );
         if (event == null) return null;
         _walletSelectionsRetired.add(event);
         return {

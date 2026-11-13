@@ -461,13 +461,36 @@ accepts only `{version: 2}` and returns one exact tagged result:
 No result exposes slot count, names, IDs, passcodes or secret material to Dart.
 Welcome remains unchanged with no entry button when no slot is occupied.
 An occupied store offers only passcode entry: the keypad has no setup action,
-and the entry result cannot route to setup. Adding a wallet requires an opened
-wallet and Settings **Add another wallet**, which locks first and reuses
-Welcome/create/restore; cancellation does not reopen the prior wallet. Full
-capacity is checked only after the 24-word flow and passcode setup reach the
-native add operation, not when the Settings row is tapped. Refusal uses the
-approved capacity screen and returns to passcode entry. **Lock wallet** clears all old wallet
-presentation before another native entry.
+and the entry result cannot route to setup. Settings **Add another wallet**
+opens Welcome without Lock. Back before Create/Restore returns to the opened
+Settings. Welcome Create/Restore checks public capacity, then native rechecks it
+under the storage owner before the exact authority transfer. Early full refusal
+keeps the source open; final-add full refusal after Lock returns to numeric
+entry. **Lock wallet** clears all old presentation before another native entry.
+
+Command 17 (all eight fields empty) captures the exact open selection and drains
+it into a post-lock `SetupTicket` bound to wallet epoch, network and activation.
+Outcome 7 polls only its own outgoing drain; outcome 0 confirms pending setup
+authority. Replaying 17 after success is stale. Command 18 (all fields empty)
+claims this permission once before occupied native recovery. Rust's occupied
+kind-6 reserve consumes the active ticket; empty setup retains its original
+admission. A durably acknowledged duplicate PIN returns only that same ticket
+for retry and preserves the charged attempt. Other cancellation/expiry does not
+mint replacement authority. Command 6, replacement selection, actual lifecycle
+retirement, setup flow exit and process death revoke pending/active permission.
+Prepare/Protection have no new timeout; existing finite native action/drain
+bounds stay unchanged. Active hidden context can initiate this same transfer.
+Native recovery cancellation requires numeric entry before a fresh addition.
+
+`beginWalletAddition` accepts exactly `{version:1}` and replies exactly
+`{version:1,status:locked|full}`. It returns full before issuing or locking.
+The native theme-ground cover precedes selection retirement. Distinct incoming
+`walletAdditionRetired` carries the existing `{version:1,epoch}` render identity,
+never setup authority. Dart retires its wallet Navigator and metadata below the
+cover, then acknowledges the exact target setup/closed frame as
+`{version:1,epoch,rendered:true}`. Stale frame ACKs cannot remove a newer cover.
+Native cleanup and ticket admission never wait for animation or rendered ACK.
+Actual lifecycle uses the ordinary retirement event and wins over setup.
 
 An exact selected-slot removal receipt shows **Wallet removed** and **Close
 Vizor Vault and open it again.** without observing remaining slots. It has no

@@ -198,12 +198,15 @@ final class VaultEntryCancelled extends VaultEntryResult {
 
 enum PasscodeChangeOutcome { changed, cancelled }
 
+enum WalletAdditionResult { locked, full }
+
 abstract interface class VaultService {
   Future<void> verifyNetwork();
   Future<VaultInventory> inventory();
   Future<bool> capacityReached();
   Future<VaultEntryResult> inspect();
   Future<void> lockWallet();
+  Future<WalletAdditionResult> beginWalletAddition();
   Future<PasscodeChangeOutcome> changePasscode(String id);
   Future<PasscodeChangeOutcome> cancelPasscodeChange(String id);
   Future<void> acknowledgeSetupInterruption();
@@ -252,6 +255,34 @@ class PlatformVaultService implements VaultService {
       throw NativeFailureInfo.fromPlatform(error, NativeOperation.inventory);
     } catch (_) {
       throw const NativeFailure('invalid_vault_entry_result');
+    }
+  }
+
+  @override
+  Future<WalletAdditionResult> beginWalletAddition() async {
+    try {
+      final result = await _channel.invokeMapMethod<String, dynamic>(
+        'beginWalletAddition',
+        const {'version': 1},
+      );
+      if (result == null ||
+          result.length != 2 ||
+          !result.keys.every(const {'version', 'status'}.contains) ||
+          result['version'] is! int ||
+          result['version'] != 1) {
+        throw const NativeFailure('wallet_lock_unconfirmed');
+      }
+      return switch (result['status']) {
+        'locked' => WalletAdditionResult.locked,
+        'full' => WalletAdditionResult.full,
+        _ => throw const NativeFailure('wallet_lock_unconfirmed'),
+      };
+    } on NativeFailure {
+      rethrow;
+    } on PlatformException catch (error) {
+      throw NativeFailureInfo.fromPlatform(error, NativeOperation.inventory);
+    } catch (_) {
+      throw const NativeFailure('wallet_lock_unconfirmed');
     }
   }
 

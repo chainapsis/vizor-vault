@@ -7,6 +7,7 @@ import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/data/wallet_selection_session.dart';
+import 'package:vault/data/privacy_events.dart';
 import 'package:vault/ui/account_name_editor.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
@@ -156,6 +157,78 @@ void main() {
       expect(controller.value.isDefault, isTrue);
       expect(find.text(ScreenCopy.accountNameSaveFailed), findsOneWidget);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'addition cover discards the former route and ACKs Prepare first frame $brightness',
+      (tester) async {
+        final rig = RetirementRig();
+        addTearDown(rig.dispose);
+        await rig.app.refreshInventory();
+        rig.app.selectSection(AppSection.settings);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(brightness),
+            home: ProductShell(controller: rig.app),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await rig.app.addWallet();
+        await tester.pumpAndSettle();
+        expect(rig.app.walletEntryState, WalletEntryState.opened);
+        final reply = Completer<WalletAdditionResult>();
+        late WalletSelectionRetirement retired;
+        rig.vault.onBeginAddition = () {
+          retired = rig.walletSelections.retire(1, forAddition: true);
+          return reply.future;
+        };
+        final starting = rig.app.begin();
+        for (var index = 0; index < 4; index++) {
+          await tester.pump();
+        }
+        expect(rig.vault.walletAdditions, 1);
+        expect(find.byType(HomeScreen), findsNothing);
+        expect(find.byType(SettingsScreen), findsNothing);
+        expect(find.byType(PreparationScreen), findsNothing);
+        expect(rig.app.recoveryPresentationCovered, isTrue);
+        var rendered = false;
+        unawaited(retired.rendered.then((value) => rendered = value));
+        await tester.pump();
+        expect(rendered, isFalse);
+        reply.complete(WalletAdditionResult.locked);
+        await tester.pump();
+        await starting;
+        await tester.pump();
+        expect(find.byType(PreparationScreen), findsOneWidget);
+        expect(find.byType(HomeScreen), findsNothing);
+        expect(await retired.rendered, isTrue);
+        expect(rig.vault.authenticatedInspections, 1);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'Android system Back returns from untouched addition Welcome to Settings',
+    (tester) async {
+      final rig = RetirementRig();
+      addTearDown(rig.dispose);
+      await rig.app.refreshInventory();
+      rig.app.selectSection(AppSection.settings);
+      await tester.pumpWidget(
+        MaterialApp(home: ProductShell(controller: rig.app)),
+      );
+      await tester.pumpAndSettle();
+      await rig.app.addWallet();
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.section, AppSection.settings);
+      expect(rig.vault.walletLocks, 0);
+      expect(rig.vault.walletAdditions, 0);
     },
   );
 

@@ -284,7 +284,15 @@ Appearance adds Home image as its last row with24×32/r6 thumbnail and a full-ro
 Use the approved native six-digit keypad for an occupied store; an empty store
 keeps Welcome without an unlock action. The locked keypad has no setup link or
 route. Adding a wallet is available only from an opened wallet through Settings
-**Add another wallet**. Settings also adds **Change passcode** and **Lock wallet**,
+**Add another wallet**. This opens Welcome without locking; Back keeps Settings.
+Welcome Create/Restore checks capacity, then raises the native ground cover and
+transfers the exact selected session into one-use post-lock setup authority.
+Retire the old wallet Navigator beneath that cover; uncover only after the
+matching Prepare/restore or safe closed frame, using the approved native entry
+motion. No keypad or previous-wallet frame appears between these stages.
+Prepare/Protection have no new timeout. Cancelling native recovery revokes the
+intent and returns to numeric entry; adding again requires unlocking.
+Settings also adds **Change passcode** and **Lock wallet**,
 with **Remove this wallet** as the selected-slot action. Native keypad headers
 remain centered with equal leading/trailing space when Back is absent.
 Change-passcode presentation remains unavailable until uncertain-result copy is
@@ -295,7 +303,8 @@ after confirmed entry. App-wide appearance preferences are unchanged.
 Exact removal uses the plain **Wallet removed** status and **Close Vizor Vault
 and open it again.** body, without Back, actions, or remaining-slot information.
 Full capacity uses **Cannot add a wallet** and the approved five-wallet
-explanation with Done/back returning to native entry. These screens use existing
+explanation with Done/back returning to Settings when the early check kept the
+source open, or to numeric entry after the setup intent locked it. These screens use existing
 Vault status-title sizing, edge fades, tokens and accessible controls.
 
 ### Multi-wallet passcode presentation

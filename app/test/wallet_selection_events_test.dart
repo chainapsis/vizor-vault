@@ -61,6 +61,27 @@ void main() {
       ]);
       await send({'version': 1, 'epoch': 3, 'wallet': 'unexpected'}, (_) {});
       expect(events.map((event) => event.epoch), [2]);
+      unawaited(
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage(
+              'com.chainapsis.seal/native',
+              codec.encodeMethodCall(
+                const MethodCall('walletAdditionRetired', {
+                  'version': 1,
+                  'epoch': 4,
+                }),
+              ),
+              (value) => replies.add(
+                value == null ? null : codec.decodeEnvelope(value),
+              ),
+            ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(events.last.forAddition, isTrue);
+      expect(events.last.epoch, 4);
+      events.last.acknowledgeFrame(rendered: true);
+      await Future<void>.delayed(Duration.zero);
+      expect(replies.last, {'version': 1, 'epoch': 4, 'rendered': true});
       await subscription.cancel();
     },
   );

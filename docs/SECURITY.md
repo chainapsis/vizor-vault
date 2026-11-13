@@ -57,20 +57,30 @@ root record and occupied document are absent, then reports empty. This does not
 claim that uninstall erases Keychain/Keystore material or make reinstall an
 automatic repair for a storage failure.
 
-The open-wallet requirement for addition is enforced by the Flutter
-`_canSetUpObservedStore` and `addWallet` gates. Native `launchRecovery` on iOS and
-Android accepts either empty or stored-but-locked inventory; it does not prove
-that the caller just opened a wallet. This is an accepted trusted-controller
-boundary. The Settings addition flow deliberately locks before launching setup;
-a native add-admission gate belongs to a separate deferred design and is not
-present here.
+Adding starts only from an opened wallet's Settings action. That action opens
+Welcome without retiring the selection; Back returns to the same Settings.
+Welcome Create/Restore first reads public capacity. Only then does native
+atomically transfer the exact Rust selected-wallet action into a keyless,
+post-lock, one-use setup ticket. Both native recovery entry paths must claim it
+before showing words in an occupied store; locked inventory alone grants no
+setup authority. Rust occupied kind-6 reservation also consumes that same ticket.
+Active passphrase context support is preserved; pending/closing context cannot
+issue authority. No setup token crosses Dart and no persisted format changes.
 
-Anyone who knows one wallet passcode can use Settings to add wallets, fill the
-remaining slots and infer prior occupancy from how many additions succeed before
-capacity refusal. They can remove their own added wallets with their passcodes.
-Capacity is not checked when the Settings row is tapped: refusal is reported
-only after the 24-word flow and passcode setup reach the native add operation.
-The shared attempt budget and native capacity limit still apply.
+Pending setup has no new wall-clock expiry. Explicit flow exit, actual
+background/phone lock, selection replacement and process death revoke it.
+Cancellation after native recovery begins also revokes it and requires numeric
+entry before adding again. The existing finite native action/drain deadlines
+and shared attempt budget remain unchanged. Only an exactly acknowledged
+charged duplicate-PIN result returns authority to that same admitted flow.
+
+Anyone who knows one wallet passcode can still use Settings to fill remaining
+slots and infer prior occupancy from how many additions succeed. They can remove
+their own added wallets. Capacity is checked at Welcome Create/Restore (not the
+Settings row), rechecked under the native owner before transfer, and checked
+again at final add. Early full refusal preserves the opened source and returns
+to Settings; a late refusal after locking returns to numeric entry. Stored
+wallets and the authenticated document are never replaced to admit setup.
 
 ## Same-scan native camera image
 
