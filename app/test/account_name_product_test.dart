@@ -202,7 +202,7 @@ void main() {
   );
 
   testWidgets(
-    'failed write keeps input and hides the old alias until a fresh read',
+    'failed write keeps input and confirmed Home paint until a fresh read',
     (tester) async {
       final names = ProductAccountDisplayNameStore(
         stored: AccountDisplayName.fromLocalInput('Main'),
@@ -232,9 +232,9 @@ void main() {
       expect(
         find.text('Account 0'),
         findsNothing,
-        reason: 'an unconfirmed name stays blank until a fresh native read',
+        reason: 'an unknown write must not invent a default account label',
       );
-      expect(find.textContaining('Main'), findsNothing);
+      expect(find.text('Main'), findsOneWidget);
       expect(find.textContaining(attempted), findsNothing);
 
       names.failSavesAfterApplying = false;
