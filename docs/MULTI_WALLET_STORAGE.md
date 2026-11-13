@@ -445,8 +445,9 @@ An occupied store offers only passcode entry: the keypad has no setup action,
 and the entry result cannot route to setup. Adding a wallet requires an opened
 wallet and Settings **Add another wallet**, which locks first and reuses
 Welcome/create/restore; cancellation does not reopen the prior wallet. Full
-capacity is checked on this deliberate Settings path, uses the approved capacity
-screen and returns to passcode entry. **Lock wallet** clears all old wallet
+capacity is checked only after the 24-word flow and passcode setup reach the
+native add operation, not when the Settings row is tapped. Refusal uses the
+approved capacity screen and returns to passcode entry. **Lock wallet** clears all old wallet
 presentation before another native entry.
 
 An exact selected-slot removal receipt shows **Wallet removed** and **Close

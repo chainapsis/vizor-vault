@@ -27,10 +27,11 @@ have no OS prompt. Deletion and passcode changes re-enter the selected wallet PI
 
 An occupied store exposes only the native passcode keypad at entry. It cannot
 start wallet setup or disclose capacity through an unauthenticated add action.
-Adding another wallet requires an already opened wallet and the Settings action;
-that action locks the selection before setup. An empty store retains the ordinary
-Welcome create/restore flow. No keypad callback or Flutter entry result offers a
-second setup route. This admission boundary does not change authentication,
+Adding another wallet requires an already opened wallet and the Settings action
+at the trusted Flutter controller boundary; that action locks the selection
+before setup. An empty store retains the ordinary Welcome create/restore flow.
+No keypad callback or Flutter entry result offers a
+second setup route. This UI admission boundary does not change authentication,
 storage formats or the shared attempt budget.
 
 Native setup survives mere inactive presentation, including Control Center;
@@ -39,6 +40,35 @@ existing security lifecycle. Existing ACL/auth-required keys are not migrated.
 Hardware enforcement, power-loss durability and real-device behavior require
 separate current acceptance. See [Apple's Keychain classes](https://support.apple.com/guide/security/keychain-data-protection-secb0694df1a/web)
 and [Android's independent authentication flag](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder#setUserAuthenticationRequired(boolean)).
+
+### Accepted wallet-entry limitations
+
+If every stored wallet passcode is forgotten, the app offers no route to create,
+restore or delete a wallet. Reinstalling is the remaining app-reset route; funds
+still require the recovery words on a prepared signer. Starting empty after
+reinstallation is a source-derived expectation, not a verified physical-device
+result. With app files removed, iOS `IOSMultiWalletFileStore.classify` in
+`app/ios/Runner/MultiWallet.swift` classifies a surviving root without
+`wallets.bin` as `rootOnly`, and `observation()` reports empty. Android
+`inspectInventory` in `MultiWalletStore.kt` retires unused remnants when the
+root record and occupied document are absent, then reports empty. This does not
+claim that uninstall erases Keychain/Keystore material or make reinstall an
+automatic repair for a storage failure.
+
+The open-wallet requirement for addition is enforced by the Flutter
+`_canSetUpObservedStore` and `addWallet` gates. Native `launchRecovery` on iOS and
+Android accepts either empty or stored-but-locked inventory; it does not prove
+that the caller just opened a wallet. This is an accepted trusted-controller
+boundary. The Settings addition flow deliberately locks before launching setup;
+a native add-admission gate belongs to a separate deferred design and is not
+present here.
+
+Anyone who knows one wallet passcode can use Settings to add wallets, fill the
+remaining slots and infer prior occupancy from how many additions succeed before
+capacity refusal. They can remove their own added wallets with their passcodes.
+Capacity is not checked when the Settings row is tapped: refusal is reported
+only after the 24-word flow and passcode setup reach the native add operation.
+The shared attempt budget and native capacity limit still apply.
 
 ## Same-scan native camera image
 
@@ -230,7 +260,7 @@ An iOS noninteractive attributes query can still encounter the protected item's 
 
 Navigation uses the current process viewing owner; Dart keeps no inventory-authentication cache. Passive observations occur at cold entry, after a protected-storage operation, on actual foreground return and at an explicit retry. Closing a keyless scan or unused consent screen does not inspect storage. Temporary busy/inactive observations preserve the current surface and last verified public snapshot and retry only at a real cleanup or lifecycle event; unknown cleanup and concrete storage failures remain blocking. A validated iOS Ready context may tolerate passive K03 only for the same custody generation and expectation that passed the combined protected read. Concrete missing, mismatched, unsupported or provider-fault observations must still fail closed. Background revokes private operations and conceals content without discarding an otherwise valid process viewing context or scheduling another entry authentication. Returning from account, phrase, address or signing pages therefore performs no extra protected read. Each new secret-access intent retains its own protected retrieval and validation.
 
-Native recovery launch rechecks empty inventory and foreground/admission state before presentation. Flutter supplies only a version, mode and exact platform profile. Native storage enforces that profile without fallback; a runtime probe never grants key access. A completion status does not become a vault until fresh inventory observes the matching locked profile. The running Flutter controller also retains the first established profile: a later empty or differently protected inventory blocks setup and key-access routes until an exact matching public observation returns. This in-memory guard supplements the durable native expectation; it is not persistent custody attestation. Failed observations or terminal cleanup faults block setup. Android creation success is delivered only after the serial worker closes its prepared resources and retires the cleanup count; immediate post-creation inventory must observe an idle coordinator. Cancellation during that drain waits without aborting an already consumed draft, and dispatch/cleanup failure reports a sticky storage fault. Recovery remains native through cleanup/dismissal; neither its token nor any phrase/confirmation buffer enters Flutter. App-level physical acceptance stays pending after both runtime setup and emulator/simulator tests.
+Native recovery launch accepts empty or stored-but-locked inventory and rechecks foreground/admission state before presentation. Only the trusted Flutter controller restricts addition to the opened-wallet Settings action, which locks before setup; native launch does not independently enforce that prior-open requirement. Flutter supplies only a version, mode and exact platform profile. Native storage enforces that profile without fallback; a runtime probe never grants key access. A completion status does not become a vault until fresh inventory observes the matching locked profile. The running Flutter controller also retains the first established profile: a later empty or differently protected inventory blocks setup and key-access routes until an exact matching public observation returns. This in-memory guard supplements the durable native expectation; it is not persistent custody attestation. Failed observations or terminal cleanup faults block setup. Android creation success is delivered only after the serial worker closes its prepared resources and retires the cleanup count; immediate post-creation inventory must observe an idle coordinator. Cancellation during that drain waits without aborting an already consumed draft, and dispatch/cleanup failure reports a sticky storage fault. Recovery remains native through cleanup/dismissal; neither its token nor any phrase/confirmation buffer enters Flutter. App-level physical acceptance stays pending after both runtime setup and emulator/simulator tests.
 
 | State | Meaning before protected retrieval |
 | --- | --- |
