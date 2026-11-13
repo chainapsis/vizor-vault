@@ -4962,17 +4962,17 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   private let lock = NSLock()
   private var records: [String: Data] = [:]
   private var attributesByAccount: [String: [String: Any]] = [:]
-  private var usesFlowMotionRoot: Bool { IOSFlowMotionCaptureE2E.enabled }
+  private var usesWalletRoot: Bool { IOSSigningRoundE2E.enabled || IOSFlowMotionCaptureE2E.enabled }
   private var selectedAccount: String {
-    IOSSigningRoundE2E.enabled || usesFlowMotionRoot
+    usesWalletRoot
       ? IOSWalletRootIdentity.bound.account : IOSVaultIdentity.bound.account
   }
   private var queryIdentity: [String: Any] {
-    IOSSigningRoundE2E.enabled || usesFlowMotionRoot
+    usesWalletRoot
       ? IOSWalletRootQueries.identity() : IOSVaultQueries.identity()
   }
   private var payloadBytes: Int {
-    IOSSigningRoundE2E.enabled || usesFlowMotionRoot
+    usesWalletRoot
       ? IOSWalletRootQueries.recordBytes : IOSVaultQueries.payloadBytes
   }
   private var record: Data? {
@@ -5079,9 +5079,9 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     let bytes = value as! CFData
     guard CFDataGetLength(bytes) == payloadBytes, let pointer = CFDataGetBytePtr(bytes) else { return errSecParam }
     records[account] = Data(bytes: pointer, count: payloadBytes)
-    if usesFlowMotionRoot {
+    if usesWalletRoot {
       let context = values.removeValue(forKey: kSecUseAuthenticationContext as String)
-      precondition(context == nil || context is LAContext)
+      precondition((context as? LAContext)?.interactionNotAllowed == true)
     } else {
       precondition(values[kSecUseAuthenticationContext as String] == nil)
     }
@@ -5095,9 +5095,9 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
 
   func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
     let values = query as! [String: Any]
-    if IOSFlowMotionCaptureE2E.enabled {
+    if usesWalletRoot {
       let context = values[kSecUseAuthenticationContext as String]
-      precondition(context == nil || context is LAContext)
+      precondition((context as? LAContext)?.interactionNotAllowed == true)
     } else {
       precondition(values[kSecUseAuthenticationContext as String] == nil)
     }
@@ -5110,7 +5110,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     let dataRequested = values[kSecReturnData as String] as? Bool == true
     let inventory = attributesRequested && !dataRequested
     let identityKeys = queryIdentity.keys.filter {
-      !usesFlowMotionRoot || $0 != kSecUseAuthenticationContext as String
+      !usesWalletRoot || $0 != kSecUseAuthenticationContext as String
     }
     let matchesIdentity = attributes.map { attributes in
       identityKeys.allSatisfy { key in
@@ -5145,14 +5145,14 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     let values = query as! [String: Any]
     let expectedKeys = Set(queryIdentity.keys)
     let actualKeys = Set(values.keys)
-    if usesFlowMotionRoot {
+    if usesWalletRoot {
       precondition(actualKeys == expectedKeys ||
         actualKeys == expectedKeys.subtracting([kSecUseAuthenticationContext as String]))
     } else {
       precondition(actualKeys == expectedKeys)
     }
     precondition(queryIdentity.allSatisfy {
-      (usesFlowMotionRoot && $0.key == kSecUseAuthenticationContext as String) ||
+      (usesWalletRoot && $0.key == kSecUseAuthenticationContext as String) ||
         (values[$0.key] as? NSObject)?.isEqual($0.value) == true
     })
     lock.lock(); defer { lock.unlock() }
