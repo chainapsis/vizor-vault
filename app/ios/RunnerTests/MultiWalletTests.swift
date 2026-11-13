@@ -881,6 +881,10 @@ final class MultiWalletTests: XCTestCase {
     try store.prepareEmptyStore()
     let payload = try publicFixturePayload()
     for (index, digits) in pins.enumerated() {
+      if index > 0 {
+        try store.beginAdditionTransfer(current: { true })
+        try store.claimAdditionRecovery()
+      }
       let authorization = try store.perform(
         kind: .add, pin: pin(digits), current: { true })
       assertOK(authorization)
@@ -892,7 +896,6 @@ final class MultiWalletTests: XCTestCase {
           current: { true })
       }
       assertOK(added)
-      if index != pins.indices.last { try store.lock() }
     }
     return (store, walletFiles, directory)
   }
@@ -4376,11 +4379,13 @@ final class MultiWalletTests: XCTestCase {
           current: { true })
       }
       assertOK(result)
-      try store.lock()
     }
 
     try addWallet(using: firstPIN)
+    try store.beginAdditionTransfer(current: { true })
+    try store.claimAdditionRecovery()
     try addWallet(using: secondPIN)
+    try store.lock()
 
     let openedFirst = try store.perform(
       kind: .unlock, pin: firstPIN, current: { true })
@@ -4415,13 +4420,10 @@ final class MultiWalletTests: XCTestCase {
       kind: .unlock, pin: secondPIN, current: { true })
     assertOK(openedRemaining)
     XCTAssertEqual(keychain.root, originalRoot)
-    let admission = IOSRustAdmission()
-    let bridge = NativeBridge(
-      testVault: IOSVaultCoordinator(admission: admission), admission: admission,
-      testMultiWallet: store)
-    XCTAssertNoThrow(try bridge.testLockMultiWalletForRecoveryEntry())
+    try store.beginAdditionTransfer(current: { true })
+    try store.claimAdditionRecovery()
     XCTAssertThrowsError(try store.selectedPresentation(),
-      "Recovery entry must explicitly clear the selected Root64 wallet")
+      "Transferred setup authority must clear the selected Root64 wallet")
 
     var recoveryIndices = Data(repeating: 0, count: 48)
     recoveryIndices[47] = 102
@@ -4435,7 +4437,7 @@ final class MultiWalletTests: XCTestCase {
       current: { true })
     assertOK(addedAfterEntry)
     XCTAssertTrue(try walletFiles.startupHint(),
-      "The recovery-entry lock must allow the actual draft addition without a test-only lock")
+      "Transferred setup authority must allow the actual draft addition")
   }
 
   func testActualDraftAdditionUsesOneRootReadAndRetriesAfterKeychainUnavailability() throws {
