@@ -1189,7 +1189,7 @@ open class MainActivity : FlutterActivity() {
         return true
     }
 
-    private fun presentWalletAction(kind:Int,id:String=randomPrivateId(),walletName:String?=null,completion:(Result<AndroidWalletFlowOutcome>)->Unit) {
+    private fun presentWalletAction(kind:Int,id:String=randomPrivateId(),walletName:String?=null,completion:(Result<Unit>)->Unit) {
         if(!isForeground||custodyBusy||custodyFault||walletFlow!=null){completion(Result.failure(VaultFailure(VaultFailureCode.BUSY)));return}
         val scope=try{reserveScope(ScopeKind.WALLET,id)}catch(error:Exception){completion(Result.failure(error));return}
         lateinit var flow:AndroidWalletFlow
@@ -3036,9 +3036,6 @@ open class MainActivity : FlutterActivity() {
                     result.success(VaultInspectContract.cancelled())
                 } else result.error(vaultChannelCode(failure?.code ?: VaultFailureCode.NATIVE),
                     "Vault inspection did not complete.", failure?.diagnostic?.wire())
-            } else if (outcome.getOrNull() == AndroidWalletFlowOutcome.SETUP) {
-                if (isForeground) result.success(VaultInspectContract.setup())
-                else result.error("vault_inactive", "Vault inspection was interrupted.", null)
             } else {
                 val refreshedTicket = rustAdmission.ticket()
                 val refreshedStorageTicket = AndroidVaultStorageGate.process.observationTicket()

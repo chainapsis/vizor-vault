@@ -221,17 +221,6 @@
         }
       }
     },
-    "native_multi_wallet_pin_setup": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Create or restore a wallet"
-          }
-        }
-      }
-    },
     "native_multi_wallet_pin_unlock_prompt": {
       "extractionState": "manual",
       "localizations": {

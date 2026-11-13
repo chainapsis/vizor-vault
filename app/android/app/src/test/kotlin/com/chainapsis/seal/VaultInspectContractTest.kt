@@ -49,11 +49,7 @@ class VaultInspectContractTest {
         }
     }
 
-    @Test fun setupAndCancellationNeverCarryInventoryOrWalletMetadata() {
-        assertEquals(
-            linkedMapOf("version" to 2, "status" to "setup"),
-            VaultInspectContract.setup(),
-        )
+    @Test fun cancellationNeverCarriesInventoryOrWalletMetadata() {
         assertEquals(
             linkedMapOf("version" to 2, "status" to "cancelled"),
             VaultInspectContract.cancelled(),

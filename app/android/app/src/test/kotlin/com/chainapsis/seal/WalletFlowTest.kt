@@ -5,21 +5,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WalletFlowTest {
-    @Test fun setupOutcomeNeverPublishesViewingReadinessAfterItsConfirmedLock() {
+    @Test fun completedUnlockStillRequiresAvailableNativeViewingStatus() {
         AndroidViewingBootstrapState.removed()
         try {
             publishWalletFlowBootstrapOutcome(
                 purpose = 1,
-                outcome = Result.success(AndroidWalletFlowOutcome.SETUP),
-            )
-            assertEquals(
-                VaultFailureCode.UNAVAILABLE,
-                AndroidViewingBootstrapState.classify(nativeStatus = 1),
-            )
-
-            publishWalletFlowBootstrapOutcome(
-                purpose = 1,
-                outcome = Result.success(AndroidWalletFlowOutcome.COMPLETED),
+                outcome = Result.success(Unit),
             )
             assertEquals(
                 VaultFailureCode.UNAVAILABLE,

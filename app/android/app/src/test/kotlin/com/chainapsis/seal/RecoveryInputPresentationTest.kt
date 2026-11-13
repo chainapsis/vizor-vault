@@ -581,7 +581,7 @@ class RecoveryInputPresentationTest {
         }
     }
 
-    @Test fun unlockFooterWaitsForExactIdleCleanupBeforeRequestingSetup() {
+    @Test fun unlockOffersOnlyPasscodeInputAndNoSetupControl() {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = activityController.get()
         val fontAssets = repositoryFontAssets()
@@ -589,37 +589,17 @@ class RecoveryInputPresentationTest {
             .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
         val parent = FrameLayout(activity)
         activity.setContentView(parent)
-        var cleanup: ((Result<Unit>) -> Unit)? = null
-        var setup: Result<Unit>? = null
-        var completed = false
-        val overlay = WalletPasscodeOverlay(
-            activity,
-            WalletPasscodePurpose.UNLOCK,
-            { pin, _ ->
-                pin.fill(0)
-                fail("The idle footer must not submit a PIN")
-            },
-            { done -> cleanup = done },
-            { completed = true },
-            setupCompleted = { setup = it },
-        )
+        var attempts = 0
+        val overlay = WalletPasscodeOverlay(activity, WalletPasscodePurpose.UNLOCK,
+            { pin, _ -> pin.fill(0); attempts++ },
+            { done -> done(Result.success(Unit)) }, {})
         try {
             overlay.present(parent)
-            val footer = descendants(overlay).filterIsInstance<Button>().single {
-                it.text == activity.getString(R.string.native_wallet_create_or_restore)
-            }
-            assertTrue(footer.isEnabled)
-            footer.performClick()
-            assertNotNull(cleanup)
-            assertNull(setup)
-            assertFalse(completed)
-            assertSame(parent, overlay.parent)
-
-            cleanup!!(Result.success(Unit))
-            shadowOf(Looper.getMainLooper()).idle()
-            assertTrue(setup!!.isSuccess)
-            assertFalse(completed)
-            assertNull(overlay.parent)
+            val buttons = descendants(overlay).filterIsInstance<Button>()
+            assertFalse(buttons.any { it.text == "Create or restore a wallet" })
+            assertEquals((0..9).toSet(), buttons.mapNotNull { it.text.toString().toIntOrNull() }.toSet())
+            buttons.single { it.text == "1" }.performClick()
+            assertEquals(0, attempts)
         } finally {
             overlay.close()
             shadowOf(Looper.getMainLooper()).idle()
@@ -628,7 +608,7 @@ class RecoveryInputPresentationTest {
         }
     }
 
-    @Test fun unlockFooterRemainsCompleteAtCompactTwoHundredPercentText() {
+    @Test fun unlockKeepsEveryDigitReachableWithoutASetupFooterAtCompactLargeText() {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = activityController.get()
         val fontAssets = repositoryFontAssets()
@@ -650,23 +630,15 @@ class RecoveryInputPresentationTest {
             },
             { done -> done(Result.success(Unit)) },
             {},
-            setupCompleted = {},
         )
         try {
             overlay.present(parent)
             measureAndLayout(overlay, 320, 740)
-            val footer = descendants(overlay).filterIsInstance<Button>().single {
-                it.text == activity.getString(R.string.native_wallet_create_or_restore)
-            }
-            assertTrue(footer.lineCount in 1..2)
-            repeat(footer.lineCount) { line ->
-                assertEquals(0, footer.layout.getEllipsisCount(line))
-            }
-            assertTrue(
-                footer.layout.getLineBottom(footer.lineCount - 1) <=
-                    footer.height - footer.compoundPaddingBottom,
-            )
-            assertTrue(footer.bottom <= overlay.height)
+            val buttons = descendants(overlay).filterIsInstance<Button>()
+            assertFalse(buttons.any { it.text == "Create or restore a wallet" })
+            val digits = buttons.filter { it.text.toString().toIntOrNull() != null }
+            assertEquals(10, digits.size)
+            assertTrue(digits.all { it.width > 0 && it.height > 0 && it.bottom <= overlay.height })
         } finally {
             overlay.close()
             shadowOf(Looper.getMainLooper()).idle()
@@ -675,7 +647,7 @@ class RecoveryInputPresentationTest {
         }
     }
 
-    @Test fun unlockFooterWaitsForAcceptedReadAndForcedCloseRejectsItsLateCallback() {
+    @Test fun unlockForcedCloseWaitsForAcceptedReadAndRejectsItsLateCallback() {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = activityController.get()
         val fontAssets = repositoryFontAssets()
@@ -685,7 +657,6 @@ class RecoveryInputPresentationTest {
         activity.setContentView(parent)
         var attemptReply: ((Result<ByteArray?>) -> Unit)? = null
         var cleanup: ((Result<Unit>) -> Unit)? = null
-        var setup: Result<Unit>? = null
         var completed = false
         val overlay = WalletPasscodeOverlay(
             activity,
@@ -696,7 +667,6 @@ class RecoveryInputPresentationTest {
             },
             { done -> cleanup = done },
             { completed = true },
-            setupCompleted = { setup = it },
         )
         try {
             overlay.present(parent)
@@ -704,13 +674,8 @@ class RecoveryInputPresentationTest {
             for (digit in 1..6) buttons.single { it.text == digit.toString() }.performClick()
             assertNotNull(attemptReply)
 
-            val footer = buttons.single {
-                it.text == activity.getString(R.string.native_wallet_create_or_restore)
-            }
-            assertFalse(footer.isEnabled)
-            footer.performClick()
+            assertFalse(buttons.any { it.text == "Create or restore a wallet" })
             assertNull(cleanup)
-            assertNull(setup)
             // Lifecycle/owner cleanup still conceals and drains immediately.
             overlay.close()
             assertEquals(View.INVISIBLE, overlay.visibility)
@@ -720,12 +685,10 @@ class RecoveryInputPresentationTest {
             attemptReply!!(Result.success(late))
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue(late.all { it == 0.toByte() })
-            assertNull(setup)
             assertFalse(completed)
 
             cleanup!!(Result.success(Unit))
             shadowOf(Looper.getMainLooper()).idle()
-            assertNull(setup)
             assertTrue(completed)
             assertNull(overlay.parent)
         } finally {
@@ -736,7 +699,7 @@ class RecoveryInputPresentationTest {
         }
     }
 
-    @Test fun setupFooterIsAbsentFromSetChangeAndDeletePINPurposes() {
+    @Test fun setupEntryIsAbsentFromEveryPINPurpose() {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = activityController.get()
         val fontAssets = repositoryFontAssets()
@@ -746,9 +709,11 @@ class RecoveryInputPresentationTest {
         activity.setContentView(parent)
         try {
             for (purpose in listOf(
+                WalletPasscodePurpose.UNLOCK,
                 WalletPasscodePurpose.SET,
                 WalletPasscodePurpose.OLD_PASSCODE,
                 WalletPasscodePurpose.DELETE,
+                WalletPasscodePurpose.REAUTHORIZE,
             )) {
                 val overlay = WalletPasscodeOverlay(
                     activity,
@@ -760,11 +725,10 @@ class RecoveryInputPresentationTest {
                     { done -> done(Result.success(Unit)) },
                     {},
                     "Public fixture",
-                    {},
                 )
                 overlay.present(parent)
                 assertTrue(descendants(overlay).filterIsInstance<Button>().none {
-                    it.text == activity.getString(R.string.native_wallet_create_or_restore)
+                    it.text == "Create or restore a wallet"
                 })
                 overlay.close()
                 shadowOf(Looper.getMainLooper()).idle()

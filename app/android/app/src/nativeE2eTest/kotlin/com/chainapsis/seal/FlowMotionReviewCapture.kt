@@ -325,7 +325,9 @@ internal class FlowMotionReviewCapture(private val test: Instrumentation, privat
                     settings();scrollTo("vault.settings.add_wallet")
                     transition("add-back", { tap("vault.settings.add_wallet") }, { waitRole("vault.action.back") })
                     transition("cancel-add", { tap("vault.action.back") }, { waitNative("Enter passcode") })
-                    transition("add-from-keypad", { nativeButton("Create or restore a wallet") }, { waitRole("vault.setup.create") })
+                    transition("unlock-before-add", { enterPIN() }, { home() })
+                    settings();scrollTo("vault.settings.add_wallet")
+                    transition("add-from-settings", { tap("vault.settings.add_wallet") }, { waitRole("vault.setup.create") })
                     create("654321",second=true)
                 }
                 "phrase" -> {

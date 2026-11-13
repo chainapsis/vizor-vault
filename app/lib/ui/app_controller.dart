@@ -1420,7 +1420,6 @@ class AppController extends ChangeNotifier {
     NativeSupportDiagnostic? failureDiagnostic;
     NativeFailure? caughtFailure;
     var openedProof = false;
-    var setupRequested = false;
     Future<void> enter() async {
       entryRequested = true;
       _coldEntryAttempted = true;
@@ -1433,11 +1432,6 @@ class AppController extends ChangeNotifier {
           openedProof = true;
         case VaultEntryObserved(:final inventory):
           observed = inventory;
-        case VaultEntrySetup():
-          // Native has drained the keypad owner and locked its selection.
-          // This public observation cannot prompt or open any wallet.
-          observed = await _vault.inventory();
-          setupRequested = true;
         case VaultEntryCancelled():
           caughtFailure = const NativeFailure('vault_cancelled');
           failureCode = VaultInspectionCode.inspectionCancelled;
@@ -1520,21 +1514,6 @@ class AppController extends ChangeNotifier {
     if (route != _state.stamp) {
       notifyListeners();
       return _InventoryReadOutcome.stale;
-    }
-    if (setupRequested &&
-        settledFailure == null &&
-        const {
-          VaultState.empty,
-          VaultState.locked,
-        }.contains(settledInventory?.state)) {
-      _retireWalletPresentation();
-      requests.acceptVerifiedWalletLock();
-      inventory = settledInventory;
-      _walletEntryState = WalletEntryState.adding;
-      _dispatch(AppEvent.walletSetup);
-      ++_completedInventorySerial;
-      notifyListeners();
-      return _InventoryReadOutcome.completed;
     }
     if (openedProof && settledFailure == null) {
       _walletEntryState = WalletEntryState.opened;

@@ -69,7 +69,6 @@ internal class WalletPasscodeOverlay(
     private val cancelAccepted: ((Result<Unit>) -> Unit) -> Unit,
     private val completed: (Result<ByteArray?>) -> Unit,
     private val walletName: String? = null,
-    private val setupCompleted: ((Result<Unit>) -> Unit)? = null,
     private val oldPasscodeAccepted: (() -> Unit)? = null,
 ) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
     private val style = NativeVizorStyle(context)
@@ -79,7 +78,6 @@ internal class WalletPasscodeOverlay(
     private var running = false
     private var cancelledByUser = false
     val blocksUserBack: Boolean get() = running
-    private var setupControl: Button? = null
     private var presentedCount = 0
     private var phaseInputPending = false
     private var pendingPhase: (() -> Unit)? = null
@@ -347,42 +345,7 @@ internal class WalletPasscodeOverlay(
             LinearLayout.LayoutParams(-1, 0, 1f)
         )
         column.addView(keypad, LinearLayout.LayoutParams(-1, -2))
-        val setup = setupCompleted
-        if (purpose == WalletPasscodePurpose.UNLOCK && setup != null) {
-            column.addView(
-                Button(context).apply {
-                    setText(R.string.native_wallet_create_or_restore)
-                    isAllCaps = false
-                    includeFontPadding = false
-                    setPadding(dp(12), dp(6), dp(12), dp(6))
-                    minimumHeight = dp(44)
-                    minHeight = dp(44)
-                    maxLines = 2
-                    gravity = Gravity.CENTER
-                    typeface = android.graphics.Typeface.createFromAsset(
-                        activity.assets,
-                        "flutter_assets/assets/fonts/Geist-Medium.ttf",
-                    )
-                    setTextColor(style.heading)
-                    textSize = 15f
-                    background = nativeRecoveryControl(
-                        android.graphics.Color.TRANSPARENT,
-                        style.heading,
-                        dp(NativeUiRadii.PILL).toFloat(),
-                        dp(2),
-                    )
-                    backgroundTintList = null
-                    stateListAnimator = null
-                    elevation = 0f
-                    filterTouchesWhenObscured = true
-                    setOnClickListener { requestSetup(setup) }
-                    setupControl = this
-                },
-                LinearLayout.LayoutParams(-1, -2),
-            )
-        } else {
-            column.addView(View(context), LinearLayout.LayoutParams(-1, dp(44)))
-        }
+        column.addView(View(context), LinearLayout.LayoutParams(-1, dp(44)))
         addView(column, LayoutParams(-1, -1))
         setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
@@ -442,7 +405,6 @@ internal class WalletPasscodeOverlay(
         keys.forEach { it.isEnabled = enabled }
         val navigationEnabled = !running
         closeControl.isEnabled = navigationEnabled
-        setupControl?.isEnabled = navigationEnabled
     }
 
     private fun updateTitle() {
@@ -656,19 +618,8 @@ internal class WalletPasscodeOverlay(
         }
     }
 
-    private fun requestSetup(deliver: (Result<Unit>) -> Unit) {
-        if (!active || finished.get() || running) return
-        active = false
-        conceal()
-        handler.removeCallbacks(tick)
-        cancelAccepted { cleanup ->
-            handler.post { finish(cleanup.map { null }, deliver) }
-        }
-    }
-
     private fun finish(
         result: Result<ByteArray?>,
-        setupDelivery: ((Result<Unit>) -> Unit)? = null,
     ) {
         if (!finished.compareAndSet(false, true)) {
             result.getOrNull()?.fill(0)
@@ -688,8 +639,7 @@ internal class WalletPasscodeOverlay(
         hiddenSiblings.clear()
         val cover = returnCover
         returnCover = null
-        if (setupDelivery == null) completed(result)
-        else setupDelivery(result.map { Unit })
+        completed(result)
         NativeEntryMotion.revealFlutter(cover)
     }
 }

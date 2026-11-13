@@ -174,19 +174,14 @@ void main() {
   test(
     'entry variants admit only exact current, non-secret envelopes',
     () async {
-      for (final status in ['setup', 'cancelled']) {
-        messenger.setMockMethodCallHandler(
-          channel,
-          (_) async => {'version': 2, 'status': status},
-        );
-        final value = await PlatformVaultService().inspect();
-        expect(
-          status == 'setup'
-              ? value is VaultEntrySetup
-              : value is VaultEntryCancelled,
-          isTrue,
-        );
-      }
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => {'version': 2, 'status': 'cancelled'},
+      );
+      expect(
+        await PlatformVaultService().inspect(),
+        isA<VaultEntryCancelled>(),
+      );
       messenger.setMockMethodCallHandler(
         channel,
         (_) async => {
@@ -201,6 +196,7 @@ void main() {
         inventoryFor(VaultState.locked),
         {'version': 1, 'status': 'cancelled'},
         {'version': 2.0, 'status': 'cancelled'},
+        {'version': 2, 'status': 'setup'},
         {'version': 2, 'status': 'setup', 'slots': 2},
         {
           'version': 2,

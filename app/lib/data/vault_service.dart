@@ -170,15 +170,12 @@ sealed class VaultEntryResult {
         return opened
             ? VaultEntryOpened(inventory)
             : VaultEntryObserved(inventory);
-      case 'setup':
       case 'cancelled':
         if (source.length != 2 ||
             !source.keys.every(const {'version', 'status'}.contains)) {
           throw const NativeFailure('invalid_vault_entry_result');
         }
-        return source['status'] == 'setup'
-            ? const VaultEntrySetup()
-            : const VaultEntryCancelled();
+        return const VaultEntryCancelled();
       default:
         throw const NativeFailure('invalid_vault_entry_result');
     }
@@ -193,10 +190,6 @@ final class VaultEntryOpened extends VaultEntryResult {
 final class VaultEntryObserved extends VaultEntryResult {
   const VaultEntryObserved(this.inventory);
   final VaultInventory inventory;
-}
-
-final class VaultEntrySetup extends VaultEntryResult {
-  const VaultEntrySetup();
 }
 
 final class VaultEntryCancelled extends VaultEntryResult {

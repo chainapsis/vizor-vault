@@ -1003,7 +1003,6 @@ final class NativeBridge {
     requestId: String? = nil,
     walletName: String? = nil,
     from presenter: UIViewController,
-    setup: ((Result<Void, IOSVaultFailure>) -> Void)? = nil,
     completion: @escaping (Result<IOSWalletAttemptResult, IOSVaultFailure>) -> Void
   ) {
     precondition(Thread.isMainThread)
@@ -1024,15 +1023,6 @@ final class NativeBridge {
     let revokedSuccessCleanup: (() throws -> Void)? = kind == .unlock
       ? { try store.lock() }
       : nil
-    let setupCleanup: (() throws -> Void)? = setup == nil ? nil : {
-      let deadline = IOSMonotonicClock.now() + 120
-      while true {
-        do { try store.lock(); return }
-        catch IOSVaultFailure.busy where IOSMonotonicClock.now() < deadline {
-          Thread.sleep(forTimeInterval: 0.01)
-        }
-      }
-    }
     let flow = IOSWalletPINAttemptFlow(
       purpose: purpose,
       walletName: walletName,
@@ -1049,8 +1039,7 @@ final class NativeBridge {
           kind: kind, pin: pin,
           current: { use.isCurrent && current() })
       },
-      revokedSuccessCleanup: revokedSuccessCleanup,
-      setupCleanup: setupCleanup)
+      revokedSuccessCleanup: revokedSuccessCleanup)
     walletAttempt = flow
     walletAttemptKind = kind
     walletAttemptRequestId = requestId
@@ -1063,10 +1052,7 @@ final class NativeBridge {
       }
       use.close(); owner.close()
     }
-    flow.start(setupCompletion: setup == nil ? nil : { outcome in
-      releaseOwnership()
-      setup?(outcome)
-    }) { result in
+    flow.start { result in
       releaseOwnership()
       completion(result)
     }
@@ -3337,16 +3323,7 @@ final class NativeBridge {
         result(Self.flutterError(code: "vault_inactive", message: "Vault unlock presentation is unavailable.")); return
       }
       beginWalletAttempt(
-        kind: .unlock, purpose: .unlock, from: presenter,
-        setup: { setup in
-          switch setup {
-          case .success:
-            result(["version": 2, "status": "setup"])
-          case .failure(let failure):
-            result(Self.flutterError(code: failure.channelCode,
-              message: "Vault setup entry did not complete.", diagnostic: diagnostics.wire))
-          }
-        }
+        kind: .unlock, purpose: .unlock, from: presenter
       ) { outcome in
         switch outcome {
         case .success(let attempt) where attempt.outcome == .ok:

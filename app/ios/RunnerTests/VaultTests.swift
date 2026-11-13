@@ -7870,7 +7870,7 @@ final class VaultTests: XCTestCase {
       "The already-selected OPENED path must not perform another protected Root64 read")
   }
 
-  func testVaultInspectV2UnlockHasNoCancellationAndReturnsExactSetupFooterResult() throws {
+  func testVaultInspectV2UnlockHasNoSetupEntryAndOnlyReportsAnOpenedOrCancelledResult() throws {
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
       testKeychain: SyntheticVaultKeychain(),
@@ -7902,44 +7902,34 @@ final class VaultTests: XCTestCase {
       }
     }
 
-    func invokeAndTap(identifier: String) throws -> [String: Any] {
-      let replied = expectation(description: "vaultInspect replied after \(identifier)")
-      var response: [String: Any]?
-      onMain {
-        messenger.call("vaultInspect", arguments: ["version": 2]) {
-          response = $0 as? [String: Any]
-          replied.fulfill()
-        }
-      }
-      let shown = expectation(for: NSPredicate { _, _ in
-        var visible = false
-        self.onMain {
-          visible = presenter.presentedViewController is IOSWalletPINViewController
-        }
-        return visible
-      }, evaluatedWith: presenter)
-      wait(for: [shown], timeout: 2)
-      try onMain {
-        let controller = try XCTUnwrap(
-          presenter.presentedViewController as? IOSWalletPINViewController)
-        let button = try XCTUnwrap(
-          NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }
-            .first { $0.accessibilityIdentifier == identifier })
-        button.sendActions(for: .touchUpInside)
-      }
-      wait(for: [replied], timeout: 3)
-      return try XCTUnwrap(response)
-    }
-
-    let setup = try invokeAndTap(identifier: "native.wallet.pin.setup")
-    XCTAssertEqual(Set(setup.keys), ["version", "status"])
-    XCTAssertEqual(setup["version"] as? Int, 2)
-    XCTAssertEqual(setup["status"] as? String, "setup")
+    let replied = expectation(description: "vaultInspect replied after native interruption")
+    var response: [String: Any]?
     onMain {
-      XCTAssertNil(NativeRecoveryTestUI.descendants(presenter.view)
-        .compactMap { $0 as? UIControl }
-        .first { $0.accessibilityIdentifier == "native.wallet.pin.cancel" })
+      messenger.call("vaultInspect", arguments: ["version": 2]) {
+        response = $0 as? [String: Any]
+        replied.fulfill()
+      }
     }
+    let shown = expectation(for: NSPredicate { _, _ in
+      var visible = false
+      self.onMain { visible = presenter.presentedViewController is IOSWalletPINViewController }
+      return visible
+    }, evaluatedWith: presenter)
+    wait(for: [shown], timeout: 2)
+    try onMain {
+      let controller = try XCTUnwrap(presenter.presentedViewController as? IOSWalletPINViewController)
+      XCTAssertFalse(NativeRecoveryTestUI.descendants(controller.view).contains {
+        $0.accessibilityIdentifier == "native.wallet.pin.setup"
+          || ($0 as? UIButton)?.title(for: .normal) == "Create or restore a wallet"
+      })
+      XCTAssertNil(response, "Unlock cannot return an unauthenticated setup result")
+      controller.interrupt()
+    }
+    wait(for: [replied], timeout: 3)
+    let cancelled = try XCTUnwrap(response)
+    XCTAssertEqual(Set(cancelled.keys), ["version", "status"])
+    XCTAssertEqual(cancelled["version"] as? Int, 2)
+    XCTAssertEqual(cancelled["status"] as? String, "cancelled")
   }
 
   func testPassiveVaultInventoryReturnsLockedStorageWithoutViewingAuthority() {

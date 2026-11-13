@@ -214,7 +214,7 @@ class MainActivitySecretLockTest {
         val owner = gate.reserveOwner()
         var preparedClosed = 0
         var completions = 0
-        var outcome: Result<AndroidWalletFlowOutcome>? = null
+        var outcome: Result<Unit>? = null
         var latePacket: ByteArray? = null
         val store = Proxy.newProxyInstance(VaultProtectedStore::class.java.classLoader,
             arrayOf(VaultProtectedStore::class.java)) { _, method, _ ->

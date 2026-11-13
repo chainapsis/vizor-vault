@@ -27,8 +27,6 @@ internal object VaultInspectContract {
         return inventoryResult("observed", inventory)
     }
 
-    fun setup(): Map<String, Any> = terminal("setup")
-
     fun cancelled(): Map<String, Any> = terminal("cancelled")
 
     /** Viewing and the selected key are separate native owners; neither alone can open Home. */

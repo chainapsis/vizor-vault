@@ -687,33 +687,15 @@ final class MultiWalletTests: XCTestCase {
       "Cold unlock must construct the native label after registering bundled fonts")
   }
 
-  func testSetupFooterExistsOnlyForUnlockPurpose() {
-    for purpose in [IOSWalletPINPurpose.set, .confirm, .delete] {
-      let controller = IOSWalletPINViewController(
-        purpose: purpose, setupAction: { XCTFail("Non-unlock PIN exposed setup") },
-        completion: { _ in })
+  func testPINPurposesNeverExposeASetupEntry() {
+    for purpose in [IOSWalletPINPurpose.unlock, .set, .confirm, .delete, .authorize] {
+      let controller = IOSWalletPINViewController(purpose: purpose) { _ in }
       controller.loadViewIfNeeded()
-      XCTAssertFalse(descendants(controller.view).compactMap { $0 as? UIButton }.contains {
-        !$0.isHidden && ($0.title(for: .normal) == "Create or restore a wallet"
-          || $0.accessibilityIdentifier == "native.wallet.pin.setup")
-      })
+      XCTAssertFalse(descendants(controller.view).contains {
+        $0.accessibilityIdentifier == "native.wallet.pin.setup"
+          || ($0 as? UIButton)?.title(for: .normal) == "Create or restore a wallet"
+      }, "No native PIN purpose may offer setup, including a hidden control")
     }
-
-    let withoutAction = IOSWalletPINViewController(purpose: .unlock) { _ in }
-    withoutAction.loadViewIfNeeded()
-    XCTAssertFalse(descendants(withoutAction.view).compactMap { $0 as? UIButton }.contains {
-      !$0.isHidden && $0.accessibilityIdentifier == "native.wallet.pin.setup"
-    })
-
-    let unlock = IOSWalletPINViewController(
-      purpose: .unlock, setupAction: {}, completion: { _ in })
-    unlock.loadViewIfNeeded()
-    let footer = descendants(unlock.view).compactMap { $0 as? UIButton }.filter {
-      $0.accessibilityIdentifier == "native.wallet.pin.setup"
-    }
-    XCTAssertEqual(footer.count, 1)
-    XCTAssertEqual(footer.first?.title(for: .normal), "Create or restore a wallet")
-    XCTAssertEqual(footer.first?.accessibilityLabel, "Create or restore a wallet")
   }
 
   func testUnlockHasNoCloseControlAndPINProgressUsesApprovedAccessibilityCopy() {
@@ -1044,89 +1026,39 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(signs, 0)
   }
 
-  func testSetupFooterAtIdleClearsPINAndWaitsForLockBeforeReply() {
-    let cleanup = expectation(description: "selected wallet locked")
-    let setup = expectation(description: "setup returned after lock")
-    var controller: IOSWalletPINViewController?
-    var lockConfirmed = false
-    var attempts = 0
-    let flow = IOSWalletPINAttemptFlow(
-      purpose: .unlock,
-      worker: DispatchQueue(label: "multi-wallet-test-idle-setup"),
-      presenter: { controller = $0 },
-      attempt: { _, _ in attempts += 1; throw IOSVaultFailure.storage },
-      setupCleanup: {
-        lockConfirmed = true
-        cleanup.fulfill()
-      })
-
-    flow.start(setupCompletion: { result in
-      if case .failure(let failure) = result {
-        XCTFail("Setup cleanup failed: \(failure)")
-      }
-      XCTAssertTrue(lockConfirmed)
-      setup.fulfill()
-    }) { _ in
-      XCTFail("Setup footer must not use the ordinary PIN result")
-    }
-    let presented = try! XCTUnwrap(controller)
-    attachIfNeeded(presented)
-    let one = descendants(presented.view).compactMap { $0 as? UIButton }
-      .first { $0.title(for: .normal) == "1" }!
-    one.sendActions(for: .touchUpInside)
-    let footer = descendants(presented.view).compactMap { $0 as? UIButton }
-      .first { $0.accessibilityIdentifier == "native.wallet.pin.setup" }!
-    footer.sendActions(for: .touchUpInside)
-
-    wait(for: [cleanup, setup], timeout: 2, enforceOrder: true)
-    XCTAssertEqual(attempts, 0)
-    one.sendActions(for: .touchUpInside)
-    XCTAssertEqual(attempts, 0, "A stale keypad callback must not start a PIN attempt")
-  }
-
-  func testSetupDuringInFlightAttemptRejectsLateSelectionAndWaitsForDrain() {
-    let started = expectation(description: "protected attempt started")
-    let cleanup = expectation(description: "late selection locked")
-    let setup = expectation(description: "setup returned after in-flight drain")
+  func testUnlockHasNoSetupRouteWhileIdleOrWaitingForAnAttempt() throws {
+    let started = expectation(description: "unlock attempt started")
+    let cancelled = expectation(description: "unlock owner drained")
     let allowReturn = DispatchSemaphore(value: 0)
     var controller: IOSWalletPINViewController?
-    var selected = false
-    var setupReturned = false
     let flow = IOSWalletPINAttemptFlow(
       purpose: .unlock,
-      worker: DispatchQueue(label: "multi-wallet-test-in-flight-setup"),
+      worker: DispatchQueue(label: "multi-wallet-test-no-setup"),
       presenter: { controller = $0 },
       attempt: { _, current in
         started.fulfill()
-        _ = allowReturn.wait(timeout: .now() + 2)
-        XCTAssertFalse(current(), "Setup must revoke the exact in-flight attempt")
-        if current() { selected = true }
-        return IOSWalletAttemptResult(
-          outcome: .ok, delayMilliseconds: 0, continuation: Data())
-      },
-      revokedSuccessCleanup: { XCTFail("Setup must use its full lock cleanup") },
-      setupCleanup: {
-        selected = false
-        cleanup.fulfill()
+        _ = allowReturn.wait(timeout: .now() + 3)
+        XCTAssertFalse(current())
+        throw IOSVaultFailure.cancelled
       })
-
-    flow.start(setupCompletion: { result in
-      if case .failure(let failure) = result {
-        XCTFail("Setup cleanup failed: \(failure)")
-      }
-      XCTAssertFalse(selected)
-      setupReturned = true
-      setup.fulfill()
-    }) { _ in
-      XCTFail("A stale protected result must not reach the ordinary callback")
+    flow.start { result in
+      if case .failure(.cancelled) = result { cancelled.fulfill() }
+      else { XCTFail("Expected exact cancellation") }
     }
-    enter([1, 2, 3, 4, 5, 6], in: try! XCTUnwrap(controller))
+    let presented = try XCTUnwrap(controller)
+    attachIfNeeded(presented)
+    let hasSetup = { self.descendants(presented.view).contains {
+      $0.accessibilityIdentifier == "native.wallet.pin.setup"
+        || ($0 as? UIButton)?.title(for: .normal) == "Create or restore a wallet"
+    } }
+    XCTAssertFalse(hasSetup())
+    enter([1, 2, 3, 4, 5, 6], in: presented)
     wait(for: [started], timeout: 1)
-    flow.testRequestSetup()
-    XCTAssertFalse(setupReturned, "Flutter setup must wait for the protected worker")
+    XCTAssertFalse(hasSetup())
+    flow.cancel()
+    XCTAssertTrue(presented.testShieldVisible)
     allowReturn.signal()
-    wait(for: [cleanup, setup], timeout: 2, enforceOrder: true)
-    XCTAssertFalse(selected)
+    wait(for: [cancelled], timeout: 3)
   }
 
   func testPINAttemptCancellationReportsLateDurableMutationAsSuccess() {
@@ -2867,10 +2799,10 @@ final class MultiWalletTests: XCTestCase {
   }
 
   func testPINNavigationStaysDisabledUntilTheNextPhaseIsApplied() throws {
-    for purpose in [IOSWalletPINPurpose.unlock, .confirm] {
+    for purpose in [IOSWalletPINPurpose.confirm, .authorize] {
       var submissions = 0, cancellations = 0, navigation = 0
       let controller = IOSWalletPINViewController(
-        purpose: purpose, setupAction: { navigation += 1 }
+        purpose: purpose
       ) { result in
         switch result {
         case .success(let pin): submissions += 1; pin.erase()
@@ -2879,20 +2811,19 @@ final class MultiWalletTests: XCTestCase {
       }
       enter([1, 2, 3, 4, 5, 6], in: controller)
       let button = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UIButton }
-        .first { $0.accessibilityIdentifier == (purpose == .unlock
-          ? "native.wallet.pin.setup" : "native.wallet.pin.back") })
+        .first { $0.accessibilityIdentifier == "native.wallet.pin.back" })
       XCTAssertFalse(button.isEnabled)
       button.sendActions(for: .touchUpInside)
       XCTAssertEqual(submissions, 1)
       XCTAssertEqual(cancellations, 0)
       XCTAssertEqual(navigation, 0)
       controller.replace(purpose: purpose, feedback: .mismatch,
-        setupAction: { navigation += 1 }, phaseBackAction: { navigation += 1 },
+        phaseBackAction: { navigation += 1 },
         completion: { _ in }, reduceMotion: true)
       RunLoop.main.run(until: Date().addingTimeInterval(0.05))
       XCTAssertTrue(button.isEnabled)
       button.sendActions(for: .touchUpInside)
-      XCTAssertEqual(navigation, 1)
+      XCTAssertEqual(navigation, purpose == .confirm ? 1 : 0)
       controller.finishPresentation()
     }
   }
@@ -4652,7 +4583,6 @@ final class MultiWalletTests: XCTestCase {
           purpose: state.purpose,
           walletName: state.walletName,
           feedback: state.feedback,
-          setupAction: state.purpose == .unlock ? {} : nil,
           completion: { _ in })
         controller.overrideUserInterfaceStyle = profile.style
         if #available(iOS 17.0, *) {
@@ -4699,7 +4629,7 @@ final class MultiWalletTests: XCTestCase {
       "test": "MultiWalletTests/testCaptureOnlyNativePINPublicGallery",
       "public_fixture_only": true,
       "entered_pin_digits": false,
-      "unlock_setup_footer": "Create or restore a wallet",
+      "unlock_setup_entry_present": false,
       "profiles": profiles.map(\.name),
       "states": states.map(\.name),
       "images": attachmentNames,

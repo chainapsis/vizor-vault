@@ -29,20 +29,14 @@ internal fun releaseWalletFlowNative(
     if (!authorizationReleased || !walletLocked) throw VaultFailure(VaultFailureCode.STORAGE)
 }.also { authorization.fill(0) }
 
-/** Exact native owner for one unlock/change/delete presentation, not a Flutter PIN API. */
-internal enum class AndroidWalletFlowOutcome { COMPLETED, SETUP }
-
 internal fun publishWalletFlowBootstrapOutcome(
     purpose: Int,
-    outcome: Result<AndroidWalletFlowOutcome>,
+    outcome: Result<Unit>,
 ) {
     if (purpose != 1) return
-    when (outcome.getOrNull()) {
-        AndroidWalletFlowOutcome.COMPLETED -> AndroidViewingBootstrapState.ready()
-        AndroidWalletFlowOutcome.SETUP -> Unit
-        null -> if ((outcome.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.STORAGE) {
-            AndroidViewingBootstrapState.invalidated()
-        }
+    if (outcome.isSuccess) AndroidViewingBootstrapState.ready()
+    else if ((outcome.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.STORAGE) {
+        AndroidViewingBootstrapState.invalidated()
     }
 }
 
@@ -52,7 +46,7 @@ internal class AndroidWalletFlow(
     private val worker: Executor,
     private val purpose: Int,
     private val walletName: String? = null,
-    private val completion: (Result<AndroidWalletFlowOutcome>) -> Unit,
+    private val completion: (Result<Unit>) -> Unit,
 ) : AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
     private var overlay: WalletPasscodeOverlay? = null
@@ -73,12 +67,6 @@ internal class AndroidWalletFlow(
             5 -> WalletPasscodePurpose.DELETE
             else -> WalletPasscodePurpose.UNLOCK
         }
-        val setupCompletion: ((Result<Unit>) -> Unit)? = if (kind == 1) {
-            { result ->
-                overlay = null
-                if (!terminal) finish(result.map { AndroidWalletFlowOutcome.SETUP })
-            }
-        } else null
         var step = kind
         val next = WalletPasscodeOverlay(activity, screen, { pin, reply ->
             val submittedStep = step
@@ -137,8 +125,8 @@ internal class AndroidWalletFlow(
                 return@WalletPasscodeOverlay
             }
             result.getOrNull()?.fill(0)
-            finish(result.map { AndroidWalletFlowOutcome.COMPLETED })
-        }, walletName, setupCompletion,
+            finish(result.map { Unit })
+        }, walletName,
             oldPasscodeAccepted = if (kind == 3) { { step = 4 } } else null)
         overlay = next
         next.present(activity.findViewById<ViewGroup>(android.R.id.content))
@@ -186,7 +174,7 @@ internal class AndroidWalletFlow(
         close {}
     }
 
-    private fun finish(result: Result<AndroidWalletFlowOutcome>) {
+    private fun finish(result: Result<Unit>) {
         if (terminal || finalizing) return
         finalizing = true
         // Successful old-PIN authorization is carried only by this exact owner.

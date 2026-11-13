@@ -1800,7 +1800,7 @@ class E2EMainActivity : MainActivity() {
     }
 
     internal fun presentActualSystemUnlock(
-        completion: (Result<AndroidWalletFlowOutcome>) -> Unit,
+        completion: (Result<Unit>) -> Unit,
     ) {
         check(actualSystemStoreMode && componentOwner == null)
         componentOwner = AndroidVaultStorageGate.process.reserveOwner()

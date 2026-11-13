@@ -82,22 +82,24 @@ void main() {
     },
   );
 
-  test(
-    'unlock footer enters setup without reopening the old wallet on cancel',
-    () async {
-      rig.vault.onEntry = () async => const VaultEntrySetup();
-      await rig.app.refreshInventory();
-      expect(rig.app.stage, AppStage.welcome);
-      expect(rig.app.walletEntryState, WalletEntryState.adding);
-      expect(rig.app.accountNameAvailable, isFalse);
-      await rig.app.beginRestore();
-      expect(rig.recovery.calls, hasLength(1));
-      expect(rig.app.stage, AppStage.welcome);
-      expect(rig.app.walletEntryState, WalletEntryState.adding);
-      expect(rig.app.hasLockedVault, isFalse);
-      expect(rig.vault.authenticatedInspections, 1);
-    },
-  );
+  test('closed entry cannot start setup or reveal a wallet count', () async {
+    final entry = Completer<VaultEntryResult>();
+    rig.vault.onEntry = () => entry.future;
+    final pending = rig.app.refreshInventory();
+    await settle();
+    expect(rig.app.canManageWallet, isFalse);
+    await rig.app.addWallet();
+    await rig.app.beginRestore();
+    expect(rig.recovery.calls, isEmpty);
+    expect(rig.app.walletEntryState, WalletEntryState.closed);
+    expect(rig.app.stage, isNot(AppStage.welcome));
+    entry.complete(const VaultEntryCancelled());
+    await pending;
+    await rig.app.addWallet();
+    expect(rig.app.walletEntryState, WalletEntryState.closed);
+    expect(rig.app.accountNameAvailable, isFalse);
+    expect(rig.recovery.calls, isEmpty);
+  });
 
   test(
     'Lock clears presentation before ACK and next wallet publication',

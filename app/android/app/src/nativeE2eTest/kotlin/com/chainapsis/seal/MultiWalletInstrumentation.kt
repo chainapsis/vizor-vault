@@ -406,7 +406,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 check(WalletNative.lock())
                 check(NativeBridge.viewingInvalidate() == 0)
                 AndroidViewingBootstrapState.removed()
-                var unlock: Result<AndroidWalletFlowOutcome>? = null
+                var unlock: Result<Unit>? = null
                 runOnMainSync { activity.presentActualSystemUnlock { unlock = it } }
                 awaitCondition("actual-keystore-unlock-keypad") {
                     var shown = false
@@ -424,7 +424,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                     unlock != null
                 }
                 step = "actual-keystore-unlock-result"
-                check(unlock!!.getOrThrow() == AndroidWalletFlowOutcome.COMPLETED)
+                check(unlock!!.getOrThrow() == Unit)
                 val viewingStatus = NativeBridge.viewingStatus()
                 check(viewingStatus == 0) { "viewing status after unlock=$viewingStatus" }
 

@@ -307,12 +307,11 @@ class WalletPasscodeTerminalTest {
             activity.setContentView(root)
             var reply: ((Result<ByteArray?>) -> Unit)? = null
             var cancellations = 0
-            var setup = 0
             var terminal = 0
             val overlay = WalletPasscodeOverlay(activity, purpose,
                 attempt = { _, done -> reply = done },
                 cancelAccepted = { cancellations++; it(Result.success(Unit)) },
-                completed = { terminal++ }, setupCompleted = { setup++ })
+                completed = { terminal++ })
             try {
                 overlay.present(root)
                 submit(overlay)
@@ -323,15 +322,11 @@ class WalletPasscodeTerminalTest {
                     assertEquals(false, back!!.isEnabled)
                     back.performClick()
                 } else assertNull(back)
-                descendants(overlay).filterIsInstance<Button>().firstOrNull {
-                    it.text.toString() == activity.getString(R.string.native_wallet_create_or_restore)
-                }?.let { button ->
-                    assertEquals(false, button.isEnabled)
-                    button.performClick()
-                }
+                assertEquals(false, descendants(overlay).filterIsInstance<Button>().any {
+                    it.text == "Create or restore a wallet"
+                })
                 shadowOf(Looper.getMainLooper()).idle()
                 assertEquals(0, cancellations)
-                assertEquals(0, setup)
                 assertEquals(root, overlay.parent)
                 reply!!(Result.failure(VaultFailure(VaultFailureCode.PASSCODE_MISMATCH)))
                 shadowOf(Looper.getMainLooper()).idle()
@@ -344,13 +339,11 @@ class WalletPasscodeTerminalTest {
                     assertEquals(1, cancellations)
                     assertEquals(1, terminal)
                 } else {
-                    val setupButton = descendants(overlay).filterIsInstance<Button>().single {
-                        it.text.toString() == activity.getString(R.string.native_wallet_create_or_restore)
-                    }
-                    assertEquals(true, setupButton.isEnabled)
-                    setupButton.performClick()
-                    shadowOf(Looper.getMainLooper()).idle()
-                    assertEquals(1, setup)
+                    assertEquals(false, descendants(overlay).filterIsInstance<Button>().any {
+                        it.text == "Create or restore a wallet"
+                    })
+                    assertEquals(0, cancellations)
+                    assertEquals(0, terminal)
                 }
             } finally {
                 overlay.close()
