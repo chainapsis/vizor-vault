@@ -2,9 +2,16 @@ import 'support/retirement_fakes.dart';
 
 import 'dart:async';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/account_avatar_picker.dart';
+import 'package:vault/ui/app_theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/account_avatar.dart';
+
+import 'support/account_avatar_fakes.dart';
+
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/passphrase_service.dart';
 import 'package:vault/data/recovery_service.dart';
@@ -71,6 +78,7 @@ void main() {
   late VaultController signer;
   late MemoryVaultService vault;
   late RecordingAccountDisplayNameStore names;
+  late MemoryAvatarStore avatars;
   late UncertainRetirementService retirement;
   late PassphraseFake passphrase;
   late RecordingWalletSelectionEvents walletSelections;
@@ -85,6 +93,7 @@ void main() {
     );
     names = RecordingAccountDisplayNameStore()
       ..stored = AccountDisplayName.fromLocalInput('Main');
+    avatars = MemoryAvatarStore();
     retirement = UncertainRetirementService();
     passphrase = PassphraseFake();
     walletSelections = RecordingWalletSelectionEvents();
@@ -96,6 +105,7 @@ void main() {
       networkService: RemovalNetworkService(),
       accountService: RecordingAccountService(),
       accountDisplayNameStore: names,
+      accountAvatarStore: avatars,
       addressService: RecordingAddressService(),
       sharedSpendService: RecordingSharedSpendService(),
       walletSelectionEvents: walletSelections,
@@ -121,6 +131,102 @@ void main() {
     'profile': RecoveryProfile.androidStrongBox.wireId,
     'recoveryEligible': true,
   });
+
+  test(
+    'initial Home does not publish fallback before name and avatar reads',
+    () async {
+      final name = Completer<AccountDisplayName?>();
+      final avatar = Completer<AccountAvatar?>();
+      names.onLoad = () => name.future;
+      avatars.onLoad = () => avatar.future;
+      final opening = app.refreshInventory();
+      await settleUntil(() => names.loads == 1);
+      expect(app.hasViewingContext, isTrue);
+      expect(app.homeAccountLabel, isNull);
+      name.complete(AccountDisplayName.fromLocalInput('Main'));
+      await Future<void>.delayed(Duration.zero);
+      expect(app.homeAccountLabel, 'Main');
+      expect(app.homeAvatarReady, isFalse);
+      avatar.complete(AccountAvatar.profile03);
+      await opening;
+      expect(app.homeAccountLabel, 'Main');
+      expect(app.accountAvatar, AccountAvatar.profile03);
+    },
+  );
+
+  test(
+    'same-wallet refresh retains confirmed Home name and image while pending',
+    () async {
+      avatars.stored = AccountAvatar.profile03;
+      await app.refreshInventory();
+      final next = Completer<AccountDisplayName?>();
+      names.onLoad = () => next.future;
+      final refresh = app.refreshAccountName();
+      await settleUntil(() => names.loads == 2);
+      expect(app.homeAccountLabel, 'Main');
+      expect(app.accountAvatar, AccountAvatar.profile03);
+      next.complete(AccountDisplayName.fromLocalInput('Renamed'));
+      await refresh;
+      expect(app.homeAccountLabel, 'Renamed');
+    },
+  );
+
+  for (final brightness in Brightness.values) {
+    testWidgets('Home paints only settled identity in ${brightness.name}', (
+      tester,
+    ) async {
+      final name = Completer<AccountDisplayName?>();
+      final avatar = Completer<AccountAvatar?>();
+      names.onLoad = () => name.future;
+      avatars.onLoad = () => avatar.future;
+      final opening = app.refreshInventory();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(brightness),
+          home: AnimatedBuilder(
+            animation: app,
+            builder: (context, _) =>
+                Scaffold(body: HomeScreen(controller: app)),
+          ),
+        ),
+      );
+      await tester.runAsync(() => settleUntil(() => names.loads == 1));
+      await tester.pump();
+      expect(find.text('Account 0'), findsNothing);
+      expect(find.byType(AccountAvatarImage), findsNothing);
+      expect(find.byTooltip('Settings'), findsOneWidget);
+      name.complete(AccountDisplayName.fromLocalInput('Main'));
+      await tester.runAsync(() => opening);
+      await tester.pumpAndSettle();
+      expect(find.text('Main'), findsOneWidget);
+      expect(find.byType(AccountAvatarImage), findsNothing);
+      avatar.complete(AccountAvatar.profile03);
+      await tester.pumpAndSettle();
+      await opening;
+      expect(
+        tester
+            .widget<AccountAvatarImage>(find.byType(AccountAvatarImage))
+            .avatar,
+        AccountAvatar.profile03,
+      );
+      final pending = Completer<AccountDisplayName?>();
+      names.onLoad = () => pending.future;
+      final refresh = app.refreshAccountName();
+      await tester.pump();
+      expect(find.text('Main'), findsOneWidget);
+      expect(
+        tester
+            .widget<AccountAvatarImage>(find.byType(AccountAvatarImage))
+            .avatar,
+        AccountAvatar.profile03,
+      );
+      pending.complete(AccountDisplayName.fromLocalInput('Renamed'));
+      await tester.pumpAndSettle();
+      await refresh;
+      expect(find.text('Renamed'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   test(
     'verified locked inventory loads authoritative presentation labels',
@@ -342,7 +448,7 @@ void main() {
 
       expect(app.accountNames.value.customLabel, 'Main');
       expect(app.accountNameAvailable, isFalse);
-      expect(app.homeAccountLabel, 'Account 0');
+      expect(app.homeAccountLabel, isNull);
 
       names.onSave = null;
       await app.refreshAccountName();

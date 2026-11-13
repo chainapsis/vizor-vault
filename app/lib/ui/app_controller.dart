@@ -720,6 +720,7 @@ class AppController extends ChangeNotifier {
   var _accountNameEpoch = 0;
   int? _presentationRefreshEpoch;
   var _accountNameAvailable = false;
+  var _homePresentationSettled = false;
   ({AccountDisplayName name, int networkEpoch})? _settingsNamePresentation;
   VaultSetupMetadata? setupMetadata;
   bool setupMetadataKnown = false;
@@ -851,9 +852,10 @@ class AppController extends ChangeNotifier {
           (!hasViewingContext && !_hasRetainedHomePresentation));
   String? get homeAccountLabel => _hasRetainedHomePresentation
       ? _homePresentationName!.homeLabel
-      : hasViewingContext
+      : hasViewingContext && (hasPassphraseWallet || _homePresentationSettled)
       ? accountDisplayName.homeLabel
       : null;
+  bool get homeAvatarReady => hasPassphraseWallet || accountAvatars.available;
   String? get signingAccountLabel =>
       hasViewingContext ? accountDisplayName.signingLabel : null;
   int get setupCompletionSerial => _setupCompletionSerial;
@@ -1685,7 +1687,8 @@ class AppController extends ChangeNotifier {
     _settingsNamePresentation = null;
     final epoch = ++_accountNameEpoch;
     _presentationRefreshEpoch = epoch;
-    _accountNameAvailable = false;
+    // Keep the confirmed presentation during a same-selection reread.
+    // Selection retirement invalidates it before a different wallet can load.
     setupMetadataKnown = false;
     setupMetadata = null;
     notifyListeners();
@@ -1714,6 +1717,7 @@ class AppController extends ChangeNotifier {
       return false;
     }
     _accountNameAvailable = loaded && !accountNames.busy;
+    _homePresentationSettled = true;
     setupMetadata = metadata;
     setupMetadataKnown = metadataRead;
     notifyListeners();
@@ -1738,6 +1742,7 @@ class AppController extends ChangeNotifier {
     if (!preserveHomePresentation) _clearHomePresentation();
     ++_accountNameEpoch;
     _accountNameAvailable = false;
+    _homePresentationSettled = false;
     setupMetadata = null;
     setupMetadataKnown = false;
     if (notify && !_disposed) notifyListeners();

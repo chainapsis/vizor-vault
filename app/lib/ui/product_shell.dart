@@ -1459,7 +1459,8 @@ class HomeScreen extends StatelessWidget {
 
   Widget _header(BuildContext context) {
     final unavailable = controller.homeAccessUnavailable;
-    final showBadge = !unavailable && controller.homeShowsPassphraseBadge;
+    final paintIdentity = !unavailable && controller.homeAccountLabel != null;
+    final showBadge = paintIdentity && controller.homeShowsPassphraseBadge;
     final titleStyle = Theme.of(context).textTheme.titleMedium?.copyWith(
       fontSize: 15,
       height: 20 / 15,
@@ -1494,14 +1495,21 @@ class HomeScreen extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  if (!unavailable) ...[
-                    AccountAvatarImage(
-                      avatar: showBadge ? null : controller.accountAvatar,
-                      size: 32,
+                  if (paintIdentity) ...[
+                    SizedBox.square(
+                      dimension: 32,
+                      child: controller.homeAvatarReady
+                          ? AccountAvatarImage(
+                              avatar: showBadge
+                                  ? null
+                                  : controller.accountAvatar,
+                              size: 32,
+                            )
+                          : null,
                     ),
                     const SizedBox(width: 12),
                   ],
-                  if (unavailable)
+                  if (!paintIdentity)
                     const Spacer()
                   else
                     Expanded(
