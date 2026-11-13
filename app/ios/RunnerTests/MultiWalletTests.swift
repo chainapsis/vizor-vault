@@ -711,6 +711,27 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertNotNil(progress)
   }
 
+  func testPINHeaderStaysCenteredWithAndWithoutABackControl() throws {
+    for style in [UIUserInterfaceStyle.light, .dark] {
+      for purpose in [IOSWalletPINPurpose.unlock, .set, .confirm] {
+        let controller = IOSWalletPINViewController(purpose: purpose) { _ in }
+        controller.overrideUserInterfaceStyle = style
+        controller.loadViewIfNeeded()
+        controller.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        controller.view.layoutIfNeeded()
+        let label = try XCTUnwrap(descendants(controller.view)
+          .compactMap { $0 as? UILabel }.first { $0.text == purpose.title })
+        let titleFrame = label.convert(label.bounds, to: controller.view)
+        XCTAssertEqual(titleFrame.midX, controller.view.bounds.midX, accuracy: 0.5,
+          "The hidden unlock Back must retain a balanced 44pt leading slot")
+        let back = try XCTUnwrap(descendants(controller.view).first {
+          $0.accessibilityIdentifier == "native.wallet.pin.back"
+        })
+        XCTAssertEqual(back.isHidden, purpose == .unlock)
+      }
+    }
+  }
+
   private func onMain<T>(_ body: () -> T) -> T {
     if Thread.isMainThread { return body() }
     return DispatchQueue.main.sync(execute: body)

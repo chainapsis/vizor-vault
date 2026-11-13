@@ -163,9 +163,18 @@ final class IOSWalletPINViewController: UIViewController {
     back.heightAnchor.constraint(equalToConstant: 44).isActive = true
     titleLabel.textAlignment = .center
     titleLabel.textColor = IOSRecoveryStyle.secondary
+    let leading = UIView()
+    leading.widthAnchor.constraint(equalToConstant: 44).isActive = true
+    leading.heightAnchor.constraint(equalToConstant: 44).isActive = true
+    back.translatesAutoresizingMaskIntoConstraints = false
+    leading.addSubview(back)
+    NSLayoutConstraint.activate([
+      back.centerXAnchor.constraint(equalTo: leading.centerXAnchor),
+      back.centerYAnchor.constraint(equalTo: leading.centerYAnchor),
+    ])
     let balance = UIView()
     balance.widthAnchor.constraint(equalToConstant: 44).isActive = true
-    header.addArrangedSubview(back)
+    header.addArrangedSubview(leading)
     header.addArrangedSubview(titleLabel)
     header.addArrangedSubview(balance)
     view.addSubview(header)
