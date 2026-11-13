@@ -724,7 +724,7 @@ pub enum TransparentInputError {
     InvalidSignature(u32),
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native-vault"))]
 pub(crate) fn with_public_fixture_transparent_input(
     pczt: &Pczt,
     template: &Pczt,
@@ -743,7 +743,7 @@ pub(crate) fn with_public_fixture_transparent_input(
     bytes
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native-vault"))]
 pub(crate) fn with_public_fixture_internal_change_output(
     pczt: &Pczt,
     context: &TransparentAccountContext,

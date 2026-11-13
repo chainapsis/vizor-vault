@@ -94,7 +94,9 @@ pub(crate) fn input_hints(pczt: &pczt::Pczt) -> Result<Vec<Option<InputHint>>, S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AccountContext, signing_round_verification::SigningRoundLimits};
+    use crate::AccountContext;
+    #[cfg(feature = "native-vault")]
+    use crate::signing_round_verification::SigningRoundLimits;
 
     #[test]
     fn descriptor_is_exact_and_keeps_the_full_index() {

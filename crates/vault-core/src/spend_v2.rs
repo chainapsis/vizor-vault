@@ -558,6 +558,7 @@ impl ValidatedSpendV2 {
     pub fn verified_facts(&self) -> &VerifiedSpendFactsV2 {
         &self.verified_facts
     }
+    #[cfg(feature = "native-vault")]
     pub(crate) fn canonical_review_bytes(&self) -> Result<Vec<u8>, SpendError> {
         encode_review_cbor(&self.review)
     }
