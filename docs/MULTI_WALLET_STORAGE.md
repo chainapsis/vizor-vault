@@ -437,16 +437,17 @@ accepts only `{version: 2}` and returns one exact tagged result:
   both the selected slot key and its live viewing identity.
 - `observed` plus a non-locked inventory. A genuinely unavailable protected key
   remains an error; the absence of a configured device screen lock is not a gate.
-- `setup`, only after the unlock-only **Create or restore a wallet** action
-  clears its input, drains the native owner and confirms full Lock.
 - `cancelled`, a drained deliberate dismissal that requires explicit retry.
 
 No result exposes slot count, names, IDs, passcodes or secret material to Dart.
 Welcome remains unchanged with no entry button when no slot is occupied.
-Settings **Add another wallet** locks first and reuses Welcome/create/restore;
-cancellation does not reopen the prior wallet. Full capacity uses the approved
-capacity screen and returns to passcode entry. **Lock wallet** clears all old
-wallet presentation before another native entry.
+An occupied store offers only passcode entry: the keypad has no setup action,
+and the entry result cannot route to setup. Adding a wallet requires an opened
+wallet and Settings **Add another wallet**, which locks first and reuses
+Welcome/create/restore; cancellation does not reopen the prior wallet. Full
+capacity is checked on this deliberate Settings path, uses the approved capacity
+screen and returns to passcode entry. **Lock wallet** clears all old wallet
+presentation before another native entry.
 
 An exact selected-slot removal receipt shows **Wallet removed** and **Close
 Vizor Vault and open it again.** without observing remaining slots. It has no

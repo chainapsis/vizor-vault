@@ -282,9 +282,11 @@ Appearance adds Home image as its last row with24×32/r6 thumbnail and a full-ro
 ## Multi-wallet entry and completion
 
 Use the approved native six-digit keypad for an occupied store; an empty store
-keeps Welcome without an unlock action. The unlock-only footer is **Create or
-restore a wallet**. Settings adds **Change passcode**, **Lock wallet**, and
-**Add another wallet**, with **Remove this wallet** as the selected-slot action.
+keeps Welcome without an unlock action. The locked keypad has no setup link or
+route. Adding a wallet is available only from an opened wallet through Settings
+**Add another wallet**. Settings also adds **Change passcode** and **Lock wallet**,
+with **Remove this wallet** as the selected-slot action. Native keypad headers
+remain centered with equal leading/trailing space when Back is absent.
 Change-passcode presentation remains unavailable until uncertain-result copy is
 approved; native mutation readiness does not authorize provisional UI copy.
 Wallet-specific names and avatars clear immediately on Lock and are loaded only

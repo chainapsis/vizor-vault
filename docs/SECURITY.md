@@ -25,6 +25,14 @@ PIN cannot authorize the selected action. No secret or PIN crosses Dart. Changes
 of network, hidden-passphrase context, QR visibility preference and account QR
 have no OS prompt. Deletion and passcode changes re-enter the selected wallet PIN.
 
+An occupied store exposes only the native passcode keypad at entry. It cannot
+start wallet setup or disclose capacity through an unauthenticated add action.
+Adding another wallet requires an already opened wallet and the Settings action;
+that action locks the selection before setup. An empty store retains the ordinary
+Welcome create/restore flow. No keypad callback or Flutter entry result offers a
+second setup route. This admission boundary does not change authentication,
+storage formats or the shared attempt budget.
+
 Native setup survives mere inactive presentation, including Control Center;
 actual background, phone lock or capture still conceals/discards according to the
 existing security lifecycle. Existing ACL/auth-required keys are not migrated.
