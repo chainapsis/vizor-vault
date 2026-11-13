@@ -366,7 +366,10 @@ Before native inventory inspection, the same ciphertext-writer lock removes
 abandoned `.wallet-<UUID>.tmp` files. Only no-follow, current-UID, private,
 single-link regular files within the existing maximum record size are eligible;
 the named inode is rechecked before unlink and the directory is synced after
-removal. iOS additionally verifies the existing file-protection attributes. Committed document/root/counter/journal names are never cleanup
+removal. iOS attempts to verify an eligible temporary's existing file-protection
+attributes, but missing or incomplete per-file protection does not block its
+safe removal: a crash can precede protection assignment. Committed
+document/root/counter/journal names are never cleanup
 candidates. Inspection or deletion failure preserves committed records, reports
 unavailability and can be retried; it does not authorize a root reset. Unlinking
 an orphan does not claim secure erasure of flash blocks, filesystem snapshots or

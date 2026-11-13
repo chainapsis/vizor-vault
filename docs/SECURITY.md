@@ -420,6 +420,25 @@ The canonical plaintext vault record is exactly 80 bytes: an 8-byte domain marke
 
 Owned entropy, seed, index and payload buffers use zeroization. The pinned BIP39 mnemonic also zeroizes on destruction. Upstream spending-key types, runtime copies, OS-managed buffers and a compromised process remain outside a perfect-erasure guarantee. The public synthetic BIP39 fixture is distinct from the original raw-seed reference; no recovery or signing path treats entropy as that old raw seed.
 
+The pinned zeroize 1.9.1 implementation relies on volatile writes for owned-memory
+erasure, not its removed internal optimization barrier; see
+[upstream PR 1535](https://github.com/RustCrypto/utils/pull/1535).
+The owned-secret erasure regression must also run in the optimized release
+profile. It checks initialized owned storage and move/allocation invariants,
+not the erasure of compiler registers, OS copies, or freed memory.
+
+iOS recovery and passphrase fields retain secure entry, no learning/correction,
+no restoration and the app's third-party-keyboard exclusion. Their
+[one-time-code content type](https://developer.apple.com/documentation/uikit/uitextcontenttype/onetimecode)
+suppresses Password AutoFill classification but opts into code completion:
+recent system-recognized verification codes may still appear as suggestions.
+This is a residual keyboard-UI risk, not evidence of phrase synchronization or
+storage. Recovery-word acceptance still rejects non-dictionary input; a
+passphrase has no dictionary filter, so selecting a code changes its derivation
+input. No documented content-type setting here
+establishes both an absent Passwords strip and absent code suggestions on all
+iOS versions. Actual device behavior remains a separate check.
+
 The direct-native review primitive returns an opaque scan handle and borrows the process viewing identity described above; it accepts no protected-record bytes. Each bounded request retains its own immutable validation and generation binding. The native process identity outlives individual requests until custody invalidation or process exit, without persisting or exporting the cache. Owned spending material and temporary canonical UFVK strings are cleared before installation commits. The dependency's viewing-key and temporary decoded UFVK structures lack a complete zeroization contract; dropping them does not prove overwrite. Treat residual viewing-data memory as an audit constraint. Sensor-backed scanning and OS enforcement remain unverified.
 
 The receive-address flow uses a separate one-use owner reserved before camera capture. Bounded, network-independent recognition freezes only a canonical candidate of at most 512 bytes; larger valid inputs receive guidance without truncation. Source-frame release and acknowledged capture shutdown precede verification against the current process viewing identity, with no protected read; Dart cannot select the camera purpose or replace the candidate. Verification uses the paired Orchard and transparent viewing account, preserves unsupported receiver coverage, treats a bounded transparent miss as inconclusive and rechecks the exact owner and viewing generation after derivation outside the mutex. Only a completely supported owned receiving address is whole-address verified. Native owners clear owned original-address copies after worker drain. Every terminal path confirms exact-handle retirement; malformed pre-admission inputs alone do not retire the owner. Unknown cancellation latches a custody fault. The presentation remains private until exact revoke, rendered hiding and a separate native ACK. The original deadline bounds scan through result, and background/capture/disposal suppress late output. Owned-buffer cleanup does not promise overwrite of immutable strings or framework/OS copies. Address verification cannot authorize spending or authenticate Vizor or a QR source. Current-source software tests and physical acceptance must be reported separately.
@@ -550,6 +569,15 @@ filtering still admits services that declare themselves accessibility tools.
 Screen observers, spoken output and a compromised OS remain residual risks;
 the app neither detects nor blocks accessibility services. The native keys retain
 the existing [Android sensitive-data marking](https://developer.android.com/reference/android/view/View#setAccessibilityDataSensitive(int)).
+
+Input focus from a hardware keyboard or D-pad is distinct from accessibility
+exploration focus. Blocking `TYPE_VIEW_FOCUSED` also removes the app-generated
+key-specific input-focus announcement. Static key nodes remain labelled and
+accessibility-focus navigation remains available, but this does not establish
+TalkBack keyboard/D-pad speech parity. Verify that combination separately;
+silently restoring digit-source activation events would undo the transcript
+protection. A different navigation announcement policy needs an explicit
+privacy/accessibility decision.
 
 
 ## Referenced external design principles

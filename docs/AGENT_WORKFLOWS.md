@@ -27,6 +27,11 @@ exchange remain separate acceptance gates.
 - G1 Rust validation commands are `cargo test --locked -p vault-protocol`, `cargo test --locked -p vault-core`, and `cargo test --locked -p vault-test-host`. Run formatting and Clippy for changed crates. Command availability does not establish a passing result.
 - Run `python3 scripts/check-signer-boundary.py` for the independently selected signer graph, `python3 scripts/inspect-dependency-pins.py` for dependency pins, and `python3 scripts/check-clean-source.py` for a source-only rebuild in a separate target directory. Audit the source boundary in addition to the graph. `bash scripts/verify-g2.sh host|android|ios|ios-tests|signing-ui` runs the separate G2.1 lanes; `all` runs them sequentially and includes the signing UI gate. `vault-mobile` must never enable `test-authorization`. `bash scripts/verify-qr.sh host|android|ios|ios-tests` adds the camera review/QR raster checks; the host raster decoder requires macOS Vision.
 - Use `fvm flutter`, never bare `flutter`. Flutter 3.47.8 and Rust 1.97.1 are pinned. Do not copy Vizor-specific form-factor defines into this project unless it actually implements that build contract.
+- Android JVM verification requires a JDK 21 `JAVA_HOME`: the Robolectric SDK 36
+  sandbox cannot run on JDK 17. Gradle's committed unit-test configuration caps
+  each worker at 2 GiB, runs one worker at a time and recycles it every ten test
+  classes; it executes the tests instead of accepting cached test XML. No local
+  Gradle init script is required. Input compilation remains Java 17 compatible.
 - Private companion tooling checks are `python3 scripts/test-private-companion-source.py`, `python3 scripts/test-vizor-integration-verifier.py` and `python3 scripts/test-companion-validation-snapshot.py`; synthetic orchestration tests are separate from the actual direct-source Cargo lane.
 - Rust changes require focused tests plus formatting/static checks for the affected crate. Use authoritative upstream APIs and pin the exact Zcash/PCZT dependency revisions.
 - Timer-contract changes require injected-clock tests at the former boundaries; never wait for real 120/300/900-second intervals or suppress production guards. Report untimed interactive/display ownership separately from finite explicit-action and cleanup budgets, and keep QR/signing/base-install lifetimes unchanged unless they are explicitly in scope.
@@ -55,6 +60,11 @@ cryptographic replay tests in `signing_round_verification`. Static attestations,
 prior results or a current-whole-lock hash cannot substitute for that execution.
 Change the transition gate and the dependency pin in separate commits. Any
 further transition requires its own source review and explicit gate update.
+
+After a zeroize dependency transition, also run the owned-memory erasure test
+with optimization enabled:
+`cargo test --locked --release -p vault-core --features native-vault owned_secret_types_erase_in_place_and_moves_preserve_the_allocation`.
+Keep its actual execution result with the integrated verification evidence.
 
 ### Proportional validation
 
