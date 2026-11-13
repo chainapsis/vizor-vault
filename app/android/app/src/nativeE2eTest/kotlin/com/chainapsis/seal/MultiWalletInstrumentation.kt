@@ -1453,9 +1453,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                                 done(Result.success(ByteArray(0)))
                             },
                             { done -> done(Result.success(Unit)) }, {}, "Public fixture",
-                            if (purpose == WalletPasscodePurpose.UNLOCK) {
-                                { result -> check(result.isSuccess) }
-                            } else null,
                         ).also { it.present(parent) }
 
                     val set = screen(WalletPasscodePurpose.SET)
@@ -1467,18 +1464,9 @@ class MultiWalletInstrumentation : Instrumentation() {
                     set.close()
                     val unlock = screen(WalletPasscodePurpose.UNLOCK)
                     capture(unlock, "unlock")
-                    val footer = descendants(unlock).filterIsInstance<Button>().single {
-                        it.text == activity.getString(R.string.native_wallet_create_or_restore)
-                    }
-                    check(footer.lineCount in 1..2)
-                    repeat(footer.lineCount) { line ->
-                        check(footer.layout.getEllipsisCount(line) == 0)
-                    }
-                    check(
-                        footer.layout.getLineBottom(footer.lineCount - 1) <=
-                            footer.height - footer.compoundPaddingBottom
-                    )
-                    check(footer.bottom <= unlock.height)
+                    check(descendants(unlock).filterIsInstance<Button>().none {
+                        it.text == "Create or restore a wallet"
+                    })
                     unlock.showFeedback(VaultFailure(VaultFailureCode.PASSCODE_MISMATCH))
                     capture(
                         unlock,
