@@ -118,6 +118,96 @@ class MainActivitySecretLockTest {
         }
     }
 
+    @Test fun phrasePinCancellationTravelsThroughConcealOverlayAndChannelResult() {
+        for (origin in listOf("pin-x", "programmatic", "background")) {
+            val f = Fixture()
+            val gate = AndroidVaultStorageGate()
+            val owner = gate.reserveOwner()
+            var reads = 0
+            var preparedClosed = 0
+            var nativeCancels = 0
+            var foreground = true
+            val prepared = object : VaultSelectedRead {
+                override val cipher: Cipher get() = error("PIN cancellation cannot access a cipher")
+                override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
+                    ticket: AndroidVaultLifetime.Ticket): ByteArray = error("No secret read without PIN")
+                override fun finishWithPasscode(passcode: ByteArray, lifetime: AndroidVaultLifetime,
+                    ticket: AndroidVaultLifetime.Ticket): ByteArray {
+                    reads++
+                    error("This test never submits a PIN")
+                }
+                override fun close() { preparedClosed++ }
+            }
+            val store = Proxy.newProxyInstance(VaultProtectedStore::class.java.classLoader,
+                arrayOf(VaultProtectedStore::class.java)) { _, method, _ ->
+                    check(method.name == "preparePhraseReveal")
+                    prepared
+                } as VaultProtectedStore
+            val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+                arrayOf(VaultNativeSessions::class.java)) { _, method, _ ->
+                    when (method.name) {
+                        "beginPhrase" -> ByteArray(32) { 23 }
+                        "beginPassphraseClose" -> ByteBuffer.allocate(36).putInt(15).array()
+                        "cancelHandle" -> { nativeCancels++; 0 }
+                        else -> error("Unexpected native call ${method.name}")
+                    }
+                } as VaultNativeSessions
+            val presenter = Class.forName("com.chainapsis.seal.AndroidWalletPasscodePresenter")
+                .getDeclaredConstructor(android.app.Activity::class.java).apply { isAccessible = true }
+                .newInstance(f.activity) as WalletPasscodePresenter
+            val coordinator = AndroidVaultCoordinator({ store }, AndroidRustAdmission(), f.scheduler,
+                sessions, { owner }, {}, nativeAccess = SyntheticVaultNative(), passcodePresenter = presenter)
+            var value: Any? = null
+            var code: String? = null
+            var replies = 0
+            val reply = object : io.flutter.plugin.common.MethodChannel.Result {
+                override fun success(result: Any?) { value = result; replies++ }
+                override fun error(error: String, message: String?, details: Any?) { code = error; replies++ }
+                override fun notImplemented() { fail("Phrase channel must exist") }
+            }
+            val id = "23".repeat(32)
+            val content = f.activity.findViewById<ViewGroup>(android.R.id.content)
+            val overlay = AndroidPhraseOverlay(f.activity, id, coordinator, { foreground }) {
+                deliverPhraseViewResult(id, it, reply)
+            }
+            try {
+                f.scheduler.clock = android.os.SystemClock.elapsedRealtime()
+                coordinator.resume()
+                overlay.present(f.parent)
+                f.scheduler.drain()
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                f.scheduler.drain()
+                val pins = descendants(content).filterIsInstance<WalletPasscodeOverlay>()
+                assertEquals("Expected PIN before cancellation; code=$code value=$value", 1, pins.size)
+                val pin = pins.single()
+                when (origin) {
+                    "pin-x" -> descendants(pin).single { it.contentDescription == "Cancel" }.performClick()
+                    "programmatic" -> pin.close()
+                    else -> { foreground = false; coordinator.stop() }
+                }
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                f.scheduler.drain()
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                f.scheduler.drain()
+                assertEquals(1, replies)
+                if (origin == "pin-x") {
+                    assertNull(code)
+                    assertEquals(mapOf("version" to 1, "id" to id, "status" to "cancelled"), value)
+                } else {
+                    assertNull(value)
+                    assertEquals(if (origin == "background") "vault_phrase_interrupted" else "vault_cancelled", code)
+                }
+                assertEquals(0, reads)
+                assertEquals(1, preparedClosed)
+                assertEquals(1, nativeCancels)
+                assertFalse(coordinator.isBusy)
+                assertFalse(coordinator.hasCleanupFault)
+                assertNull(overlay.parent)
+                assertTrue(descendants(content).filterIsInstance<WalletPasscodeOverlay>().isEmpty())
+            } finally { overlay.close(); owner.close() }
+        }
+    }
+
     @Test fun screenOffRetiresSelectedContextEvenWithoutAnActiveCredentialTicket() {
         val f = Fixture()
         assertFalse(f.coordinator.isBusy)

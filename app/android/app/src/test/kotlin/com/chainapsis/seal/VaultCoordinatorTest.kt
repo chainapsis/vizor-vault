@@ -1238,7 +1238,7 @@ class VaultCoordinatorTest {
 
 
     private val phraseId = "ef".repeat(32)
-    private fun phrase(f: Fixture, conceal: (VaultFailureCode) -> Unit = {}) {
+    private fun phrase(f: Fixture, conceal: (VaultFailure) -> Unit = {}) {
         f.coordinator.revealPhrase(phraseId, f.scheduler.now() + 120_000, conceal) { f.results.add(it) }
     }
 

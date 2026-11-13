@@ -99,10 +99,10 @@ internal class AndroidPhraseOverlay(
         NativeEntryMotion.showContent(this)
         requestApplyInsets()
         requestFocus()
-        coordinator.revealPhrase(id, SystemClock.elapsedRealtime() + 120_000, { code ->
-            val reason = if (!foreground() && code in setOf(VaultFailureCode.CANCELLED, VaultFailureCode.INACTIVE))
-                VaultFailureCode.PHRASE_INTERRUPTED else code
-            finish(Result.failure(VaultFailure(reason)))
+        coordinator.revealPhrase(id, SystemClock.elapsedRealtime() + 120_000, { failure ->
+            val reason = if (!foreground() && failure.code in setOf(VaultFailureCode.CANCELLED, VaultFailureCode.INACTIVE))
+                VaultFailure(VaultFailureCode.PHRASE_INTERRUPTED) else failure
+            finish(Result.failure(reason))
         }) { result ->
             if (closing) { result.getOrNull()?.fill(0); return@revealPhrase }
             val error = result.exceptionOrNull()

@@ -461,7 +461,7 @@ internal class AndroidVaultCoordinator(
                 return value
             }
         }
-        class PhraseReveal(val id: String, val handle: ByteArray, val conceal: (VaultFailureCode) -> Unit) : Intent
+        class PhraseReveal(val id: String, val handle: ByteArray, val conceal: (VaultFailure) -> Unit) : Intent
         class PassphraseOpen(
             val id: String,
             val token: ByteArray,
@@ -902,7 +902,7 @@ internal class AndroidVaultCoordinator(
         start(intent, { result -> completion(result.map { it to qrLifetime }) }, reservation)
     }
 
-    fun revealPhrase(id: String, deadline: Long, conceal: (VaultFailureCode) -> Unit,
+    fun revealPhrase(id: String, deadline: Long, conceal: (VaultFailure) -> Unit,
         completion: (Result<ByteArray?>) -> Unit) {
         scheduler.requireMain()
         val now = scheduler.now()
@@ -1352,7 +1352,7 @@ internal class AndroidVaultCoordinator(
         if (phraseDisplay !== display) return
         cleanupsPending++
         phraseDisplay = null
-        if (runCatching { display.intent.conceal(VaultFailureCode.CANCELLED) }.isFailure) cleanupFault = true
+        if (runCatching { display.intent.conceal(VaultFailure(VaultFailureCode.CANCELLED)) }.isFailure) cleanupFault = true
         display.packet.fill(0)
         fun finished() { cleanupsPending--; notifyCleanupWaiters() }
         try {
@@ -2113,7 +2113,7 @@ internal class AndroidVaultCoordinator(
             if (!invalidated) cleanupFault = true
         }
         (current.intent as? Intent.PhraseReveal)?.let { intent ->
-            if (runCatching { intent.conceal(failure?.code ?: VaultFailureCode.CANCELLED) }.isFailure) cleanupFault = true
+            if (runCatching { intent.conceal(failure ?: VaultFailure(VaultFailureCode.CANCELLED)) }.isFailure) cleanupFault = true
         }
         current.response?.fill(0)
         current.response = null
