@@ -799,6 +799,7 @@ final class NativeBridge {
   private var testCameraAuthorized: (() -> Bool)?
   private var testInventory: (() -> IOSVaultInventory)?
   private var testInventoryObservation: (() -> IOSVaultInventoryObservation)?
+  private var testCapacityReached: (() throws -> Bool)?
   private var testSelectedWalletReady: (() -> Bool)?
   private var testCapabilities: (() -> [String: Any])?
   private var testBeforeGenericDispatch: (() -> Void)?
@@ -808,12 +809,14 @@ final class NativeBridge {
   var testMultiWalletBackgroundLock: (() throws -> Void)?
   var testMultiWalletBackgroundLockDidFinish: (() -> Void)?
   var testMultiWalletRetirementRenderDidAccept: ((Int64) -> Void)?
+  var testBeforeWalletAdditionTransfer: (() -> Void)?
   var testMultiWalletBackgroundLockDeadline: (() -> TimeInterval)?
   var testUnifiedSelectedCleanupObserver: ((IOSUnifiedScanCommand.Selection, String, Bool) -> Void)?
   init(testVault: IOSVaultCoordinator, admission: IOSRustAdmission,
        testPresentationSafe: (() -> Bool)? = nil, testCameraAuthorized: (() -> Bool)? = nil,
        testInventory: (() -> IOSVaultInventory)? = nil, testCapabilities: (() -> [String: Any])? = nil,
        testInventoryObservation: (() -> IOSVaultInventoryObservation)? = nil,
+       testCapacityReached: (() throws -> Bool)? = nil,
        testSelectedWalletReady: (() -> Bool)? = nil,
        testBeforeGenericDispatch: (() -> Void)? = nil, testGenericResult: ((Data?) -> Data?)? = nil,
        testGenericReset: (() -> Bool)? = nil,
@@ -826,6 +829,7 @@ final class NativeBridge {
     self.testCameraAuthorized = testCameraAuthorized
     self.testInventory = testInventory
     self.testInventoryObservation = testInventoryObservation
+    self.testCapacityReached = testCapacityReached
     self.testSelectedWalletReady = testSelectedWalletReady
     self.testCapabilities = testCapabilities
     self.testBeforeGenericDispatch = testBeforeGenericDispatch
@@ -909,6 +913,26 @@ final class NativeBridge {
     try multiWallet.lock()
   }
 
+  private enum RecoveryEntryAuthorization {
+    case emptyStore
+    case claimedAddition
+  }
+
+  private func authorizeRecoveryEntry(
+    inventory: IOSVaultInventory
+  ) throws -> RecoveryEntryAuthorization {
+    switch inventory {
+    case .empty:
+      try lockMultiWalletForRecoveryEntry()
+      return .emptyStore
+    case .locked:
+      try multiWallet.claimAdditionRecovery()
+      return .claimedAddition
+    default:
+      throw IOSVaultFailure.unavailable
+    }
+  }
+
   private var cameraAuthorizationStatus: AVAuthorizationStatus {
     #if DEBUG
     if let testCameraAuthorized { return testCameraAuthorized() ? .authorized : .denied }
@@ -936,10 +960,9 @@ final class NativeBridge {
           presenter.presentedViewController == nil, !presenter.isBeingDismissed, !presenter.isBeingPresented
     else { completion(.failure(.busy)); return }
     if let failure = recoveryAdmission.reserve() { completion(.failure(failure)); return }
+    let entryAuthorization: RecoveryEntryAuthorization
     do {
-      // Recovery/addition starts from an explicitly locked wallet selection.
-      // Resetting the generic signing owner does not clear Root64 selection.
-      try lockMultiWalletForRecoveryEntry()
+      entryAuthorization = try authorizeRecoveryEntry(inventory: inspectVaultInventory())
     } catch {
       recoveryAdmission.finish(.failure((error as? IOSVaultFailure) ?? .storage))
       completion(.failure((error as? IOSVaultFailure) ?? .storage))
@@ -985,11 +1008,29 @@ final class NativeBridge {
       committer: committer,
       cleanupFailure: { [recoveryAdmission] in root.block(); recoveryAdmission.latchFault() }) { [weak self] result in
         guard let self else { root.abandon(); completion(.failure(.storage)); return }
-        if self.recoveryPresenter === presented { self.recoveryPresenter = nil }
-        self.recoveryAdmission.finish(result)
-        if case .failure(.storage) = result { root.block() }
-        root.close()
-        completion(result)
+        let finish: (Result<Void, IOSVaultFailure>) -> Void = { settled in
+          if self.recoveryPresenter === presented { self.recoveryPresenter = nil }
+          self.recoveryAdmission.finish(settled)
+          if case .failure(.storage) = settled { root.block() }
+          root.close()
+          completion(settled)
+        }
+        guard case .claimedAddition = entryAuthorization,
+              case .failure = result else {
+          finish(result); return
+        }
+        // Revoke the exact claimed permission before releasing its storage
+        // owner. A stale cleanup cannot reach a successor owner.
+        self.rustQueue.async {
+          let revoked: Result<Void, IOSVaultFailure>
+          do {
+            try self.multiWallet.lockUntilSettled()
+            revoked = result
+          } catch {
+            revoked = .failure(.storage)
+          }
+          DispatchQueue.main.async { finish(revoked) }
+        }
       }
     presented = controller
     recoveryPresenter = controller
@@ -1202,6 +1243,24 @@ final class NativeBridge {
     }
   }
 
+  private func publishMultiWalletRetirement(_ method: String) {
+    precondition(Thread.isMainThread)
+    multiWalletMutationLock.lock()
+    multiWalletMutationEpoch &+= 1
+    let retirementEpoch = Int64(multiWalletMutationEpoch)
+    multiWalletMutationLock.unlock()
+    multiWalletRetirementRenderEpoch = retirementEpoch
+    NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
+    channel?.invokeMethod(
+      method,
+      arguments: ["version": 1, "epoch": retirementEpoch]
+    ) { [weak self] reply in
+      DispatchQueue.main.async {
+        self?.acceptWalletRetirementRenderReply(reply, epoch: retirementEpoch)
+      }
+    }
+  }
+
   private func lockMultiWalletAfterBackground() {
     precondition(Thread.isMainThread)
     guard !multiWalletBackgroundLockPending else {
@@ -1209,19 +1268,7 @@ final class NativeBridge {
       return
     }
     multiWalletBackgroundLockPending = true
-    multiWalletMutationLock.lock()
-    multiWalletMutationEpoch &+= 1
-    let retirementEpoch = Int64(multiWalletMutationEpoch)
-    multiWalletMutationLock.unlock()
-    multiWalletRetirementRenderEpoch = retirementEpoch
-    channel?.invokeMethod(
-      "walletSelectionRetired",
-      arguments: ["version": 1, "epoch": retirementEpoch]
-    ) { [weak self] reply in
-      DispatchQueue.main.async {
-        self?.acceptWalletRetirementRenderReply(reply, epoch: retirementEpoch)
-      }
-    }
+    publishMultiWalletRetirement("walletSelectionRetired")
     walletAttempt?.cancel()
     walletPasscodeChange?.cancel()
     startMultiWalletBackgroundLockAttemptIfIdle()
@@ -3134,6 +3181,101 @@ final class NativeBridge {
             }
           }
           transferred = true
+        }
+      }
+    case "beginWalletAddition":
+      guard IOSPresentationRequest.read(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet lock request.")); return
+      }
+      guard let ticket = lifecycleGate.ticketIfActive() else {
+        result(Self.flutterError(code: "vault_inactive", message: "Wallet lock is unavailable now.")); return
+      }
+      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault,
+            !recoveryAdmission.hasFault, !phraseAdmission.hasFault, !passphraseAdmission.hasFault else {
+        result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
+      }
+      guard !custodyUnavailable, !hasPrivatePresentation, !cameraAdmissions.hasOwner,
+            !genericWork.hasOwner, walletAttempt == nil, walletPasscodeChange == nil,
+            responseDisplayId == nil else {
+        result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
+      }
+      let root: IOSVaultStorageGate.Owner
+      let use: IOSVaultStorageGate.Use
+      do {
+        root = try storageGate.reserveOwner()
+        do { use = try root.acquireUse() } catch { root.close(); throw error }
+      } catch {
+        result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .storage).channelCode,
+          message: "Wallet lock is unavailable now.")); return
+      }
+      let ownerTicket = rustAdmission.ticket()
+      rustQueue.async {
+        let capacity = Result {
+          #if DEBUG
+          if let testCapacityReached = self.testCapacityReached {
+            return try testCapacityReached()
+          }
+          #endif
+          return try self.multiWallet.capacityReached()
+        }
+        DispatchQueue.main.async {
+          guard use.isCurrent, self.lifecycleGate.isCurrent(ticket),
+                self.rustAdmission.isCurrent(ownerTicket) else {
+            use.close(); root.close()
+            result(Self.flutterError(code: "vault_inactive", message: "Recovery was interrupted.")); return
+          }
+          switch capacity {
+          case .success(true):
+            use.close(); root.close()
+            result(["version": 1, "status": "full"])
+          case .failure(let error):
+            use.close(); root.close()
+            let failure = (error as? IOSVaultFailure) ?? .storage
+            result(Self.flutterError(code: failure.channelCode,
+              message: "Wallet lock is unavailable now."))
+          case .success(false):
+            // Conceal the selected wallet before Rust starts retiring it. The
+            // rendered callback is presentation evidence only, never setup authority.
+            self.publishMultiWalletRetirement("walletAdditionRetired")
+            self.rustQueue.async {
+              #if DEBUG
+              self.testBeforeWalletAdditionTransfer?()
+              #endif
+              let isCurrent = {
+                use.isCurrent && self.lifecycleGate.isCurrent(ticket) &&
+                  self.rustAdmission.isCurrent(ownerTicket)
+              }
+              var transfer = Result {
+                try self.multiWallet.beginAdditionTransfer(current: {
+                  isCurrent()
+                })
+              }
+              if case .failure = transfer, isCurrent() {
+                do { try self.multiWallet.lockUntilSettled(current: isCurrent) }
+                catch { transfer = .failure(IOSVaultFailure.storage) }
+              }
+              DispatchQueue.main.async {
+                let deliveredCurrent = use.isCurrent && self.lifecycleGate.isCurrent(ticket) &&
+                  self.rustAdmission.isCurrent(ownerTicket)
+                if case .failure(let error) = transfer,
+                   (error as? IOSVaultFailure) == .storage {
+                  root.block()
+                }
+                use.close(); root.close()
+                switch transfer {
+                case .success where deliveredCurrent:
+                  result(["version": 1, "status": "locked"])
+                case .success:
+                  result(Self.flutterError(code: "vault_inactive",
+                    message: "Recovery was interrupted."))
+                case .failure(let error):
+                  let failure = (error as? IOSVaultFailure) ?? .storage
+                  result(Self.flutterError(code: failure.channelCode,
+                    message: "Wallet lock did not complete."))
+                }
+              }
+            }
+          }
         }
       }
     case "vaultPresentationRead":

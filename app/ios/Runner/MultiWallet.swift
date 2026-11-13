@@ -1796,6 +1796,55 @@ final class IOSMultiWalletStore {
     }
   }
 
+  func lockUntilSettled(current: () -> Bool = { true }) throws {
+    let deadline = IOSMonotonicClock.now() + ackDeadline
+    while true {
+      guard current() else { throw IOSVaultFailure.cancelled }
+      do {
+        try lock()
+        return
+      } catch IOSVaultFailure.busy where IOSMonotonicClock.now() < deadline {
+        Thread.sleep(forTimeInterval: 0.01)
+      } catch {
+        throw error
+      }
+    }
+  }
+
+  /// Transfers the exact selected-wallet action into Rust's post-lock setup
+  /// permission. A pending reply only polls the switch started by this call;
+  /// every other refusal is terminal and cannot begin a replacement intent.
+  func beginAdditionTransfer(current: () -> Bool) throws {
+    let deadline = IOSMonotonicClock.now() + ackDeadline
+    while true {
+      guard current() else { throw IOSVaultFailure.cancelled }
+      let reply = try IOSWalletNative.call(17)
+      let outcome = IOSWalletOutcome(rawValue: reply.outcome)
+      reply.close()
+      guard let outcome else { throw IOSVaultFailure.storage }
+      switch outcome {
+      case .ok: return
+      case .pending where IOSMonotonicClock.now() < deadline:
+        Thread.sleep(forTimeInterval: 0.01)
+      case .pending:
+        throw IOSVaultFailure.storage
+      default:
+        throw Self.failure(for: outcome)
+      }
+    }
+  }
+
+  /// Claims the one pending Rust setup permission for the first occupied-store
+  /// recovery entry. Rust remains the authority for later kind-6 reservation.
+  func claimAdditionRecovery() throws {
+    let reply = try IOSWalletNative.call(18)
+    defer { reply.close() }
+    guard let outcome = IOSWalletOutcome(rawValue: reply.outcome) else {
+      throw IOSVaultFailure.storage
+    }
+    guard outcome == .ok else { throw Self.failure(for: outcome) }
+  }
+
   private func lockAfterUncertainMutation() {
     let deadline = IOSMonotonicClock.now() + ackDeadline
     while true {

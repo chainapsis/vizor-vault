@@ -7961,6 +7961,360 @@ final class VaultTests: XCTestCase {
       "Passive storage observation must not manufacture viewing authority")
   }
 
+  func testRustBackedWalletAdditionTransferAndRecoveryClaimAreSingleUse() throws {
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer {
+      try? store.lockUntilSettled()
+      try? FileManager.default.removeItem(at: directory)
+    }
+
+    XCTAssertNoThrow(try store.selectedPresentation())
+    try store.beginAdditionTransfer(current: { true })
+    XCTAssertThrowsError(try store.selectedPresentation(),
+      "The source wallet must be retired before setup permission is published")
+    XCTAssertNoThrow(try store.claimAdditionRecovery())
+    XCTAssertThrowsError(try store.claimAdditionRecovery()) { error in
+      XCTAssertEqual(error as? IOSVaultFailure, .cancelled,
+        "The pending permission may be claimed only once")
+    }
+    try store.lockUntilSettled()
+    XCTAssertThrowsError(try store.claimAdditionRecovery()) { error in
+      XCTAssertEqual(error as? IOSVaultFailure, .cancelled,
+        "Lock must revoke a claimed addition permission")
+    }
+  }
+
+  func testBeginWalletAdditionUsesDistinctRetirementEventAndWaitsForExactFrameAck() throws {
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer {
+      try? store.lockUntilSettled()
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission,
+      testMultiWallet: store)
+    let bridge = NativeBridge(
+      testVault: coordinator, admission: admission, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    let event = expectation(description: "wallet addition retirement emitted")
+    let rendered = expectation(description: "wallet addition frame accepted")
+    var reply: ((Any?) -> Void)?
+    var epoch: Int64?
+    messenger.outboundReply = { call, respond in
+      XCTAssertEqual(call.method, "walletAdditionRetired")
+      let arguments = call.arguments as? [String: Any]
+      XCTAssertEqual(Set(arguments?.keys.map { $0 } ?? []), ["version", "epoch"])
+      XCTAssertEqual(arguments?["version"] as? Int, 1)
+      epoch = (arguments?["epoch"] as? NSNumber)?.int64Value
+      reply = respond
+      event.fulfill()
+    }
+    bridge.testMultiWalletRetirementRenderDidAccept = { accepted in
+      XCTAssertEqual(accepted, epoch)
+      rendered.fulfill()
+    }
+    onMain {
+      bridge.configure(messenger: messenger, presenter: { nil })
+      bridge.didBecomeActive()
+    }
+
+    let response = bridgeCall(
+      messenger, "beginWalletAddition", ["version": 1]) as? [String: Any]
+    wait(for: [event], timeout: 2)
+    XCTAssertEqual(Set(response?.keys.map { $0 } ?? []), ["version", "status"])
+    XCTAssertEqual(response?["version"] as? Int, 1)
+    XCTAssertEqual(response?["status"] as? String, "locked")
+    onMain {
+      XCTAssertEqual(bridge.testMultiWalletRetirementRenderEpoch, epoch)
+      XCTAssertTrue(bridge.requiresPrivacyCover,
+        "Rust completion cannot stand in for the setup route's rendered frame")
+    }
+
+    let exactEpoch = try XCTUnwrap(epoch)
+    reply?(["version": 1, "epoch": exactEpoch, "rendered": true])
+    wait(for: [rendered], timeout: 2)
+    onMain { XCTAssertFalse(bridge.requiresPrivacyCover) }
+  }
+
+  func testFullWalletAdditionPrecheckLeavesSelectedWalletOpenWithoutCover() throws {
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer {
+      try? store.lockUntilSettled()
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission,
+      testMultiWallet: store)
+    let bridge = NativeBridge(
+      testVault: coordinator, admission: admission,
+      testCapacityReached: { true }, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    var retirementEvents = 0
+    messenger.outbound = { call in
+      if call.method == "walletAdditionRetired" { retirementEvents += 1 }
+    }
+    onMain {
+      bridge.configure(messenger: messenger, presenter: { nil })
+      bridge.didBecomeActive()
+    }
+
+    let response = bridgeCall(
+      messenger, "beginWalletAddition", ["version": 1]) as? [String: Any]
+    XCTAssertEqual(Set(response?.keys.map { $0 } ?? []), ["version", "status"])
+    XCTAssertEqual(response?["status"] as? String, "full")
+    XCTAssertEqual(retirementEvents, 0)
+    XCTAssertNoThrow(try store.selectedPresentation(),
+      "The capacity refusal must leave the current selection open")
+    onMain { XCTAssertFalse(bridge.requiresPrivacyCover) }
+  }
+
+  func testBackgroundRevokesPendingAdditionAndStaleAdditionFrameCannotUncover() throws {
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer {
+      try? store.lockUntilSettled()
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission,
+      testMultiWallet: store)
+    let bridge = NativeBridge(
+      testVault: coordinator, admission: admission, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    let additionEvent = expectation(description: "addition retirement emitted")
+    let backgroundEvent = expectation(description: "background retirement emitted")
+    let backgroundLock = expectation(description: "background Lock revoked addition")
+    let backgroundRendered = expectation(description: "background frame accepted")
+    var additionEpoch: Int64?, backgroundEpoch: Int64?
+    var additionReply: ((Any?) -> Void)?, backgroundReply: ((Any?) -> Void)?
+    messenger.outboundReply = { call, respond in
+      let arguments = call.arguments as? [String: Any]
+      let epoch = (arguments?["epoch"] as? NSNumber)?.int64Value
+      if call.method == "walletAdditionRetired" {
+        additionEpoch = epoch; additionReply = respond; additionEvent.fulfill()
+      } else if call.method == "walletSelectionRetired" {
+        backgroundEpoch = epoch; backgroundReply = respond; backgroundEvent.fulfill()
+      } else {
+        XCTFail("Unexpected retirement method: \(call.method)")
+        respond(nil)
+      }
+    }
+    bridge.testMultiWalletBackgroundLockDidFinish = { backgroundLock.fulfill() }
+    bridge.testMultiWalletRetirementRenderDidAccept = { accepted in
+      XCTAssertEqual(accepted, backgroundEpoch,
+        "The obsolete addition frame must not acknowledge its successor")
+      backgroundRendered.fulfill()
+    }
+    onMain {
+      bridge.configure(messenger: messenger, presenter: { nil })
+      bridge.didBecomeActive()
+    }
+    let begun = bridgeCall(
+      messenger, "beginWalletAddition", ["version": 1]) as? [String: Any]
+    XCTAssertEqual(begun?["status"] as? String, "locked")
+    wait(for: [additionEvent], timeout: 2)
+
+    onMain { bridge.resetSensitiveState() }
+    wait(for: [backgroundEvent, backgroundLock], timeout: 3)
+    XCTAssertNotEqual(additionEpoch, backgroundEpoch)
+    additionReply?(["version": 1, "epoch": additionEpoch!, "rendered": true])
+    onMain {
+      XCTAssertEqual(bridge.testMultiWalletRetirementRenderEpoch, backgroundEpoch)
+      XCTAssertTrue(bridge.requiresPrivacyCover)
+    }
+    backgroundReply?(["version": 1, "epoch": backgroundEpoch!, "rendered": true])
+    wait(for: [backgroundRendered], timeout: 2)
+    onMain { XCTAssertFalse(bridge.requiresPrivacyCover) }
+    XCTAssertThrowsError(try store.claimAdditionRecovery()) { error in
+      XCTAssertEqual(error as? IOSVaultFailure, .cancelled,
+        "Actual background Lock must invalidate the pending permission")
+    }
+  }
+
+  func testOccupiedRecoveryLaunchWithoutAdditionPermissionStopsBeforeWords() throws {
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer {
+      try? store.lockUntilSettled()
+      try? FileManager.default.removeItem(at: directory)
+    }
+    try store.lockUntilSettled()
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission,
+      testMultiWallet: store)
+    let bridge = NativeBridge(
+      testVault: coordinator, admission: admission, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
+    try onMain {
+      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive })
+      previous = scene.windows.first { $0.isKeyWindow }
+      presenter = UIViewController()
+      window = UIWindow(windowScene: scene)
+      window.rootViewController = presenter
+      window.makeKeyAndVisible()
+      bridge.configure(messenger: messenger, presenter: { presenter })
+      bridge.didBecomeActive()
+    }
+    defer { onMain { window.isHidden = true; previous?.makeKeyAndVisible() } }
+
+    let response = bridgeCall(messenger, "launchRecovery", [
+      "version": 1, "mode": "restore",
+      "profile": "ios-keychain-device-passcode",
+    ]) as? [String: Any]
+    XCTAssertEqual(Set(response?.keys.map { $0 } ?? []), ["version", "status"])
+    XCTAssertEqual(response?["version"] as? Int, 1)
+    XCTAssertEqual(response?["status"] as? String, "cancelled")
+    onMain {
+      XCTAssertNil(presenter.presentedViewController,
+        "An occupied store without command 18 must not expose recovery words")
+      XCTAssertFalse(bridge.hasPhrasePresentation)
+    }
+  }
+
+  func testDirectOccupiedRecoveryPresentationWithoutPermissionStopsBeforeWords() throws {
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer {
+      try? store.lockUntilSettled()
+      try? FileManager.default.removeItem(at: directory)
+    }
+    try store.lockUntilSettled()
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission,
+      testMultiWallet: store)
+    let bridge = NativeBridge(
+      testVault: coordinator, admission: admission, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    let done = expectation(description: "direct occupied recovery refused")
+    var outcome: Result<Void, IOSVaultFailure>?
+    var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
+    try onMain {
+      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive })
+      previous = scene.windows.first { $0.isKeyWindow }
+      presenter = UIViewController()
+      window = UIWindow(windowScene: scene)
+      window.rootViewController = presenter
+      window.makeKeyAndVisible()
+      bridge.configure(messenger: messenger, presenter: { presenter })
+      bridge.didBecomeActive()
+      bridge.presentRecovery(mode: .restore, from: presenter) {
+        outcome = $0
+        done.fulfill()
+      }
+    }
+    defer { onMain { window.isHidden = true; previous?.makeKeyAndVisible() } }
+
+    wait(for: [done], timeout: 2)
+    XCTAssertEqual(outcome?.failure, .cancelled)
+    onMain {
+      XCTAssertNil(presenter.presentedViewController,
+        "The internal presentation entry must enforce command 18 independently")
+    }
+  }
+
+  func testClaimedRecoveryCancellationRevokesPermissionBeforeOwnerRelease() throws {
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer {
+      try? store.lockUntilSettled()
+      try? FileManager.default.removeItem(at: directory)
+    }
+    try store.beginAdditionTransfer(current: { true })
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission,
+      testMultiWallet: store)
+    let bridge = NativeBridge(
+      testVault: coordinator, admission: admission, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    let done = expectation(description: "claimed recovery cancelled after revocation")
+    var outcome: Result<Void, IOSVaultFailure>?
+    var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
+    try onMain {
+      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive })
+      previous = scene.windows.first { $0.isKeyWindow }
+      presenter = UIViewController()
+      window = UIWindow(windowScene: scene)
+      window.rootViewController = presenter
+      window.makeKeyAndVisible()
+      bridge.configure(messenger: messenger, presenter: { presenter })
+      bridge.didBecomeActive()
+      bridge.presentRecovery(mode: .restore, from: presenter) {
+        outcome = $0
+        done.fulfill()
+      }
+      let recovery = try XCTUnwrap(
+        presenter.presentedViewController as? IOSRecoveryViewController)
+      recovery.close()
+    }
+    defer { onMain { window.isHidden = true; previous?.makeKeyAndVisible() } }
+
+    wait(for: [done], timeout: 3)
+    XCTAssertEqual(outcome?.failure, .cancelled)
+    let pin = IOSWalletPIN()
+    [UInt8(1), 2, 3, 4, 5, 6].forEach { XCTAssertTrue(pin.append($0)) }
+    let refused = try store.perform(kind: .add, pin: pin, current: { true })
+    XCTAssertEqual(refused.outcome, .stale,
+      "A cancelled claimed recovery must not retain kind-6 admission")
+  }
+
+  func testInitialEmptyRecoveryPresentationStillOpensWithoutAdditionPermission() throws {
+    let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
+    defer {
+      try? store.lockUntilSettled()
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission,
+      testMultiWallet: store)
+    let bridge = NativeBridge(
+      testVault: coordinator, admission: admission, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    let done = expectation(description: "initial empty recovery cancelled normally")
+    var outcome: Result<Void, IOSVaultFailure>?
+    var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
+    try onMain {
+      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive })
+      previous = scene.windows.first { $0.isKeyWindow }
+      presenter = UIViewController()
+      window = UIWindow(windowScene: scene)
+      window.rootViewController = presenter
+      window.makeKeyAndVisible()
+      bridge.configure(messenger: messenger, presenter: { presenter })
+      bridge.didBecomeActive()
+      bridge.presentRecovery(mode: .restore, from: presenter) {
+        outcome = $0
+        done.fulfill()
+      }
+      let recovery = try XCTUnwrap(
+        presenter.presentedViewController as? IOSRecoveryViewController)
+      recovery.close()
+    }
+    defer { onMain { window.isHidden = true; previous?.makeKeyAndVisible() } }
+
+    wait(for: [done], timeout: 3)
+    XCTAssertEqual(outcome?.failure, .cancelled)
+    XCTAssertEqual(store.observation().state, .empty)
+  }
+
   func testWalletSelectionRetiredEventRequiresActualBackgroundAndPrecedesLockDrain() {
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(admission: admission)
