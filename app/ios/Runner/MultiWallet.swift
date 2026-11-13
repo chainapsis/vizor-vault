@@ -540,6 +540,20 @@ final class IOSWalletFiles {
       return try reply.withExtra { $0[0] == 1 }
     }
   }
+  func capacityReachedHint() throws -> Bool {
+    try locked {
+      guard let document = try read("wallets.bin", Self.documentBytes) else { return false }
+      let reply = try IOSWalletNative.call(16, document: document)
+      defer { reply.close() }
+      guard reply.outcome == IOSWalletOutcome.ok.rawValue, reply.extraCount == 1 else {
+        throw IOSVaultFailure.corrupt
+      }
+      return try reply.withExtra {
+        guard $0[0] == 0 || $0[0] == 1 else { throw IOSVaultFailure.corrupt }
+        return $0[0] == 1
+      }
+    }
+  }
   private func mark(_ stage:IOSWalletWriteStage)throws {
     #if DEBUG
     try testStage?(stage)
@@ -917,6 +931,12 @@ final class IOSMultiWalletStore {
     } catch {
       return IOSVaultInventoryObservation(.unavailable)
     }
+  }
+
+  func capacityReached() throws -> Bool {
+    // Public capacity inspection is read-only. In particular it must not use
+    // state(), whose empty-store inventory reconciliation may retire orphans.
+    try files.capacityReachedHint()
   }
 
   /// Creates only the root and authenticated empty document. Adding wallet material

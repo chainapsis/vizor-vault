@@ -104,7 +104,9 @@ final class AppState {
           }.contains(_stage) =>
         AppStage.welcome,
       AppEvent.walletCapacityReached
-          when _stage == AppStage.protection || _stage == AppStage.shell =>
+          when _stage == AppStage.welcome ||
+              _stage == AppStage.protection ||
+              _stage == AppStage.shell =>
         AppStage.walletFull,
       AppEvent.beginSetup when _stage == AppStage.welcome => AppStage.checklist,
       AppEvent.inspectProtection when _stage == AppStage.checklist =>

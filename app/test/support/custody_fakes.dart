@@ -55,6 +55,16 @@ class MemoryVaultService implements VaultService {
   String? profile;
   bool? recoveryEligible;
   Future<VaultInventory> Function()? onInventory;
+  Future<bool> Function()? onCapacityReached;
+  bool capacityReachedValue = false;
+  int capacityReads = 0;
+  @override
+  Future<bool> capacityReached() async {
+    capacityReads++;
+    return onCapacityReached == null
+        ? capacityReachedValue
+        : await onCapacityReached!();
+  }
   Future<VaultInventory> Function()? onInspect;
   Future<VaultEntryResult> Function()? onEntry;
   Future<void> Function()? onLock;

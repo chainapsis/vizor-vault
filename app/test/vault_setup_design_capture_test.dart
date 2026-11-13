@@ -72,7 +72,7 @@ void main() {
         });
         if (scene != 'loading') await app.refreshInventory();
         if (isSetup) {
-          app.begin();
+          await app.begin();
           if (scene != 'preparation') {
             final assessment = app.inspectProtection();
             if (scene != 'protection-pending') await assessment;

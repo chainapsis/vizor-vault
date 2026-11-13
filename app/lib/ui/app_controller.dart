@@ -391,6 +391,8 @@ class AppController extends ChangeNotifier {
 
   int _walletEntryEpoch = 0;
   bool _walletLockPending = false;
+  bool _capacityBusy = false;
+  int _capacityEpoch = 0;
   bool _restartAfterBackground = false;
   bool get walletEntryBusy =>
       _privateOwner.isKind(PrivateOperationKind.walletLock) ||
@@ -1021,6 +1023,7 @@ class AppController extends ChangeNotifier {
 
   bool get busy =>
       walletEntryBusy ||
+      _capacityBusy ||
       networkBusy ||
       qrAutoClose.changing ||
       oneTimeAddressVerification.changing ||
@@ -1141,6 +1144,7 @@ class AppController extends ChangeNotifier {
     if (_disposed) return;
     _active = active;
     if (!active) {
+      ++_capacityEpoch;
       _cancelRestoreEntry();
       ++_walletContextEpoch;
       if (!_inventoryAuthenticating) {
@@ -3282,11 +3286,13 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  void begin() {
-    if (busy || stage == AppStage.storageBlocked) return;
+  Future<void> begin() async {
+    if (busy || stage != AppStage.welcome) return;
     _cancelRestoreEntry();
     _restoreEntryRoute = false;
     retirementMessage = null;
+    final available = await _checkSetupCapacity();
+    if (!available) return;
     if (_dispatch(AppEvent.beginSetup)) {
       recoveryMessage = null;
     }
@@ -3298,6 +3304,8 @@ class AppController extends ChangeNotifier {
     retirementMessage = null;
     recoveryMessage = null;
     selectedProfile = null;
+    final available = await _checkSetupCapacity();
+    if (!available || stage != AppStage.welcome || !_canEnterRestore) return;
     final intent = ++_navigationEpoch;
     _restoreEntryIntent = intent;
     _restoreEntryRoute = true;
@@ -3315,6 +3323,48 @@ class AppController extends ChangeNotifier {
       return;
     }
     await _launchRecovery(RecoveryMode.restore, restoreEntryIntent: intent);
+  }
+
+  Future<bool> _checkSetupCapacity() async {
+    if (_disposed || !_active || _capacityBusy || stage != AppStage.welcome) {
+      return false;
+    }
+    final route = _state.stamp;
+    final epoch = ++_capacityEpoch;
+    _capacityBusy = true;
+    notifyListeners();
+    bool? full;
+    Object? failure;
+    try {
+      full = await _vault.capacityReached();
+    } catch (error) {
+      failure = error;
+    } finally {
+      // Only one capacity read can be in flight. Lifecycle invalidates its
+      // publication epoch, but the returning owner must still release busy.
+      if (!_disposed && _capacityBusy) {
+        _capacityBusy = false;
+        notifyListeners();
+      }
+    }
+    final current =
+        !_disposed &&
+        _active &&
+        epoch == _capacityEpoch &&
+        _state.stamp == route &&
+        stage == AppStage.welcome;
+    if (!current) return false;
+    if (failure != null) {
+      _dispatch(AppEvent.storageFault, from: route);
+      notifyListeners();
+      return false;
+    }
+    if (full == true) {
+      _dispatch(AppEvent.walletCapacityReached, from: route);
+      notifyListeners();
+      return false;
+    }
+    return full == false;
   }
 
   Future<void> inspectProtection() async {

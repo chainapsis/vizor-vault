@@ -1128,6 +1128,30 @@ internal class AndroidMultiWalletStore(
             WalletNative,
         )
 
+        fun capacityReached(context: Context): Boolean = capacityReached(
+            AndroidVaultStorageGate.process,
+            filesForApp(context),
+            WalletNative,
+        )
+
+        internal fun capacityReached(
+            gate: AndroidVaultStorageGate,
+            files: AndroidWalletFiles,
+            wallet: WalletNativeClient,
+        ): Boolean = gate.acquireObservation().use {
+            val document = files.document() ?: return@use false
+            try {
+                wallet.call(16, ByteArray(0), document).use { hint ->
+                    if (hint.outcome != 0 || hint.extra.size != 1 ||
+                        hint.extra[0] !in 0.toByte()..1.toByte()
+                    ) throw VaultFailure(VaultFailureCode.CORRUPT)
+                    hint.extra[0] == 1.toByte()
+                }
+            } finally {
+                document.fill(0)
+            }
+        }
+
         internal fun inventory(
             gate: AndroidVaultStorageGate,
             files: AndroidWalletFiles,

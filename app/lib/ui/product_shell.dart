@@ -231,7 +231,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     if (mode == RecoveryMode.restore) {
       unawaited(controller.beginRestore());
     } else {
-      controller.begin();
+      unawaited(controller.begin());
     }
   }
 

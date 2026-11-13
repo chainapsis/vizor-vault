@@ -1330,6 +1330,36 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(IOSMultiWalletStore.failure(for: .pending), .busy)
   }
 
+  func testPublicCapacityReadsNoRootAndNeverMutatesTheStore() throws {
+    for count in 0...5 {
+      let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("multi-wallet-capacity-\(UUID().uuidString)", isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let walletFiles = files(directory)
+      let keychain = MultiWalletRoot64Keychain()
+      let store = IOSMultiWalletStore(files: walletFiles,
+        roots: IOSWalletRootStore(keychain: keychain))
+      XCTAssertFalse(try store.capacityReached())
+      var document = Data(repeating: 0, count: IOSWalletFiles.documentBytes)
+      document.replaceSubrange(0..<8, with: Data("VVMSTORE".utf8))
+      document[9] = 1
+      let storeID = Data(repeating: 0x51, count: 16)
+      document.replaceSubrange(12..<28, with: storeID)
+      for slot in 0..<count { document[64 + slot * 40] = 1 }
+      try walletFiles.createDocument(document, storeId: storeID)
+      XCTAssertEqual(try store.capacityReached(), count == 5)
+      XCTAssertEqual(try walletFiles.snapshot().document, document)
+      XCTAssertEqual(keychain.copyCount, 0)
+      XCTAssertEqual(keychain.deleteCount, 0)
+      document[64] = 2
+      try writeProtectedFixture(document, to: directory.appendingPathComponent("wallets.bin"))
+      XCTAssertThrowsError(try store.capacityReached())
+      XCTAssertEqual(try walletFiles.snapshot().document, document)
+      XCTAssertEqual(keychain.copyCount, 0)
+      XCTAssertEqual(keychain.deleteCount, 0)
+    }
+  }
+
   func testActualFullSyncPersistsOneCustodyFileWithoutInjectedSuccess() throws {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("multi-wallet-real-full-sync-\(UUID().uuidString)", isDirectory: true)

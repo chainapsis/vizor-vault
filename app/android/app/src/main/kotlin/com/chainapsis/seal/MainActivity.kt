@@ -689,6 +689,8 @@ open class MainActivity : FlutterActivity() {
         DirectRecoveryNative(resetIfOwned)
 
     internal open fun inspectNativeInventory(): AndroidVaultInventory = AndroidMultiWalletStore.inventory(this)
+    internal open fun inspectNativeCapacityReached(): Boolean =
+        AndroidMultiWalletStore.capacityReached(this)
     internal open fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner): AndroidVaultInventory =
         AndroidMultiWalletStore.inventoryForOwner(applicationContext, owner)
     internal open fun createRetirementRemoval(): AndroidVaultRemoval = AndroidVaultStore.removalForApp(applicationContext)
@@ -2061,6 +2063,28 @@ open class MainActivity : FlutterActivity() {
                                         pendingSetupInterruption = null
                                         result.success(inventory.wire())
                                     } else result.success(inventoryWithSetupInterruption(inventory))
+                                }
+                            }
+                        }
+                    }
+                    "vaultCapacityReached" -> {
+                        if (call.arguments != null) result.error("invalid_argument", "Vault capacity takes no arguments.", null)
+                        else if (custodyFault) result.error("vault_storage", "Custody cleanup was not confirmed.", null)
+                        else if (!isForeground || custodyBusy) result.error("vault_busy", "Vault capacity is unavailable now.", null)
+                        else {
+                            val ticket = rustAdmission.ticket()
+                            val storageTicket = AndroidVaultStorageGate.process.observationTicket()
+                            probeExecutor.execute {
+                                val capacity = runCatching { inspectNativeCapacityReached() }
+                                runOnUiThread {
+                                    if (custodyFault) result.error("vault_storage", "Custody cleanup was not confirmed.", null)
+                                    else if (!isForeground || !rustAdmission.isCurrent(ticket) || custodyBusy || storageTicket == null ||
+                                        !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket))
+                                        result.error("vault_inactive", "Vault capacity was interrupted.", null)
+                                    else capacity.fold(
+                                        onSuccess = { result.success(it) },
+                                        onFailure = { result.error("vault_storage", "Vault capacity is unavailable.", null) },
+                                    )
                                 }
                             }
                         }

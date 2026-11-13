@@ -121,7 +121,7 @@ class RetirementRig {
   }
 
   Future<void> prepare() async {
-    app.begin();
+    await app.begin();
     await app.inspectProtection();
   }
 

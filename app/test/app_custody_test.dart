@@ -52,7 +52,7 @@ void main() {
   });
   Future<void> ready() async {
     await app.refreshInventory();
-    app.begin();
+    await app.begin();
     await app.inspectProtection();
   }
 
@@ -63,7 +63,7 @@ void main() {
       final probe = Completer<Map<String, dynamic>>();
       native.onProbe = () => probe.future;
       await app.refreshInventory();
-      app.begin();
+      await app.begin();
       app.inspectProtection();
       await Future<void>.delayed(Duration.zero);
       try {
@@ -131,7 +131,7 @@ void main() {
         expect(app.stage, AppStage.storageBlocked);
         expect(app.hasLockedVault, isFalse);
         expect(app.canAttemptRecovery, isFalse);
-        app.begin();
+        await app.begin();
         app.inspectProtection();
         app.openPhraseView();
         if (profile != null) {
@@ -445,7 +445,7 @@ void main() {
       final first = app.launchRecovery(RecoveryMode.create);
       await Future<void>.delayed(Duration.zero);
       await app.launchRecovery(RecoveryMode.restore);
-      app.begin();
+      await app.begin();
       expect(app.stage, AppStage.protection);
       expect(recovery.calls.length, 1);
       app.dispose();
@@ -687,7 +687,7 @@ void main() {
   test('leaving Welcome cannot acknowledge an undisplayed notice', () async {
     vault.setupInterrupted = true;
     await app.refreshInventory();
-    app.begin();
+    await app.begin();
     await app.acknowledgeSetupInterruption();
     expect(app.setupInterruptionReceipt, isNull);
     expect(vault.setupInterruptionAcknowledgements, 0);

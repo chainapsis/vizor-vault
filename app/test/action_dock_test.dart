@@ -97,9 +97,9 @@ void main() {
           case 'request':
             await app.openRequestReview();
           case 'preparation':
-            app.begin();
+            await app.begin();
           case 'protection':
-            app.begin();
+            await app.begin();
             await app.inspectProtection();
           case 'removal':
             app.openRetirement();

@@ -29,6 +29,42 @@ void main() {
     'inspectionCode': ?inspectionCode,
   };
 
+  test(
+    'capacity query accepts only a confirmed boolean and no request data',
+    () async {
+      Object? reply = false;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'vaultCapacityReached');
+        expect(call.arguments, isNull);
+        return reply;
+      });
+      final service = PlatformVaultService();
+      expect(await service.capacityReached(), isFalse);
+      reply = true;
+      expect(await service.capacityReached(), isTrue);
+      for (final invalid in [
+        null,
+        0,
+        1,
+        'false',
+        <String, Object>{'full': false},
+      ]) {
+        reply = invalid;
+        await expectLater(
+          service.capacityReached(),
+          fails('vault_inventory_unavailable'),
+        );
+      }
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        throw PlatformException(code: 'vault_inactive');
+      });
+      await expectLater(
+        service.capacityReached(),
+        throwsA(isA<NativeFailure>()),
+      );
+    },
+  );
+
   test('inventory accepts only the defined storage states and profiles', () {
     for (final state in const {
       VaultState.empty,

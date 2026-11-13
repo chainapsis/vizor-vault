@@ -201,6 +201,7 @@ enum PasscodeChangeOutcome { changed, cancelled }
 abstract interface class VaultService {
   Future<void> verifyNetwork();
   Future<VaultInventory> inventory();
+  Future<bool> capacityReached();
   Future<VaultEntryResult> inspect();
   Future<void> lockWallet();
   Future<PasscodeChangeOutcome> changePasscode(String id);
@@ -216,6 +217,23 @@ class PlatformVaultService implements VaultService {
 
   @override
   Future<VaultInventory> inventory() => _observe('vaultInventory');
+
+  @override
+  Future<bool> capacityReached() async {
+    try {
+      final result = await _channel.invokeMethod<bool>('vaultCapacityReached');
+      if (result == null) {
+        throw const NativeFailure('vault_inventory_unavailable');
+      }
+      return result;
+    } on NativeFailure {
+      rethrow;
+    } on PlatformException catch (error) {
+      throw NativeFailureInfo.fromPlatform(error, NativeOperation.inventory);
+    } catch (_) {
+      throw const NativeFailure('vault_inventory_unavailable');
+    }
+  }
 
   @override
   Future<VaultEntryResult> inspect() async {

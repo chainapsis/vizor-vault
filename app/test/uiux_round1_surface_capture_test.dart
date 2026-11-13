@@ -464,7 +464,7 @@ Future<_Rig> _setupProblemRig({required bool cleanup}) async {
     recoveryService: recovery,
   );
   await app.refreshInventory();
-  app.begin();
+  await app.begin();
   await app.inspectProtection();
   await app.launchRecovery(
     cleanup ? RecoveryMode.restore : RecoveryMode.create,
@@ -1187,7 +1187,7 @@ void main() {
           vaultService: MemoryVaultService(state: VaultState.empty),
         );
         await app.refreshInventory();
-        app.begin();
+        await app.begin();
         addTearDown(() {
           app.dispose();
           signer.dispose();

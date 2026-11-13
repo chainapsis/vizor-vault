@@ -71,7 +71,7 @@ void main() {
       vault.state = VaultState.empty;
       vault.profile = null;
       await app.refreshInventory();
-      app.begin();
+      await app.begin();
       await app.inspectProtection();
       app.openAccountReveal();
       expect(app.stage, AppStage.protection);

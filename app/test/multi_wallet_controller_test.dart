@@ -188,6 +188,124 @@ void main() {
     },
   );
 
+  test('full storage stops Create on Welcome before preparation', () async {
+    await rig.app.refreshInventory();
+    await rig.app.addWallet();
+    rig.vault.capacityReachedValue = true;
+
+    await rig.app.begin();
+
+    expect(rig.vault.capacityReads, 1);
+    expect(rig.app.stage, AppStage.walletFull);
+    expect(rig.recovery.calls, isEmpty);
+  });
+
+  test('full storage stops Restore on Welcome before word entry', () async {
+    await rig.app.refreshInventory();
+    await rig.app.addWallet();
+    rig.vault.capacityReachedValue = true;
+
+    await rig.app.beginRestore();
+
+    expect(rig.vault.capacityReads, 1);
+    expect(rig.app.stage, AppStage.walletFull);
+    expect(rig.recovery.calls, isEmpty);
+  });
+
+  test('available capacity preserves Create and Restore entry', () async {
+    await rig.app.refreshInventory();
+    await rig.app.addWallet();
+
+    await rig.app.begin();
+    expect(rig.app.stage, AppStage.checklist);
+    expect(rig.vault.capacityReads, 1);
+
+    await rig.app.goBack();
+    await rig.app.beginRestore();
+    expect(rig.vault.capacityReads, 2);
+    expect(rig.recovery.calls, hasLength(1));
+  });
+
+  test('empty storage preserves Create entry', () async {
+    rig.vault
+      ..state = VaultState.empty
+      ..profile = null
+      ..recoveryEligible = false;
+    await rig.app.refreshInventory();
+
+    await rig.app.begin();
+
+    expect(rig.vault.capacityReads, 1);
+    expect(rig.app.stage, AppStage.checklist);
+  });
+
+  test('capacity check is single-flight while the Welcome action is busy', () async {
+    await rig.app.refreshInventory();
+    await rig.app.addWallet();
+    final capacity = Completer<bool>();
+    rig.vault.onCapacityReached = () => capacity.future;
+
+    final first = rig.app.begin();
+    await settle();
+    final second = rig.app.begin();
+    expect(rig.vault.capacityReads, 1);
+    capacity.complete(false);
+    await Future.wait([first, second]);
+
+    expect(rig.app.stage, AppStage.checklist);
+  });
+
+  test('stale full response cannot replace a newer lifecycle route', () async {
+    await rig.app.refreshInventory();
+    await rig.app.addWallet();
+    final capacity = Completer<bool>();
+    rig.vault.onCapacityReached = () => capacity.future;
+
+    final pending = rig.app.begin();
+    await settle();
+    rig.app.onLifecycle(AppLifecycleState.paused);
+    capacity.complete(true);
+    await pending;
+
+    expect(rig.app.stage, isNot(AppStage.walletFull));
+    expect(rig.vault.capacityReads, 1);
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await settle();
+    await settle();
+    expect(rig.app.busy, isFalse);
+  });
+
+  test('resuming before a stale capacity result still releases busy', () async {
+    await rig.app.refreshInventory();
+    await rig.app.addWallet();
+    final capacity = Completer<bool>();
+    rig.vault.onCapacityReached = () => capacity.future;
+
+    final pending = rig.app.begin();
+    await settle();
+    rig.app.onLifecycle(AppLifecycleState.paused);
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await settle();
+    capacity.complete(true);
+    await pending;
+    await settle();
+
+    expect(rig.app.stage, isNot(AppStage.walletFull));
+    expect(rig.app.busy, isFalse);
+  });
+
+  test('capacity observation failure does not admit setup', () async {
+    await rig.app.refreshInventory();
+    await rig.app.addWallet();
+    rig.vault.onCapacityReached = () async =>
+        throw const NativeFailure('vault_inventory_unavailable');
+
+    await rig.app.begin();
+
+    expect(rig.app.stage, AppStage.storageBlocked);
+    expect(rig.vault.capacityReads, 1);
+  });
+
   test('adding Welcome Back waits for numeric entry without exposing a former wallet', () async {
     await rig.app.refreshInventory();
     await rig.app.addWallet();

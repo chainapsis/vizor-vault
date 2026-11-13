@@ -1083,6 +1083,10 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 u8::from(hint.screen() == vault_core::multi_wallet::StartupScreen::Passcode);
             Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[occupied]))
         }
+        16 => {
+            let full = u8::from(VaultDocument::capacity_reached_hint(f[1])?);
+            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[full]))
+        }
         9 => finish_addition(f, None),
         14 => {
             // The original draft snapshot and its account derivation are secret work
@@ -2742,6 +2746,36 @@ mod tests {
         assert!(gate().unwrap().entry.is_none());
         assert!(selection::begin_setup().is_ok());
         call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn capacity_command_returns_only_a_full_boolean() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let mut document = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let mut counter = Vec::new();
+        for (index, passcode) in [b"100000", b"200000", b"300000", b"400000", b"500000"]
+            .into_iter()
+            .enumerate()
+        {
+            let (prepared, done) = round(
+                &root,
+                &document,
+                &counter,
+                passcode,
+                material().as_slice(),
+                6,
+                &[],
+            );
+            assert_eq!(done.code, OK);
+            document = prepared.doc;
+            counter = prepared.counter;
+            let hint = call(16, [&[], &document, &[], &[], &[], &[], &[], &[]]);
+            assert_eq!(hint.code, OK);
+            assert_eq!(hint.extra.as_slice(), &[u8::from(index == 4)]);
+            call(6, [&[]; 8]);
+        }
     }
 
     #[test]

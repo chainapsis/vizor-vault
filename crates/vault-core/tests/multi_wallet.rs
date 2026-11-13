@@ -284,6 +284,28 @@ fn a_zero_occupancy_startup_hint_does_not_authenticate_the_document() {
 }
 
 #[test]
+fn public_capacity_hint_distinguishes_partial_and_full_without_authentication() {
+    let root = RootRecord::generate().unwrap();
+    let mut doc = VaultDocument::empty(&root).unwrap();
+    let mut budget = AttemptBudget::fresh(root.store_id(), clock(0));
+    assert!(!VaultDocument::capacity_reached_hint(&doc.seal(&root).unwrap()).unwrap());
+    for (index, passcode) in [b"100000", b"200000", b"300000", b"400000", b"500000"]
+        .into_iter()
+        .enumerate()
+    {
+        add(&mut doc, &mut budget, &root, passcode, index as u64 + 1);
+        let sealed = doc.seal(&root).unwrap();
+        assert_eq!(
+            VaultDocument::capacity_reached_hint(&sealed).unwrap(),
+            index == 4
+        );
+    }
+    let mut unauthenticated = doc.seal(&root).unwrap();
+    *unauthenticated.last_mut().unwrap() ^= 1;
+    assert!(VaultDocument::capacity_reached_hint(&unauthenticated).unwrap());
+}
+
+#[test]
 fn ascii_digits_and_leading_zero_are_exact() {
     assert!(Passcode::from_digits(b"000001").is_ok());
     for value in [

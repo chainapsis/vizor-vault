@@ -290,7 +290,7 @@ Future<void> _setupFailure(
   if (mode == RecoveryMode.restore) {
     await app.beginRestore();
   } else {
-    app.begin();
+    await app.begin();
     await app.inspectProtection();
     await app.launchRecovery(mode);
   }

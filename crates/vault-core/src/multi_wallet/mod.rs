@@ -541,25 +541,34 @@ impl VaultDocument {
         Ok((document, committed))
     }
     pub fn startup_hint(bytes: &[u8]) -> Result<UnauthenticatedStartupHint, MultiWalletError> {
+        let occupied = Self::public_occupancy(bytes)?;
+        Ok(UnauthenticatedStartupHint(if occupied == 0 {
+            StartupScreen::Welcome
+        } else {
+            StartupScreen::Passcode
+        }))
+    }
+    /// Returns only whether every public slot marker is occupied. This is an
+    /// unauthenticated admission hint; protected addition must recheck capacity.
+    pub fn capacity_reached_hint(bytes: &[u8]) -> Result<bool, MultiWalletError> {
+        Ok(Self::public_occupancy(bytes)? == SLOT_COUNT)
+    }
+    fn public_occupancy(bytes: &[u8]) -> Result<usize, MultiWalletError> {
         if bytes.len() != DOCUMENT_BYTES || &bytes[..8] != MAGIC {
             return Err(MultiWalletError::InvalidDocument);
         }
         if bytes[8..10] != FORMAT.to_be_bytes() {
             return Err(MultiWalletError::UnsupportedFormat);
         }
-        let mut occupied = false;
+        let mut occupied = 0;
         for i in 0..SLOT_COUNT {
             match bytes[64 + i * SLOT_METADATA_BYTES] {
                 0 => {}
-                1 => occupied = true,
+                1 => occupied += 1,
                 _ => return Err(MultiWalletError::InvalidDocument),
             }
         }
-        Ok(UnauthenticatedStartupHint(if occupied {
-            StartupScreen::Passcode
-        } else {
-            StartupScreen::Welcome
-        }))
+        Ok(occupied)
     }
     pub fn prepare_write(&self, root: &RootRecord) -> Result<PendingWrite, MultiWalletError> {
         Ok(PendingWrite {

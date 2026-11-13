@@ -70,7 +70,7 @@ void main() {
 
   Future<void> prepareSetup() async {
     await app.refreshInventory();
-    app.begin();
+    await app.begin();
     await app.inspectProtection();
     expect(app.selectedProfile, RecoveryProfile.androidStrongBox);
     expect(app.canAttemptRecovery, isTrue);
@@ -216,7 +216,7 @@ void main() {
       expect(app.stage, AppStage.welcome);
       expect(app.recoveryMessage, AppMessage.recoveryInterrupted);
 
-      app.begin();
+      await app.begin();
 
       expect(app.stage, AppStage.checklist);
       expect(app.recoveryMessage, isNull);
@@ -444,7 +444,7 @@ void main() {
     'checking protection restores the preferred profile after reset',
     () async {
       await app.refreshInventory();
-      app.begin();
+      await app.begin();
       await app.runCapabilityProbe();
       app.selectedProfile = null;
 

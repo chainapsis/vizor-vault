@@ -44,6 +44,21 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test
+    fun publicCapacityReadDistinguishesEmptyPartialAndFullStores() {
+        val fixture = fixture()
+        assertFalse(fixture.capacityReached())
+        fixture.installRootAndDocument()
+
+        fixture.wallet.capacityFull = false
+        assertFalse(fixture.capacityReached())
+        fixture.wallet.capacityFull = true
+        assertTrue(fixture.capacityReached())
+
+        assertEquals(2, fixture.wallet.capacityHintCalls)
+        fixture.close()
+    }
+
+    @Test
     fun checkpointFailureCancelsTheProductionReservationAndTheNextAttemptIsNotBusy() {
         val fixture = fixture()
         fixture.installRootAndDocument()
@@ -1050,6 +1065,12 @@ class AndroidMultiWalletStoreTest {
             wallet,
         )
 
+        fun capacityReached(): Boolean = AndroidMultiWalletStore.capacityReached(
+            AndroidVaultStorageGate(),
+            files,
+            wallet,
+        )
+
         fun ownedInventory(): AndroidVaultInventory = AndroidMultiWalletStore.inventoryForOwner(
             owner,
             files,
@@ -1262,6 +1283,8 @@ class AndroidMultiWalletStoreTest {
         var lastSelectedIntent: ByteArray? = null
         var startupOccupied = true
         var startupHintCalls = 0
+        var capacityFull = false
+        var capacityHintCalls = 0
         private var selectedAuthorization = false
         private var selectedAuthorizationMismatch = false
         private var selectedGrant = ByteArray(0)
@@ -1309,6 +1332,10 @@ class AndroidMultiWalletStoreTest {
             7 -> {
                 startupHintCalls += 1
                 reply(extra = byteArrayOf(if (startupOccupied) 1 else 0))
+            }
+            16 -> {
+                capacityHintCalls += 1
+                reply(extra = byteArrayOf(if (capacityFull) 1 else 0))
             }
             8 -> reply(outcome = validationOutcome)
             12 -> {

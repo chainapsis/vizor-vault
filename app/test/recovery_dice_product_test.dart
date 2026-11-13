@@ -39,7 +39,7 @@ void main() {
     addTearDown(app.dispose);
     addTearDown(signer.dispose);
     await app.refreshInventory();
-    app.begin();
+    await app.begin();
     await app.inspectProtection();
     expect(app.canAttemptRecovery, isTrue);
     final materialApp = MaterialApp(

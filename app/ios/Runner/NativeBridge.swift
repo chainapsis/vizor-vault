@@ -3381,6 +3381,43 @@ final class NativeBridge {
           result(inventory.wire)
         }
       }
+    case "vaultCapacityReached":
+      guard call.arguments == nil else {
+        result(Self.flutterError(code: "invalid_argument", message: "Vault capacity takes no arguments.")); return
+      }
+      let ticket: IOSLifecycleGate.Ticket
+      switch vaultObservationAvailability {
+      case .fault:
+        result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
+      case .busy, .inactive:
+        result(Self.flutterError(code: "vault_busy", message: "Vault capacity is unavailable now.")); return
+      case .ready(let current): ticket = current
+      }
+      let observation: IOSVaultStorageGate.Observation
+      do { observation = try storageGate.acquireObservation() }
+      catch { result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .storage).channelCode,
+        message: "Vault capacity is unavailable now.")); return }
+      let ownerTicket = rustAdmission.ticket()
+      rustQueue.async {
+        let capacity = Result { try self.multiWallet.capacityReached() }
+        DispatchQueue.main.async {
+          defer { observation.close() }
+          let availability = self.vaultObservationAvailability
+          if case .fault = availability {
+            result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
+          }
+          guard observation.isCurrent, self.lifecycleGate.isCurrent(ticket),
+                self.rustAdmission.isCurrent(ownerTicket), case .ready = availability else {
+            result(Self.flutterError(code: "vault_inactive", message: "Vault capacity was interrupted.")); return
+          }
+          switch capacity {
+          case .success(let full): result(full)
+          case .failure(let error):
+            let failure = (error as? IOSVaultFailure) ?? .storage
+            result(Self.flutterError(code: failure.channelCode, message: "Vault capacity is unavailable now."))
+          }
+        }
+      }
     case "nativeCall":
       guard let payload = call.arguments as? FlutterStandardTypedData else {
         result(Self.flutterError(
