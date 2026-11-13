@@ -5986,7 +5986,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun launchFlutterCreation(activity: E2EMainActivity) {
         stage = "Flutter bootstrap and preparation"
         clickFlutter(FlutterControlId.SETUP_CREATE)
-        clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
+        // Entering protection starts the probe; the ready page has no retry action.
         clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
         stage = "Flutter creation launch"
         clickFlutter(FlutterControlId.SETUP_CREATE)
