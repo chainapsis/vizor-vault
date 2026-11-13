@@ -2611,6 +2611,34 @@ mod tests {
     }
 
     #[test]
+    fn addition_entry_pending_permission_requires_claim_before_reservation() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        assert_eq!(call(17, [&[]; 8]).code, OK);
+        let now = clock();
+        let unclaimed = call(
+            2,
+            [&root, &added.doc, &added.counter, &[], &[], &now, &[], &[6]],
+        );
+        assert_eq!(unclaimed.code, STALE);
+        assert!(unclaimed.counter.is_empty());
+        assert!(unclaimed.token.iter().all(|byte| *byte == 0));
+        assert_eq!(call(18, [&[]; 8]).code, OK);
+        let claimed = call(
+            2,
+            [&root, &added.doc, &added.counter, &[], &[], &now, &[], &[6]],
+        );
+        assert_eq!(claimed.code, OK);
+        assert_eq!(call(18, [&[]; 8]).code, STALE);
+        call(6, [&[]; 8]);
+        assert_eq!(call(18, [&[]; 8]).code, STALE);
+    }
+
+    #[test]
     fn addition_entry_transfers_once_and_preserves_the_admitted_duplicate_retry() {
         let _serial = crate::global_c_abi_test_guard();
         call(6, [&[]; 8]);

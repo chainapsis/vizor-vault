@@ -669,9 +669,11 @@ class MultiWalletInstrumentation : Instrumentation() {
         var successfulSelectedPayloadReads = 0
         var successfulReauthorizationGrants = 0
         var selectedFinishDispatches = 0
+        var publicFixtureRoot = ByteArray(0)
         WalletNative.call(0).use { generated ->
             check(generated.outcome == 0 && generated.extra.size == 64)
             val root = generated.extra
+            publicFixtureRoot = root.copyOf()
             val key = keys.install()
             val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
                 init(Cipher.ENCRYPT_MODE, key.key)
@@ -1222,7 +1224,25 @@ class MultiWalletInstrumentation : Instrumentation() {
                     step = "recovery-entry-real-source-transfer"
                     WalletNative.beginAdditionTransfer(current = { owner.isCurrent })
                     WalletNative.call(13).use { selected -> check(selected.outcome == 6) }
+                    val source = writer.snapshot()
+                    val now = WalletNative.clock(targetContext)
+                    WalletNative.call(
+                        2, publicFixtureRoot, source.document!!, source.counter ?: empty(),
+                        empty(), empty(), now, empty(), byteArrayOf(6),
+                    ).use { unclaimed ->
+                        check(unclaimed.outcome == 6) { "unclaimedAdditionOutcome=${unclaimed.outcome}" }
+                        check(unclaimed.counter.isEmpty())
+                        check(unclaimed.token.all { it == 0.toByte() })
+                    }
                     WalletNative.claimAdditionRecovery()
+                    WalletNative.call(
+                        2, publicFixtureRoot, source.document!!, source.counter ?: empty(),
+                        empty(), empty(), now, empty(), byteArrayOf(6),
+                    ).use { claimed ->
+                        check(claimed.outcome == 0) { "claimedAdditionOutcome=${claimed.outcome}" }
+                        check(claimed.token.any { it != 0.toByte() })
+                        check(WalletNative.cancel(claimed.token, source.document))
+                    }
                     val replay = runCatching { WalletNative.claimAdditionRecovery() }
                     check((replay.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
                     step = "recovery-entry-lock-revokes-claimed-permission"
@@ -1246,6 +1266,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 originalDocument.fill(0)
             }
         } finally {
+            publicFixtureRoot.fill(0)
             first.fill(0)
             changed.fill(0)
             draft.fill(0)
