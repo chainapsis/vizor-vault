@@ -287,6 +287,59 @@ final class IOSWalletFiles {
     }
     return bytes
   }
+  private func abandonedTemporaryName(_ name: String) -> Bool {
+    guard name.hasPrefix(".wallet-"), name.hasSuffix(".tmp"), name.count == 48 else {
+      return false
+    }
+    return UUID(uuidString: String(name.dropFirst(8).dropLast(4))) != nil
+  }
+  private func validAbandonedTemporary(_ metadata: stat) -> Bool {
+    metadata.st_mode&S_IFMT == S_IFREG
+      && metadata.st_uid == getuid()
+      && metadata.st_nlink == 1
+      && metadata.st_mode&0o077 == 0
+      && metadata.st_size >= 0
+      && metadata.st_size <= Self.documentBytes
+  }
+  func removeAbandonedTemporaries() throws { try locked {
+    var directoryMetadata = stat()
+    if lstat(directory.path, &directoryMetadata) != 0 {
+      if errno == ENOENT { return }
+      throw IOSVaultFailure.storage
+    }
+    guard directoryMetadata.st_mode&S_IFMT == S_IFDIR,
+          directoryMetadata.st_uid == getuid() else { throw IOSVaultFailure.storage }
+    let entries: [URL]
+    do {
+      entries = try FileManager.default.contentsOfDirectory(
+        at: directory, includingPropertiesForKeys: nil)
+    } catch {
+      throw IOSVaultFailure.storage
+    }
+    var removed = false
+    do {
+      for location in entries where abandonedTemporaryName(location.lastPathComponent) {
+        let fd = open(location.path, O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC)
+        guard fd >= 0 else { throw IOSVaultFailure.storage }
+        var expected = stat()
+        let inspected = fstat(fd, &expected) == 0 && validAbandonedTemporary(expected)
+        Darwin.close(fd)
+        guard inspected else { throw IOSVaultFailure.storage }
+        try verifyProtection(location)
+        var current = stat()
+        guard lstat(location.path, &current) == 0,
+              validAbandonedTemporary(current),
+              current.st_dev == expected.st_dev,
+              current.st_ino == expected.st_ino,
+              unlink(location.path) == 0 else { throw IOSVaultFailure.storage }
+        removed = true
+      }
+    } catch {
+      if removed { try syncDirectory() }
+      throw (error as? IOSVaultFailure) ?? .storage
+    }
+    if removed { try syncDirectory() }
+  }}
   func snapshot()throws->Snapshot {try locked{Snapshot(document:try read("wallets.bin",Self.documentBytes),counter:try read("attempts.bin",Self.counterBytes))}}
   func operationSnapshot() throws -> OperationSnapshot { try locked {
     let document = try read("wallets.bin", Self.documentBytes)
@@ -996,6 +1049,9 @@ final class IOSMultiWalletStore {
   private func observationState() throws -> IOSWalletOrphanState {
     rootInspectionLock.lock()
     defer { rootInspectionLock.unlock() }
+    // Startup recovery principle: KeystoneHQ/keystone3-firmware 3.2.0,
+    // 3690bf1f, src/main.c:83-86 and src/managers/account_manager.c:755-799; no code reused.
+    try files.removeAbandonedTemporaries()
     let present: Bool
     do {
       present = try roots.presentForObservation()

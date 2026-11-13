@@ -1437,6 +1437,124 @@ final class MultiWalletTests: XCTestCase {
     }
   }
 
+  func testStartupRemovesOnlyAbandonedWalletTemporariesWithoutChangingCurrentState() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-abandoned-temporary-\(UUID().uuidString)",
+                              isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let keychain = MultiWalletRoot64Keychain()
+    let walletFiles = files(directory)
+    let store = IOSMultiWalletStore(
+      files: walletFiles, roots: IOSWalletRootStore(keychain: keychain))
+    try store.prepareEmptyStore()
+    let authorization = try store.perform(
+      kind: .add, pin: pin([1, 2, 3, 4, 5, 6]), current: { true })
+    assertOK(authorization)
+    try store.releasePending(authorization.continuation)
+    let before = try walletFiles.snapshot()
+    let document = try XCTUnwrap(before.document)
+    XCTAssertNotNil(before.counter)
+    let journal = Data("VVMINIT1".utf8) + Data([1]) + document.subdata(in: 12..<28)
+    let journalURL = directory.appendingPathComponent("root.prepare")
+    try writeProtectedFixture(journal, to: journalURL)
+    let root = keychain.root
+    let temporary = directory.appendingPathComponent(
+      ".wallet-12345678-1234-1234-1234-123456789abc.tmp")
+    let unrelated = directory.appendingPathComponent(".wallet-not-a-uuid.tmp")
+    try writeProtectedFixture(Data([0x56]), to: unrelated)
+
+    for size in [0, 1, 128, IOSWalletFiles.documentBytes] {
+      try writeProtectedFixture(Data(repeating: 0x5A, count: size), to: temporary)
+      XCTAssertEqual(store.observation().state, .empty, "size \(size)")
+      XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.path), "size \(size)")
+      XCTAssertEqual(try walletFiles.snapshot(), before, "size \(size)")
+      XCTAssertEqual(try Data(contentsOf: journalURL), journal, "size \(size)")
+      XCTAssertEqual(keychain.root, root, "size \(size)")
+      XCTAssertEqual(try Data(contentsOf: unrelated), Data([0x56]), "size \(size)")
+    }
+  }
+
+  func testAbandonedWalletTemporaryLinksNeverRemoveCurrentDocument() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-abandoned-link-\(UUID().uuidString)",
+                              isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let walletFiles = files(directory)
+    let store = IOSMultiWalletStore(
+      files: walletFiles,
+      roots: IOSWalletRootStore(keychain: MultiWalletRoot64Keychain()))
+    try store.prepareEmptyStore()
+    let current = directory.appendingPathComponent("wallets.bin")
+    let document = try Data(contentsOf: current)
+    let temporary = directory.appendingPathComponent(
+      ".wallet-12345678-1234-1234-1234-123456789abc.tmp")
+
+    try FileManager.default.createSymbolicLink(at: temporary, withDestinationURL: current)
+    XCTAssertEqual(store.observation().state, .unavailable)
+    XCTAssertTrue(try temporary.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true)
+    XCTAssertEqual(try Data(contentsOf: current), document)
+    try FileManager.default.removeItem(at: temporary)
+
+    try FileManager.default.linkItem(at: current, to: temporary)
+    XCTAssertEqual(store.observation().state, .unavailable)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: temporary.path))
+    XCTAssertEqual(try Data(contentsOf: current), document)
+    try FileManager.default.removeItem(at: temporary)
+    XCTAssertEqual(store.observation().state, .empty)
+  }
+
+  func testAbandonedWalletTemporaryValidationAndDeletionFailuresRetryWithoutStateChanges() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-abandoned-retry-\(UUID().uuidString)",
+                              isDirectory: true)
+    defer {
+      try? FileManager.default.setAttributes(
+        [.posixPermissions: 0o700], ofItemAtPath: directory.path)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let keychain = MultiWalletRoot64Keychain()
+    let walletFiles = files(directory)
+    let store = IOSMultiWalletStore(
+      files: walletFiles, roots: IOSWalletRootStore(keychain: keychain))
+    try store.prepareEmptyStore()
+    let before = try walletFiles.snapshot()
+    let root = keychain.root
+    let temporary = directory.appendingPathComponent(
+      ".wallet-12345678-1234-1234-1234-123456789abc.tmp")
+    try writeProtectedFixture(
+      Data(repeating: 0x56, count: IOSWalletFiles.documentBytes + 1), to: temporary)
+    XCTAssertEqual(store.observation().state, .unavailable)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: temporary.path))
+    XCTAssertEqual(try walletFiles.snapshot(), before)
+    XCTAssertEqual(keychain.root, root)
+
+    try writeProtectedFixture(Data([0x56]), to: temporary)
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: temporary.path)
+    XCTAssertEqual(store.observation().state, .unavailable)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: temporary.path))
+    XCTAssertEqual(try walletFiles.snapshot(), before)
+    XCTAssertEqual(keychain.root, root)
+
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporary.path)
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+    XCTAssertEqual(store.observation().state, .unavailable)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: temporary.path))
+    XCTAssertEqual(try walletFiles.snapshot(), before)
+    XCTAssertEqual(keychain.root, root)
+
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+    XCTAssertEqual(store.observation().state, .empty)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.path))
+    XCTAssertEqual(try walletFiles.snapshot(), before)
+    XCTAssertEqual(keychain.root, root)
+  }
+
   func testActualFullSyncPersistsOneCustodyFileWithoutInjectedSuccess() throws {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("multi-wallet-real-full-sync-\(UUID().uuidString)", isDirectory: true)

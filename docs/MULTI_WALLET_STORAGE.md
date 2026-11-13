@@ -362,11 +362,11 @@ was saved/removed. A fresh authenticated root and exact snapshot reread are
 required before another mutation. The root and other slots are never deleted by
 selected-wallet removal.
 
-Before Android inventory inspection, the same ciphertext-writer lock removes
+Before native inventory inspection, the same ciphertext-writer lock removes
 abandoned `.wallet-<UUID>.tmp` files. Only no-follow, current-UID, private,
 single-link regular files within the existing maximum record size are eligible;
 the named inode is rechecked before unlink and the directory is synced after
-removal. Committed document/root/counter/journal names are never cleanup
+removal. iOS additionally verifies the existing file-protection attributes. Committed document/root/counter/journal names are never cleanup
 candidates. Inspection or deletion failure preserves committed records, reports
 unavailability and can be retried; it does not authorize a root reset. Unlinking
 an orphan does not claim secure erasure of flash blocks, filesystem snapshots or
