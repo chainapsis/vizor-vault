@@ -1225,7 +1225,10 @@ class AppController extends ChangeNotifier {
       !unified.busy;
 
   Future<void> lockWallet() => _lockAndEnterWallet(add: false);
-  Future<void> addWallet() => _lockAndEnterWallet(add: true);
+  Future<void> addWallet() async {
+    if (!canManageWallet) return;
+    await _lockAndEnterWallet(add: true);
+  }
 
   Future<void> closeWalletFull() async {
     if (_disposed ||

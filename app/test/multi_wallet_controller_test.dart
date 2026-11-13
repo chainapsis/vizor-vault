@@ -146,6 +146,33 @@ void main() {
     },
   );
 
+  test('pending Lock cannot be reused as admission for Add', () async {
+    await rig.app.refreshInventory();
+    rig.vault.onLock = () async => throw StateError('lost acknowledgement');
+    await rig.app.lockWallet();
+    expect(rig.app.stage, AppStage.storageBlocked);
+    expect(rig.app.walletEntryState, WalletEntryState.closed);
+    expect(rig.app.canManageWallet, isFalse);
+    expect(rig.vault.walletLocks, 1);
+
+    rig.vault.onLock = null;
+    await rig.app.addWallet();
+    expect(rig.vault.walletLocks, 1);
+    expect(rig.app.stage, AppStage.storageBlocked);
+    expect(rig.app.walletEntryState, WalletEntryState.closed);
+    expect(rig.app.hasViewingContext, isFalse);
+    expect(rig.recovery.calls, isEmpty);
+
+    await rig.app.inspectStorage();
+    expect(rig.vault.walletLocks, 2);
+    expect(rig.app.walletEntryState, WalletEntryState.opened);
+    expect(rig.app.canManageWallet, isTrue);
+    await rig.app.addWallet();
+    expect(rig.vault.walletLocks, 3);
+    expect(rig.app.stage, AppStage.welcome);
+    expect(rig.app.walletEntryState, WalletEntryState.adding);
+  });
+
   test(
     'Settings Add locks first and keeps only the setup route on cancel',
     () async {
