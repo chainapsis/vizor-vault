@@ -675,7 +675,7 @@ class RecoveryInputPresentationTest {
         }
     }
 
-    @Test fun unlockFooterDrainsInFlightProtectedReadAndRejectsItsLateCallback() {
+    @Test fun unlockFooterWaitsForAcceptedReadAndForcedCloseRejectsItsLateCallback() {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = activityController.get()
         val fontAssets = repositoryFontAssets()
@@ -704,11 +704,17 @@ class RecoveryInputPresentationTest {
             for (digit in 1..6) buttons.single { it.text == digit.toString() }.performClick()
             assertNotNull(attemptReply)
 
-            buttons.single {
+            val footer = buttons.single {
                 it.text == activity.getString(R.string.native_wallet_create_or_restore)
-            }.performClick()
-            assertNotNull(cleanup)
+            }
+            assertFalse(footer.isEnabled)
+            footer.performClick()
+            assertNull(cleanup)
             assertNull(setup)
+            // Lifecycle/owner cleanup still conceals and drains immediately.
+            overlay.close()
+            assertEquals(View.INVISIBLE, overlay.visibility)
+            assertNotNull(cleanup)
 
             val late = byteArrayOf(41, 42, 43)
             attemptReply!!(Result.success(late))
@@ -719,8 +725,8 @@ class RecoveryInputPresentationTest {
 
             cleanup!!(Result.success(Unit))
             shadowOf(Looper.getMainLooper()).idle()
-            assertTrue(setup!!.isSuccess)
-            assertFalse(completed)
+            assertNull(setup)
+            assertTrue(completed)
             assertNull(overlay.parent)
         } finally {
             overlay.close()
