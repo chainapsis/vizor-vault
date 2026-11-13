@@ -25,6 +25,7 @@ import 'data/setup_metadata_service.dart';
 import 'ui/app_controller.dart';
 import 'ui/app_appearance_controller.dart';
 import 'ui/connection_state_controller.dart';
+import 'ui/error_reporting.dart';
 import 'ui/home_art_controller.dart';
 import 'ui/app_theme.dart';
 import 'ui/product_shell.dart';
@@ -35,6 +36,7 @@ import 'ui/vault_controller.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  installVaultErrorHandlers();
   final appearance = AppAppearanceController(PlatformAppAppearanceStore());
   await appearance.load();
   final homeArt = HomeArtController(PlatformHomeArtStore());
