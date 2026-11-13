@@ -1,0 +1,54 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/main.dart' as app;
+
+void main() {
+  testWidgets('real app startup installs framework and root-isolate handlers', (
+    tester,
+  ) async {
+    const channel = MethodChannel('com.chainapsis.seal/native');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => switch (call.method) {
+        'appAppearanceRead' => {'version': 1, 'theme': 'system'},
+        'vaultHomeImageRead' => {'version': 1, 'homeImage': 'letter'},
+        _ => throw MissingPluginException(call.method),
+      },
+    );
+    final priorFramework = FlutterError.onError;
+    final priorDispatcher = PlatformDispatcher.instance.onError;
+    final priorPresenter = FlutterError.presentError;
+    final errors = <FlutterErrorDetails>[];
+    try {
+      FlutterError.presentError = errors.add;
+      await tester.runAsync(app.main);
+      expect(FlutterError.onError, isNot(same(priorFramework)));
+      expect(PlatformDispatcher.instance.onError, isNot(same(priorDispatcher)));
+      final details = FlutterErrorDetails(
+        exception: StateError('public startup fixture'),
+      );
+      FlutterError.onError!(details);
+      expect(errors.single, same(details));
+      expect(
+        PlatformDispatcher.instance.onError!(
+          StateError('public isolate fixture'),
+          StackTrace.empty,
+        ),
+        isTrue,
+      );
+      expect(errors, hasLength(2));
+      // Supersede runApp's pending root before it starts any native work.
+      runApp(const SizedBox.shrink());
+      await tester.pump();
+    } finally {
+      FlutterError.onError = priorFramework;
+      PlatformDispatcher.instance.onError = priorDispatcher;
+      FlutterError.presentError = priorPresenter;
+      messenger.setMockMethodCallHandler(channel, null);
+    }
+  });
+}

@@ -2376,6 +2376,7 @@ void main() {
   testWidgets('pending signing does not ask for the completed PIN again', (
     tester,
   ) async {
+    final semantics = tester.ensureSemantics();
     final finish = Completer<Map<String, dynamic>>();
     final value = rig(finishReply: finish);
     await _reachReview(tester, value);
@@ -2389,7 +2390,17 @@ void main() {
       expect(value.controller.canApprove, isFalse);
       expect(find.text(ScreenCopy.signingRequest), findsOneWidget);
       expect(find.text(ScreenCopy.enterWalletPasscode), findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics &&
+              widget.properties.liveRegion == true &&
+              widget.properties.label == ScreenCopy.signingRequest,
+        ),
+        findsOneWidget,
+      );
     } finally {
+      semantics.dispose();
       finish.complete({
         'version': 1,
         'id': value.id,
