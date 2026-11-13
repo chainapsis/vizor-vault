@@ -81,15 +81,23 @@ internal class SystemVaultKeys(
 ) : MultiWalletRootKeys {
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-    override fun contains(): Boolean = store.containsAlias(ALIAS)
+    // AndroidKeyStore metadata existence can fold provider failures into false.
+    // A key lookup preserves non-missing failures; never turn those into deletion permission.
+    private fun readKey(source: KeyStore = store): java.security.Key? = try {
+        source.getKey(ALIAS, null)
+    } catch (_: Exception) {
+        throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+    }
+
+    override fun contains(): Boolean = readKey() != null
     override fun containsExactly(form: AndroidVaultStorageForm): Boolean =
-        form.network == VaultNetwork.MAINNET && store.containsAlias(ALIAS)
+        form.network == VaultNetwork.MAINNET && contains()
 
     // Explicit removal retires only current app-owned network aliases.
     override fun deleteFixed() { val fresh = freshStore(); fresh.deleteEntry(ALIAS) }
     override fun requireAbsent() {
         val fresh = freshStore()
-        if (fresh.containsAlias(ALIAS)) throw VaultFailure(VaultFailureCode.STORAGE)
+        if (readKey(fresh) != null) throw VaultFailure(VaultFailureCode.STORAGE)
     }
     private fun freshStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
@@ -112,7 +120,7 @@ internal class SystemVaultKeys(
         // alias was created here and has not escaped to any caller yet.
         return inspectNewVaultKey(key, ::inspect) {
             store.deleteEntry(ALIAS)
-            !store.containsAlias(ALIAS)
+            readKey() == null
         }
     }
 
@@ -120,15 +128,13 @@ internal class SystemVaultKeys(
 
     override fun load(form: AndroidVaultStorageForm): VaultWrappingKey {
         form.requireBoundTo(VaultNetwork.MAINNET)
-        val alias = ALIAS
-        if (!store.containsAlias(alias)) throw VaultFailure(VaultFailureCode.MISSING)
-        val key = store.getKey(alias, null) as? SecretKey
-            ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+        val loaded = readKey() ?: throw VaultFailure(VaultFailureCode.MISSING)
+        val key = loaded as? SecretKey ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
         return inspect(key)
     }
 
     override fun observationForInventory(): VaultKeyObservation =
-        inspect(requireInventoryKey(if (store.containsAlias(ALIAS)) store.getKey(ALIAS, null) else null)).observation
+        load().observation
 
     override fun observationForInventory(form: AndroidVaultStorageForm): VaultKeyObservation =
         load(form).observation

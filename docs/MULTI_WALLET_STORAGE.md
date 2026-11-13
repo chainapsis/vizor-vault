@@ -86,6 +86,10 @@ not the deletion authority by itself. The native adapter must separately establi
 that the root is unusable or absent, hold the storage writer fence, recheck the
 exact on-disk snapshot, and preserve occupied or unclassifiable documents.
 An exception while querying key policy is not evidence of an unusable root.
+Android uses the wrapping-key lookup for presence, load and post-removal checks:
+provider exceptions remain unavailable and may not become a missing key through
+`containsAlias(false)`. A returned key still passes the unchanged hardware and
+policy admission; occupied documents keep their existing non-destructive gate.
 Read-only inspection failures may be retried on the next foreground or explicit
 inspection. Uncertain wallet commits remain blocked. An interrupted empty-root
 retirement may be retried only after a fresh snapshot passes the same separate
