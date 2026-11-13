@@ -540,14 +540,23 @@ final class AppFlowUITests: XCTestCase {
 
   private var flowMotionCaptureFlow: String {
     let value = ProcessInfo.processInfo.environment["VAULT_FLOW_CAPTURE_FLOW"] ?? ""
-    precondition((1...8).map(String.init).contains(value))
+    precondition((1...11).map(String.init).contains(value))
     return value
   }
 
   private var isWalkthroughFlowMotionCapture: Bool {
     let value = ProcessInfo.processInfo.environment["VAULT_FLOW_CAPTURE_VARIANT"]
-    precondition(value == nil || value == "walkthrough")
+    precondition(value == nil || value == "walkthrough" || value == "group1" || value == "group1-after")
     return value == "walkthrough"
+  }
+
+  private var isGroup1FlowMotionCapture: Bool {
+    let value = ProcessInfo.processInfo.environment["VAULT_FLOW_CAPTURE_VARIANT"]
+    return value == "group1" || value == "group1-after"
+  }
+
+  private var isGroup1AfterCapture: Bool {
+    ProcessInfo.processInfo.environment["VAULT_FLOW_CAPTURE_VARIANT"] == "group1-after"
   }
 
   private func amount(_ value: Int64) -> String {
@@ -706,6 +715,11 @@ final class AppFlowUITests: XCTestCase {
         flowMotionCaptureTheme == "dark" ? "Dark" : "Light",
       ]
       app.launchEnvironment["VAULT_FLOW_CAPTURE_RUN_ID"] = flowMotionCaptureRunId
+      if flowMotionCaptureFlow == "10" {
+        app.launchArguments += [
+          "--seal-presentation-preferences-e2e", "--seal-presentation-fresh",
+        ]
+      }
       if flowMotionCaptureFlow == "6" {
         app.launchArguments += ["--seal-signing-round-e2e", "ordinary"]
         if isWalkthroughFlowMotionCapture {
@@ -4353,6 +4367,9 @@ final class AppFlowUITests: XCTestCase {
     case "6": runFlowMotionSigning(flow: flow)
     case "7": runFlowMotionRecoveryWords(flow: flow)
     case "8": runFlowMotionRemoval(flow: flow)
+    case "9": runFlowMotionWalletCapacity(flow: flow)
+    case "10": runFlowMotionCustomHome(flow: flow)
+    case "11": runFlowMotionAdditionAuthority(flow: flow)
     default: preconditionFailure("Invalid flow-motion selection")
     }
   }
@@ -4366,6 +4383,17 @@ final class AppFlowUITests: XCTestCase {
     flowMotionEvent("create-entered")
     flowMotionEvent("prepare-actions-start")
     tap(identifier: "vault.setup.check_protection")
+    if isGroup1FlowMotionCapture {
+      if isGroup1AfterCapture {
+        wait("This phone can protect your wallet")
+        flowMotionCaptureCheckpoint("protection-assessed")
+      } else {
+        wait("Device protection not checked")
+        flowMotionCaptureCheckpoint("protection-unassessed")
+      }
+      awaitFlowMotionRecorderStop(flow: flow)
+      return
+    }
     wait("Create wallet")
     flowMotionEvent("native-create-action-start")
     tap(identifier: "vault.setup.create")
@@ -4482,13 +4510,9 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(back.waitForExistence(timeout: 10) && back.isHittable)
     flowMotionEvent("add-back-action-start")
     back.tap()
-    wait("Enter passcode")
-    flowMotionEvent("add-wallet-back-unlock")
-    flowMotionEvent("add-back-pin-action-start")
-    enterFlowMotionPIN("123456")
-    waitForFlowMotionHome()
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+    flowMotionEvent("add-wallet-back-settings")
     flowMotionEvent("second-add-action-start")
-    openSettings()
     tap(identifier: "vault.settings.add_wallet")
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     flowMotionEvent("second-add-ready")
@@ -4604,6 +4628,128 @@ final class AppFlowUITests: XCTestCase {
     awaitFlowMotionRecorderStop(flow: flow)
   }
 
+  private func runFlowMotionWalletCapacity(flow: String) {
+    precondition(isGroup1FlowMotionCapture)
+    for pin in ["234567", "345678", "456789", "567890"] {
+      openSettings()
+      tap(identifier: "vault.settings.add_wallet")
+      waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+      restoreFlowMotionWallet(pin: pin, selectTestnet: false)
+    }
+
+    awaitFlowMotionRecorder(flow: flow)
+    flowMotionEvent("five-wallet-home-ready")
+    openSettings()
+    tap(identifier: "vault.settings.add_wallet")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    flowMotionEvent("full-welcome-ready")
+
+    flowMotionEvent("full-create-action-start")
+    tap(identifier: "vault.setup.create")
+    if isGroup1AfterCapture {
+      wait("Can’t add a wallet")
+      flowMotionCaptureCheckpoint("full-create-refused")
+      let done = app.buttons["Done"]
+      XCTAssertTrue(done.waitForExistence(timeout: 10) && done.isHittable)
+      done.tap()
+      waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+      tap(identifier: "vault.settings.add_wallet")
+      waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+      flowMotionEvent("full-restore-action-start")
+      tap(identifier: "vault.setup.restore")
+      wait("Can’t add a wallet")
+      flowMotionCaptureCheckpoint("full-restore-refused")
+      awaitFlowMotionRecorderStop(flow: flow)
+      return
+    }
+    wait("Prepare this phone")
+    flowMotionCaptureCheckpoint("full-create-prepare")
+    tap(identifier: "vault.action.back")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+
+    flowMotionEvent("full-restore-action-start")
+    tap(identifier: "vault.setup.restore")
+    wait("Restore wallet")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    flowMotionCaptureCheckpoint("full-restore-word-entry")
+    awaitFlowMotionRecorderStop(flow: flow)
+  }
+
+  private func runFlowMotionAdditionAuthority(flow: String) {
+    awaitFlowMotionRecorder(flow: flow)
+    flowMotionEvent("home-ready")
+    openSettings()
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+    flowMotionEvent("addition-welcome-action-start")
+    tap(identifier: "vault.settings.add_wallet")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    flowMotionEvent("addition-welcome-open")
+    tap(identifier: "vault.action.back")
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+    flowMotionEvent("addition-back-kept-settings")
+    tap(identifier: "vault.settings.add_wallet")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    flowMotionEvent("addition-create-transfer-start")
+    tap(identifier: "vault.setup.create")
+    wait("Prepare this phone")
+    flowMotionEvent("addition-prepare-ready")
+    tap(identifier: "vault.setup.check_protection")
+    wait("This phone can protect your wallet")
+    flowMotionEvent("addition-native-create-start")
+    tap(identifier: "vault.setup.create")
+    wait("Write down your recovery words")
+    flowMotionEvent("addition-native-create-ready")
+    tap(identifier: "vault.native.recovery.cancel")
+    wait("Enter passcode")
+    flowMotionEvent("addition-create-cancel-pin")
+    enterFlowMotionPIN("123456")
+    waitForFlowMotionHome()
+    openSettings()
+    tap(identifier: "vault.settings.add_wallet")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    flowMotionEvent("addition-restore-transfer-start")
+    tap(identifier: "vault.setup.restore")
+    wait("Restore wallet")
+    flowMotionEvent("addition-native-restore-ready")
+    tap(identifier: "vault.native.recovery.cancel")
+    wait("Enter passcode")
+    flowMotionEvent("addition-restore-cancel-pin")
+    awaitFlowMotionRecorderStop(flow: flow)
+  }
+
+  private func runFlowMotionCustomHome(flow: String) {
+    precondition(isGroup1FlowMotionCapture)
+    openSettings()
+    tap(identifier: "vault.settings.name")
+    let input = textField(identifier: "vault.settings.name.input")
+    XCTAssertTrue(input.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    input.tap()
+    input.typeText("Public signer")
+    tap(identifier: "vault.settings.name.save")
+    wait("Public signer")
+
+    tap(identifier: "vault.settings.profile_image")
+    tap(identifier: "vault.settings.profile_image.option.02")
+    tap(identifier: "vault.settings.profile_image.save")
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+    XCTAssertEqual(
+      element(identifier: "vault.settings.profile_image").value as? String,
+      "Profile 02")
+
+    tap(identifier: "vault.settings.lock_wallet")
+    wait("Enter passcode")
+    awaitFlowMotionRecorder(flow: flow)
+    flowMotionEvent("custom-home-unlock-ready")
+    flowMotionEvent("custom-home-pin-action-start")
+    enterFlowMotionPIN("123456")
+    flowMotionEvent("custom-home-pin-entered")
+    waitForFlowMotionHome()
+    wait("Public signer")
+    flowMotionCaptureCheckpoint("custom-home-settled")
+    awaitFlowMotionRecorderStop(flow: flow)
+  }
+
   private func restoreFlowMotionWallet(
     pin: String,
     selectTestnet: Bool,
@@ -4692,6 +4838,11 @@ final class AppFlowUITests: XCTestCase {
       String(format: "event-%03d", flowMotionEventIndex), values: ["name": name])
     print("VAULT_FLOW_CAPTURE_EVENT name=\(name) " +
       "uptime=\(ProcessInfo.processInfo.systemUptime)")
+  }
+
+  private func flowMotionCaptureCheckpoint(_ name: String) {
+    flowMotionEvent(name)
+    XCTAssertTrue(waitForFlowMotionControl("captured-" + name))
   }
 
   private func awaitFlowMotionRecorderStop(flow: String) {
