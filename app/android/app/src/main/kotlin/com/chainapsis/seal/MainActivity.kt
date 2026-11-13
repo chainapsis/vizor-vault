@@ -1437,6 +1437,7 @@ open class MainActivity : FlutterActivity() {
     @android.annotation.SuppressLint("GestureBackNavigation")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
+        if (passcodeAttemptBlocksBack()) return
         walletFlow?.let { handleWalletFlowBack(it); return }
         passphraseOverlay?.let { it.close(); return }
         phraseOverlay?.let { it.close(); return }
@@ -1444,10 +1445,19 @@ open class MainActivity : FlutterActivity() {
         if (overlay != null) overlay.close() else super.onBackPressed()
     }
 
+    private fun passcodeAttemptBlocksBack(): Boolean {
+        val root = findViewById<ViewGroup>(android.R.id.content) ?: return false
+        return (0 until root.childCount).any {
+            (root.getChildAt(it) as? WalletPasscodeOverlay)?.blocksUserBack == true
+        }
+    }
+
     private object RecoveryBack {
         @androidx.annotation.RequiresApi(33)
         fun register(activity: MainActivity, close: () -> Unit): AutoCloseable {
-            val callback = android.window.OnBackInvokedCallback(close)
+            val callback = android.window.OnBackInvokedCallback {
+                if (!activity.passcodeAttemptBlocksBack()) close()
+            }
             activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
             return AutoCloseable { activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback) }

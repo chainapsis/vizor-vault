@@ -299,6 +299,67 @@ class WalletPasscodeTerminalTest {
         }
     }
 
+    @Test fun userNavigationCannotCancelAnAcceptedPasscodeAttempt() {
+        for (purpose in listOf(WalletPasscodePurpose.REAUTHORIZE, WalletPasscodePurpose.UNLOCK)) {
+            val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+            val activity = controller.get()
+            val root = FrameLayout(activity)
+            activity.setContentView(root)
+            var reply: ((Result<ByteArray?>) -> Unit)? = null
+            var cancellations = 0
+            var setup = 0
+            var terminal = 0
+            val overlay = WalletPasscodeOverlay(activity, purpose,
+                attempt = { _, done -> reply = done },
+                cancelAccepted = { cancellations++; it(Result.success(Unit)) },
+                completed = { terminal++ }, setupCompleted = { setup++ })
+            try {
+                overlay.present(root)
+                submit(overlay)
+                val back = descendants(overlay).singleOrNull {
+                    it.contentDescription == activity.getString(R.string.native_cancel)
+                }
+                if (purpose == WalletPasscodePurpose.REAUTHORIZE) {
+                    assertEquals(false, back!!.isEnabled)
+                    back.performClick()
+                } else assertNull(back)
+                descendants(overlay).filterIsInstance<Button>().firstOrNull {
+                    it.text.toString() == activity.getString(R.string.native_wallet_create_or_restore)
+                }?.let { button ->
+                    assertEquals(false, button.isEnabled)
+                    button.performClick()
+                }
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(0, cancellations)
+                assertEquals(0, setup)
+                assertEquals(root, overlay.parent)
+                reply!!(Result.failure(VaultFailure(VaultFailureCode.PASSCODE_MISMATCH)))
+                shadowOf(Looper.getMainLooper()).idle()
+                paint(root)
+                assertEquals(0, terminal)
+                if (back != null) {
+                    assertEquals(true, back.isEnabled)
+                    back.performClick()
+                    shadowOf(Looper.getMainLooper()).idle()
+                    assertEquals(1, cancellations)
+                    assertEquals(1, terminal)
+                } else {
+                    val setupButton = descendants(overlay).filterIsInstance<Button>().single {
+                        it.text.toString() == activity.getString(R.string.native_wallet_create_or_restore)
+                    }
+                    assertEquals(true, setupButton.isEnabled)
+                    setupButton.performClick()
+                    shadowOf(Looper.getMainLooper()).idle()
+                    assertEquals(1, setup)
+                }
+            } finally {
+                overlay.close()
+                shadowOf(Looper.getMainLooper()).idle()
+                controller.pause().stop().destroy()
+            }
+        }
+    }
+
     @Test fun closingDuringAnAttemptConcealsImmediatelyAndDropsTheLateResult() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = controller.get()

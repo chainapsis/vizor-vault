@@ -77,6 +77,29 @@ class MainActivitySecretLockTest {
         assertTrue(descendants(overlay).any { it.contentDescription == "Cancel" })
     }
 
+    @Test fun acceptedPinBlocksSystemBackButStillConcealsForForcedCleanup() {
+        val f = Fixture()
+        var cancellations = 0
+        var terminal = 0
+        val overlay = WalletPasscodeOverlay(f.activity, WalletPasscodePurpose.REAUTHORIZE,
+            attempt = { _, _ -> Unit },
+            cancelAccepted = { cancellations++; it(Result.success(Unit)) },
+            completed = { terminal++ })
+        overlay.present(f.parent)
+        for (digit in 1..6) descendants(overlay).filterIsInstance<android.widget.Button>()
+            .single { it.text.toString() == digit.toString() }.performClick()
+        assertTrue(overlay.blocksUserBack)
+        f.activity.onBackPressed()
+        assertEquals(0, cancellations)
+        assertEquals(f.parent, overlay.parent)
+        overlay.close()
+        assertEquals(View.INVISIBLE, overlay.visibility)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(1, cancellations)
+        assertEquals(1, terminal)
+        assertNull(overlay.parent)
+    }
+
     @Test fun screenOffRetiresSelectedContextEvenWithoutAnActiveCredentialTicket() {
         val f = Fixture()
         assertFalse(f.coordinator.isBusy)

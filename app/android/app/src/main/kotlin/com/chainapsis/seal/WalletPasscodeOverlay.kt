@@ -77,6 +77,8 @@ internal class WalletPasscodeOverlay(
     private var first: ByteArray? = null
     private var active = true
     private var running = false
+    val blocksUserBack: Boolean get() = running
+    private var setupControl: Button? = null
     private var presentedCount = 0
     private var phaseInputPending = false
     private var pendingPhase: (() -> Unit)? = null
@@ -373,6 +375,7 @@ internal class WalletPasscodeOverlay(
                     elevation = 0f
                     filterTouchesWhenObscured = true
                     setOnClickListener { requestSetup(setup) }
+                    setupControl = this
                 },
                 LinearLayout.LayoutParams(-1, -2),
             )
@@ -436,6 +439,9 @@ internal class WalletPasscodeOverlay(
 
     private fun enableKeys(enabled: Boolean) {
         keys.forEach { it.isEnabled = enabled }
+        val navigationEnabled = !running
+        closeControl.isEnabled = navigationEnabled
+        setupControl?.isEnabled = navigationEnabled
     }
 
     private fun updateTitle() {
@@ -541,6 +547,7 @@ internal class WalletPasscodeOverlay(
     }
 
     private fun navigateBack() {
+        if (!active || finished.get() || running) return
         if (purpose == WalletPasscodePurpose.SET && first != null && !running) {
             cancelPendingPhase()
             input.close()
@@ -643,7 +650,7 @@ internal class WalletPasscodeOverlay(
     }
 
     private fun requestSetup(deliver: (Result<Unit>) -> Unit) {
-        if (!active) return
+        if (!active || finished.get() || running) return
         active = false
         conceal()
         handler.removeCallbacks(tick)
