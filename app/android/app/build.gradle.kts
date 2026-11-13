@@ -68,6 +68,13 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
+            // Robolectric retains SDK/class-loader state between classes. Bound
+            // each worker and recycle it before the full suite exhausts its heap.
+            it.maxHeapSize = "2g"
+            it.maxParallelForks = 1
+            it.forkEvery = 10
+            // Verification must execute tests, not adopt stale XML from a hit.
+            it.outputs.upToDateWhen { false }
             // Host Android SDK artifacts stay inside this worktree's build cache.
             it.systemProperty(
                 "maven.repo.local",
