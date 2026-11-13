@@ -2026,7 +2026,10 @@ class AppController extends ChangeNotifier {
 
     _walletContext = WalletContextKind.unavailable;
     _settingsNamePresentation = null;
-    accountAvatars.invalidate();
+    // The native result may return to this same base selection. Retain only
+    // its confirmed paint; `allowed` hides it while the context is unavailable
+    // or hidden, and selection retirement still clears it unconditionally.
+    accountAvatars.invalidate(preservePresentation: true);
     passphraseMessage = null;
     _passphraseMessageContext = null;
     _newPrivateRoute();

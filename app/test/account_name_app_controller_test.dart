@@ -595,6 +595,32 @@ void main() {
     },
   );
 
+  test(
+    'cancelled native context entry preserves the base image during reread',
+    () async {
+      avatars.stored = AccountAvatar.profile03;
+      await app.refreshInventory();
+      final image = Completer<AccountAvatar?>();
+      avatars.onLoad = () => image.future;
+      passphrase.onLaunch = () async {
+        app.onLifecycle(AppLifecycleState.paused);
+        app.onLifecycle(AppLifecycleState.resumed);
+        return PassphraseOutcome.cancelled;
+      };
+      final returning = app.openPassphraseWallet();
+      await settleUntil(() => avatars.loads == 2);
+      try {
+        expect(app.hasPassphraseWallet, isFalse);
+        expect(app.homeAccountLabel, 'Main');
+        expect(app.homeAvatarReady, isTrue);
+        expect(app.homeAvatar, AccountAvatar.profile03);
+      } finally {
+        image.complete(AccountAvatar.profile03);
+        await returning;
+      }
+    },
+  );
+
   for (final brightness in Brightness.values) {
     testWidgets(
       'failed initial image read settles the default Home avatar ${brightness.name}',
