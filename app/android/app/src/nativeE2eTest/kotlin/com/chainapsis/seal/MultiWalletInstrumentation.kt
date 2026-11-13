@@ -993,6 +993,8 @@ class MultiWalletInstrumentation : Instrumentation() {
                 val ticket = lifetime.reserve()
                 val worker = Executors.newSingleThreadExecutor()
                 var terminal: Result<ByteArray?>? = null
+                val attemptsStarted = java.util.concurrent.atomic.AtomicInteger()
+                val attemptsFinished = java.util.concurrent.atomic.AtomicInteger()
                 lateinit var overlay: WalletPasscodeOverlay
                 try {
                     runOnMainSync {
@@ -1000,10 +1002,13 @@ class MultiWalletInstrumentation : Instrumentation() {
                             activity,
                             WalletPasscodePurpose.REAUTHORIZE,
                             { passcode, reply ->
+                                attemptsStarted.incrementAndGet()
                                 worker.execute {
-                                    reply(runCatching {
+                                    val result = runCatching {
                                         prepared.finishWithPasscode(passcode, lifetime, ticket)
-                                    })
+                                    }
+                                    attemptsFinished.incrementAndGet()
+                                    reply(result)
                                 }
                             },
                             { done -> done(Result.success(Unit)) },
@@ -1012,13 +1017,23 @@ class MultiWalletInstrumentation : Instrumentation() {
                         overlay.present(activity.findViewById(android.R.id.content))
                     }
 
+                    // Observe one complete UI-thread update, never the middle
+                    // of a feedback text/key-enabled mutation from this worker.
+                    fun onUi(condition: () -> Boolean): Boolean {
+                        var value = false
+                        runOnMainSync { value = condition() }
+                        return value
+                    }
+
                     fun submit(passcode: ByteArray) {
                         runOnMainSync {
                             val buttons = descendants(overlay).filterIsInstance<Button>()
                                 .filter { it.isShown }
                             passcode.forEach { digit ->
-                                check(buttons.single { it.text.toString() ==
-                                    (digit.toInt() - 48).toString() }.performClick())
+                                val button = buttons.single { it.text.toString() ==
+                                    (digit.toInt() - 48).toString() }
+                                check(button.isEnabled) { "attempt submitted before keypad became ready" }
+                                check(button.performClick())
                             }
                         }
                     }
@@ -1027,47 +1042,54 @@ class MultiWalletInstrumentation : Instrumentation() {
                     for (attempt in 1..6) {
                         submit(first)
                         awaitCondition("selected-signing-keypad-refusal-$attempt") {
-                            terminal == null && overlay.isShown &&
-                                descendants(overlay).filterIsInstance<android.widget.TextView>()
-                                    .any { label ->
-                                        label.text == activity.getString(R.string.native_wallet_no_match) ||
-                                            label.text.toString().startsWith("Try again in ")
-                                    }
+                            attemptsStarted.get() == attempt && attemptsFinished.get() == attempt &&
+                                onUi {
+                                    terminal == null && overlay.isShown &&
+                                        descendants(overlay).filterIsInstance<android.widget.TextView>()
+                                            .any { label ->
+                                                label.text == activity.getString(R.string.native_wallet_no_match) ||
+                                                    label.text.toString().startsWith("Try again in ")
+                                            }
+                                }
                         }
                         check(begins == 0)
                         check(selectedFinishDispatches == finishBefore)
-                        waitShown = descendants(overlay).filterIsInstance<android.widget.TextView>()
-                            .any { label -> label.text.toString().startsWith("Try again in ") }
+                        waitShown = onUi {
+                            descendants(overlay).filterIsInstance<android.widget.TextView>()
+                                .any { label -> label.text.toString().startsWith("Try again in ") }
+                        }
                         if (waitShown) break
                     }
 
-                    check(waitShown)
-                    check(descendants(overlay).filterIsInstance<Button>()
+                    check(waitShown) {
+                        "delay not shown: started=${attemptsStarted.get()}, finished=${attemptsFinished.get()}"
+                    }
+                    check(onUi { descendants(overlay).filterIsInstance<Button>()
                         .filter { it.text.toString().singleOrNull()?.isDigit() == true }
-                        .none { it.isEnabled })
+                        .none { it.isEnabled } }) { "delayed keypad still enabled" }
                     check(begins == 0)
                     check(selectedFinishDispatches == finishBefore)
 
                     val waitDeadline = android.os.SystemClock.elapsedRealtime() + 70_000
                     while (android.os.SystemClock.elapsedRealtime() < waitDeadline &&
-                        descendants(overlay).filterIsInstance<Button>()
+                        onUi { descendants(overlay).filterIsInstance<Button>()
                             .filter { it.text.toString().singleOrNull()?.isDigit() == true }
-                            .none { it.isEnabled }
+                            .none { it.isEnabled } }
                     ) {
                         waitForIdleSync()
                         android.os.SystemClock.sleep(50)
                     }
-                    check(descendants(overlay).filterIsInstance<Button>()
+                    check(onUi { descendants(overlay).filterIsInstance<Button>()
                         .filter { it.text.toString().singleOrNull()?.isDigit() == true }
-                        .all { it.isEnabled })
+                        .all { it.isEnabled } }) { "keypad did not recover after delay" }
 
                     submit(changed)
                     awaitCondition("selected-signing-keypad-correct-retry") {
-                        terminal?.isSuccess == true && !overlay.isShown
+                        onUi { terminal?.isSuccess == true && !overlay.isShown }
                     }
                     terminal?.getOrNull()?.fill(0)
-                    check(begins == 1)
-                    check(selectedFinishDispatches == finishBefore + 1)
+                    check(begins == 1) { "correct retry began $begins signing operations" }
+                    check(selectedFinishDispatches == finishBefore + 1) { "correct retry dispatch count mismatch" }
                     // Decay only this harness-owned mismatch history before the
                     // following independent old/new passcode assertion.
                     clockOffsetMs += 86_400_000L
