@@ -7,8 +7,10 @@ This document defines design and verification requirements alongside the Rust re
 ## Current multi-wallet authentication boundary
 
 The [multi-wallet storage contract](MULTI_WALLET_STORAGE.md) supersedes historical
-single-record OS-authentication policies below. No wallet action uses
-BiometricPrompt, CryptoObject, LAContext or a device-passcode Keychain ACL.
+single-record OS-authentication policies below. No wallet action requests OS
+credential UI through BiometricPrompt, CryptoObject or a device-passcode
+Keychain ACL. iOS Keychain queries use a fresh, never-evaluated LAContext with
+`interactionNotAllowed = true` solely to prohibit credential UI.
 The Android Root64 envelope remains hardware-backed StrongBox/TEE but requires
 no user authentication. iOS uses nonsynchronizing
 `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, with no requirement that the user

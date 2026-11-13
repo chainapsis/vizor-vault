@@ -402,14 +402,19 @@ Android's [key-generation policy](https://developer.android.com/reference/androi
 separately controls user authentication; disabling it does not establish hardware
 backing, which remains independently verified. Old authentication-required keys
 or WhenPasscodeSetThisDeviceOnly Root64 records are rejected, without conversion
-or migration. At inventory/startup, an unusable root may be retired only if the
-document is absent or the Rust startup parser reports no occupied slots. The
-ciphertext writer lock covers that proof, exact snapshot recheck, fixed-key
-removal, removal of the empty document/counter/journal and directory sync.
-Occupied, malformed or unreadable documents are preserved and use the existing
-storage-problem result. A failed retirement is terminal for that running store;
-repeated inventory does not retry its deletion or request credentials. The old 80-byte seed is never parsed as
-a root or adopted as compatibility data. Existing signing/phrase primitives
+or migration. At inventory/startup, an unusable root may be retired only after
+a successful Keychain query establishes invalid attributes or root bytes, and
+the document is absent or the Rust startup parser reports no occupied slots.
+Keychain query failures, including interaction/authentication errors and Decode,
+are not absence or invalid-policy evidence: they preserve files/root, report a
+bounded inspection issue and can be retried. Only ItemNotFound establishes
+absence. The ciphertext writer lock covers the empty-store proof, exact snapshot
+recheck, fixed-key removal, removal of the empty document/counter/journal and
+directory sync. Occupied, malformed or unreadable documents are preserved and
+use the existing storage-problem result. Cleanup uncertainty stays blocked until
+its existing exact-state reconciliation succeeds; a later query failure never
+authorizes deletion or an authentication prompt. The old 80-byte seed is never
+parsed as a root or adopted as compatibility data. Existing signing/phrase primitives
 receive only operation-local canonical wallet material after a fresh root read.
 
 Android uses BOOT_COUNT with elapsedRealtime; iOS uses KERN_BOOTTIME with

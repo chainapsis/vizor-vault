@@ -656,7 +656,11 @@ enum IOSWalletRootQueries {
     return query as CFDictionary
   }
   static func removal() -> CFDictionary { identity() as CFDictionary }
-  static func validate(_ attributes: CFDictionary, requireData: Bool) throws -> CFData? {
+  private static func validate(
+    _ attributes: CFDictionary,
+    requireData: Bool,
+    mismatch: (IOSVaultInspectionIssue) -> Error
+  ) throws -> CFData? {
     func value(_ key: CFString) -> CFTypeRef? {
       guard let raw = CFDictionaryGetValue(attributes, Unmanaged.passUnretained(key).toOpaque()) else { return nil }
       return unsafeBitCast(raw, to: CFTypeRef.self)
@@ -666,43 +670,70 @@ enum IOSWalletRootQueries {
       return CFEqual(actual, expected)
     }
     let identity = IOSWalletRootIdentity.bound
-    guard equals(value(kSecAttrService), identity.service as CFString, CFStringGetTypeID()),
-          equals(value(kSecAttrAccount), identity.account as CFString, CFStringGetTypeID()),
-          equals(value(kSecAttrAccessible), kSecAttrAccessibleWhenUnlockedThisDeviceOnly, CFStringGetTypeID()),
-          equals(value(kSecAttrGeneric), identity.marker as CFData, CFDataGetTypeID())
-    else { throw IOSVaultFailure.custodyCorrupt }
+    guard equals(value(kSecAttrService), identity.service as CFString, CFStringGetTypeID())
+    else { throw mismatch(.serviceMismatch) }
+    guard equals(value(kSecAttrAccount), identity.account as CFString, CFStringGetTypeID())
+    else { throw mismatch(.accountMismatch) }
+    guard equals(
+      value(kSecAttrAccessible), kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+      CFStringGetTypeID())
+    else { throw mismatch(.accessibilityMismatch) }
+    guard equals(value(kSecAttrGeneric), identity.marker as CFData, CFDataGetTypeID())
+    else { throw mismatch(.policyMismatch) }
     // Security.framework materializes an opaque accessibility-only access
     // control even when addition specified no ACL. Its presence/CFEqual cannot
     // establish auth flags. The former WhenPasscodeSet class is rejected above;
     // every lookup independently forbids UI, including the actual data read.
     if let access = value(kSecAttrAccessControl) {
       guard CFGetTypeID(access) == SecAccessControlGetTypeID() else {
-        throw IOSVaultFailure.custodyCorrupt
+        throw mismatch(.accessControlMismatch)
       }
     }
     if let synchronizable = value(kSecAttrSynchronizable) {
       let type = CFGetTypeID(synchronizable)
       if type == CFBooleanGetTypeID() {
         guard !CFBooleanGetValue(unsafeBitCast(synchronizable, to: CFBoolean.self))
-        else { throw IOSVaultFailure.custodyCorrupt }
+        else { throw mismatch(.synchronizationMismatch) }
       } else if type == CFNumberGetTypeID() {
         var number = 0.0
         guard CFNumberGetValue(
           unsafeBitCast(synchronizable, to: CFNumber.self), .doubleType, &number), number == 0
-        else { throw IOSVaultFailure.custodyCorrupt }
-      } else { throw IOSVaultFailure.custodyCorrupt }
+        else { throw mismatch(.synchronizationMismatch) }
+      } else { throw mismatch(.synchronizationMismatch) }
     }
     guard requireData else {
-      guard value(kSecValueData) == nil else { throw IOSVaultFailure.custodyCorrupt }
+      guard value(kSecValueData) == nil else { throw mismatch(.unexpectedData) }
       return nil
     }
     guard let raw = value(kSecValueData), CFGetTypeID(raw) == CFDataGetTypeID() else {
-      throw IOSVaultFailure.custodyCorrupt
+      throw mismatch(.unexpectedData)
     }
     let data = unsafeBitCast(raw, to: CFData.self)
-    guard CFDataGetLength(data) == recordBytes else { throw IOSVaultFailure.custodyCorrupt }
+    guard CFDataGetLength(data) == recordBytes else { throw mismatch(.keychainCorrupt) }
     return data
   }
+
+  static func validate(_ attributes: CFDictionary, requireData: Bool) throws -> CFData? {
+    try validate(attributes, requireData: requireData) { _ in IOSVaultFailure.custodyCorrupt }
+  }
+
+  static func validateForObservation(
+    _ attributes: CFDictionary,
+    requireData: Bool
+  ) throws -> CFData? {
+    try validate(attributes, requireData: requireData) { issue in
+      IOSWalletRootObservationError(
+        failure: .custodyCorrupt,
+        issue: issue,
+        conclusiveUnusable: true)
+    }
+  }
+}
+
+private struct IOSWalletRootObservationError: Error {
+  let failure: IOSVaultFailure
+  let issue: IOSVaultInspectionIssue
+  let conclusiveUnusable: Bool
 }
 
 final class IOSWalletRootStore {
@@ -722,6 +753,47 @@ final class IOSWalletRootStore {
       _ = try IOSWalletRootQueries.validate(unsafeBitCast(object, to: CFDictionary.self), requireData: false)
       return true
     default: throw IOSVaultFailure.keychain(status).custodyReadFailure
+    }
+  }
+
+  private static func queryObservationError(_ status: OSStatus) -> IOSWalletRootObservationError {
+    let issue: IOSVaultInspectionIssue
+    switch status {
+    case errSecInteractionNotAllowed: issue = .interactionRequired
+    case errSecNotAvailable: issue = .keychainUnavailable
+    case errSecDecode: issue = .keychainCorrupt
+    default: issue = .keychainFailure
+    }
+    let failure: IOSVaultFailure
+    switch status {
+    case errSecInteractionNotAllowed, errSecAuthFailed, errSecUserCanceled:
+      failure = .custodyCorrupt
+    default:
+      failure = IOSVaultFailure.keychain(status).custodyReadFailure
+    }
+    return IOSWalletRootObservationError(
+      failure: failure,
+      issue: issue,
+      conclusiveUnusable: false)
+  }
+
+  fileprivate func presentForObservation() throws -> Bool {
+    let (status, object) = keychain.copy(IOSWalletRootQueries.retrieval(returnData: false))
+    switch status {
+    case errSecItemNotFound: return false
+    case errSecSuccess:
+      guard let object, CFGetTypeID(object) == CFDictionaryGetTypeID() else {
+        throw IOSWalletRootObservationError(
+          failure: .custodyCorrupt,
+          issue: .keychainCorrupt,
+          conclusiveUnusable: true)
+      }
+      _ = try IOSWalletRootQueries.validateForObservation(
+        unsafeBitCast(object, to: CFDictionary.self),
+        requireData: false)
+      return true
+    default:
+      throw Self.queryObservationError(status)
     }
   }
 
@@ -770,6 +842,43 @@ final class IOSWalletRootStore {
     // The buffer is borrowed from the CFData returned by SecItemCopyMatching.
     // Keep both the returned object and its data explicitly alive through the
     // callback without introducing another secret-bearing Data copy.
+    return try withExtendedLifetime(object) {
+      try withExtendedLifetime(data) {
+        try body(root)
+      }
+    }
+  }
+
+  fileprivate func withFreshRootForObservation<T>(
+    _ body: (UnsafeBufferPointer<UInt8>) throws -> T
+  ) throws -> T {
+    let (status, object) = keychain.copy(IOSWalletRootQueries.retrieval(returnData: true))
+    guard status == errSecSuccess else { throw Self.queryObservationError(status) }
+    guard let object, CFGetTypeID(object) == CFDictionaryGetTypeID() else {
+      throw IOSWalletRootObservationError(
+        failure: .custodyCorrupt,
+        issue: .keychainCorrupt,
+        conclusiveUnusable: true)
+    }
+    let dictionary = unsafeBitCast(object, to: CFDictionary.self)
+    guard let data = try IOSWalletRootQueries.validateForObservation(
+      dictionary,
+      requireData: true),
+      let pointer = CFDataGetBytePtr(data) else {
+      throw IOSWalletRootObservationError(
+        failure: .custodyCorrupt,
+        issue: .keychainCorrupt,
+        conclusiveUnusable: true)
+    }
+    let root = UnsafeBufferPointer(start: pointer, count: IOSWalletRootQueries.recordBytes)
+    let checked = try IOSWalletNative.call(8, root: root)
+    defer { checked.close() }
+    guard checked.outcome == IOSWalletOutcome.ok.rawValue else {
+      throw IOSWalletRootObservationError(
+        failure: .custodyCorrupt,
+        issue: .keychainCorrupt,
+        conclusiveUnusable: true)
+    }
     return try withExtendedLifetime(object) {
       try withExtendedLifetime(data) {
         try body(root)
@@ -884,25 +993,29 @@ final class IOSMultiWalletStore {
     }
   }
 
-  func state() throws -> IOSWalletOrphanState {
+  private func observationState() throws -> IOSWalletOrphanState {
     rootInspectionLock.lock()
     defer { rootInspectionLock.unlock() }
     let present: Bool
     do {
-      present = try roots.present()
+      present = try roots.presentForObservation()
       if present {
         // Before setup, attributes alone cannot establish whether an opaque
         // ACL permits a noninteractive read or Root64 has a valid native format.
         try files.validateUnclaimedRootForObservation {
-          try roots.withFreshRoot { _ in () }
+          try roots.withFreshRootForObservation { _ in () }
         }
       }
-    } catch let failure as IOSVaultFailure where Self.unusableUnclaimedRoot(failure) {
+    } catch let failure as IOSWalletRootObservationError where failure.conclusiveUnusable {
       // This is retirement of an unusable empty store, never a conversion of
       // its credentials. Occupied or unreadable slot metadata forbids deletion.
       do {
         try files.discardUnusableEmptyRoot { try roots.removeUnclaimed() }
         return .absent
+      } catch let cleanup as IOSVaultFailure where cleanup == .custodyCorrupt {
+        // Occupied or unclassifiable files block retirement, but the bounded
+        // successful-query diagnostic remains the inspection cause.
+        throw failure
       } catch {
         throw (error as? IOSVaultFailure) ?? .storage
       }
@@ -914,9 +1027,17 @@ final class IOSMultiWalletStore {
     return orphan
   }
 
+  func state() throws -> IOSWalletOrphanState {
+    do {
+      return try observationState()
+    } catch let failure as IOSWalletRootObservationError {
+      throw failure.failure
+    }
+  }
+
   func observation() -> IOSVaultInventoryObservation {
     do {
-      switch try state() {
+      switch try observationState() {
       case .absent: return IOSVaultInventoryObservation(.empty)
       case .both:
         return try files.startupHint()
@@ -926,6 +1047,8 @@ final class IOSMultiWalletStore {
       case .documentOnly: return IOSVaultInventoryObservation(.missing, .keychainMissing)
       case .prepareOnly: return IOSVaultInventoryObservation(.empty)
       }
+    } catch let failure as IOSWalletRootObservationError {
+      return IOSVaultInventoryObservation(.unavailable, failure.issue)
     } catch let failure as IOSVaultFailure {
       return IOSVaultInventoryObservation(failure == .corrupt ? .corrupt : .unavailable)
     } catch {
@@ -950,12 +1073,14 @@ final class IOSMultiWalletStore {
       try files.clearPrepareOnly(rootPresent: false)
     case .rootOnly:
       do {
-        try reconcileRootOnly()
+        try reconcileRootOnlyForObservation()
         return
-      } catch let failure as IOSVaultFailure where Self.unusableUnclaimedRoot(failure) {
-        guard try files.snapshot().document == nil else { throw failure }
+      } catch let failure as IOSWalletRootObservationError where failure.conclusiveUnusable {
+        guard try files.snapshot().document == nil else { throw failure.failure }
         try roots.removeUnclaimed()
         try files.clearUnclaimedRootState()
+      } catch let failure as IOSWalletRootObservationError {
+        throw failure.failure
       }
     case .documentOnly:
       throw IOSVaultFailure.custodyMissing
@@ -1000,9 +1125,17 @@ final class IOSMultiWalletStore {
 
   /// Reconciles a root whose Keychain add completed before empty-document commit.
   func reconcileRootOnly() throws {
-    guard try state() == .rootOnly else { return }
+    do {
+      try reconcileRootOnlyForObservation()
+    } catch let failure as IOSWalletRootObservationError {
+      throw failure.failure
+    }
+  }
+
+  private func reconcileRootOnlyForObservation() throws {
+    guard try observationState() == .rootOnly else { return }
     let before = try files.snapshot()
-    try roots.withFreshRoot { root in
+    try roots.withFreshRootForObservation { root in
       let checked = try IOSWalletNative.call(
         8, root: root, counter: before.counter ?? Data(),
         clock: before.counter == nil ? Data() : try clock())
@@ -1016,15 +1149,6 @@ final class IOSMultiWalletStore {
       guard empty.outcome == IOSWalletOutcome.ok.rawValue else { throw IOSVaultFailure.storage }
       guard try files.snapshot() == before else { throw IOSVaultFailure.storage }
       try files.createDocument(empty.document, storeId: storeId)
-    }
-  }
-
-  private static func unusableUnclaimedRoot(_ failure: IOSVaultFailure) -> Bool {
-    switch failure {
-    case .custodyMissing, .custodyCorrupt, .unavailable, .denied:
-      return true
-    default:
-      return false
     }
   }
 
