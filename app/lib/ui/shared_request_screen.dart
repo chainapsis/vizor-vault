@@ -932,7 +932,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                           '$id:${frozen.binding.toChannelValue().values.join(':')}:${controller.approvalAttempt}',
                       enabled: presentationReady && controller.canApprove,
                       progressLabel: authorizing
-                          ? ScreenCopy.enterWalletPasscode
+                          ? ScreenCopy.signingRequest
                           : null,
                       progressDescription: authorizing
                           ? pendingDescription
@@ -1157,7 +1157,7 @@ class _ReviewPhaseSemantics extends StatelessWidget {
     final announcement = switch (phase) {
       RequestPhase.verifying => ScreenCopy.verifyingRequestAnnouncement,
       RequestPhase.reviewing => ScreenCopy.reviewReadyAnnouncement,
-      RequestPhase.authorizing => ScreenCopy.enterWalletPasscode,
+      RequestPhase.authorizing => ScreenCopy.signingRequest,
       RequestPhase.responded => ScreenCopy.signedResponseAnnouncement,
       _ => null,
     };

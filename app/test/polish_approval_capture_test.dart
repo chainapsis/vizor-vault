@@ -459,7 +459,7 @@ void main() {
           expect(pendingDock.left, dock.left);
           expect(pendingDock.right, dock.right);
           expect(
-            find.text(ScreenCopy.enterWalletPasscode).hitTestable(),
+            find.text(ScreenCopy.signingRequest).hitTestable(),
             findsOneWidget,
           );
           await _capture(tester, boundary, name, 'approval');

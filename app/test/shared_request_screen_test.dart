@@ -2356,7 +2356,7 @@ void main() {
       await _pumpFrames(tester);
       expect(value.controller.phase, RequestPhase.authorizing);
       expect(find.byType(PassphraseWalletBadge), findsOneWidget);
-      expect(find.text('Enter this wallet’s passcode'), findsOneWidget);
+      expect(find.text(ScreenCopy.signingRequest), findsOneWidget);
       expect(value.controller.review, same(frozen));
       expect(value.finishCalls, 1);
       finish.complete({
@@ -2373,6 +2373,37 @@ void main() {
     },
   );
 
+  testWidgets('pending signing does not ask for the completed PIN again', (
+    tester,
+  ) async {
+    final finish = Completer<Map<String, dynamic>>();
+    final value = rig(finishReply: finish);
+    await _reachReview(tester, value);
+    final frozen = value.controller.review;
+    final signing = value.controller.approve();
+    await value.flush();
+    await _pumpFrames(tester);
+    try {
+      expect(value.controller.phase, RequestPhase.authorizing);
+      expect(value.controller.review, same(frozen));
+      expect(value.controller.canApprove, isFalse);
+      expect(find.text(ScreenCopy.signingRequest), findsOneWidget);
+      expect(find.text(ScreenCopy.enterWalletPasscode), findsNothing);
+    } finally {
+      finish.complete({
+        'version': 1,
+        'id': value.id,
+        'phase': 'response',
+        'displayId': _display,
+        'frameCount': 1,
+        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+      });
+      await signing;
+      await _pumpFrames(tester);
+      await _closeController(tester, value.controller);
+    }
+  });
+
   testWidgets('internal move uses its verified flow during approval', (
     tester,
   ) async {
@@ -2388,7 +2419,7 @@ void main() {
     await value.flush();
     await _pumpFrames(tester);
     expect(value.controller.phase, RequestPhase.authorizing);
-    expect(find.text('Enter this wallet’s passcode'), findsOneWidget);
+    expect(find.text(ScreenCopy.signingRequest), findsOneWidget);
     expect(find.text('Approve payment'), findsNothing);
     expect(value.controller.review, same(frozen));
     finish.complete({
@@ -3138,12 +3169,12 @@ void main() {
     expect(value.controller.phase, RequestPhase.authorizing);
     expect(value.controller.review, same(frozen));
     await tester.scrollUntilVisible(
-      find.text('Enter this wallet’s passcode'),
+      find.text(ScreenCopy.signingRequest),
       240,
       scrollable: find.byType(Scrollable).first,
     );
     await _pumpFrames(tester);
-    expect(find.text('Enter this wallet’s passcode'), findsOneWidget);
+    expect(find.text(ScreenCopy.signingRequest), findsOneWidget);
 
     finish.complete({
       'version': 1,
