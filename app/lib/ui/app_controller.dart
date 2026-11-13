@@ -1497,7 +1497,15 @@ class AppController extends ChangeNotifier {
       return _InventoryReadOutcome.stale;
     }
     inventoryBusy = false;
-    if (settledFailure != null && NativeFailureInfo(settledFailure).deferred) {
+    // A saved setup must not remain under its ground cover after a deferred
+    // proof. Use the existing storage problem and deliberate retry below;
+    // other deferred observations still wait for a real owner/lifecycle event.
+    final setupProofPending =
+        _expectedCreatedProfile != null &&
+        const {AppStage.checklist, AppStage.protection}.contains(route.stage);
+    if (settledFailure != null &&
+        NativeFailureInfo(settledFailure).deferred &&
+        !setupProofPending) {
       if (entryRequested && route.stage == AppStage.loading) {
         _pendingInventory = (
           reason: _InventoryReason.coldEntry,

@@ -562,6 +562,63 @@ void main() {
     );
   }
 
+  for (final code in ['vault_busy', 'vault_inactive']) {
+    for (final atEntry in [false, true]) {
+      testWidgets(
+        'completed setup with $code at ${atEntry ? 'entry' : 'inventory'} shows a retryable problem instead of an endless cover',
+        (tester) async {
+          final signer = _controller(ProductNative());
+          addTearDown(signer.dispose);
+          final result = Completer<RecoveryOutcome>();
+          final vault = MemoryVaultService();
+          final recovery = RecordingRecoveryService()
+            ..onLaunch = () => result.future;
+          await tester.pumpWidget(
+            VaultApp(
+              connectionStateService: ConnectionFake(),
+              passphraseService: PassphraseFake(),
+              controller: signer,
+              vaultService: vault,
+              recoveryService: recovery,
+            ),
+          );
+          await _reachProtection(tester);
+          await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
+          await tester.pumpAndSettle();
+          await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+          await tester.pumpAndSettle();
+          vault.state = VaultState.locked;
+          vault.profile = RecoveryProfile.androidStrongBox.wireId;
+          if (atEntry) {
+            vault.onEntry = () => Future.error(NativeFailure(code));
+          } else {
+            vault.onInventory = () => Future.error(NativeFailure(code));
+          }
+          result.complete(RecoveryOutcome.completed);
+          await tester.pumpAndSettle();
+          expect(find.byType(StorageScreen), findsOneWidget);
+          expect(
+            vaultControl(VaultSemanticIds.settingsRecheck),
+            findsOneWidget,
+          );
+          expect(find.byType(HomeScreen), findsNothing);
+          expect(find.byType(ProtectionScreen), findsNothing);
+          final reads = vault.inspections;
+          final entries = vault.authenticatedInspections;
+          await tester.pump(const Duration(seconds: 1));
+          expect(vault.inspections, reads);
+          expect(vault.authenticatedInspections, entries);
+          vault.onInventory = null;
+          vault.onEntry = null;
+          await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
+          await tester.pumpAndSettle();
+          expect(find.byType(HomeScreen), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
   for (final profile in [
     RecoveryProfile.androidStrongBox,
     RecoveryProfile.androidTee,
