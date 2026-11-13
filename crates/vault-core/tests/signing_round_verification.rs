@@ -1223,6 +1223,233 @@ fn capture_lock_allows_additions_but_rejects_package_drift() {
     }
 }
 
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DependencyVersion {
+    version: String,
+    checksum: String,
+    source: String,
+}
+
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DependencyTransition {
+    name: String,
+    old: DependencyVersion,
+    new: DependencyVersion,
+}
+
+impl DependencyVersion {
+    fn tuple(&self, name: &str) -> LockedPackage {
+        (
+            name.to_owned(),
+            self.version.clone(),
+            Some(self.source.clone()),
+            Some(self.checksum.clone()),
+        )
+    }
+}
+
+fn dependency_transition() -> DependencyTransition {
+    serde_json::from_str(include_str!("signing-round-dependency-transition.json"))
+        .expect("one closed, committed dependency transition")
+}
+
+fn capture_lock_matches_transition(
+    captured: &str,
+    current: &str,
+    transition: &DependencyTransition,
+) -> bool {
+    let mut captured = locked_packages(captured);
+    let current = locked_packages(current);
+    let old = transition.old.tuple(&transition.name);
+    let new = transition.new.tuple(&transition.name);
+    // The committed record is the sole exception. No retained version/source of
+    // that package may disguise an incomplete or different replacement.
+    if old == new
+        || !captured.remove(&old)
+        || captured.iter().any(|package| package.0 == transition.name)
+        || !current.contains(&new)
+        || current
+            .iter()
+            .filter(|package| package.0 == transition.name)
+            .count()
+            != 1
+    {
+        return false;
+    }
+    captured.is_subset(&current)
+}
+
+fn transition_test_lock(packages: &[LockedPackage]) -> String {
+    let mut lock = String::from("version = 4\n");
+    for (name, version, source, checksum) in packages {
+        lock.push_str(&format!(
+            "\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\n"
+        ));
+        if let Some(source) = source {
+            lock.push_str(&format!("source = \"{source}\"\n"));
+        }
+        if let Some(checksum) = checksum {
+            lock.push_str(&format!("checksum = \"{checksum}\"\n"));
+        }
+    }
+    lock
+}
+
+#[test]
+fn capture_transition_admits_only_the_committed_replacement() {
+    let transition = dependency_transition();
+    let old = transition.old.tuple(&transition.name);
+    let new = transition.new.tuple(&transition.name);
+    let captured = transition_test_lock(&[old]);
+    let current = transition_test_lock(&[new]);
+    assert!(capture_lock_matches_transition(
+        &captured,
+        &current,
+        &transition
+    ));
+    let addition =
+        format!("{current}\n[[package]]\nname = \"new-native-package\"\nversion = \"1.0.0\"\n");
+    assert!(capture_lock_matches_transition(
+        &captured,
+        &addition,
+        &transition
+    ));
+}
+
+#[test]
+fn capture_transition_rejects_an_absent_replacement_or_retained_old_tuple() {
+    let transition = dependency_transition();
+    let old = transition.old.tuple(&transition.name);
+    let new = transition.new.tuple(&transition.name);
+    let captured = transition_test_lock(std::slice::from_ref(&old));
+    for current in [
+        transition_test_lock(&[]),
+        transition_test_lock(std::slice::from_ref(&old)),
+        transition_test_lock(&[old, new]),
+    ] {
+        assert!(!capture_lock_matches_transition(
+            &captured,
+            &current,
+            &transition
+        ));
+    }
+}
+
+#[test]
+fn capture_transition_rejects_every_unrecorded_tuple_field_difference() {
+    let transition = dependency_transition();
+    let old = transition.old.tuple(&transition.name);
+    let new = transition.new.tuple(&transition.name);
+    for change in 0..4 {
+        let mut changed = new.clone();
+        match change {
+            0 => changed.0.push_str("-changed"),
+            1 => changed.1.push_str("-changed"),
+            2 => changed.2 = Some(String::from("registry+other")),
+            3 => changed.3 = Some(String::from("different-checksum")),
+            _ => unreachable!(),
+        }
+        assert!(!capture_lock_matches_transition(
+            &transition_test_lock(std::slice::from_ref(&old)),
+            &transition_test_lock(&[changed]),
+            &transition
+        ));
+        let mut changed = old.clone();
+        match change {
+            0 => changed.0.push_str("-changed"),
+            1 => changed.1.push_str("-changed"),
+            2 => changed.2 = Some(String::from("registry+other")),
+            3 => changed.3 = Some(String::from("different-checksum")),
+            _ => unreachable!(),
+        }
+        assert!(!capture_lock_matches_transition(
+            &transition_test_lock(&[changed]),
+            &transition_test_lock(std::slice::from_ref(&new)),
+            &transition
+        ));
+    }
+}
+
+#[test]
+fn capture_transition_rejects_missing_or_drifted_unrelated_packages() {
+    let transition = dependency_transition();
+    let old = transition.old.tuple(&transition.name);
+    let new = transition.new.tuple(&transition.name);
+    let other = (
+        String::from("other"),
+        String::from("1.0.0"),
+        Some(String::from("registry+test")),
+        Some(String::from("frozen")),
+    );
+    let captured = transition_test_lock(&[old, other.clone()]);
+    assert!(!capture_lock_matches_transition(
+        &captured,
+        &transition_test_lock(std::slice::from_ref(&new)),
+        &transition
+    ));
+    for field in 0..3 {
+        let mut changed = other.clone();
+        match field {
+            0 => changed.1.push_str("-changed"),
+            1 => changed.2 = Some(String::from("registry+other")),
+            2 => changed.3 = Some(String::from("different-checksum")),
+            _ => unreachable!(),
+        }
+        assert!(!capture_lock_matches_transition(
+            &captured,
+            &transition_test_lock(&[new.clone(), changed]),
+            &transition
+        ));
+    }
+}
+
+#[test]
+fn capture_transition_rejects_extra_versions_sources_and_unbound_records() {
+    let transition = dependency_transition();
+    let old = transition.old.tuple(&transition.name);
+    let new = transition.new.tuple(&transition.name);
+    let captured = transition_test_lock(std::slice::from_ref(&old));
+    for field in 0..3 {
+        let mut extra = old.clone();
+        match field {
+            0 => extra.1.push_str("-changed"),
+            1 => extra.2 = Some(String::from("registry+other")),
+            2 => extra.3 = Some(String::from("different-checksum")),
+            _ => unreachable!(),
+        }
+        assert!(!capture_lock_matches_transition(
+            &captured,
+            &transition_test_lock(&[new.clone(), extra]),
+            &transition
+        ));
+    }
+    assert!(!capture_lock_matches_transition(
+        &transition_test_lock(&[]),
+        &transition_test_lock(std::slice::from_ref(&new)),
+        &transition
+    ));
+    let mut no_change = transition.clone();
+    no_change.new = transition.old.clone();
+    assert!(!capture_lock_matches_transition(
+        &captured, &captured, &no_change
+    ));
+}
+
+#[test]
+fn capture_transition_record_has_one_closed_shape() {
+    let record = include_str!("signing-round-dependency-transition.json");
+    let value: Value = serde_json::from_str(record).unwrap();
+    assert!(serde_json::from_value::<DependencyTransition>(value.clone()).is_ok());
+    assert!(
+        serde_json::from_value::<DependencyTransition>(Value::Array(vec![value.clone()])).is_err()
+    );
+    let mut extra = value;
+    extra["additionalTransition"] = Value::Bool(true);
+    assert!(serde_json::from_value::<DependencyTransition>(extra).is_err());
+}
+
 fn verify_inventory() {
     let root = fixture_root();
     let all_paths = collect_relative_files(&root);
@@ -1271,14 +1498,15 @@ fn verify_inventory() {
         )))
     );
     assert!(
-        capture_lock_is_subset(
+        capture_lock_matches_transition(
             &String::from_utf8(read(
                 root.parent().unwrap().join("signing-round-capture.lock")
             ))
             .unwrap(),
             &String::from_utf8(read(workspace.join("Cargo.lock"))).unwrap(),
+            &dependency_transition(),
         ),
-        "captured package missing or version/source/checksum changed"
+        "captured package drift outside the exact committed replacement"
     );
     let publication: Value = serde_json::from_slice(&read(
         workspace.join("fixtures/protocol-v1-publication.json"),

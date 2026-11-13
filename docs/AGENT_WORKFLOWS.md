@@ -36,6 +36,26 @@ exchange remain separate acceptance gates.
 - Report validation by layer: core, transport, Android build/device/distribution, iOS build/device/distribution, and Vizor integration. A pass in one layer or platform must not become an overall readiness claim.
 - Before committing, inspect `git status --short` and staged diff. PR titles must not include `[codex]`, `[desktop]`, or `[mobile]`. Set an assignee to the user's account only when an issue/PR workflow is requested and the identity is known.
 
+### Frozen signing-round dependency validation
+
+The signing-round corpus, its capture lock, provenance, SHA256SUMS and protocol
+publication pin remain historical evidence and must not be rewritten for a
+current dependency update. The J3 lock check requires every captured package's
+name/version/source/checksum in the current lock, except the single exact old-to-new
+record in
+[`signing-round-dependency-transition.json`](../crates/vault-core/tests/signing-round-dependency-transition.json).
+The replacement must exist exactly once; the old tuple, extra versions/sources,
+and every unrecorded omission or field drift fail validation. Adding unrelated
+packages does not waive the captured subset check.
+
+This record is an explicit reviewed dependency transition, not a passing-test
+receipt. Every mandatory G1 core test invocation (`verify-g1.sh`) and G2 host
+invocation (`verify-g2.sh host`) actually executes the corpus integrity and
+cryptographic replay tests in `signing_round_verification`. Static attestations,
+prior results or a current-whole-lock hash cannot substitute for that execution.
+Change the transition gate and the dependency pin in separate commits. Any
+further transition requires its own source review and explicit gate update.
+
 ### Proportional validation
 
 Choose validation from the boundary changed, not from the size of the existing
