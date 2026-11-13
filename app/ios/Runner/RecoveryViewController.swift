@@ -586,7 +586,8 @@ final class IOSRecoveryViewController: UIViewController {
     input.smartQuotesType = .no
     input.smartDashesType = .no
     input.smartInsertDeleteType = .no
-    input.textContentType = nil
+    // Keep secure entry while suppressing credential AutoFill heuristics.
+    input.textContentType = .oneTimeCode
     input.restorationIdentifier = nil
     input.accessibilityLabel = IOSNativeCopy.recoveryWordInput
     input.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryWordInput

@@ -252,7 +252,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private func configure(_ field: UITextField, label: String, placeholder: String) {
     field.delegate = self
     field.isSecureTextEntry = true
-    field.textContentType = nil
+    // Keep secure entry while suppressing credential AutoFill heuristics.
+    field.textContentType = .oneTimeCode
     field.autocorrectionType = .no
     field.spellCheckingType = .no
     field.smartQuotesType = .no

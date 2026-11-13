@@ -2766,6 +2766,7 @@ final class RecoveryTests: XCTestCase {
       XCTAssertGreaterThan(input.placeholderRect(forBounds: input.bounds).minX, 16,
         "The empty public placeholder starts after the custom caret, not beneath it")
       XCTAssertTrue(input.isSecureTextEntry)
+      XCTAssertEqual(input.textContentType, .oneTimeCode)
       XCTAssertEqual(input.autocorrectionType, .no)
       XCTAssertEqual(input.spellCheckingType, .no)
       let keyboardTop = ui!.controller.view.bounds.height * 0.55

@@ -3910,7 +3910,7 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(cancel.convert(cancel.bounds, to: controller.view), cancelRect)
       for field in [controller.testFirstField, controller.testConfirmationField] {
         XCTAssertTrue(field.isSecureTextEntry)
-        XCTAssertNil(field.textContentType)
+        XCTAssertEqual(field.textContentType, .oneTimeCode)
         XCTAssertEqual(field.autocorrectionType, .no)
         XCTAssertEqual(field.spellCheckingType, .no)
         XCTAssertEqual(field.smartQuotesType, .no)
