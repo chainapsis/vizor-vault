@@ -5362,20 +5362,30 @@ final class AppFlowUITests: XCTestCase {
       hierarchy.name = "missing-public-ui-label.txt"
       hierarchy.lifetime = .keepAlways
       add(hierarchy)
-      if signingRoundProfile == "voting-single" || signingRoundProfile == "voting-multi",
-         label == "Delegate voting power",
-         app.state == .runningForeground {
-        let failure = element("Couldn't verify this request")
+      if app.state == .runningForeground {
+        let home = element(identifier: "vault.screen.home")
         let supportDetails = element(identifier: "vault.review.support_details")
-        if failure.exists, supportDetails.exists, supportDetails.isHittable {
+        if home.exists, supportDetails.exists, supportDetails.isHittable {
+          let homeLabel = home.label
           supportDetails.tap()
           RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+          let codes = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Code: ")
+          ).allElementsBoundByIndex.filter { $0.exists }.map(\.label)
+          let supportLog = XCTAttachment(string: [
+            "Missing label: \(label)",
+            "Unexpected Home label: \(homeLabel)",
+            "Support labels: \(codes.isEmpty ? "<missing>" : codes.joined(separator: ", "))",
+          ].joined(separator: "\n"))
+          supportLog.name = "unexpected-home-scan-failure-support.log"
+          supportLog.lifetime = .keepAlways
+          add(supportLog)
           let supportScreenshot = XCTAttachment(screenshot: app.screenshot())
-          supportScreenshot.name = "missing-delegate-voting-power-support.png"
+          supportScreenshot.name = "unexpected-home-scan-failure-support.png"
           supportScreenshot.lifetime = .keepAlways
           add(supportScreenshot)
           let supportHierarchy = XCTAttachment(string: app.debugDescription)
-          supportHierarchy.name = "missing-delegate-voting-power-support.txt"
+          supportHierarchy.name = "unexpected-home-scan-failure-support.txt"
           supportHierarchy.lifetime = .keepAlways
           add(supportHierarchy)
         }
