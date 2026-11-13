@@ -1,6 +1,7 @@
 package com.chainapsis.seal
 
 import android.content.Context
+import android.os.SystemClock
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -54,6 +55,53 @@ internal fun walletRefusal(reply: WalletReply): VaultFailure = when (reply.outco
     7 -> VaultFailure(VaultFailureCode.BUSY)
     8 -> VaultFailure(VaultFailureCode.INVALID_INPUT)
     else -> VaultFailure(VaultFailureCode.STORAGE)
+}
+
+private const val WALLET_OPERATION_DEADLINE_MS = 120_000L
+
+/**
+ * Transfers the exact selected-wallet action into Rust's post-lock setup
+ * permission. A pending reply only polls the drain started by this call.
+ */
+internal fun WalletNativeClient.beginAdditionTransfer(
+    current: () -> Boolean,
+    now: () -> Long = SystemClock::elapsedRealtime,
+    pause: (Long) -> Unit = Thread::sleep,
+) {
+    val deadline = now() + WALLET_OPERATION_DEADLINE_MS
+    while (true) {
+        if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
+        call(17).use { reply ->
+            when (reply.outcome) {
+                0 -> return
+                7 -> if (now() >= deadline) throw VaultFailure(VaultFailureCode.STORAGE)
+                else -> throw walletRefusal(reply)
+            }
+        }
+        pause(10)
+    }
+}
+
+/** Claims the one pending Rust permission for the first occupied recovery entry. */
+internal fun WalletNativeClient.claimAdditionRecovery() {
+    call(18).use { reply ->
+        if (reply.outcome != 0) throw walletRefusal(reply)
+    }
+}
+
+/** Finishes generic Lock without allowing a stale owner to reach a successor. */
+internal fun WalletNativeClient.lockUntilSettled(
+    current: () -> Boolean = { true },
+    now: () -> Long = SystemClock::elapsedRealtime,
+    pause: (Long) -> Unit = Thread::sleep,
+) {
+    val deadline = now() + WALLET_OPERATION_DEADLINE_MS
+    while (true) {
+        if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
+        if (lock()) return
+        if (now() >= deadline) throw VaultFailure(VaultFailureCode.STORAGE)
+        pause(10)
+    }
 }
 
 /** Root fetch stays per-operation and hardware-bound. Wallet PIN checks remain native. */
@@ -1134,13 +1182,33 @@ internal class AndroidMultiWalletStore(
             WalletNative,
         )
 
+        fun capacityReachedForOwner(
+            context: Context,
+            owner: AndroidVaultStorageGate.Owner,
+        ): Boolean = capacityReachedForOwner(owner, filesForApp(context), WalletNative)
+
         internal fun capacityReached(
             gate: AndroidVaultStorageGate,
             files: AndroidWalletFiles,
             wallet: WalletNativeClient,
         ): Boolean = gate.acquireObservation().use {
-            val document = files.document() ?: return@use false
-            try {
+            capacityReached(files, wallet)
+        }
+
+        internal fun capacityReachedForOwner(
+            owner: AndroidVaultStorageGate.Owner,
+            files: AndroidWalletFiles,
+            wallet: WalletNativeClient,
+        ): Boolean = owner.acquireUse().use {
+            capacityReached(files, wallet)
+        }
+
+        private fun capacityReached(
+            files: AndroidWalletFiles,
+            wallet: WalletNativeClient,
+        ): Boolean {
+            val document = files.document() ?: return false
+            return try {
                 wallet.call(16, ByteArray(0), document).use { hint ->
                     if (hint.outcome != 0 || hint.extra.size != 1 ||
                         hint.extra[0] !in 0.toByte()..1.toByte()

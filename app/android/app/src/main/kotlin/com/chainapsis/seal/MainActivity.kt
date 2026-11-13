@@ -372,6 +372,24 @@ open class MainActivity : FlutterActivity() {
         releaseWalletRetirementCoverIfReady(walletRetirementCoverGate.rendered(reply))
     }
 
+    private fun publishWalletRetirement(
+        method: String,
+        retired: Map<String, Any> = nextWalletSelectionRetiredEvent(),
+    ): Long {
+        val epoch = retired.getValue("epoch") as Long
+        beginWalletRetirementCover(epoch)
+        accountChannel?.invokeMethod(
+            method,
+            retired,
+            object : MethodChannel.Result {
+                override fun success(result: Any?) = walletRetirementRendered(result)
+                override fun error(code: String, message: String?, details: Any?) = Unit
+                override fun notImplemented() = Unit
+            },
+        )
+        return epoch
+    }
+
     private fun retryWalletLockOnForeground() {
         if (AndroidWalletLockAdmission.process.isDraining()) lockWalletForLifecycle()
     }
@@ -392,16 +410,7 @@ open class MainActivity : FlutterActivity() {
         val retired = nextWalletSelectionRetiredEvent()
         val retirementEpoch = retired.getValue("epoch") as Long
         runOnUiThread {
-            beginWalletRetirementCover(retirementEpoch)
-            accountChannel?.invokeMethod(
-                "walletSelectionRetired",
-                retired,
-                object : MethodChannel.Result {
-                    override fun success(result: Any?) = walletRetirementRendered(result)
-                    override fun error(code: String, message: String?, details: Any?) = Unit
-                    override fun notImplemented() = Unit
-                },
-            )
+            publishWalletRetirement("walletSelectionRetired", retired)
         }
         walletLockDraining.set(true)
         val locked = try {
@@ -687,12 +696,22 @@ open class MainActivity : FlutterActivity() {
 
     internal open fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative =
         DirectRecoveryNative(resetIfOwned)
+    internal open fun resetNativeOwner(): Boolean = NativeBridge.resetOwner()
 
     internal open fun inspectNativeInventory(): AndroidVaultInventory = AndroidMultiWalletStore.inventory(this)
     internal open fun inspectNativeCapacityReached(): Boolean =
         AndroidMultiWalletStore.capacityReached(this)
+    internal open fun inspectOwnedNativeCapacityReached(
+        owner: AndroidVaultStorageGate.Owner,
+    ): Boolean = AndroidMultiWalletStore.capacityReachedForOwner(applicationContext, owner)
     internal open fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner): AndroidVaultInventory =
         AndroidMultiWalletStore.inventoryForOwner(applicationContext, owner)
+    internal open fun beginNativeWalletAddition(current: () -> Boolean) =
+        WalletNative.beginAdditionTransfer(current)
+    internal open fun claimNativeWalletAdditionRecovery() =
+        WalletNative.claimAdditionRecovery()
+    internal open fun revokeNativeWalletAddition(current: () -> Boolean = { true }) =
+        WalletNative.lockUntilSettled(current)
     internal open fun createRetirementRemoval(): AndroidVaultRemoval = AndroidVaultStore.removalForApp(applicationContext)
     internal open fun inspectCapabilities(): Map<String, Any> = CapabilityProbe(applicationContext).probe()
     internal open fun createQrCameraViewFactory(messenger: BinaryMessenger): PlatformViewFactory =
@@ -1221,6 +1240,123 @@ open class MainActivity : FlutterActivity() {
         }
     }
 
+    internal fun handleBeginWalletAddition(arguments: Any?, result: MethodChannel.Result) {
+        if (!PresentationRequest.read(arguments)) {
+            result.error("invalid_argument", "Invalid wallet lock request.", null)
+            return
+        }
+        if (recoveryCustodyFault()) {
+            result.error("vault_storage", "Custody cleanup was not confirmed.", null)
+            return
+        }
+        if (!isForeground) {
+            result.error("vault_inactive", "Wallet lock is unavailable now.", null)
+            return
+        }
+        if (recoveryCustodyBusy() || nativeScope != null || cameraAdmissions.hasOwner) {
+            result.error("vault_busy", "Wallet lock is unavailable now.", null)
+            return
+        }
+        val owner = try {
+            AndroidVaultStorageGate.process.reserveOwner()
+        } catch (error: Exception) {
+            result.error(
+                vaultChannelCode(AndroidVaultStore.failureCode(error)),
+                "Wallet lock is unavailable now.",
+                null,
+            )
+            return
+        }
+        val admissionTicket = rustAdmission.ticket()
+        fun current(): Boolean = owner.isCurrent && isForeground &&
+            rustAdmission.isCurrent(admissionTicket)
+        probeExecutor.execute {
+            val capacity = runCatching { inspectOwnedNativeCapacityReached(owner) }
+            runOnUiThread {
+                if (!current()) {
+                    owner.close()
+                    result.error("vault_inactive", "Recovery was interrupted.", null)
+                    return@runOnUiThread
+                }
+                capacity.fold(
+                    onSuccess = { full ->
+                        if (full) {
+                            owner.close()
+                            result.success(mapOf("version" to 1, "status" to "full"))
+                            return@fold
+                        }
+                        // Conceal the selected wallet before Rust starts retiring
+                        // it. The frame ACK is presentation evidence, not authority.
+                        val retirementEpoch = publishWalletRetirement("walletAdditionRetired")
+                        probeExecutor.execute {
+                            var transfer = runCatching { beginNativeWalletAddition(::current) }
+                            var lockConfirmed = transfer.isSuccess
+                            if (transfer.isFailure && owner.isCurrent) {
+                                lockConfirmed = runCatching {
+                                    revokeNativeWalletAddition { owner.isCurrent }
+                                }.isSuccess
+                            } else if (transfer.isSuccess && !current()) {
+                                lockConfirmed = runCatching {
+                                    revokeNativeWalletAddition { owner.isCurrent }
+                                }.isSuccess
+                                transfer = Result.failure(VaultFailure(VaultFailureCode.CANCELLED))
+                            }
+                            runOnUiThread {
+                                val deliveredCurrent = current()
+                                if (lockConfirmed) {
+                                    AndroidViewingBootstrapState.removed()
+                                    releaseWalletRetirementCoverIfReady(
+                                        walletRetirementCoverGate.lockCompleted(retirementEpoch),
+                                    )
+                                } else {
+                                    if (owner.isCurrent) owner.block()
+                                    AndroidViewingBootstrapState.invalidated()
+                                    showWalletLockFailureGuidance()
+                                }
+                                // Release the storage owner before publishing a
+                                // terminal result that may immediately admit setup.
+                                owner.close()
+                                transfer.fold(
+                                    onSuccess = {
+                                        if (deliveredCurrent) {
+                                            result.success(mapOf("version" to 1, "status" to "locked"))
+                                        } else {
+                                            result.error("vault_inactive", "Recovery was interrupted.", null)
+                                        }
+                                    },
+                                    onFailure = { error ->
+                                        val failure = (error as? VaultFailure)
+                                            ?: VaultFailure(VaultFailureCode.STORAGE)
+                                        val code = if (deliveredCurrent) {
+                                            vaultChannelCode(failure.code)
+                                        } else {
+                                            "vault_inactive"
+                                        }
+                                        result.error(
+                                            code,
+                                            if (lockConfirmed) {
+                                                "Wallet lock did not complete."
+                                            } else {
+                                                "Custody cleanup was not confirmed."
+                                            },
+                                            failure.diagnostic?.wire(),
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    },
+                    onFailure = {
+                        owner.close()
+                        result.error("vault_storage", "Vault capacity is unavailable.", null)
+                    },
+                )
+            }
+        }
+    }
+
+    private enum class RecoveryEntryAuthorization { EMPTY_STORE, CLAIMED_ADDITION }
+
     internal open fun presentRecovery(
         mode: AndroidRecoverySession.Mode, profile: AndroidVaultProfile, completion: (Result<Unit>) -> Unit,
     ) {
@@ -1228,7 +1364,7 @@ open class MainActivity : FlutterActivity() {
         if (recoveryCustodyFault()) {
             completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return
         }
-        if (custodyBusy) { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
+        if (recoveryCustodyBusy()) { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
         val scope = try { reserveScope(ScopeKind.RECOVERY, java.util.UUID.randomUUID().toString()) }
             catch (error: Exception) { completion(Result.failure(error)); return }
         recoveryStarting = true
@@ -1236,25 +1372,61 @@ open class MainActivity : FlutterActivity() {
         var presented: AndroidRecoveryOverlay? = null
         var reported = false
         var presentationFailure: Result<Unit>? = null
+        var entryAuthorization: RecoveryEntryAuthorization? = null
+        fun finish(outcome: Result<Unit>) {
+            val verified = (outcome.exceptionOrNull() as? VaultFailure)?.code != VaultFailureCode.STORAGE &&
+                !recoveryCustodyFault()
+            finishScope(scope, verified) { completion(outcome) }
+            pendingSetupInterruption = RecoverySetupInterruption.confirmed(
+                mode,
+                outcome,
+                verified && nativeScope == null,
+            )
+        }
         fun report(result: Result<Unit>) {
-            if (!reported) {
-                reported = true
-                val outcome = presentationFailure ?: result
-                val verified = (outcome.exceptionOrNull() as? VaultFailure)?.code != VaultFailureCode.STORAGE && !nativeVault.hasCleanupFault
-                finishScope(scope, verified) { completion(outcome) }
-                pendingSetupInterruption = RecoverySetupInterruption.confirmed(mode, outcome, verified && nativeScope == null)
+            if (reported) return
+            reported = true
+            val outcome = presentationFailure ?: result
+            if (entryAuthorization != RecoveryEntryAuthorization.CLAIMED_ADDITION || outcome.isSuccess) {
+                finish(outcome)
+                return
+            }
+            // Revoke the exact claimed permission before releasing its storage
+            // owner. A stale cleanup cannot reach a successor owner.
+            probeExecutor.execute {
+                val revoked = runCatching {
+                    revokeNativeWalletAddition { scope.owner.isCurrent }
+                }
+                runOnUiThread {
+                    finish(
+                        if (revoked.isSuccess) outcome
+                        else Result.failure(VaultFailure(VaultFailureCode.STORAGE)),
+                    )
+                }
             }
         }
         try {
             scope.committed = true
+            val inventory = inspectOwnedNativeInventory(scope.owner)
             rustAdmission.transition {
                 cameraAdmissions.invalidate()?.invoke()
-                if (!NativeBridge.resetOwner()) throw VaultFailure(VaultFailureCode.STORAGE)
-                if (!WalletNative.lock()) throw VaultFailure(VaultFailureCode.BUSY)
+                when (inventory.state) {
+                    VaultInventoryState.EMPTY -> {
+                        if (!resetNativeOwner()) throw VaultFailure(VaultFailureCode.STORAGE)
+                        if (!WalletNative.lock()) throw VaultFailure(VaultFailureCode.BUSY)
+                        entryAuthorization = RecoveryEntryAuthorization.EMPTY_STORE
+                    }
+                    VaultInventoryState.LOCKED -> {
+                        claimNativeWalletAdditionRecovery()
+                        entryAuthorization = RecoveryEntryAuthorization.CLAIMED_ADDITION
+                        if (!resetNativeOwner()) throw VaultFailure(VaultFailureCode.STORAGE)
+                    }
+                    else -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+                }
             }
             val ownerTicket = rustAdmission.ticket()
             val recoveryNative = createRecoveryNative {
-                rustAdmission.dispatch(ownerTicket) { NativeBridge.resetOwner() } ?: false
+                rustAdmission.dispatch(ownerTicket) { resetNativeOwner() } ?: false
             }
             session = AndroidRecoverySession(recoveryNative, android.os.SystemClock::elapsedRealtime, mode)
             lateinit var overlay: AndroidRecoveryOverlay
@@ -2088,6 +2260,9 @@ open class MainActivity : FlutterActivity() {
                                 }
                             }
                         }
+                    }
+                    "beginWalletAddition" -> {
+                        handleBeginWalletAddition(call.arguments, result)
                     }
                     "lockVaultWallet" -> {
                         if(!PresentationRequest.read(call.arguments))result.error("invalid_argument","Invalid wallet lock request.",null)

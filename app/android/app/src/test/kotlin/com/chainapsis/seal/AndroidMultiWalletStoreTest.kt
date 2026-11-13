@@ -123,6 +123,41 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test
+    fun additionTransferPollsItsDrainThenClaimIsSingleUse() {
+        val fixture = fixture()
+        fixture.wallet.additionBeginOutcomes.addAll(listOf(7, 0))
+        fixture.wallet.beginAdditionTransfer(
+            current = { true },
+            now = { 1_000L },
+            pause = {},
+        )
+
+        assertEquals(2, fixture.wallet.additionBeginCalls)
+        fixture.wallet.claimAdditionRecovery()
+        assertEquals(1, fixture.wallet.additionClaimCalls)
+        expect(VaultFailureCode.CANCELLED) {
+            fixture.wallet.claimAdditionRecovery()
+        }
+        assertEquals(2, fixture.wallet.additionClaimCalls)
+        fixture.close()
+    }
+
+    @Test
+    fun genericLockRevokesClaimedAdditionBeforeARecoveryRetry() {
+        val fixture = fixture()
+        fixture.wallet.beginAdditionTransfer(current = { true }, pause = {})
+        fixture.wallet.claimAdditionRecovery()
+
+        fixture.wallet.lockUntilSettled(current = { true }, pause = {})
+
+        expect(VaultFailureCode.CANCELLED) {
+            fixture.wallet.claimAdditionRecovery()
+        }
+        assertEquals(1, fixture.wallet.lockCount)
+        fixture.close()
+    }
+
+    @Test
     fun checkpointFailureCancelsTheProductionReservationAndTheNextAttemptIsNotBusy() {
         val fixture = fixture()
         fixture.installRootAndDocument()
@@ -1349,6 +1384,11 @@ class AndroidMultiWalletStoreTest {
         var startupHintCalls = 0
         var capacityFull = false
         var capacityHintCalls = 0
+        val additionBeginOutcomes = java.util.ArrayDeque<Int>()
+        var additionBeginCalls = 0
+        var additionClaimCalls = 0
+        private var additionPending = false
+        private var additionActive = false
         private var selectedAuthorization = false
         private var selectedAuthorizationMismatch = false
         private var selectedGrant = ByteArray(0)
@@ -1401,6 +1441,21 @@ class AndroidMultiWalletStoreTest {
                 capacityHintCalls += 1
                 reply(extra = byteArrayOf(if (capacityFull) 1 else 0))
             }
+            17 -> {
+                additionBeginCalls += 1
+                val outcome = additionBeginOutcomes.pollFirst() ?: 0
+                if (outcome == 0) additionPending = true
+                reply(outcome = outcome)
+            }
+            18 -> {
+                additionClaimCalls += 1
+                if (!additionPending || additionActive) reply(outcome = 6)
+                else {
+                    additionPending = false
+                    additionActive = true
+                    reply()
+                }
+            }
             8 -> reply(outcome = validationOutcome)
             12 -> {
                 lastPresentationSession?.fill(0)
@@ -1432,6 +1487,8 @@ class AndroidMultiWalletStoreTest {
         override fun lock(): Boolean {
             lockCount++
             busy = false
+            additionPending = false
+            additionActive = false
             return true
         }
 
