@@ -155,7 +155,7 @@ final class AppFlowUITests: XCTestCase {
     // accessibility hierarchy after it until the native CLOSED barrier arrives.
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     tap(identifier: "vault.setup.create")
-    tap(identifier: "vault.setup.check_protection"); tap(identifier: "vault.setup.check_protection")
+    tap(identifier: "vault.setup.check_protection")
     wait("Create wallet")
     tap(identifier: "vault.setup.create")
     guard XCTWaiter.wait(for: [ready.expectation], timeout: 20) == .completed else {
@@ -4366,7 +4366,6 @@ final class AppFlowUITests: XCTestCase {
     flowMotionEvent("create-entered")
     flowMotionEvent("prepare-actions-start")
     tap(identifier: "vault.setup.check_protection")
-    tap(identifier: "vault.setup.check_protection")
     wait("Create wallet")
     flowMotionEvent("native-create-action-start")
     tap(identifier: "vault.setup.create")
@@ -4746,7 +4745,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(multipleRecipient || independentBatch)
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     tap(identifier: "vault.setup.create")
-    tap(identifier: "vault.setup.check_protection"); tap(identifier: "vault.setup.check_protection")
+    tap(identifier: "vault.setup.check_protection")
     wait("Create wallet"); tap(identifier: "vault.setup.create")
     var pages: [Int] = []
     var generatedWords = [String](repeating: "", count: 24)
@@ -4812,7 +4811,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(multipleRecipient || independentBatch)
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     tap(identifier: "vault.setup.create")
-    tap(identifier: "vault.setup.check_protection"); tap(identifier: "vault.setup.check_protection")
+    tap(identifier: "vault.setup.check_protection")
     tap(identifier: "vault.setup.other_options"); reveal("Create with physical dice"); tap(identifier: "vault.setup.create_with_dice")
 
     var basePages: [Int] = []

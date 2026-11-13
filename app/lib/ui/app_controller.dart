@@ -3312,11 +3312,12 @@ class AppController extends ChangeNotifier {
     await _launchRecovery(RecoveryMode.restore, restoreEntryIntent: intent);
   }
 
-  void inspectProtection() {
+  Future<void> inspectProtection() async {
     if (busy || stage == AppStage.storageBlocked) return;
+    if (!_dispatch(AppEvent.inspectProtection)) return;
     selectedProfile = _preferredSetupProfile;
-    _dispatch(AppEvent.inspectProtection);
     notifyListeners();
+    await runCapabilityProbe();
   }
 
   Future<void> runCapabilityProbe() async {

@@ -465,8 +465,7 @@ Future<_Rig> _setupProblemRig({required bool cleanup}) async {
   );
   await app.refreshInventory();
   app.begin();
-  app.inspectProtection();
-  await app.runCapabilityProbe();
+  await app.inspectProtection();
   await app.launchRecovery(
     cleanup ? RecoveryMode.restore : RecoveryMode.create,
   );

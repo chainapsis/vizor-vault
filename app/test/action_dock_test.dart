@@ -100,8 +100,7 @@ void main() {
             app.begin();
           case 'protection':
             app.begin();
-            app.inspectProtection();
-            await app.runCapabilityProbe();
+            await app.inspectProtection();
           case 'removal':
             app.openRetirement();
         }

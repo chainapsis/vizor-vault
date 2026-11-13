@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/custody_fault.dart';
@@ -47,6 +49,9 @@ void main() {
           native.profile = 'ios-keychain-device-passcode';
         }
         if (scene == 'protection-unsupported') native.status = 'unsupported';
+        if (scene == 'protection-pending') {
+          native.onProbe = () => Completer<Map<String, dynamic>>().future;
+        }
         final signer = VaultController(native);
         final phrase = RecordingPhraseService();
         final isSetup =
@@ -69,8 +74,8 @@ void main() {
         if (isSetup) {
           app.begin();
           if (scene != 'preparation') {
-            app.inspectProtection();
-            if (scene != 'protection-pending') await app.runCapabilityProbe();
+            final assessment = app.inspectProtection();
+            if (scene != 'protection-pending') await assessment;
           }
         } else if (scene == 'device-guide' || scene == 'exposure-guide') {
           app.openRecoveryGuide(

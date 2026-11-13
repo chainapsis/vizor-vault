@@ -95,10 +95,12 @@ class ProductNative implements NativeService {
 
   final Map<String, dynamic> observation;
   var probeCalls = 0;
+  Future<Map<String, dynamic>> Function()? onProbe;
 
   @override
   Future<Map<String, dynamic>> probe() async {
     probeCalls++;
+    if (onProbe != null) return onProbe!();
     return observation;
   }
 }
@@ -296,11 +298,11 @@ void main() {
       findsNothing,
     );
     await tester.scrollUntilVisible(
-      find.text('Check device protection').hitTestable(),
+      find.text('Create wallet').hitTestable(),
       180,
     );
     await tester.pumpAndSettle();
-    expect(find.text('Check device protection').hitTestable(), findsOneWidget);
+    expect(find.text('Create wallet').hitTestable(), findsOneWidget);
   });
 
   testWidgets(
@@ -326,8 +328,6 @@ void main() {
       );
       await tester.pumpAndSettle();
       await _reachProtection(tester);
-      await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
-      await tester.pumpAndSettle();
 
       expect(native.probeCalls, 1);
       expect(find.text('This phone can protect your wallet'), findsOneWidget);
@@ -372,8 +372,6 @@ void main() {
     );
     await tester.pumpAndSettle();
     await _reachProtection(tester);
-    await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
-    await tester.pumpAndSettle();
 
     expect(find.text('This phone can’t protect a wallet yet'), findsOneWidget);
     expect(controller.capability!.recoveryProfiles, isEmpty);
@@ -384,13 +382,15 @@ void main() {
   });
 
   testWidgets(
-    'unobserved protection has a plain task mark and one next action',
+    'first protection assessment keeps one disabled action while pending',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final controller = _controller(ProductNative());
+      final pending = Completer<Map<String, dynamic>>();
+      final native = ProductNative()..onProbe = () => pending.future;
+      final controller = _controller(native);
       addTearDown(() async {
         controller.dispose();
       });
@@ -403,6 +403,8 @@ void main() {
         ),
       );
       await _reachProtection(tester);
+      expect(native.probeCalls, 1);
+      expect(controller.busy, isTrue);
 
       expect(find.text('Device protection not checked'), findsOneWidget);
       expect(
@@ -413,6 +415,10 @@ void main() {
       expect(find.text('Other options'), findsNothing);
       expect(find.text('Check protection again'), findsNothing);
       expect(tester.takeException(), isNull);
+      pending.complete(native.observation);
+      await tester.pumpAndSettle();
+      expect(find.text('This phone can protect your wallet'), findsOneWidget);
+      expect(native.probeCalls, 1);
     },
   );
 
@@ -435,8 +441,6 @@ void main() {
           ),
         );
         await _reachProtection(tester);
-        await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
-        await tester.pumpAndSettle();
         expect(find.byType(ChoiceChip), findsNothing);
         expect(find.text('This phone can protect your wallet'), findsOneWidget);
         expect(find.text('Secure chip'), findsNothing);
@@ -519,8 +523,6 @@ void main() {
           ),
         );
         await _reachProtection(tester);
-        await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
-        await tester.pumpAndSettle();
         vault.onEntry = () {
           entryRequested = true;
           return entry.future;
@@ -583,8 +585,6 @@ void main() {
             ),
           );
           await _reachProtection(tester);
-          await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
-          await tester.pumpAndSettle();
           await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
           await tester.pumpAndSettle();
           vault.state = VaultState.locked;
@@ -929,8 +929,6 @@ void main() {
           ),
         );
         await _reachProtection(tester);
-        await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
-        await tester.pumpAndSettle();
         expect(find.byType(ChoiceChip), findsNothing);
         expect(find.text('Secure chip'), findsNothing);
         expect(find.text('Trusted environment'), findsNothing);

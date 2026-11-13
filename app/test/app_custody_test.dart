@@ -53,9 +53,35 @@ void main() {
   Future<void> ready() async {
     await app.refreshInventory();
     app.begin();
-    app.inspectProtection();
-    await app.runCapabilityProbe();
+    await app.inspectProtection();
   }
+
+  test(
+    'first protection action starts one assessment without another tap',
+    () async {
+      final observed = await CustodyObservationNative().probe();
+      final probe = Completer<Map<String, dynamic>>();
+      native.onProbe = () => probe.future;
+      await app.refreshInventory();
+      app.begin();
+      app.inspectProtection();
+      await Future<void>.delayed(Duration.zero);
+      try {
+        expect(app.stage, AppStage.protection);
+        expect(native.probeCalls, 1);
+        expect(signer.busy, isTrue);
+        expect(app.canAttemptRecovery, isFalse);
+        app.inspectProtection();
+        expect(native.probeCalls, 1);
+      } finally {
+        probe.complete(observed);
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(signer.busy, isFalse);
+      expect(app.selectedProfile, RecoveryProfile.androidStrongBox);
+      expect(app.canAttemptRecovery, isTrue);
+    },
+  );
 
   test(
     'bootstrap routes only structurally valid empty or locked inventory',

@@ -113,8 +113,7 @@ void main() {
       vault.profile = null;
       await app.refreshInventory();
       app.begin();
-      app.inspectProtection();
-      await app.runCapabilityProbe();
+      await app.inspectProtection();
       app.openPhraseView();
       expect(app.stage, AppStage.protection);
       vault.state = VaultState.locked;

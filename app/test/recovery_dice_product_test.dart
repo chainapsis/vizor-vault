@@ -40,8 +40,7 @@ void main() {
     addTearDown(signer.dispose);
     await app.refreshInventory();
     app.begin();
-    app.inspectProtection();
-    await app.runCapabilityProbe();
+    await app.inspectProtection();
     expect(app.canAttemptRecovery, isTrue);
     final materialApp = MaterialApp(
       debugShowCheckedModeBanner: false,

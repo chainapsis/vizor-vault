@@ -122,8 +122,7 @@ class RetirementRig {
 
   Future<void> prepare() async {
     app.begin();
-    app.inspectProtection();
-    await app.runCapabilityProbe();
+    await app.inspectProtection();
   }
 
   Future<void> dispose() async {

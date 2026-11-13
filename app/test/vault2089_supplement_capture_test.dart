@@ -291,8 +291,7 @@ Future<void> _setupFailure(
     await app.beginRestore();
   } else {
     app.begin();
-    app.inspectProtection();
-    await app.runCapabilityProbe();
+    await app.inspectProtection();
     await app.launchRecovery(mode);
   }
   expect(recovery.calls.single.$1, mode);

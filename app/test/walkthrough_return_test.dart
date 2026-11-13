@@ -43,8 +43,7 @@ void main() {
     expect(find.byType(WelcomeScreen), findsOneWidget);
     // Restore/setup can launch a native modal before the next Flutter frame.
     app.begin();
-    app.inspectProtection();
-    await app.runCapabilityProbe();
+    await app.inspectProtection();
     recovery.onLaunch = () async {
       vault
         ..state = VaultState.locked

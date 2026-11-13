@@ -71,8 +71,7 @@ void main() {
   Future<void> prepareSetup() async {
     await app.refreshInventory();
     app.begin();
-    app.inspectProtection();
-    await app.runCapabilityProbe();
+    await app.inspectProtection();
     expect(app.selectedProfile, RecoveryProfile.androidStrongBox);
     expect(app.canAttemptRecovery, isTrue);
   }
@@ -449,7 +448,7 @@ void main() {
       await app.runCapabilityProbe();
       app.selectedProfile = null;
 
-      app.inspectProtection();
+      await app.inspectProtection();
 
       expect(app.stage, AppStage.protection);
       expect(app.selectedProfile, RecoveryProfile.androidStrongBox);
