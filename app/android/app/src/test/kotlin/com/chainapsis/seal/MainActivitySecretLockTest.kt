@@ -100,6 +100,24 @@ class MainActivitySecretLockTest {
         assertNull(overlay.parent)
     }
 
+    @Test fun explicitPhraseBackAndProgrammaticCloseKeepDistinctCancellationOrigins() {
+        for (user in listOf(false, true)) {
+            val f = Fixture()
+            var result: Result<Unit>? = null
+            val overlay = AndroidPhraseOverlay(f.activity, "public-phrase-origin", f.coordinator, { true }) {
+                result = it
+            }
+            f.parent.addView(overlay)
+            if (user) descendants(overlay).single { it.contentDescription == "Cancel" }.performClick()
+            else overlay.close()
+            f.scheduler.drain()
+            val failure = result!!.exceptionOrNull() as VaultFailure
+            assertEquals(VaultFailureCode.CANCELLED, failure.code)
+            assertEquals(user, failure.cancelledByUser)
+            assertNull(overlay.parent)
+        }
+    }
+
     @Test fun screenOffRetiresSelectedContextEvenWithoutAnActiveCredentialTicket() {
         val f = Fixture()
         assertFalse(f.coordinator.isBusy)

@@ -394,6 +394,34 @@ class WalletPasscodeTerminalTest {
         }
     }
 
+    @Test fun pinBackMarksOnlyAnExplicitUserCancellation() {
+        for (user in listOf(false, true)) {
+            val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+            val activity = controller.get()
+            val root = FrameLayout(activity)
+            activity.setContentView(root)
+            var terminal: Result<ByteArray?>? = null
+            val overlay = WalletPasscodeOverlay(activity, WalletPasscodePurpose.REAUTHORIZE,
+                attempt = { _, _ -> error("Back must not attempt authorization") },
+                cancelAccepted = { it(Result.success(Unit)) }, completed = { terminal = it })
+            try {
+                overlay.present(root)
+                if (user) descendants(overlay).single {
+                    it.contentDescription == activity.getString(R.string.native_cancel)
+                }.performClick() else overlay.close()
+                shadowOf(Looper.getMainLooper()).idle()
+                val failure = terminal!!.exceptionOrNull() as VaultFailure
+                assertEquals(VaultFailureCode.CANCELLED, failure.code)
+                assertEquals(user, failure.cancelledByUser)
+                assertNull(overlay.parent)
+            } finally {
+                overlay.close()
+                shadowOf(Looper.getMainLooper()).idle()
+                controller.pause().stop().destroy()
+            }
+        }
+    }
+
     @Test fun cancelledDeniedAndExpiredActionsCloseInsteadOfOfferingAnOsAuthenticationRetry() {
         for (code in listOf(VaultFailureCode.CANCELLED, VaultFailureCode.DENIED, VaultFailureCode.EXPIRED)) {
             val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()

@@ -20,6 +20,7 @@ internal class VaultFailure(
     val code: VaultFailureCode,
     val diagnostic: VaultCryptoDiagnostic? = null,
     val waitMs: Long = 0,
+    val cancelledByUser: Boolean = false,
 ) : Exception(code.name)
 
 internal enum class AndroidVaultProfile(val wireId: String, val tag: Byte, val keyLevel: Int) {

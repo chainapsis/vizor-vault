@@ -88,11 +88,11 @@ private class TestWalletPasscodePresenter : WalletPasscodePresenter {
 
     fun captureAttempt() = checkNotNull(attempt)
 
-    fun fail(code: VaultFailureCode) {
+    fun fail(code: VaultFailureCode, cancelledByUser: Boolean = false) {
         val currentCompletion = checkNotNull(completed)
         attempt = null
         completed = null
-        currentCompletion(Result.failure(VaultFailure(code)))
+        currentCompletion(Result.failure(VaultFailure(code, cancelledByUser = cancelledByUser)))
     }
 
     val pending get() = attempt != null
@@ -1330,6 +1330,20 @@ class VaultCoordinatorTest {
 
 
 
+
+    @Test fun phrasePinCancellationOriginSurvivesCoordinatorRetirement() {
+        for (user in listOf(false, true)) {
+            val f = fixture(); f.existingVault()
+            phrase(f); f.scheduler.drain()
+            f.passcodePresenter.fail(VaultFailureCode.CANCELLED, cancelledByUser = user)
+            f.scheduler.drain()
+            val failure = f.results.single().exceptionOrNull() as VaultFailure
+            assertEquals(VaultFailureCode.CANCELLED, failure.code)
+            assertEquals(user, failure.cancelledByUser)
+            assertFalse(f.coordinator.isBusy)
+            assertTrue(f.native.phrasePackets.isEmpty())
+        }
+    }
 
     @Test fun phraseBackgroundAndThrowingReceiverEraseDeliveredWords() {
         for (throwing in listOf(false, true)) {

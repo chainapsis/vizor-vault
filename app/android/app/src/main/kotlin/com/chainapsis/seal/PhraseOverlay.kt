@@ -83,7 +83,7 @@ internal class AndroidPhraseOverlay(
         content.addView(dock, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         header.addView(NativeVizorHeader(context, null,
-            nativeSecretWordClose(context, resources.getString(R.string.native_cancel), ground, heading) { close() }))
+            nativeSecretWordClose(context, resources.getString(R.string.native_cancel), ground, heading) { cancelByUser() }))
         dock.visibility = View.GONE
     }
 
@@ -117,6 +117,10 @@ internal class AndroidPhraseOverlay(
     }
 
     override fun close() = close(null)
+
+    fun cancelByUser() = finish(Result.failure(VaultFailure(
+        VaultFailureCode.CANCELLED, cancelledByUser = true,
+    )))
 
     fun close(afterCleanup: ((Result<Unit>) -> Unit)?) {
         check(Looper.myLooper() == Looper.getMainLooper())

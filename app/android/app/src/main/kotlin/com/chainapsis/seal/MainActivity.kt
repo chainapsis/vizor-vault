@@ -1361,7 +1361,7 @@ open class MainActivity : FlutterActivity() {
             presented = overlay
             phraseOverlay = overlay
             overlay.present(findViewById(android.R.id.content))
-            if (phraseOverlay === overlay && Build.VERSION.SDK_INT >= 33) phraseBack = RecoveryBack.register(this) { overlay.close() }
+            if (phraseOverlay === overlay && Build.VERSION.SDK_INT >= 33) phraseBack = RecoveryBack.register(this) { overlay.cancelByUser() }
         } catch (error: Exception) {
             presentationFailure = Result.failure(VaultFailure(AndroidVaultStore.failureCode(error)))
             if (presented != null) presented.close { cleanup ->
@@ -1440,7 +1440,7 @@ open class MainActivity : FlutterActivity() {
         if (passcodeAttemptBlocksBack()) return
         walletFlow?.let { handleWalletFlowBack(it); return }
         passphraseOverlay?.let { it.close(); return }
-        phraseOverlay?.let { it.close(); return }
+        phraseOverlay?.let { it.cancelByUser(); return }
         val overlay = recoveryOverlay
         if (overlay != null) overlay.close() else super.onBackPressed()
     }
@@ -1869,14 +1869,7 @@ open class MainActivity : FlutterActivity() {
                     "launchPhraseView" -> {
                         val id = VaultReviewScanRequest.parse(call.arguments)
                         if (id == null) result.error("invalid_argument", "Invalid phrase viewing request.", null)
-                        else presentPhrase(id) { outcome ->
-                            val failure = outcome.exceptionOrNull() as? VaultFailure
-                            when {
-                                outcome.isSuccess -> result.success(mapOf("version" to 1, "id" to id, "status" to "closed"))
-                                failure?.code == VaultFailureCode.CANCELLED -> result.success(mapOf("version" to 1, "id" to id, "status" to "cancelled"))
-                                else -> result.error("vault_${(failure?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT)}", "Phrase viewing did not complete.", null)
-                            }
-                        }
+                        else presentPhrase(id) { outcome -> deliverPhraseViewResult(id, outcome, result) }
                     }
                     "cancelPhraseView" -> {
                         val id = VaultReviewScanRequest.parse(call.arguments)

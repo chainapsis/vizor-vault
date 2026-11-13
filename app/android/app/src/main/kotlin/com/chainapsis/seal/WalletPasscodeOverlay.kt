@@ -77,6 +77,7 @@ internal class WalletPasscodeOverlay(
     private var first: ByteArray? = null
     private var active = true
     private var running = false
+    private var cancelledByUser = false
     val blocksUserBack: Boolean get() = running
     private var setupControl: Button? = null
     private var presentedCount = 0
@@ -556,7 +557,10 @@ internal class WalletPasscodeOverlay(
             refreshIndicators()
             updateTitle()
             enableKeys(true)
-        } else close()
+        } else {
+            cancelledByUser = true
+            close()
+        }
     }
 
     fun showFeedback(failure: VaultFailure) {
@@ -641,7 +645,9 @@ internal class WalletPasscodeOverlay(
         cancelAccepted { cleanup ->
             handler.post {
                 finish(
-                    if (cleanup.isSuccess) Result.failure(VaultFailure(VaultFailureCode.CANCELLED)) else Result.failure(
+                    if (cleanup.isSuccess) Result.failure(VaultFailure(
+                        VaultFailureCode.CANCELLED, cancelledByUser = cancelledByUser,
+                    )) else Result.failure(
                         VaultFailure(VaultFailureCode.STORAGE)
                     )
                 )
