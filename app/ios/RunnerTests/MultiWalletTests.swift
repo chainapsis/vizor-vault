@@ -2,6 +2,7 @@ import XCTest
 import LocalAuthentication
 import Security
 import UIKit
+import Vision
 #if VAULT_NATIVE_POLISH_CAPTURE
 import Flutter
 #endif
@@ -676,6 +677,78 @@ final class MultiWalletTests: XCTestCase {
 
   private func descendants(_ view: UIView) -> [UIView] {
     [view] + view.subviews.flatMap(descendants)
+  }
+
+  private func recognizedPublicText(in view: UIView) throws -> String {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 3
+    let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
+      view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
+    }
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.usesLanguageCorrection = false
+    try VNImageRequestHandler(cgImage: try XCTUnwrap(image.cgImage)).perform([request])
+    return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+      .joined(separator: " ")
+  }
+
+  func testCompactAccessibilityPINHeaderRendersEveryPublicTitleOnOneLine() {
+    onMain {
+      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }!
+      let previous = scene.windows.first { $0.isKeyWindow }
+      defer { previous?.makeKey() }
+
+      for style in [UIUserInterfaceStyle.light, .dark] {
+        for purpose in [IOSWalletPINPurpose.unlock, .set, .delete] {
+          let window = UIWindow(windowScene: scene)
+          window.overrideUserInterfaceStyle = style
+          let presenter = UIViewController()
+          presenter.view.backgroundColor = IOSRecoveryStyle.ground
+          window.rootViewController = presenter
+          window.makeKeyAndVisible()
+
+          let controller = IOSWalletPINViewController(
+            purpose: purpose, walletName: "Public fixture wallet", completion: { _ in })
+          controller.overrideUserInterfaceStyle = style
+          controller.testDisplaySafety = { true }
+          if #available(iOS 17.0, *) {
+            controller.traitOverrides.preferredContentSizeCategory =
+              .accessibilityExtraExtraExtraLarge
+          }
+          presenter.present(controller, animated: false)
+          RunLoop.main.run(until: Date().addingTimeInterval(
+            IOSNativeEntryAppearance.duration + 0.12))
+          controller.view.frame = CGRect(x: 0, y: 0, width: 320, height: 568)
+          controller.view.setNeedsLayout()
+          controller.view.layoutIfNeeded()
+
+          let title = descendants(controller.view).compactMap { $0 as? UILabel }
+            .first { $0.text == purpose.title }!
+          let header = controller.testStationaryPhaseChrome[0]
+          XCTAssertEqual(title.numberOfLines, 1)
+          XCTAssertTrue(title.adjustsFontSizeToFitWidth)
+          let unscaledWidth = (purpose.title as NSString).size(
+            withAttributes: [.font: try! XCTUnwrap(title.font)]).width
+          let requiredScale = min(1, title.bounds.width / unscaledWidth)
+          XCTAssertGreaterThanOrEqual(requiredScale + 0.001, title.minimumScaleFactor,
+            "The full public title must fit before UILabel reaches its minimum scale")
+          do {
+            let recognized = try recognizedPublicText(in: header)
+            XCTAssertTrue(recognized.localizedCaseInsensitiveContains(purpose.title),
+              "Rendered compact header was '\(recognized)', expected '\(purpose.title)'")
+          } catch {
+            XCTFail("Could not OCR the rendered compact header: \(error)")
+          }
+
+          controller.interrupt()
+          RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+          window.isHidden = true
+          window.rootViewController = nil
+        }
+      }
+    }
   }
 
   func testColdUnlockControllerRegistersFontsBeforeConstructingLabels() {
@@ -4610,6 +4683,8 @@ final class MultiWalletTests: XCTestCase {
               style: .dark, category: .large),
       Profile(name: "compact200", size: CGSize(width: 320, height: 568),
               style: .light, category: .accessibilityExtraExtraExtraLarge),
+      Profile(name: "compact200-dark", size: CGSize(width: 320, height: 568),
+              style: .dark, category: .accessibilityExtraExtraExtraLarge),
     ]
     let states = [
       State(name: "set", purpose: .set, walletName: nil, feedback: .none),

@@ -163,6 +163,10 @@ final class IOSWalletPINViewController: UIViewController {
     back.heightAnchor.constraint(equalToConstant: 44).isActive = true
     titleLabel.textAlignment = .center
     titleLabel.textColor = IOSRecoveryStyle.secondary
+    titleLabel.numberOfLines = 1
+    titleLabel.adjustsFontSizeToFitWidth = true
+    titleLabel.minimumScaleFactor = 0.5
+    titleLabel.lineBreakMode = .byClipping
     let leading = UIView()
     leading.widthAnchor.constraint(equalToConstant: 44).isActive = true
     leading.heightAnchor.constraint(equalToConstant: 44).isActive = true
