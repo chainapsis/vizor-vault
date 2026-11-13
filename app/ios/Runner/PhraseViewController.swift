@@ -209,7 +209,6 @@ final class IOSPhraseViewController: UIViewController {
     precondition(Thread.isMainThread)
     if completion == nil, let cleanupResult { afterCleanup?(cleanupResult); return }
     if let afterCleanup { closeWaiters.append(afterCleanup) }
-    cancelledByUser = true
     finish(.failure(.cancelled))
   }
   func selectedPINCancelledByUser() {

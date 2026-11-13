@@ -5131,7 +5131,10 @@ final class VaultTests: XCTestCase {
         }
         controller.setTestCapture { .safe }
         controller.testScreenFocus = { _ in
-          if deliberate { controller.close() }
+          if deliberate {
+            controller.selectedPINCancelledByUser()
+            controller.close()
+          }
           else { presenter.dismiss(animated: false) }
         }
         presenter.present(controller, animated: false)
@@ -5706,11 +5709,13 @@ final class VaultTests: XCTestCase {
       bridge.didBecomeActive()
       messenger.call("launchPhraseView", arguments: ["version": true, "id": id]) { XCTAssertEqual(($0 as? FlutterError)?.code, "invalid_argument") }
       messenger.call("launchPhraseView", arguments: ["version": 1, "id": id]) { response in
-        let cancelled = response as? [String: Any]
-        XCTAssertEqual(Set(cancelled?.keys.map { $0 } ?? []), ["version", "id", "status"])
-        XCTAssertEqual(cancelled?["version"] as? Int, 1)
-        XCTAssertEqual(cancelled?["id"] as? String, id)
-        XCTAssertEqual(cancelled?["status"] as? String, "cancelled")
+        let error = response as? FlutterError
+        XCTAssertEqual(error?.code, "vault_cancelled")
+        let details = error?.details as? [String: Any]
+        XCTAssertEqual(Set(details?.keys.map { $0 } ?? []), ["version", "phase", "reason"])
+        XCTAssertEqual(details?["version"] as? Int, 1)
+        XCTAssertEqual(details?["phase"] as? String, "phrase-presentation")
+        XCTAssertEqual(details?["reason"] as? String, "cancelled")
         XCTAssertNil(presenter.presentedViewController); XCTAssertFalse(bridge.hasPrivatePresentation); XCTAssertFalse(coordinator.isBusy)
         closed.fulfill()
       }
@@ -9262,6 +9267,37 @@ final class VaultTests: XCTestCase {
       ["version": 1, "id": context.id]) as? [String: Any]
     XCTAssertEqual(closed?["status"] as? String, "closed")
     wait(for: [replied], timeout: 8)
+    XCTAssertEqual((response as? FlutterError)?.code, "vault_cancelled")
+    XCTAssertFalse(context.bridge.hasPhrasePresentation)
+    XCTAssertFalse(context.coordinator.isBusy)
+    XCTAssertEqual(context.sessions.cancellations, 1)
+  }
+
+  func testBridgePhrasePINBackReturnsNormalUserCancellation() throws {
+    let context = try preparedBridgePhrase()
+    defer { closeBridgePhrase(context) }
+    let replied = expectation(description: "native PIN Back returns normal user cancellation")
+    var response: Any?
+    let setupReads = context.keychain.readPolicies.count
+    onMain {
+      context.messenger.call(
+        "launchPhraseView", arguments: ["version": 1, "id": context.id]
+      ) {
+        response = $0
+        replied.fulfill()
+      }
+    }
+    waitForWalletPIN(in: context.presenter)
+    onMain {
+      let controller = presentedWalletPIN(in: context.presenter)
+      let back = NativeRecoveryTestUI.descendants(controller!.view)
+        .compactMap { $0 as? UIButton }
+        .first { $0.accessibilityIdentifier == "native.wallet.pin.back" }
+      XCTAssertNotNil(back)
+      XCTAssertTrue(back?.isEnabled == true)
+      back?.sendActions(for: .touchUpInside)
+    }
+    wait(for: [replied], timeout: 8)
     let cancelled = response as? [String: Any]
     XCTAssertEqual(Set(cancelled?.keys.map { $0 } ?? []), ["version", "id", "status"])
     XCTAssertEqual(cancelled?["version"] as? Int, 1)
@@ -9269,7 +9305,10 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(cancelled?["status"] as? String, "cancelled")
     XCTAssertFalse(context.bridge.hasPhrasePresentation)
     XCTAssertFalse(context.coordinator.isBusy)
+    XCTAssertEqual(context.sessions.phraseWrites, 0)
     XCTAssertEqual(context.sessions.cancellations, 1)
+    XCTAssertEqual(context.keychain.readPolicies.count, setupReads,
+      "Back before PIN submission must not attempt selected authorization")
   }
 
   func testBridgePhrasePINActualBackgroundClosesPresentationAndOwnerTogether() throws {
