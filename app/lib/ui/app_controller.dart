@@ -345,9 +345,8 @@ class AppController extends ChangeNotifier {
               _pendingRetirementFrame = event;
               _lastNativeWalletRetirement = event.epoch;
               if (event.forAddition) {
-                if ((!_additionTransferInFlight &&
-                        _walletEntryState != WalletEntryState.adding) ||
-                    !_active) {
+                if (!_additionTransferInFlight &&
+                    _walletEntryState != WalletEntryState.adding) {
                   _pendingRetirementFrame = null;
                   event.acknowledgeFrame(rendered: false);
                   return;
@@ -1281,7 +1280,9 @@ class AppController extends ChangeNotifier {
   Future<void> closeWalletFull() async {
     if (_disposed ||
         !_active ||
-        busy ||
+        (busy &&
+            !(_walletEntryState == WalletEntryState.adding &&
+                _privateOwner.isIdle)) ||
         (stage != AppStage.walletFull &&
             !(stage == AppStage.welcome && hasWalletAdditionRoute))) {
       return;

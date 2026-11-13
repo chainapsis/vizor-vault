@@ -70,7 +70,8 @@ Future<(Future<void>, VoidCallback)> retiredChildCleanup(
 }
 
 class RetirementRig {
-  RetirementRig() {
+  RetirementRig({CustodyObservationNative? native}) {
+    signer = VaultController(native ?? CustodyObservationNative());
     request.installChannel();
     app = AppController(
       signer,
@@ -90,7 +91,7 @@ class RetirementRig {
       addressCameraService: RequestCamera(),
     );
   }
-  final signer = VaultController(CustodyObservationNative());
+  late final VaultController signer;
   final vault = MemoryVaultService(
     state: VaultState.locked,
     profile: 'android-strongbox',

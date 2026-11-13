@@ -19,6 +19,7 @@ import 'package:vault/ui/app_controller.dart';
 import 'retirement_controller_test.dart' show RetirementRig, settle;
 import 'account_service_test.dart' show fixture;
 import 'support/address_fakes.dart' show addressResult;
+import 'support/custody_fakes.dart' show CustodyObservationNative;
 
 VaultInventory occupied() => VaultInventory.fromNative({
   'version': 1,
@@ -429,6 +430,58 @@ void main() {
     await settle();
     expect(rig.app.recoveryPresentationCovered, isFalse);
     expect(rig.app.stage, AppStage.storageBlocked);
+    expect(rig.vault.walletLocks, 1);
+  });
+
+  test(
+    'inactive native addition event still ACKs the safe failed-transfer frame',
+    () async {
+      await rig.app.refreshInventory();
+      await rig.app.addWallet();
+      final transfer = Completer<WalletAdditionResult>();
+      rig.vault.onBeginAddition = () => transfer.future;
+      final starting = rig.app.begin();
+      await settle();
+      rig.app.onLifecycle(AppLifecycleState.inactive);
+      final event = rig.walletSelections.retire(1, forAddition: true);
+      transfer.completeError(const NativeFailure('vault_inactive'));
+      await starting;
+      rig.app.acknowledgeRetiredWalletFrame(rig.app.walletPresentationEpoch);
+      expect(
+        await event.rendered,
+        isTrue,
+        reason: 'false ACK would strand the native cover',
+      );
+      expect(rig.app.walletEntryState, WalletEntryState.closed);
+      expect(rig.app.recoveryPresentationCovered, isFalse);
+    },
+  );
+
+  test('leaving Restore while its cancelled probe is pending revokes setup without waiting', () async {
+    final native = CustodyObservationNative();
+    final response = await native.probe();
+    final probe = Completer<Map<String, dynamic>>();
+    native.onProbe = () => probe.future;
+    await rig.dispose();
+    rig = RetirementRig(native: native);
+    await rig.app.refreshInventory();
+    await rig.app.addWallet();
+    rig.vault.onEntry = () async => const VaultEntryCancelled();
+    final restoring = rig.app.beginRestore();
+    await settle();
+    await settle();
+    expect(rig.app.stage, AppStage.protection);
+    await rig.app.goBack();
+    expect(rig.app.stage, AppStage.welcome);
+    await rig.app.goBack();
+    final stageAfterBack = rig.app.stage;
+    probe.complete(response);
+    await restoring;
+    await settle();
+    expect(stageAfterBack, AppStage.storageBlocked);
+    expect(rig.app.stage, AppStage.storageBlocked);
+    expect(rig.app.walletEntryState, WalletEntryState.closed);
+    expect(rig.recovery.calls, isEmpty);
     expect(rig.vault.walletLocks, 1);
   });
 

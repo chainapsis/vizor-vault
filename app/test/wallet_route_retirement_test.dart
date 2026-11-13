@@ -232,6 +232,40 @@ void main() {
     },
   );
 
+  for (final protection in [false, true]) {
+    testWidgets(
+      'Android system Back leaves every prepared addition stage without retaining setup $protection',
+      (tester) async {
+        final rig = RetirementRig();
+        addTearDown(rig.dispose);
+        await rig.app.refreshInventory();
+        await rig.app.addWallet();
+        await rig.app.begin();
+        if (protection) await rig.app.inspectProtection();
+        rig.vault.onEntry = () async => const VaultEntryCancelled();
+        await tester.pumpWidget(
+          MaterialApp(home: ProductShell(controller: rig.app)),
+        );
+        await tester.pumpAndSettle();
+        if (protection) {
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          expect(rig.app.stage, AppStage.checklist);
+        }
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(rig.app.stage, AppStage.welcome);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(rig.app.stage, AppStage.storageBlocked);
+        expect(rig.app.walletEntryState, WalletEntryState.closed);
+        expect(rig.vault.walletAdditions, 1);
+        expect(rig.vault.walletLocks, 1);
+        expect(rig.recovery.calls, isEmpty);
+      },
+    );
+  }
+
   testWidgets(
     'retirement ACK waits for the new closed-wallet frame, even with reduced motion',
     (tester) async {
