@@ -30,6 +30,8 @@ const HARDENED: u32 = 1 << 31;
 
 fn fixed_account_pubkey_encoding(encoded: Vec<u8>) -> [u8; 65] {
     encoded.try_into().unwrap_or_else(|_| {
+        // Value-free production output principle: KeystoneHQ/keystone3-firmware 3.2.0,
+        // commit 3690bf1f, src/main.c:130-138; no external code reused.
         // A serializer contract failure must not format its public viewing-key bytes.
         panic!("transparent account public keys have a fixed encoding")
     })

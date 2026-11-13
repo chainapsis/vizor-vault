@@ -14,6 +14,8 @@ final class VaultErrorHandlers {
   final FlutterExceptionHandler debugReporter;
 
   void framework(FlutterErrorDetails details) {
+    // Value-free production output: KeystoneHQ/keystone3-firmware 3.2.0,
+    // commit 3690bf1f, src/main.c:130-138; principle only, no code reused.
     // Do not stringify either the error or stack in a production process.
     if (!release) debugReporter(details);
   }

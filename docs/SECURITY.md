@@ -538,3 +538,27 @@ filtering still admits services that declare themselves accessibility tools.
 Screen observers, spoken output and a compromised OS remain residual risks;
 the app neither detects nor blocks accessibility services. The native keys retain
 the existing [Android sensitive-data marking](https://developer.android.com/reference/android/view/View#setAccessibilityDataSensitive(int)).
+
+
+## Referenced external design principles
+
+Only the following principles were referenced; no external implementation or
+user-facing copy was incorporated.
+
+- **Interrupted-write recovery before normal use.** KeystoneHQ/
+  `keystone3-firmware` 3.2.0, commit `3690bf1f`,
+  [`src/main.c:83–86`](https://github.com/KeystoneHQ/keystone3-firmware/blob/3690bf1f/src/main.c#L83-L86)
+  and [`src/managers/account_manager.c:755–799`](https://github.com/KeystoneHQ/keystone3-firmware/blob/3690bf1f/src/managers/account_manager.c#L755-L799).
+  Vault uses this principle only to inspect and retire app-owned abandoned
+  `.wallet-<UUID>.tmp` files under its existing writer lock. It does not adopt
+  Keystone's account wipe, secure-element journal or passcode policy. Committed
+  records are excluded, uncertain inspection fails closed, and unlinking does
+  not establish flash-level erasure.
+- **Value-free production failure output.** KeystoneHQ/
+  `keystone3-firmware` 3.2.0, commit `3690bf1f`,
+  [`src/main.c:130–138`](https://github.com/KeystoneHQ/keystone3-firmware/blob/3690bf1f/src/main.c#L130-L138).
+  Vault independently implements fixed public-key panic text and suppresses
+  value-bearing Flutter framework/root-isolate error reporting in release mode.
+  Only the output constraint was adopted, not the firmware's UART substitution
+  technique. Debug reporting remains available; this does not cover all upstream
+  native crash machinery, OS-managed buffers or a compromised process.
