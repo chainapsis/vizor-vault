@@ -325,7 +325,11 @@ final class IOSWalletFiles {
         let inspected = fstat(fd, &expected) == 0 && validAbandonedTemporary(expected)
         Darwin.close(fd)
         guard inspected else { throw IOSVaultFailure.storage }
-        try verifyProtection(location)
+        // A crash can leave this create-only file before protection and backup
+        // attributes are applied. Its no-follow descriptor metadata and the
+        // matching link/inode checks below are the deletion authority; missing
+        // per-file protection must not turn a healthy current document corrupt.
+        try? verifyProtection(location)
         var current = stat()
         guard lstat(location.path, &current) == 0,
               validAbandonedTemporary(current),
