@@ -9,6 +9,7 @@ final class AccountAvatarController extends ChangeNotifier {
   final bool Function() canUse;
   AccountAvatar? _value;
   bool _available = false,
+      _presentationSettled = false,
       _replacementRequired = false,
       _loading = false,
       _saving = false,
@@ -27,6 +28,8 @@ final class AccountAvatarController extends ChangeNotifier {
           (_store as SelectedAvatarStore).canBindSelection);
   int get contextVersion => _contextVersion;
   AccountAvatar? get value => available ? _value : null;
+  bool get presentationReady => allowed && _presentationSettled;
+  AccountAvatar? get presentationValue => presentationReady ? _value : null;
 
   void invalidate({bool preservePresentation = false}) {
     ++_loadEpoch;
@@ -34,6 +37,7 @@ final class AccountAvatarController extends ChangeNotifier {
     if (!preservePresentation) {
       _value = null;
       _available = false;
+      _presentationSettled = false;
     }
     _replacementRequired = false;
     _loading = false;
@@ -55,11 +59,12 @@ final class AccountAvatarController extends ChangeNotifier {
       if (!_current(version) || epoch != _loadEpoch) return;
       _value = loaded;
       _available = true;
+      _presentationSettled = true;
       _replacementRequired = false;
     } on NativeFailure catch (failure) {
       if (_current(version) && epoch == _loadEpoch) {
-        _value = null;
         _available = false;
+        _presentationSettled = true;
         // Keep the failed read distinct from an acknowledged null. A guarded
         // public-metadata storage failure may only be replaced by a new,
         // explicit selection and successful native write acknowledgement.
@@ -70,8 +75,8 @@ final class AccountAvatarController extends ChangeNotifier {
       }
     } catch (_) {
       if (_current(version) && epoch == _loadEpoch) {
-        _value = null;
         _available = false;
+        _presentationSettled = true;
         _replacementRequired = false;
       }
     } finally {
@@ -116,6 +121,7 @@ final class AccountAvatarController extends ChangeNotifier {
       if (!_current(version)) throw const NativeFailure('vault_inactive');
       _value = avatar;
       _available = true;
+      _presentationSettled = true;
       _replacementRequired = false;
       _notify();
     } finally {

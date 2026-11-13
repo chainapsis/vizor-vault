@@ -1498,9 +1498,7 @@ class HomeScreen extends StatelessWidget {
                       dimension: 32,
                       child: controller.homeAvatarReady
                           ? AccountAvatarImage(
-                              avatar: showBadge
-                                  ? null
-                                  : controller.accountAvatar,
+                              avatar: showBadge ? null : controller.homeAvatar,
                               size: 32,
                             )
                           : null,

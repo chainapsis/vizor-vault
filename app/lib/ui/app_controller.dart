@@ -892,9 +892,14 @@ class AppController extends ChangeNotifier {
   String? get homeAccountLabel => _hasRetainedHomePresentation
       ? _homePresentationName!.homeLabel
       : hasViewingContext && (hasPassphraseWallet || _homePresentationSettled)
-      ? accountDisplayName.homeLabel
+      ? (hasPassphraseWallet
+                ? AccountDisplayName.defaultAccount0
+                : accountNames.value)
+            .homeLabel
       : null;
-  bool get homeAvatarReady => hasPassphraseWallet || accountAvatars.available;
+  bool get homeAvatarReady =>
+      hasPassphraseWallet || accountAvatars.presentationReady;
+  AccountAvatar? get homeAvatar => accountAvatars.presentationValue;
   String? get signingAccountLabel =>
       hasViewingContext ? accountDisplayName.signingLabel : null;
   int get setupCompletionSerial => _setupCompletionSerial;
@@ -1882,10 +1887,12 @@ class AppController extends ChangeNotifier {
       );
     }
     accountAvatars.invalidate(preservePresentation: preserveAvatarPresentation);
-    if (!preserveHomePresentation) _clearHomePresentation();
+    if (!preserveHomePresentation) {
+      _clearHomePresentation();
+      _homePresentationSettled = false;
+    }
     ++_accountNameEpoch;
     _accountNameAvailable = false;
-    _homePresentationSettled = false;
     setupMetadata = null;
     setupMetadataKnown = false;
     if (notify && !_disposed) notifyListeners();
@@ -1953,8 +1960,13 @@ class AppController extends ChangeNotifier {
   }
 
   void _accountNameMutationFailed() {
-    _clearHomePresentation();
-    _invalidateAccountName(notify: true);
+    // A missing write ACK revokes edit/read admission, not the last confirmed
+    // same-wallet Home paint. A fresh read settles the actual stored result.
+    _invalidateAccountName(
+      notify: true,
+      preserveHomePresentation: true,
+      preserveAvatarPresentation: true,
+    );
   }
 
   Future<void> _refreshWalletContext() async {
@@ -2557,7 +2569,10 @@ class AppController extends ChangeNotifier {
         );
       }
       _backgrounded |= actualBackground;
-      _invalidateAccountName(preserveHomePresentation: !actualBackground);
+      _invalidateAccountName(
+        preserveHomePresentation: !actualBackground,
+        preserveAvatarPresentation: !actualBackground,
+      );
       if (actualBackground) _retireWalletForBackground();
     }
     if (state == AppLifecycleState.resumed && _restartAfterBackground) {
@@ -3429,6 +3444,13 @@ class AppController extends ChangeNotifier {
       });
       _blockAfterCleanup();
       notifyListeners();
+    }
+    if (stage == AppStage.shell && hasLockedVault) {
+      if (_pendingInventory != null) {
+        await _drainInventory();
+      } else {
+        await _loadPresentationForVerifiedVault();
+      }
     }
   }
 

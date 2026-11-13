@@ -431,34 +431,29 @@ void main() {
     expect(app.homeAccountLabel, 'Main');
   });
 
-  test(
-    'unknown write outcome hides the old committed alias until reread',
-    () async {
-      await app.refreshInventory();
-      expect(app.accountNameAvailable, isTrue);
+  test('unknown write outcome retains Home paint but requires a fresh Settings read', () async {
+    await app.refreshInventory();
+    expect(app.accountNameAvailable, isTrue);
 
-      names.onSave = (name) async {
-        names.stored = name;
-        throw const NativeFailure('presentation_unavailable');
-      };
-      await expectLater(
-        app.accountNames.saveLocalInput('Native may have applied this'),
-        throwsA(isA<NativeFailure>()),
-      );
+    names.onSave = (name) async {
+      names.stored = name;
+      throw const NativeFailure('presentation_unavailable');
+    };
+    await expectLater(
+      app.accountNames.saveLocalInput('Native may have applied this'),
+      throwsA(isA<NativeFailure>()),
+    );
 
-      expect(app.accountNames.value.customLabel, 'Main');
-      expect(app.accountNameAvailable, isFalse);
-      expect(app.homeAccountLabel, isNull);
+    expect(app.accountNames.value.customLabel, 'Main');
+    expect(app.accountNameAvailable, isFalse);
+    expect(app.homeAccountLabel, 'Main');
+    expect(app.homeAvatarReady, isTrue);
 
-      names.onSave = null;
-      await app.refreshAccountName();
-      expect(app.accountNameAvailable, isTrue);
-      expect(
-        app.accountDisplayName.customLabel,
-        'Native may have applied this',
-      );
-    },
-  );
+    names.onSave = null;
+    await app.refreshAccountName();
+    expect(app.accountNameAvailable, isTrue);
+    expect(app.accountDisplayName.customLabel, 'Native may have applied this');
+  });
 
   test(
     'inventory failure stops presenting a previously verified alias',
@@ -527,6 +522,86 @@ void main() {
       expect(names.loads, 2);
     },
   );
+
+  test(
+    'guide retirement cancellation restores the confirmed Home identity',
+    () async {
+      avatars.stored = AccountAvatar.profile03;
+      await app.refreshInventory();
+      app.openRecoveryGuide();
+      app.openRetirement();
+      await app.closeRetirement();
+      expect(app.stage, AppStage.recoveryGuide);
+      await app.closeRecoveryGuide();
+      expect(app.stage, AppStage.shell);
+      expect(app.homeAccountLabel, 'Main');
+      expect(app.homeAvatarReady, isTrue);
+      expect(app.accountAvatar, AccountAvatar.profile03);
+      expect(app.accountNameAvailable, isTrue);
+      expect(vault.walletLocks, 0);
+    },
+  );
+
+  test(
+    'failed same-wallet name reread keeps the confirmed Home name',
+    () async {
+      await app.refreshInventory();
+      names.onLoad = () =>
+          Future.error(const NativeFailure('presentation_unavailable'));
+      await app.refreshAccountName();
+      expect(app.accountNameAvailable, isFalse);
+      expect(app.homeAccountLabel, 'Main');
+    },
+  );
+
+  test(
+    'same-wallet avatar refresh retains Home paint through read failure',
+    () async {
+      avatars.stored = AccountAvatar.profile03;
+      await app.refreshInventory();
+      final next = Completer<AccountAvatar?>();
+      avatars.onLoad = () => next.future;
+      final refresh = app.refreshAccountAvatar();
+      await settleUntil(() => avatars.loads == 2);
+      expect(app.homeAvatarReady, isTrue);
+      expect(app.homeAvatar, AccountAvatar.profile03);
+      next.completeError(const NativeFailure('avatar_unavailable'));
+      await refresh;
+      expect(app.accountAvatars.available, isFalse);
+      expect(app.homeAvatarReady, isTrue);
+      expect(app.homeAvatar, AccountAvatar.profile03);
+      app.onLifecycle(AppLifecycleState.paused);
+      expect(app.homeAvatarReady, isFalse);
+      expect(app.homeAvatar, isNull);
+    },
+  );
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'failed initial image read settles the default Home avatar ${brightness.name}',
+      (tester) async {
+        avatars.onLoad = () =>
+            Future.error(const NativeFailure('avatar_unavailable'));
+        await tester.runAsync(() => app.refreshInventory());
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(brightness),
+            home: HomeScreen(controller: app),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(app.accountAvatars.available, isFalse);
+        expect(app.homeAvatarReady, isTrue);
+        expect(find.byType(AccountAvatarImage), findsOneWidget);
+        expect(
+          tester
+              .widget<AccountAvatarImage>(find.byType(AccountAvatarImage))
+              .avatar,
+          isNull,
+        );
+      },
+    );
+  }
 
   test('VaultApp accepts an injected account display-name store', () {
     final widget = VaultApp(
