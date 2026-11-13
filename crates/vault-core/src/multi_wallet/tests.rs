@@ -72,7 +72,7 @@ fn owned_secret_types_erase_in_place_and_moves_preserve_the_allocation() {
     let mut workspace = Zeroizing::new(vec![Block::new(); 2]);
     workspace[0].as_mut().fill(7);
     workspace.zeroize();
-    // Vec's Zeroize clears then truncates; capacity is erased by the trait's implementation.
+    // Initialized Blocks and spare capacity are erased before the Vec becomes empty.
     assert!(workspace.is_empty());
 }
 
