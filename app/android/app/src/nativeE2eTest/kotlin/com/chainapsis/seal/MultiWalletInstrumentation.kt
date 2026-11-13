@@ -1163,15 +1163,18 @@ class MultiWalletInstrumentation : Instrumentation() {
                 check(Files.isRegularFile(writer.directory.resolve("wallets.bin")))
                 check(Files.isRegularFile(writer.directory.resolve("root.bin")))
             }
-            record("production-recovery-entry-locks-selected-wallet-before-addition") {
+            record("production-occupied-recovery-requires-transferred-setup-authority") {
+                step = "recovery-entry-initial-empty-replacement"
                 val additionDraft = draft()
                 try {
-                    check(finishCreation(additionDraft).isSuccess)
+                    val created = finishCreation(additionDraft)
+                    check(created.isSuccess) { "replacementFailure=${(created.exceptionOrNull() as? VaultFailure)?.code}" }
                 } finally {
                     additionDraft.fill(0)
                 }
+                step = "recovery-entry-selected-before-activity"
                 WalletNative.call(13).use { selected ->
-                    check(selected.outcome == 0)
+                    check(selected.outcome == 0) { "selectedOutcome=${selected.outcome}" }
                 }
                 val activity = startActivitySync(
                     Intent(
@@ -1180,15 +1183,29 @@ class MultiWalletInstrumentation : Instrumentation() {
                     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 ) as E2EMainActivity
                 try {
+                    step = "recovery-entry-unpermitted-activity-call"
+                    var entry: Result<Unit>? = null
                     runOnMainSync {
                         activity.presentRecovery(
                             AndroidRecoverySession.Mode.RESTORE,
                             AndroidVaultProfile.TEE
-                        ) {}
+                        ) { entry = it }
                     }
-                    WalletNative.call(13).use { selected ->
-                        check(selected.outcome == 6)
-                    }
+                    // This Activity has a different fixture store, so its
+                    // unavailable inventory cannot authorize or retire this source.
+                    // Matching occupied presenter admission is covered separately.
+                    step = "recovery-entry-unavailable-inventory-does-not-authorize"
+                    check((entry?.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.UNAVAILABLE)
+                    WalletNative.call(13).use { selected -> check(selected.outcome == 0) }
+                    step = "recovery-entry-real-source-transfer"
+                    WalletNative.beginAdditionTransfer(current = { owner.isCurrent })
+                    WalletNative.call(13).use { selected -> check(selected.outcome == 6) }
+                    WalletNative.claimAdditionRecovery()
+                    val replay = runCatching { WalletNative.claimAdditionRecovery() }
+                    check((replay.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
+                    step = "recovery-entry-lock-revokes-claimed-permission"
+                    WalletNative.lockUntilSettled(current = { owner.isCurrent })
+                    WalletNative.call(18).use { retired -> check(retired.outcome == 6) }
                 } finally {
                     runOnMainSync { activity.finish() }
                     waitForIdleSync()
