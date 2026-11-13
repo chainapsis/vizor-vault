@@ -451,12 +451,12 @@ fn malformed_bytewords_checksum_is_rejected() {
 #[test]
 fn validated_original_encoder_preserves_information_and_rejects_family_confusion() {
     use vault_protocol::{AccountExport, SeedFingerprint};
-    fn with_information(mut body: Vec<u8>) -> Vec<u8> {
+    fn with_information(mut body: Vec<u8>, information_key: u8) -> Vec<u8> {
         assert!(body[0] >= 0xa0 && body[0] < 0xb7);
         body[0] += 1;
         let mut information = minicbor::Encoder::new(Vec::new());
         information
-            .u8(22)
+            .u8(information_key)
             .unwrap()
             .str("future non-authority diagnostic")
             .unwrap();
@@ -472,7 +472,7 @@ fn validated_original_encoder_preserves_information_and_rejects_family_confusion
         )
         .unwrap(),
     );
-    let original = with_information(request.encode().unwrap());
+    let original = with_information(request.encode().unwrap(), 22);
     let decoded = Message::decode_for_ur_type(request.ur_type(), &original).unwrap();
     assert_eq!(decoded, request);
     assert_ne!(decoded.encode().unwrap(), original);
@@ -500,7 +500,9 @@ fn validated_original_encoder_preserves_information_and_rejects_family_confusion
         )
         .unwrap(),
     );
-    let account_original = with_information(account.encode().unwrap());
+    // Account key 22 is now defined wallet-start metadata; use the next
+    // unknown information key to keep testing opaque original preservation.
+    let account_original = with_information(account.encode().unwrap(), 23);
     let mut encoder =
         UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &account_original, 32)
             .unwrap();

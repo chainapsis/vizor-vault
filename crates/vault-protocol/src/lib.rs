@@ -147,6 +147,10 @@ digest_type!(BatchId);
 digest_type!(BatchDigest);
 digest_type!(EffectHash);
 
+/// Mainnet Sapling activation, the minimum accepted wallet-start metadata.
+/// Source: ZIP 205, https://zips.z.cash/zip-0205#sapling-deployment.
+pub const MIN_WALLET_START_HEIGHT: u32 = 419_200;
+
 #[derive(Clone, Debug)]
 pub struct AccountExport {
     pub network: NetworkId,
@@ -155,6 +159,11 @@ pub struct AccountExport {
     pub canonical_ufvk: String,
     pub account_commitment: AccountCommitment,
     pub display_name: Option<String>,
+    /// Optional scan-start hint, outside the UFVK and every binding preimage.
+    /// Meaning only from ZIP 316 0xC0 (zcash/zips PR #1402); this field uses
+    /// a canonical CBOR uint, not the UFVK metadata's little-endian encoding.
+    /// Source: <https://github.com/zcash/zips/pull/1402>, `zip-0316.rst`.
+    pub wallet_start_height: Option<u32>,
 }
 
 impl PartialEq for AccountExport {
@@ -199,6 +208,7 @@ impl AccountExport {
             account_commitment,
 
             display_name: None,
+            wallet_start_height: None,
         })
     }
     pub fn with_display_name(mut self, name: Option<String>) -> Result<Self, Error> {
@@ -208,6 +218,25 @@ impl AccountExport {
         self.display_name = name;
         Ok(self)
     }
+
+    /// Sets a non-authority Mainnet hint; invalid values return [`Error::CborShape`].
+    pub fn with_wallet_start_height(mut self, height: Option<u32>) -> Result<Self, Error> {
+        if let Err(error) = validate_wallet_start_height(self.network, height) {
+            self.canonical_ufvk.zeroize();
+            return Err(error);
+        }
+        self.wallet_start_height = height;
+        Ok(self)
+    }
+}
+
+fn validate_wallet_start_height(network: NetworkId, height: Option<u32>) -> Result<(), Error> {
+    if height
+        .is_some_and(|height| network != NetworkId::Mainnet || height < MIN_WALLET_START_HEIGHT)
+    {
+        return Err(Error::CborShape);
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -694,6 +723,7 @@ impl Message {
                 if a.display_name.as_ref().is_some_and(|name| name.len() > 64) {
                     return Err(Error::ResourceLimit);
                 }
+                validate_wallet_start_height(a.network, a.wallet_start_height)?;
                 validate_ufvk(&a.canonical_ufvk)?;
                 if compute_account_commitment(a.network, a.account_index, &a.canonical_ufvk)?
                     != a.account_commitment
