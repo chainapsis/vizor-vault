@@ -263,6 +263,12 @@ class WalletPasscodeTerminalTest {
             assertEquals(1, attempts)
             assertEquals(0, terminal)
             assertEquals(root, overlay.parent)
+            assertEquals(1, descendants(overlay).count {
+                it.contentDescription == activity.getString(R.string.native_wallet_digits_entered, 0)
+            })
+            assertEquals(0, descendants(overlay).count {
+                it.contentDescription == activity.getString(R.string.native_wallet_digits_entered, 6)
+            })
             val header = descendants(overlay).filterIsInstance<TextView>().single {
                 it.text.toString() == activity.getString(R.string.native_wallet_new)
             }

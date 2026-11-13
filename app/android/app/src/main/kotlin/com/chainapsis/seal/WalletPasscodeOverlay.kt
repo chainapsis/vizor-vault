@@ -528,6 +528,7 @@ internal class WalletPasscodeOverlay(
                         NativeEntryMotion.changeBody(this, listOfNotNull(title, description, message, dots)) {
                             message.text = ""
                             updateTitle()
+                            refreshIndicators()
                             enableKeys(true)
                         }
                     } else finish(result)
