@@ -224,7 +224,13 @@ void main() {
           find.byType(Semantics),
         )) {
           if (semantics.properties.label?.startsWith('Profile ') == true) {
-            expect(semantics.properties.selected, isFalse);
+            // A readable store without a saved choice shows the first image
+            // everywhere, so the sheet marks it; an unreadable store marks none.
+            expect(
+              semantics.properties.selected,
+              app.accountAvatars.available &&
+                  semantics.properties.label == AccountAvatar.profile01.label,
+            );
           }
         }
         await t.ensureVisible(find.byKey(const ValueKey('avatar-choice-15')));

@@ -9,6 +9,7 @@ import 'package:vault/ui/account_avatar_controller.dart';
 import 'package:vault/ui/account_avatar_picker.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/design_tokens.dart';
+import 'package:vault/ui/task_components.dart';
 
 import 'support/account_avatar_fakes.dart';
 import 'support/uiux_round1_capture.dart';
@@ -231,4 +232,56 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('a never-chosen image marks the one Home shows, without a save', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      final store = MemoryAvatarStore();
+      final controller = AccountAvatarController(store, canUse: () => true);
+      addTearDown(controller.dispose);
+      await controller.load();
+      expect(controller.available, isTrue);
+      expect(controller.value, isNull);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                key: const ValueKey('avatar-layout-open'),
+                onPressed: () =>
+                    showAccountAvatarSheet(context, controller: controller),
+                child: const Text('Edit'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('avatar-layout-open')));
+      await tester.pumpAndSettle();
+      bool selected(AccountAvatar avatar) =>
+          tester
+              .getSemantics(find.bySemanticsLabel(avatar.label))
+              .flagsCollection
+              .isSelected ==
+          ui.Tristate.isTrue;
+      expect(selected(AccountAvatar.profile01), isTrue);
+      expect(AccountAvatar.values.where(selected), [AccountAvatar.profile01]);
+      expect(
+        tester
+            .widget<VaultButton>(find.byKey(const ValueKey('avatar-save')))
+            .onPressed,
+        isNull,
+        reason: 'Showing the current image is not a pending change.',
+      );
+      await tester.tap(find.byKey(const ValueKey('avatar-choice-04')));
+      await tester.pump();
+      expect(AccountAvatar.values.where(selected), [AccountAvatar.profile04]);
+      expect(store.saves, 0);
+    } finally {
+      semantics.dispose();
+    }
+  });
 }

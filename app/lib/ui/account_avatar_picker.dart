@@ -132,6 +132,11 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
       (widget.controller.available || widget.controller.replacementRequired) &&
       _sameContext;
   bool get _busy => _saving || widget.controller.saving;
+
+  /// With no saved choice, Home and Settings show the first image; mark it
+  /// as current without turning it into a pending draft.
+  AccountAvatar? get _shown =>
+      widget.controller.available ? AccountAvatar.profile01 : null;
   @override
   void initState() {
     super.initState();
@@ -284,7 +289,7 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
                 for (final avatar in AccountAvatar.values)
                   _AvatarChoice(
                     avatar: avatar,
-                    selected: avatar == _draft,
+                    selected: avatar == (_draft ?? _shown),
                     onTap: _busy
                         ? null
                         : () => setState(() {
