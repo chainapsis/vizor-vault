@@ -483,3 +483,12 @@ schemas remain 1. Dart never decodes UFVK/CBOR to infer a birthday and never
 claims a preview was shared when it does not match the receipt. Public native
 fixtures exercise absent, floor, selected-month, table-cap and u32::MAX hints;
 all fit the existing one-frame account plate at the existing module limit.
+
+`app/test/fixtures/wire-compaction-provenance.json` records the historical
+schema-1 publication, not the current schema-2 adapter receipt checksum.
+The active `account-display.json` adds only nullable `walletStartHeight` and
+changes the local `protocolVersion` from 1 to 2; its account QR frames are
+unchanged. `wallet_start_provenance_test.dart` reconstructs the historical
+receipt from the active one and checks its exact published length and SHA-256,
+as well as the active receipt checksum. This preserves the publication record
+without treating its historical adapter hash as a current fixture hash.
