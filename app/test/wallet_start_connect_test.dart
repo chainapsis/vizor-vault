@@ -128,12 +128,12 @@ void main() {
         await rig.open();
         final boundary = GlobalKey();
         await tester.pumpWidget(
-          MaterialApp(
-            debugShowCheckedModeBanner: false,
-            theme: buildAppTheme(viewport.brightness),
-            home: RepaintBoundary(
-              key: boundary,
-              child: ListenableBuilder(
+          RepaintBoundary(
+            key: boundary,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: buildAppTheme(viewport.brightness),
+              home: ListenableBuilder(
                 listenable: rig.app,
                 builder: (_, _) => AccountScreen(
                   controller: rig.app,
@@ -178,6 +178,14 @@ void main() {
           find.text(ScreenCopy.connectThisPhone.toUpperCase()),
           findsOneWidget,
         );
+        expect(
+          find.descendant(
+            of: find.byKey(boundary),
+            matching: find.text(ScreenCopy.connectConfirmAccount),
+          ),
+          findsOneWidget,
+          reason: 'The capture boundary must include the Navigator sheet, not only its underlay.',
+        );
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,
@@ -185,6 +193,19 @@ void main() {
           viewport: viewport,
           primaryControls: const ['Close'],
         );
+        if (viewport.textScale > 1) {
+          await tester.ensureVisible(
+            find.text(ScreenCopy.walletStartEarlierFootnote),
+          );
+          await tester.pumpAndSettle();
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'wallet-start-howto-end-$kind',
+            viewport: viewport,
+            primaryControls: const ['Close'],
+          );
+        }
         await tester.tap(find.byTooltip('Close'));
         await tester.pumpAndSettle();
         rig.app.acknowledgeAccount(true);
