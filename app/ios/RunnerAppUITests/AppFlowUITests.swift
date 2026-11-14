@@ -5199,10 +5199,15 @@ final class AppFlowUITests: XCTestCase {
     let month = element(identifier: "vault.native.recovery.wallet_start.month")
     let height = element(identifier: "vault.native.recovery.wallet_start.height")
     let continueButton = element(identifier: "vault.native.recovery.wallet_start.continue")
-    XCTAssertTrue(unknown.exists && unknown.isEnabled && unknown.isHittable)
-    XCTAssertTrue(month.exists && month.isEnabled && month.isHittable)
-    XCTAssertTrue(height.exists && height.isEnabled && height.isHittable)
+    for choice in [unknown, month, height] {
+      reveal(identifier: choice.identifier)
+      XCTAssertTrue(choice.exists && choice.isEnabled && choice.isHittable)
+    }
     XCTAssertTrue(continueButton.isEnabled)
+    let restoreScroll = app.scrollViews.firstMatch
+    for _ in 0..<12 { restoreScroll.swipeDown(velocity: .fast) }
+    reveal(identifier: unknown.identifier)
+    XCTAssertTrue(unknown.exists && unknown.isEnabled && unknown.isHittable)
 
     if let prefix = capturePrefix {
       recordDesignScreen("\(prefix)-wallet-start-unknown.png")
