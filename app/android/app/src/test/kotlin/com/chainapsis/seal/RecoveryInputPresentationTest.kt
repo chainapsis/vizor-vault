@@ -56,8 +56,9 @@ class RecoveryInputPresentationTest {
         check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
             .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
         val native = SyntheticRecoveryNative()
+        var currentMonth = YearMonth.of(2026, 11)
         val session = AndroidRecoverySession(native, SystemClock::elapsedRealtime,
-            AndroidRecoverySession.Mode.RESTORE) { YearMonth.of(2026, 11) }
+            AndroidRecoverySession.Mode.RESTORE) { currentMonth }
         repeat(24) { index ->
             native.dictionaryWords[index].forEach(session::type)
             session.select(index)
@@ -93,7 +94,8 @@ class RecoveryInputPresentationTest {
                 .performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
             assertTrue(choiceNode(R.id.vault_native_wallet_start_month).isChecked)
             assertFalse(choiceNode(R.id.vault_native_wallet_start_none).isChecked)
-            assertEquals(WalletStartChoice.Month(202611), session.walletStartChoice)
+            assertEquals(WalletStartChoice.None, session.walletStartChoice)
+            assertFalse(overlay.findViewById<Button>(R.id.vault_native_recovery_primary).isEnabled)
             overlay.findViewById<View>(R.id.vault_native_wallet_start_month_picker).performClick()
             val monthDialog = ShadowDialog.getLatestDialog()
             val dialogWindow = requireNotNull(monthDialog.window)
@@ -106,10 +108,57 @@ class RecoveryInputPresentationTest {
             val year = descendants(dialogWindow.decorView)
                 .filterIsInstance<NumberPicker>()
                 .single { it.contentDescription == "Month and year" }
+            val month = descendants(dialogWindow.decorView)
+                .filterIsInstance<NumberPicker>()
+                .single { it.contentDescription == "Month" }
             year.value = 2025
             shadowOf(year).onValueChangeListener.onValueChange(year, 2026, 2025)
+            month.value = 11
+            shadowOf(month).onValueChangeListener.onValueChange(month, 10, 11)
+            assertEquals(WalletStartChoice.None, session.walletStartChoice)
+            assertTrue(monthDialog.isShowing)
+            currentMonth = YearMonth.of(2025, 10)
+            (monthDialog as android.app.AlertDialog)
+                .getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+            assertEquals(WalletStartChoice.None, session.walletStartChoice)
+            assertEquals(AndroidRecoverySession.Phase.WALLET_START, session.phase)
+            assertEquals(parent, overlay.parent)
+            assertFalse(overlay.findViewById<Button>(R.id.vault_native_recovery_primary).isEnabled)
+
+            currentMonth = YearMonth.of(2026, 11)
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_month_picker).performClick()
+            val confirmedDialog = ShadowDialog.getLatestDialog() as android.app.AlertDialog
+            val confirmedYear = descendants(requireNotNull(confirmedDialog.window).decorView)
+                .filterIsInstance<NumberPicker>().single { it.contentDescription == "Month and year" }
+            val confirmedMonth = descendants(requireNotNull(confirmedDialog.window).decorView)
+                .filterIsInstance<NumberPicker>().single { it.contentDescription == "Month" }
+            confirmedYear.value = 2025
+            shadowOf(confirmedYear).onValueChangeListener.onValueChange(confirmedYear, 2026, 2025)
+            confirmedMonth.value = 11
+            shadowOf(confirmedMonth).onValueChangeListener.onValueChange(confirmedMonth, 10, 11)
+            confirmedDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
             assertEquals(WalletStartChoice.Month(202511), session.walletStartChoice)
-            assertFalse(monthDialog.isShowing)
+            assertFalse(confirmedDialog.isShowing)
+
+            currentMonth = YearMonth.of(2025, 10)
+            overlay.findViewById<Button>(R.id.vault_native_recovery_primary).performClick()
+            assertEquals(AndroidRecoverySession.Phase.WALLET_START, session.phase)
+            assertEquals(parent, overlay.parent)
+            assertFalse(overlay.findViewById<Button>(R.id.vault_native_recovery_primary).isEnabled)
+            assertTrue(overlay.handleBack())
+            assertEquals(AndroidRecoverySession.Phase.RESTORE_REVIEW, session.phase)
+            assertEquals(24, session.selectedCount)
+            assertTrue(overlay.handleBack())
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_height).performClick()
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_none).performClick()
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_month).performClick()
+            assertEquals(AndroidRecoverySession.Phase.WALLET_START, session.phase)
+            assertEquals(WalletStartChoice.None, session.walletStartChoice)
+            assertEquals(parent, overlay.parent)
+            assertFalse(overlay.findViewById<Button>(R.id.vault_native_recovery_primary).isEnabled)
+            currentMonth = YearMonth.of(2026, 11)
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_month).performClick()
+            assertEquals(WalletStartChoice.Month(202511), session.walletStartChoice)
             overlay.findViewById<View>(R.id.vault_native_wallet_start_height).performClick()
             assertTrue(choiceNode(R.id.vault_native_wallet_start_height).isChecked)
             assertFalse(choiceNode(R.id.vault_native_wallet_start_month).isChecked)
@@ -122,13 +171,30 @@ class RecoveryInputPresentationTest {
             val height = overlay.findViewById<EditText>(R.id.vault_native_wallet_start_height_input)
             assertNotNull(height)
             assertEquals(10, height.filters.filterIsInstance<android.text.InputFilter.LengthFilter>().single().max)
+            assertTrue(height.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+            assertTrue(height.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+            assertEquals(SECRET_INPUT_PRIVATE_IME_OPTIONS, height.privateImeOptions)
             height.setText("419199")
             assertFalse(overlay.findViewById<Button>(R.id.vault_native_recovery_primary).isEnabled)
             height.setText("4294967295")
             assertTrue(overlay.findViewById<Button>(R.id.vault_native_recovery_primary).isEnabled)
             assertEquals(WalletStartChoice.Height(4_294_967_295L), session.walletStartChoice)
+            height.setText("4294967296")
+            assertFalse(overlay.findViewById<Button>(R.id.vault_native_recovery_primary).isEnabled)
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_height).performClick()
+            assertEquals("4294967296", overlay.findViewById<EditText>(
+                R.id.vault_native_wallet_start_height_input).text.toString())
+            assertFalse(overlay.findViewById<Button>(R.id.vault_native_recovery_primary).isEnabled)
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_month).performClick()
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_height).performClick()
+            val restoredInvalid = overlay.findViewById<EditText>(R.id.vault_native_wallet_start_height_input)
+            assertEquals("4294967296", restoredInvalid.text.toString())
+            assertFalse(overlay.findViewById<Button>(R.id.vault_native_recovery_primary).isEnabled)
+
+            restoredInvalid.setText("4294967295")
 
             overlay.findViewById<Button>(R.id.vault_native_recovery_primary).performClick()
+            assertFalse(restoredInvalid.hasFocus())
             assertEquals(AndroidRecoverySession.Phase.READY_TO_PROTECT, session.phase)
             val passcode = descendants(parent).filterIsInstance<WalletPasscodeOverlay>().single()
             passcode.close()

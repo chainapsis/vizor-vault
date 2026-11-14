@@ -499,6 +499,10 @@ class RecoverySessionTest {
         f.month = YearMonth.of(2026, 9)
         assertCode(VaultFailureCode.INVALID_INPUT) { f.session.confirmWalletStart() }
         assertEquals(AndroidRecoverySession.Phase.WALLET_START, f.session.phase)
+        f.session.showRestoreReview()
+        assertEquals(AndroidRecoverySession.Phase.RESTORE_REVIEW, f.session.phase)
+        assertEquals(24, f.session.selectedCount)
+        f.session.resumeWalletStart()
         f.session.selectWalletStartHeight("4294967295")
         f.session.confirmWalletStart()
         assertEquals(AndroidRecoverySession.Phase.READY_TO_PROTECT, f.session.phase)
@@ -602,6 +606,20 @@ class RecoverySessionTest {
         assertEquals(1, f.native.aborts)
         assertEquals(0, f.native.resets)
         assertEquals(0, f.session.wordIndex(0))
+        f.session.close()
+    }
+
+    @Test fun matchedCreationConfirmationRejectsEditingAndCanRestoreTheWords() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        f.session.beginConfirmation()
+        repeat(3) { f.choose(it) }
+        assertEquals(AndroidRecoverySession.BackupCheck.MATCHED, f.session.checkConfirmation())
+        assertCode(VaultFailureCode.CANCELLED) { f.session.beginEdit(0) }
+        assertEquals(AndroidRecoverySession.Phase.CONFIRMING, f.session.phase)
+        assertTrue(f.session.confirmationMatched)
+        f.session.showWordsAgain()
+        assertEquals(AndroidRecoverySession.Phase.REVEALING, f.session.phase)
+        assertEquals(24, f.session.selectedCount)
         f.session.close()
     }
 
