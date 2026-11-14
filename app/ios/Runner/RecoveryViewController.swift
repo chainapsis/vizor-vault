@@ -124,6 +124,7 @@ final class IOSRecoveryViewController: UIViewController {
   private var scrollBottom: NSLayoutConstraint!
   private var restoreError: String?
   private var primary: UIButton?
+  private var primaryBottom: NSLayoutConstraint?
   private var keepCurrent: UIButton?
   private var closeControl: UIButton?
   private var diceCountLabel: UILabel?
@@ -134,6 +135,7 @@ final class IOSRecoveryViewController: UIViewController {
   private var diceUndoControl: UIButton?
   private var diceFinishControl: UIButton?
   private var walletStartMonthPicker: IOSWalletStartMonthPicker?
+  private weak var walletStartHeightInput: IOSWalletStartHeightField?
   private var keyboardTopInView: CGFloat?
   private let entryAppearance = IOSNativeEntryAppearance()
   private let voiceOverNotice = IOSRecoveryVoiceOverNotice()
@@ -842,6 +844,7 @@ final class IOSRecoveryViewController: UIViewController {
       }
     case .height:
       let input = IOSWalletStartHeightField(text: session.walletStartSelection.heightText)
+      walletStartHeightInput = input
       input.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryWalletStartHeightInput
       input.changed = { [weak self, weak continueButton] text in
         guard let self, let continueButton, !self.closed else { return false }
@@ -1032,9 +1035,15 @@ final class IOSRecoveryViewController: UIViewController {
     guard !closed else { return }
     view.layoutIfNeeded()
     let keyboard = frame.map { view.convert($0, from: nil) }
-    let overlap = keyboard.map { max(0, scroll.frame.maxY - $0.minY) } ?? 0
-    keyboardTopInView = overlap > 0 ? keyboard?.minY : nil
+    keyboardTopInView = keyboard.flatMap { $0.minY < view.bounds.maxY ? $0.minY : nil }
     let updates = {
+      // Unlike recovery words, a numeric height has no Return key to dismiss
+      // its keyboard. Keep its primary action reachable throughout editing.
+      let dockOverlap = self.walletStartHeightInput == nil ? 0 :
+        keyboard.map { max(0, self.view.safeAreaLayoutGuide.layoutFrame.maxY - $0.minY) } ?? 0
+      self.primaryBottom?.constant = -16 - dockOverlap
+      self.view.layoutIfNeeded()
+      let overlap = keyboard.map { max(0, self.scroll.frame.maxY - $0.minY) } ?? 0
       self.scroll.contentInset.bottom = overlap
       self.scroll.verticalScrollIndicatorInsets.bottom = overlap
       self.keepRecoveryControlVisible(animated: false)
@@ -1050,11 +1059,15 @@ final class IOSRecoveryViewController: UIViewController {
   private func keepRecoveryControlVisible(animated: Bool) {
     guard !closed else { return }
     let target: UIView?
-    if prefixInput?.isEnabled == true { target = prefixInput }
+    if let height = walletStartHeightInput { target = height }
+    else if prefixInput?.isEnabled == true { target = prefixInput }
     else if primary?.isEnabled == true { target = primary }
     else { target = prefixInput ?? primary }
     guard let target else { return }
     view.layoutIfNeeded()
+    // A pinned dock action is outside this scroll view; scrolling to its
+    // converted rect moves unrelated content without exposing the action.
+    guard target.isDescendant(of: scroll) else { return }
     var rect = target.convert(target.bounds, to: scroll)
     rect = rect.insetBy(dx: 0, dy: -16)
     scroll.scrollRectToVisible(rect, animated: animated)
@@ -1175,12 +1188,16 @@ final class IOSRecoveryViewController: UIViewController {
     prefixInput?.text = ""
     prefixInput?.resignFirstResponder()
     prefixInput = nil
+    walletStartHeightInput?.resignFirstResponder()
+    walletStartHeightInput = nil
     keyboardTopInView = nil
     scroll.contentInset.bottom = 0
     scroll.verticalScrollIndicatorInsets.bottom = 0
     updatingPrefixInput = false
     closeControl?.removeFromSuperview(); closeControl = nil
     primary?.removeFromSuperview()
+    primaryBottom?.isActive = false
+    primaryBottom = nil
     scrollBottom.isActive = false
     scrollBottom = scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
     scrollBottom.isActive = true
@@ -1293,10 +1310,12 @@ final class IOSRecoveryViewController: UIViewController {
     primary = value
     scrollBottom.isActive = false
     scrollBottom = scroll.bottomAnchor.constraint(equalTo: value.topAnchor, constant: -16)
+    let bottom = value.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16)
+    primaryBottom = bottom
     NSLayoutConstraint.activate([
       value.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
       value.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-      value.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16), scrollBottom,
+      bottom, scrollBottom,
     ])
     return value
   }
@@ -1574,6 +1593,7 @@ final class IOSWalletStartHeightField: UIStackView, UITextFieldDelegate {
   var changed: ((String) -> Bool)?
   override var canBecomeFirstResponder: Bool { field.canBecomeFirstResponder }
   override func becomeFirstResponder() -> Bool { field.becomeFirstResponder() }
+  override func resignFirstResponder() -> Bool { field.resignFirstResponder() }
 
   init(text: String) {
     super.init(frame: .zero)

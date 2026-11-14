@@ -3008,6 +3008,19 @@ final class RecoveryTests: XCTestCase {
         .compactMap { $0 as? UIButton }
         .first { $0.configuration?.title == IOSNativeCopy.walletStartContinue })
       XCTAssertTrue(continueButton.isEnabled)
+      ui!.controller.view.layoutIfNeeded()
+      let keyboardTop = ui!.controller.view.bounds.height - 300
+      let keyboardFrame = ui!.controller.view.convert(
+        CGRect(x: 0, y: keyboardTop, width: ui!.controller.view.bounds.width, height: 300),
+        to: nil)
+      ui!.controller.testApplyKeyboardFrame(keyboardFrame)
+      let actionFrame = try XCTUnwrap(ui!.controller.testRestoreActionFrame)
+      XCTAssertLessThanOrEqual(actionFrame.maxY, keyboardTop - 16,
+        "The height keyboard must not cover Continue")
+      let inputFrame = height.convert(height.bounds, to: ui!.controller.view)
+      XCTAssertLessThanOrEqual(inputFrame.maxY, actionFrame.minY - 16,
+        "The height field must remain visible above the pinned Continue action")
+      ui!.controller.testApplyKeyboardFrame(nil)
       try ui!.activate(IOSNativeCopy.walletStartUnknown)
       try ui!.click(IOSNativeCopy.walletStartContinue)
       XCTAssertTrue(committer.restored)
