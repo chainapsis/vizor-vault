@@ -22,6 +22,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.NumberPicker
 import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
@@ -39,6 +40,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 
 /** Real native input views with public synthetic dictionary data; no JNI, auth or device. */
 @RunWith(RobolectricTestRunner::class)
@@ -80,10 +82,25 @@ class RecoveryInputPresentationTest {
 
             overlay.findViewById<View>(R.id.vault_native_wallet_start_month).performClick()
             assertEquals(WalletStartChoice.Month(202611), session.walletStartChoice)
-            assertNotNull(overlay.findViewById<View>(R.id.vault_native_wallet_start_month_picker))
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_month_picker).performClick()
+            val monthDialog = ShadowDialog.getLatestDialog()
+            val dialogWindow = requireNotNull(monthDialog.window)
+            assertTrue(dialogWindow.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+            assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS,
+                dialogWindow.decorView.importantForAutofill)
+            assertEquals(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS,
+                dialogWindow.decorView.importantForContentCapture)
+            assertTrue(dialogWindow.decorView.filterTouchesWhenObscured)
+            val year = descendants(dialogWindow.decorView)
+                .filterIsInstance<NumberPicker>()
+                .single { it.contentDescription == "Month and year" }
+            year.value = 2025
+            shadowOf(year).onValueChangeListener.onValueChange(year, 2026, 2025)
+            assertEquals(WalletStartChoice.Month(202511), session.walletStartChoice)
+            assertFalse(monthDialog.isShowing)
             overlay.findViewById<View>(R.id.vault_native_wallet_start_height).performClick()
             assertNotNull(overlay.findViewById<EditText>(R.id.vault_native_wallet_start_height_input))
-            assertEquals(WalletStartChoice.Month(202611), session.walletStartChoice)
+            assertEquals(WalletStartChoice.Month(202511), session.walletStartChoice)
             overlay.findViewById<View>(R.id.vault_native_wallet_start_none).performClick()
             assertEquals(WalletStartChoice.None, session.walletStartChoice)
 
@@ -114,6 +131,44 @@ class RecoveryInputPresentationTest {
             assertEquals(AndroidRecoverySession.Phase.ENTERING, session.phase)
             assertEquals(1, native.aborts)
             assertEquals(0, native.resets)
+        } finally {
+            overlay.close()
+            activityController.pause().stop().destroy()
+            check(fontAssets.delete())
+        }
+    }
+
+    @Test fun walletStartMonthDialogIsDismissedWhenRecoveryIsInterrupted() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = activityController.get()
+        val fontAssets = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
+        val native = SyntheticRecoveryNative()
+        val session = AndroidRecoverySession(native, SystemClock::elapsedRealtime,
+            AndroidRecoverySession.Mode.RESTORE) { YearMonth.of(2026, 11) }
+        repeat(24) { index ->
+            native.dictionaryWords[index].forEach(session::type)
+            session.select(index)
+        }
+        session.beginConfirmation()
+        val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
+            RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+                arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
+            { error("No custody owner") }, {})
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator) {}
+        try {
+            overlay.present(parent)
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_month).performClick()
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_month_picker).performClick()
+            val dialog = ShadowDialog.getLatestDialog()
+            assertTrue(dialog.isShowing)
+
+            overlay.interrupt()
+
+            assertFalse(dialog.isShowing)
         } finally {
             overlay.close()
             activityController.pause().stop().destroy()

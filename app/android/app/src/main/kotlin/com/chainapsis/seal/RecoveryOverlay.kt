@@ -30,6 +30,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.view.accessibility.AccessibilityEvent
@@ -108,6 +109,7 @@ internal class AndroidRecoveryOverlay(
     private var diceFinishControl: Button? = null
     private var walletStartHeightInput: EditText? = null
     private var walletStartMode = -1
+    private var walletStartMonthDialog: Dialog? = null
     private var imeVisible = false
     private var revealHeading: TextView? = null
     private var revealRange: TextView? = null
@@ -818,7 +820,12 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun showWalletStartMonthPicker(initial: YearMonth, latest: YearMonth) {
+        dismissWalletStartMonthDialog()
         val dialog = Dialog(context)
+        walletStartMonthDialog = dialog
+        dialog.setOnDismissListener {
+            if (walletStartMonthDialog === dialog) walletStartMonthDialog = null
+        }
         val monthNames = DateFormatSymbols.getInstance(Locale.getDefault()).months.take(12).toTypedArray()
         val year = NumberPicker(context).apply {
             minValue = AndroidRecoverySession.MIN_WALLET_START_MONTH.year
@@ -843,27 +850,50 @@ internal class AndroidRecoveryOverlay(
         month.maxValue = 12
         month.value = initial.monthValue
         updateBounds()
+        var committed = false
         fun commit() {
+            if (committed) return
+            committed = true
             mutate {
                 session.selectWalletStartMonth(year.value * 100 + month.value)
-                dialog.dismiss()
+                dismissWalletStartMonthDialog()
                 render()
             }
         }
-        year.setOnValueChangedListener { _, _, _ -> updateBounds() }
+        year.setOnValueChangedListener { _, _, _ -> updateBounds(); commit() }
         month.setOnValueChangedListener { _, _, _ -> commit() }
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(16), dp(16), dp(16))
             background = surface(base)
+            isSaveEnabled = false
+            isSaveFromParentEnabled = false
+            importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+            filterTouchesWhenObscured = true
             addView(month, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
             addView(year, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         }
         dialog.setContentView(content)
         dialog.setCanceledOnTouchOutside(true)
         dialog.show()
-        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.window?.let { window ->
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            window.decorView.isSaveEnabled = false
+            window.decorView.importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            window.decorView.importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+            window.decorView.filterTouchesWhenObscured = true
+            window.setBackgroundDrawableResource(android.R.color.transparent)
+        }
+    }
+
+    private fun dismissWalletStartMonthDialog() {
+        walletStartMonthDialog?.let { dialog ->
+            walletStartMonthDialog = null
+            dialog.setOnDismissListener(null)
+            dialog.dismiss()
+        }
     }
 
     private fun walletStartMonthLabel(value: YearMonth): String =
@@ -1179,6 +1209,7 @@ internal class AndroidRecoveryOverlay(
 
     private fun clearColumn() {
         NativeEntryMotion.cancel(this)
+        dismissWalletStartMonthDialog()
         updatingPrefixInput = true
         prefixInput?.let { input ->
             input.text?.clear()
