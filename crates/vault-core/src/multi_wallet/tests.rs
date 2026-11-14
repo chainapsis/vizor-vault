@@ -51,6 +51,20 @@ fn wallet_start_old_zero_tail_keeps_entropy_out_of_presentation() {
 }
 
 #[test]
+fn wallet_start_month_accepts_the_setup_boundary_but_requires_a_setup_month() {
+    let mut value = plain();
+    value
+        .set_setup(SetupOrigin::Restored, Some("2026-11"))
+        .unwrap();
+    value.set_wallet_start(WalletStart::Month(202611)).unwrap();
+    let parsed = WalletPlaintext::parse(value.0.as_slice()).unwrap();
+    assert!(parsed.wallet_start() == WalletStart::Month(202611));
+
+    value.0[165..173].fill(0);
+    assert!(WalletPlaintext::parse(value.0.as_slice()).is_err());
+}
+
+#[test]
 fn wallet_start_keeps_the_last_canonical_year_without_clamping_storage() {
     let mut value = plain();
     value

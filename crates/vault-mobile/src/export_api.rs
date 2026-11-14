@@ -570,6 +570,28 @@ mod tests {
             panic!("base account")
         };
         assert_eq!(base.wallet_start_height, Some(419200));
+
+        // The pending open was not admitted while export owned the base. Once
+        // it drains, exercise a real hidden open/close and reject lease reuse.
+        let payload = material(102).protected_payload().unwrap();
+        open_hidden(payload.as_slice(), b"public fixture", b"public fixture");
+        let Message::AccountExport(hidden) = decode(ACCOUNT_EXPORT_KIND) else {
+            panic!("hidden account")
+        };
+        assert_eq!(hidden.wallet_start_height, None);
+        let late = vault_custody_export_finish(started.lease);
+        assert_ne!(late.status, VaultNativeStatus::Ok);
+        assert!(late.response.data.is_null());
+        let closing = vault_passphrase_context_close_begin();
+        assert_eq!(closing.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            vault_passphrase_context_close_commit(closing.close),
+            VaultNativeStatus::Ok
+        );
+        let Message::AccountExport(restored_base) = decode(ACCOUNT_EXPORT_KIND) else {
+            panic!("restored base account")
+        };
+        assert_eq!(restored_base.wallet_start_height, Some(419200));
     }
 
     #[test]
