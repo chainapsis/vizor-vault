@@ -14,6 +14,7 @@ import android.view.WindowManager
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -80,7 +81,18 @@ class RecoveryInputPresentationTest {
             assertTrue("Block height" in labels)
             assertTrue("Continue" in descendants(overlay).filterIsInstance<Button>().map { it.text.toString() })
 
-            overlay.findViewById<View>(R.id.vault_native_wallet_start_month).performClick()
+            fun choiceNode(id: Int): AccessibilityNodeInfo =
+                overlay.findViewById<View>(id).createAccessibilityNodeInfo()
+            val unknown = choiceNode(R.id.vault_native_wallet_start_none)
+            assertTrue("Selected wallet start must be announced as checked", unknown.isCheckable && unknown.isChecked)
+            assertEquals("android.widget.RadioButton", unknown.className.toString())
+            assertEquals("I don’t know", unknown.text.toString())
+            assertFalse(choiceNode(R.id.vault_native_wallet_start_month).isChecked)
+            assertFalse(choiceNode(R.id.vault_native_wallet_start_height).isChecked)
+            assertTrue(overlay.findViewById<View>(R.id.vault_native_wallet_start_month)
+                .performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+            assertTrue(choiceNode(R.id.vault_native_wallet_start_month).isChecked)
+            assertFalse(choiceNode(R.id.vault_native_wallet_start_none).isChecked)
             assertEquals(WalletStartChoice.Month(202611), session.walletStartChoice)
             overlay.findViewById<View>(R.id.vault_native_wallet_start_month_picker).performClick()
             val monthDialog = ShadowDialog.getLatestDialog()
@@ -99,6 +111,8 @@ class RecoveryInputPresentationTest {
             assertEquals(WalletStartChoice.Month(202511), session.walletStartChoice)
             assertFalse(monthDialog.isShowing)
             overlay.findViewById<View>(R.id.vault_native_wallet_start_height).performClick()
+            assertTrue(choiceNode(R.id.vault_native_wallet_start_height).isChecked)
+            assertFalse(choiceNode(R.id.vault_native_wallet_start_month).isChecked)
             assertNotNull(overlay.findViewById<EditText>(R.id.vault_native_wallet_start_height_input))
             assertEquals(WalletStartChoice.Month(202511), session.walletStartChoice)
             overlay.findViewById<View>(R.id.vault_native_wallet_start_none).performClick()

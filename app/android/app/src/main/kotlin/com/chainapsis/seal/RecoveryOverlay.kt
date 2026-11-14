@@ -705,7 +705,23 @@ internal class AndroidRecoveryOverlay(
         isClickable = enabled
         isFocusable = enabled
         background = nativeRecoveryControl(base, heading, 0f, dp(1))
-        addView(text(resources.getString(label), 16f, regular, if (enabled) heading else secondary, 0),
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(
+                host: View,
+                info: android.view.accessibility.AccessibilityNodeInfo,
+            ) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = "android.widget.RadioButton"
+                info.text = resources.getString(label)
+                info.isCheckable = true
+                info.isChecked = checked
+                info.isEnabled = enabled
+            }
+        }
+        addView(text(resources.getString(label), 16f, regular, if (enabled) heading else secondary, 0).apply {
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        },
             LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         addView(walletStartRadio(checked), LinearLayout.LayoutParams(dp(22), dp(22)))
         setPadding(0, 0, 0, 0)
