@@ -3442,6 +3442,11 @@ void main() {
       await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await _pumpFrames(tester);
       expect(find.text('Signing phase: signing-round-finish'), findsOneWidget);
+      expect(
+        find.textContaining('Network: '),
+        findsOneWidget,
+        reason: 'A support photo of this sheet states the selected network.',
+      );
       expect(find.text('Failure reason: native'), findsOneWidget);
       expect(find.text('Native status: 8'), findsOneWidget);
       expect(find.textContaining(value.id!), findsNothing);

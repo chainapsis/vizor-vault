@@ -14,6 +14,7 @@ import 'copy/controller_copy.dart';
 import 'copy/controller_messages.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
+import 'vault_problem_details.dart' show VaultSupportEnvironmentDetails;
 import 'vault_components.dart';
 import 'independent_batch_review_body.dart';
 import 'lazy_qr_frame_player.dart';
@@ -1029,6 +1030,7 @@ Widget? _supportDetails(SharedRequestController controller) {
         if (diagnostic.keystoreStatus case final status?)
           Text(ScreenCopy.keystoreStatus(status)),
       ],
+      const VaultSupportEnvironmentDetails(),
     ],
   );
 }

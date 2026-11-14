@@ -124,7 +124,7 @@ class VaultProblemDetails extends StatelessWidget {
           if (retirementDiagnostic.nativeStatus case final status?)
             Text(ScreenCopy.nativeStatus(status)),
         ],
-        const _SupportEnvironmentDetails(),
+        const VaultSupportEnvironmentDetails(),
       ],
     );
   }
@@ -139,16 +139,17 @@ class VaultProblemDetails extends StatelessWidget {
   ];
 }
 
-class _SupportEnvironmentDetails extends StatefulWidget {
-  const _SupportEnvironmentDetails();
+/// App version and selected network, for a support photo of any details sheet.
+class VaultSupportEnvironmentDetails extends StatefulWidget {
+  const VaultSupportEnvironmentDetails({super.key});
 
   @override
-  State<_SupportEnvironmentDetails> createState() =>
-      _SupportEnvironmentDetailsState();
+  State<VaultSupportEnvironmentDetails> createState() =>
+      _VaultSupportEnvironmentDetailsState();
 }
 
-class _SupportEnvironmentDetailsState
-    extends State<_SupportEnvironmentDetails> {
+class _VaultSupportEnvironmentDetailsState
+    extends State<VaultSupportEnvironmentDetails> {
   late final Future<AppVersionMetadata?> _version = AppVersionService().read();
 
   @override
