@@ -1,6 +1,7 @@
 package com.chainapsis.seal
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.Dialog
 import android.content.Context
 import android.content.res.Configuration
@@ -109,6 +110,7 @@ internal class AndroidRecoveryOverlay(
     private var diceFinishControl: Button? = null
     private var walletStartHeightInput: EditText? = null
     private var walletStartMode = -1
+    private var walletStartConfirmedMonth: WalletStartChoice.Month? = null
     private var walletStartMonthDialog: Dialog? = null
     private var imeVisible = false
     private var revealHeading: TextView? = null
@@ -610,6 +612,7 @@ internal class AndroidRecoveryOverlay(
     private fun renderWalletStart() {
         mountWalletStartHeader()
         val selected = session.walletStartChoice
+        if (selected is WalletStartChoice.Month) walletStartConfirmedMonth = selected
         if (walletStartMode !in 0..2) {
             walletStartMode = when (selected) {
                 WalletStartChoice.None -> 0
@@ -652,7 +655,15 @@ internal class AndroidRecoveryOverlay(
             enabled = monthAvailable,
         ) {
             mutate {
-                session.selectWalletStartMonth(latestMonth.year * 100 + latestMonth.monthValue)
+                val confirmed = walletStartConfirmedMonth
+                val latest = session.latestWalletStartMonth()
+                val confirmedMonth = confirmed?.value?.toInt()?.let {
+                    runCatching { YearMonth.of(it / 100, it % 100) }.getOrNull()
+                }
+                if (confirmed != null && confirmedMonth != null &&
+                    confirmedMonth >= AndroidRecoverySession.MIN_WALLET_START_MONTH && confirmedMonth <= latest) {
+                    session.selectWalletStartMonth(confirmed.value.toInt())
+                } else session.selectWalletStartNone()
                 walletStartMode = 1
                 render()
             }
@@ -764,7 +775,8 @@ internal class AndroidRecoveryOverlay(
 
     private fun renderWalletStartMonth(selected: WalletStartChoice.Month?) {
         val latest = session.latestWalletStartMonth()
-        val value = selected?.value?.toInt()?.let { YearMonth.of(it / 100, it % 100) } ?: latest
+        val value = selected?.value?.toInt()?.let { YearMonth.of(it / 100, it % 100) }
+        val pickerValue = value ?: latest
         val row = LinearLayout(context).apply {
             id = R.id.vault_native_wallet_start_month_picker
             orientation = LinearLayout.HORIZONTAL
@@ -774,15 +786,22 @@ internal class AndroidRecoveryOverlay(
             isFocusable = true
             background = nativeRecoveryControl(base, heading, dp(16).toFloat(), dp(1), outline = style.raised)
             setPadding(dp(16), 0, dp(12), 0)
-            addView(text(resources.getString(R.string.native_wallet_start_month), 16f, regular, heading, 0),
-                LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            addView(text(walletStartMonthLabel(value), 15f, regular, secondary, 0))
+            addView(text(resources.getString(R.string.native_wallet_start_month), 16f, regular, heading, 0).apply {
+                maxLines = 2
+            }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+            addView(text(value?.let(::walletStartMonthLabel).orEmpty(), 15f, regular, secondary, 0).apply {
+                maxLines = 2
+                gravity = Gravity.END
+            }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                width = 0
+                weight = 1f
+            })
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.vault_icon_chevron_right)
                 imageTintList = ColorStateList.valueOf(secondary)
                 importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(8) })
-            setOnClickListener { showWalletStartMonthPicker(value, latest) }
+            setOnClickListener { showWalletStartMonthPicker(pickerValue, latest) }
         }
         column.addView(row, rowParams(16))
         column.addView(text(resources.getString(R.string.native_wallet_start_month_help), 14f, regular, secondary, 0).apply {
@@ -840,16 +859,13 @@ internal class AndroidRecoveryOverlay(
 
     private fun showWalletStartMonthPicker(initial: YearMonth, latest: YearMonth) {
         dismissWalletStartMonthDialog()
-        val dialog = Dialog(context)
-        walletStartMonthDialog = dialog
-        dialog.setOnDismissListener {
-            if (walletStartMonthDialog === dialog) walletStartMonthDialog = null
-        }
+        var pendingYear = initial.year
+        var pendingMonth = initial.monthValue
         val monthNames = DateFormatSymbols.getInstance(Locale.getDefault()).months.take(12).toTypedArray()
         val year = NumberPicker(context).apply {
             minValue = AndroidRecoverySession.MIN_WALLET_START_MONTH.year
             maxValue = latest.year
-            value = initial.year
+            value = pendingYear
             wrapSelectorWheel = false
             contentDescription = resources.getString(R.string.native_wallet_start_month_year)
         }
@@ -862,25 +878,19 @@ internal class AndroidRecoveryOverlay(
             month.displayedValues = null
             month.minValue = if (year.value == AndroidRecoverySession.MIN_WALLET_START_MONTH.year) 10 else 1
             month.maxValue = if (year.value == latest.year) latest.monthValue else 12
-            month.value = month.value.coerceIn(month.minValue, month.maxValue)
+            month.value = pendingMonth.coerceIn(month.minValue, month.maxValue)
             month.displayedValues = monthNames.copyOfRange(month.minValue - 1, month.maxValue)
+            pendingMonth = month.value
         }
         month.minValue = 1
         month.maxValue = 12
         month.value = initial.monthValue
         updateBounds()
-        var committed = false
-        fun commit() {
-            if (committed) return
-            committed = true
-            mutate {
-                session.selectWalletStartMonth(year.value * 100 + month.value)
-                dismissWalletStartMonthDialog()
-                render()
-            }
+        year.setOnValueChangedListener { _, _, value ->
+            pendingYear = value
+            updateBounds()
         }
-        year.setOnValueChangedListener { _, _, _ -> updateBounds(); commit() }
-        month.setOnValueChangedListener { _, _, _ -> commit() }
+        month.setOnValueChangedListener { _, _, value -> pendingMonth = value }
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -894,9 +904,34 @@ internal class AndroidRecoveryOverlay(
             addView(month, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
             addView(year, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         }
-        dialog.setContentView(content)
+        val dialog = AlertDialog.Builder(context)
+            .setView(content)
+            .setPositiveButton(android.R.string.ok, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        walletStartMonthDialog = dialog
+        dialog.setOnDismissListener {
+            if (walletStartMonthDialog === dialog) walletStartMonthDialog = null
+        }
         dialog.setCanceledOnTouchOutside(true)
         dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val candidate = runCatching { YearMonth.of(pendingYear, pendingMonth) }.getOrNull()
+            val latestNow = runCatching { session.latestWalletStartMonth() }.getOrNull()
+            if (candidate == null || latestNow == null ||
+                candidate < AndroidRecoverySession.MIN_WALLET_START_MONTH || candidate > latestNow) {
+                dismissWalletStartMonthDialog()
+                render()
+                return@setOnClickListener
+            }
+            mutate {
+                val choice = WalletStartChoice.Month(pendingYear * 100L + pendingMonth)
+                session.selectWalletStartMonth(choice.value.toInt())
+                walletStartConfirmedMonth = choice
+                dismissWalletStartMonthDialog()
+                render()
+            }
+        }
         dialog.window?.let { window ->
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             window.decorView.isSaveEnabled = false
