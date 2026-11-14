@@ -801,7 +801,7 @@ final class NativeBridge {
       presentPIN: presentPIN)
     testRecoveryCommitter = committer
     return committer.completeRestoredDraft(
-      token: token, deadline: IOSMonotonicClock.now() + 30
+      token: token, walletStart: .none, deadline: IOSMonotonicClock.now() + 30
     ) { [weak self] result in
       guard let self else {
         root.abandon(); completion(.failure(.storage)); return

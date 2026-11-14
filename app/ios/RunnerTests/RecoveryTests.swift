@@ -305,6 +305,7 @@ final class NativeRecoveryTestUI {
     for _ in 0..<23 { try enter("abandon") }
     try enter("art")
     try click("Restore wallet")
+    try click("Continue")
   }
   func capture() -> Data {
     controller.view.layoutIfNeeded()
@@ -325,6 +326,7 @@ final class ManualRecoveryCommitter: IOSRecoveryCommitter {
   var cleanup: ((Result<Void, IOSVaultFailure>) -> Void)?
   var cancels = 0
   var restored = false
+  var restoredWalletStarts: [IOSWalletStartChoice] = []
   var deadline: TimeInterval?
   var passcodeBackHandler: (() -> Void)?
   var passcodeResumeCount = 0
@@ -337,10 +339,12 @@ final class ManualRecoveryCommitter: IOSRecoveryCommitter {
     submitted = completion
     return true
   }
-  func completeRestoredDraft(token: VaultNativeToken, deadline: TimeInterval,
+  func completeRestoredDraft(token: VaultNativeToken, walletStart: IOSWalletStartChoice,
+                             deadline: TimeInterval,
                              completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool {
     if !accept { completion(.failure(.busy)); return false }
     restored = true
+    restoredWalletStarts.append(walletStart)
     self.token = token
     self.deadline = deadline
     submitted = completion
@@ -356,6 +360,12 @@ final class ManualRecoveryCommitter: IOSRecoveryCommitter {
   }
   func resumePasscodeEntry() -> Bool {
     guard submitted != nil else { return false }
+    passcodeResumeCount += 1
+    return true
+  }
+  func resumeRestoredPasscodeEntry(walletStart: IOSWalletStartChoice) -> Bool {
+    guard submitted != nil, restored else { return false }
+    restoredWalletStarts.append(walletStart)
     passcodeResumeCount += 1
     return true
   }
@@ -455,7 +465,7 @@ final class RecoveryTests: XCTestCase {
     try session.beginConfirmation()
     let positions = try (0..<3).map { try XCTUnwrap(session.confirmationRequestedPosition(at: $0)) }
     try fillPublicConfirmation(session, wrong: 1)
-    XCTAssertThrowsError(try session.commit(confirmed: { _, _ in XCTFail("Unchecked Save"); return true }, restored: { _ in XCTFail(); return true })) {
+    XCTAssertThrowsError(try session.commit(confirmed: { _, _ in XCTFail("Unchecked Save"); return true }, restored: { _, _ in XCTFail(); return true })) {
       XCTAssertEqual($0 as? IOSVaultFailure, .bindingMismatch)
     }
     XCTAssertEqual(try session.checkConfirmation(), .mismatch)
@@ -479,8 +489,8 @@ final class RecoveryTests: XCTestCase {
       // The UI-only verifier above is a stub; simulate exact consumption here.
       XCTAssertEqual(vault_custody_abort(token), 0)
       return true
-    }, restored: { _ in XCTFail(); return false }))
-    XCTAssertThrowsError(try session.commit(confirmed: { _, _ in saves += 1; return true }, restored: { _ in XCTFail(); return true }))
+    }, restored: { _, _ in XCTFail(); return false }))
+    XCTAssertThrowsError(try session.commit(confirmed: { _, _ in saves += 1; return true }, restored: { _, _ in XCTFail(); return true }))
     XCTAssertEqual(saves, 1)
     XCTAssertEqual(session.answerCount, 0)
   }
@@ -503,7 +513,7 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(session.answerCount, 0)
     try session.beginConfirmation()
     XCTAssertEqual(session.phase, .confirming)
-    XCTAssertThrowsError(try session.commit(confirmed: { _, _ in XCTFail(); return true }, restored: { _ in XCTFail(); return true }))
+    XCTAssertThrowsError(try session.commit(confirmed: { _, _ in XCTFail(); return true }, restored: { _, _ in XCTFail(); return true }))
     try fillPublicConfirmation(session)
     XCTAssertEqual(try session.checkConfirmation(), .matched)
     XCTAssertEqual(native.confirmationChecks, 4)
@@ -526,7 +536,7 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(session.answerCount, 0)
     XCTAssertEqual(native.exhaustedRetirements, 1)
     XCTAssertThrowsError(try session.checkConfirmation()) { XCTAssertEqual($0 as? IOSVaultFailure, .backupExhausted) }
-    XCTAssertThrowsError(try session.commit(confirmed: { _, _ in XCTFail(); return true }, restored: { _ in XCTFail(); return true })) {
+    XCTAssertThrowsError(try session.commit(confirmed: { _, _ in XCTFail(); return true }, restored: { _, _ in XCTFail(); return true })) {
       XCTAssertEqual($0 as? IOSVaultFailure, .backupExhausted)
     }
     let replacement = vault_custody_create()
@@ -2123,11 +2133,60 @@ final class RecoveryTests: XCTestCase {
     try session.beginConfirmation()
     XCTAssertNil(try session.confirmationPosition())
     XCTAssertNil(try session.wordIndex(at: 0))
-    XCTAssertEqual(session.phase, .readyToProtect)
+    XCTAssertEqual(session.phase, .walletStart)
+    XCTAssertEqual(try session.walletStartSelection.validatedChoice(), .none)
     time += 10_000
     XCTAssertNoThrow(try session.requireLive())
-    XCTAssertEqual(session.phase, .readyToProtect)
+    XCTAssertEqual(session.phase, .walletStart)
     XCTAssertNoThrow(try session.close().get())
+  }
+
+  func testWalletStartSelectionValidatesClockAndNormalizesHeight() throws {
+    var currentMonth: UInt32 = 202611
+    let selection = IOSWalletStartSelection(currentMonth: { currentMonth })
+    XCTAssertEqual(try selection.validatedChoice(), .none)
+
+    selection.selectMonth()
+    XCTAssertTrue(selection.setMonth(202303))
+    XCTAssertEqual(try selection.validatedChoice(), .month(202303))
+    currentMonth = 202302
+    XCTAssertThrowsError(try selection.validatedChoice()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .invalidInput)
+    }
+
+    selection.selectHeight()
+    XCTAssertTrue(selection.replaceHeightText("000419200"))
+    XCTAssertEqual(try selection.validatedChoice(), .height(419200))
+    XCTAssertEqual(selection.normalizedHeightText, "419200")
+    XCTAssertFalse(selection.replaceHeightText("419200x"))
+    XCTAssertFalse(selection.replaceHeightText("42949672960"))
+  }
+
+  func testRestoredDraftChoiceSurvivesReadonlyBackButWordEditAbortsItExactly() throws {
+    let native = RecoveryFaultNative()
+    let session = try IOSRecoverySession(
+      mode: .restore, native: native, currentMonth: { 202611 })
+    try restoreWords(session)
+    try session.beginConfirmation()
+    session.walletStartSelection.selectMonth()
+    XCTAssertTrue(session.walletStartSelection.setMonth(202303))
+
+    try session.showRestoredWords()
+    XCTAssertEqual(session.phase, .reviewingRestoredDraft)
+    XCTAssertEqual(try session.walletStartSelection.validatedChoice(), .month(202303))
+    XCTAssertEqual(try session.wordIndex(at: 23), 102)
+    try session.returnToWalletStart()
+    XCTAssertEqual(session.phase, .walletStart)
+    XCTAssertEqual(native.aborts, 0)
+
+    try session.showRestoredWords()
+    try session.beginEditing(at: 0)
+    XCTAssertEqual(session.phase, .entering)
+    XCTAssertEqual(session.editingPosition, 0)
+    XCTAssertEqual(native.aborts, 1)
+    XCTAssertEqual(try session.walletStartSelection.validatedChoice(), .none)
+    XCTAssertNoThrow(try session.close().get())
+    XCTAssertEqual(native.aborts, 1)
   }
 
   func testInvalidChecksumCanBeCorrectedWithoutReplacingAnAcceptedDraft() throws {
@@ -2139,7 +2198,7 @@ final class RecoveryTests: XCTestCase {
     try session.beginEditing(at: 23)
     try enterWord(session, "art")
     try session.beginConfirmation()
-    XCTAssertEqual(session.phase, .readyToProtect)
+    XCTAssertEqual(session.phase, .walletStart)
     XCTAssertNoThrow(try session.close().get())
   }
 
@@ -2177,7 +2236,7 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(try session.wordIndex(at: 23), last)
     XCTAssertTrue(session.readyForConfirmation)
     XCTAssertNoThrow(try session.beginConfirmation())
-    XCTAssertEqual(session.phase, .readyToProtect)
+    XCTAssertEqual(session.phase, .walletStart)
     XCTAssertThrowsError(try session.beginEditing(at: 0)) {
       XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
     }
@@ -2223,10 +2282,14 @@ final class RecoveryTests: XCTestCase {
     time = 400
     XCTAssertNoThrow(try session.beginConfirmation())
     XCTAssertEqual(native.aborts, 0)
-    XCTAssertEqual(session.phase, .readyToProtect)
+    XCTAssertEqual(session.phase, .walletStart)
     var accepted = false
     XCTAssertTrue(try session.commit(confirmed: { _, _ in accepted = true; return true },
-                                     restored: { _ in accepted = true; return true }))
+                                     restored: { _, choice in
+                                       XCTAssertEqual(choice, .none)
+                                       accepted = true
+                                       return true
+                                     }))
     XCTAssertTrue(accepted)
   }
 
@@ -2238,7 +2301,8 @@ final class RecoveryTests: XCTestCase {
     XCTAssertTrue(try session.commit(confirmed: { _, _ in
       XCTFail("Restore must not use backup answers")
       return false
-    }, restored: { token in
+    }, restored: { token, choice in
+      XCTAssertEqual(choice, .none)
       let result = vault_custody_complete_restore(token)
       defer { vault_mobile_free(result.response) }
       XCTAssertEqual(result.status, 0)
@@ -2267,7 +2331,7 @@ final class RecoveryTests: XCTestCase {
       XCTAssertEqual(answers.count, 6)
       XCTAssertEqual(vault_custody_abort(token), 0)
       return true
-    }, restored: { _ in
+    }, restored: { _, _ in
       XCTFail("Create must not use the restore admission path")
       return false
     }))
@@ -2287,7 +2351,7 @@ final class RecoveryTests: XCTestCase {
     try restoreWords(session)
     try session.beginConfirmation()
     XCTAssertFalse(try session.commit(confirmed: { _, _ in XCTFail(); return false },
-                                      restored: { _ in false }))
+                                      restored: { _, _ in false }))
     XCTAssertEqual(session.phase, .closed)
     XCTAssertEqual(native.aborts, 1)
     XCTAssertEqual(native.resets, 0)
@@ -2896,6 +2960,66 @@ final class RecoveryTests: XCTestCase {
     wait(for: [done], timeout: 8)
   }
 
+  func testRestoreWalletStartScreenUsesApprovedCopyAndKeepsDraftAcrossReadonlyBack() throws {
+    let shown = expectation(description: "wallet start shown")
+    let done = expectation(description: "wallet start cancelled")
+    let committer = ManualRecoveryCommitter()
+    var ui: NativeRecoveryTestUI?
+    try onMain {
+      let controller = IOSRecoveryViewController(testMode: .restore,
+        committer: committer, capture: { .safe }) { result in
+          self.assertFailure(result, .cancelled); done.fulfill()
+        }
+      ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+    }
+    defer { onMain { ui?.hide() } }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      for _ in 0..<23 { try ui!.enter("abandon") }
+      try ui!.enter("art")
+      try ui!.click(IOSNativeCopy.restoreWallet)
+      let labels = NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { ($0 as? UILabel)?.text }
+      XCTAssertTrue(labels.contains(IOSNativeCopy.restoreWallet))
+      XCTAssertTrue(labels.contains(IOSNativeCopy.walletStartTitle))
+      XCTAssertTrue(labels.contains(IOSNativeCopy.walletStartBody))
+      let unknown = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .compactMap { $0 as? IOSWalletStartChoiceControl }
+        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartUnknown })
+      XCTAssertTrue(unknown.isSelected)
+      XCTAssertEqual(unknown.accessibilityValue, IOSNativeCopy.checked)
+
+      let back = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .compactMap { $0 as? UIButton }
+        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartBack })
+      back.sendActions(for: .touchUpInside)
+      XCTAssertEqual(NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .compactMap { $0 as? IOSSecretWordCell }.count, 24)
+      try ui!.click(IOSNativeCopy.restoreWallet)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .compactMap { $0 as? UILabel }.contains { $0.text == IOSNativeCopy.walletStartTitle })
+
+      try ui!.activate(IOSNativeCopy.walletStartBlockHeight)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .compactMap { ($0 as? UILabel)?.text }.contains(IOSNativeCopy.walletStartHeightHelp))
+      let height = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .compactMap { $0 as? UITextField }.first)
+      height.text = "419200"; height.sendActions(for: .editingChanged)
+      let continueButton = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .compactMap { $0 as? UIButton }
+        .first { $0.configuration?.title == IOSNativeCopy.walletStartContinue })
+      XCTAssertTrue(continueButton.isEnabled)
+      try ui!.activate(IOSNativeCopy.walletStartUnknown)
+      try ui!.click(IOSNativeCopy.walletStartContinue)
+      XCTAssertTrue(committer.restored)
+    }
+    onMain {
+      ui?.controller.close()
+      committer.cleanup?(.success(()))
+      ui?.window.isHidden = true
+    }
+    wait(for: [done], timeout: 8)
+  }
+
   func testNativeWordGridAdaptsColumnsWithoutShrinkingTheWords() throws {
     XCTAssertEqual(IOSSecretWordGrid.columnCount(width: 342, fontScale: 1), 3)
     XCTAssertEqual(IOSSecretWordGrid.columnCount(width: 272, fontScale: 2), 1)
@@ -3238,6 +3362,50 @@ extension RecoveryTests {
 
 
 extension RecoveryTests {
+  func testRestorePasscodeBackReturnsToWalletStartChoiceBeforeResumingSameDeadline() throws {
+    let shown = expectation(description: "restore shown")
+    let done = expectation(description: "explicit close drained")
+    let committer = ManualRecoveryCommitter()
+    var ui: NativeRecoveryTestUI!
+    try onMain {
+      ui = try NativeRecoveryTestUI(IOSRecoveryViewController(
+        testMode: .restore, committer: committer, capture: { .safe }
+      ) { result in
+        self.assertFailure(result, .cancelled)
+        done.fulfill()
+      }, shown: { shown.fulfill() })
+    }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      try ui.restoreAndConfirm()
+      let exactDeadline = try XCTUnwrap(committer.deadline)
+      committer.passcodeBackHandler?()
+
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .contains { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartUnknown })
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { ($0 as? UILabel)?.text }.contains(IOSNativeCopy.walletStartTitle))
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? IOSSecretWordCell }.isEmpty)
+
+      try ui.activate(IOSNativeCopy.walletStartBlockHeight)
+      let height = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? UITextField }.first)
+      height.text = "419200"
+      height.sendActions(for: .editingChanged)
+      try ui.click(IOSNativeCopy.walletStartContinue)
+      XCTAssertEqual(committer.passcodeResumeCount, 1)
+      XCTAssertEqual(committer.restoredWalletStarts, [.none, .height(419200)])
+      XCTAssertEqual(committer.deadline, exactDeadline,
+        "Changing the choice step must not replace or extend the admitted recovery owner")
+      ui.controller.close()
+      XCTAssertEqual(committer.cancels, 1)
+      committer.cleanup?(.success(()))
+    }
+    wait(for: [done], timeout: 8)
+    onMain { ui.window.isHidden = true }
+  }
+
   func testPasscodeBackShowsAllExactDraftWordsAndResumesSameDeadline() throws {
     let shown = expectation(description: "restore shown")
     let done = expectation(description: "explicit close drained")
@@ -3259,6 +3427,11 @@ extension RecoveryTests {
       let exactDeadline = try XCTUnwrap(committer.deadline)
       XCTAssertFalse(disabled, "Passcode entry is not a secret-word presentation")
       committer.passcodeBackHandler?()
+      XCTAssertFalse(disabled, "The wallet-start choice is not a secret-word presentation")
+      let back = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? UIButton }
+        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartBack })
+      back.sendActions(for: .touchUpInside)
       XCTAssertTrue(disabled, "Back to the exact words must reacquire the secret wake lease")
       XCTAssertFalse(ui.controller.testShieldVisible)
       let cells = NativeRecoveryTestUI.descendants(ui.controller.view)
@@ -3271,7 +3444,9 @@ extension RecoveryTests {
         cellsByIdentifier[IOSNativeAccessibilityID.recoveryWord(position)]?.accessibilityValue
       }
       XCTAssertEqual(values.compactMap { $0 }, Array(repeating: "abandon", count: 23) + ["art"])
-      try ui.click(IOSNativeCopy.saveWallet)
+      try ui.click(IOSNativeCopy.restoreWallet)
+      XCTAssertFalse(disabled)
+      try ui.click(IOSNativeCopy.walletStartContinue)
       XCTAssertEqual(committer.passcodeResumeCount, 1)
       XCTAssertEqual(committer.deadline, exactDeadline,
         "Back and resume must not extend the admitted recovery deadline")
@@ -3303,6 +3478,10 @@ extension RecoveryTests {
     try onMain {
       try ui.restoreAndConfirm()
       committer.passcodeBackHandler?()
+      let back = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? UIButton }
+        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartBack })
+      back.sendActions(for: .touchUpInside)
       XCTAssertTrue(disabled)
       ui.controller.testScreenshotTaken()
       XCTAssertTrue(ui.controller.testShieldVisible)
@@ -3335,6 +3514,10 @@ extension RecoveryTests {
     try onMain {
       try ui.restoreAndConfirm()
       committer.passcodeBackHandler?()
+      let back = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? UIButton }
+        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartBack })
+      back.sendActions(for: .touchUpInside)
       XCTAssertTrue(disabled)
       NotificationCenter.default.post(
         name: UIApplication.didEnterBackgroundNotification, object: nil)

@@ -33,6 +33,13 @@ enum IOSNativeAccessibilityID {
   static let recoveryDiceUndo = "vault.native.recovery.dice_undo"
   static let recoveryDiceFinish = "vault.native.recovery.dice_finish"
   static let recoveryShowWords = "vault.native.recovery.show_words"
+  static let recoveryWalletStartBack = "vault.native.recovery.wallet_start.back"
+  static let recoveryWalletStartUnknown = "vault.native.recovery.wallet_start.unknown"
+  static let recoveryWalletStartMonth = "vault.native.recovery.wallet_start.month"
+  static let recoveryWalletStartHeight = "vault.native.recovery.wallet_start.height"
+  static let recoveryWalletStartMonthPicker = "vault.native.recovery.wallet_start.month_picker"
+  static let recoveryWalletStartHeightInput = "vault.native.recovery.wallet_start.height_input"
+  static let recoveryWalletStartContinue = "vault.native.recovery.wallet_start.continue"
   static let phraseScreen = "vault.native.phrase.screen"
   static let phraseDone = "vault.native.phrase.done"
   static let phraseClose = "vault.native.phrase.close"
@@ -91,6 +98,7 @@ final class IOSRecoveryViewController: UIViewController {
   private var session: IOSRecoverySession?
   private var submission: IOSRecoverySubmission?
   private var showingPasscodeDraftWords = false
+  private var showingPasscodeWalletStart = false
   private var closed = false
   private var started = false
   private var disappearanceStarted = false
@@ -124,6 +132,7 @@ final class IOSRecoveryViewController: UIViewController {
   private var diceFaceControls: [UIButton] = []
   private var diceUndoControl: UIButton?
   private var diceFinishControl: UIButton?
+  private var walletStartMonthPicker: IOSWalletStartMonthPicker?
   private var keyboardTopInView: CGFloat?
   private let entryAppearance = IOSNativeEntryAppearance()
   private let voiceOverNotice = IOSRecoveryVoiceOverNotice()
@@ -330,7 +339,7 @@ final class IOSRecoveryViewController: UIViewController {
     guard let session, !closed else { return }
     let visibleWords: Bool
     switch session.phase {
-    case .revealing, .diceBase: visibleWords = true
+    case .revealing, .diceBase, .reviewingRestoredDraft: visibleWords = true
     case .entering: visibleWords = session.selectedCount > 0 || session.prefixLength > 0
     case .confirming: visibleWords = session.answerCount > 0 || session.prefixLength > 0
     case .committing: visibleWords = showingPasscodeDraftWords
@@ -363,6 +372,8 @@ final class IOSRecoveryViewController: UIViewController {
       }
       written.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryBackupWritten
     case .entering, .confirming: focusTarget = try renderInput(session)
+    case .reviewingRestoredDraft: focusTarget = renderRestoredDraftReview(session)
+    case .walletStart: focusTarget = renderWalletStart(session)
     case .backupConfirmed:
       focusTarget = addCenteredStatus(IOSNativeCopy.backupConfirmed, body: IOSNativeCopy.backupConfirmedDetail, icon: .check)
       let save = addPinnedPrimary(IOSNativeCopy.saveWallet) { self.mutate { try self.submitRecovery() } }
@@ -380,7 +391,9 @@ final class IOSRecoveryViewController: UIViewController {
       focusTarget = nil
       finish(.failure(.native))
     case .committing:
-      if showingPasscodeDraftWords {
+      if showingPasscodeWalletStart {
+        focusTarget = renderWalletStart(session, resumesPasscode: true)
+      } else if showingPasscodeDraftWords {
         focusTarget = addSetupHeading(
           mode == .restore ? IOSNativeCopy.checkRecoveryWords : IOSNativeCopy.writeDownRecoveryWords)
         addText(
@@ -390,13 +403,24 @@ final class IOSRecoveryViewController: UIViewController {
         column.addArrangedSubview(wordGrid((0..<24).map {
           IOSRecoveryWordView(session, $0, passcodeBackDraft: true)
         }))
-        let save = addPinnedPrimary(IOSNativeCopy.saveWallet) { [weak self] in
-          guard let self, self.submission?.resumePasscodeEntry() == true else { return }
-          self.showingPasscodeDraftWords = false
-          self.idle.endSecret(owner: self.secretWakeOwner)
-          self.mutate { try self.render() }
+        let actionTitle = mode == .restore ? IOSNativeCopy.restoreWallet : IOSNativeCopy.saveWallet
+        let action = addPinnedPrimary(actionTitle) { [weak self] in
+          guard let self else { return }
+          if self.mode == .restore {
+            self.showingPasscodeDraftWords = false
+            self.showingPasscodeWalletStart = true
+            self.idle.endSecret(owner: self.secretWakeOwner)
+            self.mutate { try self.render() }
+          } else {
+            guard self.submission?.resumePasscodeEntry() == true else { return }
+            self.showingPasscodeDraftWords = false
+            self.idle.endSecret(owner: self.secretWakeOwner)
+            self.mutate { try self.render() }
+          }
         }
-        save.accessibilityIdentifier = IOSNativeAccessibilityID.recoverySave
+        action.accessibilityIdentifier = mode == .restore
+          ? IOSNativeAccessibilityID.recoveryRestore
+          : IOSNativeAccessibilityID.recoverySave
       } else {
         focusTarget = addCenteredStatus(
           IOSNativeCopy.protectingVault, body: IOSNativeCopy.protectingVaultDetail)
@@ -669,7 +693,8 @@ final class IOSRecoveryViewController: UIViewController {
       self.mutate {
         do {
           try session.beginConfirmation()
-          try self.submitRecovery()
+          try self.render()
+          self.scroll.setContentOffset(.zero, animated: false)
         } catch IOSVaultFailure.corrupt where session.phase == .entering {
           self.restoreError = IOSNativeCopy.invalidRecoveryPhrase
           try self.render()
@@ -678,6 +703,154 @@ final class IOSRecoveryViewController: UIViewController {
     }
     primary?.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryRestore
     primary?.isEnabled = restoreError == nil
+    return heading
+  }
+
+  private func renderRestoredDraftReview(_ session: IOSRecoverySession) -> UIView {
+    let heading = addSetupHeading(IOSNativeCopy.checkRecoveryWords)
+    addText(IOSNativeCopy.checkRecoveryWordsDetail, size: 15).textColor = IOSRecoveryStyle.secondary
+    column.addArrangedSubview(wordGrid((0..<24).map { position in
+      IOSRecoveryWordView(session, position) {
+        self.mutate {
+          try session.beginEditing(at: position)
+          try self.render()
+        }
+      }
+    }))
+    let restore = addPinnedPrimary(IOSNativeCopy.restoreWallet) {
+      self.mutate {
+        try session.returnToWalletStart()
+        try self.render()
+        self.scroll.setContentOffset(.zero, animated: false)
+      }
+    }
+    restore.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryRestore
+    return heading
+  }
+
+  private func renderWalletStart(
+    _ session: IOSRecoverySession,
+    resumesPasscode: Bool = false
+  ) -> UIView {
+    let heading = addBackTaskHeading(IOSNativeCopy.restoreWallet) {
+      if resumesPasscode {
+        self.showingPasscodeWalletStart = false
+        self.showingPasscodeDraftWords = true
+        self.idle.beginSecret(owner: self.secretWakeOwner)
+        self.mutate {
+          try self.render()
+          self.scroll.setContentOffset(.zero, animated: false)
+        }
+      } else {
+        self.mutate {
+          try session.showRestoredWords()
+          try self.render()
+          self.scroll.setContentOffset(.zero, animated: false)
+        }
+      }
+    }
+    let title = IOSNativeTitleLabel(size: 28)
+    title.text = IOSNativeCopy.walletStartTitle
+    title.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryScreen
+    column.addArrangedSubview(title)
+    column.setCustomSpacing(10, after: title)
+    let body = addText(IOSNativeCopy.walletStartBody, size: 15)
+    body.textColor = IOSRecoveryStyle.secondary
+    column.setCustomSpacing(24, after: body)
+
+    let choices = IOSWalletStartChoiceGroup()
+    let unknown = IOSWalletStartChoiceControl(
+      title: IOSNativeCopy.walletStartUnknown,
+      identifier: IOSNativeAccessibilityID.recoveryWalletStartUnknown)
+    let month = IOSWalletStartChoiceControl(
+      title: IOSNativeCopy.walletStartMonthAndYear,
+      identifier: IOSNativeAccessibilityID.recoveryWalletStartMonth)
+    let height = IOSWalletStartChoiceControl(
+      title: IOSNativeCopy.walletStartBlockHeight,
+      identifier: IOSNativeAccessibilityID.recoveryWalletStartHeight)
+    choices.addChoice(unknown); choices.addChoice(month); choices.addChoice(height, separator: false)
+    column.addArrangedSubview(choices)
+
+    let continueButton = addPinnedPrimary(IOSNativeCopy.walletStartContinue) {
+      self.mutate {
+        if resumesPasscode {
+          let choice = try session.walletStartSelection.validatedChoice()
+          guard self.submission?.resumeRestoredPasscodeEntry(walletStart: choice) == true else {
+            throw IOSVaultFailure.cancelled
+          }
+          self.showingPasscodeWalletStart = false
+          try self.render()
+        } else {
+          try self.submitRecovery()
+        }
+      }
+    }
+    continueButton.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryWalletStartContinue
+
+    func updateContinue() {
+      continueButton.isEnabled = (try? session.walletStartSelection.validatedChoice()) != nil
+    }
+    func updateChoices() {
+      unknown.isSelected = session.walletStartSelection.mode == .unknown
+      month.isSelected = session.walletStartSelection.mode == .month
+      height.isSelected = session.walletStartSelection.mode == .height
+      updateContinue()
+    }
+    unknown.addAction(UIAction { [weak self] _ in
+      guard let self else { return }
+      self.mutate { session.walletStartSelection.selectUnknown(); try self.render() }
+    }, for: .touchUpInside)
+    month.addAction(UIAction { [weak self] _ in
+      guard let self else { return }
+      self.mutate { session.walletStartSelection.selectMonth(); try self.render() }
+    }, for: .touchUpInside)
+    height.addAction(UIAction { [weak self] _ in
+      guard let self else { return }
+      self.mutate { session.walletStartSelection.selectHeight(); try self.render() }
+    }, for: .touchUpInside)
+
+    switch session.walletStartSelection.mode {
+    case .unknown: break
+    case .month:
+      let current = IOSWalletStartSelection.localMonth()
+      if IOSWalletStartChoice.isCanonicalMonth(current), current >= IOSWalletStartChoice.minimumMonth {
+        let pickerRow = IOSWalletStartMonthRow(
+          month: session.walletStartSelection.month ?? current,
+          minimum: IOSWalletStartChoice.minimumMonth,
+          maximum: current)
+        pickerRow.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryWalletStartMonthPicker
+        column.addArrangedSubview(pickerRow)
+        let picker = pickerRow.picker
+        walletStartMonthPicker = picker
+        picker.changed = { [weak self, weak continueButton] value in
+          guard let self, let continueButton, !self.closed else { return }
+          _ = session.walletStartSelection.setMonth(value)
+          pickerRow.update(month: value)
+          continueButton.isEnabled = (try? session.walletStartSelection.validatedChoice()) != nil
+        }
+        let help = addText(IOSNativeCopy.walletStartMonthHelp, size: 14)
+        help.textColor = IOSRecoveryStyle.secondary
+      }
+    case .height:
+      let input = IOSWalletStartHeightField(text: session.walletStartSelection.heightText)
+      input.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryWalletStartHeightInput
+      input.changed = { [weak self, weak continueButton] text in
+        guard let self, let continueButton, !self.closed else { return false }
+        let accepted = session.walletStartSelection.replaceHeightText(text)
+        if accepted {
+          continueButton.isEnabled = (try? session.walletStartSelection.validatedChoice()) != nil
+        }
+        return accepted
+      }
+      column.addArrangedSubview(input)
+      let help = addText(IOSNativeCopy.walletStartHeightHelp, size: 14)
+      help.textColor = IOSRecoveryStyle.secondary
+      DispatchQueue.main.async { [weak self, weak input] in
+        guard self?.session === session, self?.closed == false else { return }
+        _ = input?.becomeFirstResponder()
+      }
+    }
+    updateChoices()
     return heading
   }
 
@@ -728,6 +901,7 @@ final class IOSRecoveryViewController: UIViewController {
 
   private func submitRecovery() throws {
     showingPasscodeDraftWords = false
+    showingPasscodeWalletStart = false
     idle.endSecret(owner: secretWakeOwner)
     try submission?.submit { self.finish($0) }
     if !closed { try render() }
@@ -880,6 +1054,7 @@ final class IOSRecoveryViewController: UIViewController {
     guard !closed else { return }
     closed = true
     showingPasscodeDraftWords = false
+    showingPasscodeWalletStart = false
     shield.isHidden = false
     column.accessibilityElementsHidden = true
     clearColumn()
@@ -903,8 +1078,12 @@ final class IOSRecoveryViewController: UIViewController {
         self.finish(.failure(self.captureFailure))
         return
       }
-      self.showingPasscodeDraftWords = true
-      self.idle.beginSecret(owner: self.secretWakeOwner)
+      if self.mode == .restore {
+        self.showingPasscodeWalletStart = true
+      } else {
+        self.showingPasscodeDraftWords = true
+        self.idle.beginSecret(owner: self.secretWakeOwner)
+      }
       self.mutate {
         try self.render()
         self.scroll.setContentOffset(.zero, animated: false)
@@ -1004,6 +1183,7 @@ final class IOSRecoveryViewController: UIViewController {
     clear(column); inputTitle = nil; inputError = nil; matches = nil; selectedWords = nil; primary = nil; keepCurrent = nil
     diceCountLabel = nil; diceMessageLabel = nil; diceMessageContainer = nil; diceFaceControls.removeAll()
     diceUndoControl = nil; diceFinishControl = nil
+    walletStartMonthPicker = nil
   }
   private func clear(_ stack: UIStackView?) { stack?.arrangedSubviews.forEach { stack?.removeArrangedSubview($0); $0.removeFromSuperview() } }
   private func stack() -> UIStackView { let stack = UIStackView(); stack.axis = .vertical; stack.spacing = 4; return stack }
@@ -1070,6 +1250,24 @@ final class IOSRecoveryViewController: UIViewController {
     row.closeButton.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryCancel
     row.titleLabel.accessibilityIdentifier = title.isEmpty ? nil : IOSNativeAccessibilityID.recoveryScreen
     row.titleLabel.isAccessibilityElement = !title.isEmpty
+    return row.titleLabel
+  }
+  private func addBackTaskHeading(_ title: String, action: @escaping () -> Void) -> UILabel {
+    let row = IOSRecoveryStepHeader(title: title, back: action)
+    let header = stack(); header.translatesAutoresizingMaskIntoConstraints = false
+    header.addArrangedSubview(row)
+    header.accessibilityElementsHidden = column.accessibilityElementsHidden
+    entryHeader = header
+    view.insertSubview(header, belowSubview: shield)
+    scrollTop.isActive = false
+    scrollTop = scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 4)
+    NSLayoutConstraint.activate([
+      header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      header.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+      header.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16), scrollTop,
+    ])
+    closeControl = row.backButton
+    row.backButton.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryWalletStartBack
     return row.titleLabel
   }
   private func addPinnedPrimary(_ title: String, action: @escaping () -> Void) -> UIButton {
@@ -1176,6 +1374,226 @@ final class IOSSecretWordHeader: UIStackView {
   override func layoutSubviews() {
     super.layoutSubviews()
     closeButton.layer.cornerRadius = closeButton.bounds.height / 2
+  }
+}
+
+final class IOSRecoveryStepHeader: UIStackView {
+  let titleLabel = IOSNativeTextLabel(size: 15, weight: "Medium", lineHeight: 20)
+  let backButton = UIButton(type: .custom)
+
+  init(title: String, back: @escaping () -> Void) {
+    super.init(frame: .zero)
+    axis = .horizontal; spacing = 8; alignment = .center
+    backButton.setImage(IOSVaultIcon.back.image, for: .normal)
+    backButton.imageView?.contentMode = .scaleAspectFit
+    backButton.imageView?.widthAnchor.constraint(equalToConstant: 20).isActive = true
+    backButton.imageView?.heightAnchor.constraint(equalToConstant: 20).isActive = true
+    backButton.tintColor = IOSRecoveryStyle.buttonFill
+    backButton.accessibilityLabel = IOSNativeCopy.walletPINBack
+    backButton.addAction(UIAction { _ in back() }, for: .touchUpInside)
+    backButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
+    backButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+    titleLabel.text = title
+    titleLabel.textAlignment = .center
+    titleLabel.textColor = IOSRecoveryStyle.secondary
+    titleLabel.numberOfLines = 1
+    titleLabel.adjustsFontSizeToFitWidth = true
+    titleLabel.minimumScaleFactor = 0.5
+    titleLabel.accessibilityTraits.insert(.header)
+    let balance = UIView()
+    balance.widthAnchor.constraint(equalToConstant: 44).isActive = true
+    addArrangedSubview(backButton); addArrangedSubview(titleLabel); addArrangedSubview(balance)
+    heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
+  }
+
+  required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
+}
+
+final class IOSWalletStartChoiceGroup: UIStackView {
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    axis = .vertical; spacing = 0
+    backgroundColor = IOSRecoveryStyle.base
+    layer.cornerRadius = IOSRecoveryStyle.surfaceRadius
+    isLayoutMarginsRelativeArrangement = true
+    directionalLayoutMargins = NSDirectionalEdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16)
+  }
+  required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
+  func addChoice(_ choice: IOSWalletStartChoiceControl, separator: Bool = true) {
+    addArrangedSubview(choice)
+    guard separator else { return }
+    let divider = UIView(); divider.backgroundColor = IOSRecoveryStyle.divider
+    divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
+    addArrangedSubview(divider)
+  }
+}
+
+final class IOSWalletStartChoiceControl: UIControl {
+  private let titleLabel = IOSNativeTextLabel(size: 16, lineHeight: 22)
+  private let indicator = UIView()
+  private let check = UIImageView(image: IOSVaultIcon.check.image)
+
+  override var isSelected: Bool {
+    didSet {
+      indicator.backgroundColor = isSelected ? IOSRecoveryStyle.heading : .clear
+      indicator.layer.borderColor = (isSelected ? UIColor.clear : IOSRecoveryStyle.secondary)
+        .resolvedColor(with: traitCollection).cgColor
+      check.isHidden = !isSelected
+      accessibilityTraits = isSelected ? [.button, .selected] : [.button]
+      accessibilityValue = isSelected ? IOSNativeCopy.checked : IOSNativeCopy.unchecked
+    }
+  }
+
+  init(title: String, identifier: String) {
+    super.init(frame: .zero)
+    accessibilityIdentifier = identifier
+    isAccessibilityElement = true
+    accessibilityLabel = title
+    titleLabel.text = title; titleLabel.textColor = IOSRecoveryStyle.heading
+    titleLabel.isUserInteractionEnabled = false
+    indicator.layer.borderWidth = 1.5; indicator.layer.cornerRadius = 11
+    indicator.isUserInteractionEnabled = false
+    check.tintColor = IOSRecoveryStyle.ground; check.contentMode = .scaleAspectFit
+    check.isHidden = true; check.isAccessibilityElement = false
+    [titleLabel, indicator].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+    check.translatesAutoresizingMaskIntoConstraints = false; indicator.addSubview(check)
+    NSLayoutConstraint.activate([
+      heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
+      titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
+      titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+      titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 8),
+      titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8),
+      indicator.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: 12),
+      indicator.trailingAnchor.constraint(equalTo: trailingAnchor), indicator.centerYAnchor.constraint(equalTo: centerYAnchor),
+      indicator.widthAnchor.constraint(equalToConstant: 22), indicator.heightAnchor.constraint(equalToConstant: 22),
+      check.centerXAnchor.constraint(equalTo: indicator.centerXAnchor), check.centerYAnchor.constraint(equalTo: indicator.centerYAnchor),
+      check.widthAnchor.constraint(equalToConstant: 14), check.heightAnchor.constraint(equalToConstant: 14),
+    ])
+    isSelected = false
+  }
+  required init?(coder: NSCoder) { nil }
+  override func accessibilityActivate() -> Bool {
+    sendActions(for: .touchUpInside)
+    return true
+  }
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    isSelected = isSelected
+  }
+}
+
+final class IOSWalletStartMonthRow: UIStackView {
+  private let value = IOSNativeTextLabel(size: 15, lineHeight: 22)
+  let picker: IOSWalletStartMonthPicker
+
+  init(month: UInt32, minimum: UInt32, maximum: UInt32) {
+    picker = IOSWalletStartMonthPicker(minimum: minimum, maximum: maximum, selected: month)
+    super.init(frame: .zero)
+    axis = .vertical; spacing = 0
+    backgroundColor = IOSRecoveryStyle.base; layer.cornerRadius = IOSRecoveryStyle.surfaceRadius
+    let row = UIStackView(); row.axis = .horizontal; row.spacing = 12; row.alignment = .center
+    row.isLayoutMarginsRelativeArrangement = true
+    row.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16)
+    let label = IOSNativeTextLabel(size: 16, lineHeight: 22)
+    label.text = IOSNativeCopy.walletStartMonth; label.textColor = IOSRecoveryStyle.heading
+    value.textColor = IOSRecoveryStyle.secondary; value.textAlignment = .right
+    let chevron = UIImageView(image: UIImage(systemName: "chevron.right"))
+    chevron.tintColor = IOSRecoveryStyle.secondary; chevron.contentMode = .scaleAspectFit
+    chevron.widthAnchor.constraint(equalToConstant: 16).isActive = true
+    chevron.heightAnchor.constraint(equalToConstant: 16).isActive = true
+    row.addArrangedSubview(label); row.addArrangedSubview(value); row.addArrangedSubview(chevron)
+    row.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
+    addArrangedSubview(row); addArrangedSubview(picker)
+    picker.isHidden = true
+    let tap = UITapGestureRecognizer(target: self, action: #selector(togglePicker))
+    row.addGestureRecognizer(tap); row.isUserInteractionEnabled = true
+    row.isAccessibilityElement = true; row.accessibilityTraits = .button
+    row.accessibilityLabel = IOSNativeCopy.walletStartMonth
+    update(month: month)
+  }
+  required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
+  @objc private func togglePicker() {
+    picker.isHidden.toggle()
+    picker.superview?.setNeedsLayout()
+    UIAccessibility.post(notification: .layoutChanged, argument: picker.isHidden ? self : picker)
+  }
+  func update(month: UInt32) {
+    value.text = Self.formatted(month)
+    arrangedSubviews.first?.accessibilityValue = value.text
+  }
+  static func formatted(_ month: UInt32) -> String {
+    var components = DateComponents(); components.calendar = Calendar(identifier: .gregorian)
+    components.year = Int(month / 100); components.month = Int(month % 100); components.day = 1
+    guard let date = components.date else { return String(month) }
+    let formatter = DateFormatter(); formatter.locale = .current; formatter.setLocalizedDateFormatFromTemplate("MMMM yyyy")
+    return formatter.string(from: date)
+  }
+}
+
+final class IOSWalletStartMonthPicker: UIPickerView, UIPickerViewDataSource, UIPickerViewDelegate {
+  private let months: [UInt32]
+  var changed: ((UInt32) -> Void)?
+  init(minimum: UInt32, maximum: UInt32, selected: UInt32) {
+    var values: [UInt32] = []
+    var value = minimum
+    while value <= maximum {
+      values.append(value)
+      let year = value / 100, month = value % 100
+      value = month == 12 ? (year + 1) * 100 + 1 : year * 100 + month + 1
+    }
+    months = values
+    super.init(frame: .zero)
+    dataSource = self; delegate = self
+    accessibilityIdentifier = IOSNativeAccessibilityID.recoveryWalletStartMonthPicker
+    if let row = months.firstIndex(of: selected) { selectRow(row, inComponent: 0, animated: false) }
+  }
+  required init?(coder: NSCoder) { nil }
+  func numberOfComponents(in pickerView: UIPickerView) -> Int { 1 }
+  func pickerView(_ pickerView: UIPickerView, numberOfRowsInComponent component: Int) -> Int { months.count }
+  func pickerView(_ pickerView: UIPickerView, titleForRow row: Int, forComponent component: Int) -> String? {
+    IOSWalletStartMonthRow.formatted(months[row])
+  }
+  func pickerView(_ pickerView: UIPickerView, didSelectRow row: Int, inComponent component: Int) {
+    guard months.indices.contains(row) else { return }
+    changed?(months[row])
+  }
+}
+
+final class IOSWalletStartHeightField: UIStackView, UITextFieldDelegate {
+  private let field = IOSPrivateTextField()
+  var changed: ((String) -> Bool)?
+  override var canBecomeFirstResponder: Bool { field.canBecomeFirstResponder }
+  override func becomeFirstResponder() -> Bool { field.becomeFirstResponder() }
+
+  init(text: String) {
+    super.init(frame: .zero)
+    axis = .vertical; spacing = 2
+    backgroundColor = IOSRecoveryStyle.base; layer.cornerRadius = IOSRecoveryStyle.inputRadius
+    layer.borderWidth = 1.5; layer.borderColor = IOSRecoveryStyle.heading.cgColor
+    isLayoutMarginsRelativeArrangement = true
+    directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16)
+    let label = IOSNativeTextLabel(size: 13, lineHeight: 18)
+    label.text = IOSNativeCopy.walletStartBlockHeight; label.textColor = IOSRecoveryStyle.secondary
+    field.text = text; field.delegate = self; field.keyboardType = .numberPad
+    field.font = IOSRecoveryStyle.valueFont(22, compatibleWith: traitCollection)
+    field.textColor = IOSRecoveryStyle.heading; field.tintColor = IOSRecoveryStyle.heading
+    field.adjustsFontForContentSizeCategory = true
+    field.textContentType = .oneTimeCode; field.autocorrectionType = .no
+    field.addTarget(self, action: #selector(valueChanged), for: .editingChanged)
+    addArrangedSubview(label); addArrangedSubview(field)
+  }
+  required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
+  @objc private func valueChanged() { _ = changed?(field.text ?? "") }
+  func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange,
+                 replacementString string: String) -> Bool {
+    guard let source = textField.text, let target = Range(range, in: source) else { return false }
+    let candidate = source.replacingCharacters(in: target, with: string)
+    return changed?(candidate) ?? false
+  }
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    layer.borderColor = IOSRecoveryStyle.heading.resolvedColor(with: traitCollection).cgColor
+    field.font = IOSRecoveryStyle.valueFont(22, compatibleWith: traitCollection)
   }
 }
 

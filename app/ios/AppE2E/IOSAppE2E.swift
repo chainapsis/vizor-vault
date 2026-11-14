@@ -860,15 +860,18 @@ private final class IOSFlowMotionRecoveryCommitter: IOSRecoveryCommitter {
     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) -> Bool {
     original.completeRestoredDraft(
-      token: token, deadline: deadline, completion: completion)
+      token: token, walletStart: .none,
+      deadline: deadline, completion: completion)
   }
   func completeRestoredDraft(
     token: VaultNativeToken,
+    walletStart: IOSWalletStartChoice,
     deadline: TimeInterval,
     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) -> Bool {
     original.completeRestoredDraft(
-      token: token, deadline: deadline, completion: completion)
+      token: token, walletStart: walletStart,
+      deadline: deadline, completion: completion)
   }
   func cancelRecovery(
     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
@@ -879,6 +882,9 @@ private final class IOSFlowMotionRecoveryCommitter: IOSRecoveryCommitter {
     original.setPasscodeBackHandler(handler)
   }
   func resumePasscodeEntry() -> Bool { original.resumePasscodeEntry() }
+  func resumeRestoredPasscodeEntry(walletStart: IOSWalletStartChoice) -> Bool {
+    original.resumeRestoredPasscodeEntry(walletStart: walletStart)
+  }
 }
 
 // This lane renders the real native dice workflow with a public final wallet

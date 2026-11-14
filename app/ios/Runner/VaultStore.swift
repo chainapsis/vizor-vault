@@ -1814,26 +1814,44 @@ final class IOSVaultAnswers {
   private let pointer: UnsafeMutablePointer<UInt8>
   private let count: Int
   private let restored: Bool
+  private var walletStart: IOSWalletStartChoice
 
-  private init(restored: Void) {
+  private init(restored: Void, walletStart: IOSWalletStartChoice) {
     self.restored = true
+    self.walletStart = walletStart
     count = 6
     pointer = .allocate(capacity: count)
     pointer.initialize(repeating: 0, count: count)
   }
 
-  static func restoredDraft() -> IOSVaultAnswers { IOSVaultAnswers(restored: ()) }
+  static func restoredDraft(walletStart: IOSWalletStartChoice = .none) -> IOSVaultAnswers {
+    IOSVaultAnswers(restored: (), walletStart: walletStart)
+  }
 
   var additionMetadata: Data {
+    lock.lock()
+    defer { lock.unlock() }
     // Creation has no explicit recovery birthday. Restoration replaces this
     // default with the immutable choice owned by its exact recovery draft.
-    Data([restored ? 2 : 1]) + Data(IOSVaultSetupMonth.local().utf8)
-      + Data(repeating: 0, count: 5)
+    let origin: UInt8 = restored ? 2 : 1
+    return (try? IOSWalletAdditionMetadata(
+      origin: origin,
+      setupMonth: IOSVaultSetupMonth.local(),
+      walletStart: restored ? walletStart : .none).bytes) ?? Data()
+  }
+
+  func replaceRestoredWalletStart(_ choice: IOSWalletStartChoice) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    guard restored else { return false }
+    walletStart = choice
+    return true
   }
 
   init?(_ source: UnsafeRawBufferPointer) {
     guard source.count == 6, let base = source.baseAddress else { return nil }
     restored = false
+    walletStart = .none
     count = source.count
     pointer = .allocate(capacity: count)
     pointer.initialize(from: base.assumingMemoryBound(to: UInt8.self), count: count)

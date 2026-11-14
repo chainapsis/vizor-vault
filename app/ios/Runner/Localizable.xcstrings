@@ -881,6 +881,105 @@
         }
       }
     },
+    "native_recovery_wallet_start_block_height": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Block height"
+          }
+        }
+      }
+    },
+    "native_recovery_wallet_start_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your wallet app looks for funds from this point on. Earlier is safe and only slower. Later can miss funds."
+          }
+        }
+      }
+    },
+    "native_recovery_wallet_start_continue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue"
+          }
+        }
+      }
+    },
+    "native_recovery_wallet_start_height_help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use the number saved with your recovery words."
+          }
+        }
+      }
+    },
+    "native_recovery_wallet_start_month": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Month"
+          }
+        }
+      }
+    },
+    "native_recovery_wallet_start_month_and_year": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Month and year"
+          }
+        }
+      }
+    },
+    "native_recovery_wallet_start_month_help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not sure? Pick an earlier month."
+          }
+        }
+      }
+    },
+    "native_recovery_wallet_start_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When was this wallet first used?"
+          }
+        }
+      }
+    },
+    "native_recovery_wallet_start_unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I don’t know"
+          }
+        }
+      }
+    },
     "native_recovery_restore_wallet": {
       "extractionState": "manual",
       "localizations": {
