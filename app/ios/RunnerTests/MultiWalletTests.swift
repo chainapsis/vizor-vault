@@ -1044,8 +1044,8 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(baseReads, 1, "Unavailable reads must fail before consulting the base wallet slot")
   }
 
-  func testPresentationWireRequires149BytesAndPreservesSessionByteOrderHex() throws {
-    var bytes = Data(repeating: 0, count: 149)
+  func testPresentationWireRequires154BytesAndPreservesWalletStartAndSessionByteOrder() throws {
+    var bytes = Data(repeating: 0, count: 154)
     let name = Data("Account 0".utf8)
     bytes[0] = 0
     bytes[1] = UInt8(name.count)
@@ -1055,7 +1055,9 @@ final class MultiWalletTests: XCTestCase {
     bytes[132] = 2
     bytes[133] = 1
     bytes.replaceSubrange(134..<141, with: Data("2026-11".utf8))
-    bytes.replaceSubrange(141..<149, with: Data([1, 2, 3, 4, 5, 6, 7, 8]))
+    bytes[141] = 1
+    bytes.replaceSubrange(142..<146, with: withUnsafeBytes(of: UInt32(202303).bigEndian) { Data($0) })
+    bytes.replaceSubrange(146..<154, with: Data([1, 2, 3, 4, 5, 6, 7, 8]))
 
     let presentation = try bytes.withUnsafeBytes {
       try IOSWalletPresentation($0.bindMemory(to: UInt8.self))
@@ -1063,13 +1065,49 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(presentation.name, "Account 0")
     XCTAssertEqual(presentation.avatar, 4)
     XCTAssertEqual(presentation.month, "2026-11")
+    XCTAssertEqual(presentation.walletStart, .month(202303))
     XCTAssertEqual(presentation.session.wire, "0102030405060708")
     XCTAssertEqual(IOSWalletSelectionSession(wire: presentation.session.wire), presentation.session)
     XCTAssertNil(IOSWalletSelectionSession(wire: "010203040506070A"))
 
-    XCTAssertThrowsError(try bytes.prefix(141).withUnsafeBytes {
+    XCTAssertThrowsError(try bytes.prefix(149).withUnsafeBytes {
       try IOSWalletPresentation($0.bindMemory(to: UInt8.self))
     }) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
+  }
+
+  func testWalletStartChoiceRejectsNonCanonicalKindValuePairs() throws {
+    XCTAssertEqual(try IOSWalletStartChoice(kind: 0, value: 0), .none)
+    XCTAssertEqual(try IOSWalletStartChoice(kind: 1, value: 201810), .month(201810))
+    XCTAssertEqual(try IOSWalletStartChoice(kind: 2, value: 419200), .height(419200))
+
+    for (kind, value) in [(UInt8(0), UInt32(1)), (1, 201809), (1, 202313),
+                          (2, 0), (2, 419199), (3, 0)] {
+      XCTAssertThrowsError(try IOSWalletStartChoice(kind: kind, value: value)) {
+        XCTAssertEqual($0 as? IOSVaultFailure, .corrupt)
+      }
+    }
+  }
+
+  func testAdditionMetadataUsesFixedThirteenByteWalletStartContract() throws {
+    let none = try IOSWalletAdditionMetadata(
+      origin: 1, setupMonth: "2026-11", walletStart: .none)
+    XCTAssertEqual(none.bytes, Data([1]) + Data("2026-11".utf8) + Data(repeating: 0, count: 5))
+
+    let month = try IOSWalletAdditionMetadata(
+      origin: 2, setupMonth: "2026-11", walletStart: .month(202303))
+    XCTAssertEqual(month.bytes.count, 13)
+    XCTAssertEqual(month.bytes[8], 1)
+    XCTAssertEqual(Array(month.bytes[9..<13]), Array(withUnsafeBytes(of: UInt32(202303).bigEndian) { Data($0) }))
+
+    let height = try IOSWalletAdditionMetadata(
+      origin: 2, setupMonth: "2026-11", walletStart: .height(UInt32.max))
+    XCTAssertEqual(height.bytes[8], 2)
+    XCTAssertEqual(Array(height.bytes[9..<13]), [255, 255, 255, 255])
+
+    XCTAssertThrowsError(try IOSWalletAdditionMetadata(
+      origin: 1, setupMonth: "2026-11", walletStart: .height(419200)))
+    XCTAssertThrowsError(try IOSWalletAdditionMetadata(
+      origin: 2, setupMonth: "2026-11", walletStart: .month(202703)))
   }
 
   func testAccountNameChannelValueUsesNullForDefaultReadAndClearWrite() {

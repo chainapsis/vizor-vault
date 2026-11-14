@@ -62,16 +62,96 @@ final class IOSWalletReply {
   deinit { close() }
 }
 
+enum IOSWalletStartChoice: Equatable {
+  static let minimumHeight: UInt32 = 419_200
+  static let minimumMonth: UInt32 = 201_810
+
+  case none
+  case month(UInt32)
+  case height(UInt32)
+
+  init(kind: UInt8, value: UInt32) throws {
+    switch (kind, value) {
+    case (0, 0): self = .none
+    case (1, let month) where Self.isCanonicalMonth(month): self = .month(month)
+    case (2, let height) where height >= Self.minimumHeight: self = .height(height)
+    default: throw IOSVaultFailure.corrupt
+    }
+  }
+
+  var wire: (kind: UInt8, value: UInt32) {
+    switch self {
+    case .none: return (0, 0)
+    case .month(let value): return (1, value)
+    case .height(let value): return (2, value)
+    }
+  }
+
+  static func isCanonicalMonth(_ value: UInt32) -> Bool {
+    value >= minimumMonth && value <= 999_912 && (1...12).contains(value % 100)
+  }
+}
+
+struct IOSWalletAdditionMetadata: Equatable {
+  let origin: UInt8
+  let setupMonth: String
+  let walletStart: IOSWalletStartChoice
+
+  init(origin: UInt8, setupMonth: String, walletStart: IOSWalletStartChoice) throws {
+    guard [UInt8(1), 2].contains(origin), IOSVaultSetupMonth.isCanonical(setupMonth),
+          let setupValue = Self.monthValue(setupMonth) else {
+      throw IOSVaultFailure.invalidInput
+    }
+    switch walletStart {
+    case .none: break
+    case .month(let value):
+      guard origin == 2, value <= setupValue else { throw IOSVaultFailure.invalidInput }
+    case .height:
+      guard origin == 2 else { throw IOSVaultFailure.invalidInput }
+    }
+    self.origin = origin
+    self.setupMonth = setupMonth
+    self.walletStart = walletStart
+  }
+
+  init(_ bytes: Data) throws {
+    guard bytes.count == 13,
+          let setupMonth = String(bytes: bytes[1..<8], encoding: .ascii) else {
+      throw IOSVaultFailure.invalidInput
+    }
+    let value = bytes[9..<13].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+    let walletStart: IOSWalletStartChoice
+    do { walletStart = try IOSWalletStartChoice(kind: bytes[8], value: value) }
+    catch { throw IOSVaultFailure.invalidInput }
+    try self.init(origin: bytes[0], setupMonth: setupMonth, walletStart: walletStart)
+  }
+
+  var bytes: Data {
+    let wire = walletStart.wire
+    var value = wire.value.bigEndian
+    var result = Data([origin]) + Data(setupMonth.utf8) + Data([wire.kind])
+    withUnsafeBytes(of: &value) { result.append(contentsOf: $0) }
+    return result
+  }
+
+  private static func monthValue(_ value: String) -> UInt32? {
+    guard IOSVaultSetupMonth.isCanonical(value),
+          let year = UInt32(value.prefix(4)), let month = UInt32(value.suffix(2)) else { return nil }
+    return year * 100 + month
+  }
+}
+
 struct IOSWalletPresentation: Equatable {
   let name: String
   let avatar: UInt8
   let confirmed: Bool
   let origin: UInt8
   let month: String?
+  let walletStart: IOSWalletStartChoice
   let session: IOSWalletSelectionSession
 
   init(_ bytes: UnsafeBufferPointer<UInt8>) throws {
-    guard bytes.count == 149 else { throw IOSVaultFailure.corrupt }
+    guard bytes.count == 154 else { throw IOSVaultFailure.corrupt }
     let nameCount = Int(UInt16(bytes[0]) << 8 | UInt16(bytes[1]))
     guard nameCount <= IOSVaultAccountName.maxUTF8Bytes,
           bytes[(2 + nameCount)..<130].allSatisfy({ $0 == 0 }),
@@ -97,7 +177,10 @@ struct IOSWalletPresentation: Equatable {
     confirmed = bytes[131] == 1
     origin = bytes[132]
     month = decodedMonth
-    session = try IOSWalletSelectionSession(Data(bytes[141..<149]))
+    let startValue = bytes[142..<146].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+    walletStart = try IOSWalletStartChoice(kind: bytes[141], value: startValue)
+    guard origin == 2 || walletStart == .none else { throw IOSVaultFailure.corrupt }
+    session = try IOSWalletSelectionSession(Data(bytes[146..<154]))
   }
 }
 
@@ -1419,10 +1502,8 @@ final class IOSMultiWalletStore {
     metadata: Data,
     current: @escaping () -> Bool
   ) throws -> IOSWalletAttemptResult {
-    guard pin.isComplete, current(), metadata.count == 8,
-          [UInt8(1), 2].contains(metadata[0]),
-          IOSVaultSetupMonth.isCanonical(String(bytes: metadata.dropFirst(), encoding: .ascii) ?? "")
-    else { throw IOSVaultFailure.invalidInput }
+    guard pin.isComplete, current() else { throw IOSVaultFailure.invalidInput }
+    _ = try IOSWalletAdditionMetadata(metadata)
     let draftToken = withUnsafeBytes(of: draftToken) { Data($0) }
     guard draftToken.count == 32, draftToken.contains(where: { $0 != 0 }) else {
       throw IOSVaultFailure.invalidInput
@@ -1556,9 +1637,7 @@ final class IOSMultiWalletStore {
     guard let document = observed.snapshot.document else {
       throw IOSVaultFailure.custodyMissing
     }
-    guard metadata.count == 8, [UInt8(1), 2].contains(metadata[0]),
-          IOSVaultSetupMonth.isCanonical(String(bytes: metadata.dropFirst(), encoding: .ascii) ?? "")
-    else { throw IOSVaultFailure.invalidInput }
+    _ = try IOSWalletAdditionMetadata(metadata)
     var pendingToken = Data()
     var releaseExpectedDocument: Data?
     do {
@@ -1656,7 +1735,7 @@ final class IOSMultiWalletStore {
   func selectedPresentation() throws -> IOSWalletPresentation {
     let reply = try IOSWalletNative.call(11)
     defer { reply.close() }
-    guard reply.outcome == IOSWalletOutcome.ok.rawValue, reply.extraCount == 149 else {
+    guard reply.outcome == IOSWalletOutcome.ok.rawValue, reply.extraCount == 154 else {
       throw reply.outcome == IOSWalletOutcome.stale.rawValue ? IOSVaultFailure.cancelled : .storage
     }
     return try reply.withExtra(IOSWalletPresentation.init)

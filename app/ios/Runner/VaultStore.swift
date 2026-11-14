@@ -1825,7 +1825,10 @@ final class IOSVaultAnswers {
   static func restoredDraft() -> IOSVaultAnswers { IOSVaultAnswers(restored: ()) }
 
   var additionMetadata: Data {
+    // Creation has no explicit recovery birthday. Restoration replaces this
+    // default with the immutable choice owned by its exact recovery draft.
     Data([restored ? 2 : 1]) + Data(IOSVaultSetupMonth.local().utf8)
+      + Data(repeating: 0, count: 5)
   }
 
   init?(_ source: UnsafeRawBufferPointer) {
