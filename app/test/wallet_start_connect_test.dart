@@ -344,4 +344,38 @@ void main() {
     expect(find.textContaining('November 2026'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  test(
+    'a hidden context rejects a receipt that contains a base height',
+    () async {
+      final rig = _Rig(_metadata('created'), 3493200);
+      rig.passphrase.selected = WalletContextKind.passphrase;
+      addTearDown(rig.close);
+      await rig.open();
+      rig.app.acknowledgeAccount(true);
+      await rig.app.revealAccount();
+      expect(rig.app.accountDisplay, isNull);
+      expect(rig.app.accountStartMetadata, isNull);
+    },
+  );
+
+  test('a cross-network preview cannot supply a month for the QR', () async {
+    final value = _metadata('month');
+    final wrongNetwork = VaultSetupMetadata(
+      origin: value.origin,
+      month: value.month,
+      session: value.session,
+      network: PresentationNetwork.testnet,
+      startKind: value.startKind,
+      startValue: value.startValue,
+      effectiveHeight: value.effectiveHeight,
+    );
+    final rig = _Rig(wrongNetwork, 1643200);
+    addTearDown(rig.close);
+    await rig.open();
+    rig.app.acknowledgeAccount(true);
+    await rig.app.revealAccount();
+    expect(rig.app.accountDisplay!.walletStartHeight, 1643200);
+    expect(rig.app.accountStartMetadata, isNull);
+  });
 }

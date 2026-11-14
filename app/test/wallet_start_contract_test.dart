@@ -14,7 +14,20 @@ void main() {
   const channel = MethodChannel('com.chainapsis.seal/native');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  var networkEpoch = 20;
+  Future<void> network(int value) async {
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => {'version': 1, 'network': value, 'epoch': ++networkEpoch},
+    );
+    await verifyNativeSignerNetwork();
+    messenger.setMockMethodCallHandler(channel, null);
+  }
+
+  tearDown(() async {
+    messenger.setMockMethodCallHandler(channel, null);
+    await network(1);
+  });
   test(
     'v2 wallet start metadata uses an exact selection and resolved height',
     () async {
@@ -47,6 +60,10 @@ void main() {
       final display = AccountDisplay.fromNative(
         source,
         lifetime: const UntimedQrLifetime(),
+      );
+      expect(
+        display.walletStartHeight,
+        kSignerNetwork == 'mainnet' ? 1643200 : null,
       );
       display.close();
     },
@@ -154,6 +171,71 @@ void main() {
           lifetime: const UntimedQrLifetime(),
         ),
         throwsA(isA<NativeFailure>()),
+      );
+    },
+  );
+  test(
+    'Testnet rejects a valid height even when its network matches',
+    () async {
+      await network(2);
+      final source = fixture()..['walletStartHeight'] = 419200;
+      expect(
+        () => AccountDisplay.fromNative(
+          source,
+          lifetime: const UntimedQrLifetime(),
+        ),
+        throwsA(
+          isA<NativeFailure>().having(
+            (v) => v.code,
+            'code',
+            'invalid_account_display',
+          ),
+        ),
+      );
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => {
+          'version': 2,
+          'network': 1,
+          'origin': 'restored',
+          'month': '2026-11',
+          'startKind': 2,
+          'startValue': 419200,
+          'effectiveHeight': 419200,
+          'session': '0100000000000000',
+        },
+      );
+      await expectLater(
+        PlatformSetupMetadataService(
+          expectedNetwork: PresentationNetwork.testnet,
+        ).load(),
+        throwsA(
+          isA<NativeFailure>().having(
+            (v) => v.code,
+            'code',
+            'invalid_setup_metadata_response',
+          ),
+        ),
+      );
+    },
+  );
+
+  test(
+    'an account receipt must explicitly include nullable walletStartHeight',
+    () {
+      final source = fixture()..remove('walletStartHeight');
+      expect(
+        () => AccountDisplay.fromNative(
+          source,
+          lifetime: const UntimedQrLifetime(),
+        ),
+        throwsA(
+          isA<NativeFailure>().having(
+            (v) => v.code,
+            'code',
+            'invalid_account_display',
+          ),
+        ),
       );
     },
   );

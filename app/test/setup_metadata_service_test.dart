@@ -57,7 +57,7 @@ void main() {
     },
   );
 
-  test('missing historical metadata is an explicit unknown value', () async {
+  test('hidden metadata is an explicit successful absent value', () async {
     messenger.setMockMethodCallHandler(
       channel,
       (_) async => {
@@ -76,21 +76,24 @@ void main() {
   });
 
   test('rejects malformed, partial, and cross-network metadata', () async {
+    final valid = <String, Object?>{
+      'version': 2,
+      'network': 1,
+      'origin': 'created',
+      'month': '2026-10',
+      'startKind': 0,
+      'startValue': null,
+      'effectiveHeight': null,
+      'session': '0100000000000000',
+    };
     for (final reply in <Object?>[
       null,
-      {'version': 2.0, 'network': 1, 'origin': 'created', 'month': '2026-10'},
-      {'version': 2, 'network': 1, 'origin': 'created', 'month': null},
-      {'version': 2, 'network': 1, 'origin': null, 'month': '2026-10'},
-      {'version': 2, 'network': 1, 'origin': 'imported', 'month': '2026-10'},
-      {'version': 2, 'network': 1, 'origin': 'created', 'month': '2026-1'},
-      {'version': 2, 'network': 1, 'origin': 'created', 'month': '2026-13'},
-      {
-        'version': 2,
-        'network': 1,
-        'origin': 'created',
-        'month': '2026-10',
-        'generation': 'private',
-      },
+      Map.of(valid)..remove('month'),
+      {...valid, 'version': 2.0},
+      {...valid, 'origin': 'imported'},
+      {...valid, 'month': '2026-1'},
+      {...valid, 'month': '2026-13'},
+      {...valid, 'generation': 'private'},
     ]) {
       messenger.setMockMethodCallHandler(channel, (_) async => reply);
       await expectLater(
@@ -113,6 +116,31 @@ void main() {
     );
     await expectLater(service.load(), fails('vault_network_mismatch'));
   });
+
+  test(
+    'nullable origin and month do not make a valid v2 response partial',
+    () async {
+      for (final origin in ['created', null]) {
+        messenger.setMockMethodCallHandler(
+          channel,
+          (_) async => {
+            'version': 2,
+            'network': 1,
+            'origin': origin,
+            'month': origin == null ? '2026-10' : null,
+            'startKind': 0,
+            'startValue': null,
+            'effectiveHeight': null,
+            'session': '0100000000000000',
+          },
+        );
+        final value = await service.load();
+        expect(value, isNotNull);
+        expect(value!.origin, origin == null ? null : VaultSetupOrigin.created);
+        expect(value.month, origin == null ? '2026-10' : null);
+      }
+    },
+  );
 
   test(
     'does not convert native storage failure into missing metadata',
