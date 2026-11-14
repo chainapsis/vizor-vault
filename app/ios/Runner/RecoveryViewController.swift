@@ -3,6 +3,7 @@ import UIKit
 
 enum IOSVaultIcon: String, CaseIterable {
   case back, check, close, info, lock, trash, warning
+  case chevronRight = "chevron_right"
 
   var image: UIImage {
     guard let image = UIImage(named: "VaultIcon_\(rawValue)") else {
@@ -1526,7 +1527,7 @@ final class IOSWalletStartMonthRow: UIStackView {
     let label = IOSNativeTextLabel(size: 16, lineHeight: 22)
     label.text = IOSNativeCopy.walletStartMonth; label.textColor = IOSRecoveryStyle.heading
     value.textColor = IOSRecoveryStyle.secondary; value.textAlignment = .right
-    let chevron = UIImageView(image: UIImage(systemName: "chevron.right"))
+    let chevron = UIImageView(image: IOSVaultIcon.chevronRight.image)
     chevron.tintColor = IOSRecoveryStyle.secondary; chevron.contentMode = .scaleAspectFit
     chevron.widthAnchor.constraint(equalToConstant: 16).isActive = true
     chevron.heightAnchor.constraint(equalToConstant: 16).isActive = true

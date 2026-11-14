@@ -904,7 +904,7 @@ final class RecoveryTests: XCTestCase {
 
   func testNativeVaultIconsLoadApprovedTemplateAssets() {
     XCTAssertEqual(IOSVaultIcon.allCases.map(\.rawValue),
-      ["back", "check", "close", "info", "lock", "trash", "warning"])
+      ["back", "check", "close", "info", "lock", "trash", "warning", "chevron_right"])
     for icon in IOSVaultIcon.allCases {
       XCTAssertFalse(icon.image.isSymbolImage, "\(icon.rawValue) must not fall back to an SF Symbol")
       XCTAssertEqual(icon.image.renderingMode, .alwaysTemplate)
@@ -2987,6 +2987,11 @@ final class RecoveryTests: XCTestCase {
         .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartUnknown })
       XCTAssertTrue(unknown.isSelected)
       XCTAssertEqual(unknown.accessibilityValue, IOSNativeCopy.checked)
+      try ui!.activate(IOSNativeCopy.walletStartMonthAndYear)
+      let monthRow = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .compactMap { $0 as? IOSWalletStartMonthRow }.first)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(monthRow).compactMap { $0 as? UIImageView }
+        .allSatisfy { $0.image?.isSymbolImage == false }, "New native controls use the approved Vault glyphs")
 
       let back = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
         .compactMap { $0 as? UIButton }
