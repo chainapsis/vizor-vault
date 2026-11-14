@@ -797,23 +797,13 @@ final class VaultTests: XCTestCase {
 
     let pin = IOSWalletPIN()
     [UInt8(1), 2, 3, 4, 5, 6].forEach { XCTAssertTrue(pin.append($0)) }
-    let authorization = try store.perform(
-      kind: .add, pin: pin, current: { true })
-    XCTAssertEqual(authorization.outcome, .ok)
-    XCTAssertEqual(authorization.continuation.count, 32)
 
     var indices = Data(repeating: 0, count: 48)
     indices[47] = 102
     let draft = indices.withUnsafeBytes { vault_custody_restore($0.baseAddress, $0.count) }
     XCTAssertEqual(draft.status, 0)
-    let completed = vault_custody_complete_restore(draft.lease)
-    defer { vault_mobile_free(completed.response) }
-    XCTAssertEqual(completed.status, 0)
-    XCTAssertEqual(completed.response.len, IOSVaultQueries.payloadBytes)
-    let payload = UnsafeBufferPointer(
-      start: try XCTUnwrap(completed.response.data), count: completed.response.len)
-    let added = try store.finishAddition(
-      authorization: authorization.continuation, material: payload,
+    let added = try store.addDraft(
+      pin: pin, draftToken: draft.lease, answers: .restoredDraft(),
       metadata: try walletAdditionMetadata(origin: 2), current: { true })
     XCTAssertEqual(added.outcome, .ok)
 

@@ -1629,62 +1629,6 @@ final class IOSMultiWalletStore {
     }
   }
 
-  /// Completes an addition from an already-owned operation-local native payload.
-  /// Production recovery uses addDraft instead, preserving its original Rust
-  /// draft until the exact durable ACK. Material here never spans PIN UI.
-  func finishAddition(
-    authorization: Data,
-    material: UnsafeBufferPointer<UInt8>,
-    metadata: Data,
-    current: @escaping () -> Bool
-  ) throws -> IOSWalletAttemptResult {
-    guard authorization.count == 32, authorization.contains(where: { $0 != 0 }),
-          material.count == IOSVaultQueries.payloadBytes, current() else {
-      throw IOSVaultFailure.cancelled
-    }
-    let observed = try files.operationSnapshot()
-    guard let document = observed.snapshot.document else {
-      throw IOSVaultFailure.custodyMissing
-    }
-    _ = try IOSWalletAdditionMetadata(metadata)
-    var pendingToken = Data()
-    var releaseExpectedDocument: Data?
-    do {
-      return try roots.withFreshRoot { root in
-      guard current() else { throw IOSVaultFailure.cancelled }
-      let initial = try authenticatedOperationSnapshot(observed, root: root)
-      let prepared = try IOSWalletNative.call(
-        9, root: root, document: document, counter: initial.counter ?? Data(),
-        material: material, token: authorization, kind: metadata)
-      defer { prepared.close() }
-      guard let outcome = IOSWalletOutcome(rawValue: prepared.outcome) else {
-        throw IOSVaultFailure.storage
-      }
-      guard outcome == .pending, prepared.hasToken,
-            prepared.counter.count == IOSWalletFiles.counterBytes,
-            prepared.document.count == IOSWalletFiles.documentBytes else {
-        return IOSWalletAttemptResult(
-          outcome: outcome, delayMilliseconds: prepared.waitMs,
-          continuation: prepared.hasToken ? prepared.token : Data())
-      }
-      pendingToken = prepared.token
-      if prepared.document != initial.document {
-        releaseExpectedDocument = initial.document
-      }
-      let committed = try files.commit(
-        initial, document: prepared.document, counter: prepared.counter,
-        current: current)
-      let result = try acknowledge(committed, token: prepared.token, current: current)
-      pendingToken.removeAll(keepingCapacity: false)
-      return result
-      }
-    } catch {
-      try releaseNonRecoveryPending(
-        after: error, token: pendingToken,
-        expectedUnchangedDocument: releaseExpectedDocument)
-    }
-  }
-
   /// Releases only the exact pending reservation. A busy native worker is
   /// drained before cleanup is reported as complete.
   func releasePending(
