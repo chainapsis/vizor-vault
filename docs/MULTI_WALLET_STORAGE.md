@@ -333,6 +333,8 @@ zeroizing material copy exists for that storage operation only, and account
 material derivation runs outside the draft mutex. An exact authenticated
 post-fsync document ACK consumes the original draft; cancellation, staging
 failure and wrong readback before that ACK leave it retryable.
+Command 9 is reserved and returns invalid input in production libraries; its
+raw-material addition branch exists only in Rust unit-test builds.
 Actual background/reset still discards the draft. Full capacity is terminal and
 discards the unused draft. The native add operation uses one fresh-root read for
 the duplicate check and staged addition, with no root kept during PIN input.

@@ -1174,7 +1174,10 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let full = u8::from(VaultDocument::capacity_reached_hint(f[1])?);
             Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[full]))
         }
+        #[cfg(test)]
         9 => finish_addition(f, None),
+        #[cfg(not(test))]
+        9 => Err(MultiWalletError::InvalidInput),
         14 => {
             // The original draft snapshot and its account derivation are secret work
             // too. Keep Lock/drain blocked until this entire operation-local copy drops.
