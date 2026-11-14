@@ -469,6 +469,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Request digest'), findsOneWidget);
       expect(find.byType(ReviewMemoBytes), findsWidgets);
+      final viewport = tester.getRect(
+        find.ancestor(of: toggle, matching: find.byType(Scrollable)).first,
+      );
+      final opened = tester.getRect(toggle);
+      expect(
+        opened.bottom <= viewport.bottom + .5 ||
+            (opened.top - viewport.top).abs() <= 1,
+        isTrue,
+        reason: 'The opened facts are on screen without a manual scroll.',
+      );
     },
   );
 

@@ -226,4 +226,82 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final reduced in [false, true]) {
+    testWidgets(
+      'expanding below the fold brings the content into view, reduced=$reduced',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        Widget page(List<Widget> children) => host(
+          ListView(
+            children: [
+              const SizedBox(height: 540),
+              VaultDisclosureRow(label: 'A reason', children: children),
+            ],
+          ),
+          reduced: reduced,
+        );
+        await tester.pumpWidget(
+          page(const [SizedBox(height: 200, child: Text('An answer'))]),
+        );
+        await tester.tap(find.text('A reason'));
+        await tester.pumpAndSettle();
+        final position = tester
+            .state<ScrollableState>(find.byType(Scrollable))
+            .position;
+        expect(position.pixels, greaterThan(0));
+        expect(
+          tester.getRect(find.byType(VaultDisclosureRow)).bottom,
+          lessThanOrEqualTo(600),
+        );
+        expect(
+          tester.getRect(find.text('A reason')).top,
+          greaterThanOrEqualTo(0),
+        );
+
+        await tester.tap(find.text('A reason'));
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(
+          page(const [SizedBox(height: 900, child: Text('An answer'))]),
+        );
+        position.jumpTo(0);
+        await tester.pump();
+        await tester.tap(find.text('A reason'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.getRect(find.byType(VaultDisclosureRow)).top,
+          moreOrLessEquals(0, epsilon: 1),
+          reason: 'Taller content keeps its header at the top edge.',
+        );
+      },
+    );
+  }
+
+  testWidgets('expanding content that already fits does not scroll', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      host(
+        ListView(
+          children: const [
+            VaultDisclosureRow(
+              label: 'A reason',
+              children: [Text('An answer')],
+            ),
+            SizedBox(height: 2000),
+          ],
+        ),
+      ),
+    );
+    await tester.tap(find.text('A reason'));
+    await tester.pumpAndSettle();
+    expect(find.text('An answer'), findsOneWidget);
+    expect(
+      tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels,
+      0,
+    );
+  });
 }

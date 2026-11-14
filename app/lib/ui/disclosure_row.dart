@@ -37,12 +37,44 @@ class VaultDisclosureRow extends StatefulWidget {
 
 class _VaultDisclosureRowState extends State<VaultDisclosureRow> {
   final _controller = ExpansibleController();
+  Animation<double>? _expansion;
   bool get _expanded => _controller.isExpanded;
 
   void _toggle() => _expanded ? _controller.collapse() : _controller.expand();
 
+  void _watch(Animation<double> expansion) {
+    if (identical(_expansion, expansion)) return;
+    _expansion?.removeStatusListener(_revealWhenExpanded);
+    _expansion = expansion..addStatusListener(_revealWhenExpanded);
+  }
+
+  /// Content that opens below the fold is scrolled into view; content taller
+  /// than the viewport keeps its header at the top edge instead.
+  void _revealWhenExpanded(AnimationStatus status) {
+    if (status != AnimationStatus.completed || !mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_expanded) return;
+      final scrollable = Scrollable.maybeOf(context);
+      final box = context.findRenderObject();
+      if (scrollable == null || box is! RenderBox || !box.hasSize) return;
+      final taller = box.size.height > scrollable.position.viewportDimension;
+      Scrollable.ensureVisible(
+        context,
+        alignmentPolicy: taller
+            ? ScrollPositionAlignmentPolicy.explicit
+            : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        duration: VaultMotion.reduced(context)
+            ? Duration.zero
+            : VaultMotion.feedback,
+        curve: VaultMotion.enter,
+      );
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
   @override
   void dispose() {
+    _expansion?.removeStatusListener(_revealWhenExpanded);
     _controller.dispose();
     super.dispose();
   }
@@ -62,6 +94,7 @@ class _VaultDisclosureRowState extends State<VaultDisclosureRow> {
               reverseCurve: VaultMotion.exit,
             ),
       headerBuilder: (context, animation) {
+        _watch(animation);
         final localizations = MaterialLocalizations.of(context);
         final hint = switch (defaultTargetPlatform) {
           TargetPlatform.iOS || TargetPlatform.macOS =>
