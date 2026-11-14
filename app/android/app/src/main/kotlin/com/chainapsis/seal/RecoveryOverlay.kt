@@ -795,8 +795,11 @@ internal class AndroidRecoveryOverlay(
             id = R.id.vault_native_wallet_start_height_input
             setSingleLine(true)
             keyListener = DigitsKeyListener.getInstance("0123456789")
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_NORMAL
-            imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_DONE
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_NORMAL or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+                EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_ACTION_DONE
+            privateImeOptions = SECRET_INPUT_PRIVATE_IME_OPTIONS
             importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
             isSaveEnabled = false
@@ -1140,6 +1143,7 @@ internal class AndroidRecoveryOverlay(
 
     private fun collectPasscode(feedback:VaultFailure?=null,accepted:(ByteArray)->Unit) {
         if(closed||passcodeOverlay!=null)return
+        releaseWalletStartInput()
         lateinit var overlay:WalletPasscodeOverlay
         overlay=WalletPasscodeOverlay(activity,WalletPasscodePurpose.SET,
             {digits,done->done(Result.success(digits.copyOf()))},
@@ -1225,7 +1229,7 @@ internal class AndroidRecoveryOverlay(
 
     private fun clearColumn() {
         NativeEntryMotion.cancel(this)
-        dismissWalletStartMonthDialog()
+        releaseWalletStartInput()
         updatingPrefixInput = true
         prefixInput?.let { input ->
             input.text?.clear()
@@ -1261,6 +1265,19 @@ internal class AndroidRecoveryOverlay(
         diceFaceControls.clear()
         diceUndoControl = null
         diceFinishControl = null
+    }
+
+    private fun releaseWalletStartInput() {
+        dismissWalletStartMonthDialog()
+        walletStartHeightInput?.let { input ->
+            input.clearFocus()
+            input.windowToken?.let {
+                activity.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(it, 0)
+            }
+            (input.parent as? ViewGroup)?.removeView(input)
+        }
+        walletStartHeightInput = null
+        imeVisible = false
     }
 
     private class SecureRecoveryEditText(context: Context) : EditText(context) {
