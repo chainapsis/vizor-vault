@@ -1411,6 +1411,7 @@ class HomeScreen extends StatelessWidget {
           header: _header(context),
           network: HomeNetworkChip(
             label: signerNetworkState.signerNetworkLabel,
+            caution: kSignerNetwork == 'testnet',
           ),
           guidance: _guidance(context),
           connect: HomeActionTile(

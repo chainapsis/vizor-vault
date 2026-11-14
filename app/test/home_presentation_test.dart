@@ -293,6 +293,61 @@ void main() {
       semantics.dispose();
     }
   });
+  for (final size in const [Size(390, 844), Size(320, 568)]) {
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        'Home marks Testnet with the caution ink at ${size.width} $brightness',
+        (tester) async {
+          tester.view.physicalSize = size;
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          Color ink(String label) => tester
+              .renderObject<RenderParagraph>(find.text(label))
+              .text
+              .style!
+              .color!;
+          Widget home(String label, {required bool caution}) => MaterialApp(
+            theme: buildAppTheme(brightness),
+            home: MediaQuery(
+              data: MediaQueryData(size: size),
+              child: Scaffold(
+                body: HomePresentation(
+                  header: const SizedBox.shrink(),
+                  network: HomeNetworkChip(label: label, caution: caution),
+                  connect: const SizedBox.shrink(),
+                  receive: const SizedBox.shrink(),
+                  scan: const SizedBox.shrink(),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpWidget(home('Zcash mainnet', caution: false));
+          final plain = ink('Zcash mainnet');
+          await tester.pumpWidget(home('Zcash testnet', caution: true));
+          final context = tester.element(find.byType(HomeNetworkChip));
+          final onPanel = size.height < 812;
+          expect(
+            ink('Zcash testnet'),
+            onPanel ? context.warningMark : AppColors.warning,
+          );
+          expect(ink('Zcash testnet'), isNot(plain));
+          expect(
+            tester
+                .widget<VaultIcon>(
+                  find.descendant(
+                    of: find.byType(HomeNetworkChip),
+                    matching: find.byType(VaultIcon),
+                  ),
+                )
+                .color,
+            ink('Zcash testnet'),
+          );
+        },
+      );
+    }
+  }
+
   testWidgets('Testnet stays explicit in text and semantics in compact Home', (
     tester,
   ) async {

@@ -787,14 +787,20 @@ class _HomeGuidanceCardState extends State<HomeGuidanceCard> {
 }
 
 class HomeNetworkChip extends StatelessWidget {
-  const HomeNetworkChip({super.key, required this.label});
+  const HomeNetworkChip({super.key, required this.label, this.caution = false});
   final String label;
+
+  /// Testnet uses the caution ink, as its label does on every other screen.
+  final bool caution;
   @override
   Widget build(BuildContext context) {
     final onPanel = _compactHome(context);
-    final foreground = onPanel
-        ? Theme.of(context).colorScheme.onSurface
-        : Colors.white;
+    final foreground = switch ((caution, onPanel)) {
+      (true, true) => context.warningMark,
+      (true, false) => AppColors.warning,
+      (false, true) => Theme.of(context).colorScheme.onSurface,
+      (false, false) => Colors.white,
+    };
     return Semantics(
       container: true,
       label: label,
