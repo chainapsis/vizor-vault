@@ -767,6 +767,8 @@ class AppController extends ChangeNotifier {
   ({AccountDisplayName name, int networkEpoch})? _settingsNamePresentation;
   VaultSetupMetadata? setupMetadata;
   bool setupMetadataKnown = false;
+  int _setupMetadataReadEpoch = 0;
+  bool _setupMetadataLoading = false;
   bool connectionIntroductionPending = false;
   var _disposed = false;
   var _active = true;
@@ -1856,8 +1858,7 @@ class AppController extends ChangeNotifier {
     _presentationRefreshEpoch = epoch;
     // Keep the confirmed presentation during a same-selection reread.
     // Selection retirement invalidates it before a different wallet can load.
-    setupMetadataKnown = false;
-    setupMetadata = null;
+    _invalidateSetupMetadata();
     notifyListeners();
     unawaited(accountAvatars.load());
     var loaded = false;
@@ -1867,14 +1868,7 @@ class AppController extends ChangeNotifier {
     } catch (_) {
       // The native store remains authoritative. Retry requires a fresh read.
     }
-    VaultSetupMetadata? metadata;
-    var metadataRead = false;
-    try {
-      metadata = await _setupMetadata?.load();
-      metadataRead = _setupMetadata != null;
-    } catch (_) {
-      // Unknown metadata keeps conservative birthday guidance available.
-    }
+    await _refreshSetupMetadata();
     if (_presentationRefreshEpoch == epoch) _presentationRefreshEpoch = null;
     if (_disposed ||
         !_active ||
@@ -1885,10 +1879,46 @@ class AppController extends ChangeNotifier {
     }
     _accountNameAvailable = loaded && !accountNames.busy;
     _homePresentationSettled = true;
-    setupMetadata = metadata;
-    setupMetadataKnown = metadataRead;
     notifyListeners();
     return loaded && !accountNames.busy;
+  }
+
+  void _invalidateSetupMetadata() {
+    ++_setupMetadataReadEpoch;
+    _setupMetadataLoading = false;
+    setupMetadata = null;
+    setupMetadataKnown = false;
+  }
+
+  Future<void> _refreshSetupMetadata() async {
+    final service = _setupMetadata;
+    if (service == null || _setupMetadataLoading || !hasViewingContext) return;
+    final readEpoch = ++_setupMetadataReadEpoch;
+    final contextEpoch = _walletContextEpoch;
+    final presentationEpoch = _accountNameEpoch;
+    _setupMetadataLoading = true;
+    VaultSetupMetadata? metadata;
+    var known = false;
+    try {
+      metadata = await service.load();
+      known = true;
+    } catch (_) {
+      // A failed read remains distinct from a successfully read unknown value.
+      // Connect retries it next time; neither state invents a QR height.
+    }
+    if (readEpoch != _setupMetadataReadEpoch) return;
+    _setupMetadataLoading = false;
+    if (_disposed ||
+        !_active ||
+        contextEpoch != _walletContextEpoch ||
+        presentationEpoch != _accountNameEpoch ||
+        !hasViewingContext ||
+        !const {AppStage.shell, AppStage.accountReveal}.contains(stage)) {
+      return;
+    }
+    setupMetadata = metadata;
+    setupMetadataKnown = known;
+    notifyListeners();
   }
 
   void _invalidateAccountName({
@@ -1912,8 +1942,7 @@ class AppController extends ChangeNotifier {
     }
     ++_accountNameEpoch;
     _accountNameAvailable = false;
-    setupMetadata = null;
-    setupMetadataKnown = false;
+    _invalidateSetupMetadata();
     if (notify && !_disposed) notifyListeners();
   }
 
@@ -2024,6 +2053,8 @@ class AppController extends ChangeNotifier {
     if (lease == null) return;
     final epoch = ++_passphraseEpoch;
     ++_walletContextEpoch;
+    ++_accountNameEpoch;
+    _invalidateSetupMetadata();
     final id = newPrivateOperationId();
     _passphraseId = id;
     var readReturn = ProtectedReadReturn.notAttempted;
@@ -2126,7 +2157,8 @@ class AppController extends ChangeNotifier {
         if (!_disposed && epoch == _passphraseEpoch) {
           _settleOperation(lease, PrivateCloseOutcome.released);
           _blockAfterCleanup();
-          if (stage == AppStage.shell && readReturn.requiresObservation) {
+          if (stage == AppStage.shell &&
+              (readReturn.requiresObservation || close)) {
             await _requestInventory(_InventoryReason.protectedReadReturn);
           }
           if (!_disposed) notifyListeners();
@@ -2522,6 +2554,7 @@ class AppController extends ChangeNotifier {
     accountAcknowledged = false;
     accountMessage = null;
     _dispatch(AppEvent.openAccount);
+    if (!setupMetadataKnown) unawaited(_refreshSetupMetadata());
     notifyListeners();
   }
 
