@@ -395,6 +395,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                         .single { it.isShown && it.id == R.id.vault_native_recovery_primary }
                         .performClick())
                 }
+                chooseWalletStartNone(activity, "actual-keystore")
                 enterSetAndConfirmPasscode(activity)
                 awaitCondition("actual-keystore-create-completion") {
                     activity.recoveryResult != null && !activity.nativeVault.isBusy &&
@@ -629,6 +630,35 @@ class MultiWalletInstrumentation : Instrumentation() {
                     .filterIsInstance<WalletPasscodeOverlay>().single { it.isShown })
             }
             waitForIdleSync()
+        }
+    }
+
+    private fun chooseWalletStartNone(activity: E2EMainActivity, prefix: String) {
+        step = "$prefix-wallet-start-choice"
+        awaitCondition("$prefix-wallet-start-ready") {
+            descendants(activity.window.decorView)
+                .filterIsInstance<AndroidRecoveryOverlay>()
+                .singleOrNull { it.isShown }
+                ?.let { overlay ->
+                    val session = AndroidRecoveryOverlay::class.java
+                        .getDeclaredField("session")
+                        .apply { isAccessible = true }
+                        .get(overlay) as AndroidRecoverySession
+                    session.phase == AndroidRecoverySession.Phase.WALLET_START &&
+                        overlay.findViewById<View>(R.id.vault_native_wallet_start_none)?.isShown == true &&
+                        overlay.findViewById<View>(R.id.vault_native_wallet_start_month)?.isShown == true &&
+                        overlay.findViewById<View>(R.id.vault_native_wallet_start_height)?.isShown == true &&
+                        overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
+                            ?.let { it.isShown && it.isEnabled && it.text.toString() ==
+                                activity.getString(R.string.native_wallet_start_continue) } == true
+                } == true
+        }
+        runOnMainSync {
+            val overlay = descendants(activity.window.decorView)
+                .filterIsInstance<AndroidRecoveryOverlay>()
+                .single { it.isShown }
+            check(overlay.findViewById<View>(R.id.vault_native_wallet_start_none).performClick())
+            check(overlay.findViewById<Button>(R.id.vault_native_recovery_primary).performClick())
         }
     }
 
@@ -1313,6 +1343,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                         .single { it.isShown && it.id == R.id.vault_native_recovery_primary }
                     check(action.performClick())
                 }
+                chooseWalletStartNone(activity, "coordinator")
                 listOf(R.string.native_wallet_set, R.string.native_wallet_confirm).forEach { title ->
                     awaitCondition("coordinator-passcode-$title") {
                         descendants(activity.window.decorView)
