@@ -300,6 +300,7 @@ final class AppFlowUITests: XCTestCase {
     formatter.dateFormat = "MMMM yyyy"
     return formatter.string(from: Date())
   }
+  private let walletStartConfirmedCaptureMonth = "March 2023"
   private var signingRoundProfile: String? {
     if name.contains("testCanonicalSigningRoundVotingSingle") { return "voting-single" }
     if name.contains("testCanonicalSigningRoundVotingMulti") { return "voting-multi" }
@@ -5208,7 +5209,11 @@ final class AppFlowUITests: XCTestCase {
 
       tapWalletStartChoice(identifier: "vault.native.recovery.wallet_start.month")
       XCTAssertTrue(element(identifier: "vault.native.recovery.wallet_start.month_picker").exists)
-      recordDesignScreen("\(prefix)-wallet-start-month.png")
+      XCTAssertFalse(continueButton.isEnabled)
+      recordDesignScreen("\(prefix)-wallet-start-month-empty.png")
+      confirmRestoreWalletStartMonth()
+      XCTAssertTrue(continueButton.isEnabled)
+      recordDesignScreen("\(prefix)-wallet-start-month-confirmed.png")
 
       tapWalletStartChoice(identifier: "vault.native.recovery.wallet_start.height")
       let heightInput = app.textFields.firstMatch
@@ -5256,6 +5261,8 @@ final class AppFlowUITests: XCTestCase {
     case "month":
       tapWalletStartChoice(identifier: "vault.native.recovery.wallet_start.month")
       XCTAssertTrue(element(identifier: "vault.native.recovery.wallet_start.month_picker").exists)
+      XCTAssertFalse(element(identifier: "vault.native.recovery.wallet_start.continue").isEnabled)
+      confirmRestoreWalletStartMonth()
     case "height":
       tapWalletStartChoice(identifier: "vault.native.recovery.wallet_start.height")
       let input = app.textFields.firstMatch
@@ -5269,6 +5276,19 @@ final class AppFlowUITests: XCTestCase {
     default:
       XCTFail("Unsupported wallet-start test choice: \(choice)")
     }
+  }
+
+  private func confirmRestoreWalletStartMonth() {
+    tap(identifier: "vault.native.recovery.wallet_start.month_picker")
+    let wheel = app.pickerWheels.firstMatch
+    XCTAssertTrue(wheel.waitForExistence(timeout: 10))
+    let done = app.buttons["Done"]
+    XCTAssertTrue(done.exists && done.isEnabled && done.isHittable)
+    if let prefix = walletStartCapturePrefix {
+      recordDesignScreen("\(prefix)-wallet-start-month-picker-open.png")
+    }
+    wheel.adjust(toPickerWheelValue: walletStartConfirmedCaptureMonth)
+    done.tap()
   }
 
   private func tapWalletStartChoice(identifier: String) {
@@ -5331,7 +5351,7 @@ final class AppFlowUITests: XCTestCase {
     let expectedWalletStart: String
     switch systemKeychainWalletStartChoice {
     case "month":
-      expectedWalletStart = "Wallet start: \(walletStartCaptureSetupMonth) or earlier"
+      expectedWalletStart = "Wallet start: \(walletStartConfirmedCaptureMonth) or earlier"
       // At accessibility sizes the second line can be below the scroll fold
       // even while the first line already has a hittable activation point.
       XCTAssertTrue(sharedHeight.exists)
