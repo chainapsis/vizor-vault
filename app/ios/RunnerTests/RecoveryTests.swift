@@ -2207,6 +2207,19 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(row.picker.selectedMonth, 202303)
   }
 
+  func testWalletStartMonthRowReleasesConfirmationOwnerAfterRetirement() throws {
+    try IOSRecoveryStyle.registerFonts()
+    weak var released: IOSWalletStartMonthRow?
+    autoreleasepool {
+      let row = IOSWalletStartMonthRow(
+        month: nil, initialMonth: 202611, minimum: 201810, maximum: 202611)
+      released = row
+      row.confirmed = { [weak row] _ in row?.update(month: 202303) }
+      row.retire()
+    }
+    XCTAssertNil(released)
+  }
+
   func testRestoredDraftChoiceSurvivesReadonlyBackButWordEditAbortsItExactly() throws {
     let native = RecoveryFaultNative()
     let session = try IOSRecoverySession(
@@ -3036,7 +3049,8 @@ final class RecoveryTests: XCTestCase {
       let monthRow = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
         .compactMap { $0 as? IOSWalletStartMonthRow }.first)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(monthRow).compactMap { $0 as? UIImageView }
-        .allSatisfy { $0.image?.isSymbolImage == false }, "New native controls use the approved Vault glyphs")
+          .allSatisfy { $0.image?.isSymbolImage == false }, "New native controls use the approved Vault glyphs")
+      try ui!.activate(IOSNativeCopy.walletStartUnknown)
 
       let back = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
         .compactMap { $0 as? UIButton }
@@ -3056,6 +3070,7 @@ final class RecoveryTests: XCTestCase {
       XCTAssertNil(height.textContentType)
       XCTAssertEqual(height.accessibilityLabel, IOSNativeCopy.walletStartBlockHeight)
       XCTAssertFalse(height.canPerformAction(#selector(UITextField.copy(_:)), withSender: nil))
+      XCTAssertFalse(height.canPerformAction(#selector(UITextField.cut(_:)), withSender: nil))
       XCTAssertFalse(height.canPerformAction(NSSelectorFromString("share:"), withSender: nil))
       RunLoop.main.run(until: Date().addingTimeInterval(0.05))
       XCTAssertTrue(height.isFirstResponder)
@@ -3116,6 +3131,7 @@ final class RecoveryTests: XCTestCase {
         .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartMonth })
       XCTAssertFalse(month.isEnabled)
       XCTAssertFalse(month.isSelected)
+      XCTAssertTrue(month.accessibilityTraits.contains(.notEnabled))
       XCTAssertFalse(month.accessibilityActivate())
     }
     onMain { ui?.controller.close() }

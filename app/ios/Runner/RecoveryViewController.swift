@@ -841,8 +841,8 @@ final class IOSRecoveryViewController: UIViewController {
         column.addArrangedSubview(pickerRow)
         let picker = pickerRow.picker
         walletStartMonthPicker = picker
-        pickerRow.confirmed = { [weak self, weak continueButton] value in
-          guard let self, let continueButton, !self.closed else { return }
+        pickerRow.confirmed = { [weak self, weak continueButton, weak pickerRow] value in
+          guard let self, let continueButton, let pickerRow, !self.closed else { return }
           guard session.walletStartSelection.setMonth(value) else { return }
           pickerRow.update(month: value)
           continueButton.isEnabled = (try? session.walletStartSelection.validatedChoice()) != nil
@@ -1212,6 +1212,7 @@ final class IOSRecoveryViewController: UIViewController {
     scrollTop = scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
     scrollTop.isActive = true
     scroll.accessibilityElements = nil
+    column.arrangedSubviews.compactMap { $0 as? IOSWalletStartMonthRow }.forEach { $0.retire() }
     clear(column); inputTitle = nil; inputError = nil; matches = nil; selectedWords = nil; primary = nil; keepCurrent = nil
     diceCountLabel = nil; diceMessageLabel = nil; diceMessageContainer = nil; diceFaceControls.removeAll()
     diceUndoControl = nil; diceFinishControl = nil
@@ -1473,13 +1474,13 @@ final class IOSWalletStartChoiceControl: UIControl {
       indicator.layer.borderColor = (isSelected ? UIColor.clear : IOSRecoveryStyle.secondary)
         .resolvedColor(with: traitCollection).cgColor
       check.isHidden = !isSelected
-      accessibilityTraits = isSelected ? [.button, .selected] : [.button]
-      accessibilityValue = isSelected ? IOSNativeCopy.checked : IOSNativeCopy.unchecked
+      updateAccessibilityState()
     }
   }
   override var isEnabled: Bool {
     didSet {
       titleLabel.textColor = isEnabled ? IOSRecoveryStyle.heading : IOSRecoveryStyle.secondary
+      updateAccessibilityState()
     }
   }
 
@@ -1511,6 +1512,13 @@ final class IOSWalletStartChoiceControl: UIControl {
     isSelected = false
   }
   required init?(coder: NSCoder) { nil }
+  private func updateAccessibilityState() {
+    var traits: UIAccessibilityTraits = [.button]
+    if isSelected { traits.insert(.selected) }
+    if !isEnabled { traits.insert(.notEnabled) }
+    accessibilityTraits = traits
+    accessibilityValue = isSelected ? IOSNativeCopy.checked : IOSNativeCopy.unchecked
+  }
   override func accessibilityActivate() -> Bool {
     guard isEnabled else { return false }
     sendActions(for: .touchUpInside)
@@ -1528,6 +1536,7 @@ final class IOSWalletStartMonthRow: UIStackView {
   private let latestAllowedMonth: UInt32
   let picker: IOSWalletStartMonthPicker
   private let pickerToolbar = UIToolbar()
+  private var tapTarget: IOSWalletStartMonthTapTarget?
   var confirmed: ((UInt32) -> Void)?
 
   init(month: UInt32?, initialMonth: UInt32, minimum: UInt32, maximum: UInt32) {
@@ -1555,7 +1564,9 @@ final class IOSWalletStartMonthRow: UIStackView {
     ]
     addArrangedSubview(row); addArrangedSubview(picker); addArrangedSubview(pickerToolbar)
     picker.isHidden = true; pickerToolbar.isHidden = true
-    let tap = UITapGestureRecognizer(target: self, action: #selector(togglePicker))
+    let target = IOSWalletStartMonthTapTarget(owner: self)
+    tapTarget = target
+    let tap = UITapGestureRecognizer(target: target, action: #selector(IOSWalletStartMonthTapTarget.activate))
     row.addGestureRecognizer(tap); row.isUserInteractionEnabled = true
     row.isAccessibilityElement = true; row.accessibilityTraits = .button
     row.accessibilityLabel = IOSNativeCopy.walletStartMonth
@@ -1582,6 +1593,14 @@ final class IOSWalletStartMonthRow: UIStackView {
     value.text = month.map { Self.formatted($0) } ?? ""
     arrangedSubviews.first?.accessibilityValue = value.text
   }
+  func retire() {
+    confirmed = nil
+    picker.dataSource = nil
+    picker.delegate = nil
+    pickerToolbar.items = nil
+    gestureRecognizers?.forEach(removeGestureRecognizer)
+    tapTarget = nil
+  }
   static func formatted(_ month: UInt32, locale: Locale = .current) -> String {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -1595,6 +1614,12 @@ final class IOSWalletStartMonthRow: UIStackView {
     formatter.setLocalizedDateFormatFromTemplate("MMMM yyyy")
     return formatter.string(from: date)
   }
+}
+
+private final class IOSWalletStartMonthTapTarget: NSObject {
+  weak var owner: IOSWalletStartMonthRow?
+  init(owner: IOSWalletStartMonthRow) { self.owner = owner }
+  @objc func activate() { owner?.togglePicker() }
 }
 
 final class IOSWalletStartMonthPicker: UIPickerView, UIPickerViewDataSource, UIPickerViewDelegate {
@@ -1675,7 +1700,7 @@ final class IOSWalletStartHeightField: UIStackView, UITextFieldDelegate {
 
 final class IOSWalletStartHeightTextField: IOSPrivateTextField {
   override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-    let blocked = [#selector(copy(_:)), NSSelectorFromString("share:"),
+    let blocked = [#selector(copy(_:)), #selector(cut(_:)), NSSelectorFromString("share:"),
       NSSelectorFromString("_share:"), NSSelectorFromString("lookup:"),
       NSSelectorFromString("_lookup:")]
     return blocked.contains(action) ? false : super.canPerformAction(action, withSender: sender)
