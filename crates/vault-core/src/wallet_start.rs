@@ -42,9 +42,25 @@ pub fn effective_height(
 mod tests {
     use super::*;
     #[test]
+    fn october_and_november_2018_use_the_sapling_floor() {
+        for (month, setup_month) in [(201_810, "2018-10"), (201_811, "2018-11")] {
+            assert_eq!(month_to_height(month), Some(419_200));
+            assert_eq!(
+                effective_height(SetupOrigin::Created, Some(setup_month), WalletStart::None),
+                Some(419_200)
+            );
+            assert_eq!(
+                effective_height(
+                    SetupOrigin::Restored,
+                    Some("2026-11"),
+                    WalletStart::Month(month)
+                ),
+                Some(419_200)
+            );
+        }
+    }
+    #[test]
     fn frozen_month_table_has_no_late_rounding_or_extrapolation() {
-        assert_eq!(month_to_height(201810), Some(419200));
-        assert_eq!(month_to_height(201811), Some(419200));
         assert_eq!(month_to_height(202205), Some(1643200));
         assert_eq!(month_to_height(202303), Some(1992200));
         assert_eq!(month_to_height(202610), Some(3493200));

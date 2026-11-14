@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import importlib.util
+import datetime as dt
 from pathlib import Path
 import unittest
 spec = importlib.util.spec_from_file_location("wallet_start_table", Path(__file__).with_name("generate-wallet-start-table.py"))
@@ -7,6 +8,16 @@ table = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(table)
 
 class WalletStartTableTests(unittest.TestCase):
+    def test_october_and_november_2018_cutoffs_use_the_sapling_floor(self):
+        source = Path(__file__).resolve().parents[1] / "crates/vault-core/tests/fixtures/wallet-start/mainnet-header-times.csv"
+        rows = table.read_source(source.read_bytes())
+        heights = dict(table.entries(rows))
+        for month in (10, 11):
+            with self.subTest(month=month):
+                cutoff = int((dt.datetime(2018, month, 1, tzinfo=dt.timezone.utc) - dt.timedelta(days=7)).timestamp())
+                self.assertLess(cutoff, rows[0][1])
+                self.assertIsNone(table.strict_predecessor(rows, cutoff))
+                self.assertEqual(heights[201800 + month], 419200)
     def test_committed_table_exactly_replays_the_pinned_public_source(self):
         root = Path(__file__).resolve().parents[1]
         source = root / "crates/vault-core/tests/fixtures/wallet-start/mainnet-header-times.csv"

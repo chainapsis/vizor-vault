@@ -617,8 +617,8 @@ user-facing copy was incorporated.
   [official NU5 date](https://z.cash/upgrade/nu5/) independently anchor the table.
   The generator uses pinned public sparse header times, strict UTC month-start
   minus seven days, and no extrapolation after monthly entry 2026-10 (3493200).
-  Both October and November 2018 need the Sapling floor and do not claim a full
-  seven-day margin. Earlier private-query transparent history remains a consumer
+  Height is `max(419200, last header strictly before UTC month-start minus seven days)`, so both 2018-10 and 2018-11 resolve to 419200, the earliest accepted height.
+  Earlier private-query transparent history remains a consumer
   limitation, not something this table discovers.
 - A wrong future creation clock can still place a capped creation month after
   the real first receipt. The cap limits extrapolation; it does not attest the
