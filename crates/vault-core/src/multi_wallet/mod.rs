@@ -497,6 +497,24 @@ pub struct SelectedWallet {
     presentation: Box<Zeroizing<[u8; WALLET_PRESENTATION_BYTES]>>,
 }
 impl SelectedWallet {
+    /// Resolved from the validated, entropy-free public selection snapshot.
+    pub fn wallet_start_height(&self) -> Option<u32> {
+        let bytes = self.presentation();
+        let origin = match bytes[132] {
+            1 => SetupOrigin::Created,
+            2 => SetupOrigin::Restored,
+            _ => SetupOrigin::Unknown,
+        };
+        let month = (bytes[133] == 1)
+            .then(|| std::str::from_utf8(&bytes[134..141]).ok())
+            .flatten();
+        let start = WalletStart::from_parts(
+            bytes[141],
+            u32::from_be_bytes(bytes[142..146].try_into().ok()?),
+        )
+        .ok()?;
+        crate::wallet_start::effective_height(origin, month, start)
+    }
     pub fn presentation(&self) -> &[u8; WALLET_PRESENTATION_BYTES] {
         &self.presentation
     }

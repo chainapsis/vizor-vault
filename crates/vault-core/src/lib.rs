@@ -35,6 +35,8 @@ pub mod verified_facts;
 
 #[cfg(feature = "native-vault")]
 pub mod multi_wallet;
+#[cfg(feature = "native-vault")]
+pub mod wallet_start;
 
 #[cfg(test)]
 mod operation_candidate;
