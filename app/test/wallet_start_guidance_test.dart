@@ -9,10 +9,12 @@ import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/account_screen.dart';
 import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/vault_controller.dart';
 
 import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 
 class _Metadata implements SetupMetadataService {
@@ -27,6 +29,7 @@ class _Metadata implements SetupMetadataService {
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('com.chainapsis.seal/native');
+  setUpAll(loadCaptureFonts);
   var epoch = 10;
   Future<void> network(int value) async {
     binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (_) async {
@@ -38,61 +41,94 @@ void main() {
 
   tearDown(() => network(1));
 
-  for (final mode in ['mainnet', 'testnet', 'hidden']) {
-    testWidgets('$mode Connect uses only guidance that can match its QR', (
-      tester,
-    ) async {
-      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await network(mode == 'testnet' ? 2 : 1);
-      final signer = VaultController(CustodyObservationNative());
-      final account = RecordingAccountService();
-      final metadata = _Metadata();
-      final app = AppController(
-        signer,
-        vaultService: MemoryVaultService(
-          state: VaultState.locked,
-          profile: 'android-strongbox',
-        ),
-        accountService: account,
-        passphraseService: PassphraseFake(),
-        setupMetadataService: metadata,
+  for (final viewport in captureViewports) {
+    for (final mode in ['mainnet', 'testnet', 'hidden']) {
+      testWidgets(
+        '$mode Connect uses only guidance that can match its QR ${viewport.name}',
+        (tester) async {
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+          configureCaptureViewport(tester, viewport, safeArea: true);
+          await network(mode == 'testnet' ? 2 : 1);
+          final signer = VaultController(CustodyObservationNative());
+          final account = RecordingAccountService();
+          final metadata = _Metadata();
+          final app = AppController(
+            signer,
+            vaultService: MemoryVaultService(
+              state: VaultState.locked,
+              profile: 'android-strongbox',
+            ),
+            accountService: account,
+            passphraseService: PassphraseFake(),
+            setupMetadataService: metadata,
+          );
+          addTearDown(() async {
+            app.dispose();
+            signer.dispose();
+            await account.privacy.close();
+          });
+          await app.refreshInventory();
+          if (mode == 'hidden') await app.openPassphraseWallet();
+          expect(app.setupMetadataKnown, isFalse);
+          final pending = Completer<VaultSetupMetadata?>();
+          metadata.read = () => pending.future;
+          app.openAccountReveal();
+          final boundary = GlobalKey();
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: boundary,
+              child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: buildAppTheme(viewport.brightness),
+                home: AccountScreen(controller: app),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text(ScreenCopy.howToConnect));
+          await tester.tap(find.text(ScreenCopy.howToConnect));
+          await tester.pumpAndSettle();
+          final hintAllowed = mode == 'mainnet';
+          expect(
+            find.text(ScreenCopy.connectCheckWalletStart),
+            hintAllowed ? findsOneWidget : findsNothing,
+            reason:
+                'Pending metadata cannot imply a hint on Testnet or hidden QR.',
+          );
+          expect(
+            find.text(ScreenCopy.unknownWalletStart),
+            hintAllowed ? findsNothing : findsOneWidget,
+          );
+          await tester.ensureVisible(
+            find.text(
+              hintAllowed
+                  ? ScreenCopy.connectCheckWalletStart
+                  : ScreenCopy.unknownWalletStart,
+            ),
+          );
+          await tester.pumpAndSettle();
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'wallet-start-pending-howto-$mode',
+            viewport: viewport,
+            primaryControls: const ['Close'],
+            evidence: {
+              'renderingDartFile': 'app/lib/ui/account_screen.dart',
+              'context': mode,
+              'metadataRead': 'pending',
+            },
+          );
+          pending.completeError(const NativeFailure('vault_storage'));
+          await tester.pumpAndSettle();
+          expect(app.setupMetadataKnown, isFalse);
+          expect(
+            find.text(ScreenCopy.connectCheckWalletStart),
+            hintAllowed ? findsOneWidget : findsNothing,
+          );
+          await tester.pumpWidget(const SizedBox.shrink());
+        },
       );
-      addTearDown(() async {
-        app.dispose();
-        signer.dispose();
-        await account.privacy.close();
-      });
-      await app.refreshInventory();
-      if (mode == 'hidden') await app.openPassphraseWallet();
-      expect(app.setupMetadataKnown, isFalse);
-      final pending = Completer<VaultSetupMetadata?>();
-      metadata.read = () => pending.future;
-      app.openAccountReveal();
-      await tester.pumpWidget(
-        MaterialApp(home: AccountScreen(controller: app)),
-      );
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text(ScreenCopy.howToConnect));
-      await tester.tap(find.text(ScreenCopy.howToConnect));
-      await tester.pumpAndSettle();
-      final hintAllowed = mode == 'mainnet';
-      expect(
-        find.text(ScreenCopy.connectCheckWalletStart),
-        hintAllowed ? findsOneWidget : findsNothing,
-        reason: 'Pending metadata cannot imply a hint on Testnet or hidden QR.',
-      );
-      expect(
-        find.text(ScreenCopy.unknownWalletStart),
-        hintAllowed ? findsNothing : findsOneWidget,
-      );
-      pending.completeError(const NativeFailure('vault_storage'));
-      await tester.pumpAndSettle();
-      expect(app.setupMetadataKnown, isFalse);
-      expect(
-        find.text(ScreenCopy.connectCheckWalletStart),
-        hintAllowed ? findsOneWidget : findsNothing,
-      );
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
+    }
   }
 }
