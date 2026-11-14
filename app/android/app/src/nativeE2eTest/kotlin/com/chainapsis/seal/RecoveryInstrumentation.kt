@@ -8256,7 +8256,10 @@ class RecoveryInstrumentation : Instrumentation() {
                         check(session.commit({ token, _ ->
                             check(checkNotNull(activity.recoveryNativeOverride).abort(token) == 0)
                             true
-                        }, { false }))
+                        }, { _, choice ->
+                            check(choice == WalletStartChoice.None)
+                            false
+                        }))
                         val retry: () -> Boolean = { false }
                         AndroidRecoveryOverlay::class.java.declaredMethods
                             .single { it.name == "authenticationRetry" }.apply { isAccessible = true }

@@ -770,6 +770,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 prepared.completeRestoreAndPersist(
                     prepared.cipher,
                     token,
+                    WalletStartChoice.None,
                     lifetime,
                     ticket,
                 ).fill(0)
