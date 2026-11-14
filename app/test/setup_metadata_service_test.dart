@@ -22,14 +22,18 @@ void main() {
     'reads created and restored setup metadata from the native store',
     () async {
       var reply = <String, Object?>{
-        'version': 1,
+        'version': 2,
         'network': 1,
         'origin': 'created',
         'month': '2026-10',
+        'startKind': 0,
+        'startValue': null,
+        'effectiveHeight': null,
+        'session': '0100000000000000',
       };
       messenger.setMockMethodCallHandler(channel, (call) async {
         expect(call.method, 'vaultSetupMetadataRead');
-        expect(call.arguments, {'version': 1});
+        expect(call.arguments, {'version': 2});
         return reply;
       });
 
@@ -56,7 +60,16 @@ void main() {
   test('missing historical metadata is an explicit unknown value', () async {
     messenger.setMockMethodCallHandler(
       channel,
-      (_) async => {'version': 1, 'network': 1, 'origin': null, 'month': null},
+      (_) async => {
+        'version': 2,
+        'network': 1,
+        'origin': null,
+        'month': null,
+        'startKind': null,
+        'startValue': null,
+        'effectiveHeight': null,
+        'session': null,
+      },
     );
 
     expect(await service.load(), isNull);
@@ -65,14 +78,14 @@ void main() {
   test('rejects malformed, partial, and cross-network metadata', () async {
     for (final reply in <Object?>[
       null,
-      {'version': 1.0, 'network': 1, 'origin': 'created', 'month': '2026-10'},
-      {'version': 1, 'network': 1, 'origin': 'created', 'month': null},
-      {'version': 1, 'network': 1, 'origin': null, 'month': '2026-10'},
-      {'version': 1, 'network': 1, 'origin': 'imported', 'month': '2026-10'},
-      {'version': 1, 'network': 1, 'origin': 'created', 'month': '2026-1'},
-      {'version': 1, 'network': 1, 'origin': 'created', 'month': '2026-13'},
+      {'version': 2.0, 'network': 1, 'origin': 'created', 'month': '2026-10'},
+      {'version': 2, 'network': 1, 'origin': 'created', 'month': null},
+      {'version': 2, 'network': 1, 'origin': null, 'month': '2026-10'},
+      {'version': 2, 'network': 1, 'origin': 'imported', 'month': '2026-10'},
+      {'version': 2, 'network': 1, 'origin': 'created', 'month': '2026-1'},
+      {'version': 2, 'network': 1, 'origin': 'created', 'month': '2026-13'},
       {
-        'version': 1,
+        'version': 2,
         'network': 1,
         'origin': 'created',
         'month': '2026-10',
@@ -88,10 +101,14 @@ void main() {
     messenger.setMockMethodCallHandler(
       channel,
       (_) async => {
-        'version': 1,
+        'version': 2,
         'network': 0,
         'origin': 'created',
         'month': '2026-10',
+        'startKind': 0,
+        'startValue': null,
+        'effectiveHeight': null,
+        'session': '0100000000000000',
       },
     );
     await expectLater(service.load(), fails('vault_network_mismatch'));

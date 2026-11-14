@@ -1,0 +1,326 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/account_service.dart';
+import 'package:vault/data/presentation_preferences_service.dart';
+import 'package:vault/data/qr_lifetime.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/passphrase_service.dart';
+import 'package:vault/data/setup_metadata_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/data/wallet_selection_session.dart';
+import 'package:vault/data/signer_network.dart';
+import 'package:vault/ui/account_screen.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
+import 'package:vault/ui/vault_controller.dart';
+
+import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
+import 'support/passphrase_fakes.dart';
+
+class _Presentation implements QrPresentationService {
+  @override
+  Future<void> begin(String id, {bool boostBrightness = true}) async {}
+  @override
+  Future<void> end(String id) async {}
+}
+
+class _Rig {
+  _Rig(this.metadata, int? height) {
+    expect(kSignerNetwork, 'mainnet');
+    final display = AccountDisplay.fromNative(
+      jsonDecode(
+        File('test/fixtures/wallet-start/${height ?? 'none'}.json')
+            .readAsStringSync(),
+      ) as Map<String, dynamic>,
+      lifetime: const UntimedQrLifetime(),
+    );
+    account.onReveal = () async => display;
+    app = AppController(
+      signer,
+      passphraseService: passphrase,
+      vaultService: MemoryVaultService(
+        state: VaultState.locked,
+        profile: RecoveryProfile.androidStrongBox.wireId,
+      ),
+      accountService: account,
+    );
+  }
+  final VaultSetupMetadata? metadata;
+  final signer = VaultController(CustodyObservationNative());
+  final account = RecordingAccountService();
+  final passphrase = PassphraseFake();
+  late final AppController app;
+  Future<void> open() async {
+    await app.refreshInventory();
+    app.setupMetadata = metadata;
+    app.setupMetadataKnown = true;
+    app.openAccountReveal();
+  }
+
+  Future<void> close() async {
+    await app.closeAccountReveal();
+    app.dispose();
+    signer.dispose();
+    await account.privacy.close();
+  }
+}
+
+VaultSetupMetadata _metadata(String kind) {
+  final session = WalletSelectionSession.latest ?? '0100000000000000';
+  WalletSelectionSession.observe(session);
+  return VaultSetupMetadata(
+    origin: kind == 'created'
+        ? VaultSetupOrigin.created
+        : VaultSetupOrigin.restored,
+    month: '2026-11',
+    session: session,
+    network: PresentationNetwork.mainnet,
+    startKind: switch (kind) {
+      'month' => VaultWalletStartKind.month,
+      'height' => VaultWalletStartKind.height,
+      _ => VaultWalletStartKind.none,
+    },
+    startValue: switch (kind) {
+      'month' => 202205,
+      'height' => 419200,
+      _ => null,
+    },
+    effectiveHeight: switch (kind) {
+      'created' => 3493200,
+      'month' => 1643200,
+      'height' => 419200,
+      _ => null,
+    },
+  );
+}
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    await loadCaptureFonts();
+    const channel = MethodChannel('com.chainapsis.seal/native');
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      expect(call.method, 'networkState');
+      return {'version': 1, 'network': 1, 'epoch': 3};
+    });
+    await verifyNativeSignerNetwork();
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+  });
+  for (final viewport in captureViewports) {
+    for (final kind in ['created', 'month', 'height', 'none', 'unknown']) {
+      testWidgets('wallet start Connect $kind ${viewport.name}', (
+        tester,
+      ) async {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        configureCaptureViewport(tester, viewport, safeArea: true);
+        final metadata = kind == 'unknown' ? null : _metadata(kind);
+        final height = metadata?.effectiveHeight;
+        final rig = _Rig(metadata, height);
+        addTearDown(rig.close);
+        await rig.open();
+        final boundary = GlobalKey();
+        await tester.pumpWidget(
+          MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: buildAppTheme(viewport.brightness),
+            home: RepaintBoundary(
+              key: boundary,
+              child: ListenableBuilder(
+                listenable: rig.app,
+                builder: (_, _) => AccountScreen(
+                  controller: rig.app,
+                  presentationService: _Presentation(),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'wallet-start-consent-$kind',
+          viewport: viewport,
+          primaryControls: const ['Slide to show QR'],
+        );
+        await tester.ensureVisible(find.text(ScreenCopy.howToConnect));
+        await tester.tap(find.text(ScreenCopy.howToConnect));
+        await tester.pumpAndSettle();
+        expect(find.text(ScreenCopy.connectConfirmAccount), findsOneWidget);
+        final last = height == null
+            ? switch (metadata?.origin) {
+                VaultSetupOrigin.created => ScreenCopy.createdWalletStart(
+                  'November 2026',
+                ),
+                VaultSetupOrigin.restored => ScreenCopy.restoredWalletStart(
+                  'November 2026',
+                ),
+                null => ScreenCopy.unknownWalletStart,
+              }
+            : ScreenCopy.connectCheckWalletStart;
+        expect(
+          tester.getTopLeft(find.text(ScreenCopy.connectConfirmAccount)).dy,
+          lessThan(tester.getTopLeft(find.text(last)).dy),
+        );
+        expect(
+          find.text(ScreenCopy.connectOtherPhone.toUpperCase()),
+          findsNWidgets(2),
+        );
+        expect(
+          find.text(ScreenCopy.connectThisPhone.toUpperCase()),
+          findsOneWidget,
+        );
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'wallet-start-howto-$kind',
+          viewport: viewport,
+          primaryControls: const ['Close'],
+        );
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
+        rig.app.acknowledgeAccount(true);
+        await rig.app.revealAccount();
+        expect(
+          rig.app.accountDisplay,
+          isNotNull,
+          reason: '${rig.app.stage} ${rig.app.accountMessage}',
+        );
+        expect(rig.app.accountDisplay!.walletStartHeight, height);
+        await tester.pumpAndSettle();
+        final summary = switch (kind) {
+          'created' => 'Wallet start: November 2026 or earlier',
+          'month' => 'Wallet start: May 2022 or earlier',
+          'height' => 'Wallet start: block 419200 or earlier',
+          'none' => 'Wallet start: its original date, not November 2026',
+          _ => ScreenCopy.unknownWalletStartSummary,
+        };
+        expect(find.text(summary), findsOneWidget);
+        if (kind == 'created' || kind == 'month') {
+          expect(
+            find.text(ScreenCopy.sharedWalletStartHeight(height!)),
+            findsOneWidget,
+          );
+        } else {
+          expect(find.textContaining('Shared as block'), findsNothing);
+        }
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'wallet-start-qr-$kind',
+          viewport: viewport,
+          primaryControls: const ['Done'],
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+  }
+  testWidgets(
+    'a mismatched preview never labels the actual QR with the wrong month',
+    (tester) async {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final metadata = _metadata('month');
+      final rig = _Rig(metadata, 419200);
+      addTearDown(rig.close);
+      await rig.open();
+      rig.app.acknowledgeAccount(true);
+      await rig.app.revealAccount();
+      expect(rig.app.accountStartMetadata, isNull);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AccountScreen(
+            controller: rig.app,
+            presentationService: _Presentation(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Wallet start: block 419200 or earlier'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('May 2022'), findsNothing);
+      expect(find.textContaining('Shared as block'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets(
+    'a retired preview session cannot supply the month for a new receipt',
+    (tester) async {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final metadata = _metadata('month');
+      final rig = _Rig(metadata, 1643200);
+      addTearDown(rig.close);
+      await rig.open();
+      WalletSelectionSession.observe('ffffffffffffffff');
+      rig.app.acknowledgeAccount(true);
+      await rig.app.revealAccount();
+      expect(rig.app.accountStartMetadata, isNull);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AccountScreen(
+            controller: rig.app,
+            presentationService: _Presentation(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Wallet start: block 1643200 or earlier'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('May 2022'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets('hidden Connect never reuses a stale base month', (tester) async {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final rig = _Rig(_metadata('created'), null);
+    rig.passphrase.selected = WalletContextKind.passphrase;
+    addTearDown(rig.close);
+    await rig.open();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AccountScreen(
+          controller: rig.app,
+          presentationService: _Presentation(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text(ScreenCopy.howToConnect));
+    await tester.tap(find.text(ScreenCopy.howToConnect));
+    await tester.pumpAndSettle();
+    expect(find.text(ScreenCopy.unknownWalletStart), findsOneWidget);
+    expect(find.textContaining('November 2026'), findsNothing);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    rig.app.acknowledgeAccount(true);
+    await rig.app.revealAccount();
+    expect(
+      rig.app.accountDisplay,
+      isNotNull,
+      reason: '${rig.app.stage} ${rig.app.accountMessage}',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AccountScreen(
+          controller: rig.app,
+          presentationService: _Presentation(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(ScreenCopy.unknownWalletStartSummary), findsOneWidget);
+    expect(find.textContaining('November 2026'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}

@@ -28,6 +28,7 @@ import '../data/retirement_diagnostic.dart';
 import '../data/shared_spend_service.dart';
 import '../data/unified_scan_service.dart';
 import '../data/setup_metadata_service.dart';
+import '../data/presentation_preferences_service.dart' show PresentationNetwork;
 import '../data/vault_service.dart';
 import '../data/custody_fault.dart';
 import 'vault_problem.dart';
@@ -742,6 +743,9 @@ class AppController extends ChangeNotifier {
   bool accountAcknowledged = false;
   AccountDisplay? accountDisplay;
   AccountDisplay? _pendingAccountDisplay;
+  VaultSetupMetadata? _accountStartMetadata;
+  VaultSetupMetadata? get accountStartMetadata =>
+      hasPassphraseWallet ? null : _accountStartMetadata;
   AppMessage? accountMessage;
   String? _accountId;
   int _accountEpoch = 0;
@@ -2923,6 +2927,8 @@ class AppController extends ChangeNotifier {
     final epoch = ++_accountEpoch;
     final id = newPrivateOperationId();
     final admittedAt = _accountNow();
+    final metadata = hasPassphraseWallet ? null : setupMetadata;
+    final metadataSession = WalletSelectionSession.latest;
     final read = _PrivateRead(id, lease);
     _accountRead = read;
     _accountId = id;
@@ -2937,6 +2943,10 @@ class AppController extends ChangeNotifier {
         operation: NativeOperation.account,
       );
       final display = result.valueOrThrow;
+      if (hasPassphraseWallet && display.walletStartHeight != null) {
+        display.close();
+        throw const NativeFailure('invalid_account_display');
+      }
       if (_disposed ||
           epoch != _accountEpoch ||
           stage != AppStage.accountReveal) {
@@ -2987,6 +2997,20 @@ class AppController extends ChangeNotifier {
         );
         return;
       }
+      // Reuse a month label only for the same selected native receipt. A failed
+      // preview never claims that its value was actually shared in the QR.
+      final actualHeight = display.walletStartHeight;
+      final expectedNetwork = kSignerNetwork == 'mainnet'
+          ? PresentationNetwork.mainnet
+          : PresentationNetwork.testnet;
+      final matchingPreview =
+          metadata != null &&
+          metadata.session != null &&
+          metadata.session == metadataSession &&
+          metadataSession == WalletSelectionSession.latest &&
+          metadata.network == expectedNetwork &&
+          metadata.effectiveHeight == actualHeight;
+      _accountStartMetadata = matchingPreview ? metadata : null;
       accountDisplay = display;
       _accountDisplayDeadline = deadline;
     } on NativeFailure catch (failure) {
@@ -3058,6 +3082,7 @@ class AppController extends ChangeNotifier {
     _accountDisplayDeadline = null;
     accountDisplay?.close();
     accountDisplay = null;
+    _accountStartMetadata = null;
     _pendingAccountDisplay?.close();
     _pendingAccountDisplay = null;
     _resume?.complete();
@@ -3847,6 +3872,7 @@ class AppController extends ChangeNotifier {
     _accountDisplayDeadline = null;
     accountDisplay?.close();
     accountDisplay = null;
+    _accountStartMetadata = null;
     _pendingAccountDisplay?.close();
     _pendingAccountDisplay = null;
     final id = _accountId;

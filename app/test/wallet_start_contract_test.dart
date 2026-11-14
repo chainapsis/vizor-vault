@@ -1,0 +1,160 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/setup_metadata_service.dart';
+import 'package:vault/data/presentation_preferences_service.dart';
+import 'package:vault/data/account_service.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/qr_lifetime.dart';
+import 'package:vault/data/signer_network.dart';
+
+import 'account_service_test.dart' show fixture;
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('com.chainapsis.seal/native');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  test(
+    'v2 wallet start metadata uses an exact selection and resolved height',
+    () async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.arguments, {'version': 2});
+        return {
+          'version': 2,
+          'network': 0,
+          'origin': 'restored',
+          'month': '2026-11',
+          'startKind': 1,
+          'startValue': 202205,
+          'effectiveHeight': 1643200,
+          'session': '0100000000000000',
+        };
+      });
+      final value = await PlatformSetupMetadataService(
+        expectedNetwork: PresentationNetwork.mainnet,
+      ).load();
+      expect(value, isNotNull);
+      expect(value!.origin, VaultSetupOrigin.restored);
+    },
+  );
+  test(
+    'account v2 display receipt accepts only the actual optional wire height',
+    () {
+      final source = fixture()
+        ..['protocolVersion'] = 2
+        ..['walletStartHeight'] = kSignerNetwork == 'mainnet' ? 1643200 : null;
+      final display = AccountDisplay.fromNative(
+        source,
+        lifetime: const UntimedQrLifetime(),
+      );
+      display.close();
+    },
+  );
+  test('metadata rejects malformed and incompatible starts without guessing unknown', () async {
+    final source = <String, Object?>{
+      'version': 2,
+      'network': 0,
+      'origin': 'restored',
+      'month': '2026-11',
+      'startKind': 1,
+      'startValue': 202205,
+      'effectiveHeight': 1643200,
+      'session': '0100000000000000',
+    };
+    final mutations = <Map<String, Object?>>[
+      {'version': 1},
+      {'version': 2.0},
+      {'startKind': 3},
+      {'startKind': 1.0},
+      {'startValue': 202613},
+      {'startValue': 202612},
+      {'startValue': 201809},
+      {'origin': 'created'},
+      {'session': '0000000000000000'},
+      {'session': null},
+      {'session': '010000000000000g'},
+      {'effectiveHeight': 0},
+      {'effectiveHeight': 4294967296},
+      {'startValue': null},
+      {'month': '2026-13'},
+      {'startKind': 0, 'startValue': 0},
+      {'startKind': 2, 'startValue': 419200, 'effectiveHeight': 419201},
+      {'network': 1},
+    ];
+    for (final mutation in mutations) {
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => {...source, ...mutation},
+      );
+      await expectLater(
+        PlatformSetupMetadataService(
+          expectedNetwork: PresentationNetwork.mainnet,
+        ).load(),
+        throwsA(isA<NativeFailure>()),
+      );
+    }
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => {...source, 'extra': null},
+    );
+    await expectLater(
+      PlatformSetupMetadataService(expectedNetwork: PresentationNetwork.mainnet)
+          .load(),
+      throwsA(isA<NativeFailure>()),
+    );
+  });
+  test(
+    'v2 keeps historical unknown distinct from hidden and transport failure',
+    () async {
+      var source = <String, Object?>{
+        'version': 2,
+        'network': 0,
+        'origin': null,
+        'month': null,
+        'startKind': 0,
+        'startValue': null,
+        'effectiveHeight': null,
+        'session': '0100000000000000',
+      };
+      messenger.setMockMethodCallHandler(channel, (_) async => source);
+      final service = PlatformSetupMetadataService(
+        expectedNetwork: PresentationNetwork.mainnet,
+      );
+      final historical = await service.load();
+      expect(historical, isNotNull);
+      expect(historical!.origin, isNull);
+      expect(historical.startKind, VaultWalletStartKind.none);
+      source = {...source, 'startKind': null, 'session': null};
+      expect(await service.load(), isNull);
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) => throw PlatformException(code: 'vault_storage'),
+      );
+      await expectLater(service.load(), throwsA(isA<NativeFailure>()));
+    },
+  );
+  test(
+    'actual QR height is a strict bounded integer and never a Testnet hint',
+    () {
+      for (final value in [0, 419199, 4294967296, 419200.0, '419200']) {
+        final source = fixture()..['walletStartHeight'] = value;
+        expect(
+          () => AccountDisplay.fromNative(
+            source,
+            lifetime: const UntimedQrLifetime(),
+          ),
+          throwsA(isA<NativeFailure>()),
+        );
+      }
+      final source = fixture()..['protocolVersion'] = 1;
+      expect(
+        () => AccountDisplay.fromNative(
+          source,
+          lifetime: const UntimedQrLifetime(),
+        ),
+        throwsA(isA<NativeFailure>()),
+      );
+    },
+  );
+}

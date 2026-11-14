@@ -9,6 +9,7 @@ import 'package:vault/data/native_service.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/setup_metadata_service.dart';
+import 'package:vault/data/wallet_selection_session.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/account_screen.dart';
 import 'package:vault/ui/copy/app_messages.dart';
@@ -136,6 +137,7 @@ void main() {
   setUpAll(loadCaptureFonts);
 
   setUp(() async {
+    WalletSelectionSession.observe('0100000000000000');
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     rig = _Rig();
     await rig.open();
@@ -160,6 +162,8 @@ void main() {
         const VaultSetupMetadata(
           origin: VaultSetupOrigin.created,
           month: '2026-10',
+          session: '0100000000000000',
+          network: PresentationNetwork.testnet,
         ),
         'Set the wallet start to October 2026 or earlier.',
         'Wallet start: October 2026 or earlier',
@@ -168,6 +172,8 @@ void main() {
         const VaultSetupMetadata(
           origin: VaultSetupOrigin.restored,
           month: '2024-01',
+          session: '0100000000000000',
+          network: PresentationNetwork.testnet,
         ),
         'Set the wallet start to the wallet’s original date. If you don’t know it, pick an earlier date, not January 2024.',
         'Wallet start: its original date, not January 2024',
@@ -179,7 +185,7 @@ void main() {
       ),
     ]) {
       testWidgets(
-        'Connect guide and short QR date follow ${entry.$1?.origin.name ?? "unknown"} metadata at ${viewport.name}',
+        'Connect guide and short QR date follow ${entry.$1?.origin?.name ?? "unknown"} metadata at ${viewport.name}',
         (tester) async {
           configureCaptureViewport(tester, viewport, safeArea: true);
           if (viewport.size.width == 375) {
@@ -190,6 +196,7 @@ void main() {
             );
           }
           rig.app.setupMetadata = entry.$1;
+          rig.app.setupMetadataKnown = true;
           await tester.pumpWidget(_host(rig));
           await tester.pumpAndSettle();
           expect(find.text('Share viewing access'), findsNothing);
@@ -288,6 +295,8 @@ void main() {
       rig.app.setupMetadata = const VaultSetupMetadata(
         origin: VaultSetupOrigin.created,
         month: '2026-10',
+        session: '0100000000000000',
+        network: PresentationNetwork.testnet,
       );
       final reveal = Completer<AccountDisplay>();
       final begin = Completer<void>();
@@ -468,6 +477,8 @@ void main() {
       rig.app.setupMetadata = const VaultSetupMetadata(
         origin: VaultSetupOrigin.restored,
         month: '2024-01',
+        session: '0100000000000000',
+        network: PresentationNetwork.testnet,
       );
       await tester.pumpWidget(_host(rig));
       await rig.reveal();
@@ -531,6 +542,8 @@ void main() {
       rig.app.setupMetadata = const VaultSetupMetadata(
         origin: VaultSetupOrigin.created,
         month: '2026-10',
+        session: '0100000000000000',
+        network: PresentationNetwork.testnet,
       );
       await tester.pumpWidget(_host(rig, boundaryKey: boundaryKey));
       await rig.reveal();

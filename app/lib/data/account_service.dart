@@ -12,7 +12,8 @@ import 'signer_network.dart';
 /// Private viewing data, never a spending key. Only mutable owned module copies
 /// are erased; garbage-collected strings/engine copies have no erasure guarantee.
 class AccountDisplay {
-  AccountDisplay._(this.frames, this.lifetime);
+  AccountDisplay._(this.frames, this.lifetime, this.walletStartHeight);
+  final int? walletStartHeight;
   final List<QrFrame> frames;
   final QrLifetime lifetime;
   int get frameCount => frames.length;
@@ -69,17 +70,24 @@ class AccountDisplay {
         'network',
         'accountIndex',
         'frames',
+        'walletStartHeight',
       };
       final rawFrames = source['frames'];
+      final height = source['walletStartHeight'];
       if (source.length != keys.length ||
           !source.keys.every(keys.contains) ||
           source['ok'] != true ||
           source['kind'] != 'account' ||
           source['protocolVersion'] is! int ||
-          source['protocolVersion'] != 1 ||
+          source['protocolVersion'] != 2 ||
           source['network'] != kSignerNetwork ||
           source['accountIndex'] is! int ||
           source['accountIndex'] != 0 ||
+          (height != null &&
+              (height is! int ||
+                  height < 419200 ||
+                  height > 0xffffffff ||
+                  kSignerNetwork != 'mainnet')) ||
           rawFrames is! List ||
           rawFrames.length != 1) {
         throw const NativeFailure('invalid_account_display');
@@ -87,7 +95,11 @@ class AccountDisplay {
       for (final value in rawFrames) {
         frames.add(QrFrame.fromNative(value));
       }
-      return AccountDisplay._(List.unmodifiable(frames), lifetime);
+      return AccountDisplay._(
+        List.unmodifiable(frames),
+        lifetime,
+        height as int?,
+      );
     } catch (_) {
       for (final frame in frames) {
         frame.close();

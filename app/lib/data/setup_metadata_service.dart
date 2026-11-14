@@ -1,4 +1,5 @@
 import 'signer_network.dart';
+import 'wallet_selection_session.dart';
 
 import 'package:flutter/services.dart';
 
@@ -7,11 +8,31 @@ import 'presentation_preferences_service.dart' show PresentationNetwork;
 
 enum VaultSetupOrigin { created, restored }
 
-final class VaultSetupMetadata {
-  const VaultSetupMetadata({required this.origin, required this.month});
+enum VaultWalletStartKind { none, month, height }
 
-  final VaultSetupOrigin origin;
-  final String month;
+final class VaultSetupMetadata {
+  const VaultSetupMetadata({
+    required this.origin,
+    required this.month,
+    this.startKind = VaultWalletStartKind.none,
+    this.startValue,
+    this.effectiveHeight,
+    this.session,
+    this.network,
+  });
+
+  final VaultSetupOrigin? origin;
+  // This is the setup month, not the restored wallet's first-use month.
+  final String? month;
+  final VaultWalletStartKind startKind;
+  final int? startValue;
+  final int? effectiveHeight;
+  final String? session;
+  final PresentationNetwork? network;
+
+  String? get chosenMonth => startKind == VaultWalletStartKind.month
+      ? '${startValue! ~/ 100}-${(startValue! % 100).toString().padLeft(2, '0')}'
+      : null;
 }
 
 abstract interface class SetupMetadataService {
@@ -34,15 +55,24 @@ final class PlatformSetupMetadataService implements SetupMetadataService {
     try {
       final value = await _channel.invokeMethod<Object?>(
         'vaultSetupMetadataRead',
-        const {'version': 1},
+        const {'version': 2},
       );
       if (value is! Map ||
-          value.length != 4 ||
+          value.length != 8 ||
           !value.keys.every(
-            const {'version', 'network', 'origin', 'month'}.contains,
+            const {
+              'version',
+              'network',
+              'origin',
+              'month',
+              'startKind',
+              'startValue',
+              'effectiveHeight',
+              'session',
+            }.contains,
           ) ||
           value['version'] is! int ||
-          value['version'] != 1 ||
+          value['version'] != 2 ||
           value['network'] is! int) {
         throw const NativeFailure('invalid_setup_metadata_response');
       }
@@ -56,16 +86,77 @@ final class PlatformSetupMetadataService implements SetupMetadataService {
       }
       final origin = value['origin'];
       final month = value['month'];
-      if (origin == null && month == null) return null;
+      final kind = value['startKind'];
+      final start = value['startValue'];
+      final height = value['effectiveHeight'];
+      final session = value['session'];
+      if ([
+        origin,
+        month,
+        kind,
+        start,
+        height,
+        session,
+      ].every((v) => v == null)) {
+        return null; // Hidden context: no base metadata or session.
+      }
       final parsedOrigin = switch (origin) {
         'created' => VaultSetupOrigin.created,
         'restored' => VaultSetupOrigin.restored,
         _ => null,
       };
-      if (parsedOrigin == null || month is! String || !_canonicalMonth(month)) {
+      final parsedKind = switch (kind) {
+        int value when value == 0 => VaultWalletStartKind.none,
+        int value when value == 1 => VaultWalletStartKind.month,
+        int value when value == 2 => VaultWalletStartKind.height,
+        _ => null,
+      };
+      bool heightValue(Object? v) => v is int && v >= 419200 && v <= 0xffffffff;
+      bool monthValue(Object? v) =>
+          v is int &&
+          v >= 201810 &&
+          v <= 999912 &&
+          v % 100 >= 1 &&
+          v % 100 <= 12;
+      final validStart = switch (parsedKind) {
+        VaultWalletStartKind.none => start == null,
+        VaultWalletStartKind.month =>
+          monthValue(start) &&
+              parsedOrigin == VaultSetupOrigin.restored &&
+              month is String &&
+              _canonicalMonth(month) &&
+              (start as int) <= int.parse(month.replaceAll('-', '')),
+        VaultWalletStartKind.height =>
+          heightValue(start) && parsedOrigin == VaultSetupOrigin.restored,
+        null => false,
+      };
+      if ((origin != null && parsedOrigin == null) ||
+          (month != null && (month is! String || !_canonicalMonth(month))) ||
+          !validStart ||
+          (height != null && !heightValue(height)) ||
+          (network == PresentationNetwork.testnet && height != null) ||
+          (parsedOrigin == null && height != null) ||
+          (height != null &&
+              parsedKind == VaultWalletStartKind.none &&
+              (parsedOrigin != VaultSetupOrigin.created || month == null)) ||
+          (parsedKind == VaultWalletStartKind.height &&
+              network == PresentationNetwork.mainnet &&
+              height != start) ||
+          (session is! String ||
+              !RegExp(r'^[0-9a-f]{16}$').hasMatch(session) ||
+              session == '0000000000000000')) {
         throw const NativeFailure('invalid_setup_metadata_response');
       }
-      return VaultSetupMetadata(origin: parsedOrigin, month: month);
+      WalletSelectionSession.observe(session);
+      return VaultSetupMetadata(
+        origin: parsedOrigin,
+        month: month as String?,
+        startKind: parsedKind!,
+        startValue: start as int?,
+        effectiveHeight: height as int?,
+        session: WalletSelectionSession.parse(session),
+        network: network,
+      );
     } on NativeFailure {
       rethrow;
     } on PlatformException catch (error) {

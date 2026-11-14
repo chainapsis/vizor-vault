@@ -168,7 +168,10 @@ class AccountScreen extends StatelessWidget {
                           const SizedBox(height: 18),
                           scope,
                           const SizedBox(height: 8),
-                          _WalletStartLine(metadata: controller.setupMetadata),
+                          _WalletStartLine(
+                            metadata: controller.accountStartMetadata,
+                            height: display.walletStartHeight,
+                          ),
                           if (controller.hasTimedAccountDisplay) ...[
                             const SizedBox(height: 8),
                             Center(
@@ -248,24 +251,30 @@ class _AccountQrTimeLeftState extends State<_AccountQrTimeLeft>
       QrTimeLeftPill(remaining: widget.controller.accountDisplayRemaining);
 }
 
-String? _setupMonth(BuildContext context, VaultSetupMetadata? metadata) =>
-    metadata == null
-    ? null
-    : MaterialLocalizations.of(context)
-          .formatMonthYear(DateTime.parse('${metadata.month}-01'));
+String? _setupMonth(
+  BuildContext context,
+  VaultSetupMetadata? metadata, {
+  bool chosen = false,
+}) {
+  final month = chosen ? metadata?.chosenMonth : metadata?.month;
+  return month == null
+      ? null
+      : MaterialLocalizations.of(context)
+            .formatMonthYear(DateTime.parse('$month-01'));
+}
 
 String _walletStartGuidance(
   BuildContext context,
   VaultSetupMetadata? metadata,
-) => switch (metadata?.origin) {
-  VaultSetupOrigin.created => ScreenCopy.createdWalletStart(
-    _setupMonth(context, metadata)!,
-  ),
-  VaultSetupOrigin.restored => ScreenCopy.restoredWalletStart(
-    _setupMonth(context, metadata)!,
-  ),
-  null => ScreenCopy.unknownWalletStart,
-};
+) {
+  final month = _setupMonth(context, metadata);
+  if (month == null) return ScreenCopy.unknownWalletStart;
+  return switch (metadata?.origin) {
+    VaultSetupOrigin.created => ScreenCopy.createdWalletStart(month),
+    VaultSetupOrigin.restored => ScreenCopy.restoredWalletStart(month),
+    null => ScreenCopy.unknownWalletStart,
+  };
+}
 
 class _AccountConsentBody extends StatelessWidget {
   const _AccountConsentBody({required this.controller});
@@ -313,7 +322,14 @@ class _AccountConsentBody extends StatelessWidget {
               label: ScreenCopy.howToConnect,
               reviewNavigation: true,
               semanticsIdentifier: VaultSemanticIds.reviewDetails,
-              child: _ConnectionGuide(metadata: controller.setupMetadata),
+              child: _ConnectionGuide(
+                metadata: controller.hasPassphraseWallet
+                    ? null
+                    : controller.setupMetadata,
+                metadataKnown:
+                    controller.hasPassphraseWallet ||
+                    controller.setupMetadataKnown,
+              ),
             ),
           ),
           if (controller.accountMessage case final message?) ...[
@@ -430,39 +446,44 @@ class _ViewingCapability extends StatelessWidget {
 }
 
 class _ConnectionGuide extends StatelessWidget {
-  const _ConnectionGuide({required this.metadata});
+  const _ConnectionGuide({required this.metadata, required this.metadataKnown});
   final VaultSetupMetadata? metadata;
+  final bool metadataKnown;
 
   @override
   Widget build(BuildContext context) {
     final steps = [
       ScreenCopy.connectChooseVault,
       ScreenCopy.connectScanQr,
-      _walletStartGuidance(context, metadata),
       ScreenCopy.connectConfirmAccount,
+      (metadata?.effectiveHeight != null ||
+              (!metadataKnown && metadata == null))
+          ? ScreenCopy.connectCheckWalletStart
+          : _walletStartGuidance(context, metadata),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (var i = 0; i < steps.length; i++) ...[
+          if (i < 3) _ConnectionPhoneGroup(thisPhone: i == 1),
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
+            padding: const EdgeInsets.symmetric(vertical: 10),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Container(
-                  width: 24,
-                  height: 24,
-                  decoration: const BoxDecoration(
-                    color: AppColors.lightPrimary,
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.onSurface,
                     shape: BoxShape.circle,
                   ),
                   alignment: Alignment.center,
                   child: Text(
                     '${i + 1}',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 13,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.surface,
+                      fontSize: 12,
                       height: 1,
                       fontWeight: FontWeight.w600,
                     ),
@@ -473,13 +494,12 @@ class _ConnectionGuide extends StatelessWidget {
                   child: Text(
                     steps[i],
                     style: Theme.of(context).textTheme.bodyMedium
-                        ?.copyWith(fontSize: 15, height: 21 / 15),
+                        ?.copyWith(fontSize: 15, height: 22 / 15),
                   ),
                 ),
               ],
             ),
           ),
-          if (i < steps.length - 1) const Divider(height: 0),
         ],
         const SizedBox(height: 12),
         Text(
@@ -495,36 +515,132 @@ class _ConnectionGuide extends StatelessWidget {
   }
 }
 
+class _ConnectionPhoneGroup extends StatelessWidget {
+  const _ConnectionPhoneGroup({required this.thisPhone});
+  final bool thisPhone;
+  @override
+  Widget build(BuildContext context) {
+    final label = thisPhone
+        ? ScreenCopy.connectThisPhone
+        : ScreenCopy.connectOtherPhone;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 14, 0, 2),
+      child: Row(
+        children: [
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              color: thisPhone
+                  ? Theme.of(context).colorScheme.onSurface
+                  : Theme.of(context).colorScheme.surface,
+              border: thisPhone
+                  ? null
+                  : Border.all(
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? AppColors.darkControlOutline
+                          : AppColors.connectionPhoneOutline,
+                      width: 1.5,
+                    ),
+            ),
+            child: VaultIcon(
+              thisPhone ? VaultGlyph.lock : VaultGlyph.wifi,
+              size: 16,
+              color: thisPhone
+                  ? Theme.of(context).colorScheme.surface
+                  : Theme.of(context).colorScheme.onSurface,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Semantics(
+              label: label,
+              child: ExcludeSemantics(
+                child: Text(
+                  label.toUpperCase(),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: .7,
+                    color: context.secondaryText,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _WalletStartLine extends StatelessWidget {
-  const _WalletStartLine({required this.metadata});
+  const _WalletStartLine({required this.metadata, required this.height});
   final VaultSetupMetadata? metadata;
+  final int? height;
 
   @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    mainAxisAlignment: MainAxisAlignment.center,
-    children: [
-      VaultIcon(VaultGlyph.clock, size: 16, color: context.secondaryText),
-      const SizedBox(width: 6),
-      Flexible(
-        child: Text(
-          switch (metadata?.origin) {
-            VaultSetupOrigin.created => ScreenCopy.createdWalletStartSummary(
-              _setupMonth(context, metadata)!,
+  Widget build(BuildContext context) {
+    final selectedMonth = _setupMonth(
+      context,
+      metadata,
+      chosen: metadata?.startKind == VaultWalletStartKind.month,
+    );
+    final month = height != null
+        ? selectedMonth
+        : _setupMonth(context, metadata);
+    final summary = height != null
+        ? month != null &&
+                  (metadata?.origin == VaultSetupOrigin.created ||
+                      metadata?.startKind == VaultWalletStartKind.month)
+              ? ScreenCopy.createdWalletStartSummary(month)
+              : ScreenCopy.walletStartHeightSummary(height!)
+        : switch (metadata?.origin) {
+            VaultSetupOrigin.created when month != null =>
+              ScreenCopy.createdWalletStartSummary(month),
+            VaultSetupOrigin.restored when month != null =>
+              ScreenCopy.restoredWalletStartSummary(month),
+            _ => ScreenCopy.unknownWalletStartSummary,
+          };
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            VaultIcon(VaultGlyph.clock, size: 16, color: context.secondaryText),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                summary,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  fontSize: 14,
+                  height: 20 / 14,
+                  color: context.secondaryText,
+                ),
+              ),
             ),
-            VaultSetupOrigin.restored => ScreenCopy.restoredWalletStartSummary(
-              _setupMonth(context, metadata)!,
-            ),
-            null => ScreenCopy.unknownWalletStartSummary,
-          },
-          textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            fontSize: 14,
-            height: 20 / 14,
-            color: context.secondaryText,
-          ),
+          ],
         ),
-      ),
-    ],
-  );
+        if (height != null &&
+            month != null &&
+            (metadata?.origin == VaultSetupOrigin.created ||
+                metadata?.startKind == VaultWalletStartKind.month)) ...[
+          const SizedBox(height: 4),
+          Text(
+            ScreenCopy.sharedWalletStartHeight(height!),
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              fontSize: 14,
+              height: 20 / 14,
+              color: context.secondaryText,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
 }

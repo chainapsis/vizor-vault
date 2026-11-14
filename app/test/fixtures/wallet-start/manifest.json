@@ -1,0 +1,47 @@
+{
+  "publicFixtureOnly": true,
+  "source": "8ed720f8",
+  "generator": "display::tests::wallet_start_hints_fit_the_existing_single_account_plate",
+  "entries": [
+    {
+      "file": "1643200.json",
+      "sha256": "d61c967c8b2360e318ef691227026fb36dec45fc5c0eb34dcf5a32d2fd6195b3",
+      "walletStartHeight": 1643200,
+      "frames": 1,
+      "side": 109,
+      "cborSha256": "f1a4df29fbf19cc1e7599e1362dd65450206b467f52c21d472d4076b4d3ece26"
+    },
+    {
+      "file": "3493200.json",
+      "sha256": "1b64b34daeb0ab258a168c2325d3264dd7a34005c300a55f17e7c4be92496218",
+      "walletStartHeight": 3493200,
+      "frames": 1,
+      "side": 109,
+      "cborSha256": "fe747abc4946b2bf308e48780738317d1b347a40cd9d1b7343be905a9c5a1d47"
+    },
+    {
+      "file": "419200.json",
+      "sha256": "9080d5fc1ed5127fee105834a0246999576e3ee825ea306e1ccbc5aa28b8e288",
+      "walletStartHeight": 419200,
+      "frames": 1,
+      "side": 109,
+      "cborSha256": "f364036122d492e57807564a84832072d8e4835a3b4697e6116920f0ff715b83"
+    },
+    {
+      "file": "4294967295.json",
+      "sha256": "b29a7cef7d5816178479ee6fe09d549adcdcb2011e0ed067a33fa30cafc964fc",
+      "walletStartHeight": 4294967295,
+      "frames": 1,
+      "side": 109,
+      "cborSha256": "a73dbf73c05280c0600b8a626c0736f0b1aec3d5b52aa35f8df8dc107535bf7b"
+    },
+    {
+      "file": "none.json",
+      "sha256": "27b4724ec1d89fb4434bc96d8a5f1cb760281977021d33b9686c79b443d8a081",
+      "walletStartHeight": null,
+      "frames": 1,
+      "side": 109,
+      "cborSha256": "e37864ca37a364cde6f93a31db8f7feac24960302f4f7a891793fb2b48ccc112"
+    }
+  ]
+}

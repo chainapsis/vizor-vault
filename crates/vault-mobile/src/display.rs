@@ -810,9 +810,27 @@ mod tests {
             let frames = account_qr_frames(&message).unwrap();
             assert_eq!(frames.len(), 1);
             assert!(frames[0].size <= MAX_SIDE);
+            let bytes = message.encode().unwrap();
+            let value = account_display(&hex::encode(&bytes)).unwrap();
+            let frozen = match height {
+                None => include_str!("../../../app/test/fixtures/wallet-start/none.json"),
+                Some(419200) => include_str!("../../../app/test/fixtures/wallet-start/419200.json"),
+                Some(1643200) => {
+                    include_str!("../../../app/test/fixtures/wallet-start/1643200.json")
+                }
+                Some(3493200) => {
+                    include_str!("../../../app/test/fixtures/wallet-start/3493200.json")
+                }
+                Some(u32::MAX) => {
+                    include_str!("../../../app/test/fixtures/wallet-start/4294967295.json")
+                }
+                _ => unreachable!("bounded public height fixture"),
+            };
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&value).unwrap(),
+                serde_json::from_str::<serde_json::Value>(frozen).unwrap()
+            );
             if let Some(output) = std::env::var_os("VAULT_WALLET_START_DISPLAY_DIRECTORY") {
-                let bytes = message.encode().unwrap();
-                let value = account_display(&hex::encode(&bytes)).unwrap();
                 let stem = height.map_or_else(|| "none".to_owned(), |v| v.to_string());
                 let output = std::path::PathBuf::from(output);
                 std::fs::create_dir_all(&output).unwrap();

@@ -8,6 +8,7 @@ abstract final class AppColors {
   static const toggleThumb = Color(0xFFFFFFFF);
   // Approved component and artwork colors; widget call sites use these exact tokens.
   static const lightPrimary = Color(0xFF2E3232);
+  static const connectionPhoneOutline = Color(0xFFA9ABAB);
   static const qrTrack = Color(0xFFD5D6D6);
   static const recipientShieldedDark = Color(0xFFCF92A8);
   static const cautionInkDark = Color(0xFFE6C48F);

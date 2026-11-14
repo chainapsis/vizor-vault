@@ -147,6 +147,14 @@ abstract final class ScreenCopy {
   static const connectChooseVault =
       'In your wallet app, choose to connect Vizor Vault.';
   static const connectScanQr = 'Slide to show the QR, then scan it.';
+  static const connectOtherPhone = 'On your other phone · Vizor';
+  static const connectThisPhone = 'On this phone · Vizor Vault';
+  static const connectCheckWalletStart =
+      'Check the wallet start it shows, then continue.';
+  static String sharedWalletStartHeight(int height) =>
+      'Shared as block $height';
+  static String walletStartHeightSummary(int height) =>
+      'Wallet start: block $height or earlier';
   static const connectConfirmAccount =
       'Your wallet app should show Account found with the same account and network.';
   static String createdWalletStart(String month) =>
