@@ -285,6 +285,14 @@ final class AppFlowUITests: XCTestCase {
   private var isSystemKeychainRestoreSignTest: Bool {
     name.contains("testSystemKeychainRestoreLockOpenSignAndVerifyOriginalPCZT")
   }
+  private var walletStartCapturePrefix: String? {
+    guard isSystemKeychainRestoreSignTest else { return nil }
+    return ProcessInfo.processInfo.environment["VAULT_IOS_WALLET_START_CAPTURE_PREFIX"]
+  }
+  private var systemKeychainWalletStartChoice: String {
+    guard isSystemKeychainRestoreSignTest else { return "none" }
+    return ProcessInfo.processInfo.environment["VAULT_IOS_WALLET_START_CHOICE"] ?? "none"
+  }
   private var signingRoundProfile: String? {
     if name.contains("testCanonicalSigningRoundVotingSingle") { return "voting-single" }
     if name.contains("testCanonicalSigningRoundVotingMulti") { return "voting-multi" }
@@ -743,6 +751,13 @@ final class AppFlowUITests: XCTestCase {
       }
       app.launchArguments += ["--seal-system-keychain-e2e"]
       app.launchEnvironment["VAULT_IOS_SYSTEM_KEYCHAIN_RUN_ID"] = runId
+      if let prefix = walletStartCapturePrefix,
+         prefix.range(of: "^[a-z0-9][a-z0-9-]{0,63}$", options: .regularExpression) == nil {
+        throw NSError(domain: "WalletStartCaptureSelection", code: 1)
+      }
+      guard ["none", "month", "height"].contains(systemKeychainWalletStartChoice) else {
+        throw NSError(domain: "WalletStartChoiceSelection", code: 1)
+      }
     }
     if name.contains("testSharedSpendPartialCancelRescan") {
       app.launchArguments += ["--seal-unified-partial-cancel-rescan-e2e"]
@@ -1517,8 +1532,13 @@ final class AppFlowUITests: XCTestCase {
 
     // This public 24-word vector goes through IOSDirectRecoveryNative and the
     // product recovery UI. No Root64 bytes or ciphertext are injected.
-    restoreFixture()
-    waitForLockedHome()
+    restoreFixture(deferFixtureNetworkSelection: walletStartCapturePrefix != nil)
+    if let prefix = walletStartCapturePrefix {
+      waitForLockedHome(selectFixtureNetwork: false)
+      captureWalletStartConnectStates(prefix: prefix)
+    } else {
+      waitForLockedHome()
+    }
 
     tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
@@ -3939,6 +3959,7 @@ final class AppFlowUITests: XCTestCase {
     }
     XCTAssertTrue(exposed == 24, "This is the existing iOS VoiceOver word-reading baseline, not an isolation guarantee")
     tap(identifier: "vault.native.recovery.restore")
+    continueRestoreFromWalletStart()
     waitForLockedHome()
     openSettings()
     tap(identifier: "vault.passphrase.entry")
@@ -4770,6 +4791,7 @@ final class AppFlowUITests: XCTestCase {
       [String](repeating: "abandon", count: 23) + ["art"])
     if recordEvents { flowMotionEvent("second-restore-confirm-action-start") }
     tap(identifier: "vault.native.recovery.restore")
+    continueRestoreFromWalletStart()
     wait("Set a passcode")
     if recordEvents { flowMotionEvent("second-set-pin-action-start") }
     enterFlowMotionPIN(pin)
@@ -5109,7 +5131,8 @@ final class AppFlowUITests: XCTestCase {
 
   private func restoreFixture(
     captureDesign: Bool = false,
-    exerciseEditReturn: Bool = false
+    exerciseEditReturn: Bool = false,
+    deferFixtureNetworkSelection: Bool = false
   ) {
     tap(identifier: "vault.setup.restore")
     wait("Restore wallet")
@@ -5145,6 +5168,7 @@ final class AppFlowUITests: XCTestCase {
       XCTAssertEqual(unchanged.value as? String, "abandon")
     }
     tap(identifier: "vault.native.recovery.restore")
+    continueRestoreFromWalletStart(capturePrefix: walletStartCapturePrefix)
     if signingRoundProfile != nil {
       // Public fixture PIN only: exercise the real native set/confirm controls.
       // The app-target Keychain adapter is excluded from product builds.
@@ -5154,8 +5178,146 @@ final class AppFlowUITests: XCTestCase {
       for digit in 1...6 { app.buttons[String(digit)].tap() }
       XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     }
-    waitForLockedHome()
+    waitForLockedHome(selectFixtureNetwork: !deferFixtureNetworkSelection)
     if captureDesign { recordDesignScreen("vault-persisted-home.png") }
+  }
+
+  private func continueRestoreFromWalletStart(capturePrefix: String? = nil) {
+    waitForScreen(
+      identifier: "vault.native.recovery.screen",
+      expectedText: "When was this wallet first used?"
+    )
+    let unknown = element(identifier: "vault.native.recovery.wallet_start.unknown")
+    let month = element(identifier: "vault.native.recovery.wallet_start.month")
+    let height = element(identifier: "vault.native.recovery.wallet_start.height")
+    let continueButton = element(identifier: "vault.native.recovery.wallet_start.continue")
+    XCTAssertTrue(unknown.isHittable && month.isHittable && height.isHittable)
+    XCTAssertTrue(continueButton.isEnabled)
+
+    if let prefix = capturePrefix {
+      recordDesignScreen("\(prefix)-wallet-start-unknown.png")
+
+      tap(identifier: "vault.native.recovery.wallet_start.month")
+      XCTAssertTrue(element(identifier: "vault.native.recovery.wallet_start.month_picker").exists)
+      recordDesignScreen("\(prefix)-wallet-start-month.png")
+
+      tap(identifier: "vault.native.recovery.wallet_start.height")
+      let heightInput = app.textFields.firstMatch
+      XCTAssertTrue(heightInput.waitForExistence(timeout: 10))
+      recordDesignScreen("\(prefix)-wallet-start-height.png")
+      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+      heightInput.typeText("419200")
+      XCTAssertTrue(continueButton.isEnabled)
+      recordDesignScreen("\(prefix)-wallet-start-height-keyboard-up.png")
+
+      tap(identifier: "vault.native.recovery.wallet_start.back")
+      wait("Check your 24 words")
+      XCTAssertEqual(
+        readNativeWordGrid(expectedPublic: true),
+        [String](repeating: "abandon", count: 23) + ["art"])
+      XCTAssertFalse(element(identifier: "vault.native.recovery.word_input").exists)
+      recordDesignScreen("\(prefix)-wallet-start-back-read-only-words.png")
+
+      tap(identifier: "vault.native.recovery.restore")
+      waitForScreen(
+        identifier: "vault.native.recovery.screen",
+        expectedText: "When was this wallet first used?"
+      )
+      tap(identifier: "vault.native.recovery.wallet_start.unknown")
+      tap(identifier: "vault.native.recovery.wallet_start.continue")
+      wait("Set a passcode")
+      tap(identifier: "native.wallet.pin.back")
+      waitForScreen(
+        identifier: "vault.native.recovery.screen",
+        expectedText: "When was this wallet first used?"
+      )
+      recordDesignScreen("\(prefix)-wallet-start-pin-back.png")
+    }
+
+    selectRestoreWalletStartChoice(systemKeychainWalletStartChoice)
+    XCTAssertTrue(continueButton.isEnabled)
+    tap(identifier: "vault.native.recovery.wallet_start.continue")
+  }
+
+  private func selectRestoreWalletStartChoice(_ choice: String) {
+    switch choice {
+    case "none":
+      tap(identifier: "vault.native.recovery.wallet_start.unknown")
+    case "month":
+      tap(identifier: "vault.native.recovery.wallet_start.month")
+      XCTAssertTrue(element(identifier: "vault.native.recovery.wallet_start.month_picker").exists)
+    case "height":
+      tap(identifier: "vault.native.recovery.wallet_start.height")
+      let input = app.textFields.firstMatch
+      XCTAssertTrue(input.waitForExistence(timeout: 10))
+      let continueButton = element(identifier: "vault.native.recovery.wallet_start.continue")
+      if !continueButton.isEnabled {
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        input.typeText("419200")
+      }
+      XCTAssertTrue(continueButton.isEnabled)
+    default:
+      XCTFail("Unsupported wallet-start test choice: \(choice)")
+    }
+  }
+
+  private func captureWalletStartConnectStates(prefix: String) {
+    tap(identifier: "vault.home.connect_wallet")
+    waitForScreen(identifier: "vault.screen.account_export", expectedText: "Share viewing access")
+    recordDesignScreen("\(prefix)-connect-consent.png")
+
+    tap(identifier: "vault.review.details")
+    wait("Check the wallet start it shows, then continue.")
+    recordDesignScreen("\(prefix)-connect-wallet-start-guide.png")
+    tap(identifier: "vault.action.back")
+    waitForScreen(identifier: "vault.screen.account_export", expectedText: "Share viewing access")
+
+    slideToApprove(identifier: "vault.account_export.approve")
+    waitForScreen(identifier: "vault.screen.account_qr", expectedText: "To your wallet app")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    XCTAssertTrue((1...6).contains(captureAccountQrFrames(
+      attachmentPrefix: "\(prefix)-connect-account")))
+
+    let walletStart = app.staticTexts.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Wallet start:")).firstMatch
+    for _ in 0..<12 where !(walletStart.exists && walletStart.isHittable) {
+      app.swipeUp(velocity: .slow)
+    }
+    XCTAssertTrue(walletStart.exists && walletStart.isHittable)
+    let sharedHeight = app.staticTexts.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Shared as block ")).firstMatch
+    switch systemKeychainWalletStartChoice {
+    case "month":
+      XCTAssertTrue(sharedHeight.exists && sharedHeight.isHittable)
+    case "height":
+      XCTAssertEqual(walletStart.label, "Wallet start: block 419200 or earlier")
+      XCTAssertFalse(sharedHeight.exists)
+    default:
+      XCTAssertTrue(walletStart.label.hasPrefix("Wallet start: block "))
+      XCTAssertFalse(sharedHeight.exists)
+    }
+    recordDesignScreen("\(prefix)-connect-account-wallet-start.png")
+
+    let sharedResolvedHeight: Any
+    if sharedHeight.exists { sharedResolvedHeight = sharedHeight.label }
+    else { sharedResolvedHeight = NSNull() }
+    let receipt = try! JSONSerialization.data(withJSONObject: [
+      "schema": "seal.ios-wallet-start-connect-ui.v1",
+      "choice": systemKeychainWalletStartChoice,
+      "walletStartSummary": walletStart.label,
+      "sharedResolvedHeight": sharedResolvedHeight,
+      "setupMetadataCommand": 19,
+      "accountDisplayProtocolVersion": 2,
+      "metadataDisplayHeightMatchRequiredByUI": true,
+      "mainnet": true,
+    ], options: [.sortedKeys])
+    let attachment = XCTAttachment(data: receipt, uniformTypeIdentifier: "public.json")
+    attachment.name = "\(prefix)-wallet-start-connect-ui.json"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+
+    tap(identifier: "vault.account_export.hide")
+    waitForLockedHome()
   }
 
   private func openRemoval() {
@@ -5650,13 +5812,13 @@ final class AppFlowUITests: XCTestCase {
     }
     XCTFail("UI field is not visible: \(identifier)")
   }
-  private func waitForLockedHome() {
+  private func waitForLockedHome(selectFixtureNetwork: Bool = true) {
     wait(identifier: "vault.screen.home")
     reveal("Account 0")
     XCTAssertTrue(element("Account 0").isHittable)
     reveal(identifier: "vault.action.scan_request")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
-    selectFixtureNetworkAfterWalletReady()
+    if selectFixtureNetwork { selectFixtureNetworkAfterWalletReady() }
   }
 
   private func holdApproval(capture name: String? = nil) {

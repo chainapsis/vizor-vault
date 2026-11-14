@@ -6488,12 +6488,15 @@ final class VaultTests: XCTestCase {
     )
     XCTAssertEqual(Set(display.keys), [
       "ok", "kind", "protocolVersion", "network", "accountIndex", "frames",
+      "walletStartHeight",
     ])
     XCTAssertEqual(display["ok"] as? Bool, true)
     XCTAssertEqual(display["kind"] as? String, "account")
-    XCTAssertEqual(display["protocolVersion"] as? Int, 1)
+    XCTAssertEqual(display["protocolVersion"] as? Int, 2)
     XCTAssertEqual(display["network"] as? String, IOSVaultNetwork.selected.label)
     XCTAssertEqual(display["accountIndex"] as? Int, 0)
+    XCTAssertTrue(display.keys.contains("walletStartHeight"))
+    XCTAssertTrue(display["walletStartHeight"] is NSNull)
     XCTAssertNil(display["accountCommitment"])
     XCTAssertNil(display["seedFingerprint"])
     let frames = try XCTUnwrap(display["frames"] as? [[String: Any]])
