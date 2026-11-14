@@ -1555,7 +1555,7 @@ void main() {
         await pumpLockedHome(tester, brightness: brightness);
         final dial = vaultControl(VaultSemanticIds.actionScanRequest);
         expect(tester.getSize(dial), const Size.square(254));
-        expect(tester.getCenter(dial), const Offset(195, 369));
+        expect(tester.getCenter(dial), const Offset(195, 339));
         final panel = tester.getRect(
           find.byKey(const ValueKey('home-action-panel')),
         );

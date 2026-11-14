@@ -125,7 +125,7 @@ void main() {
                 .getRect(vaultControl(VaultSemanticIds.settingsRecheck))
                 .center
                 .dy,
-            scale == 1 ? 369 : 178,
+            scale == 1 ? 339 : 178,
           );
           await tester.ensureVisible(
             vaultControl(VaultSemanticIds.settingsRecheck),

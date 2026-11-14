@@ -161,9 +161,14 @@ class HomePresentation extends StatelessWidget {
           );
         }
         final heroHeight = bounds.maxHeight - 150 + 24;
-        // The approved 718-point hero places the 254-point target at y=242.
-        // Guidance is outside this geometry, so it cannot move the target.
-        final scanTop = (heroHeight + 64 - 298) / 2;
+        // The dial is centered in the hero on tall screens. Shorter screens
+        // raise it by a fixed rule so that the network label and a guidance
+        // card holding a two-line message and one action row (160 points) fit
+        // above the panel. Guidance itself never moves the target.
+        final scanTop = math.min(
+          (heroHeight + 64 - 298) / 2,
+          bounds.maxHeight - 162 - 160 - (298 + 12),
+        );
         final guidanceHeight = math.max(
           0.0,
           bounds.maxHeight - 162 - (scanTop + 298 + 12),
@@ -643,72 +648,81 @@ class _HomeGuidanceCardState extends State<HomeGuidanceCard> {
         ? Theme.of(context).colorScheme.onSurface
         : AppColors.lightGround;
     final surface = _homePanelSurface(context, onPanel: onPanel);
-    final content = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      child: DefaultTextStyle(
-        style: Theme.of(context).textTheme.bodyMedium!
-            .copyWith(color: foreground, fontSize: 15, height: 22 / 15),
-        child: Column(
+    final message = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 1),
+          child: VaultIcon(
+            widget.icon,
+            size: 20,
+            color: !widget.warning
+                ? foreground
+                : onPanel
+                ? context.warningMark
+                : AppColors.warning,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Padding(
+            padding: EdgeInsets.only(right: widget.onClose == null ? 0 : 32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (widget.title != null)
+                  Text(
+                    widget.title!,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: foreground,
+                    ),
+                  ),
+                Text(widget.message),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+    final hasActions = widget.actions.isNotEmpty;
+    final messageInsets = EdgeInsets.fromLTRB(16, 14, 16, hasActions ? 0 : 14);
+    // Only the message scrolls; the action row stays at the card's lower edge.
+    final scrollable = DefaultTextStyle(
+      style: Theme.of(context).textTheme.bodyMedium!
+          .copyWith(color: foreground, fontSize: 15, height: 22 / 15),
+      child: LayoutBuilder(
+        builder: (context, bounds) => Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 1),
-                  child: VaultIcon(
-                    widget.icon,
-                    size: 20,
-                    color: !widget.warning
-                        ? foreground
-                        : onPanel
-                        ? context.warningMark
-                        : AppColors.warning,
+            if (bounds.hasBoundedHeight)
+              Flexible(
+                child: ScrollAffordance(
+                  expand: false,
+                  fadeColor: surface,
+                  builder: (scroll) => SingleChildScrollView(
+                    controller: scroll,
+                    padding: messageInsets,
+                    child: message,
                   ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Padding(
-                    padding: EdgeInsets.only(
-                      right: widget.onClose == null ? 0 : 32,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (widget.title != null)
-                          Text(
-                            widget.title!,
-                            style: TextStyle(
-                              fontWeight: FontWeight.w600,
-                              color: foreground,
-                            ),
-                          ),
-                        Text(widget.message),
-                      ],
-                    ),
-                  ),
+              )
+            else
+              Padding(padding: messageInsets, child: message),
+            if (hasActions)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: widget.actions,
                 ),
-              ],
-            ),
-            if (widget.actions.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              ...widget.actions,
-            ],
+              ),
           ],
         ),
       ),
-    );
-    final scrollable = LayoutBuilder(
-      builder: (context, bounds) => bounds.hasBoundedHeight
-          ? ScrollAffordance(
-              expand: false,
-              fadeColor: surface,
-              builder: (scroll) =>
-                  SingleChildScrollView(controller: scroll, child: content),
-            )
-          : content,
     );
     final body = widget.onClose == null
         ? scrollable

@@ -272,6 +272,77 @@ void main() {
     expect(card.bottom, panel.top - 12);
   });
 
+  for (final size in const [Size(375, 812), Size(390, 844), Size(430, 932)]) {
+    testWidgets(
+      'two lines and an action row fit above the panel at ${size.width}x${size.height}',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        Widget home(String message) => _home(
+          logicalSize: size,
+          action: () {},
+          guidance: HomeGuidanceCard(
+            kind: 'notice',
+            icon: VaultGlyph.info,
+            message: message,
+            onClose: () {},
+            actions: const [
+              Padding(
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: Text('Details for support'),
+              ),
+            ],
+          ),
+        );
+        await tester.pumpWidget(
+          home('The scan could not be completed. Start a new scan and try.'),
+        );
+        await tester.pumpAndSettle();
+        final panel = tester.getRect(
+          find.byKey(const ValueKey('home-action-panel')),
+        );
+        final card = tester.getRect(
+          find.byKey(const ValueKey('home-guidance-notice')),
+        );
+        final message = tester.getRect(find.textContaining('The scan could'));
+        final action = tester.getRect(find.text('Details for support'));
+        expect(message.height, 44, reason: 'The fixture wraps to two lines.');
+        expect(card.bottom, panel.top - 12);
+        expect(message.top, greaterThanOrEqualTo(card.top + 14));
+        expect(action.bottom, lessThanOrEqualTo(card.bottom - 14));
+        expect(find.text('Details for support').hitTestable(), findsOneWidget);
+        expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsNothing);
+        final dial = tester.getRect(vaultControl('scan'));
+        expect(dial.size, const Size.square(254));
+        expect(
+          tester.getRect(find.text('Scan request')).bottom,
+          lessThanOrEqualTo(
+            tester.getRect(find.byType(HomeNetworkChip)).top - 12,
+          ),
+        );
+
+        await tester.pumpWidget(
+          home(List.filled(6, 'The scan could not be completed.').join(' ')),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.getRect(vaultControl('scan')), dial);
+        final pinned = tester.getRect(find.text('Details for support'));
+        final longCard = tester.getRect(
+          find.byKey(const ValueKey('home-guidance-notice')),
+        );
+        expect(pinned.bottom, lessThanOrEqualTo(longCard.bottom - 14));
+        expect(find.text('Details for support').hitTestable(), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('scroll-bottom-fade')),
+          findsOneWidget,
+          reason: 'Only the message scrolls.',
+        );
+      },
+    );
+  }
+
   testWidgets('long guidance keeps the dial fixed and its action reachable', (
     tester,
   ) async {
@@ -299,7 +370,7 @@ void main() {
     await tester.pumpAndSettle();
     final dial = tester.getRect(vaultControl('scan'));
     final guidance = tester.getRect(find.byType(HomeGuidanceCard));
-    expect(dial.center, const Offset(195, 369));
+    expect(dial.center, const Offset(195, 339));
     expect(guidance.top, greaterThanOrEqualTo(dial.bottom + 22 + 22 + 12));
     expect(guidance.bottom, 682);
     final overflow = tester.widget<ScrollAffordance>(
@@ -341,7 +412,7 @@ void main() {
         await tester.pumpAndSettle();
         final scan = find.byKey(const ValueKey('scan'));
         expect(tester.getSize(scan), const Size.square(254));
-        expect(tester.getCenter(scan), const Offset(195, 369));
+        expect(tester.getCenter(scan), const Offset(195, 339));
         expect(find.bySemanticsLabel('Scan request'), findsOneWidget);
         expect(find.text('Scan request'), findsOneWidget);
         expect(

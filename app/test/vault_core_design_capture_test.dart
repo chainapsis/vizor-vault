@@ -268,10 +268,7 @@ void main() {
             findsOneWidget,
           );
         }
-        if (viewport.textScale == 1 &&
-            scene != 'name' &&
-            scene != 'settings' &&
-            scene != 'restored-home') {
+        if (viewport.textScale == 1 && scene != 'name' && scene != 'settings') {
           for (final element in find.byType(Scrollable).evaluate()) {
             final state = (element as StatefulElement).state as ScrollableState;
             expect(
