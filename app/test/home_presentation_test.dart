@@ -88,6 +88,17 @@ void main() {
     expect(dial.center, const Offset(195, 369));
     expect(guidance.top, greaterThanOrEqualTo(dial.bottom + 22 + 22 + 12));
     expect(guidance.bottom, 682);
+    final overflow = tester.widget<ScrollAffordance>(
+      find.descendant(
+        of: find.byType(HomeGuidanceCard),
+        matching: find.byType(ScrollAffordance),
+      ),
+    );
+    expect(
+      overflow.fadeColor,
+      AppColors.darkBase,
+      reason: 'Dark guidance must not fade to the light page ground',
+    );
     await tester.ensureVisible(find.text('Details for support'));
     await tester.tap(find.text('Details for support'));
     await tester.pump();

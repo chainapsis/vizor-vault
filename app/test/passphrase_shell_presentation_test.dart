@@ -117,7 +117,9 @@ void main() {
     await tester.runAsync(app.openPassphraseWallet);
     await host(tester, scale: 2);
     final badge = tester.getRect(find.byType(PassphraseWalletBadge));
-    final dial = tester.getRect(vaultControl(VaultSemanticIds.actionScanRequest));
+    final dial = tester.getRect(
+      vaultControl(VaultSemanticIds.actionScanRequest),
+    );
     expect(dial.top, greaterThanOrEqualTo(badge.bottom + 12));
   });
 
