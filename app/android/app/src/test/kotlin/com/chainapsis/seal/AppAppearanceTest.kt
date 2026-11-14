@@ -19,6 +19,26 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [31, 35])
 class AppAppearanceTest {
+    @Test fun retiredHomeImageMethodsLeaveExistingPreferencesUntouched() = withActivity { activity ->
+        val preferences = activity.getSharedPreferences(AppAppearance.PREFERENCES, Context.MODE_PRIVATE)
+        assertTrue(preferences.edit().putString("vault_ui_home_art", "stamp").commit())
+        for ((method, arguments) in listOf(
+            "vaultHomeImageRead" to mapOf("version" to 1),
+            "vaultHomeImageWrite" to mapOf("version" to 1, "homeImage" to "letter"),
+        )) {
+            val reply = Reply()
+            assertFalse(AppAppearance.handle(activity, MethodCall(method, arguments), reply))
+            assertNull(reply.value)
+            assertNull(reply.code)
+            assertEquals("stamp", preferences.getString("vault_ui_home_art", null))
+        }
+        val theme = Reply()
+        assertTrue(AppAppearance.handle(activity, MethodCall("appAppearanceWrite",
+            mapOf("version" to 1, "theme" to "dark")), theme))
+        assertEquals(mapOf("version" to 1, "theme" to "dark"), theme.value)
+        assertEquals("stamp", preferences.getString("vault_ui_home_art", null))
+    }
+
     private class Reply : MethodChannel.Result {
         var value: Any? = null
         var code: String? = null
