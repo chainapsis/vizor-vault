@@ -18,6 +18,12 @@ import 'package:vault/ui/vault_semantic_ids.dart';
 import 'support/design_capture.dart';
 import 'support/vault_semantic_finders.dart';
 
+// The SDK finder recognizes its own Material Tooltip type. Our controls use
+// the standalone Material library and intentionally exclude tooltip semantics.
+Finder _tooltip(String message) => find.byWidgetPredicate(
+  (widget) => widget is Tooltip && widget.message == message,
+);
+
 class _LoadCall {
   _LoadCall(this.index);
 
@@ -184,8 +190,8 @@ void main() {
           findsNothing,
         );
         expect(find.byKey(const ValueKey('response-position-0')), findsNothing);
-        expect(find.byTooltip('Pause'), findsOneWidget);
-        expect(find.byTooltip('Next'), findsNothing);
+        expect(_tooltip('Pause'), findsOneWidget);
+        expect(_tooltip('Next'), findsNothing);
         expect(find.text('Pause'), findsOneWidget);
         await tester.tap(_playPause);
         await tester.pump();
@@ -197,7 +203,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 140));
         expect(find.text('Part 2 of $count'), findsOneWidget);
-        expect(find.byTooltip('Play'), findsOneWidget);
+        expect(_tooltip('Play'), findsOneWidget);
         final playButton = tester.widget<TextButton>(_playPause);
         expect(playButton.style!.backgroundColor, isNull);
         expect(
@@ -585,7 +591,7 @@ void main() {
 
     await tester.tap(vaultControl(VaultSemanticIds.qrPause));
     await tester.pump();
-    expect(find.byTooltip('Play'), findsOneWidget);
+    expect(_tooltip('Play'), findsOneWidget);
     final late = _frame(1);
     source.calls[1].completer.complete(late);
     await tester.pump();
@@ -749,7 +755,7 @@ void main() {
     await tester.pump();
     expect(_paintedFrame(tester), same(manual));
     expect(find.text('Part 2 of 4'), findsOneWidget);
-    expect(find.byTooltip('Play'), findsOneWidget);
+    expect(_tooltip('Play'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
