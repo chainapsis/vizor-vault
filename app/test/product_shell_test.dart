@@ -1601,6 +1601,35 @@ void main() {
       expect(vaultControl('vault.settings.home_image'), findsNothing);
     });
 
+    testWidgets('Settings group titles are headings for screen readers', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        await pumpLockedHome(tester);
+        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pumpAndSettle();
+        for (final title in ['Account', 'Appearance', 'Protection']) {
+          await tester.scrollUntilVisible(
+            find.text(title),
+            120,
+            scrollable: find.byType(Scrollable).first,
+          );
+          expect(
+            tester.getSemantics(find.text(title)).flagsCollection.isHeader,
+            isTrue,
+            reason: title,
+          );
+        }
+        expect(
+          tester.getSemantics(find.text('Name')).flagsCollection.isHeader,
+          isFalse,
+        );
+      } finally {
+        semantics.dispose();
+      }
+    });
+
     testWidgets('keeps merged Settings facts and removal reachable', (
       tester,
     ) async {

@@ -2105,20 +2105,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: titleTrailing == null
-                    ? Text(
-                        title,
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: context.secondaryText),
+                    ? Semantics(
+                        header: true,
+                        child: Text(
+                          title,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: context.secondaryText),
+                        ),
                       )
                     : Wrap(
                         spacing: 8,
                         runSpacing: 4,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Text(
-                            title,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: context.secondaryText),
+                          Semantics(
+                            header: true,
+                            child: Text(
+                              title,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: context.secondaryText),
+                            ),
                           ),
                           titleTrailing,
                         ],
