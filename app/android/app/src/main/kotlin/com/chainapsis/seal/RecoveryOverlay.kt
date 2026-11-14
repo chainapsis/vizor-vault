@@ -684,20 +684,33 @@ internal class AndroidRecoveryOverlay(
             2 -> renderWalletStartHeight(selected as? WalletStartChoice.Height)
         }
         pinPrimary(button(resources.getString(R.string.native_wallet_start_continue), true) {
+            if (!walletStartReady()) {
+                primary?.let { updateProtectVaultEnabled(it, false) }
+                return@button
+            }
             mutate {
                 session.confirmWalletStart()
                 protectVault()
             }
         }.apply {
             id = R.id.vault_native_recovery_primary
-            val ready = when (walletStartMode) {
-                0 -> session.walletStartChoice == WalletStartChoice.None
-                1 -> monthAvailable && session.walletStartChoice is WalletStartChoice.Month
-                2 -> session.walletStartChoice is WalletStartChoice.Height
-                else -> false
-            }
-            updateProtectVaultEnabled(this, ready)
+            updateProtectVaultEnabled(this, walletStartReady())
         })
+    }
+
+    private fun walletStartReady(): Boolean {
+        val choice = session.walletStartChoice
+        return when (walletStartMode) {
+            0 -> choice == WalletStartChoice.None
+            1 -> choice is WalletStartChoice.Month && runCatching {
+                val value = choice.value.toInt()
+                val month = YearMonth.of(value / 100, value % 100)
+                month >= AndroidRecoverySession.MIN_WALLET_START_MONTH &&
+                    month <= session.latestWalletStartMonth()
+            }.getOrDefault(false)
+            2 -> choice is WalletStartChoice.Height
+            else -> false
+        }
     }
 
     private fun walletStartChoiceRow(
