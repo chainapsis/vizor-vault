@@ -1,5 +1,5 @@
 import 'package:vault/data/qr_lifetime.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_service.dart';
 import 'package:vault/data/recovery_service.dart';

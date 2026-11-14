@@ -1,5 +1,5 @@
 import 'package:vault/ui/shared_scan_layout.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/camera_service.dart';
 import 'package:vault/ui/app_theme.dart';

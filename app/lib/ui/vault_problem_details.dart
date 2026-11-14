@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../data/app_version_service.dart';
 import '../data/native_support_diagnostic.dart';

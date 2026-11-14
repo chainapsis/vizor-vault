@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../data/review.dart' show formatZat;
 import '../data/spend_review.dart' show SpendAddressKind, SpendOutputRole;

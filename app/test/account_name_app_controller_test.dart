@@ -2,7 +2,7 @@ import 'support/retirement_fakes.dart';
 
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/account_avatar_picker.dart';
 import 'package:vault/ui/app_theme.dart';

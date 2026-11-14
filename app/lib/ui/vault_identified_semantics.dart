@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Names a control subtree without replacing its existing semantics owner.
 class VaultIdentifiedSemantics extends StatelessWidget {

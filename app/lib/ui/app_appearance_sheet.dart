@@ -1,7 +1,7 @@
 import 'copy/app_copy.dart';
 import 'copy/screen_copy.dart';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../data/app_appearance.dart';
 import 'app_appearance_controller.dart';

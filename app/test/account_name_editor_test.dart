@@ -3,7 +3,7 @@ import 'package:vault/ui/copy/model_copy.dart';
 import 'dart:async';
 import 'dart:ui' show SemanticsAction;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/ui/account_name_editor.dart';

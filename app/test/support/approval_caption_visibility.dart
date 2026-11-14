@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Reads actual rendered text children, never the accessibility replacement.
 String visibleApprovalCaption(Text text) =>

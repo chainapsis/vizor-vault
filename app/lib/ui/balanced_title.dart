@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Keeps the existing title role and line count while balancing wrapped words.
 ({TextStyle style, double width}) balancedTitleLayout({

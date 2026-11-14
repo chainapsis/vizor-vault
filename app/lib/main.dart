@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'ui/copy/shell_copy.dart';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'data/account_service.dart';
 import 'data/app_appearance.dart';

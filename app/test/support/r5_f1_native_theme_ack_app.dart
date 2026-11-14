@@ -3,7 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/data/app_appearance.dart';
 import 'package:vault/data/native_service.dart';
