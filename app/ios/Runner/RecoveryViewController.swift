@@ -785,6 +785,10 @@ final class IOSRecoveryViewController: UIViewController {
 
     let continueButton = addPinnedPrimary(IOSNativeCopy.walletStartContinue) {
       self.mutate {
+        guard (try? session.walletStartSelection.validatedChoice()) != nil else {
+          self.primary?.isEnabled = false
+          return
+        }
         if resumesPasscode {
           let choice = try session.walletStartSelection.validatedChoice()
           guard self.submission?.resumeRestoredPasscodeEntry(walletStart: choice) == true else {

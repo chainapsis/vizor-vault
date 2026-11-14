@@ -3115,6 +3115,53 @@ final class RecoveryTests: XCTestCase {
     wait(for: [done], timeout: 8)
   }
 
+  func testWalletStartClockRollbackDisablesContinueWithoutDiscardingWords() throws {
+    var currentMonth: UInt32 = 202611
+    let shown = expectation(description: "restore shown")
+    let done = expectation(description: "explicit close drained")
+    let committer = ManualRecoveryCommitter()
+    var ui: NativeRecoveryTestUI!
+    try onMain {
+      ui = try NativeRecoveryTestUI(IOSRecoveryViewController(
+        testMode: .restore, committer: committer, capture: { .safe },
+        currentMonth: { currentMonth }
+      ) { result in
+        self.assertFailure(result, .cancelled)
+        done.fulfill()
+      }, shown: { shown.fulfill() })
+    }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      for _ in 0..<23 { try ui.enter("abandon") }
+      try ui.enter("art")
+      try ui.click(IOSNativeCopy.restoreWallet)
+      try ui.activate(IOSNativeCopy.walletStartMonthAndYear)
+      let row = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? IOSWalletStartMonthRow }.first)
+      row.picker.select(month: 202303)
+      row.confirmSelection()
+      currentMonth = 202302
+      let button = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? UIButton }
+        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartContinue })
+      XCTAssertTrue(button.isEnabled)
+      button.sendActions(for: .touchUpInside)
+      XCTAssertFalse(button.isEnabled)
+      XCTAssertFalse(committer.restored)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .contains { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryScreen })
+      let back = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? UIButton }
+        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartBack })
+      back.sendActions(for: .touchUpInside)
+      XCTAssertEqual(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? IOSSecretWordCell }.count, 24)
+      ui.controller.close()
+    }
+    wait(for: [done], timeout: 8)
+    onMain { ui.window.isHidden = true }
+  }
+
   func testNativeWordGridAdaptsColumnsWithoutShrinkingTheWords() throws {
     XCTAssertEqual(IOSSecretWordGrid.columnCount(width: 342, fontScale: 1), 3)
     XCTAssertEqual(IOSSecretWordGrid.columnCount(width: 272, fontScale: 2), 1)
