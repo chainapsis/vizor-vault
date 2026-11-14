@@ -5254,20 +5254,32 @@ final class AppFlowUITests: XCTestCase {
       recordDesignScreen("\(prefix)-wallet-start-pin-back.png")
     }
 
-    selectRestoreWalletStartChoice(systemKeychainWalletStartChoice)
+    selectRestoreWalletStartChoice(
+      systemKeychainWalletStartChoice,
+      reuseConfirmedMonth: capturePrefix != nil)
     XCTAssertTrue(continueButton.isEnabled)
     tap(identifier: "vault.native.recovery.wallet_start.continue")
   }
 
-  private func selectRestoreWalletStartChoice(_ choice: String) {
+  private func selectRestoreWalletStartChoice(
+    _ choice: String,
+    reuseConfirmedMonth: Bool = false
+  ) {
     switch choice {
     case "none":
       tapWalletStartChoice(identifier: "vault.native.recovery.wallet_start.unknown")
     case "month":
       tapWalletStartChoice(identifier: "vault.native.recovery.wallet_start.month")
-      XCTAssertTrue(element(identifier: "vault.native.recovery.wallet_start.month_picker").exists)
-      XCTAssertFalse(element(identifier: "vault.native.recovery.wallet_start.continue").isEnabled)
-      confirmRestoreWalletStartMonth()
+      let monthPicker = element(identifier: "vault.native.recovery.wallet_start.month_picker")
+      XCTAssertTrue(monthPicker.exists)
+      let continueButton = element(identifier: "vault.native.recovery.wallet_start.continue")
+      if reuseConfirmedMonth {
+        XCTAssertTrue(continueButton.isEnabled)
+        XCTAssertEqual(monthPicker.value as? String, walletStartConfirmedCaptureMonth)
+      } else {
+        XCTAssertFalse(continueButton.isEnabled)
+        confirmRestoreWalletStartMonth()
+      }
     case "height":
       tapWalletStartChoice(identifier: "vault.native.recovery.wallet_start.height")
       let input = app.textFields.firstMatch
