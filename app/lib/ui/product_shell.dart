@@ -10,6 +10,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 
 import '../data/account_avatar.dart';
 import '../data/capability.dart';
@@ -377,7 +378,21 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       };
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    // Screens without an app bar would otherwise keep the light status icons
+    // that Home and Welcome request for their dark ground.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value:
+          theme.appBarTheme.systemOverlayStyle ??
+          (theme.brightness == Brightness.dark
+              ? SystemUiOverlayStyle.light
+              : SystemUiOverlayStyle.dark),
+      child: _buildShell(context),
+    );
+  }
+
+  Widget _buildShell(BuildContext context) => ListenableBuilder(
     listenable: controller,
     builder: (context, _) => PopScope(
       canPop:
