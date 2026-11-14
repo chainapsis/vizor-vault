@@ -701,69 +701,6 @@ final class IOSAppAppearanceStore {
 }
 
 
-/// App-wide artwork shares Theme's defaults domain, not a vault identity.
-enum IOSAppHomeImage: String, CaseIterable {
-  case letter, ronin, dragon, warden, seer, stamp
-}
-
-enum IOSAppHomeImageCommand: Equatable {
-  case read
-  case write(IOSAppHomeImage)
-
-  static func parse(method: String, arguments: Any?) -> IOSAppHomeImageCommand? {
-    guard let map = arguments as? [String: Any],
-          let version = map["version"] as? NSNumber,
-          CFGetTypeID(version) != CFBooleanGetTypeID(),
-          !CFNumberIsFloatType(version), version.int64Value == 1 else { return nil }
-    switch method {
-    case "vaultHomeImageRead":
-      return Set(map.keys) == ["version"] ? .read : nil
-    case "vaultHomeImageWrite":
-      guard Set(map.keys) == ["version", "homeImage"],
-            let raw = map["homeImage"] as? String,
-            let image = IOSAppHomeImage(rawValue: raw) else { return nil }
-      return .write(image)
-    default: return nil
-    }
-  }
-
-  func apply(to store: IOSAppHomeImageStore) throws -> [String: Any] {
-    let image: IOSAppHomeImage
-    switch self {
-    case .read: image = try store.read()
-    case .write(let requested): image = try store.write(requested)
-    }
-    return ["version": 1, "homeImage": image.rawValue]
-  }
-}
-
-final class IOSAppHomeImageStore {
-  static let shared = IOSAppHomeImageStore(defaults: .standard)
-  static let key = "vault_ui_home_art"
-  private let defaults: UserDefaults
-
-  init(defaults: UserDefaults) { self.defaults = defaults }
-
-  func read() throws -> IOSAppHomeImage {
-    guard let value = defaults.object(forKey: Self.key) else { return .letter }
-    guard let raw = value as? String, let image = IOSAppHomeImage(rawValue: raw) else {
-      throw IOSPresentationFailure.storage
-    }
-    return image
-  }
-
-  func write(_ image: IOSAppHomeImage) throws -> IOSAppHomeImage {
-    defaults.set(image.rawValue, forKey: Self.key)
-    // Read the actual value: the absent-record default must never ACK a
-    // dropped first write of letter.
-    guard defaults.object(forKey: Self.key) as? String == image.rawValue else {
-      throw IOSPresentationFailure.storage
-    }
-    return image
-  }
-}
-
-
 struct IOSAvatarContext: Equatable {
   enum Kind: Equatable { case base, hidden }
   let network: IOSVaultNetwork

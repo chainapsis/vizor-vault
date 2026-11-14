@@ -4,6 +4,17 @@ import Darwin
 @testable import Runner
 
 final class PresentationPreferencesTests: XCTestCase {
+  func testNativeBridgeKeepsThemeRoutesAndRejectsRetiredHomeImageRoutes() {
+    XCTAssertTrue(NativeBridge.handlesAppAppearanceMethod("appAppearanceRead"))
+    XCTAssertTrue(NativeBridge.handlesAppAppearanceMethod("appAppearanceWrite"))
+    XCTAssertFalse(NativeBridge.handlesAppAppearanceMethod("vaultHomeImageRead"))
+    XCTAssertFalse(NativeBridge.handlesAppAppearanceMethod("vaultHomeImageWrite"))
+    XCTAssertNotNil(IOSAppAppearanceCommand.parse(
+      method: "appAppearanceRead", arguments: ["version": 1]))
+    XCTAssertNil(IOSAppAppearanceCommand.parse(
+      method: "vaultHomeImageRead", arguments: ["version": 1]))
+  }
+
   func testAccountNameRejectsControlsBidiNonNFCAndBounds() {
     XCTAssertEqual(IOSVaultAccountName.canonical("Vault One"), "Vault One")
     XCTAssertEqual(IOSVaultAccountName.canonical(""), "")
@@ -419,117 +430,6 @@ final class OneTimeAddressVerificationPreferenceTests: XCTestCase {
   }
 }
 
-
-private final class DroppedHomeImageDefaults: UserDefaults {
-  var readback: Any?
-  override func set(_ value: Any?, forKey defaultName: String) {}
-  override func object(forKey defaultName: String) -> Any? { readback }
-}
-
-final class AppHomeImageTests: XCTestCase {
-  func testAppHomeImageParsesOnlyExactVersionShapeAndKnownIds() {
-    XCTAssertEqual(IOSAppHomeImage.allCases.map(\.rawValue),
-      ["letter", "ronin", "dragon", "warden", "seer", "stamp"])
-    XCTAssertEqual(IOSAppHomeImageCommand.parse(method: "vaultHomeImageRead", arguments: ["version": 1]), .read)
-    for image in IOSAppHomeImage.allCases {
-      XCTAssertEqual(IOSAppHomeImageCommand.parse(method: "vaultHomeImageWrite",
-        arguments: ["version": 1, "homeImage": image.rawValue]), .write(image))
-    }
-    for arguments: [String: Any] in [[:], ["version": true], ["version": 1.0],
-      ["version": "1"], ["version": 1, "homeImage": "letter"], ["version": 1, "network": 0]] {
-      XCTAssertNil(IOSAppHomeImageCommand.parse(method: "vaultHomeImageRead", arguments: arguments))
-    }
-    for arguments: [String: Any] in [["version": 1], ["version": true, "homeImage": "letter"],
-      ["version": 1.0, "homeImage": "letter"], ["version": 1, "homeImage": "LETTER"],
-      ["version": 1, "homeImage": "01"], ["version": 1, "homeImage": NSNull()],
-      ["version": 1, "homeImage": "other"], ["version": 1, "homeImage": "camp"],
-      ["version": 1, "homeImage": "camp", "network": 1]] {
-      XCTAssertNil(IOSAppHomeImageCommand.parse(method: "vaultHomeImageWrite", arguments: arguments))
-    }
-    XCTAssertNil(IOSAppHomeImageCommand.parse(method: "other", arguments: ["version": 1]))
-  }
-
-  func testAppHomeImageAbsentDefaultsToLetterWithExactlyTwoReplyFields() throws {
-    let suite = "public-home-image-" + UUID().uuidString
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let reply = try IOSAppHomeImageCommand.read.apply(to: IOSAppHomeImageStore(defaults: defaults))
-    XCTAssertEqual(Set(reply.keys), ["version", "homeImage"])
-    XCTAssertEqual(reply["version"] as? Int, 1); XCTAssertEqual(reply["homeImage"] as? String, "letter")
-    XCTAssertNil(defaults.object(forKey: IOSAppHomeImageStore.key))
-    XCTAssertEqual(IOSAppHomeImageStore.key, "vault_ui_home_art")
-  }
-
-  func testAppHomeImageEveryChoiceReopensWithConfirmedReadbackAndNoNetworkInAck() throws {
-    let suite = "public-home-image-" + UUID().uuidString
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    for image in IOSAppHomeImage.allCases {
-      let reply = try IOSAppHomeImageCommand.write(image).apply(to: IOSAppHomeImageStore(defaults: defaults))
-      XCTAssertEqual(Set(reply.keys), ["version", "homeImage"])
-      XCTAssertEqual(reply["version"] as? Int, 1); XCTAssertEqual(reply["homeImage"] as? String, image.rawValue)
-      let reopened = try XCTUnwrap(UserDefaults(suiteName: suite))
-      XCTAssertEqual(try IOSAppHomeImageStore(defaults: reopened).read(), image)
-      XCTAssertEqual(reopened.object(forKey: IOSAppHomeImageStore.key) as? String, image.rawValue)
-    }
-  }
-
-  func testAppHomeImageUnknownAndCorruptPreferencesFailUntilExplicitKnownSave() throws {
-    let suite = "public-home-image-" + UUID().uuidString
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let store = IOSAppHomeImageStore(defaults: defaults)
-    for value: Any in ["camp", "other", "LETTER", "", 1, true, Data([7]), ["letter"], ["homeImage": "letter"]] {
-      defaults.set(value, forKey: IOSAppHomeImageStore.key)
-      XCTAssertThrowsError(try IOSAppHomeImageCommand.read.apply(to: store))
-    }
-    XCTAssertEqual(try store.write(.seer), .seer)
-    XCTAssertEqual(try store.read(), .seer)
-  }
-
-  func testAppHomeImageAndThemeDoNotChangeEachOthersKeys() throws {
-    let suite = "public-home-image-" + UUID().uuidString
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let theme = IOSAppAppearanceStore(defaults: defaults), image = IOSAppHomeImageStore(defaults: defaults)
-    XCTAssertTrue(theme.write(.dark))
-    _ = try image.write(.ronin)
-    XCTAssertEqual(theme.read(), .dark)
-    XCTAssertEqual(defaults.object(forKey: IOSAppAppearanceStore.key) as? String, "dark")
-    XCTAssertTrue(theme.write(.light))
-    XCTAssertEqual(try image.read(), .ronin)
-  }
-
-  func testAppHomeImageStaysOutsideVaultPreferenceFiles() throws {
-    let suite = "public-home-image-" + UUID().uuidString
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let image = IOSAppHomeImageStore(defaults: defaults)
-    let vaultPreferences = IOSVaultPresentationStore(directory: root)
-    _ = try image.write(.stamp)
-    _ = vaultPreferences.enableQrAutoClose()
-    XCTAssertEqual(try image.read(), .stamp)
-    XCTAssertFalse(FileManager.default.fileExists(
-      atPath: root.appendingPathComponent("home-image").path))
-  }
-
-  func testAppHomeImageDroppedOrMismatchedWriteCannotPublishAckIncludingAbsentLetter() throws {
-    let suite = "public-home-image-" + UUID().uuidString
-    let defaults = try XCTUnwrap(DroppedHomeImageDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let store = IOSAppHomeImageStore(defaults: defaults)
-    XCTAssertEqual(try store.read(), .letter)
-    for image in IOSAppHomeImage.allCases {
-      XCTAssertThrowsError(try IOSAppHomeImageCommand.write(image).apply(to: store))
-    }
-    defaults.readback = "other"
-    XCTAssertThrowsError(try IOSAppHomeImageCommand.write(.ronin).apply(to: store))
-    defaults.readback = "stamp"
-    XCTAssertThrowsError(try IOSAppHomeImageCommand.write(.letter).apply(to: store))
-  }
-}
 
 extension PresentationPreferencesTests {
   func testIdleActivityBudgetExpiresWithoutClosingLogicalOwners() {

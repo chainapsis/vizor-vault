@@ -201,6 +201,10 @@ struct IOSAppE2ERuntimeSnapshot {
 #endif
 
 final class NativeBridge {
+  static func handlesAppAppearanceMethod(_ method: String) -> Bool {
+    method == "appAppearanceRead" || method == "appAppearanceWrite"
+  }
+
   #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
   static let shared = IOSAppE2E.makeBridge()
   #else
@@ -2132,7 +2136,7 @@ final class NativeBridge {
     }
     if handleSelectedWalletAvatar(call, result: result) { return }
     switch call.method {
-    case "appAppearanceRead", "appAppearanceWrite":
+    case let method where Self.handlesAppAppearanceMethod(method):
       guard let command = IOSAppAppearanceCommand.parse(method: call.method, arguments: call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid appearance setting.")); return
       }
@@ -2144,12 +2148,6 @@ final class NativeBridge {
       }
       store.applyToWindows()
       result(["version": 1, "theme": store.read().rawValue])
-    case "vaultHomeImageRead", "vaultHomeImageWrite":
-      guard let command = IOSAppHomeImageCommand.parse(method: call.method, arguments: call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Home image is unavailable now.")); return
-      }
-      do { result(try command.apply(to: IOSAppHomeImageStore.shared)) }
-      catch { result(Self.flutterError(code: "vault_storage", message: "Home image is unavailable now.")) }
     case "startUnifiedScan":
       guard let request = IOSUnifiedScanCommand.parse(
         method: call.method, arguments: call.arguments), let purpose = request.purpose else {
