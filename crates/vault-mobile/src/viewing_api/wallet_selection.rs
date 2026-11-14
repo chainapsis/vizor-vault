@@ -571,7 +571,7 @@ pub(crate) fn binding(token: Option<VaultNativeToken>) -> Result<[u8; 32], Multi
     bytes[16..].copy_from_slice(&selected.wallet_id());
     Ok(bytes)
 }
-pub(crate) fn presentation() -> Result<Zeroizing<[u8; 149]>, MultiWalletError> {
+pub(crate) fn presentation() -> Result<Zeroizing<[u8; 154]>, MultiWalletError> {
     let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
     if selection_mutation_pending(&owner) || owner.active_hidden.is_some() {
         return Err(MultiWalletError::StaleSelection);
@@ -580,9 +580,9 @@ pub(crate) fn presentation() -> Result<Zeroizing<[u8; 149]>, MultiWalletError> {
         .wallet
         .as_ref()
         .ok_or(MultiWalletError::StaleSelection)?;
-    let mut bytes = Zeroizing::new([0; 149]);
-    bytes[..141].copy_from_slice(wallet.presentation());
-    bytes[141..].copy_from_slice(&owner.wallet_epoch.to_le_bytes());
+    let mut bytes = Zeroizing::new([0; 154]);
+    bytes[..146].copy_from_slice(wallet.presentation());
+    bytes[146..].copy_from_slice(&owner.wallet_epoch.to_le_bytes());
     Ok(bytes)
 }
 

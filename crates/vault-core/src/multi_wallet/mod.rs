@@ -20,6 +20,10 @@ use crate::{NetworkId, native_vault::VaultMaterial};
 pub const SLOT_COUNT: usize = 5;
 pub const ROOT_RECORD_BYTES: usize = 64;
 pub const SLOT_PLAINTEXT_BYTES: usize = 256;
+pub const WALLET_PRESENTATION_BYTES: usize = 146;
+// Mainnet lower bound: ZIP 205, Sapling deployment. Only the first-scan-block
+// meaning of ZIP 316 §Viewing Key Birthday Height Metadata (PR #1402) is reused.
+pub const MIN_WALLET_START_HEIGHT: u32 = 419_200;
 pub const SLOT_METADATA_BYTES: usize = 40;
 pub const SLOT_CIPHERTEXT_BYTES: usize = SLOT_PLAINTEXT_BYTES + 16;
 pub const SLOT_RECORD_BYTES: usize = SLOT_METADATA_BYTES + SLOT_CIPHERTEXT_BYTES;
@@ -172,6 +176,77 @@ pub enum SetupOrigin {
     Restored = 2,
 }
 
+/// Private viewing metadata, not authority or a change to the UFVK encoding.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WalletStart {
+    None,
+    Month(u32),
+    Height(u32),
+}
+
+impl WalletStart {
+    pub fn from_parts(kind: u8, value: u32) -> Result<Self, MultiWalletError> {
+        match (kind, value) {
+            (0, 0) => Ok(Self::None),
+            (1, value) if value >= 201_810 && canonical_month_number(value) => {
+                Ok(Self::Month(value))
+            }
+            (2, value) if value >= MIN_WALLET_START_HEIGHT => Ok(Self::Height(value)),
+            _ => Err(MultiWalletError::InvalidDocument),
+        }
+    }
+
+    pub fn parts(self) -> (u8, u32) {
+        match self {
+            Self::None => (0, 0),
+            Self::Month(value) => (1, value),
+            Self::Height(value) => (2, value),
+        }
+    }
+
+    pub fn validate_for(
+        self,
+        origin: SetupOrigin,
+        setup_month: Option<&str>,
+    ) -> Result<(), MultiWalletError> {
+        if setup_month.is_some_and(|month| month_number(month).is_none()) {
+            return Err(MultiWalletError::InvalidDocument);
+        }
+        let (kind, value) = self.parts();
+        Self::from_parts(kind, value)?;
+        if self == Self::None {
+            return Ok(());
+        }
+        if origin != SetupOrigin::Restored {
+            return Err(MultiWalletError::InvalidDocument);
+        }
+        if let Self::Month(start) = self {
+            let setup = setup_month
+                .and_then(month_number)
+                .ok_or(MultiWalletError::InvalidDocument)?;
+            if start > setup {
+                return Err(MultiWalletError::InvalidDocument);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn canonical_month_number(month: u32) -> bool {
+    (1..=9999).contains(&(month / 100)) && (1..=12).contains(&(month % 100))
+}
+
+fn month_number(month: &str) -> Option<u32> {
+    let b = month.as_bytes();
+    if b.len() != 7 || b[4] != b'-' || !b[..4].iter().chain(&b[5..]).all(u8::is_ascii_digit) {
+        return None;
+    }
+    let year = month[..4].parse::<u32>().ok()?;
+    let month = month[5..].parse::<u32>().ok()?;
+    let number = year * 100 + month;
+    canonical_month_number(number).then_some(number)
+}
+
 /// One fixed native payload. Entropy and presentation fields share one zeroizing allocation.
 pub struct WalletPlaintext(Box<Zeroizing<[u8; SLOT_PLAINTEXT_BYTES]>>);
 impl WalletPlaintext {
@@ -192,10 +267,40 @@ impl WalletPlaintext {
         value.0[163] = 1; // This constructor accepts already-confirmed/restored VaultMaterial only.
         Ok(value)
     }
-    fn presentation(&self) -> Box<Zeroizing<[u8; 141]>> {
+    fn presentation(&self) -> Box<Zeroizing<[u8; WALLET_PRESENTATION_BYTES]>> {
         let mut bytes = zero_box();
-        bytes.copy_from_slice(&self.0[32..173]);
+        bytes.copy_from_slice(&self.0[32..178]);
         bytes
+    }
+
+    pub fn wallet_start(&self) -> WalletStart {
+        WalletStart::from_parts(
+            self.0[173],
+            u32::from_be_bytes(self.0[174..178].try_into().expect("fixed start value")),
+        )
+        .expect("validated wallet start")
+    }
+
+    pub fn set_wallet_start(&mut self, choice: WalletStart) -> Result<(), MultiWalletError> {
+        let origin = match self.0[164] {
+            0 => SetupOrigin::Unknown,
+            1 => SetupOrigin::Created,
+            2 => SetupOrigin::Restored,
+            _ => return Err(MultiWalletError::InvalidDocument),
+        };
+        let month = if self.0[165] == 1 {
+            Some(
+                std::str::from_utf8(&self.0[166..173])
+                    .map_err(|_| MultiWalletError::InvalidDocument)?,
+            )
+        } else {
+            None
+        };
+        choice.validate_for(origin, month)?;
+        let (kind, value) = choice.parts();
+        self.0[173] = kind;
+        self.0[174..178].copy_from_slice(&value.to_be_bytes());
+        Ok(())
     }
     pub fn name(&self) -> &str {
         let len = u16::from_be_bytes([self.0[32], self.0[33]]) as usize;
@@ -230,6 +335,7 @@ impl WalletPlaintext {
         {
             return Err(MultiWalletError::InvalidDocument);
         }
+        self.wallet_start().validate_for(origin, month)?;
         self.0[164] = origin as u8;
         self.0[165..173].fill(0);
         if let Some(bytes) = bytes {
@@ -249,7 +355,7 @@ impl WalletPlaintext {
             || bytes[163] != 1
             || bytes[164] > 2
             || bytes[165] > 1
-            || bytes[173..].iter().any(|b| *b != 0)
+            || bytes[178..].iter().any(|b| *b != 0)
         {
             return Err(MultiWalletError::InvalidDocument);
         }
@@ -260,6 +366,10 @@ impl WalletPlaintext {
         }
         let mut value = Self(zero_box());
         value.0.copy_from_slice(bytes);
+        let choice = WalletStart::from_parts(
+            bytes[173],
+            u32::from_be_bytes(bytes[174..178].try_into().expect("fixed start value")),
+        )?;
         let origin = match bytes[164] {
             0 => SetupOrigin::Unknown,
             1 => SetupOrigin::Created,
@@ -275,6 +385,7 @@ impl WalletPlaintext {
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
             value.set_setup(origin, Some(month))?;
         }
+        value.set_wallet_start(choice)?;
         Ok(value)
     }
     pub fn into_material(self, network: NetworkId) -> Result<VaultMaterial, MultiWalletError> {
@@ -383,10 +494,10 @@ pub struct SelectedWallet {
     selection: WalletSelection,
     key: Box<Zeroizing<[u8; 32]>>,
     document: [u8; 32],
-    presentation: Box<Zeroizing<[u8; 141]>>,
+    presentation: Box<Zeroizing<[u8; WALLET_PRESENTATION_BYTES]>>,
 }
 impl SelectedWallet {
-    pub fn presentation(&self) -> &[u8; 141] {
+    pub fn presentation(&self) -> &[u8; WALLET_PRESENTATION_BYTES] {
         &self.presentation
     }
     pub fn selection(&self) -> WalletSelection {

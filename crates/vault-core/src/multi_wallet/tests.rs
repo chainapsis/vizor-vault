@@ -24,6 +24,70 @@ fn plain() -> WalletPlaintext {
 }
 
 #[test]
+fn wallet_start_month_and_height_round_trip_in_reserved_bytes() {
+    for (kind, value) in [(0, 0_u32), (1, 202303), (2, 419200), (2, u32::MAX)] {
+        let mut plaintext = plain();
+        plaintext
+            .set_setup(SetupOrigin::Restored, Some("2026-11"))
+            .unwrap();
+        plaintext.0[173] = kind;
+        plaintext.0[174..178].copy_from_slice(&value.to_be_bytes());
+        let parsed = WalletPlaintext::parse(plaintext.0.as_slice())
+            .expect("valid public wallet start must be accepted");
+        assert!(parsed.0.as_slice() == plaintext.0.as_slice());
+        assert_eq!(parsed.presentation().len(), 146);
+        assert!(parsed.presentation()[141..146] == plaintext.0[173..178]);
+    }
+}
+
+#[test]
+fn wallet_start_old_zero_tail_keeps_entropy_out_of_presentation() {
+    let original = plain();
+    let parsed = WalletPlaintext::parse(original.0.as_slice()).unwrap();
+    let shown = parsed.presentation();
+    assert_eq!(shown.len(), 146);
+    assert!(shown[..141] == original.0[32..173]);
+    assert!(shown[141..].iter().all(|byte| *byte == 0));
+}
+
+#[test]
+fn wallet_start_keeps_the_last_canonical_year_without_clamping_storage() {
+    let mut value = plain();
+    value
+        .set_setup(SetupOrigin::Restored, Some("9999-12"))
+        .unwrap();
+    value.set_wallet_start(WalletStart::Month(999912)).unwrap();
+    let restored = WalletPlaintext::parse(value.0.as_slice()).unwrap();
+    assert!(restored.wallet_start() == WalletStart::Month(999912));
+    assert!(WalletStart::from_parts(1, 1000001).is_err());
+}
+
+#[test]
+fn wallet_start_rejects_invalid_kind_value_origin_and_tail() {
+    for (origin, kind, value) in [
+        (SetupOrigin::Restored, 3, 0_u32),
+        (SetupOrigin::Restored, 0, 1),
+        (SetupOrigin::Restored, 1, 201809),
+        (SetupOrigin::Restored, 1, 202313),
+        (SetupOrigin::Restored, 1, 202612),
+        (SetupOrigin::Restored, 2, 0),
+        (SetupOrigin::Restored, 2, 419199),
+        (SetupOrigin::Created, 1, 202303),
+        (SetupOrigin::Created, 2, 419200),
+        (SetupOrigin::Unknown, 2, 419200),
+    ] {
+        let mut plaintext = plain();
+        plaintext.set_setup(origin, Some("2026-11")).unwrap();
+        plaintext.0[173] = kind;
+        plaintext.0[174..178].copy_from_slice(&value.to_be_bytes());
+        assert!(WalletPlaintext::parse(plaintext.0.as_slice()).is_err());
+    }
+    let mut plaintext = plain();
+    plaintext.0[178] = 1;
+    assert!(WalletPlaintext::parse(plaintext.0.as_slice()).is_err());
+}
+
+#[test]
 fn two_matching_slots_are_a_storage_error_not_the_first_wallet() {
     let root = RootRecord::generate().unwrap();
     let mut doc = VaultDocument::empty(&root).unwrap();
@@ -563,4 +627,187 @@ fn export_ambiguous_public_fixture() {
     let mut bytes = serde_json::to_vec_pretty(&fixture).unwrap();
     bytes.push(b'\n');
     std::fs::write(target, bytes).unwrap();
+}
+
+// Frozen plaintext decoder from 619a24e9. The old per-PIN probe never parses
+// ciphertext authenticated only by a different PIN. This tests reads, not old writes.
+fn decode_before_wallet_start(bytes: &[u8]) -> Result<WalletPlaintext, MultiWalletError> {
+    if bytes.len() != SLOT_PLAINTEXT_BYTES {
+        return Err(MultiWalletError::InvalidDocument);
+    }
+    let len = u16::from_be_bytes([bytes[32], bytes[33]]) as usize;
+    if len > 128
+        || bytes[34 + len..162].iter().any(|b| *b != 0)
+        || bytes[162] > 15
+        || bytes[163] != 1
+        || bytes[164] > 2
+        || bytes[165] > 1
+        || bytes[173..].iter().any(|b| *b != 0)
+    {
+        return Err(MultiWalletError::InvalidDocument);
+    }
+    let name =
+        std::str::from_utf8(&bytes[34..34 + len]).map_err(|_| MultiWalletError::InvalidDocument)?;
+    if name.chars().any(char::is_control) {
+        return Err(MultiWalletError::InvalidDocument);
+    }
+    let mut value = WalletPlaintext(zero_box());
+    value.0.copy_from_slice(bytes);
+    let origin = match bytes[164] {
+        0 => SetupOrigin::Unknown,
+        1 => SetupOrigin::Created,
+        2 => SetupOrigin::Restored,
+        _ => return Err(MultiWalletError::InvalidDocument),
+    };
+    if bytes[165] == 0 {
+        if bytes[166..173].iter().any(|b| *b != 0) {
+            return Err(MultiWalletError::InvalidDocument);
+        }
+    } else {
+        let month =
+            std::str::from_utf8(&bytes[166..173]).map_err(|_| MultiWalletError::InvalidDocument)?;
+        value.set_setup(origin, Some(month))?;
+    }
+    Ok(value)
+}
+
+fn probe_before_wallet_start(
+    doc: &VaultDocument,
+    keys: &[u8; DERIVED_BYTES],
+) -> Result<Option<usize>, MultiWalletError> {
+    let mut found = None;
+    let mut count = 0;
+    let mut malformed = false;
+    for (i, slot) in doc.slots.iter().enumerate() {
+        if !slot.occupied() {
+            continue;
+        }
+        let key = keys[i * 32..(i + 1) * 32].try_into().unwrap();
+        let nonce = slot.0[28..40].try_into().unwrap();
+        match crypt(
+            key,
+            &nonce,
+            &doc.slot_aad(i, slot),
+            &slot.0[SLOT_METADATA_BYTES..],
+            false,
+        ) {
+            Ok(bytes) => {
+                count += 1;
+                match decode_before_wallet_start(&bytes) {
+                    Ok(_) => found = Some(i),
+                    Err(_) => malformed = true,
+                }
+            }
+            Err(MultiWalletError::AuthenticationFailed) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    if malformed {
+        return Err(MultiWalletError::InvalidDocument);
+    }
+    if count > 1 {
+        return Err(MultiWalletError::Ambiguous);
+    }
+    Ok(found)
+}
+
+#[test]
+fn wallet_start_downgrade_reader_rejects_only_the_new_slots_pin() {
+    let root = RootRecord::generate().unwrap();
+    let mut doc = VaultDocument::empty(&root).unwrap();
+    let first = pin();
+    let second = Passcode::from_digits(b"123456").unwrap();
+    let old_keys = doc.keys(&first).unwrap();
+    let new_keys = doc.keys(&second).unwrap();
+    let mut new_plain = plain();
+    new_plain
+        .set_setup(SetupOrigin::Restored, Some("2026-11"))
+        .unwrap();
+    new_plain
+        .set_wallet_start(WalletStart::Month(202303))
+        .unwrap();
+    doc.slots[0] = doc
+        .encrypt_slot(0, [1; 16], 1, old_keys[..32].try_into().unwrap(), &plain())
+        .unwrap();
+    doc.slots[1] = doc
+        .encrypt_slot(
+            1,
+            [2; 16],
+            1,
+            new_keys[32..64].try_into().unwrap(),
+            &new_plain,
+        )
+        .unwrap();
+    doc.generation = 1;
+    let doc = VaultDocument::open(&root, &doc.seal(&root).unwrap()).unwrap();
+    assert!(matches!(
+        probe_before_wallet_start(&doc, &new_keys),
+        Err(MultiWalletError::InvalidDocument)
+    ));
+    assert_eq!(probe_before_wallet_start(&doc, &old_keys).unwrap(), Some(0));
+    assert!(doc.probe(&old_keys).unwrap().is_some());
+    assert!(doc.probe(&new_keys).unwrap().is_some());
+}
+
+fn public_metadata_attempt<T>(
+    root: &RootRecord,
+    kind: AttemptKind,
+    body: impl FnOnce(&mut Attempt) -> T,
+) -> T {
+    let mut budget = AttemptBudget::fresh(root.store_id(), now(0));
+    let reserved = budget.begin(kind, now(0), root).unwrap();
+    let stored = reserved.checkpoint().to_vec();
+    let mut permit = budget.acknowledge_reserved(reserved, &stored).unwrap();
+    let result = body(&mut permit);
+    budget.complete(permit, now(0)).unwrap();
+    result
+}
+
+#[test]
+fn wallet_start_survives_name_avatar_and_passcode_rewrites() {
+    let root = RootRecord::generate().unwrap();
+    let mut doc = VaultDocument::empty(&root).unwrap();
+    let old_pin = pin();
+    let keys = doc.keys(&old_pin).unwrap();
+    let mut original = plain();
+    original
+        .set_setup(SetupOrigin::Restored, Some("2026-11"))
+        .unwrap();
+    original
+        .set_wallet_start(WalletStart::Month(202303))
+        .unwrap();
+    let before = original.0[164..178].to_vec();
+    assert!(
+        original
+            .set_setup(SetupOrigin::Created, Some("2026-11"))
+            .is_err()
+    );
+    assert!(original.0[164..178] == before);
+    doc.slots[0] = doc
+        .encrypt_slot(0, [1; 16], 1, keys[..32].try_into().unwrap(), &original)
+        .unwrap();
+    doc.generation = 1;
+    let selected = doc.probe(&keys).unwrap().unwrap().into_parts().0;
+    let selected = doc
+        .rewrite_presentation(&selected, "renamed public fixture", 4)
+        .unwrap();
+    let mut change = public_metadata_attempt(&root, AttemptKind::Change, |a| {
+        doc.begin_passcode_change(selected.selection(), &old_pin, a)
+            .unwrap()
+    });
+    let new_pin = Passcode::from_digits(b"123456").unwrap();
+    let changed = public_metadata_attempt(&root, AttemptKind::Duplicate, |a| {
+        doc.finish_passcode_change(&mut change, &selected, &new_pin, a)
+            .unwrap()
+    });
+    assert!(changed.presentation()[132..146] == before);
+    let reopened = doc
+        .probe(&doc.keys(&new_pin).unwrap())
+        .unwrap()
+        .unwrap()
+        .into_parts()
+        .1;
+    assert_eq!(reopened.name(), "renamed public fixture");
+    assert_eq!(reopened.avatar(), 4);
+    assert!(reopened.wallet_start() == WalletStart::Month(202303));
 }
