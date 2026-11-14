@@ -293,6 +293,13 @@ final class AppFlowUITests: XCTestCase {
     guard isSystemKeychainRestoreSignTest else { return "none" }
     return ProcessInfo.processInfo.environment["VAULT_IOS_WALLET_START_CHOICE"] ?? "none"
   }
+  private var walletStartCaptureSetupMonth: String {
+    let formatter = DateFormatter()
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.locale = Locale(identifier: "en_US")
+    formatter.dateFormat = "MMMM yyyy"
+    return formatter.string(from: Date())
+  }
   private var signingRoundProfile: String? {
     if name.contains("testCanonicalSigningRoundVotingSingle") { return "voting-single" }
     if name.contains("testCanonicalSigningRoundVotingMulti") { return "voting-multi" }
@@ -5191,17 +5198,19 @@ final class AppFlowUITests: XCTestCase {
     let month = element(identifier: "vault.native.recovery.wallet_start.month")
     let height = element(identifier: "vault.native.recovery.wallet_start.height")
     let continueButton = element(identifier: "vault.native.recovery.wallet_start.continue")
-    XCTAssertTrue(unknown.isHittable && month.isHittable && height.isHittable)
+    XCTAssertTrue(unknown.exists && unknown.isEnabled)
+    XCTAssertTrue(month.exists && month.isEnabled)
+    XCTAssertTrue(height.exists && height.isEnabled)
     XCTAssertTrue(continueButton.isEnabled)
 
     if let prefix = capturePrefix {
       recordDesignScreen("\(prefix)-wallet-start-unknown.png")
 
-      tap(identifier: "vault.native.recovery.wallet_start.month")
+      tapWalletStartChoice(identifier: "vault.native.recovery.wallet_start.month")
       XCTAssertTrue(element(identifier: "vault.native.recovery.wallet_start.month_picker").exists)
       recordDesignScreen("\(prefix)-wallet-start-month.png")
 
-      tap(identifier: "vault.native.recovery.wallet_start.height")
+      tapWalletStartChoice(identifier: "vault.native.recovery.wallet_start.height")
       let heightInput = app.textFields.firstMatch
       XCTAssertTrue(heightInput.waitForExistence(timeout: 10))
       recordDesignScreen("\(prefix)-wallet-start-height.png")
@@ -5219,11 +5228,12 @@ final class AppFlowUITests: XCTestCase {
       recordDesignScreen("\(prefix)-wallet-start-back-read-only-words.png")
 
       tap(identifier: "vault.native.recovery.restore")
-      waitForScreen(
-        identifier: "vault.native.recovery.screen",
-        expectedText: "When was this wallet first used?"
-      )
-      tap(identifier: "vault.native.recovery.wallet_start.unknown")
+      // Re-entering a retained height focuses its field and may scroll the body
+      // title away. The fixed header and retained input identify this live step.
+      wait(identifier: "vault.native.recovery.wallet_start.back")
+      XCTAssertEqual(app.textFields.firstMatch.value as? String, "419200")
+      recordDesignScreen("\(prefix)-wallet-start-read-only-reentry.png")
+      tapWalletStartChoice(identifier: "vault.native.recovery.wallet_start.unknown")
       tap(identifier: "vault.native.recovery.wallet_start.continue")
       wait("Set a passcode")
       tap(identifier: "native.wallet.pin.back")
@@ -5242,12 +5252,12 @@ final class AppFlowUITests: XCTestCase {
   private func selectRestoreWalletStartChoice(_ choice: String) {
     switch choice {
     case "none":
-      tap(identifier: "vault.native.recovery.wallet_start.unknown")
+      tapWalletStartChoice(identifier: "vault.native.recovery.wallet_start.unknown")
     case "month":
-      tap(identifier: "vault.native.recovery.wallet_start.month")
+      tapWalletStartChoice(identifier: "vault.native.recovery.wallet_start.month")
       XCTAssertTrue(element(identifier: "vault.native.recovery.wallet_start.month_picker").exists)
     case "height":
-      tap(identifier: "vault.native.recovery.wallet_start.height")
+      tapWalletStartChoice(identifier: "vault.native.recovery.wallet_start.height")
       let input = app.textFields.firstMatch
       XCTAssertTrue(input.waitForExistence(timeout: 10))
       let continueButton = element(identifier: "vault.native.recovery.wallet_start.continue")
@@ -5261,22 +5271,54 @@ final class AppFlowUITests: XCTestCase {
     }
   }
 
+  private func tapWalletStartChoice(identifier: String) {
+    let choice = element(identifier: identifier)
+    let scroll = app.scrollViews.firstMatch
+    XCTAssertTrue(choice.exists && choice.isEnabled)
+    for _ in 0..<8 where !choice.isHittable {
+      if choice.frame.minY < scroll.frame.minY {
+        scroll.swipeDown(velocity: .slow)
+      } else {
+        scroll.swipeUp(velocity: .slow)
+      }
+    }
+    XCTAssertTrue(choice.isHittable)
+    choice.tap()
+  }
+
   private func captureWalletStartConnectStates(prefix: String) {
     tap(identifier: "vault.home.connect_wallet")
-    waitForScreen(identifier: "vault.screen.account_export", expectedText: "Share viewing access")
+    wait(identifier: "vault.screen.account_export")
+    wait("Connect a wallet app")
     recordDesignScreen("\(prefix)-connect-consent.png")
 
     tap(identifier: "vault.review.details")
-    wait("Check the wallet start it shows, then continue.")
+    let expectedGuide: String
+    switch systemKeychainWalletStartChoice {
+    case "none":
+      expectedGuide = "Set the wallet start to the wallet’s original date. If you don’t know it, pick an earlier date, not \(walletStartCaptureSetupMonth)."
+    case "month", "height":
+      expectedGuide = "Check the wallet start it shows, then continue."
+    default:
+      XCTFail("Unsupported wallet-start capture choice: \(systemKeychainWalletStartChoice)")
+      expectedGuide = ""
+    }
+    wait("How to connect")
+    recordDesignScreen("\(prefix)-connect-wallet-start-guide-top.png")
+    reveal(expectedGuide)
     recordDesignScreen("\(prefix)-connect-wallet-start-guide.png")
-    tap(identifier: "vault.action.back")
-    waitForScreen(identifier: "vault.screen.account_export", expectedText: "Share viewing access")
+    tap(identifier: "vault.action.close")
+    wait(identifier: "vault.screen.account_export")
+    wait("Connect a wallet app")
 
     slideToApprove(identifier: "vault.account_export.approve")
-    waitForScreen(identifier: "vault.screen.account_qr", expectedText: "To your wallet app")
+    wait(identifier: "vault.screen.account_qr")
+    wait("Connect a wallet app")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
-    XCTAssertTrue((1...6).contains(captureAccountQrFrames(
-      attachmentPrefix: "\(prefix)-connect-account")))
+    XCTAssertEqual(
+      captureAccountQrFrames(attachmentPrefix: "\(prefix)-connect-account"),
+      1
+    )
 
     let walletStart = app.staticTexts.matching(
       NSPredicate(format: "label BEGINSWITH %@", "Wallet start:")).firstMatch
@@ -5286,16 +5328,28 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(walletStart.exists && walletStart.isHittable)
     let sharedHeight = app.staticTexts.matching(
       NSPredicate(format: "label BEGINSWITH %@", "Shared as block ")).firstMatch
+    let expectedWalletStart: String
     switch systemKeychainWalletStartChoice {
     case "month":
+      expectedWalletStart = "Wallet start: \(walletStartCaptureSetupMonth) or earlier"
       XCTAssertTrue(sharedHeight.exists && sharedHeight.isHittable)
+      XCTAssertNotNil(
+        sharedHeight.label.range(
+          of: "^Shared as block [0-9]+$",
+          options: .regularExpression
+        )
+      )
     case "height":
-      XCTAssertEqual(walletStart.label, "Wallet start: block 419200 or earlier")
+      expectedWalletStart = "Wallet start: block 419200 or earlier"
+      XCTAssertFalse(sharedHeight.exists)
+    case "none":
+      expectedWalletStart = "Wallet start: its original date, not \(walletStartCaptureSetupMonth)"
       XCTAssertFalse(sharedHeight.exists)
     default:
-      XCTAssertTrue(walletStart.label.hasPrefix("Wallet start: block "))
-      XCTAssertFalse(sharedHeight.exists)
+      XCTFail("Unsupported wallet-start capture choice: \(systemKeychainWalletStartChoice)")
+      expectedWalletStart = ""
     }
+    XCTAssertEqual(walletStart.label, expectedWalletStart)
     recordDesignScreen("\(prefix)-connect-account-wallet-start.png")
 
     let sharedResolvedHeight: Any
