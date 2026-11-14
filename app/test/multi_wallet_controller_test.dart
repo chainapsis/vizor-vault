@@ -192,6 +192,23 @@ void main() {
   );
 
   test(
+    'addition Welcome clears the previous wallet setup completion notice',
+    () async {
+      await rig.app.refreshInventory();
+      rig.app.recoveryMessage = AppMessage.setupCompleted;
+      rig.app.selectSection(AppSection.settings);
+
+      await rig.app.addWallet();
+
+      expect(rig.app.stage, AppStage.welcome);
+      expect(rig.app.recoveryMessage, isNull);
+      await rig.app.goBack();
+      expect(rig.app.section, AppSection.settings);
+      expect(rig.app.recoveryMessage, isNull);
+    },
+  );
+
+  test(
     'addition Welcome keeps the selected wallet and Back returns to Settings',
     () async {
       await rig.app.refreshInventory();
