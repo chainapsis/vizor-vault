@@ -1533,25 +1533,6 @@ void main() {
           expect(find.byType(BottomSheet), findsOneWidget);
         },
       );
-      await capture(
-        'details-sheet',
-        viewport,
-        (boundary) async {
-          final rig = await _rig();
-          rig.app.selectSection(AppSection.settings);
-          addTearDown(() {
-            rig.app.dispose();
-            rig.signer.dispose();
-          });
-          return _frame(viewport, boundary, ProductShell(controller: rig.app));
-        },
-        afterPump: () async {
-          final row = vaultControl(VaultSemanticIds.settingsProtection);
-          await tester.scrollUntilVisible(row, 160);
-          await tester.tap(row);
-          await tester.pumpAndSettle();
-        },
-      );
       await capture('home-busy', viewport, (boundary) async {
         final signer = VaultController(CustodyObservationNative());
         final app = AppController(
@@ -2749,13 +2730,14 @@ void main() {
         'Vizor Vault',
         'Removal completed; return to first run.',
       ),
-      shown(
+      absent(
         'Settings',
         17,
         'details-sheet',
-        'details',
+        'removed protection entry',
         'Protection details',
-        'Open support details; dismiss the sheet.',
+        'Settings has no current protection-details entry.',
+        'The multi-wallet flow removed this entry while revised protection copy awaits approval. The catalog must not restore or simulate it.',
       ),
 
       shown(
