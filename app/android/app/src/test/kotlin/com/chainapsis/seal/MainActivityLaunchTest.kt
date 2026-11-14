@@ -46,7 +46,7 @@ class MainActivityLaunchTest {
         assertEquals("manifest_selected_assets", activity.getAppBundlePath())
         assertEquals("/", activity.getInitialRoute())
         assertEquals("opaque", activity.getBackgroundMode().name)
-        assertEquals(0, activity.getFlutterShellArgs().toArray().size)
+        assertTrue(activity.getFlutterEngineFlags().isEmpty())
         assertFalse(activity.shouldHandleDeeplinking())
         assertTrue(activity.shouldDestroyEngineWithHost())
         assertTrue(activity.shouldRestoreAndSaveState())

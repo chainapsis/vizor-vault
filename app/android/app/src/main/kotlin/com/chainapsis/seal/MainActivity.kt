@@ -20,7 +20,6 @@ import io.flutter.FlutterInjector
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.android.FlutterActivityLaunchConfigs.BackgroundMode
 import io.flutter.embedding.engine.FlutterEngine
-import io.flutter.embedding.engine.FlutterShellArgs
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodCall
@@ -184,7 +183,7 @@ open class MainActivity : FlutterActivity() {
     override fun getDartEntrypointArgs(): List<String>? = null
     override fun getInitialRoute(): String = "/"
     override fun getAppBundlePath(): String = FlutterInjector.instance().flutterLoader().findAppBundlePath()
-    override fun getFlutterShellArgs() = FlutterShellArgs(emptyArray<String>())
+    override fun getFlutterEngineFlags(): List<String> = emptyList()
     public override fun getBackgroundMode(): BackgroundMode = BackgroundMode.opaque
     override fun shouldHandleDeeplinking(): Boolean = false
     override fun shouldDestroyEngineWithHost(): Boolean = true
