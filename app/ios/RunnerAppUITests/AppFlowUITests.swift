@@ -5332,6 +5332,10 @@ final class AppFlowUITests: XCTestCase {
     switch systemKeychainWalletStartChoice {
     case "month":
       expectedWalletStart = "Wallet start: \(walletStartCaptureSetupMonth) or earlier"
+      // At accessibility sizes the second line can be below the scroll fold
+      // even while the first line already has a hittable activation point.
+      XCTAssertTrue(sharedHeight.exists)
+      if sharedHeight.exists { reveal(sharedHeight.label) }
       XCTAssertTrue(sharedHeight.exists && sharedHeight.isHittable)
       XCTAssertNotNil(
         sharedHeight.label.range(
