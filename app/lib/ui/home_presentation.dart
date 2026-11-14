@@ -697,6 +697,7 @@ class _HomeGuidanceCardState extends State<HomeGuidanceCard> {
     final scrollable = LayoutBuilder(
       builder: (context, bounds) => bounds.hasBoundedHeight
           ? ScrollAffordance(
+              expand: false,
               fadeColor: surface,
               builder: (scroll) =>
                   SingleChildScrollView(controller: scroll, child: content),

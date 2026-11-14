@@ -182,6 +182,34 @@ void main() {
     },
   );
 
+  testWidgets('short guidance takes its content height above the panel', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(430, 932);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      _home(
+        logicalSize: const Size(430, 932),
+        guidance: const HomeGuidanceCard(
+          icon: VaultGlyph.info,
+          message: 'One line.',
+          kind: 'short',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final card = tester.getRect(
+      find.byKey(const ValueKey('home-guidance-short')),
+    );
+    final panel = tester.getRect(
+      find.byKey(const ValueKey('home-action-panel')),
+    );
+    expect(card.height, 76, reason: 'No empty surface below one line.');
+    expect(card.bottom, panel.top - 12);
+  });
+
   testWidgets('long guidance keeps the dial fixed and its action reachable', (
     tester,
   ) async {
