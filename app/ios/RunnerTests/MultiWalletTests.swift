@@ -1110,6 +1110,39 @@ final class MultiWalletTests: XCTestCase {
       origin: 2, setupMonth: "2026-11", walletStart: .month(202703)))
   }
 
+  func testSetupMetadataChannelV2HidesBaseFieldsAndPublishesResolvedHeight() throws {
+    var bytes = Data(repeating: 0, count: 154)
+    bytes[132] = 2
+    bytes[133] = 1
+    bytes.replaceSubrange(134..<141, with: Data("2026-11".utf8))
+    bytes[141] = 2
+    bytes.replaceSubrange(142..<146,
+      with: withUnsafeBytes(of: UInt32(2_041_000).bigEndian) { Data($0) })
+    bytes.replaceSubrange(146..<154, with: Data([1, 2, 3, 4, 5, 6, 7, 8]))
+    let presentation = try bytes.withUnsafeBytes {
+      try IOSWalletPresentation($0.bindMemory(to: UInt8.self))
+    }
+
+    let visible = IOSSetupMetadataChannelValue.encode(
+      network: .mainnet, presentation: presentation, effectiveHeight: 2_041_000)
+    XCTAssertEqual(Set(visible.keys), [
+      "version", "network", "origin", "month", "startKind", "startValue",
+      "effectiveHeight", "session",
+    ])
+    XCTAssertEqual(visible["version"] as? Int, 2)
+    XCTAssertEqual(visible["origin"] as? String, "restored")
+    XCTAssertEqual(visible["startKind"] as? Int, 2)
+    XCTAssertEqual(visible["startValue"] as? Int64, 2_041_000)
+    XCTAssertEqual(visible["effectiveHeight"] as? Int64, 2_041_000)
+    XCTAssertEqual(visible["session"] as? String, "0102030405060708")
+
+    let hidden = IOSSetupMetadataChannelValue.encode(
+      network: .mainnet, presentation: nil, effectiveHeight: nil)
+    for key in ["origin", "month", "startKind", "startValue", "effectiveHeight", "session"] {
+      XCTAssertTrue(hidden[key] is NSNull, "Hidden context exposed \(key)")
+    }
+  }
+
   func testAccountNameChannelValueUsesNullForDefaultReadAndClearWrite() {
     XCTAssertTrue(IOSAccountNameChannelValue.encode(nil) is NSNull)
     XCTAssertTrue(IOSAccountNameChannelValue.encode("") is NSNull)

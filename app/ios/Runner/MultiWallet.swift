@@ -1750,6 +1750,26 @@ final class IOSMultiWalletStore {
     return try reply.withExtra { try IOSWalletSelectionSession(Data($0)) }
   }
 
+  /// Resolves the public selected wallet's effective Mainnet start height in
+  /// Rust. The exact selection session prevents a metadata value from being
+  /// combined with a replacement selection or hidden context.
+  func selectedEffectiveHeight(session: IOSWalletSelectionSession) throws -> UInt32? {
+    let reply = try IOSWalletNative.call(19, token: session.bytes)
+    defer { reply.close() }
+    guard reply.outcome == IOSWalletOutcome.ok.rawValue else {
+      throw reply.outcome == IOSWalletOutcome.stale.rawValue ? IOSVaultFailure.cancelled : .storage
+    }
+    guard reply.extraCount == 0 || reply.extraCount == 4 else {
+      throw IOSVaultFailure.storage
+    }
+    return try reply.withExtra { bytes in
+      guard bytes.count == 4 else { return nil }
+      let value = bytes.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+      guard value >= IOSWalletStartChoice.minimumHeight else { throw IOSVaultFailure.storage }
+      return value
+    }
+  }
+
   func updateSelectedPresentation(
     name: String,
     avatar: UInt8,
