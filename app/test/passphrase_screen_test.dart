@@ -5,6 +5,7 @@ import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/home_presentation.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
@@ -102,7 +103,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Check this wallet'), findsOneWidget);
       expect(
-        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        tester.widget<HomeDialButton>(find.byType(HomeDialButton)).onTap,
         isNotNull,
       );
       expect(find.text('Scan request'), findsNothing);

@@ -13,6 +13,7 @@ import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
+import 'support/uiux_round1_capture.dart' show loadCaptureFonts;
 import 'support/passphrase_fakes.dart';
 
 final class ProductAccountDisplayNameStore implements AccountDisplayNameStore {
@@ -94,6 +95,7 @@ Future<void> closeEditorAndReturnHome(WidgetTester tester) async {
 }
 
 void main() {
+  setUpAll(loadCaptureFonts);
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUp(
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
