@@ -114,11 +114,7 @@ final class IOSWalletStartSelection {
   }
 
   func selectUnknown() { mode = .unknown }
-  func selectMonth() {
-    mode = .month
-    let now = currentMonth()
-    if month == nil, IOSWalletStartChoice.isCanonicalMonth(now) { month = now }
-  }
+  func selectMonth() { mode = .month }
   func selectHeight() { mode = .height }
 
   @discardableResult

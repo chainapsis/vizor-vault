@@ -2162,6 +2162,51 @@ final class RecoveryTests: XCTestCase {
     XCTAssertFalse(selection.replaceHeightText("42949672960"))
   }
 
+  func testWalletStartMonthRequiresExplicitConfirmationAndSurvivesModeRoundTrip() throws {
+    let selection = IOSWalletStartSelection(currentMonth: { 202611 })
+
+    selection.selectMonth()
+    XCTAssertNil(selection.month)
+    XCTAssertThrowsError(try selection.validatedChoice()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .invalidInput)
+    }
+
+    XCTAssertTrue(selection.setMonth(202303))
+    XCTAssertEqual(try selection.validatedChoice(), .month(202303))
+    selection.selectHeight()
+    selection.selectUnknown()
+    selection.selectMonth()
+    XCTAssertEqual(try selection.validatedChoice(), .month(202303))
+  }
+
+  func testWalletStartMonthFormattingIsGregorianForNonGregorianLocaleCalendar() {
+    let locale = Locale(identifier: "th_TH@calendar=buddhist")
+    XCTAssertEqual(IOSWalletStartMonthRow.formatted(202611, locale: locale), "พฤศจิกายน 2026")
+  }
+
+  func testWalletStartMonthPickerDropsUnconfirmedScrollOnEveryOpen() throws {
+    try IOSRecoveryStyle.registerFonts()
+    let row = IOSWalletStartMonthRow(
+      month: nil, initialMonth: 202611, minimum: 201810, maximum: 202611)
+    row.togglePicker()
+    XCTAssertEqual(row.picker.selectedMonth, 202611)
+    row.picker.select(month: 202303)
+    row.togglePicker()
+    row.togglePicker()
+    XCTAssertEqual(row.picker.selectedMonth, 202611)
+
+    var confirmed: UInt32?
+    row.confirmed = { confirmed = $0; row.update(month: $0) }
+    row.picker.select(month: 202303)
+    row.confirmSelection()
+    XCTAssertEqual(confirmed, 202303)
+    row.togglePicker()
+    row.picker.select(month: 202401)
+    row.togglePicker()
+    row.togglePicker()
+    XCTAssertEqual(row.picker.selectedMonth, 202303)
+  }
+
   func testRestoredDraftChoiceSurvivesReadonlyBackButWordEditAbortsItExactly() throws {
     let native = RecoveryFaultNative()
     let session = try IOSRecoverySession(

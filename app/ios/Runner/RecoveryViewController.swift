@@ -827,16 +827,17 @@ final class IOSRecoveryViewController: UIViewController {
       let current = currentMonth()
       if IOSWalletStartChoice.isCanonicalMonth(current), current >= IOSWalletStartChoice.minimumMonth {
         let pickerRow = IOSWalletStartMonthRow(
-          month: session.walletStartSelection.month ?? current,
+          month: session.walletStartSelection.month,
+          initialMonth: session.walletStartSelection.month ?? current,
           minimum: IOSWalletStartChoice.minimumMonth,
           maximum: current)
         pickerRow.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryWalletStartMonthPicker
         column.addArrangedSubview(pickerRow)
         let picker = pickerRow.picker
         walletStartMonthPicker = picker
-        picker.changed = { [weak self, weak continueButton] value in
+        pickerRow.confirmed = { [weak self, weak continueButton] value in
           guard let self, let continueButton, !self.closed else { return }
-          _ = session.walletStartSelection.setMonth(value)
+          guard session.walletStartSelection.setMonth(value) else { return }
           pickerRow.update(month: value)
           continueButton.isEnabled = (try? session.walletStartSelection.validatedChoice()) != nil
         }
@@ -1514,10 +1515,16 @@ final class IOSWalletStartChoiceControl: UIControl {
 
 final class IOSWalletStartMonthRow: UIStackView {
   private let value = IOSNativeTextLabel(size: 15, lineHeight: 22)
+  private var confirmedMonth: UInt32?
+  private let latestAllowedMonth: UInt32
   let picker: IOSWalletStartMonthPicker
+  private let pickerToolbar = UIToolbar()
+  var confirmed: ((UInt32) -> Void)?
 
-  init(month: UInt32, minimum: UInt32, maximum: UInt32) {
-    picker = IOSWalletStartMonthPicker(minimum: minimum, maximum: maximum, selected: month)
+  init(month: UInt32?, initialMonth: UInt32, minimum: UInt32, maximum: UInt32) {
+    confirmedMonth = month
+    latestAllowedMonth = maximum
+    picker = IOSWalletStartMonthPicker(minimum: minimum, maximum: maximum, selected: initialMonth)
     super.init(frame: .zero)
     axis = .vertical; spacing = 0
     backgroundColor = IOSRecoveryStyle.base; layer.cornerRadius = IOSRecoveryStyle.surfaceRadius
@@ -1533,8 +1540,12 @@ final class IOSWalletStartMonthRow: UIStackView {
     chevron.heightAnchor.constraint(equalToConstant: 16).isActive = true
     row.addArrangedSubview(label); row.addArrangedSubview(value); row.addArrangedSubview(chevron)
     row.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
-    addArrangedSubview(row); addArrangedSubview(picker)
-    picker.isHidden = true
+    pickerToolbar.items = [
+      UIBarButtonItem(systemItem: .flexibleSpace),
+      UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.confirmSelection() }),
+    ]
+    addArrangedSubview(row); addArrangedSubview(picker); addArrangedSubview(pickerToolbar)
+    picker.isHidden = true; pickerToolbar.isHidden = true
     let tap = UITapGestureRecognizer(target: self, action: #selector(togglePicker))
     row.addGestureRecognizer(tap); row.isUserInteractionEnabled = true
     row.isAccessibilityElement = true; row.accessibilityTraits = .button
@@ -1542,27 +1553,51 @@ final class IOSWalletStartMonthRow: UIStackView {
     update(month: month)
   }
   required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
-  @objc private func togglePicker() {
+  @objc func togglePicker() {
+    if picker.isHidden {
+      picker.select(month: confirmedMonth ?? latestAllowedMonth)
+    }
     picker.isHidden.toggle()
+    pickerToolbar.isHidden = picker.isHidden
     picker.superview?.setNeedsLayout()
     UIAccessibility.post(notification: .layoutChanged, argument: picker.isHidden ? self : picker)
   }
-  func update(month: UInt32) {
-    value.text = Self.formatted(month)
+  func confirmSelection() {
+    confirmed?(picker.selectedMonth)
+    picker.isHidden = true; pickerToolbar.isHidden = true
+    picker.superview?.setNeedsLayout()
+    UIAccessibility.post(notification: .layoutChanged, argument: self)
+  }
+  func update(month: UInt32?) {
+    confirmedMonth = month
+    value.text = month.map { Self.formatted($0) } ?? ""
     arrangedSubviews.first?.accessibilityValue = value.text
   }
-  static func formatted(_ month: UInt32) -> String {
-    var components = DateComponents(); components.calendar = Calendar(identifier: .gregorian)
+  static func formatted(_ month: UInt32, locale: Locale = .current) -> String {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    var components = DateComponents(); components.calendar = calendar; components.timeZone = calendar.timeZone
     components.year = Int(month / 100); components.month = Int(month % 100); components.day = 1
     guard let date = components.date else { return String(month) }
-    let formatter = DateFormatter(); formatter.locale = .current; formatter.setLocalizedDateFormatFromTemplate("MMMM yyyy")
+    let formatter = DateFormatter()
+    formatter.calendar = calendar
+    formatter.locale = locale
+    formatter.timeZone = TimeZone(secondsFromGMT: 0)
+    formatter.setLocalizedDateFormatFromTemplate("MMMM yyyy")
     return formatter.string(from: date)
   }
 }
 
 final class IOSWalletStartMonthPicker: UIPickerView, UIPickerViewDataSource, UIPickerViewDelegate {
   private let months: [UInt32]
-  var changed: ((UInt32) -> Void)?
+  var selectedMonth: UInt32 {
+    let row = selectedRow(inComponent: 0)
+    return months.indices.contains(row) ? months[row] : months.last!
+  }
+  func select(month: UInt32) {
+    guard let row = months.firstIndex(of: month) else { return }
+    selectRow(row, inComponent: 0, animated: false)
+  }
   init(minimum: UInt32, maximum: UInt32, selected: UInt32) {
     var values: [UInt32] = []
     var value = minimum
@@ -1584,8 +1619,7 @@ final class IOSWalletStartMonthPicker: UIPickerView, UIPickerViewDataSource, UIP
     IOSWalletStartMonthRow.formatted(months[row])
   }
   func pickerView(_ pickerView: UIPickerView, didSelectRow row: Int, inComponent component: Int) {
-    guard months.indices.contains(row) else { return }
-    changed?(months[row])
+    precondition(months.indices.contains(row))
   }
 }
 
