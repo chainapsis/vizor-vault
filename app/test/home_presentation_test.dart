@@ -1,9 +1,5 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vault/data/home_art.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/home_presentation.dart';
 import 'package:vault/ui/scroll_affordance.dart';
@@ -13,21 +9,7 @@ import 'package:vault/ui/vault_semantic_ids.dart';
 import 'support/design_capture.dart';
 import 'support/vault_semantic_finders.dart';
 
-class _NonlinearScanLabelScaler extends TextScaler {
-  const _NonlinearScanLabelScaler(this.labelScale, this.otherScale);
-
-  final double labelScale, otherScale;
-
-  @override
-  double scale(double fontSize) =>
-      fontSize * (fontSize == 17 ? labelScale : otherScale);
-
-  @override
-  double get textScaleFactor => otherScale;
-}
-
 Widget _home({
-  HomeArt art = HomeArt.letter,
   String networkLabel = 'Zcash mainnet',
   Brightness brightness = Brightness.light,
   double scale = 1,
@@ -49,8 +31,6 @@ Widget _home({
     ),
     child: Scaffold(
       body: HomePresentation(
-        art: art,
-        busy: false,
         header: const SafeArea(child: Text('Account 0')),
         network: HomeNetworkChip(label: networkLabel),
         guidance: guidance,
@@ -66,8 +46,7 @@ Widget _home({
           identifier: 'receive',
           onTap: action,
         ),
-        scan: HomeScanPictureButton(
-          art: art,
+        scan: HomeDialButton(
           label: 'Scan request',
           identifier: 'scan',
           onTap: action,
@@ -79,6 +58,78 @@ Widget _home({
 
 void main() {
   setUpAll(loadCaptureFonts);
+  testWidgets('long guidance keeps the dial fixed and its action reachable', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var opened = 0;
+    await tester.pumpWidget(
+      _home(
+        action: () {},
+        guidance: HomeGuidanceCard(
+          kind: 'notice',
+          icon: VaultGlyph.info,
+          message: List.filled(6, 'The scan could not be completed.').join(' '),
+          actions: [
+            TextButton(
+              onPressed: () => opened++,
+              child: const Text('Details for support'),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final dial = tester.getRect(vaultControl('scan'));
+    final guidance = tester.getRect(find.byType(HomeGuidanceCard));
+    expect(dial.center, const Offset(195, 369));
+    expect(guidance.top, greaterThanOrEqualTo(dial.bottom + 22 + 22 + 12));
+    expect(guidance.bottom, 682);
+    await tester.ensureVisible(find.text('Details for support'));
+    await tester.tap(find.text('Details for support'));
+    await tester.pump();
+    expect(opened, 1);
+    expect(tester.getRect(vaultControl('scan')), dial);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('dial is the only 254 point scan target and stays fixed', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final semantics = tester.ensureSemantics();
+    try {
+      for (final guidance in <HomeGuidanceCard?>[
+        null,
+        const HomeGuidanceCard(
+          icon: VaultGlyph.info,
+          message: 'Connect a wallet app.',
+          kind: 'introduction',
+        ),
+      ]) {
+        await tester.pumpWidget(_home(action: () {}, guidance: guidance));
+        await tester.pumpAndSettle();
+        final scan = find.byKey(const ValueKey('scan'));
+        expect(tester.getSize(scan), const Size.square(254));
+        expect(tester.getCenter(scan), const Offset(195, 369));
+        expect(find.bySemanticsLabel('Scan request'), findsOneWidget);
+        expect(find.text('Scan request'), findsOneWidget);
+        expect(
+          tester
+              .getSize(find.byKey(const ValueKey('home-action-panel')))
+              .height,
+          150,
+        );
+      }
+    } finally {
+      semantics.dispose();
+    }
+  });
   testWidgets('Testnet stays explicit in text and semantics in compact Home', (
     tester,
   ) async {
@@ -145,7 +196,7 @@ void main() {
                       .first,
                 )
                 .opacity,
-            enabled ? 1 : .38,
+            enabled ? 1 : .4,
           );
           expect(tester.getSize(tile).height, 96);
         }
@@ -171,14 +222,16 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        final art = tester.getRect(find.byKey(const ValueKey('home-artwork')));
+        final art = tester.getRect(
+          find.byKey(const ValueKey('home-dial-ground')),
+        );
         final panel = tester.getRect(
           find.byKey(const ValueKey('home-action-panel')),
         );
         expect(art.top, 0);
-        expect(art.height, 610);
-        expect(panel.top, 586);
-        expect(panel.height, 258);
+        expect(art.height, 718);
+        expect(panel.top, 694);
+        expect(panel.height, 150);
         expect(panel.bottom, 844);
         expect(art.bottom - panel.top, 24);
         final connect = tester.getRect(find.byKey(const ValueKey('connect')));
@@ -186,11 +239,11 @@ void main() {
         final scan = tester.getRect(find.byKey(const ValueKey('scan')));
         expect(connect.height, 96);
         expect(receive.height, 96);
-        expect(scan.height, 96);
+        expect(scan.height, 254);
         expect(connect.left, 16);
         expect(receive.left - connect.right, 12);
-        expect(scan.top - connect.bottom, 12);
-        expect(panel.bottom - scan.bottom, 34);
+        expect(scan.bottom, lessThan(connect.top));
+        expect(panel.bottom - connect.bottom, 34);
         expect(
           tester
               .getRect(find.byKey(const ValueKey('home-guidance-introduction')))
@@ -206,56 +259,6 @@ void main() {
       },
     );
   }
-
-  testWidgets(
-    'Scan label scrim follows effective 17px scaling in either theme',
-    (tester) async {
-      viewport(tester);
-      for (final brightness in Brightness.values) {
-        for (final (scaler, expected) in <(TextScaler, bool)>[
-          (const TextScaler.linear(1.29), false),
-          (const TextScaler.linear(1.3), true),
-          (const TextScaler.linear(2), true),
-          (const _NonlinearScanLabelScaler(1.3, 1), true),
-          (const _NonlinearScanLabelScaler(1.29, 2), false),
-        ]) {
-          await tester.pumpWidget(
-            _home(brightness: brightness, textScaler: scaler, action: () {}),
-          );
-          await tester.pumpAndSettle();
-          final scrim = find.byKey(const ValueKey('home-scan-label-scrim'));
-          expect(scrim, expected ? findsOneWidget : findsNothing);
-          if (!expected) continue;
-          final decoration =
-              tester.widget<DecoratedBox>(scrim).decoration as BoxDecoration;
-          final gradient = decoration.gradient! as LinearGradient;
-          expect(gradient.begin, Alignment.bottomCenter);
-          expect(gradient.end, Alignment.topCenter);
-          expect(gradient.stops, [0, .35, .75]);
-          expect(gradient.colors.first.a, closeTo(.72, 1 / 255));
-          expect(gradient.colors[1], gradient.colors.first);
-          expect(gradient.colors.last.a, 0);
-          expect(
-            gradient.colors.first.withValues(alpha: 1),
-            const Color(0xFF141818),
-          );
-          final stack = tester.widget<Stack>(
-            find.ancestor(of: scrim, matching: find.byType(Stack)).first,
-          );
-          final shades = stack.children
-              .whereType<Positioned>()
-              .where((child) => child.child is DecoratedBox)
-              .toList();
-          expect(shades, hasLength(2));
-          expect(
-            shades.last.child.key,
-            const ValueKey('home-scan-label-scrim'),
-          );
-          expect(tester.takeException(), isNull);
-        }
-      }
-    },
-  );
 
   testWidgets(
     'Home compact text stacks actions and scrolls instead of clipping',
@@ -275,8 +278,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(
-        tester.getSize(find.byKey(const ValueKey('home-artwork'))).height,
-        260,
+        tester.getSize(find.byKey(const ValueKey('home-dial-ground'))).height,
+        377,
       );
       final panel = tester.getRect(
         find.byKey(const ValueKey('home-action-panel')),
@@ -284,16 +287,25 @@ void main() {
       final notice = tester.getRect(
         find.byKey(const ValueKey('home-guidance-introduction')),
       );
-      expect(panel.top, 236);
-      expect(notice.top, panel.top + 20);
+      expect(panel.top, 353);
+      expect(
+        notice.top,
+        tester.getRect(find.byType(HomeNetworkChip)).bottom + 12,
+      );
       final connect = tester.getRect(find.byKey(const ValueKey('connect')));
       final receive = tester.getRect(find.byKey(const ValueKey('receive')));
       expect(receive.top - connect.bottom, 12);
       await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('scan')),
+        find.byKey(const ValueKey('receive')),
         200,
         scrollable: find.byType(Scrollable),
       );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('receive')).hitTestable(),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('scan')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('scan')).hitTestable(), findsOneWidget);
       expect(find.byType(Scrollbar), findsNothing);
@@ -303,7 +315,7 @@ void main() {
 
   for (final reduced in [false, true]) {
     testWidgets(
-      'Home Scan press moves only image and respects reduced motion: $reduced',
+      'Home dial press keeps geometry and only changes its stroke: $reduced',
       (tester) async {
         viewport(tester);
         tester.platformDispatcher.accessibilityFeaturesTestValue =
@@ -320,27 +332,23 @@ void main() {
         await tester.pump(const Duration(milliseconds: 110));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 140));
-        final image = tester.renderObject<RenderBox>(
-          find.descendant(
-            of: find.byKey(const ValueKey('home-scan-image-scale')),
-            matching: find.byType(Image),
-          ),
-        );
-        final transform = image.getTransformTo(tester.renderObject(scan));
-        expect(transform.storage[0], closeTo(reduced ? 1 : 1.03, .00001));
+        HomeDialPainter paint() =>
+            tester
+                    .widget<CustomPaint>(
+                      find.byWidgetPredicate(
+                        (w) => w is CustomPaint && w.painter is HomeDialPainter,
+                      ),
+                    )
+                    .painter!
+                as HomeDialPainter;
+        expect(paint().pressed, isTrue);
         expect(tester.getRect(find.text('Scan request')), labelBefore);
-        expect(
-          find.byKey(const ValueKey('home-scan-pressed-overlay')),
-          findsOneWidget,
-        );
+        expect(find.byType(AnimatedScale), findsNothing);
         expect(calls, 0);
         await pointer.up();
         await tester.pumpAndSettle();
         expect(calls, 1);
-        expect(
-          find.byKey(const ValueKey('home-scan-pressed-overlay')),
-          findsNothing,
-        );
+        expect(paint().pressed, isFalse);
       },
     );
   }
@@ -357,7 +365,7 @@ void main() {
       final opacity = tester.widget<Opacity>(
         find.descendant(of: scan, matching: find.byType(Opacity)).first,
       );
-      expect(opacity.opacity, .38);
+      expect(opacity.opacity, .35);
       expect(
         tester.getSemantics(scan).getSemanticsData().label,
         'Scan request',
@@ -495,6 +503,7 @@ void main() {
   testWidgets('all four Close hit-target corners work without a tooltip', (
     tester,
   ) async {
+    viewport(tester);
     var dismissals = 0;
     await tester.pumpWidget(
       _home(
@@ -529,6 +538,7 @@ void main() {
   testWidgets('reduced motion dismisses guidance without a fade delay', (
     tester,
   ) async {
+    viewport(tester);
     var dismissals = 0;
     await tester.pumpWidget(
       _home(
@@ -545,38 +555,4 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.actionClose));
     expect(dismissals, 1);
   });
-
-  testWidgets(
-    'All approved Home and Scan covers use literal manifest alignments',
-    (tester) async {
-      viewport(tester);
-      final manifest = jsonDecode(
-        File('../design/home-art/manifest.json').readAsStringSync(),
-      ) as Map;
-      for (final art in HomeArt.values) {
-        await tester.pumpWidget(_home(art: art, action: () {}));
-        await tester.pumpAndSettle();
-        for (final (kind, asset) in [
-          ('home', art.homeAsset),
-          ('scan', art.scanAsset),
-        ]) {
-          final image = tester.widget<Image>(
-            find.byWidgetPredicate(
-              (widget) =>
-                  widget is Image &&
-                  widget.image is AssetImage &&
-                  (widget.image as AssetImage).assetName == asset,
-            ),
-          );
-          final position = (manifest[kind][art.name]['alignment'] as List)
-              .cast<num>();
-          expect(image.fit, BoxFit.cover);
-          expect(
-            image.alignment,
-            Alignment(position[0].toDouble(), position[1].toDouble()),
-          );
-        }
-      }
-    },
-  );
 }

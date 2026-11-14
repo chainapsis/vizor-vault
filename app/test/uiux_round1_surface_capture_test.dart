@@ -15,8 +15,6 @@ import 'package:vault/data/address_service.dart';
 import 'package:vault/data/app_appearance.dart';
 import 'package:vault/data/app_version_service.dart';
 import 'package:vault/data/connection_state_service.dart';
-import 'package:vault/data/home_art.dart';
-import 'package:vault/data/home_art_store.dart';
 import 'package:vault/data/linked_tex_review.dart';
 import 'package:vault/data/native_spend_review.dart';
 import 'package:vault/data/native_service.dart';
@@ -37,7 +35,6 @@ import 'package:vault/ui/account_screen.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_appearance_controller.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/home_art_controller.dart';
 import 'package:vault/ui/linked_tex_review_body.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/qr_frame_player.dart';
@@ -105,12 +102,6 @@ final _captureFilter = _captureFilterValue
     .toSet();
 
 String _catalogDartFile(String id) {
-  if (id.startsWith('home-art-picker-')) {
-    return 'app/lib/ui/home_image_picker.dart';
-  }
-  if (id.startsWith('home-art-') || id.startsWith('targeted-2085-home-art-')) {
-    return 'app/lib/ui/product_shell.dart';
-  }
   if (id == 'address-purpose-request-refusal') {
     return 'app/lib/ui/unified_scan_screen.dart';
   }
@@ -163,7 +154,8 @@ List<CaptureViewport> _selectCatalogViewports() {
     for (final viewport in _phoneViewports)
       if (_captureTheme == '' || viewport.brightness.name == _captureTheme)
         viewport,
-    if (!_canvasFinalCapture)
+    if (!_canvasFinalCapture ||
+        const bool.fromEnvironment('VAULT_CAPTURE_COMPACT'))
       for (final viewport in _denseViewports)
         if (_captureTheme == '' || viewport.brightness.name == _captureTheme)
           viewport,
@@ -198,18 +190,6 @@ final class _Names implements AccountDisplayNameStore {
   Future<void> clear() async {
     value = null;
   }
-}
-
-final class _CatalogHomeArtStore implements HomeArtStore {
-  _CatalogHomeArtStore(this.value);
-
-  HomeArt value;
-
-  @override
-  Future<HomeArt> read() async => value;
-
-  @override
-  Future<void> write(HomeArt next) async => value = next;
 }
 
 final class _CatalogAppearanceStore implements AppAppearanceStore {
@@ -1120,32 +1100,6 @@ void main() {
           );
     }
 
-    Future<Widget> homeArtFrame(
-      CaptureViewport viewport,
-      GlobalKey boundary,
-      HomeArt art, {
-      bool settings = false,
-    }) async {
-      final rig = await _rig();
-      if (settings) rig.app.selectSection(AppSection.settings);
-      final artController = HomeArtController(_CatalogHomeArtStore(art));
-      await artController.load();
-      expect(artController.value, art);
-      addTearDown(() {
-        artController.dispose();
-        rig.app.dispose();
-        rig.signer.dispose();
-      });
-      return _frame(
-        viewport,
-        boundary,
-        HomeArtScope(
-          controller: artController,
-          child: ProductShell(controller: rig.app),
-        ),
-      );
-    }
-
     for (final viewport in _catalogViewports) {
       await _selectCatalogNetwork(1);
       await capture('2084-opaque-zero-details', viewport, (boundary) async {
@@ -1255,35 +1209,36 @@ void main() {
         }, settle: false);
       }
       if (_canvasFinalCapture) {
-        for (final art in HomeArt.values) {
-          await capture(
-            'home-art-${art.name}',
-            viewport,
-            (boundary) => homeArtFrame(viewport, boundary, art),
-            settle: false,
-          );
-          await capture(
-            'home-art-picker-${art.name}',
-            viewport,
-            (boundary) => homeArtFrame(viewport, boundary, art, settings: true),
-            afterPump: () async {
-              final row = vaultControl('vault.settings.home_image');
-              await tester.scrollUntilVisible(row, 160);
-              await tester.tap(row);
-              await tester.pumpAndSettle();
-              expect(
-                find.bySemanticsLabel(
-                  ScreenCopy.homeArtPageLabel(
-                    ScreenCopy.homeArtNames[art.name]!,
-                    art.index + 1,
-                    HomeArt.values.length,
-                  ),
-                ),
-                findsOneWidget,
-              );
-            },
-          );
-        }
+        TestGesture? dialPress;
+        await capture(
+          'home-dial-pressed',
+          viewport,
+          (boundary) async {
+            final rig = await _rig();
+            addTearDown(() {
+              rig.app.dispose();
+              rig.signer.dispose();
+            });
+            return _frame(
+              viewport,
+              boundary,
+              ProductShell(controller: rig.app),
+            );
+          },
+          afterPump: () async {
+            dialPress = await tester.startGesture(
+              tester.getCenter(
+                vaultControl(VaultSemanticIds.actionScanRequest),
+              ),
+            );
+            await tester.pump(const Duration(milliseconds: 100));
+          },
+        );
+        // Unmount before releasing so a held-state capture cannot start scanning.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await dialPress?.cancel();
+      }
+      if (_canvasFinalCapture) {
         for (final origin in VaultSetupOrigin.values) {
           await capture('home-guidance-introduction-${origin.name}', viewport, (
             boundary,
@@ -2277,22 +2232,12 @@ void main() {
       }
     }
 
-    if (_canvasFinalCapture) {
-      await capture(
-        'targeted-2085-home-art-stamp-compact',
-        _denseViewports.first,
-        (boundary) =>
-            homeArtFrame(_denseViewports.first, boundary, HomeArt.stamp),
-        settle: false,
-      );
-    }
-
     if (_captureFilter.isNotEmpty) {
       expect(rendered.keys.toSet(), _captureFilter);
       for (final id in _captureFilter) {
-        final expectedViewports = id == 'targeted-2085-home-art-stamp-compact'
-            ? {_denseViewports.first.name}
-            : {for (final viewport in _catalogViewports) viewport.name};
+        final expectedViewports = {
+          for (final viewport in _catalogViewports) viewport.name,
+        };
         expect(
           rendered[id]!.keys.where((key) => key != 'details_sheets').toSet(),
           expectedViewports,
@@ -3236,29 +3181,8 @@ void main() {
     ]);
 
     if (_canvasFinalCapture) {
-      for (final art in HomeArt.values) {
-        entries.add(
-          shown(
-            'Home artwork',
-            entries.length + 1,
-            'home-art-${art.name}',
-            'Home with ${art.name} artwork and matching Scan request art',
-            'Home',
-            'Production HomeScreen with the acknowledged ${art.name} presentation preference.',
-          ),
-        );
-        entries.add(
-          shown(
-            'Home artwork',
-            entries.length + 1,
-            'home-art-picker-${art.name}',
-            'Home image picker centred on ${art.name}',
-            ScreenCopy.homeImage,
-            'Production Home image picker reached through Settings; ${art.index + 1} of ${HomeArt.values.length}.',
-          ),
-        );
-      }
       for (final id in const [
+        'home-dial-pressed',
         'home-guidance-introduction-created',
         'home-guidance-introduction-restored',
         'home-guidance-connection-warning',
@@ -3270,7 +3194,9 @@ void main() {
             'Home',
             entries.length + 1,
             id,
-            id.substring('home-guidance-'.length),
+            id.startsWith('home-guidance-')
+                ? id.substring('home-guidance-'.length)
+                : 'pressed',
             'Home',
             id == 'home-guidance-failure'
                 ? 'Production unified-scan failure guidance. This failure card alone has the dedicated close X; other Home guidance cards do not.'
@@ -3326,22 +3252,11 @@ void main() {
           },
       ],
       'counts': counts,
-      if (_canvasFinalCapture)
-        'targeted_2085': {
-          'source_manifest': 'reports/claude-vault-vizor-design-2026-10-29/home-art-final/manifest.json',
-          'changed_scan_ids': ['letter', 'ronin', 'warden', 'seer', 'stamp'],
-          'stamp_home': rendered['home-art-stamp'],
-          'stamp_picker': rendered['home-art-picker-stamp'],
-          'compact_home': rendered['targeted-2085-home-art-stamp-compact'],
-        },
       'entries': entries,
     });
     output.createSync(recursive: true);
     File('${output.path}/manifest.json').writeAsStringSync('$manifest\n');
-    expect(
-      entries.map((entry) => entry['flow']).toSet(),
-      hasLength(_canvasFinalCapture ? 15 : 14),
-    );
+    expect(entries.map((entry) => entry['flow']).toSet(), hasLength(14));
     expect(
       entries.every(
         (entry) =>

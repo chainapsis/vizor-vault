@@ -1,3 +1,5 @@
+import 'package:vault/ui/home_presentation.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -5,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_avatar.dart';
-import 'package:vault/data/home_art.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/app_appearance.dart';
 import 'package:vault/data/app_version_service.dart';
@@ -267,7 +268,10 @@ void main() {
             findsOneWidget,
           );
         }
-        if (viewport.textScale == 1 && scene != 'name' && scene != 'settings') {
+        if (viewport.textScale == 1 &&
+            scene != 'name' &&
+            scene != 'settings' &&
+            scene != 'restored-home') {
           for (final element in find.byType(Scrollable).evaluate()) {
             final state = (element as StatefulElement).state as ScrollableState;
             expect(
@@ -281,30 +285,22 @@ void main() {
           expect(find.text('Viewing access'), findsNothing);
           expect(find.byType(VaultZcashSeal), findsNothing);
           expect(findVaultIcon(VaultGlyph.shield), findsOneWidget);
-          expect(findVaultIcon(VaultGlyph.qrScan), findsOneWidget);
+          expect(
+            find.byWidgetPredicate(
+              (w) => w is CustomPaint && w.painter is HomeDialPainter,
+            ),
+            findsOneWidget,
+          );
         }
         if (scene == 'home' && viewport.textScale == 1) {
-          final artFinder = find.byWidgetPredicate(
-            (widget) =>
-                widget is Image &&
-                widget.image == AssetImage(HomeArt.letter.homeAsset),
-          );
-          expect(artFinder, findsOneWidget);
-          final art = tester.getRect(artFinder);
           final scan = tester.getRect(
             vaultControl(VaultSemanticIds.actionScanRequest),
           );
-          expect(
-            art,
-            tester.getRect(find.byKey(const ValueKey('home-artwork'))),
-          );
-          expect(art.bottom, lessThanOrEqualTo(scan.top));
-          expect(tester.widget<Image>(artFinder).fit, BoxFit.cover);
+          expect(scan.size, const Size.square(254));
           final panel = tester.getRect(
             find.byKey(const ValueKey('home-action-panel')),
           );
-          expect(panel.contains(scan.topLeft), isTrue);
-          expect(panel.contains(scan.bottomRight), isTrue);
+          expect(scan.bottom, lessThan(panel.top));
         }
         if (scene == 'removal') {
           expect(findVaultIcon(VaultGlyph.document), findsOneWidget);

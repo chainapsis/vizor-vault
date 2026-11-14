@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vault/data/home_art.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/design_tokens.dart';
 import 'package:vault/ui/vault_components.dart';
@@ -149,21 +148,18 @@ void main() {
 
   test('Welcome artwork and display font are locally bundled', () async {
     final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
-    expect(HomeArt.values.map((art) => art.name), [
-      'letter',
-      'ronin',
-      'dragon',
-      'warden',
-      'seer',
-      'stamp',
-    ]);
     expect(
       manifest.listAssets(),
       containsAll([
         'assets/artwork/welcome-seal.webp',
-        for (final art in HomeArt.values) ...[art.homeAsset, art.scanAsset],
         'assets/marks/vault-seal.webp',
       ]),
+    );
+    expect(
+      manifest.listAssets().where(
+        (asset) => asset.startsWith('assets/artwork/home'),
+      ),
+      isEmpty,
     );
     final font = await rootBundle.load('assets/fonts/YoungSerif-Regular.ttf');
     expect(font.getUint32(0), 0x00010000);

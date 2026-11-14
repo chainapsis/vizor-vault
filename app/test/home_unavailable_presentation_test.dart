@@ -84,7 +84,7 @@ void main() {
   for (final scale in [1.0, 2.0]) {
     for (final brightness in Brightness.values) {
       testWidgets(
-        'unavailable Home shows one status and bottom retry at $scale $brightness',
+        'unavailable Home shows one status and central dial retry at $scale $brightness',
         (tester) async {
           await host(tester, scale: scale, brightness: brightness);
           final home = find.byType(HomeScreen);
@@ -120,6 +120,13 @@ void main() {
             vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
             findsOneWidget,
           );
+          expect(
+            tester
+                .getRect(vaultControl(VaultSemanticIds.settingsRecheck))
+                .center
+                .dy,
+            scale == 1 ? 369 : 178,
+          );
           await tester.ensureVisible(
             vaultControl(VaultSemanticIds.settingsRecheck),
           );
@@ -127,10 +134,7 @@ void main() {
           final retry = vaultControl(VaultSemanticIds.settingsRecheck)
               .hitTestable();
           expect(retry, findsOneWidget);
-          expect(
-            tester.getRect(retry).center.dy,
-            greaterThan(tester.view.physicalSize.height * .75),
-          );
+          expect(tester.getSize(retry).width, scale == 1 ? 254 : 132);
           expect(tester.takeException(), isNull);
         },
       );
@@ -148,16 +152,16 @@ void main() {
       await tester.tap(retry);
       await tester.pump();
       expect(tester.getRect(retry), rect);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(
         tester
-            .widget<VaultButton>(
+            .widget<HomeDialButton>(
               find
-                  .ancestor(of: retry, matching: find.byType(VaultButton))
+                  .ancestor(of: retry, matching: find.byType(HomeDialButton))
                   .first,
             )
-            .loading,
-        isTrue,
+            .onTap,
+        isNull,
       );
       context.selected = WalletContextKind.base;
       read.complete(

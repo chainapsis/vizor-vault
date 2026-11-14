@@ -11,14 +11,14 @@ void main() {
     const channel = MethodChannel('com.chainapsis.seal/native');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      channel,
-      (call) async => switch (call.method) {
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return switch (call.method) {
         'appAppearanceRead' => {'version': 1, 'theme': 'system'},
-        'vaultHomeImageRead' => {'version': 1, 'homeImage': 'letter'},
         _ => throw MissingPluginException(call.method),
-      },
-    );
+      };
+    });
     final priorFramework = FlutterError.onError;
     final priorDispatcher = PlatformDispatcher.instance.onError;
     final priorPresenter = FlutterError.presentError;
@@ -26,6 +26,8 @@ void main() {
     try {
       FlutterError.presentError = errors.add;
       await tester.runAsync(app.main);
+      expect(calls, isNot(contains('vaultHomeImageRead')));
+      expect(calls, isNot(contains('vaultHomeImageWrite')));
       expect(FlutterError.onError, isNot(same(priorFramework)));
       expect(PlatformDispatcher.instance.onError, isNot(same(priorDispatcher)));
       final details = FlutterErrorDetails(

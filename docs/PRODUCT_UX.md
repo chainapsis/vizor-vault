@@ -54,7 +54,9 @@ attended testing rather than a formal release claim.
 
 ## Presentation
 
-The current presentation follows the Vizor ink direction in [DESIGN.md](../DESIGN.md): locally bundled Young Serif for display headings, Geist for interface text and Geist Mono for full addresses and exact amounts. Welcome uses the approved dark seal scene with “Vizor Vault” and “Your Zcash, under seal.” Home uses the approved dark signing hero and the selected account’s actual metadata. The Welcome/Home illustrations and seal app icon are user-approved final assets. The clickable wireframe predates this system; its route/state map is historical. Current actions, deliberate approval and request flow follow DESIGN.md; transaction admission follows CORE_TRANSACTION_CONTRACT.md.
+The current presentation follows the Vizor ink direction in [DESIGN.md](../DESIGN.md): locally bundled Young Serif for display headings, Geist for interface text and Geist Mono for full addresses and exact amounts. Welcome uses the approved dark seal scene with “Vizor Vault” and “Your Zcash, under seal.” Home uses the vector signing dial and the selected account’s actual metadata. The Welcome illustration and seal app icon are user-approved final assets. The clickable wireframe predates this system; its route/state map is historical. Current actions, deliberate approval and request flow follow DESIGN.md; transaction admission follows CORE_TRANSACTION_CONTRACT.md.
+
+Home has one vector dial as its Scan request action, an actual-network label, existing priority guidance and two lower tiles; it has no artwork picker or second scan bar. Appearance contains Theme only.
 
 First-run Home leads with **Connect a wallet app**; the connected signing flow keeps **Scan request**. Account export and address verification remain deliberate tasks. Payment review follows Vizor's amount, recipient, message and fee rows, with verified signer-only facts separated as DESIGN.md specifies. TEX's historical connected funding-to-payment rail remains a separate lower-priority study.
 

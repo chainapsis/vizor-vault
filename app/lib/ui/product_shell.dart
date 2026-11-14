@@ -12,7 +12,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 
 import '../data/account_avatar.dart';
-import '../data/home_art.dart';
 import '../data/capability.dart';
 import '../data/connection_state_service.dart';
 import '../data/app_version_service.dart';
@@ -30,8 +29,6 @@ import 'app_appearance_controller.dart';
 import 'app_appearance_sheet.dart';
 import 'connection_state_controller.dart';
 import 'app_theme.dart';
-import 'home_art_controller.dart';
-import 'home_image_picker.dart';
 import 'home_presentation.dart';
 import 'qr_camera.dart';
 import 'request_phase.dart';
@@ -1358,24 +1355,12 @@ class MainShell extends StatelessWidget {
 }
 
 class HomeScreen extends StatelessWidget {
-  const HomeScreen({
-    super.key,
-    required this.controller,
-    this.connectionState,
-    this.artOverride,
-    this.preview = false,
-  });
+  const HomeScreen({super.key, required this.controller, this.connectionState});
   final AppController controller;
   final ConnectionStateController? connectionState;
-  final HomeArt? artOverride;
-  final bool preview;
 
   @override
   Widget build(BuildContext context) {
-    final art =
-        artOverride ??
-        HomeArtScope.maybeOf(context)?.value ??
-        HomeArt.defaultValue;
     final home = ListenableBuilder(
       listenable: Listenable.merge([controller, connectionState]),
       builder: (context, _) {
@@ -1408,8 +1393,6 @@ class HomeScreen extends StatelessWidget {
             !controller.homeAccessUnavailable &&
             controller.hasViewingContext;
         return HomePresentation(
-          art: art,
-          busy: controller.busy,
           header: _header(context),
           network: HomeNetworkChip(
             label: signerNetworkState.signerNetworkLabel,
@@ -1434,8 +1417,7 @@ class HomeScreen extends StatelessWidget {
           ),
           scan: controller.homeAccessUnavailable
               ? _CheckWalletButton(controller: controller)
-              : HomeScanPictureButton(
-                  art: art,
+              : HomeDialButton(
                   label: ShellCopy.scanRequest,
                   identifier: VaultSemanticIds.actionScanRequest,
                   onTap: enabled ? controller.openUnifiedScan : null,
@@ -1443,11 +1425,6 @@ class HomeScreen extends StatelessWidget {
         );
       },
     );
-    if (preview) {
-      return ExcludeFocus(
-        child: IgnorePointer(child: ExcludeSemantics(child: home)),
-      );
-    }
     return Semantics(
       identifier: VaultSemanticIds.screenHome,
       container: true,
@@ -1745,23 +1722,14 @@ class _CheckWalletButtonState extends State<_CheckWalletButton> {
   }
 
   @override
-  Widget build(BuildContext context) => Theme(
-    data: Theme.of(context).copyWith(
-      filledButtonTheme: FilledButtonThemeData(
-        style: Theme.of(context).filledButtonTheme.style?.copyWith(
-          minimumSize: const WidgetStatePropertyAll(Size.fromHeight(96)),
-          shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          ),
-        ),
-      ),
-    ),
-    child: VaultButton(
-      label: ShellCopy.checkWallet,
-      semanticsIdentifier: VaultSemanticIds.settingsRecheck,
-      loading: _checking || widget.controller.inventoryBusy,
-      onPressed: widget.controller.busy ? null : _check,
-    ),
+  Widget build(BuildContext context) => HomeDialButton(
+    label: ShellCopy.checkWallet,
+    identifier: VaultSemanticIds.settingsRecheck,
+    checkWallet: true,
+    onTap:
+        _checking || widget.controller.busy || widget.controller.inventoryBusy
+        ? null
+        : _check,
   );
 }
 
@@ -1778,55 +1746,6 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  Widget _homeImageRow(BuildContext context) {
-    final artController = HomeArtScope.maybeOf(context);
-    final art = artController?.value ?? HomeArt.defaultValue;
-    return VaultListRow(
-      label: ScreenCopy.homeImage,
-      semanticsValue: ScreenCopy.homeArtNames[art.name],
-      semanticsIdentifier: 'vault.settings.home_image',
-      showChevron: true,
-      trailing: ExcludeSemantics(
-        child: Padding(
-          padding: const EdgeInsets.only(right: 4),
-          child: Container(
-            width: 24,
-            height: 32,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: Theme.of(context).dividerColor),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Image.asset(
-              art.homeAsset,
-              fit: BoxFit.cover,
-              alignment: Alignment(0, art.homeAlignmentY),
-            ),
-          ),
-        ),
-      ),
-      onTap:
-          controller.busy ||
-              controller.accountNames.busy ||
-              artController == null ||
-              artController.busy
-          ? null
-          : () => Navigator.of(context).push<void>(
-              MaterialPageRoute(
-                builder: (_) => HomeImagePicker(
-                  controller: artController,
-                  previewBuilder: (previewContext, selected) => HomeScreen(
-                    controller: controller,
-                    connectionState: widget.connectionState,
-                    artOverride: selected,
-                    preview: true,
-                  ),
-                ),
-              ),
-            ),
-    );
-  }
-
   bool _editingName = false;
   bool _editingAvatar = false;
   _SettingsVisuals? _idleVisuals;
@@ -2435,7 +2354,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ? null
                         : () => showAppAppearanceSheet(context, appearance),
                   ),
-                  _homeImageRow(context),
                 ]),
               _group(context, ShellCopy.protection, [
                 // The revised protection label/explanation awaits copy approval.

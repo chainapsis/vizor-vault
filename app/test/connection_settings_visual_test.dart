@@ -193,7 +193,7 @@ void main() {
         } else {
           expect(find.text('Scan request'), findsOneWidget);
           expect(
-            vaultControlAncestor<HomeScanPictureButton>(
+            vaultControlAncestor<HomeDialButton>(
               VaultSemanticIds.actionScanRequest,
             ),
             findsOneWidget,

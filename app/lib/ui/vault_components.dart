@@ -931,59 +931,6 @@ class _SealPainter extends CustomPainter {
       seal != old.seal || onSeal != old.onSeal;
 }
 
-/// The distant landscape that rests beneath Home's controls. It is shown only
-/// at ordinary text sizes on tall viewports and never under a control.
-class VaultHorizonBand extends StatelessWidget {
-  const VaultHorizonBand({required this.height, super.key});
-  final double height;
-
-  /// Hidden at 1.3x text and above or below 640 logical points of height.
-  static bool allowed(BuildContext context) {
-    final media = MediaQuery.of(context);
-    return media.textScaler.scale(14) < 14 * 1.3 && media.size.height >= 640;
-  }
-
-  /// At most 22% of the viewport height.
-  static double maxHeight(BuildContext context) =>
-      MediaQuery.sizeOf(context).height * 0.22;
-
-  @override
-  Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return ExcludeSemantics(
-      child: IgnorePointer(
-        child: SizedBox(
-          height: height,
-          width: double.infinity,
-          child: ShaderMask(
-            blendMode: BlendMode.dstIn,
-            shaderCallback: (bounds) => const LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Colors.transparent,
-                Colors.black,
-                Colors.black,
-                Colors.transparent,
-              ],
-              stops: [0, 0.46, 0.8, 1],
-            ).createShader(bounds),
-            child: Image.asset(
-              dark
-                  ? 'assets/artwork/home-horizon-night.webp'
-                  : 'assets/artwork/home-horizon-paper.webp',
-              fit: BoxFit.cover,
-              alignment: const Alignment(-0.2, 0.2),
-              excludeFromSemantics: true,
-              gaplessPlayback: true,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 enum VaultDirection { fromWalletApp, toWalletApp }
 
 /// Names which way a QR surface hands data, without naming a specific app.

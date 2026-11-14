@@ -19,15 +19,11 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/artwork/home/
     - assets/marks/vault-seal.webp
     - assets/artwork/welcome-seal.webp
-    - assets/artwork/home-ink.webp
     - assets/fonts/YoungSerif-OFL.txt
     - assets/artwork/welcome-paper.webp
     - assets/artwork/welcome-night.webp
-    - assets/artwork/home-horizon-paper.webp
-    - assets/artwork/home-horizon-night.webp
     - assets/artwork/profile-avatars/
     - assets/marks/zcash-seal.webp
   fonts:

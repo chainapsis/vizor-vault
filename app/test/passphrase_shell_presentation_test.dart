@@ -107,6 +107,20 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('compact hidden wallet header remains clear of the dial', (
+    tester,
+  ) async {
+    tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+    tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
+    await tester.runAsync(app.openPassphraseWallet);
+    await host(tester, scale: 2);
+    final badge = tester.getRect(find.byType(PassphraseWalletBadge));
+    final dial = tester.getRect(vaultControl(VaultSemanticIds.actionScanRequest));
+    expect(dial.top, greaterThanOrEqualTo(badge.bottom + 12));
+  });
+
   for (final scale in [1.0, 2.0]) {
     for (final brightness in Brightness.values) {
       testWidgets(

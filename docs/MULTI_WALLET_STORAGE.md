@@ -513,8 +513,9 @@ requires an exact full Lock before re-entry. Duplicate epochs are ignored.
 Unconfirmed Lock is a retryable local fence, not evidence of damaged storage.
 
 Name, avatar and setup provenance belong to the selected encrypted slot. Theme,
-Home image, Experimental one-time verification and QR auto-close remain app-wide
-preferences. Network choice is process-local and survives selected-wallet Lock;
+Experimental one-time verification and QR auto-close remain app-wide preferences.
+The retired Home image preference is no longer read, migrated or deleted.
+Network choice is process-local and survives selected-wallet Lock;
 only a cold process starts on Mainnet. It is neither slot metadata nor a QR-supplied value.
 
 ## Fresh selected-wallet authorization

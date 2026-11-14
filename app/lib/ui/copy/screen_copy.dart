@@ -6,19 +6,6 @@ import '../review_presentation.dart' show reviewAddressGroups;
 /// Keep protocol identifiers, diagnostic codes, asset paths, and internal
 /// bindings at their point of use; this catalog owns display copy only.
 abstract final class ScreenCopy {
-  static const homeImage = 'Home image';
-  static const homeImageSaveFailed =
-      'Home image could not be saved. Try again.';
-  static String homeArtPageLabel(String name, int index, int count) =>
-      '$name, $index of $count';
-  static const homeArtNames = <String, String>{
-    'letter': 'Sealed letter at dawn',
-    'ronin': 'Ronin in the snow',
-    'dragon': 'Dragon guarding the hoard',
-    'warden': 'Warden with the book',
-    'seer': 'Seer at the crystal ball',
-    'stamp': 'Knight sealing the letter',
-  };
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address verification';
   static const settingOff = 'Off';

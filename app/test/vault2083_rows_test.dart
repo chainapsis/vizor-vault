@@ -140,11 +140,7 @@ void main() {
     testWidgets('settings labels and values retain alignment $width/$scale', (
       tester,
     ) async {
-      const values = {
-        'Network': 'Testnet',
-        'Theme': 'Use device settings',
-        'Home image': 'Letter',
-      };
+      const values = {'Network': 'Testnet', 'Theme': 'Use device settings'};
       await tester.pumpWidget(
         rowsHost(
           Column(
