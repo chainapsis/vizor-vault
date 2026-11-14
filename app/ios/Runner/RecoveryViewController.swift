@@ -741,6 +741,7 @@ final class IOSRecoveryViewController: UIViewController {
     _ session: IOSRecoverySession,
     resumesPasscode: Bool = false
   ) -> UIView {
+    idle.endSecret(owner: secretWakeOwner)
     let heading = addBackTaskHeading(IOSNativeCopy.restoreWallet) {
       if resumesPasscode {
         self.showingPasscodeWalletStart = false
@@ -753,6 +754,7 @@ final class IOSRecoveryViewController: UIViewController {
       } else {
         self.mutate {
           try session.showRestoredWords()
+          self.idle.beginSecret(owner: self.secretWakeOwner)
           try self.render()
           self.scroll.setContentOffset(.zero, animated: false)
         }
@@ -863,10 +865,7 @@ final class IOSRecoveryViewController: UIViewController {
       column.addArrangedSubview(input)
       let help = addText(IOSNativeCopy.walletStartHeightHelp, size: 14)
       help.textColor = IOSRecoveryStyle.secondary
-      DispatchQueue.main.async { [weak self, weak input] in
-        guard self?.session === session, self?.closed == false else { return }
-        _ = input?.becomeFirstResponder()
-      }
+      _ = input.becomeFirstResponder()
     }
     updateChoices()
     return heading
@@ -1478,6 +1477,11 @@ final class IOSWalletStartChoiceControl: UIControl {
       accessibilityValue = isSelected ? IOSNativeCopy.checked : IOSNativeCopy.unchecked
     }
   }
+  override var isEnabled: Bool {
+    didSet {
+      titleLabel.textColor = isEnabled ? IOSRecoveryStyle.heading : IOSRecoveryStyle.secondary
+    }
+  }
 
   init(title: String, identifier: String) {
     super.init(frame: .zero)
@@ -1508,6 +1512,7 @@ final class IOSWalletStartChoiceControl: UIControl {
   }
   required init?(coder: NSCoder) { nil }
   override func accessibilityActivate() -> Bool {
+    guard isEnabled else { return false }
     sendActions(for: .touchUpInside)
     return true
   }
@@ -1628,9 +1633,10 @@ final class IOSWalletStartMonthPicker: UIPickerView, UIPickerViewDataSource, UIP
 }
 
 final class IOSWalletStartHeightField: UIStackView, UITextFieldDelegate {
-  private let field = IOSPrivateTextField()
+  private let field = IOSWalletStartHeightTextField()
   var changed: ((String) -> Bool)?
   override var canBecomeFirstResponder: Bool { field.canBecomeFirstResponder }
+  override var isFirstResponder: Bool { field.isFirstResponder }
   override func becomeFirstResponder() -> Bool { field.becomeFirstResponder() }
   override func resignFirstResponder() -> Bool { field.resignFirstResponder() }
 
@@ -1644,10 +1650,11 @@ final class IOSWalletStartHeightField: UIStackView, UITextFieldDelegate {
     let label = IOSNativeTextLabel(size: 13, lineHeight: 18)
     label.text = IOSNativeCopy.walletStartBlockHeight; label.textColor = IOSRecoveryStyle.secondary
     field.text = text; field.delegate = self; field.keyboardType = .numberPad
+    field.accessibilityLabel = IOSNativeCopy.walletStartBlockHeight
     field.font = IOSRecoveryStyle.valueFont(22, compatibleWith: traitCollection)
     field.textColor = IOSRecoveryStyle.heading; field.tintColor = IOSRecoveryStyle.heading
     field.adjustsFontForContentSizeCategory = true
-    field.textContentType = .oneTimeCode; field.autocorrectionType = .no
+    field.textContentType = nil; field.autocorrectionType = .no
     field.addTarget(self, action: #selector(valueChanged), for: .editingChanged)
     addArrangedSubview(label); addArrangedSubview(field)
   }
@@ -1663,6 +1670,15 @@ final class IOSWalletStartHeightField: UIStackView, UITextFieldDelegate {
     super.traitCollectionDidChange(previousTraitCollection)
     layer.borderColor = IOSRecoveryStyle.heading.resolvedColor(with: traitCollection).cgColor
     field.font = IOSRecoveryStyle.valueFont(22, compatibleWith: traitCollection)
+  }
+}
+
+final class IOSWalletStartHeightTextField: IOSPrivateTextField {
+  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    let blocked = [#selector(copy(_:)), NSSelectorFromString("share:"),
+      NSSelectorFromString("_share:"), NSSelectorFromString("lookup:"),
+      NSSelectorFromString("_lookup:")]
+    return blocked.contains(action) ? false : super.canPerformAction(action, withSender: sender)
   }
 }
 

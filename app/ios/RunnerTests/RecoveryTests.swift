@@ -3053,6 +3053,12 @@ final class RecoveryTests: XCTestCase {
         .compactMap { ($0 as? UILabel)?.text }.contains(IOSNativeCopy.walletStartHeightHelp))
       let height = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
         .compactMap { $0 as? UITextField }.first)
+      XCTAssertNil(height.textContentType)
+      XCTAssertEqual(height.accessibilityLabel, IOSNativeCopy.walletStartBlockHeight)
+      XCTAssertFalse(height.canPerformAction(#selector(UITextField.copy(_:)), withSender: nil))
+      XCTAssertFalse(height.canPerformAction(NSSelectorFromString("share:"), withSender: nil))
+      RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+      XCTAssertTrue(height.isFirstResponder)
       height.text = "419200"; height.sendActions(for: .editingChanged)
       let continueButton = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
         .compactMap { $0 as? UIButton }
@@ -3110,6 +3116,7 @@ final class RecoveryTests: XCTestCase {
         .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartMonth })
       XCTAssertFalse(month.isEnabled)
       XCTAssertFalse(month.isSelected)
+      XCTAssertFalse(month.accessibilityActivate())
     }
     onMain { ui?.controller.close() }
     wait(for: [done], timeout: 8)
@@ -3504,6 +3511,40 @@ extension RecoveryTests {
 
 
 extension RecoveryTests {
+  func testInitialWalletStartReleasesWakeAndBackReacquiresIt() throws {
+    let shown = expectation(description: "restore shown")
+    let done = expectation(description: "background interruption drained")
+    var disabled = false
+    var ui: NativeRecoveryTestUI!
+    try onMain {
+      let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
+      ui = try NativeRecoveryTestUI(IOSRecoveryViewController(
+        testMode: .restore, committer: ManualRecoveryCommitter(), capture: { .safe }, idle: idle
+      ) { result in
+        self.assertFailure(result, .recoveryInterrupted)
+        done.fulfill()
+      }, shown: { shown.fulfill() })
+    }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      for _ in 0..<23 { try ui.enter("abandon") }
+      try ui.enter("art")
+      XCTAssertTrue(disabled)
+      try ui.click(IOSNativeCopy.restoreWallet)
+      XCTAssertFalse(disabled)
+      let back = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? UIButton }
+        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartBack })
+      back.sendActions(for: .touchUpInside)
+      XCTAssertTrue(disabled)
+      try ui.click(IOSNativeCopy.restoreWallet)
+      XCTAssertFalse(disabled)
+      ui.controller.interrupt()
+    }
+    wait(for: [done], timeout: 8)
+    onMain { ui.window.isHidden = true }
+  }
+
   func testRestorePasscodeBackReturnsToWalletStartChoiceBeforeResumingSameDeadline() throws {
     let shown = expectation(description: "restore shown")
     let done = expectation(description: "explicit close drained")
