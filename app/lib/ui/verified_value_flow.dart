@@ -532,35 +532,70 @@ class VerifiedRecipient extends StatelessWidget {
                       ScreenCopy.recipientPool,
                       output.poolLabel!,
                     ),
-              child: VaultFactRow(
-                label: ScreenCopy.recipientOf(index + 1, count),
-                labelChild: Semantics(
-                  key: ValueKey('verified-value-output-summary-$index'),
-                  identifier: VaultSemanticIds.reviewOutputSummary(outputIndex),
-                  label: ScreenCopy.amountSemantics(
-                    ScreenCopy.recipientOf(index + 1, count),
-                    formatZat(output.amountZat),
-                  ),
-                  excludeSemantics: true,
-                  child: Text(
-                    [
-                      ScreenCopy.recipientOf(index + 1, count),
-                      ?output.poolLabel,
-                    ].join(' · '),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      fontSize: 14,
-                      height: 20 / 14,
-                      color: context.secondaryText,
+              child: LayoutBuilder(
+                builder: (context, bounds) {
+                  final style = VaultType.value.copyWith(fontSize: 15);
+                  final label = Semantics(
+                    key: ValueKey('verified-value-output-summary-$index'),
+                    identifier: VaultSemanticIds.reviewOutputSummary(
+                      outputIndex,
                     ),
-                  ),
-                ),
-                valueChild: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: VaultAmountText(
+                    label: ScreenCopy.amountSemantics(
+                      ScreenCopy.recipientOf(index + 1, count),
+                      formatZat(output.amountZat),
+                    ),
+                    excludeSemantics: true,
+                    child: Text(
+                      [
+                        ScreenCopy.recipientOf(index + 1, count),
+                        ?output.poolLabel,
+                      ].join(' · '),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontSize: 14,
+                        height: 20 / 14,
+                        color: context.secondaryText,
+                      ),
+                    ),
+                  );
+                  final amount = VaultAmountText(
                     output.amountZat,
-                    style: VaultType.value.copyWith(fontSize: 15),
-                  ),
-                ),
+                    style: style,
+                  );
+                  // A long amount at larger text does not fit beside its
+                  // label. Stack it instead of clipping or shrinking it.
+                  final painter = TextPainter(
+                    text: TextSpan(
+                      style: DefaultTextStyle.of(context).style
+                          .merge(style)
+                          .copyWith(
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                      children: vaultAmountSpans(context, output.amountZat),
+                    ),
+                    textDirection: Directionality.of(context),
+                    textScaler: MediaQuery.textScalerOf(context),
+                    maxLines: 1,
+                  )..layout();
+                  final fits = painter.width <= bounds.maxWidth * .6;
+                  painter.dispose();
+                  if (!fits && !VaultFactRow.stacks(context, bounds.maxWidth)) {
+                    return MergeSemantics(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          label,
+                          const SizedBox(height: VaultSpacing.xxs),
+                          amount,
+                        ],
+                      ),
+                    );
+                  }
+                  return VaultFactRow(
+                    label: ScreenCopy.recipientOf(index + 1, count),
+                    labelChild: label,
+                    valueChild: amount,
+                  );
+                },
               ),
             ),
             if (output.addressKind == SpendAddressKind.tex)

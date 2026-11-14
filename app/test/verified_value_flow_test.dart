@@ -430,6 +430,92 @@ void main() {
     );
     expect(find.bySemanticsLabel('Raw memo bytes, $rawHex'), findsNothing);
   });
+
+  for (final scale in [1.0, 1.3, 1.4]) {
+    testWidgets(
+      'recipient card shows the whole amount and unit at 375 wide, text $scale',
+      (tester) async {
+        tester.view.physicalSize = const Size(375, 800);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: const Scaffold(
+              body: Padding(
+                padding: EdgeInsets.all(16),
+                child: VerifiedRecipient(
+                  output: VerifiedValueOutput(
+                    ownership: VerifiedOutputOwnership.recipient,
+                    amountZat: 123456789012,
+                    poolLabel: 'Unified address',
+                  ),
+                  index: 1,
+                  count: 3,
+                  compact: false,
+                  asCard: true,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final card = tester.getRect(
+          find.byKey(const ValueKey('verified-recipient-card-1')),
+        );
+        final amount = tester.getRect(
+          find.descendant(
+            of: find.byType(VaultAmountText),
+            matching: find.byType(RichText),
+          ),
+        );
+        expect(amount.right, lessThanOrEqualTo(card.right - 16 + .5));
+        expect(amount.left, greaterThanOrEqualTo(card.left + 16 - .5));
+        final label = tester.getRect(
+          find.byKey(const ValueKey('verified-value-output-summary-1')),
+        );
+        if (scale == 1.0) {
+          expect(amount.top, lessThan(label.bottom), reason: 'Fits beside.');
+        } else {
+          expect(
+            amount.top,
+            greaterThanOrEqualTo(label.bottom),
+            reason: 'Too long to sit beside its label, so it stacks.',
+          );
+        }
+        expect(
+          tester
+              .getSize(
+                find.descendant(
+                  of: find.byType(VaultAmountText),
+                  matching: find.byType(FittedBox),
+                ),
+              )
+              .height,
+          tester
+              .renderObject<RenderBox>(
+                find.descendant(
+                  of: find.byType(VaultAmountText),
+                  matching: find.byType(RichText),
+                ),
+              )
+              .size
+              .height,
+          reason: 'The amount keeps the reader\'s text size.',
+        );
+        expect(
+          tester
+              .stateList<ScrollableState>(find.byType(Scrollable))
+              .where((state) => state.position.axis == Axis.horizontal),
+          isEmpty,
+          reason: 'No part of the amount is reachable only by a hidden scroll.',
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }
 
 Future<void> pump(
