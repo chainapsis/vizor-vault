@@ -112,6 +112,9 @@ class HomePresentation extends StatelessWidget {
           );
           final heroHeight = scanTop + 132 + 6 + scaler.scale(18) + 44;
           return ScrollAffordance(
+            // The top edge scrolls over the dark hero, where a ground-colored
+            // fade would show as haze; only the panel edge below fades.
+            topFadeHeight: 0,
             builder: (scroll) => ListView(
               key: const ValueKey('home-compact-scroll'),
               controller: scroll,

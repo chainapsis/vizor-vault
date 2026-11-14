@@ -152,6 +152,34 @@ void main() {
     );
   }
 
+  testWidgets(
+    'compact Home never fades its dark hero toward the light ground',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(_home(logicalSize: const Size(320, 568)));
+      await tester.pumpAndSettle();
+      final scroll = find.byKey(const ValueKey('home-compact-scroll'));
+      await tester.drag(scroll, const Offset(0, -80));
+      await tester.pumpAndSettle();
+      expect(
+        tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels,
+        greaterThan(24),
+      );
+      final topFade = find.byKey(const ValueKey('scroll-top-fade'));
+      expect(
+        topFade.evaluate().isEmpty || tester.getSize(topFade).height == 0,
+        isTrue,
+        reason: 'A ground-colored fade over the hero reads as white haze.',
+      );
+      await tester.drag(scroll, const Offset(0, 80));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsOneWidget);
+    },
+  );
+
   testWidgets('long guidance keeps the dial fixed and its action reachable', (
     tester,
   ) async {
