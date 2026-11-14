@@ -1636,7 +1636,7 @@ class HomeScreen extends StatelessWidget {
       return HomeGuidanceCard(
         kind: 'connection',
         icon: VaultGlyph.warning,
-        iconColor: AppColors.warning,
+        warning: true,
         identifier: VaultSemanticIds.connectionSettingsOpen,
         onTap: connectionState!.openSettings,
         message: warning,

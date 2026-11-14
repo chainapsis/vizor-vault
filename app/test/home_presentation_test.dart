@@ -154,6 +154,68 @@ void main() {
     );
   }
 
+  for (final size in const [Size(390, 844), Size(320, 568)]) {
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        'a warning card keeps a legible warning mark at ${size.width} $brightness',
+        (tester) async {
+          tester.view.physicalSize = size;
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          await tester.pumpWidget(
+            _home(
+              brightness: brightness,
+              logicalSize: size,
+              guidance: const HomeGuidanceCard(
+                icon: VaultGlyph.warning,
+                warning: true,
+                message: 'Turn off Wi-Fi.',
+                kind: 'connection',
+              ),
+            ),
+          );
+          final card = find.byKey(const ValueKey('home-guidance-connection'));
+          final surface =
+              (tester
+                          .widget<DecoratedBox>(
+                            find
+                                .descendant(
+                                  of: card,
+                                  matching: find.byType(DecoratedBox),
+                                )
+                                .first,
+                          )
+                          .decoration
+                      as BoxDecoration)
+                  .color!;
+          final mark = tester
+              .widget<VaultIcon>(
+                find.descendant(of: card, matching: find.byType(VaultIcon)),
+              )
+              .color!;
+          final a = mark.computeLuminance() + .05;
+          final b = surface.computeLuminance() + .05;
+          expect(
+            a > b ? a / b : b / a,
+            greaterThanOrEqualTo(3),
+            reason: 'The mark is what tells this card from ordinary guidance.',
+          );
+          expect(
+            mark,
+            isNot(
+              tester
+                  .renderObject<RenderParagraph>(find.text('Turn off Wi-Fi.'))
+                  .text
+                  .style!
+                  .color,
+            ),
+          );
+        },
+      );
+    }
+  }
+
   testWidgets(
     'compact Home never fades its dark hero toward the light ground',
     (tester) async {
@@ -674,7 +736,7 @@ void main() {
           kind: 'connection',
           identifier: 'connection',
           icon: VaultGlyph.warning,
-          iconColor: const Color(0xFFD7B481),
+          warning: true,
           message: 'Airplane Mode is off. Wi-Fi is on.',
           onTap: () => calls++,
           actions: const [Text('Open connection settings')],

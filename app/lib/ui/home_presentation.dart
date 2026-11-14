@@ -591,7 +591,7 @@ class HomeGuidanceCard extends StatefulWidget {
     super.key,
     required this.icon,
     required this.message,
-    this.iconColor,
+    this.warning = false,
     this.onTap,
     this.identifier,
     this.title,
@@ -600,7 +600,9 @@ class HomeGuidanceCard extends StatefulWidget {
     required this.kind,
   });
   final VaultGlyph icon;
-  final Color? iconColor;
+
+  /// Draws the icon in the warning ink that is legible on the card's surface.
+  final bool warning;
   final VoidCallback? onTap;
   final String? identifier;
   final String message, kind;
@@ -658,7 +660,11 @@ class _HomeGuidanceCardState extends State<HomeGuidanceCard> {
                   child: VaultIcon(
                     widget.icon,
                     size: 20,
-                    color: widget.iconColor ?? foreground,
+                    color: !widget.warning
+                        ? foreground
+                        : onPanel
+                        ? context.warningMark
+                        : AppColors.warning,
                   ),
                 ),
                 const SizedBox(width: 12),
