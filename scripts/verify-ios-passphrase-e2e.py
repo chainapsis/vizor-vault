@@ -631,11 +631,11 @@ def verify_fresh_hidden_response(response, output, verifier_inputs):
 
 def verify_native_display(value):
     if not isinstance(value, dict) or set(value) != {
-            "ok", "kind", "protocolVersion", "network", "accountIndex", "frames"}:
+            "ok", "kind", "protocolVersion", "network", "accountIndex", "frames", "walletStartHeight"}:
         raise RuntimeError("Invalid selected-account native display manifest")
     if value["ok"] is not True or value["kind"] != "account" \
-            or value["protocolVersion"] != 1 or value["network"] != "testnet" \
-            or value["accountIndex"] != 0:
+            or value["protocolVersion"] != 2 or value["network"] != "testnet" \
+            or value["accountIndex"] != 0 or value["walletStartHeight"] is not None:
         raise RuntimeError("Selected-account native display metadata changed")
     frames = value["frames"]
     if not isinstance(frames, list) or len(frames) != EXPECTED_ACCOUNT_FRAME_COUNT:

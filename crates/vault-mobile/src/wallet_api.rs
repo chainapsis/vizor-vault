@@ -1086,6 +1086,24 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     expire_pending(Instant::now())?;
     match command {
         17 | 18 => addition_entry(command, f),
+        19 => {
+            if f[6].len() != 8
+                || f.iter()
+                    .enumerate()
+                    .any(|(index, field)| index != 6 && !field.is_empty())
+            {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            let height = selection::wallet_start_preview(f[6])?.map(u32::to_be_bytes);
+            Ok(response(
+                OK,
+                0,
+                EMPTY_TOKEN,
+                &[],
+                &[],
+                height.as_ref().map_or(&[], |bytes| bytes.as_slice()),
+            ))
+        }
         0 => {
             let root = RootRecord::generate()?;
             Ok(response(
@@ -2565,6 +2583,21 @@ mod tests {
                 assert_eq!(
                     &presentation.extra[146..154],
                     call(15, [&[]; 8]).extra.as_slice()
+                );
+                let session = call(15, [&[]; 8]).extra;
+                let preview = call(19, [&[], &[], &[], &[], &[], &[], &session, &[]]);
+                assert_eq!(preview.code, OK);
+                assert_eq!(preview.extra.as_slice(), 419200u32.to_be_bytes());
+                assert!(preview.doc.is_empty() && preview.counter.is_empty());
+                let mut stale = session.clone();
+                stale[0] ^= 1;
+                assert_eq!(
+                    call(19, [&[], &[], &[], &[], &[], &[], &stale, &[]]).code,
+                    STALE
+                );
+                assert_eq!(
+                    call(19, [&[1], &[], &[], &[], &[], &[], &session, &[]]).code,
+                    INVALID
                 );
                 let words = crate::vault_custody_words(draft.lease);
                 assert_ne!(

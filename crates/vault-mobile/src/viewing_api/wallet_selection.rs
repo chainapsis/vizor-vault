@@ -586,6 +586,20 @@ pub(crate) fn presentation() -> Result<Zeroizing<[u8; 154]>, MultiWalletError> {
     Ok(bytes)
 }
 
+/// A read-only preview, fenced to the same base selection as presentation().
+/// It cannot open a record, reserve a PIN attempt, or change custody.
+pub(crate) fn wallet_start_preview(expected: &[u8]) -> Result<Option<u32>, MultiWalletError> {
+    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    if expected != owner.wallet_epoch.to_le_bytes()
+        || selection_mutation_pending(&owner)
+        || owner.active_hidden.is_some()
+        || owner.wallet.is_none()
+    {
+        return Err(MultiWalletError::StaleSelection);
+    }
+    Ok(selected_wallet_start_height(&owner))
+}
+
 /// A process-local selection session, not a wallet identifier. Hidden viewing contexts
 /// share the selected slot but never permit presentation mutation.
 pub(crate) fn session() -> Result<[u8; 8], MultiWalletError> {

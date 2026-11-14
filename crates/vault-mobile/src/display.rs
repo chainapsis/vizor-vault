@@ -20,8 +20,9 @@ use vault_protocol::{
 use zeroize::{Zeroize, Zeroizing};
 
 // Presentation JSON is a local native/Dart contract, independent of the
-// versionless QR body. Keep its existing protocolVersion property unchanged.
+// versionless QR body. Only the account receipt advances to schema 2 here.
 const NATIVE_DISPLAY_SCHEMA_VERSION: u8 = 1;
+const ACCOUNT_DISPLAY_SCHEMA_VERSION: u8 = 2;
 
 pub(super) const MAX_ACCOUNT_BYTES: usize = 2 * 1024;
 #[cfg(test)]
@@ -44,6 +45,7 @@ struct AccountDisplay {
     protocol_version: u8,
     network: &'static str,
     account_index: u32,
+    wallet_start_height: Option<u32>,
     frames: Vec<QrFrame>,
 }
 
@@ -166,12 +168,13 @@ fn account_message_display(
     let display = AccountDisplay {
         ok: true,
         kind: "account",
-        protocol_version: NATIVE_DISPLAY_SCHEMA_VERSION,
+        protocol_version: ACCOUNT_DISPLAY_SCHEMA_VERSION,
         network: match selected_network() {
             NetworkId::Mainnet => "mainnet",
             NetworkId::Testnet => "testnet",
         },
         account_index: account.account_index,
+        wallet_start_height: account.wallet_start_height,
         frames,
     };
     bounded_output(&display)
@@ -706,6 +709,9 @@ mod tests {
         assert!(display.len() <= MAX_DISPLAY_BYTES);
         let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
         assert_eq!(value["kind"], "account");
+        assert_eq!(value["protocolVersion"], 2);
+        assert!(value.get("walletStartHeight").is_some());
+        assert!(value["walletStartHeight"].is_null());
         assert_eq!(
             value["network"],
             match selected_network() {
@@ -777,6 +783,43 @@ mod tests {
             account_qr_frames(&maximum),
             Err(StableError::TransportLimit)
         ));
+    }
+
+    #[test]
+    fn wallet_start_hints_fit_the_existing_single_account_plate() {
+        let _guard = crate::global_c_abi_test_guard();
+        let mut words = [0u16; WORD_COUNT];
+        words[23] = 102;
+        let material = VaultDraft::restore_for_network(&words, NetworkId::Mainnet)
+            .unwrap()
+            .complete_restore()
+            .unwrap();
+        for height in [
+            None,
+            Some(419200),
+            Some(1643200),
+            Some(3493200),
+            Some(u32::MAX),
+        ] {
+            let account = material
+                .account_export()
+                .unwrap()
+                .with_wallet_start_height(height)
+                .unwrap();
+            let message = Message::AccountExport(account);
+            let frames = account_qr_frames(&message).unwrap();
+            assert_eq!(frames.len(), 1);
+            assert!(frames[0].size <= MAX_SIDE);
+            if let Some(output) = std::env::var_os("VAULT_WALLET_START_DISPLAY_DIRECTORY") {
+                let bytes = message.encode().unwrap();
+                let value = account_display(&hex::encode(&bytes)).unwrap();
+                let stem = height.map_or_else(|| "none".to_owned(), |v| v.to_string());
+                let output = std::path::PathBuf::from(output);
+                std::fs::create_dir_all(&output).unwrap();
+                std::fs::write(output.join(format!("{stem}.json")), value).unwrap();
+                std::fs::write(output.join(format!("{stem}.cbor")), bytes).unwrap();
+            }
+        }
     }
 
     #[test]

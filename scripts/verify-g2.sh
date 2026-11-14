@@ -28,6 +28,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   python3 scripts/test-verify-ios-intake-budgets.py
   python3 scripts/test-verify-android-byte-boundaries.py
   python3 scripts/test-verify-ios-byte-boundaries.py
+  python3 scripts/test_generate_wallet_start_table.py
   cargo fmt --all -- --check
   cargo test --locked -p vault-mobile
   cargo test --locked -p vault-core --features native-vault

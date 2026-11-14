@@ -545,7 +545,8 @@ print(f"test result: ok. {{passed}} passed; 0 failed; 0 ignored; 0 measured; 99 
         value = {
             "ok": True,
             "kind": "account",
-            "protocolVersion": 1,
+            "protocolVersion": 2,
+            "walletStartHeight": None,
             "network": "testnet",
             "accountIndex": 0,
             "frames": [frame, frame],
@@ -560,7 +561,8 @@ print(f"test result: ok. {{passed}} passed; 0 failed; 0 ignored; 0 measured; 99 
         value = {
             "ok": True,
             "kind": "account",
-            "protocolVersion": 1,
+            "protocolVersion": 2,
+            "walletStartHeight": None,
             "network": "testnet",
             "accountIndex": 0,
             "frames": [frame, frame],

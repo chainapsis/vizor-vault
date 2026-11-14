@@ -137,6 +137,8 @@ fn export_message(
         ExportKind::Account => Message::AccountExport(
             identity
                 .account_export()
+                .map_err(|_| VaultNativeStatus::BindingMismatch)?
+                .with_wallet_start_height(viewing.wallet_start_height())
                 .map_err(|_| VaultNativeStatus::BindingMismatch)?,
         ),
     })
@@ -313,6 +315,184 @@ mod tests {
                 .collect::<Vec<_>>(),
         );
         draft.confirm(&answers).unwrap()
+    }
+
+    fn select_wallet_start(
+        origin: vault_core::multi_wallet::SetupOrigin,
+        month: Option<&str>,
+        start: vault_core::multi_wallet::WalletStart,
+    ) {
+        use crate::viewing_api::wallet_selection as selection;
+        use vault_core::multi_wallet::*;
+        let root = RootRecord::generate().unwrap();
+        let mut document = VaultDocument::empty(&root).unwrap();
+        let clock = Clock {
+            boot: [1; 16],
+            milliseconds: 0,
+        };
+        let mut budget = AttemptBudget::fresh(root.store_id(), clock);
+        let mut plain = WalletPlaintext::from_material(material(102), "Public fixture", 0).unwrap();
+        plain.set_setup(origin, month).unwrap();
+        plain.set_wallet_start(start).unwrap();
+        let pin = Passcode::from_digits(b"123456").unwrap();
+        let reserved = budget.begin(AttemptKind::Duplicate, clock, &root).unwrap();
+        let persisted = reserved.checkpoint().to_vec();
+        let mut attempt = budget.acknowledge_reserved(reserved, &persisted).unwrap();
+        document.add(&pin, plain, &mut attempt).unwrap();
+        budget.complete(attempt, clock).unwrap();
+        let write = document.prepare_write(&root).unwrap();
+        let stored = write.bytes().to_vec();
+        let committed = write.acknowledge(&stored).unwrap();
+        let reserved = budget.begin(AttemptKind::Unlock, clock, &root).unwrap();
+        let persisted = reserved.checkpoint().to_vec();
+        let mut attempt = budget.acknowledge_reserved(reserved, &persisted).unwrap();
+        let opened = document.unlock(&pin, &mut attempt).unwrap();
+        budget.complete(attempt, clock).unwrap();
+        let switch = selection::begin_switch().unwrap();
+        assert_eq!(
+            selection::commit_switch(switch, opened, &committed),
+            VaultNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn selected_wallet_start_is_bound_to_the_actual_account_receipt() {
+        use vault_core::multi_wallet::{SetupOrigin::*, WalletStart};
+        let _guard = crate::global_c_abi_test_guard();
+        for (origin, month, start, expected) in [
+            (Created, Some("2026-11"), WalletStart::None, Some(3493200)),
+            (
+                Restored,
+                Some("2026-11"),
+                WalletStart::Month(202205),
+                Some(1643200),
+            ),
+            (
+                Restored,
+                Some("2026-11"),
+                WalletStart::Height(419200),
+                Some(419200),
+            ),
+            (Restored, Some("2026-11"), WalletStart::None, None),
+            (Unknown, None, WalletStart::None, None),
+        ] {
+            select_wallet_start(origin, month, start);
+            let Message::AccountExport(base) = decode(ACCOUNT_EXPORT_KIND) else {
+                panic!("account")
+            };
+            assert_eq!(base.wallet_start_height, expected);
+            let bytes = Message::AccountExport(base).encode().unwrap();
+            let display = crate::display::account_display(&hex::encode(&bytes)).unwrap();
+            let receipt: serde_json::Value = serde_json::from_slice(&display).unwrap();
+            assert_eq!(receipt["walletStartHeight"], serde_json::json!(expected));
+            assert_eq!(receipt["protocolVersion"], 2);
+            assert_eq!(receipt["frames"].as_array().unwrap().len(), 1);
+            let payload = material(102).protected_payload().unwrap();
+            open_hidden(
+                payload.as_slice(),
+                b"public hidden fixture",
+                b"public hidden fixture",
+            );
+            let Message::AccountExport(hidden) = decode(ACCOUNT_EXPORT_KIND) else {
+                panic!("account")
+            };
+            assert_eq!(hidden.wallet_start_height, None);
+            assert_eq!(
+                crate::viewing_api::wallet_selection::lock(),
+                VaultNativeStatus::Ok
+            );
+        }
+    }
+
+    #[test]
+    fn wallet_start_never_leaks_to_testnet_hidden_or_a_retired_selection() {
+        use crate::viewing_api::wallet_selection as selection;
+        use vault_core::multi_wallet::{SetupOrigin::*, WalletStart};
+        let _guard = crate::global_c_abi_test_guard();
+        for (origin, month, start) in [
+            (Created, Some("2026-11"), WalletStart::None),
+            (Restored, Some("2026-11"), WalletStart::Month(202205)),
+            (Restored, Some("2026-11"), WalletStart::Height(u32::MAX)),
+            (Restored, Some("2026-11"), WalletStart::None),
+            (Unknown, None, WalletStart::None),
+        ] {
+            select_wallet_start(origin, month, start);
+            let payload = material(102).protected_payload().unwrap();
+            if selected_network() != NetworkId::Testnet {
+                let generation = [1u8; 32];
+                // SAFETY: All fixture buffers remain live for each bounded call.
+                assert_eq!(
+                    unsafe { crate::vault_network_bind_current(generation.as_ptr(), 32) },
+                    VaultNativeStatus::Ok
+                );
+                let switch =
+                    unsafe { crate::vault_network_switch_begin(2, generation.as_ptr(), 32) };
+                assert_eq!(switch.status, VaultNativeStatus::Ok);
+                assert_eq!(
+                    unsafe {
+                        crate::vault_network_switch_prepare(
+                            switch.token,
+                            payload.as_ptr(),
+                            payload.len(),
+                        )
+                    },
+                    VaultNativeStatus::Ok
+                );
+                assert_eq!(
+                    crate::vault_network_switch_commit(switch.token),
+                    VaultNativeStatus::Ok
+                );
+            }
+            assert_eq!(selected_network(), NetworkId::Testnet);
+            let Message::AccountExport(account) = decode(1) else {
+                panic!("account")
+            };
+            assert_eq!(account.wallet_start_height, None);
+            let session = selection::session().unwrap();
+            assert_eq!(selection::wallet_start_preview(&session).unwrap(), None);
+            // Product custody remains a Mainnet record after selecting Testnet.
+            let mut words = [0u16; vault_core::native_vault::WORD_COUNT];
+            words[23] = 102;
+            let payload = VaultDraft::restore_for_network(&words, NetworkId::Mainnet)
+                .unwrap()
+                .complete_restore()
+                .unwrap()
+                .protected_payload()
+                .unwrap();
+            open_hidden(
+                payload.as_slice(),
+                b"public hidden fixture",
+                b"public hidden fixture",
+            );
+            let Message::AccountExport(account) = decode(1) else {
+                panic!("hidden")
+            };
+            assert_eq!(account.wallet_start_height, None);
+            assert!(selection::wallet_start_preview(&session).is_err());
+            assert_eq!(selection::lock(), VaultNativeStatus::Ok);
+        }
+    }
+
+    #[test]
+    fn captured_wallet_start_does_not_survive_selection_retirement() {
+        use vault_core::multi_wallet::{SetupOrigin, WalletStart};
+        let _guard = crate::global_c_abi_test_guard();
+        select_wallet_start(
+            SetupOrigin::Restored,
+            Some("2026-11"),
+            WalletStart::Height(419200),
+        );
+        let intent = [0x71; 32];
+        // SAFETY: This immutable public intent remains readable for the call.
+        let started = unsafe { vault_custody_export_begin(1, intent.as_ptr(), intent.len()) };
+        assert_eq!(started.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            crate::viewing_api::wallet_selection::lock(),
+            VaultNativeStatus::Ok
+        );
+        let late = vault_custody_export_finish(started.lease);
+        assert_ne!(late.status, VaultNativeStatus::Ok);
+        assert!(late.response.data.is_null());
     }
 
     fn copied(result: VaultNativeFinishResult) -> Zeroizing<Vec<u8>> {
