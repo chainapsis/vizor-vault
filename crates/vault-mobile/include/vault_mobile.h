@@ -142,17 +142,23 @@ typedef struct VaultNativeFinishResult {
  * 8 validate root/document,9 finish checked add,10 cancel exact authority,
  * 11 selected presentation cache,12 fresh-root presentation write,13 selection binding,
  * 14 stage draft addition (consume original draft only after exact durable ACK),
- * 15 selected session epoch.
+ * 15 selected session epoch,16 capacity,17 transfer setup authority,18 claim setup,
+ * 19 selected wallet-start height preview.
  * Command 8 optionally validates counter field 2 with clock field 5 before reconciliation.
  * Outcome: 0 ok,1 mismatch,2 unavailable PIN,3 full,4 delay,5 storage,6 stale,
  * 7 pending (never user success),8 invalid input. Free with vault_mobile_free.
  * Kind: 1 unlock,3 old PIN,4 new PIN,5 selected-wallet delete,6 check new PIN.
- * Command 9 field 7: optional setup origin byte (0/1/2) plus YYYY-MM bytes.
+ * Command 9 field 7: absent on the raw-material test path, or the same exact
+ * 13-byte setup metadata as command 14.
  * Command 14: root,document,counter,answers6-or-empty,draft-token32,empty,
- * checked-addition-token32,origin(1 created/dice or2 restored)+optional YYYY-MM.
+ * checked-addition-token32,origin(1 created/dice or 2 restored)+YYYY-MM[7]+
+ * wallet-start-kind[1]+value[4] BE (exactly 13 bytes). Explicit choice is restored only.
  * Creation uses14, not a consuming material export before durable write.
- * Command 11 extra: slot plaintext bytes 32..173 (141 bytes, no entropy),
- * followed by the selected session epoch (8-byte little-endian; total 149).
+ * Command 11 extra: slot plaintext bytes 32..178 (146 bytes, no entropy),
+ * followed by the selected session epoch (8-byte little-endian; total 154).
+ * Relative byte 141 is start kind; 142..146 is its BE u32; 146..154 is session.
+ * Command 19: only field 6=session8; OK extra is empty or a 4-byte BE height.
+ * No token, document, checkpoint, protected read or PIN reservation is produced.
  * Command 12 field 6 must equal the editor-captured selected session epoch.
  * Command 15: selected session epoch only (8-byte little-endian); no input fields.
  * These process-local epochs are not wallet IDs and do not survive Lock/reopen.

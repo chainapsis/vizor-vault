@@ -398,7 +398,7 @@ privacy limit, not a promise of complete heap or stack erasure. These fields
 are excluded from Dart review and never become a new spending-key authority.
 
 
-The native presentation store may retain non-secret setup guidance: whether this installation created or restored the current vault, and the native device's local `YYYY-MM` at successful setup. The record is bound to the same random presentation generation as the local account name and is removed with the vault. It is not a wallet birthday, protocol field, signing authority or custody-health signal. Missing historical data and a failed optional write remain unknown and cannot block otherwise valid custody, signing or recovery. Corrupt or generation-mismatched data is unavailable and must not be guessed from other dates.
+The encrypted selected slot retains setup origin/local `YYYY-MM` and an optional restored-wallet start choice. The setup month is not the original restored wallet's birthday. Rust resolves only the selected base/Mainnet slot into optional account key 22, using the same network, activation, viewing generation and retirement fences as its one-use viewing disclosure. No protected record or seed read is added. Hidden contexts never inherit the base month/height; Testnet omits the key. Metadata lookup failure is not stored unknown, and Dart reuses month text only when its selected session/network and preview height match the actual QR receipt. Birthday data is private wallet data: no production logs, diagnostics, analytics, or unprotected preference copies.
 
 Account QR export requires an explicit reveal action explaining that the intended Vizor receives viewing capability and that the offline signer cannot revoke a copied UFVK. Show the minimum account data needed for compatibility; do not add stable device identifiers or remote attestation services by default. Camera frames and QR decoding stay on-device, with no runtime model download or cloud decoder. Audit the final Flutter, Rust, and native dependency graphs for telemetry and networking; an SDK's platform name alone is neither evidence of network use nor an exemption from inspection.
 
@@ -602,3 +602,31 @@ user-facing copy was incorporated.
   Only the output constraint was adopted, not the firmware's UART substitution
   technique. Debug reporting remains available; this does not cover all upstream
   native crash machinery, OS-managed buffers or a compromised process.
+
+
+### Referenced wallet-start design and accepted limits
+
+- Meaning only from [ZIP 316, viewing-key birthday height](https://zips.z.cash/zip-0316#viewing-key-birthday-height-metadata)
+  and [zcash/zips PR #1402](https://github.com/zcash/zips/pull/1402): the first
+  scan block is a hint the consumer may move earlier. No external code, prose,
+  or UFVK 0xC0 encoding is copied. Our slot uses a big-endian u32 and the
+  versionless account map uses informational CBOR key 22, outside identity/hash.
+- [ZIP 205](https://zips.z.cash/zip-0205#sapling-deployment) supplies Mainnet's
+  Sapling floor 419200; [the official Sapling date](https://z.cash/upgrade/sapling/)
+  and [ZIP 252](https://zips.z.cash/zip-0252) /
+  [official NU5 date](https://z.cash/upgrade/nu5/) independently anchor the table.
+  The generator uses pinned public sparse header times, strict UTC month-start
+  minus seven days, and no extrapolation after monthly entry 2026-10 (3493200).
+  Both October and November 2018 need the Sapling floor and do not claim a full
+  seven-day margin. Earlier private-query transparent history remains a consumer
+  limitation, not something this table discovers.
+- A wrong future creation clock can still place a capped creation month after
+  the real first receipt. The cap limits extrapolation; it does not attest the
+  original date or independently establish a live chain tip. A too-late direct
+  height can miss funds. The consumer still asks for confirmation or an earlier
+  value. Stored/displayed months are not silently rewritten by the cap.
+- Old readers accept zero-tail slots but cannot open a slot that contains the
+  new explicit start kind/value. Other old-format slots under distinct PINs
+  remain readable; mixed-document rewrites on an old app are not verified.
+  There is no downgrade build or migration in this unit. Preserve recovery words
+  rather than treating QR-decoder compatibility as storage compatibility.

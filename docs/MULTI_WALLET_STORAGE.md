@@ -126,7 +126,9 @@ delete, PIN change and presentation rewrite, but not on an ordinary unlock.
 | 164 | 1 | Setup origin: 0 unknown, 1 created, 2 restored |
 | 165 | 1 | Month present: 0 or 1 |
 | 166 | 7 | Optional ASCII `YYYY-MM`; zero when absent |
-| 173 | 83 | Zero reserved bytes |
+| 173 | 1 | Wallet start kind: 0 none, 1 month, 2 block height |
+| 174 | 4 | Big-endian u32: 0 for none, YYYYMM for month, exact height otherwise |
+| 178 | 78 | Zero reserved bytes |
 
 Plaintext is constructed only from already confirmed/restored `VaultMaterial`.
 It is not serialized through Dart. Its conversion back to material is explicit
@@ -543,3 +545,46 @@ or one reviewed continuation round (including voting), regardless of the number
 of PCZT members in that reviewed action. No OS credential handoff exception
 survives. Mere inactive presentation conceals secrets; actual background or phone
 lock retires setup and selected material under the existing cleanup rules.
+
+
+## Wallet-start selection and native metadata
+
+After Rust validates a restored 24-word draft, its existing native recovery
+window asks for unknown (the default), month/year, or a block height. Creation
+and dice retain their existing creation month and skip this question. The
+choice belongs to that exact draft until durable publication. Back shows the
+same read-only words; editing aborts only that draft, preserving the already
+active setup ticket. PIN Back clears PIN input and returns to the choice using
+the same committer and original deadline. Cancel, background, unsafe capture
+and process death discard both draft and choice through the existing drain.
+The sequence remains command 17 -> 18 -> choice -> kind-6 duplicate reservation
+-> command 14 -> exact durable ACK. The choice itself reserves no PIN attempt.
+
+Command 14 field 7 is exactly 13 bytes: origin (1), ASCII setup `YYYY-MM` (7),
+start kind (1), big-endian value (4). There is no old-length command fallback.
+The month selected for first use is distinct from the local setup month.
+Explicit choices require restored origin; a selected month must be canonical,
+at least 2018-10, and no later than the native local month on Continue and the
+supplied setup month at Rust's write boundary. Heights are ASCII digits up to
+10 characters, normalized only by parsing leading zeroes, in 419200..=u32::MAX.
+An invalid choice disables Continue without introducing unapproved error copy.
+If the device month precedes 2018-10, the month option is disabled. Stored
+months are not revalidated against a later device clock.
+
+The entropy-free presentation is 146 bytes, followed by the 8-byte little-endian
+selection session: 154 total. Relative offsets 141 and 142..146 hold the start
+kind/value, and 146..154 is the session. Native command 19 is a read-only
+preview: field 6 is exactly that 8-byte session, every other field is empty.
+It returns only an optional 4-byte big-endian height in extra, with no token,
+document, or checkpoint. Lock, hidden context, mutation, and a different
+selection reject the preview. It neither retrieves root/seed nor spends a PIN
+attempt. The native `vaultSetupMetadataRead` channel uses local version 2 and
+exactly `version,network,origin,month,startKind,startValue,effectiveHeight,session`.
+Hidden contexts return null base metadata and session. Unknown historical
+origin/month remain distinct from a failed read.
+
+Old zero-tail slots read as no explicit start. Rename, avatar and PIN changes
+preserve the five new bytes. Old readers reject a matching slot with a new
+nonzero choice; a different old-format slot under a different PIN remains
+readable. That test does not claim an old app can safely rewrite a whole
+mixed-format document. There is no downgrade build or migration in this unit.

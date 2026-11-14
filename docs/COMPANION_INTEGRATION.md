@@ -414,7 +414,7 @@ a hostile OS replacing descriptors or controlling the process.
 
 The integration base is `857c047c6bb7de47f41025e7b8f47ab950b73bb4`. Account storage, native ordinary ownership and the dedicated application path enforce the following contract. Ordinary two-app software execution passes separately; expanded application and physical acceptance remain outstanding:
 
-- PoC `AccountExport` carries network, account index, seed fingerprint, UFVK and account commitment, but no birthday height. Vizor hardware account import requires a birthday. The initial pairing design reuses Vizor's birthday selection after account QR import; automatic birthday import requires an explicit protocol revision. Host input cannot expand signer capabilities.
+- PoC `AccountExport` carries network, account index, seed fingerprint, UFVK and account commitment, plus optional informational Mainnet wallet-start key 22. This hint is outside account identity/hash. Vizor confirms the supplied block-height number or asks for manual input when absent; host input cannot expand signer capabilities.
 - Dart/Rust signer kinds distinguish Keystone, Ledger, Offline and unavailable. Offline uses the distinct key source `vizor.hardware.offline.v1`. An explicit unknown source remains hardware/unavailable; only an absent native source identifies software. Legacy backfill accepts only Keystone/Ledger and never overwrites an explicit source.
 - Persist the canonical current account envelope and commitment with the account in one Rust DB transaction. Recompute the commitment from authoritative DB network/index/UFVK during bootstrap; missing or inconsistent metadata leaves that account unavailable. Deletion removes the metadata in the account's deletion transaction. Secure-store UI metadata cannot widen signer capabilities.
 - Desktop/mobile ordinary send uses a distinct offline-signer payload and lifecycle. It does not reuse Keystone's incompatible application wire format.
@@ -427,7 +427,7 @@ The decoder checks the exact current seven-element canonical v1 account array,
 real network-specific UFVK decoding/re-encoding and independently recomputed
 commitment. No capability word is parsed or stored. The fingerprint is untrusted
 derivation metadata outside the account commitment; neither the commitment nor
-QR framing authenticates a peer. No birthday is inferred.
+QR framing authenticates a peer. No birthday is inferred when key 22 is absent; a present hint is user-confirmed import metadata.
 
 The current kind-9 Connect payload is exactly
 `[1, 9, nested_kind_1_bytes]`. Its nested account export carries the canonical
@@ -563,3 +563,20 @@ The private companion must carry tests for:
 6. A physical release-build QR round trip and named test-chain submission with independent confirmation after custody, signing and distribution acceptance are available.
 
 Synthetic adapter tests may progress before mobile custody. They do not establish physical camera usability, real account pairing, native authorization or test-chain acceptance. Integration changes remain private regardless of whether the software tests pass.
+
+
+### Selected wallet-start handoff
+
+Vault stores a restored unknown/month/height choice in its encrypted slot and
+resolves selected Mainnet base-wallet months using its pinned offline table.
+Created wallets use their saved creation month with the same table cap. Testnet
+and passphrase contexts omit the hint. Native account display schema 2 reports
+the actual optional key-22 height; local setup channel v2 is advisory and bound
+to the exact selected session. These local schemas are not QR versions.
+
+The approved consumer handoff says Vizor shows a received height in its existing
+Block height input and lets the user confirm or move earlier. Vault's month is
+not reconstructed there. Older QR decoders ignoring key 22 still require manual
+selection. This unit does not import a Companion vendor pin, modify its FRB or
+integration pairing authority, or claim new consumer/device acceptance; Claude
+hands reviewed consumer commits across that boundary separately.

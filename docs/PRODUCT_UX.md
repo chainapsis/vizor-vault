@@ -72,7 +72,7 @@ Reviewer controls, capability labels and simulated native events sit outside the
 | App entry | Native six-digit selected-wallet entry and lifecycle retirement | Public occupancy chooses Welcome or native entry, never Home authority. Confirmed entry installs the selected viewing identity; actual background/Lock requires entry again. Signing and phrase viewing retain fresh OS-protected intents; consented account QR uses only that selected viewing identity. No biometric alternative | LCK-01 |
 | Home, Security | Account summary, operating status, recovery entry | Locked/empty storage shells, account-reveal entry and deliberate phrase-viewing warning implemented. Native viewing connected on both platforms | HOME-01, SEC-01 |
 | Account export | UFVK reveal warning and account QR | Connected viewing-only native export after consent and slide, with no additional OS prompt, and bounded Flutter QR; Android synthetic-custody app lane and independent pixel decoding. Private companion iOS native import and locked restart verified with public synthetic input; physical camera acceptance pending | ACC-01, ACC-02 |
-| Birthday handoff | Start height for Vizor scanning | Vizor owns date/height selection during import. Vault's local creation/restoration guidance is not a chain-height attestation | ACC-02 |
+| Birthday handoff | Start height for Vizor scanning | Vault optionally shares a selected Mainnet start height; Vizor asks the user to confirm or move it earlier during import. It is not a chain-height attestation | ACC-02 |
 | Receive check | Local ownership of a scanned address | Keyless native scan, stopped-camera verification against paired Orchard/transparent viewing data and a full-original-address result; complete ownership, change, incomplete coverage, mismatch, unsupported and network outcomes remain distinct. Synthetic-custody app evidence; physical camera/authentication pending | RCV-01 |
 | Camera and scan | Permission, bounded multi-part scan, scan errors | Implemented (software; no physical acceptance) | SCN-01, SCN-02 |
 | Ordinary review | Immutable review, memo inspection, discard | Native-derived ordinary review connected to Flutter with complete values, safe memo text/bytes and exact discard; synthetic-custody app lanes on both platforms | REV-01, REV-03 |
@@ -283,7 +283,7 @@ The current single-request schema, singular external-output review, mobile owner
 
 - D1: Production batch authorization and response protocol, including independent batches versus linked TEX plans.
 - D2: Production detail-open gates; the walkthrough requires every independent item and both TEX steps to be opened.
-- D3: Vizor owns birthday entry; local creation/restoration guidance on the signer does not replace the original account-history date.
+- D3: Vault shares an optional Mainnet wallet-start hint in account key 22; Vizor still confirms the imported block-height value. Unknown, Testnet and passphrase contexts use manual guidance.
 - D4 (resolved): Android automatically uses measured StrongBox, otherwise separately measured TEE. No profile choice is shown. Software, unknown/unverified protection and Android 11 or earlier are rejected; physical acceptance remains open.
 - D5: Current multi-wallet entry uses a six-digit slot passcode and lifecycle retirement. Signing and phrase viewing retain fresh per-access native protection. Physical authentication and privacy acceptance remain pending. The wireframe unlock cover is reference material.
 - D6: Whether denial or cancel keeps the review session or requires a rescan.
@@ -301,3 +301,24 @@ Recovery entry pins the active word above a numbered 24-word grid and keeps loca
 ### Name and profile image
 
 Name and Profile image open the shared Settings bottom sheet. Edits stay in a local draft until Save succeeds; Cancel, Close or Back keeps the saved value. Use Account 0 updates only the name draft, and Save applies it. Profile image offers fifteen bundled choices with IDs `01`–`15`, with no image import. The base wallet shares its choice across Mainnet and Testnet. A passphrase wallet uses the default image and cannot select a base-wallet image. Home and Settings render only an acknowledged choice; a rejected public metadata record stays unavailable until the user explicitly chooses and saves a current image. Profile metadata never enters a QR payload.
+
+
+### Restored wallet start and Connect
+
+Restore collects wallet start inside native recovery after the 24-word check
+and before PIN setup. Unknown is the default; month/year and a bounded exact
+block height are alternatives. Create/dice continue to use their saved creation
+month. This changes neither signing admission nor PIN attempt accounting.
+
+For Mainnet base wallets, Connect uses the actual account QR receipt as the
+height authority. A matching selected-session/network preview permits a created
+or selected month plus `Shared as block {height}`. Direct height, failed preview,
+and mismatched preview use `Wallet start: block {height} or earlier` when the
+receipt carries a height. Unknown/Testnet/hidden retain their existing manual
+copy, without claiming a height was shared. Heights are ungrouped decimal.
+
+How to connect groups steps by phone: other phone (choose Vault), this phone
+(show QR), other phone (confirm account/network, then confirm wallet start).
+The existing earlier-date footnote remains. A supplied value appears in Vizor
+as a block-height number, not a reconstructed calendar date. No extra two-phone
+page or scan-confirmation gate is added.

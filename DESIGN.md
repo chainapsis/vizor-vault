@@ -281,6 +281,26 @@ Appearance adds Home image as its last row with24×32/r6 thumbnail and a full-ro
 
 ## Multi-wallet entry and completion
 
+
+Restore keeps wallet-start entry inside the existing native recovery window,
+after the verified 24-word check and before Set/Confirm PIN. Default unknown,
+month/year and exact block height use the approved BD restore boards and copy.
+Back shows the same read-only words; editing invalidates the exact old draft
+and its choice while preserving setup admission. PIN Back returns to this
+choice within the original committer/deadline. Create/dice skip the new step.
+The same-window 140 ms body change and A8 native covers/first-frame/rendered ACK
+apply; concealment, ownership and cleanup never wait for motion. Month is
+disabled when the device has no valid month at or after 2018-10. Invalid input
+keeps Continue disabled without adding new copy.
+
+Connect follows the approved D57 phone groups and order: choose Vault on the
+other phone, show QR on this phone, confirm account/network on the other phone,
+then confirm the supplied wallet start (or existing manual guidance if absent).
+A matching actual QR receipt permits month plus `Shared as block {height}`;
+otherwise a present height uses the approved numeric line. These secondary
+lines wrap at large text without ellipsizing the number. The existing plate,
+quiet zone, timer, and private-page transition contracts remain unchanged.
+
 Use the approved native six-digit keypad for an occupied store; an empty store
 keeps Welcome without an unlock action. The locked keypad has no setup link or
 route. Adding a wallet is available only from an opened wallet through Settings

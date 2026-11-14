@@ -362,7 +362,7 @@ The exact presentation object has eight keys: `ok:true`, `kind:"account"`, `prot
 | Typed presentation JSON | 96 KiB |
 | Original reveal lifetime, including native preparation and publication | Untimed by default; 120 seconds when automatic closing is ON |
 
-The display uses error-correction level M, black square modules on white and an explicit four-module quiet zone. It cycles every 500 ms and offers pause/play, next frame and hide. There is no decorative QR styling, clipboard or share action. It shows full account commitment and seed fingerprint; it does not add a hardware identity or birthday. Hiding cannot revoke a copied viewing key. Native expiry/privacy cover, hidden-frame acknowledgement and owned-buffer cleanup remain mandatory even when animation is paused.
+The display uses error-correction level M, black square modules on white and an explicit four-module quiet zone. It cycles every 500 ms and offers pause/play, next frame and hide. There is no decorative QR styling, clipboard or share action. It shows full account commitment and seed fingerprint; it does not add a hardware identity; optional Mainnet wallet-start key 22 is informational and does not change the account identity. Hiding cannot revoke a copied viewing key. Native expiry/privacy cover, hidden-frame acknowledgement and owned-buffer cleanup remain mandatory even when animation is paused.
 
 `python3 scripts/verify-account-qr.py` regenerates the public synthetic account frames, checks the frozen Dart-test presentation against Rust, captures actual Flutter QR pixels at three display widths, decodes those pixels independently with macOS Vision and reassembles the decoded fragments through the bounded host receiver. Success requires exact byte equality with the original canonical public account CBOR. Reports are ignored local artifacts and distinguish pixel decoding from physical camera usability and companion import. The fixture is test-only and is not a production account or runtime asset.
 
@@ -465,3 +465,21 @@ physical display, custody, authentication or signing. Its results cannot choose
 a supported phone profile or waive phone-to-phone measurements. It does not
 alter product limits or timers, select another transport, or enable Private
 migration, denomination splitting or dependent-operation admission.
+
+
+### Wallet-start informational account field
+
+The versionless `vv-account` map may include key 22, a Mainnet u32 scan-start
+hint at or above 419200. It is absent for restored unknown, Testnet and hidden
+wallet contexts. Created/selected months resolve in Rust once at disclosure
+admission from the same selected identity/network/activation generation; Lock
+or a context/network change prevents late publication. No seed or protected
+record is newly accessed. The existing no-key vectors and account commitment
+are unchanged; older decoders may ignore key 22.
+
+Only the account native display receipt advances to local schema 2, with nullable
+`walletStartHeight` copied from the actual decoded export. Response display
+schemas remain 1. Dart never decodes UFVK/CBOR to infer a birthday and never
+claims a preview was shared when it does not match the receipt. Public native
+fixtures exercise absent, floor, selected-month, table-cap and u32::MAX hints;
+all fit the existing one-frame account plate at the existing module limit.
