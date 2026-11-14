@@ -152,7 +152,23 @@ void main() {
       await tester.tap(retry);
       await tester.pump();
       expect(tester.getRect(retry), rect);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(
+        find.descendant(
+          of: retry,
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Opacity>(
+              find.descendant(of: retry, matching: find.byType(Opacity)).first,
+            )
+            .opacity,
+        1,
+        reason: 'A pending check is in progress, not unavailable.',
+      );
+      expect(find.text('Check wallet'), findsOneWidget);
       expect(
         tester
             .widget<HomeDialButton>(

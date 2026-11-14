@@ -329,10 +329,14 @@ class HomeDialButton extends StatefulWidget {
     required this.identifier,
     required this.onTap,
     this.checkWallet = false,
+    this.loading = false,
   });
   final String label, identifier;
   final VoidCallback? onTap;
   final bool checkWallet;
+
+  /// Shows progress in place of the center mark and keeps the dial undimmed.
+  final bool loading;
   @override
   State<HomeDialButton> createState() => _HomeDialButtonState();
 }
@@ -350,6 +354,7 @@ class _HomeDialButtonState extends State<HomeDialButton> {
   Widget build(BuildContext context) {
     final compact = _compactHome(context);
     final enabled = widget.onTap != null;
+    final dimmed = !enabled && !widget.loading;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -377,13 +382,24 @@ class _HomeDialButtonState extends State<HomeDialButton> {
                   onHighlightChanged: (value) =>
                       setState(() => _pressed = value),
                   child: Opacity(
-                    opacity: enabled ? 1 : .35,
+                    opacity: dimmed ? .35 : 1,
                     child: CustomPaint(
                       painter: HomeDialPainter(
                         pressed: enabled && _pressed,
                         checkWallet: widget.checkWallet,
+                        mark: !widget.loading,
                       ),
-                      child: const SizedBox.expand(),
+                      child: widget.loading
+                          ? Center(
+                              child: SizedBox.square(
+                                dimension: compact ? 16 : 28,
+                                child: const CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: AppColors.lightGround,
+                                ),
+                              ),
+                            )
+                          : const SizedBox.expand(),
                     ),
                   ),
                 ),
@@ -394,7 +410,7 @@ class _HomeDialButtonState extends State<HomeDialButton> {
         SizedBox(height: compact ? 6 : 22),
         ExcludeSemantics(
           child: Opacity(
-            opacity: enabled ? 1 : .45,
+            opacity: dimmed ? .45 : 1,
             child: Text(
               widget.label,
               textAlign: TextAlign.center,
@@ -413,8 +429,12 @@ class _HomeDialButtonState extends State<HomeDialButton> {
 }
 
 class HomeDialPainter extends CustomPainter {
-  const HomeDialPainter({required this.pressed, required this.checkWallet});
-  final bool pressed, checkWallet;
+  const HomeDialPainter({
+    required this.pressed,
+    required this.checkWallet,
+    this.mark = true,
+  });
+  final bool pressed, checkWallet, mark;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -474,6 +494,10 @@ class HomeDialPainter extends CustomPainter {
         ..color = pressed ? AppColors.darkHeading : AppColors.lightGround
         ..strokeWidth = pressed ? 2.6 : 2,
     );
+    if (!mark) {
+      canvas.restore();
+      return;
+    }
     canvas.translate(107, 107);
     canvas.scale(1.667);
     stroke
@@ -542,7 +566,9 @@ class HomeDialPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(HomeDialPainter oldDelegate) =>
-      oldDelegate.pressed != pressed || oldDelegate.checkWallet != checkWallet;
+      oldDelegate.pressed != pressed ||
+      oldDelegate.checkWallet != checkWallet ||
+      oldDelegate.mark != mark;
 }
 
 class HomeGuidanceCard extends StatefulWidget {

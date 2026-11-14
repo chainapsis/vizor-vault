@@ -1722,15 +1722,16 @@ class _CheckWalletButtonState extends State<_CheckWalletButton> {
   }
 
   @override
-  Widget build(BuildContext context) => HomeDialButton(
-    label: ShellCopy.checkWallet,
-    identifier: VaultSemanticIds.settingsRecheck,
-    checkWallet: true,
-    onTap:
-        _checking || widget.controller.busy || widget.controller.inventoryBusy
-        ? null
-        : _check,
-  );
+  Widget build(BuildContext context) {
+    final loading = _checking || widget.controller.inventoryBusy;
+    return HomeDialButton(
+      label: ShellCopy.checkWallet,
+      identifier: VaultSemanticIds.settingsRecheck,
+      checkWallet: true,
+      loading: loading,
+      onTap: loading || widget.controller.busy ? null : _check,
+    );
+  }
 }
 
 class SettingsScreen extends StatefulWidget {
