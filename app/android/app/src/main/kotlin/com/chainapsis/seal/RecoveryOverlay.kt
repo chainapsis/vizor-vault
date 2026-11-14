@@ -109,6 +109,7 @@ internal class AndroidRecoveryOverlay(
     private var diceUndoControl: Button? = null
     private var diceFinishControl: Button? = null
     private var walletStartHeightInput: EditText? = null
+    private var walletStartHeightDraft: String? = null
     private var walletStartMode = -1
     private var walletStartConfirmedMonth: WalletStartChoice.Month? = null
     private var walletStartMonthDialog: Dialog? = null
@@ -173,7 +174,7 @@ internal class AndroidRecoveryOverlay(
 
     fun handleBack(): Boolean {
         if (closed) return false
-        passcodeOverlay?.let { it.close(); return true }
+        passcodeOverlay?.let { return it.handleBack() }
         if (imeVisible) {
             walletStartHeightInput?.windowToken?.let {
                 activity.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(it, 0)
@@ -646,7 +647,12 @@ internal class AndroidRecoveryOverlay(
             R.string.native_wallet_start_none,
             walletStartMode == 0,
         ) {
-            mutate { session.selectWalletStartNone(); walletStartMode = 0; render() }
+            mutate {
+                session.selectWalletStartNone()
+                walletStartHeightDraft = null
+                walletStartMode = 0
+                renderWalletStartSelection(R.id.vault_native_wallet_start_none)
+            }
         })
         choices.addView(walletStartChoiceRow(
             R.id.vault_native_wallet_start_month,
@@ -665,7 +671,7 @@ internal class AndroidRecoveryOverlay(
                     session.selectWalletStartMonth(confirmed.value.toInt())
                 } else session.selectWalletStartNone()
                 walletStartMode = 1
-                render()
+                renderWalletStartSelection(R.id.vault_native_wallet_start_month)
             }
         })
         choices.addView(walletStartChoiceRow(
@@ -675,7 +681,7 @@ internal class AndroidRecoveryOverlay(
             divider = false,
         ) {
             walletStartMode = 2
-            render()
+            renderWalletStartSelection(R.id.vault_native_wallet_start_height)
         })
         column.addView(choices, rowParams(16))
 
@@ -708,8 +714,22 @@ internal class AndroidRecoveryOverlay(
                 month >= AndroidRecoverySession.MIN_WALLET_START_MONTH &&
                     month <= session.latestWalletStartMonth()
             }.getOrDefault(false)
-            2 -> choice is WalletStartChoice.Height
+            2 -> choice is WalletStartChoice.Height &&
+                (walletStartHeightDraft ?: choice.value.toString()).let { raw ->
+                    raw.length in 1..10 && raw.all { it in '0'..'9' } &&
+                        raw.toLongOrNull() == choice.value
+                }
             else -> false
+        }
+    }
+
+    private fun renderWalletStartSelection(selectedId: Int) {
+        render()
+        findViewById<View>(selectedId)?.post {
+            findViewById<View>(selectedId)?.let { selected ->
+                selected.requestFocus()
+                selected.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SELECTED)
+            }
         }
     }
 
@@ -835,7 +855,12 @@ internal class AndroidRecoveryOverlay(
             importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
             isSaveEnabled = false
-            filters = arrayOf(InputFilter.LengthFilter(10))
+            filters = arrayOf(InputFilter { source, start, end, _, _, _ ->
+                val digits = buildString(end - start) {
+                    for (index in start until end) if (source[index] in '0'..'9') append(source[index])
+                }
+                if (digits.length == end - start) null else digits
+            }, InputFilter.LengthFilter(10))
             hint = resources.getString(R.string.native_wallet_start_block_height)
             textSize = 22f
             typeface = style.mono
@@ -843,10 +868,11 @@ internal class AndroidRecoveryOverlay(
             setHintTextColor(secondary)
             background = nativeRecoveryControl(base, heading, dp(16).toFloat(), dp(2), outline = heading)
             setPadding(dp(16), dp(12), dp(16), dp(12))
-            selected?.value?.toString()?.let(::setText)
+            (walletStartHeightDraft ?: selected?.value?.toString())?.let(::setText)
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    walletStartHeightDraft = s?.toString().orEmpty()
                     val valid = runCatching {
                         session.selectWalletStartHeight(s?.toString().orEmpty())
                     }.isSuccess
@@ -856,6 +882,7 @@ internal class AndroidRecoveryOverlay(
             })
             setTextIsSelectable(false)
             isLongClickable = false
+            setOnDragListener { _, _: DragEvent -> true }
         }
         column.addView(walletStartHeightInput, rowParams(16))
         column.addView(text(resources.getString(R.string.native_wallet_start_height_help), 14f, regular, secondary, 0).apply {
@@ -1451,6 +1478,14 @@ internal class AndroidRecoveryOverlay(
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             back.layoutParams = this
         }
+        header.addView(nativeSecretWordClose(
+            activity,
+            resources.getString(R.string.native_cancel),
+            ground,
+            heading,
+        ) { close() }.apply {
+            id = R.id.vault_native_recovery_cancel
+        }, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.END or Gravity.CENTER_VERTICAL))
         entryHeader = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), 0, dp(16), 0)

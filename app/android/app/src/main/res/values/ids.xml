@@ -19,6 +19,7 @@
     <item name="vault_native_recovery_input_error" type="id" />
     <item name="vault_native_recovery_primary" type="id" />
     <item name="vault_native_recovery_close" type="id" />
+    <item name="vault_native_recovery_cancel" type="id" />
     <item name="vault_native_recovery_word" type="id" />
     <item name="vault_native_recovery_suggestion_0" type="id" />
     <item name="vault_native_recovery_suggestion_1" type="id" />

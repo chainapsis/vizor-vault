@@ -603,6 +603,12 @@ internal class WalletPasscodeOverlay(
         VaultFailureCode.CANCELLED, cancelledByUser = cancelledByUser,
     ))
 
+    fun handleBack(): Boolean {
+        if (!active || finished.get() || running) return running
+        navigateBack()
+        return true
+    }
+
     fun interrupt(failure: VaultFailure) {
         if (!active) return
         active = false
