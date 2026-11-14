@@ -12,6 +12,13 @@ import 'vault_identified_semantics.dart';
 import 'vault_icon.dart';
 import 'vault_semantic_ids.dart';
 
+/// The surface of content inside the themed action panel, matching its tiles;
+/// content over the hero stays on the dark base.
+Color _homePanelSurface(BuildContext context, {required bool onPanel}) =>
+    onPanel && Theme.of(context).brightness == Brightness.light
+    ? Colors.white
+    : AppColors.darkBase;
+
 bool _compactHome(BuildContext context) {
   final size = MediaQuery.sizeOf(context);
   return size.width < 360 ||
@@ -46,7 +53,12 @@ class HomePresentation extends StatelessWidget {
       borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
     ),
     padding: compact
-        ? const EdgeInsets.all(16)
+        ? EdgeInsets.fromLTRB(
+            16,
+            16,
+            16,
+            16 + MediaQuery.paddingOf(context).bottom,
+          )
         : const EdgeInsets.fromLTRB(16, 20, 16, 34),
     child: Column(
       mainAxisSize: MainAxisSize.min,
@@ -620,7 +632,12 @@ class _HomeGuidanceCardState extends State<HomeGuidanceCard> {
 
   @override
   Widget build(BuildContext context) {
-    const foreground = AppColors.lightGround;
+    // Compact Home moves guidance from the dark hero into the themed panel.
+    final onPanel = _compactHome(context);
+    final foreground = onPanel
+        ? Theme.of(context).colorScheme.onSurface
+        : AppColors.lightGround;
+    final surface = _homePanelSurface(context, onPanel: onPanel);
     final content = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       child: DefaultTextStyle(
@@ -677,7 +694,7 @@ class _HomeGuidanceCardState extends State<HomeGuidanceCard> {
     final scrollable = LayoutBuilder(
       builder: (context, bounds) => bounds.hasBoundedHeight
           ? ScrollAffordance(
-              fadeColor: AppColors.darkBase,
+              fadeColor: surface,
               builder: (scroll) =>
                   SingleChildScrollView(controller: scroll, child: content),
             )
@@ -749,9 +766,11 @@ class _HomeGuidanceCardState extends State<HomeGuidanceCard> {
               constraints: const BoxConstraints(minHeight: 76),
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: AppColors.darkBase,
+                  color: surface,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: AppColors.homeDialOutline),
+                  border: onPanel
+                      ? null
+                      : Border.all(color: AppColors.homeDialOutline),
                 ),
                 child: body,
               ),
@@ -767,34 +786,42 @@ class HomeNetworkChip extends StatelessWidget {
   const HomeNetworkChip({super.key, required this.label});
   final String label;
   @override
-  Widget build(BuildContext context) => Semantics(
-    container: true,
-    label: label,
-    excludeSemantics: true,
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: AppColors.homeHeaderShade,
-        borderRadius: BorderRadius.circular(99),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const VaultIcon(VaultGlyph.shield, size: 12, color: Colors.white),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                fontSize: 12,
-                height: 16 / 12,
-                fontWeight: FontWeight.w500,
-                color: Colors.white,
+  Widget build(BuildContext context) {
+    final onPanel = _compactHome(context);
+    final foreground = onPanel
+        ? Theme.of(context).colorScheme.onSurface
+        : Colors.white;
+    return Semantics(
+      container: true,
+      label: label,
+      excludeSemantics: true,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: onPanel
+              ? _homePanelSurface(context, onPanel: true)
+              : AppColors.homeHeaderShade,
+          borderRadius: BorderRadius.circular(99),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              VaultIcon(VaultGlyph.shield, size: 12, color: foreground),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontSize: 12,
+                  height: 16 / 12,
+                  fontWeight: FontWeight.w500,
+                  color: foreground,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

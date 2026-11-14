@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
@@ -80,6 +81,77 @@ void main() {
       expect(overlay, findsOneWidget);
     });
   }
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'compact Home keeps panel content on the panel surface in $brightness',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 568);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          _home(
+            brightness: brightness,
+            logicalSize: const Size(320, 568),
+            guidance: const HomeGuidanceCard(
+              icon: VaultGlyph.link,
+              message: 'Message',
+              kind: 'panel-surface',
+            ),
+          ),
+        );
+        final dark = brightness == Brightness.dark;
+        final surface = dark ? AppColors.darkBase : Colors.white;
+        final onSurface = buildAppTheme(brightness).colorScheme.onSurface;
+        final panel = find.byKey(const ValueKey('home-action-panel'));
+        Color boxColor(Finder of) =>
+            (tester
+                        .widget<DecoratedBox>(
+                          find
+                              .descendant(
+                                of: of,
+                                matching: find.byType(DecoratedBox),
+                              )
+                              .first,
+                        )
+                        .decoration
+                    as BoxDecoration)
+                .color!;
+        final card = find.descendant(
+          of: panel,
+          matching: find.byKey(const ValueKey('home-guidance-panel-surface')),
+        );
+        expect(boxColor(card), surface);
+        expect(
+          tester
+              .renderObject<RenderParagraph>(find.text('Message'))
+              .text
+              .style!
+              .color,
+          onSurface,
+        );
+        final chip = find.descendant(
+          of: panel,
+          matching: find.byType(HomeNetworkChip),
+        );
+        expect(boxColor(chip), surface);
+        expect(
+          tester
+              .renderObject<RenderParagraph>(find.text('Zcash mainnet'))
+              .text
+              .style!
+              .color,
+          onSurface,
+        );
+        expect(
+          (tester.widget<Container>(panel).padding! as EdgeInsets).bottom,
+          16 + 34,
+          reason: 'The last tile clears the home indicator.',
+        );
+      },
+    );
+  }
+
   testWidgets('long guidance keeps the dial fixed and its action reachable', (
     tester,
   ) async {
