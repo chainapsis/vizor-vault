@@ -29,6 +29,11 @@
     <item name="vault_native_recovery_dice_face" type="id" />
     <item name="vault_native_recovery_dice_undo" type="id" />
     <item name="vault_native_recovery_dice_finish" type="id" />
+    <item name="vault_native_wallet_start_none" type="id" />
+    <item name="vault_native_wallet_start_month" type="id" />
+    <item name="vault_native_wallet_start_height" type="id" />
+    <item name="vault_native_wallet_start_month_picker" type="id" />
+    <item name="vault_native_wallet_start_height_input" type="id" />
 
     <item name="vault_native_retirement_overlay" type="id" />
     <item name="vault_native_retirement_title" type="id" />

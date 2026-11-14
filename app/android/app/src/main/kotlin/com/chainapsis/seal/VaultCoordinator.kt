@@ -432,6 +432,7 @@ internal class AndroidVaultCoordinator(
             val draft: ByteArray,
             val answers: ByteArray,
             val restored: Boolean,
+            val walletStart: WalletStartChoice,
             val viewing: AndroidViewingInstallOwner,
             val passcodeRetry: (VaultFailureCode, () -> Boolean) -> Unit,
         ) : Intent
@@ -772,12 +773,16 @@ internal class AndroidVaultCoordinator(
             completion(Result.failure(stableFailure(failure)))
             return false
         }
-        val intent = Intent.Create(profile, passcode.copyOf(), token.copyOf(), answers.copyOf(), false, viewing, passcodeRetry)
+        val intent = Intent.Create(
+            profile, passcode.copyOf(), token.copyOf(), answers.copyOf(), false,
+            WalletStartChoice.None, viewing, passcodeRetry,
+        )
         return start(intent, completion, deadline = deadline)
     }
 
     fun completeRestoredDraft(
-        profile: AndroidVaultProfile, passcode:ByteArray, token: ByteArray, deadline: Long,
+        profile: AndroidVaultProfile, passcode:ByteArray, token: ByteArray,
+        walletStart: WalletStartChoice, deadline: Long,
         passcodeRetry: (VaultFailureCode, () -> Boolean) -> Unit,
         completion: (Result<ByteArray?>) -> Unit,
     ): Boolean {
@@ -795,7 +800,10 @@ internal class AndroidVaultCoordinator(
             completion(Result.failure(stableFailure(failure)))
             return false
         }
-        return start(Intent.Create(profile, passcode.copyOf(), token.copyOf(), ByteArray(0), true, viewing, passcodeRetry),
+        return start(Intent.Create(
+            profile, passcode.copyOf(), token.copyOf(), ByteArray(0), true,
+            walletStart, viewing, passcodeRetry,
+        ),
             completion, deadline = deadline)
     }
 
@@ -1849,7 +1857,7 @@ internal class AndroidVaultCoordinator(
                 when (val prepared = ownedPrepared) {
                     is VaultProtectedCreation -> {
                         val intent = current.intent as Intent.Create
-                        if (intent.restored) prepared.completeRestoreAndPersist(cipher, intent.draft,
+                        if (intent.restored) prepared.completeRestoreAndPersist(cipher, intent.draft, intent.walletStart,
                             lifetime, current.ticket, if(prepared.commitsViewing)null else intent.viewing.copyToken())
                         else prepared.confirmAndPersist(cipher, intent.draft, intent.answers,
                             lifetime, current.ticket, if(prepared.commitsViewing)null else intent.viewing.copyToken())

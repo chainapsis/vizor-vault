@@ -1,6 +1,7 @@
 package com.chainapsis.seal
 
 import java.nio.ByteBuffer
+import java.time.YearMonth
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -113,7 +114,8 @@ class RecoverySessionTest {
     private class Fixture(mode: AndroidRecoverySession.Mode) {
         val native = SyntheticRecoveryNative()
         var clock = 100L
-        val session = AndroidRecoverySession(native, { clock }, mode)
+        var month: YearMonth = YearMonth.of(2026, 11)
+        val session = AndroidRecoverySession(native, { clock }, mode) { month }
         fun choose(index: Int) {
             native.dictionaryWords[index].forEach { session.type(it) }
             assertTrue(index in session.candidates())
@@ -126,7 +128,7 @@ class RecoverySessionTest {
     @Test fun backupCheckMustMatchBeforeSaveAndDoesNotStartWorkDeadline() {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
         f.session.beginConfirmation(); f.enterAnswers()
-        assertCode(VaultFailureCode.CORRUPT) { f.session.commit({ _, _ -> fail(); false }, { fail(); false }) }
+        assertCode(VaultFailureCode.CORRUPT) { f.session.commit({ _, _ -> fail(); false }, { _, _ -> fail(); false }) }
         assertNull(f.session.workDeadline)
         f.native.backupCheckResult = (24L shl 32) or 2L
         assertEquals(AndroidRecoverySession.BackupCheck.RETRY, f.session.checkConfirmation())
@@ -454,10 +456,14 @@ class RecoverySessionTest {
         assertEquals(1, f.native.restores)
         assertTrue(f.native.inputReference!!.all { it == 0.toByte() })
         assertNull(f.session.wordIndex(0))
-        assertEquals(AndroidRecoverySession.Phase.READY_TO_PROTECT, f.session.phase)
+        assertEquals(AndroidRecoverySession.Phase.WALLET_START, f.session.phase)
         assertEquals(0, f.native.challenges)
+        assertEquals(WalletStartChoice.None, f.session.walletStartChoice)
+        f.session.confirmWalletStart()
+        assertEquals(AndroidRecoverySession.Phase.READY_TO_PROTECT, f.session.phase)
         var restored = false
-        assertTrue(f.session.commit({ _, _ -> fail("Restore must not use confirmation answers"); false }, {
+        assertTrue(f.session.commit({ _, _ -> fail("Restore must not use confirmation answers"); false }, { _, choice ->
+            assertEquals(WalletStartChoice.None, choice)
             restored = true
             true
         }))
@@ -478,7 +484,58 @@ class RecoverySessionTest {
         f.choose(23)
         f.session.beginConfirmation()
         assertNull(f.session.workDeadline)
+        assertEquals(AndroidRecoverySession.Phase.WALLET_START, f.session.phase)
+        f.session.close()
+    }
+
+    @Test fun restoreChoiceKeepsOneDraftAcrossReviewAndPinBackAndRevalidatesNativeMonth() {
+        val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
+        f.enterPhrase()
+        f.session.beginConfirmation()
+        assertEquals(AndroidRecoverySession.Phase.WALLET_START, f.session.phase)
+
+        f.session.selectWalletStartMonth(202610)
+        assertEquals(WalletStartChoice.Month(202610), f.session.walletStartChoice)
+        f.month = YearMonth.of(2026, 9)
+        assertCode(VaultFailureCode.INVALID_INPUT) { f.session.confirmWalletStart() }
+        assertEquals(AndroidRecoverySession.Phase.WALLET_START, f.session.phase)
+        f.session.selectWalletStartHeight("4294967295")
+        f.session.confirmWalletStart()
         assertEquals(AndroidRecoverySession.Phase.READY_TO_PROTECT, f.session.phase)
+
+        f.session.returnToWalletStart()
+        assertEquals(AndroidRecoverySession.Phase.WALLET_START, f.session.phase)
+        assertEquals(WalletStartChoice.Height(4_294_967_295L), f.session.walletStartChoice)
+        f.session.showRestoreReview()
+        assertEquals(AndroidRecoverySession.Phase.RESTORE_REVIEW, f.session.phase)
+        assertEquals(1, f.native.restores)
+        assertEquals(0, f.native.aborts)
+        assertEquals(24, f.session.selectedCount)
+        f.session.resumeWalletStart()
+        assertEquals(AndroidRecoverySession.Phase.WALLET_START, f.session.phase)
+        assertEquals(1, f.native.restores)
+        assertEquals(0, f.native.aborts)
+        f.session.close()
+    }
+
+    @Test fun restoreChoiceRejectsNonAsciiHeightAliasesAndResetsOnlyAfterExactDraftEdit() {
+        val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
+        f.enterPhrase()
+        f.session.beginConfirmation()
+        listOf("", "0", "419199", "+419200", "４１９２００", "4294967296", "12345678901").forEach {
+            assertCode(VaultFailureCode.INVALID_INPUT) { f.session.selectWalletStartHeight(it) }
+        }
+        f.session.selectWalletStartMonth(201810)
+        f.session.showRestoreReview()
+        f.session.beginEdit(7)
+        assertEquals(AndroidRecoverySession.Phase.ENTERING, f.session.phase)
+        assertEquals(WalletStartChoice.None, f.session.walletStartChoice)
+        assertEquals(1, f.native.aborts)
+        assertEquals(0, f.native.resets)
+        f.choose(42)
+        f.session.beginConfirmation()
+        assertEquals(2, f.native.restores)
+        assertEquals(AndroidRecoverySession.Phase.WALLET_START, f.session.phase)
         f.session.close()
     }
 
@@ -537,9 +594,14 @@ class RecoverySessionTest {
         assertCode(VaultFailureCode.CANCELLED) { f.session.beginEdit(0) }
         f.enterPhrase()
         f.session.beginConfirmation()
-        assertEquals(AndroidRecoverySession.Phase.READY_TO_PROTECT, f.session.phase)
-        assertCode(VaultFailureCode.CANCELLED) { f.session.beginEdit(0) }
-        assertNull(f.session.wordIndex(0))
+        assertEquals(AndroidRecoverySession.Phase.WALLET_START, f.session.phase)
+        f.session.showRestoreReview()
+        assertEquals(AndroidRecoverySession.Phase.RESTORE_REVIEW, f.session.phase)
+        f.session.beginEdit(0)
+        assertEquals(AndroidRecoverySession.Phase.ENTERING, f.session.phase)
+        assertEquals(1, f.native.aborts)
+        assertEquals(0, f.native.resets)
+        assertEquals(0, f.session.wordIndex(0))
         f.session.close()
     }
 
@@ -628,7 +690,7 @@ class RecoverySessionTest {
             borrowedAnswers = answers
             coordinatorCopy = answers.copyOf()
             true
-        }, { fail("Creation must use confirmed answers"); false }))
+        }, { _, _ -> fail("Creation must use confirmed answers"); false }))
         assertTrue(borrowedToken!!.all { it == 0.toByte() })
         assertTrue(borrowedAnswers!!.all { it == 0.toByte() })
         assertArrayEquals(byteArrayOf(0, 0, 0, 1, 0, 2), coordinatorCopy)
@@ -637,7 +699,7 @@ class RecoverySessionTest {
         f.session.requireLive()
         assertEquals(expectedWorkDeadline, f.session.workDeadline)
         assertCode(VaultFailureCode.CORRUPT) {
-            f.session.commit({ _, _ -> fail(); true }, { fail(); true })
+            f.session.commit({ _, _ -> fail(); true }, { _, _ -> fail(); true })
         }
         f.session.close()
         assertEquals(0, f.native.aborts) // The accepted coordinator owns cancellation.
@@ -649,12 +711,12 @@ class RecoverySessionTest {
         f.session.beginConfirmation()
         f.enterAnswers()
         assertEquals(AndroidRecoverySession.BackupCheck.MATCHED, f.session.checkConfirmation())
-        assertFalse(f.session.commit({ _, _ -> false }, { fail(); false }))
+        assertFalse(f.session.commit({ _, _ -> false }, { _, _ -> fail(); false }))
         assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
         assertEquals(1, f.native.aborts)
         assertFalse(f.native.owned)
         assertCode(VaultFailureCode.CANCELLED) {
-            f.session.commit({ _, _ -> fail(); true }, { fail(); true })
+            f.session.commit({ _, _ -> fail(); true }, { _, _ -> fail(); true })
         }
     }
 

@@ -1439,7 +1439,7 @@ open class MainActivity : FlutterActivity() {
             presented = overlay
             recoveryOverlay = overlay
             overlay.present(findViewById<ViewGroup>(android.R.id.content))
-            if (Build.VERSION.SDK_INT >= 33) recoveryBack = RecoveryBack.register(this) { overlay.close() }
+            if (Build.VERSION.SDK_INT >= 33) recoveryBack = RecoveryBack.register(this) { overlay.handleBack() }
         } catch (error: Exception) {
             val cleanup = runCatching { session?.close() }
             recoveryOverlay = null
@@ -1615,7 +1615,7 @@ open class MainActivity : FlutterActivity() {
         passphraseOverlay?.let { it.close(); return }
         phraseOverlay?.let { it.cancelByUser(); return }
         val overlay = recoveryOverlay
-        if (overlay != null) overlay.close() else super.onBackPressed()
+        if (overlay != null) overlay.handleBack() else super.onBackPressed()
     }
 
     private fun passcodeAttemptBlocksBack(): Boolean {
@@ -2791,7 +2791,24 @@ open class MainActivity : FlutterActivity() {
         if(!isForeground||custodyFault||custodyBusy){result.error("vault_inactive","Setup metadata is unavailable now.",null);return}
         try {
             val metadata=WalletPresentation.readForContext(nativeVault.passphraseContextKind())
-            result.success(mapOf("version" to 1,"network" to presentationNetwork(),"origin" to when(metadata?.origin){1->"created";2->"restored";else->null},"month" to metadata?.month))
+            val session = metadata?.copySessionBytes()
+            val effectiveHeight = try { session?.let(WalletPresentation::previewEffectiveHeight) }
+            finally { session?.fill(0) }
+            result.success(mapOf(
+                "version" to 2,
+                "network" to presentationNetwork(),
+                "origin" to when(metadata?.origin){1->"created";2->"restored";else->null},
+                "month" to metadata?.month,
+                "startKind" to when(metadata?.walletStart){
+                    WalletStartChoice.None -> "none"
+                    is WalletStartChoice.Month -> "month"
+                    is WalletStartChoice.Height -> "height"
+                    null -> null
+                },
+                "startValue" to metadata?.walletStart?.value?.takeUnless { metadata.walletStart is WalletStartChoice.None },
+                "effectiveHeight" to effectiveHeight,
+                "session" to metadata?.session,
+            ))
         }catch(_:Exception){result.error("vault_storage","Setup metadata could not be read.",null)}
     }
 

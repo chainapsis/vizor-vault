@@ -26,6 +26,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
 import java.lang.reflect.Proxy
+import java.time.YearMonth
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -44,6 +45,119 @@ import org.robolectric.annotation.Config
 @Config(sdk = [30, 35])
 class RecoveryInputPresentationTest {
     private val errorCopy = "Type a full recovery word, or choose a suggestion."
+
+    @Test fun restoredWalletStartMatchesApprovedCopyBoundsAndBackOwnership() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = activityController.get()
+        val fontAssets = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
+        val native = SyntheticRecoveryNative()
+        val session = AndroidRecoverySession(native, SystemClock::elapsedRealtime,
+            AndroidRecoverySession.Mode.RESTORE) { YearMonth.of(2026, 11) }
+        repeat(24) { index ->
+            native.dictionaryWords[index].forEach(session::type)
+            session.select(index)
+        }
+        session.beginConfirmation()
+        val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
+            RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+                arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
+            { error("No custody owner") }, {})
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator) {}
+        try {
+            overlay.present(parent)
+            val labels = descendants(overlay).filterIsInstance<TextView>().map { it.text.toString() }
+            assertTrue("Restore wallet" in labels)
+            assertTrue("When was this wallet first used?" in labels)
+            assertTrue("Your wallet app looks for funds from this point on. Earlier is safe and only slower. Later can miss funds." in labels)
+            assertTrue("I don’t know" in labels)
+            assertTrue("Month and year" in labels)
+            assertTrue("Block height" in labels)
+            assertTrue("Continue" in descendants(overlay).filterIsInstance<Button>().map { it.text.toString() })
+
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_month).performClick()
+            assertEquals(WalletStartChoice.Month(202611), session.walletStartChoice)
+            assertNotNull(overlay.findViewById<View>(R.id.vault_native_wallet_start_month_picker))
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_height).performClick()
+            assertNotNull(overlay.findViewById<EditText>(R.id.vault_native_wallet_start_height_input))
+            assertEquals(WalletStartChoice.Month(202611), session.walletStartChoice)
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_none).performClick()
+            assertEquals(WalletStartChoice.None, session.walletStartChoice)
+
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_height).performClick()
+            val height = overlay.findViewById<EditText>(R.id.vault_native_wallet_start_height_input)
+            assertNotNull(height)
+            assertEquals(10, height.filters.filterIsInstance<android.text.InputFilter.LengthFilter>().single().max)
+            height.setText("419199")
+            assertFalse(overlay.findViewById<Button>(R.id.vault_native_recovery_primary).isEnabled)
+            height.setText("4294967295")
+            assertTrue(overlay.findViewById<Button>(R.id.vault_native_recovery_primary).isEnabled)
+            assertEquals(WalletStartChoice.Height(4_294_967_295L), session.walletStartChoice)
+
+            overlay.findViewById<Button>(R.id.vault_native_recovery_primary).performClick()
+            assertEquals(AndroidRecoverySession.Phase.READY_TO_PROTECT, session.phase)
+            val passcode = descendants(parent).filterIsInstance<WalletPasscodeOverlay>().single()
+            passcode.close()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(AndroidRecoverySession.Phase.WALLET_START, session.phase)
+            assertEquals(WalletStartChoice.Height(4_294_967_295L), session.walletStartChoice)
+
+            assertTrue(overlay.handleBack())
+            assertEquals(AndroidRecoverySession.Phase.RESTORE_REVIEW, session.phase)
+            assertEquals(0, native.aborts)
+            assertTrue(descendants(overlay).filterIsInstance<TextView>().any { it.text == "Check your 24 words" })
+            settle(parent, 375, 812)
+            descendants(overlay).filterIsInstance<NativeSecretWordCell>().first().performClick()
+            assertEquals(AndroidRecoverySession.Phase.ENTERING, session.phase)
+            assertEquals(1, native.aborts)
+            assertEquals(0, native.resets)
+        } finally {
+            overlay.close()
+            activityController.pause().stop().destroy()
+            check(fontAssets.delete())
+        }
+    }
+
+    @Test fun walletStartMonthIsDisabledWhenTheNativeMonthPrecedesSapling() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = activityController.get()
+        val fontAssets = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
+        val native = SyntheticRecoveryNative()
+        val session = AndroidRecoverySession(native, SystemClock::elapsedRealtime,
+            AndroidRecoverySession.Mode.RESTORE) { YearMonth.of(2018, 9) }
+        repeat(24) { index ->
+            native.dictionaryWords[index].forEach(session::type)
+            session.select(index)
+        }
+        session.beginConfirmation()
+        val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
+            RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+                arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
+            { error("No custody owner") }, {})
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator) {}
+        try {
+            overlay.present(parent)
+            val month = overlay.findViewById<View>(R.id.vault_native_wallet_start_month)
+            assertFalse(month.isEnabled)
+            assertFalse(month.performClick())
+            assertEquals(AndroidRecoverySession.Phase.WALLET_START, session.phase)
+            assertEquals(WalletStartChoice.None, session.walletStartChoice)
+            assertNull(overlay.findViewById<View>(R.id.vault_native_wallet_start_month_picker))
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_height).performClick()
+            assertNotNull(overlay.findViewById<EditText>(R.id.vault_native_wallet_start_height_input))
+        } finally {
+            overlay.close()
+            activityController.pause().stop().destroy()
+            check(fontAssets.delete())
+        }
+    }
 
     @Test fun nativeWindowStyleRestoresFlutterChromeWithoutChangingWindowFlags() {
         for (theme in listOf(AppAppearance.Theme.LIGHT, AppAppearance.Theme.DARK)) {

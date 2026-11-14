@@ -447,11 +447,12 @@ internal class AndroidMultiWalletStore(
         override fun completeRestoreAndPersist(
             authenticated: Cipher?,
             token: ByteArray,
+            walletStart: WalletStartChoice,
             lifetime: AndroidVaultLifetime,
             ticket: AndroidVaultLifetime.Ticket,
             viewingToken: ByteArray?
         ): ByteArray =
-            finish(authenticated, lifetime, ticket, viewingToken, true, token, ByteArray(0))
+            finish(authenticated, lifetime, ticket, viewingToken, true, token, ByteArray(0), walletStart)
 
         private fun finish(
             authenticated: Cipher?,
@@ -460,7 +461,8 @@ internal class AndroidMultiWalletStore(
             viewingToken: ByteArray?,
             restored: Boolean,
             draftToken: ByteArray,
-            answers: ByteArray
+            answers: ByteArray,
+            walletStart: WalletStartChoice = WalletStartChoice.None,
         ): ByteArray {
             if (!consumed.compareAndSet(false, true)) throw VaultFailure(VaultFailureCode.CANCELLED)
             retryable.set(false)
@@ -526,8 +528,10 @@ internal class AndroidMultiWalletStore(
                             draftToken,
                             ByteArray(0),
                             checked.token,
-                            byteArrayOf(if (restored) 2 else 1) +
-                                    VaultSetupMonth.local().toByteArray(Charsets.US_ASCII),
+                            (if (restored) walletStart else WalletStartChoice.None).setupCommand(
+                                if (restored) 2 else 1,
+                                VaultSetupMonth.local(),
+                            ),
                         ).use { prepared ->
                             if (prepared.outcome != 7) {
                                 throw walletRefusal(prepared)

@@ -699,6 +699,7 @@ internal class AndroidVaultStore(
 
         @Synchronized override fun completeRestoreAndPersist(
             authenticated: Cipher?, token: ByteArray,
+            walletStart: WalletStartChoice,
             lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
             viewingToken: ByteArray?,
         ): ByteArray = persist(authenticated, ByteArray(0), lifetime, ticket, viewingToken) {

@@ -474,6 +474,7 @@ class VaultStoreTest {
             creation.completeRestoreAndPersist(
                 creation.cipher,
                 ByteArray(32) { 7 },
+                WalletStartChoice.None,
                 f.lifetime,
                 f.ticket,
                 null,

@@ -379,6 +379,7 @@ class AndroidMultiWalletStoreTest {
                 creation.completeRestoreAndPersist(
                     creation.cipher,
                     ByteArray(32) { 9 },
+                    WalletStartChoice.None,
                     lifetime,
                     ticket,
                 )
@@ -405,6 +406,7 @@ class AndroidMultiWalletStoreTest {
                 protected.completeRestoreAndPersist(
                     protected.cipher,
                     ByteArray(32) { 8 },
+                    WalletStartChoice.None,
                     protectedLifetime,
                     protectedTicket,
                 )
@@ -416,6 +418,37 @@ class AndroidMultiWalletStoreTest {
         assertTrue(fixture.keys.contains())
         assertNotNull(fixture.files.rootRecord())
         assertNotNull(fixture.files.snapshot().document)
+        fixture.close()
+    }
+
+    @Test
+    fun restoredWalletWritesExactSetupMetadataWithoutReissuingAdditionTicket() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        fixture.wallet.beginAdditionTransfer(current = { true }, pause = {})
+        fixture.wallet.claimAdditionRecovery()
+        val creation = fixture.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf())
+        val lifetime = activeLifetime()
+        val ticket = lifetime.reserve()
+
+        try {
+            creation.completeRestoreAndPersist(
+                creation.cipher,
+                ByteArray(32) { 9 },
+                WalletStartChoice.Month(202610),
+                lifetime,
+                ticket,
+            ).fill(0)
+        } finally {
+            creation.close()
+        }
+
+        assertEquals(1, fixture.wallet.additionBeginCalls)
+        assertEquals(1, fixture.wallet.additionClaimCalls)
+        assertArrayEquals(
+            WalletStartChoice.Month(202610).setupCommand(2, VaultSetupMonth.local()),
+            fixture.wallet.lastSetupMetadata,
+        )
         fixture.close()
     }
 
@@ -1373,6 +1406,7 @@ class AndroidMultiWalletStoreTest {
         var lastCancelProof: ByteArray? = null
         var lastPresentationSession: ByteArray? = null
         var lastPresentationClock: ByteArray? = null
+        var lastSetupMetadata: ByteArray? = null
         val selectionSession = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
         var afterPresentationPrepare: (() -> Unit)? = null
         var requireProofForCancel = false
@@ -1468,6 +1502,12 @@ class AndroidMultiWalletStoreTest {
                     generation++
                     prepare(supplied).also { afterPresentationPrepare?.invoke() }
                 }
+            }
+            14 -> {
+                lastSetupMetadata?.fill(0)
+                lastSetupMetadata = supplied[7].copyOf()
+                busy = true
+                prepare(supplied)
             }
             15 -> reply(extra = selectionSession.copyOf())
             else -> throw AssertionError("Unexpected wallet command $command")

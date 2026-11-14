@@ -1,6 +1,7 @@
 package com.chainapsis.seal
 
 import java.nio.ByteBuffer
+import java.time.YearMonth
 
 internal interface RecoveryNative {
     fun dictionary(): ByteArray
@@ -40,9 +41,14 @@ internal class AndroidRecoverySession(
     private val native: RecoveryNative,
     private val now: () -> Long,
     val mode: Mode,
+    private val currentMonth: () -> YearMonth = YearMonth::now,
 ) : AutoCloseable {
     enum class Mode { CREATE, CREATE_DICE, RESTORE }
-    enum class Phase { DICE_BASE, DICE_ENTRY, ENTERING, REVEALING, CONFIRMING, READY_TO_PROTECT, EXHAUSTED, COMMITTING, CLOSED }
+    enum class Phase {
+        DICE_BASE, DICE_ENTRY, ENTERING, REVEALING, CONFIRMING,
+        WALLET_START, RESTORE_REVIEW, READY_TO_PROTECT,
+        EXHAUSTED, COMMITTING, CLOSED,
+    }
     enum class DiceFinish { READY, TOO_FEW, BIASED }
     enum class BackupCheck { MATCHED, RETRY, EXHAUSTED }
     var confirmationMatched = false
@@ -70,6 +76,8 @@ internal class AndroidRecoverySession(
     var diceCount = 0
         private set
     var diceRestartRequired = false
+        private set
+    var walletStartChoice: WalletStartChoice = WalletStartChoice.None
         private set
 
     private val indices = ByteArray(48)
@@ -240,7 +248,8 @@ internal class AndroidRecoverySession(
     // never receives the phrase, entropy or a joined recovery string.
     fun wordIndex(position: Int): Int? {
         requireLive()
-        if (phase !in setOf(Phase.DICE_BASE, Phase.ENTERING, Phase.REVEALING) || position !in 0 until selectedCount) return null
+        if (phase !in setOf(Phase.DICE_BASE, Phase.ENTERING, Phase.REVEALING, Phase.RESTORE_REVIEW) ||
+            position !in 0 until selectedCount) return null
         return readIndex(indices, position)
     }
 
@@ -265,9 +274,11 @@ internal class AndroidRecoverySession(
     fun beginEdit(position: Int) {
         requireLive()
         if (position !in 0 until 24) throw VaultFailure(VaultFailureCode.CORRUPT)
-        if (mode != Mode.RESTORE || phase != Phase.ENTERING || position >= selectedCount) {
+        if (mode != Mode.RESTORE || phase !in setOf(Phase.ENTERING, Phase.RESTORE_REVIEW) ||
+            position >= selectedCount) {
             throw VaultFailure(VaultFailureCode.CANCELLED)
         }
+        if (phase == Phase.RESTORE_REVIEW) abortValidatedDraftForEdit()
         erasePrefix()
         editingPosition = position
     }
@@ -294,7 +305,8 @@ internal class AndroidRecoverySession(
             answerCount = 0
             editingPosition = null
             erasePrefix()
-            phase = Phase.READY_TO_PROTECT
+            walletStartChoice = WalletStartChoice.None
+            phase = Phase.WALLET_START
             return
         } else if (phase != Phase.REVEALING) throw VaultFailure(VaultFailureCode.CANCELLED)
         val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
@@ -412,9 +424,84 @@ internal class AndroidRecoverySession(
         phase = Phase.REVEALING
     }
 
+    fun selectWalletStartNone() {
+        requireWalletStart()
+        walletStartChoice = WalletStartChoice.None
+    }
+
+    fun latestWalletStartMonth(): YearMonth {
+        requireWalletStart()
+        return currentMonth()
+    }
+
+    fun selectWalletStartMonth(value: Int) {
+        requireWalletStart()
+        val year = value / 100
+        val month = value % 100
+        val candidate = runCatching { YearMonth.of(year, month) }.getOrNull()
+            ?: throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        if (candidate < MIN_WALLET_START_MONTH || candidate > currentMonth()) {
+            throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        }
+        walletStartChoice = WalletStartChoice.Month(value)
+    }
+
+    fun selectWalletStartHeight(value: String) {
+        requireWalletStart()
+        if (value.isEmpty() || value.length > 10 || value.any { it !in '0'..'9' }) {
+            throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        }
+        val height = value.toLongOrNull()
+        if (height == null || height !in WalletStartChoice.SAPLING_ACTIVATION_HEIGHT..WalletStartChoice.MAX_HEIGHT) {
+            throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        }
+        walletStartChoice = WalletStartChoice.Height(height)
+    }
+
+    fun confirmWalletStart() {
+        requireWalletStart()
+        val selected = walletStartChoice
+        if (selected is WalletStartChoice.Month) {
+            val value = selected.value.toInt()
+            val candidate = runCatching { YearMonth.of(value / 100, value % 100) }.getOrNull()
+            if (candidate == null || candidate < MIN_WALLET_START_MONTH || candidate > currentMonth()) {
+                throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+            }
+        }
+        phase = Phase.READY_TO_PROTECT
+    }
+
+    fun returnToWalletStart() {
+        requireLive()
+        if (mode != Mode.RESTORE || phase != Phase.READY_TO_PROTECT) {
+            throw VaultFailure(VaultFailureCode.CANCELLED)
+        }
+        phase = Phase.WALLET_START
+    }
+
+    fun showRestoreReview() {
+        requireWalletStart()
+        readWords()
+        editingPosition = null
+        erasePrefix()
+        phase = Phase.RESTORE_REVIEW
+    }
+
+    fun resumeWalletStart() {
+        requireLive()
+        if (mode != Mode.RESTORE || phase != Phase.RESTORE_REVIEW) {
+            throw VaultFailure(VaultFailureCode.CANCELLED)
+        }
+        indices.fill(0)
+        selectedCount = 0
+        editingPosition = null
+        erasePrefix()
+        phase = Phase.WALLET_START
+    }
+
     fun commit(
         acceptConfirmed: (ByteArray, ByteArray) -> Boolean,
-        acceptRestored: (ByteArray) -> Boolean,
+        acceptRestored: (ByteArray, WalletStartChoice) -> Boolean,
     ): Boolean {
         requireLive()
         val restored = phase == Phase.READY_TO_PROTECT
@@ -427,7 +514,7 @@ internal class AndroidRecoverySession(
         // The coordinator synchronously copies these buffers on acceptance.
         // A rejected admission leaves exact draft cleanup with this owner.
         val accepted = try {
-            if (restored) acceptRestored(current) else acceptConfirmed(current, answers)
+            if (restored) acceptRestored(current, walletStartChoice) else acceptConfirmed(current, answers)
         }
             catch (failure: Exception) { close(); throw failure }
         if (accepted) {
@@ -462,6 +549,35 @@ internal class AndroidRecoverySession(
     private fun requireInput() {
         requireLive()
         if (phase != Phase.ENTERING && phase != Phase.CONFIRMING) throw VaultFailure(VaultFailureCode.CANCELLED)
+    }
+
+    private fun requireWalletStart() {
+        requireLive()
+        if (mode != Mode.RESTORE || phase != Phase.WALLET_START) {
+            throw VaultFailure(VaultFailureCode.CANCELLED)
+        }
+    }
+
+    private fun abortValidatedDraftForEdit() {
+        val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
+        val status = runCatching { native.abort(current) }.getOrElse {
+            current.fill(0)
+            token = null
+            cleanupFailed = true
+            phase = Phase.CLOSED
+            eraseBuffers()
+            throw VaultFailure(VaultFailureCode.STORAGE)
+        }
+        current.fill(0)
+        token = null
+        if (status != 0 && status != 5) {
+            cleanupFailed = true
+            phase = Phase.CLOSED
+            eraseBuffers()
+            throw VaultFailure(VaultFailureCode.STORAGE)
+        }
+        walletStartChoice = WalletStartChoice.None
+        phase = Phase.ENTERING
     }
 
     private val canEnter: Boolean
@@ -516,6 +632,7 @@ internal class AndroidRecoverySession(
         editingPosition = null
         diceCount = 0
         diceRestartRequired = false
+        walletStartChoice = WalletStartChoice.None
         erasePrefix()
     }
 
@@ -558,6 +675,7 @@ internal class AndroidRecoverySession(
         const val WORK_BUDGET_MILLIS = 300_000L
         const val MIN_DICE_ROLLS = 50
         const val MAX_DICE_ROLLS = 256
+        val MIN_WALLET_START_MONTH: YearMonth = YearMonth.of(2018, 10)
         private fun readIndex(bytes: ByteArray, position: Int): Int =
             ((bytes[position * 2].toInt() and 255) shl 8) or (bytes[position * 2 + 1].toInt() and 255)
 

@@ -83,6 +83,15 @@
     <string name="native_recovery_write_body">Keep all 24 words in order on paper. Anyone with them can spend your funds. Do not photograph or share this screen.</string>
     <string name="native_recovery_write_done">I\'ve written all 24 words</string>
     <string name="native_recovery_write_title">Write down your recovery words</string>
+    <string name="native_wallet_start_title">When was this wallet first used?</string>
+    <string name="native_wallet_start_body">Your wallet app looks for funds from this point on. Earlier is safe and only slower. Later can miss funds.</string>
+    <string name="native_wallet_start_none">I don’t know</string>
+    <string name="native_wallet_start_month_year">Month and year</string>
+    <string name="native_wallet_start_block_height">Block height</string>
+    <string name="native_wallet_start_month">Month</string>
+    <string name="native_wallet_start_month_help">Not sure? Pick an earlier month.</string>
+    <string name="native_wallet_start_height_help">Use the number saved with your recovery words.</string>
+    <string name="native_wallet_start_continue">Continue</string>
     <string name="native_retirement_acknowledgment">I have a recovery copy or have verified that my funds moved</string>
     <string name="native_retirement_body">This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing.</string>
     <string name="native_retirement_exposure_warning">If your recovery words may be exposed, move funds to fresh recovery words first. Removal does not make exposed words secret again.</string>
