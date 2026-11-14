@@ -323,6 +323,9 @@ class _AccountConsentBody extends StatelessWidget {
               reviewNavigation: true,
               semanticsIdentifier: VaultSemanticIds.reviewDetails,
               child: _ConnectionGuide(
+                hintEligible:
+                    kSignerNetwork == 'mainnet' &&
+                    !controller.hasPassphraseWallet,
                 metadata: controller.hasPassphraseWallet
                     ? null
                     : controller.setupMetadata,
@@ -446,9 +449,14 @@ class _ViewingCapability extends StatelessWidget {
 }
 
 class _ConnectionGuide extends StatelessWidget {
-  const _ConnectionGuide({required this.metadata, required this.metadataKnown});
+  const _ConnectionGuide({
+    required this.metadata,
+    required this.metadataKnown,
+    required this.hintEligible,
+  });
   final VaultSetupMetadata? metadata;
   final bool metadataKnown;
+  final bool hintEligible;
 
   @override
   Widget build(BuildContext context) {
@@ -456,8 +464,9 @@ class _ConnectionGuide extends StatelessWidget {
       ScreenCopy.connectChooseVault,
       ScreenCopy.connectScanQr,
       ScreenCopy.connectConfirmAccount,
-      (metadata?.effectiveHeight != null ||
-              (!metadataKnown && metadata == null))
+      hintEligible &&
+              (metadata?.effectiveHeight != null ||
+                  (!metadataKnown && metadata == null))
           ? ScreenCopy.connectCheckWalletStart
           : _walletStartGuidance(context, metadata),
     ];
