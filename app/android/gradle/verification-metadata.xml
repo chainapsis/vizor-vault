@@ -3985,5 +3985,37 @@
             <sha256 value="edcf0e2cd709646c4e5945be0f0a4920a0f3f417f328756746a29d92b23b1593" origin="Verified against official repository and cached artifact"/>
          </artifact>
       </component>
+      <component group="io.flutter" name="arm64_v8a_profile" version="1.0.0-371f77202a73e8dff57a8b3bff75bca55c090aee">
+         <artifact name="arm64_v8a_profile-1.0.0-371f77202a73e8dff57a8b3bff75bca55c090aee.jar">
+            <sha256 value="6700cc50dacadbc9fcdc53e094879f5db4aa5eb0689377a5953c6c1b5a577854" origin="Verified against official Flutter repository artifact"/>
+         </artifact>
+         <artifact name="arm64_v8a_profile-1.0.0-371f77202a73e8dff57a8b3bff75bca55c090aee.pom">
+            <sha256 value="b483817c1fa947d492fa674fefab29f38f8175c665465dfd6f523957b8e052f1" origin="Verified against official Flutter repository artifact"/>
+         </artifact>
+      </component>
+      <component group="io.flutter" name="arm64_v8a_release" version="1.0.0-371f77202a73e8dff57a8b3bff75bca55c090aee">
+         <artifact name="arm64_v8a_release-1.0.0-371f77202a73e8dff57a8b3bff75bca55c090aee.jar">
+            <sha256 value="1d9e5109ae4bafb5e77d2e848a8038b26c8517a76437b603b4442bdf48077e30" origin="Verified against official Flutter repository artifact"/>
+         </artifact>
+         <artifact name="arm64_v8a_release-1.0.0-371f77202a73e8dff57a8b3bff75bca55c090aee.pom">
+            <sha256 value="4866175e9fc42481f4c55c38f955bef914a42d42d96e32594e5a353c87829daa" origin="Verified against official Flutter repository artifact"/>
+         </artifact>
+      </component>
+      <component group="io.flutter" name="flutter_embedding_profile" version="1.0.0-371f77202a73e8dff57a8b3bff75bca55c090aee">
+         <artifact name="flutter_embedding_profile-1.0.0-371f77202a73e8dff57a8b3bff75bca55c090aee.jar">
+            <sha256 value="7ed85972876cf6d77a070c3d73ad8d08a5e3d2efb315fe1e3a8919c39d01c709" origin="Verified against official Flutter repository artifact"/>
+         </artifact>
+         <artifact name="flutter_embedding_profile-1.0.0-371f77202a73e8dff57a8b3bff75bca55c090aee.pom">
+            <sha256 value="2d9e8ab5b73473de9dbe2cce6384ead301f199145e72ba7595a5059479a2fde3" origin="Verified against official Flutter repository artifact"/>
+         </artifact>
+      </component>
+      <component group="io.flutter" name="flutter_embedding_release" version="1.0.0-371f77202a73e8dff57a8b3bff75bca55c090aee">
+         <artifact name="flutter_embedding_release-1.0.0-371f77202a73e8dff57a8b3bff75bca55c090aee.jar">
+            <sha256 value="d4adc0809ba15f0588643d1c086eca69b1a2eb68e9f11db7bf37f46678772a32" origin="Verified against official Flutter repository artifact"/>
+         </artifact>
+         <artifact name="flutter_embedding_release-1.0.0-371f77202a73e8dff57a8b3bff75bca55c090aee.pom">
+            <sha256 value="c45e083b9f758db6b795f02d1c05bff3de3c530befa0c37dceb616df1374f7b1" origin="Verified against official Flutter repository artifact"/>
+         </artifact>
+      </component>
    </components>
 </verification-metadata>
