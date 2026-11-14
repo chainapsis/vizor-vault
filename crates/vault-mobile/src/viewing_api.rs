@@ -133,6 +133,9 @@ enum ClosingKind {
 #[derive(Default)]
 pub(super) struct ViewingOwner {
     wallet: Option<Arc<vault_core::multi_wallet::SelectedWallet>>,
+    /// The full identity published with `wallet`; unlike `base_ready`, legacy
+    /// install calls cannot replace this selected-wallet binding.
+    wallet_identity: Option<Arc<VaultProcessViewingIdentity>>,
     wallet_epoch: u64,
     wallet_transition: bool,
     wallet_addition: Option<wallet_selection::AdditionSetup>,
@@ -534,6 +537,14 @@ fn selected_wallet_start_height(owner: &ViewingOwner) -> Option<u32> {
     {
         return None;
     }
+    let identity = selected_identity(owner)?;
+    if !owner
+        .wallet_identity
+        .as_ref()
+        .is_some_and(|selected| selected.matches(&identity))
+    {
+        return None;
+    }
     owner.wallet.as_ref()?.wallet_start_height()
 }
 
@@ -748,7 +759,7 @@ fn stage_base_identity(
         return VaultNativeStatus::Expired;
     }
     let expected = owner.generation.wrapping_add(1);
-    let Some(pending) = owner.pending.as_mut() else {
+    let Some(pending) = owner.pending.as_ref() else {
         return VaultNativeStatus::ViewingStale;
     };
     if *pending.token != install.bytes {
@@ -758,7 +769,19 @@ fn stage_base_identity(
         owner.pending = None;
         return VaultNativeStatus::ViewingStale;
     }
-    pending.staged = Some(identity);
+    if owner.wallet.is_some()
+        && !owner
+            .wallet_identity
+            .as_ref()
+            .is_some_and(|selected| selected.matches(&identity))
+    {
+        return VaultNativeStatus::BindingMismatch;
+    }
+    owner
+        .pending
+        .as_mut()
+        .expect("validated pending install")
+        .staged = Some(identity);
     VaultNativeStatus::Ok
 }
 
@@ -1433,6 +1456,7 @@ fn invalidate_viewing(switch_epoch: Option<u64>) -> VaultNativeStatus {
         } else {
             owner.wallet_addition = None;
             owner.wallet = None;
+            owner.wallet_identity = None;
             owner.wallet_epoch = owner
                 .wallet_epoch
                 .checked_add(1)
@@ -1447,6 +1471,7 @@ fn invalidate_viewing(switch_epoch: Option<u64>) -> VaultNativeStatus {
             || owner.active_hidden.is_some();
         owner.pending = None;
         owner.base_ready = None;
+        owner.wallet_identity = None;
         if let Some(pending) = owner.pending_hidden.take()
             && pending
                 .authorization

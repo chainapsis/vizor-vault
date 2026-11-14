@@ -611,6 +611,10 @@ user-facing copy was incorporated.
   scan block is a hint the consumer may move earlier. No external code, prose,
   or UFVK 0xC0 encoding is copied. Our slot uses a big-endian u32 and the
   versionless account map uses informational CBOR key 22, outside identity/hash.
+  Rust adds key 22 only when the active base viewing identity still matches the
+  full identity published with the selected encrypted wallet. A legacy viewing
+  install for a different identity is rejected; any absent binding omits the
+  height rather than combining one wallet's metadata with another wallet's QR.
 - [ZIP 205](https://zips.z.cash/zip-0205#sapling-deployment) supplies Mainnet's
   Sapling floor 419200; [the official Sapling date](https://z.cash/upgrade/sapling/)
   and [ZIP 252](https://zips.z.cash/zip-0252) /

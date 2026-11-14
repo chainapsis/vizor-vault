@@ -209,6 +209,7 @@ fn start_switch(
     }
     owner.wallet_addition = None;
     owner.wallet = None;
+    owner.wallet_identity = None;
     owner.wallet_epoch = owner
         .wallet_epoch
         .checked_add(1)
@@ -317,6 +318,7 @@ pub fn commit_switch(
         return VaultNativeStatus::ViewingStale;
     }
     owner.wallet = Some(Arc::new(selected));
+    owner.wallet_identity = Some(Arc::clone(&identity));
     owner.base_ready = Some(identity);
     owner.wallet_transition = false;
     owner.generation = owner.generation.wrapping_add(1);

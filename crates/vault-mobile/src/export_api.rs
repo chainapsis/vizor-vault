@@ -317,7 +317,22 @@ mod tests {
         draft.confirm(&answers).unwrap()
     }
 
-    fn select_wallet_start(
+    fn generated_material() -> VaultMaterial {
+        let mut draft = VaultDraft::generate_for_network(selected_network()).unwrap();
+        let words = draft.word_indices().unwrap();
+        let answers = Zeroizing::new(
+            draft
+                .confirmation_positions()
+                .iter()
+                .map(|position| words[*position as usize])
+                .collect::<Vec<_>>(),
+        );
+        draft.check_confirmation(&answers).unwrap();
+        draft.confirm(&answers).unwrap()
+    }
+
+    fn select_wallet_start_with_material(
+        material: VaultMaterial,
         origin: vault_core::multi_wallet::SetupOrigin,
         month: Option<&str>,
         start: vault_core::multi_wallet::WalletStart,
@@ -331,7 +346,7 @@ mod tests {
             milliseconds: 0,
         };
         let mut budget = AttemptBudget::fresh(root.store_id(), clock);
-        let mut plain = WalletPlaintext::from_material(material(102), "Public fixture", 0).unwrap();
+        let mut plain = WalletPlaintext::from_material(material, "Public fixture", 0).unwrap();
         plain.set_setup(origin, month).unwrap();
         plain.set_wallet_start(start).unwrap();
         let pin = Passcode::from_digits(b"123456").unwrap();
@@ -353,6 +368,14 @@ mod tests {
             selection::commit_switch(switch, opened, &committed),
             VaultNativeStatus::Ok
         );
+    }
+
+    fn select_wallet_start(
+        origin: vault_core::multi_wallet::SetupOrigin,
+        month: Option<&str>,
+        start: vault_core::multi_wallet::WalletStart,
+    ) {
+        select_wallet_start_with_material(material(102), origin, month, start);
     }
 
     #[test]
@@ -493,6 +516,35 @@ mod tests {
         let late = vault_custody_export_finish(started.lease);
         assert_ne!(late.status, VaultNativeStatus::Ok);
         assert!(late.response.data.is_null());
+    }
+
+    #[test]
+    fn selected_wallet_rejects_a_foreign_legacy_viewing_install() {
+        use vault_core::multi_wallet::{SetupOrigin, WalletStart};
+        let _guard = crate::global_c_abi_test_guard();
+        select_wallet_start(
+            SetupOrigin::Restored,
+            Some("2026-11"),
+            WalletStart::Height(419200),
+        );
+        let foreign = generated_material().protected_payload().unwrap();
+        let install = vault_viewing_install_begin();
+        assert_eq!(install.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            // SAFETY: The immutable fixture payload remains readable for this call.
+            unsafe {
+                crate::vault_custody_viewing_install_prepare(
+                    install.install,
+                    foreign.as_ptr(),
+                    foreign.len(),
+                )
+            },
+            VaultNativeStatus::BindingMismatch
+        );
+        assert_eq!(
+            vault_viewing_install_cancel(install.install),
+            VaultNativeStatus::Ok
+        );
     }
 
     fn copied(result: VaultNativeFinishResult) -> Zeroizing<Vec<u8>> {

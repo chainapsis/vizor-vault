@@ -590,6 +590,7 @@ pub extern "C" fn vault_network_switch_commit(token: VaultNativeToken) -> VaultN
             hidden.other_identity = Some(old);
         }
         owner.base_ready = pending.identity;
+        owner.wallet_identity = owner.base_ready.as_ref().map(Arc::clone);
         owner.network.active_custody_generation = Some(pending.custody_generation);
         ACTIVE_NETWORK.store(pending.target as u8, Ordering::Release);
         ACTIVATION_EPOCH.store(next_epoch, Ordering::Release);
