@@ -1873,8 +1873,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
             style: Theme.of(context).textTheme.bodySmall,
           ),
           value: controller.oneTimeAddressVerification.enabled,
+          // An unread value is drawn as off; a tap would write, not check.
           onChanged:
-              !controller.busy && !controller.oneTimeAddressVerification.busy
+              !controller.busy &&
+                  !controller.oneTimeAddressVerification.busy &&
+                  controller.oneTimeAddressVerification.available
               ? (enabled) =>
                     unawaited(controller.setOneTimeAddressVerification(enabled))
               : null,
@@ -2465,6 +2468,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Text(controllerMessageText(message)),
+                  ),
+                if (!controller.oneTimeAddressVerification.available &&
+                    !controller.oneTimeAddressVerification.busy &&
+                    controller.oneTimeAddressVerification.message != null)
+                  VaultListRow(
+                    key: const ValueKey(
+                      'one-time-address-verification-recheck',
+                    ),
+                    label: ShellCopy.checkSettingAgain,
+                    onTap: controller.busy
+                        ? null
+                        : () => unawaited(
+                            controller.oneTimeAddressVerification.load(),
+                          ),
                   ),
               ]),
               _group(context, null, [

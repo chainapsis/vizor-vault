@@ -1778,6 +1778,93 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'experimental toggle stays closed after a failed read and offers a recheck',
+      (tester) async {
+        const channel = MethodChannel('com.chainapsis.seal/native');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        var reads = 0, writes = 0;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          switch (call.method) {
+            case 'oneTimeAddressVerificationRead':
+              if (++reads == 1) throw PlatformException(code: 'vault_busy');
+              return {'version': 1, 'enabled': false};
+            case 'oneTimeAddressVerificationSet':
+              writes++;
+              return {'version': 1, 'enabled': true};
+            case 'qrAutoCloseRead':
+              return {
+                'version': 1,
+                'enabled': true,
+                'revision': 1,
+                'retryRequired': false,
+              };
+            case 'appVersion':
+              return {
+                'version': 1,
+                'name': 'host test',
+                'build': 'd9',
+                'supportedNetworkUpgrade': 'public upgrade',
+              };
+          }
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        await pumpLockedHome(tester);
+
+        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pumpAndSettle();
+        final key = find.byKey(
+          const ValueKey('one-time-address-verification-switch'),
+        );
+        await tester.scrollUntilVisible(
+          key,
+          200,
+          scrollable: find.descendant(
+            of: find.byType(SettingsScreen),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(reads, 1);
+        expect(
+          find.text('This setting could not be checked. Try again.'),
+          findsOneWidget,
+        );
+        expect(
+          tester.widget<VaultToggleTile>(key).onChanged,
+          isNull,
+          reason: 'An unread setting drawn as off must not accept a write.',
+        );
+        final recheck = find.byKey(
+          const ValueKey('one-time-address-verification-recheck'),
+        );
+        await tester.scrollUntilVisible(
+          recheck,
+          120,
+          scrollable: find.descendant(
+            of: find.byType(SettingsScreen),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        expect(
+          find.descendant(
+            of: recheck,
+            matching: find.text('Check setting again'),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(recheck);
+        await tester.pumpAndSettle();
+        expect(reads, 2);
+        expect(writes, 0);
+        expect(recheck, findsNothing);
+        expect(tester.widget<VaultToggleTile>(key).onChanged, isNotNull);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
   group('connection-state advisory', () {
     setUpAll(loadCaptureFonts);
