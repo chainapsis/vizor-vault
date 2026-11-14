@@ -2,6 +2,13 @@
 // No product route, custody adapter, key store or camera is replaced by this
 // file in lib/main.dart. Actual-store E2E and unlock motion run separately.
 import 'dart:convert';
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:vault/ui/request_phase.dart';
+
 import 'dart:developer';
 
 import 'package:flutter/gestures.dart';
@@ -70,7 +77,68 @@ Future<void> main() async {
         }),
       );
     });
-    runApp(_Capture(key: key));
+    final boundary = GlobalKey();
+    runApp(
+      RepaintBoundary(
+        key: boundary,
+        child: _Capture(key: key),
+      ),
+    );
+    // The Android no-network manifest intentionally prevents a Debug VM socket.
+    // Keep file-based rendering control in this alternate test entrypoint only.
+    if (Platform.isAndroid) {
+      final control = Directory(
+        '/data/user/0/com.chainapsis.seal.e2e/files/dial-capture',
+      )..createSync(recursive: true);
+      String? last;
+      var running = false;
+      Timer.periodic(const Duration(milliseconds: 150), (_) async {
+        if (running || key.currentState == null) return;
+        final command = File('${control.path}/command.json');
+        if (!command.existsSync()) return;
+        Map<String, dynamic> request;
+        try {
+          request =
+              jsonDecode(command.readAsStringSync()) as Map<String, dynamic>;
+        } catch (_) {
+          return;
+        }
+        final nonce = request['nonce'] as String;
+        if (last == nonce) return;
+        last = nonce;
+        running = true;
+        try {
+          await key.currentState!.show(
+            Map<String, String>.from(request['parameters'] as Map),
+          );
+          final render =
+              boundary.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          final image = await render.toImage(pixelRatio: 2);
+          final data = await image.toByteData(format: ui.ImageByteFormat.png);
+          File('${control.path}/frame.png')
+              .writeAsBytesSync(data!.buffer.asUint8List());
+          final response = {
+            'nonce': nonce,
+            'width': image.width,
+            'height': image.height,
+            'presentationFixtureOnly': true,
+          };
+          image.dispose();
+          File('${control.path}/status.json')
+              .writeAsStringSync(jsonEncode(response));
+        } catch (error) {
+          File('${control.path}/status.json').writeAsStringSync(
+            jsonEncode({
+              'nonce': nonce,
+              'errorType': error.runtimeType.toString(),
+            }),
+          );
+        } finally {
+          running = false;
+        }
+      });
+    }
   } else {
     throw StateError('This presentation fixture requires a Debug build');
   }
@@ -117,6 +185,10 @@ class _CaptureState extends State<_Capture> {
       accountAvatarStore: MemoryAvatarStore(),
     );
     await app.refreshInventory();
+    if (scene == 'unconfirmed') {
+      app.requests.phase = RequestPhase.responded;
+      await app.requests.close();
+    }
     app.failure = scene == 'failure';
     app.inventoryBusy = scene == 'busy';
     if (scene == 'intro') {
