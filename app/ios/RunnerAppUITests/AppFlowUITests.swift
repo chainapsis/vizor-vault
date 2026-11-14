@@ -5198,9 +5198,9 @@ final class AppFlowUITests: XCTestCase {
     let month = element(identifier: "vault.native.recovery.wallet_start.month")
     let height = element(identifier: "vault.native.recovery.wallet_start.height")
     let continueButton = element(identifier: "vault.native.recovery.wallet_start.continue")
-    XCTAssertTrue(unknown.exists && unknown.isEnabled)
-    XCTAssertTrue(month.exists && month.isEnabled)
-    XCTAssertTrue(height.exists && height.isEnabled)
+    XCTAssertTrue(unknown.exists && unknown.isEnabled && unknown.isHittable)
+    XCTAssertTrue(month.exists && month.isEnabled && month.isHittable)
+    XCTAssertTrue(height.exists && height.isEnabled && height.isHittable)
     XCTAssertTrue(continueButton.isEnabled)
 
     if let prefix = capturePrefix {

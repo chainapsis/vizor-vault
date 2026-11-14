@@ -3185,6 +3185,52 @@ final class RecoveryTests: XCTestCase {
     onMain { ui.window.isHidden = true }
   }
 
+  func testFirstWalletStartContinueDeliversConfirmedMonthAndHeightToCommitter() throws {
+    let cases: [(String, IOSWalletStartChoice)] = [
+      ("month", .month(202303)),
+      ("height", .height(419200)),
+    ]
+    for (mode, expected) in cases {
+      let shown = expectation(description: "\(mode) restore shown")
+      let done = expectation(description: "\(mode) explicit close drained")
+      let committer = ManualRecoveryCommitter()
+      var ui: NativeRecoveryTestUI!
+      try onMain {
+        ui = try NativeRecoveryTestUI(IOSRecoveryViewController(
+          testMode: .restore, committer: committer, capture: { .safe }, currentMonth: { 202611 }
+        ) { result in
+          self.assertFailure(result, .cancelled)
+          done.fulfill()
+        }, shown: { shown.fulfill() })
+      }
+      wait(for: [shown], timeout: 8)
+      try onMain {
+        for _ in 0..<23 { try ui.enter("abandon") }
+        try ui.enter("art")
+        try ui.click(IOSNativeCopy.restoreWallet)
+        if mode == "month" {
+          try ui.activate(IOSNativeCopy.walletStartMonthAndYear)
+          let row = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+            .compactMap { $0 as? IOSWalletStartMonthRow }.first)
+          row.picker.select(month: 202303)
+          row.confirmSelection()
+        } else {
+          try ui.activate(IOSNativeCopy.walletStartBlockHeight)
+          let field = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+            .compactMap { $0 as? UITextField }.first)
+          field.text = "419200"
+          field.sendActions(for: .editingChanged)
+        }
+        try ui.click(IOSNativeCopy.walletStartContinue)
+        XCTAssertEqual(committer.restoredWalletStarts, [expected])
+        ui.controller.close()
+        committer.cleanup?(.success(()))
+      }
+      wait(for: [done], timeout: 8)
+      onMain { ui.window.isHidden = true }
+    }
+  }
+
   func testNativeWordGridAdaptsColumnsWithoutShrinkingTheWords() throws {
     XCTAssertEqual(IOSSecretWordGrid.columnCount(width: 342, fontScale: 1), 3)
     XCTAssertEqual(IOSSecretWordGrid.columnCount(width: 272, fontScale: 2), 1)
