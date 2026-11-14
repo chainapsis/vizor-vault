@@ -7016,6 +7016,7 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow {
             check(recoveryButton(R.id.vault_native_recovery_primary, "Restore wallet").performClick())
         }
+        choosePublicWalletStartNone(activity)
         allow(activity)
         await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
         mainNow { check(activity.recoveryResult!!.isSuccess) }
@@ -7990,6 +7991,7 @@ class RecoveryInstrumentation : Instrumentation() {
             if (polishNativeFollowup && !polishReleased2075 && id !in setOf("create-words", "create-confirm", "create-confirm-partial", "create-confirm-done", "create-save", "create-protecting", "passphrase-space",
                     "dice-base-words", "dice-entry", "dice-before-minimum", "dice-minimum", "dice-biased", "dice-final-words",
                     "restore-entry", "restore-checksum-error", "restore-review", "restore-keep-current", "restore-keep-current-suggestions", "restore-protecting",
+                    "restore-wallet-start-none", "restore-wallet-start-month", "restore-wallet-start-back-review", "restore-wallet-start-height",
                     "phrase-unlock", "recovery-words", "remove-native-confirmation", "remove-native-acknowledged",
                     "remove-native-pending", "passphrase-empty-error", "privacy-cover")) return
             if (polishChangedWords && id !in setOf("create-words", "create-confirm", "create-save", "dice-base-words", "recovery-words")) return
@@ -8444,7 +8446,34 @@ class RecoveryInstrumentation : Instrumentation() {
             click(activity, R.id.vault_native_recovery_keep_word)
         }
         stage = "native catalog $profile restore submit"
-        click(activity, R.id.vault_native_recovery_primary); record("restore-protecting")
+        click(activity, R.id.vault_native_recovery_primary)
+        awaitPublicWalletStart(activity)
+        record("restore-wallet-start-none")
+        click(activity, R.id.vault_native_wallet_start_month)
+        awaitPublicWalletStart(activity)
+        record("restore-wallet-start-month")
+        check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+        await {
+            descendants(activity.window.decorView).filterIsInstance<Button>().any {
+                it.isShown && it.id == R.id.vault_native_recovery_primary &&
+                    it.text.toString() == activity.getString(R.string.native_recovery_restore_wallet)
+            }
+        }
+        record("restore-wallet-start-back-review")
+        click(activity, R.id.vault_native_recovery_primary)
+        awaitPublicWalletStart(activity)
+        click(activity, R.id.vault_native_wallet_start_height)
+        mainNow {
+            val input = descendants(activity.window.decorView).filterIsInstance<EditText>()
+                .single { it.id == R.id.vault_native_wallet_start_height_input }
+            input.setText("419200")
+            input.setSelection(input.text.length)
+        }
+        awaitPublicWalletStart(activity, expectedChoice = WalletStartChoice.Height(419_200))
+        record("restore-wallet-start-height")
+        click(activity, R.id.vault_native_wallet_start_none)
+        click(activity, R.id.vault_native_recovery_primary)
+        record("restore-protecting")
         stage = "native catalog $profile restore authorization"
         try {
             allow(activity)
@@ -8980,9 +9009,41 @@ class RecoveryInstrumentation : Instrumentation() {
             }
         }
         click(activity, R.id.vault_native_recovery_primary)
+        choosePublicWalletStartNone(activity)
         if (activity.multiWalletStoreMode) {
             enterPublicTestWalletPasscode(activity)
         }
+    }
+
+    private fun awaitPublicWalletStart(
+        activity: E2EMainActivity,
+        expectedChoice: WalletStartChoice? = null,
+    ) {
+        await {
+            descendants(activity.window.decorView)
+                .filterIsInstance<AndroidRecoveryOverlay>()
+                .singleOrNull { it.isShown }
+                ?.let { overlay ->
+                    val session = AndroidRecoveryOverlay::class.java
+                        .getDeclaredField("session")
+                        .apply { isAccessible = true }
+                        .get(overlay) as AndroidRecoverySession
+                    session.phase == AndroidRecoverySession.Phase.WALLET_START &&
+                        (expectedChoice == null || session.walletStartChoice == expectedChoice) &&
+                        overlay.findViewById<View>(R.id.vault_native_wallet_start_none)?.isShown == true &&
+                        overlay.findViewById<View>(R.id.vault_native_wallet_start_month)?.isShown == true &&
+                        overlay.findViewById<View>(R.id.vault_native_wallet_start_height)?.isShown == true &&
+                        overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
+                            ?.let { it.isShown && it.text.toString() ==
+                                activity.getString(R.string.native_wallet_start_continue) } == true
+                } == true
+        }
+    }
+
+    private fun choosePublicWalletStartNone(activity: E2EMainActivity) {
+        awaitPublicWalletStart(activity, WalletStartChoice.None)
+        click(activity, R.id.vault_native_wallet_start_none)
+        click(activity, R.id.vault_native_recovery_primary)
     }
 
     private fun enterPublicTestWalletPasscode(
