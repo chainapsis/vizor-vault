@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/home_presentation.dart';
@@ -58,6 +59,27 @@ Widget _home({
 
 void main() {
   setUpAll(loadCaptureFonts);
+  for (final brightness in Brightness.values) {
+    testWidgets('dark Home hero keeps status icons legible in $brightness', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(_home(brightness: brightness));
+      final overlay = find.descendant(
+        of: find.byType(HomePresentation),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is AnnotatedRegion<SystemUiOverlayStyle> &&
+              widget.value.statusBarBrightness == Brightness.dark &&
+              widget.value.statusBarIconBrightness == Brightness.light,
+        ),
+      );
+      expect(overlay, findsOneWidget);
+    });
+  }
   testWidgets('long guidance keeps the dial fixed and its action reachable', (
     tester,
   ) async {

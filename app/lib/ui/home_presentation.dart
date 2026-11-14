@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 
 import 'app_theme.dart';
 import 'copy/screen_copy.dart';
@@ -75,123 +76,130 @@ class HomePresentation extends StatelessWidget {
   );
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, bounds) {
-      final compact = _compactHome(context);
-      if (compact) {
-        final scaler = MediaQuery.textScalerOf(context);
-        // Reserve the two-line identity header in every compact state. A hidden
-        // wallet badge must not move the dial or collide with its hit target.
-        final scanTop = math.max(
-          82.0,
-          MediaQuery.paddingOf(context).top +
-              8 +
-              math.max(48, scaler.scale(20)) +
-              4 +
-              math.max(24, scaler.scale(16) + 8) +
-              12,
-        );
-        final heroHeight = scanTop + 132 + 6 + scaler.scale(18) + 44;
-        return ScrollAffordance(
-          builder: (scroll) => ListView(
-            key: const ValueKey('home-compact-scroll'),
-            controller: scroll,
-            padding: EdgeInsets.zero,
-            children: [
-              Stack(
-                children: [
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: heroHeight,
-                    child: _ground(compact: true),
-                  ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      SizedBox(
-                        height: heroHeight - 24,
-                        child: Stack(
-                          children: [
-                            Positioned(
-                              top: scanTop,
-                              left: 0,
-                              right: 0,
-                              child: Center(child: scan),
-                            ),
-                            Positioned(
-                              top: 0,
-                              left: 0,
-                              right: 0,
-                              child: header,
-                            ),
-                          ],
+  Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
+    value: const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarBrightness: Brightness.dark,
+      statusBarIconBrightness: Brightness.light,
+    ),
+    child: LayoutBuilder(
+      builder: (context, bounds) {
+        final compact = _compactHome(context);
+        if (compact) {
+          final scaler = MediaQuery.textScalerOf(context);
+          // Reserve the two-line identity header in every compact state. A hidden
+          // wallet badge must not move the dial or collide with its hit target.
+          final scanTop = math.max(
+            82.0,
+            MediaQuery.paddingOf(context).top +
+                8 +
+                math.max(48, scaler.scale(20)) +
+                4 +
+                math.max(24, scaler.scale(16) + 8) +
+                12,
+          );
+          final heroHeight = scanTop + 132 + 6 + scaler.scale(18) + 44;
+          return ScrollAffordance(
+            builder: (scroll) => ListView(
+              key: const ValueKey('home-compact-scroll'),
+              controller: scroll,
+              padding: EdgeInsets.zero,
+              children: [
+                Stack(
+                  children: [
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: heroHeight,
+                      child: _ground(compact: true),
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          height: heroHeight - 24,
+                          child: Stack(
+                            children: [
+                              Positioned(
+                                top: scanTop,
+                                left: 0,
+                                right: 0,
+                                child: Center(child: scan),
+                              ),
+                              Positioned(
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                child: header,
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      _panel(context, compact: true),
-                    ],
-                  ),
-                ],
-              ),
-            ],
-          ),
-        );
-      }
-      final heroHeight = bounds.maxHeight - 150 + 24;
-      // The approved 718-point hero places the 254-point target at y=242.
-      // Guidance is outside this geometry, so it cannot move the target.
-      final scanTop = (heroHeight + 64 - 298) / 2;
-      final guidanceHeight = math.max(
-        0.0,
-        bounds.maxHeight - 162 - (scanTop + 298 + 12),
-      );
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: heroHeight,
-            child: _ground(compact: false),
-          ),
-          Positioned(
-            top: scanTop,
-            left: 0,
-            right: 0,
-            child: Center(child: scan),
-          ),
-          Positioned(top: 0, left: 0, right: 0, child: header),
-          Positioned(
-            left: 16,
-            right: 16,
-            bottom: 162,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: guidanceHeight),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  network,
-                  if (guidance != null) ...[
-                    const SizedBox(height: 12),
-                    Flexible(child: guidance!),
+                        _panel(context, compact: true),
+                      ],
+                    ),
                   ],
-                ],
+                ),
+              ],
+            ),
+          );
+        }
+        final heroHeight = bounds.maxHeight - 150 + 24;
+        // The approved 718-point hero places the 254-point target at y=242.
+        // Guidance is outside this geometry, so it cannot move the target.
+        final scanTop = (heroHeight + 64 - 298) / 2;
+        final guidanceHeight = math.max(
+          0.0,
+          bounds.maxHeight - 162 - (scanTop + 298 + 12),
+        );
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: heroHeight,
+              child: _ground(compact: false),
+            ),
+            Positioned(
+              top: scanTop,
+              left: 0,
+              right: 0,
+              child: Center(child: scan),
+            ),
+            Positioned(top: 0, left: 0, right: 0, child: header),
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 162,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: guidanceHeight),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    network,
+                    if (guidance != null) ...[
+                      const SizedBox(height: 12),
+                      Flexible(child: guidance!),
+                    ],
+                  ],
+                ),
               ),
             ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: 150,
-            child: _panel(context, compact: false),
-          ),
-        ],
-      );
-    },
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 150,
+              child: _panel(context, compact: false),
+            ),
+          ],
+        );
+      },
+    ),
   );
 }
 
