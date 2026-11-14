@@ -2187,7 +2187,7 @@ open class MainActivity : FlutterActivity() {
                         notePresentationActivity(call.arguments, isForeground, idlePreferences, result)
                     }
                     "vaultSetupMetadataRead" -> {
-                        if (!PresentationRequest.read(call.arguments)) result.error("invalid_argument", "Invalid setup metadata read.", null)
+                        if (!WalletSetupMetadataChannel.acceptsRead(call.arguments)) result.error("invalid_argument", "Invalid setup metadata read.", null)
                         else readSetupMetadata(result)
                     }
                     "vaultPresentationWrite" -> {
@@ -2794,21 +2794,7 @@ open class MainActivity : FlutterActivity() {
             val session = metadata?.copySessionBytes()
             val effectiveHeight = try { session?.let(WalletPresentation::previewEffectiveHeight) }
             finally { session?.fill(0) }
-            result.success(mapOf(
-                "version" to 2,
-                "network" to presentationNetwork(),
-                "origin" to when(metadata?.origin){1->"created";2->"restored";else->null},
-                "month" to metadata?.month,
-                "startKind" to when(metadata?.walletStart){
-                    WalletStartChoice.None -> "none"
-                    is WalletStartChoice.Month -> "month"
-                    is WalletStartChoice.Height -> "height"
-                    null -> null
-                },
-                "startValue" to metadata?.walletStart?.value?.takeUnless { metadata.walletStart is WalletStartChoice.None },
-                "effectiveHeight" to effectiveHeight,
-                "session" to metadata?.session,
-            ))
+            result.success(WalletSetupMetadataChannel.encode(metadata, presentationNetwork(), effectiveHeight))
         }catch(_:Exception){result.error("vault_storage","Setup metadata could not be read.",null)}
     }
 

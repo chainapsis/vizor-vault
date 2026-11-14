@@ -3359,7 +3359,7 @@ final class NativeBridge {
       }
       catch { result(Self.flutterError(code: "vault_storage", message: "Account name could not be read.")) }
     case "vaultSetupMetadataRead":
-      guard IOSPresentationRequest.read(call.arguments) else {
+      guard IOSPresentationRequest.selectedRead(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid setup metadata read.")); return
       }
       do {

@@ -119,3 +119,24 @@ internal class WalletPresentation(
         }
     }
 }
+
+/** Exact non-secret setup metadata channel boundary; hidden contexts omit base facts. */
+internal object WalletSetupMetadataChannel {
+    fun acceptsRead(arguments: Any?): Boolean = PresentationRequest.slotRead(arguments)
+
+    fun encode(metadata: WalletPresentation?, network: Int, effectiveHeight: Long?): Map<String, Any?> =
+        mapOf(
+            "version" to 2,
+            "network" to network,
+            "origin" to when (metadata?.origin) {
+                1 -> "created"
+                2 -> "restored"
+                else -> null
+            },
+            "month" to metadata?.month,
+            "startKind" to metadata?.walletStart?.kind,
+            "startValue" to metadata?.walletStart?.value?.takeUnless { metadata.walletStart is WalletStartChoice.None },
+            "effectiveHeight" to effectiveHeight,
+            "session" to metadata?.session,
+        )
+}
