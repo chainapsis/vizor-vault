@@ -1231,26 +1231,42 @@ class MultiWalletInstrumentation : Instrumentation() {
                 WalletNative.call(13).use { selected ->
                     check(selected.outcome == 0) { "selectedOutcome=${selected.outcome}" }
                 }
+                // A fresh app has an EMPTY legacy fixture, which legitimately
+                // opens Restore and waits for input. This negative admission
+                // case needs its own explicitly unavailable public fixture.
+                val foreignNamespace = "unavailable-entry-${System.nanoTime()}"
+                val foreignRoot = targetContext.noBackupFilesDir.toPath()
+                    .resolve("e2e-recovery").resolve(foreignNamespace)
+                val foreignVault = Files.createDirectories(foreignRoot.resolve("vault"))
+                val foreignDocument = foreignVault.resolve("vault.bin")
+                Files.write(foreignDocument, byteArrayOf(0))
                 val activity = startActivitySync(
                     Intent(
                         targetContext,
                         E2EMainActivity::class.java
-                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ).putExtra("vaultE2ERootNamespace", foreignNamespace)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 ) as E2EMainActivity
                 try {
+                    val foreignInventory = java.util.concurrent.atomic.AtomicReference<VaultInventoryState>()
+                    runOnMainSync { foreignInventory.set(activity.inspectNativeInventory().state) }
+                    check(foreignInventory.get() !in setOf(VaultInventoryState.EMPTY, VaultInventoryState.LOCKED)) {
+                        "Expected an unavailable foreign fixture store, got ${foreignInventory.get()}"
+                    }
                     step = "recovery-entry-unpermitted-activity-call"
-                    var entry: Result<Unit>? = null
+                    val entry = java.util.concurrent.atomic.AtomicReference<Result<Unit>?>(null)
                     runOnMainSync {
                         activity.presentRecovery(
                             AndroidRecoverySession.Mode.RESTORE,
                             AndroidVaultProfile.TEE
-                        ) { entry = it }
+                        ) { entry.set(it) }
                     }
                     // This Activity has a different fixture store, so its
                     // unavailable inventory cannot authorize or retire this source.
                     // Matching occupied presenter admission is covered separately.
                     step = "recovery-entry-unavailable-inventory-does-not-authorize"
-                    check((entry?.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.UNAVAILABLE)
+                    awaitCondition("unavailable recovery admission completion") { entry.get() != null }
+                    check((entry.get()?.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.UNAVAILABLE)
                     WalletNative.call(13).use { selected -> check(selected.outcome == 0) }
                     step = "recovery-entry-real-source-transfer"
                     WalletNative.beginAdditionTransfer(current = { owner.isCurrent })
@@ -1285,6 +1301,9 @@ class MultiWalletInstrumentation : Instrumentation() {
                     awaitCondition("native-flow-recovery-activity-destroyed") {
                         activity.isDestroyed
                     }
+                    Files.deleteIfExists(foreignDocument)
+                    Files.deleteIfExists(foreignVault)
+                    Files.deleteIfExists(foreignRoot)
                 }
             }
             record("production-corrupt-counter-recovers-to-durable-maximum-delay") {
