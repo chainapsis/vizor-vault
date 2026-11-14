@@ -1508,38 +1508,47 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('keeps Scan reachable by scrolling at large text', (
-      tester,
-    ) async {
-      await pumpLockedHome(tester, size: const Size(320, 693), textScale: 2);
-      expect(homeScroll(tester).pixels, 0);
-      expect(
-        tester.getSize(find.byKey(const ValueKey('home-dial-ground'))).height,
-        377,
-      );
-      final connect = tester.getRect(
-        vaultControl(VaultSemanticIds.homeConnectWallet),
-      );
-      final receive = tester.getRect(
-        vaultControl('vault.home.check_receive_address'),
-      );
-      expect(receive.top, greaterThan(connect.bottom));
-      await tester.scrollUntilVisible(
-        vaultControl(VaultSemanticIds.actionScanRequest),
-        200,
-        scrollable: find.descendant(
-          of: find.byType(HomeScreen),
-          matching: find.byType(Scrollable),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
-        findsOneWidget,
-      );
-      expect(find.byType(Scrollbar), findsNothing);
-      expect(tester.takeException(), isNull);
-    });
+    testWidgets(
+      'keeps the receive check reachable by scrolling at large text',
+      (tester) async {
+        await pumpLockedHome(tester, size: const Size(320, 693), textScale: 2);
+        expect(homeScroll(tester).pixels, 0);
+        expect(
+          tester.getSize(find.byKey(const ValueKey('home-dial-ground'))).height,
+          377,
+        );
+        final connect = tester.getRect(
+          vaultControl(VaultSemanticIds.homeConnectWallet),
+        );
+        final receive = tester.getRect(
+          vaultControl('vault.home.check_receive_address'),
+        );
+        expect(receive.top, greaterThan(connect.bottom));
+        expect(
+          vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
+          findsOneWidget,
+        );
+        expect(receive.bottom, greaterThan(693));
+        await tester.scrollUntilVisible(
+          vaultControl('vault.home.check_receive_address'),
+          200,
+          scrollable: find.descendant(
+            of: find.byType(HomeScreen),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(homeScroll(tester).pixels, greaterThan(0));
+        expect(
+          tester
+              .getRect(vaultControl('vault.home.check_receive_address'))
+              .bottom,
+          lessThanOrEqualTo(693),
+        );
+        expect(find.byType(Scrollbar), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     for (final brightness in Brightness.values) {
       testWidgets('uses the vector dial in ${brightness.name}', (tester) async {

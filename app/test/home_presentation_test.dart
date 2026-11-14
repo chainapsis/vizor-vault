@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsAction;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
@@ -384,10 +386,6 @@ void main() {
           panel.top - 12,
         );
         expect(find.byType(Scrollbar), findsNothing);
-        expect(
-          find.byKey(const ValueKey('home-scan-label-scrim')),
-          findsNothing,
-        );
         expect(tester.takeException(), isNull);
       },
     );
@@ -486,6 +484,54 @@ void main() {
     );
   }
 
+  testWidgets('dial activates inside the circle only and exposes one tap', (
+    tester,
+  ) async {
+    viewport(tester);
+    final semantics = tester.ensureSemantics();
+    try {
+      var taps = 0;
+      await tester.pumpWidget(_home(action: () => taps++));
+      await tester.pumpAndSettle();
+      final scan = find.byKey(const ValueKey('scan'));
+      final rect = tester.getRect(scan);
+      expect(
+        tester
+            .getSemantics(scan)
+            .getSemanticsData()
+            .hasAction(SemanticsAction.tap),
+        isTrue,
+      );
+      await tester.tapAt(rect.topLeft + const Offset(12, 12));
+      await tester.tapAt(rect.bottomRight - const Offset(12, 12));
+      await tester.pump();
+      expect(taps, 0, reason: 'The square corners are outside the dial.');
+      await tester.tapAt(rect.center - const Offset(0, 118));
+      await tester.pump();
+      expect(taps, 1, reason: 'The tick ring belongs to the dial.');
+      final gesture = await tester.startGesture(rect.center);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(
+        (tester
+                    .widget<CustomPaint>(
+                      find.descendant(
+                        of: scan,
+                        matching: find.byType(CustomPaint),
+                      ),
+                    )
+                    .painter!
+                as HomeDialPainter)
+            .pressed,
+        isTrue,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(taps, 2);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
   testWidgets('Home disabled Scan remains named but has no activation', (
     tester,
   ) async {
@@ -503,12 +549,30 @@ void main() {
         tester.getSemantics(scan).getSemanticsData().label,
         'Scan request',
       );
-      await tester.tap(scan);
-      await tester.pumpAndSettle();
       expect(
-        find.byKey(const ValueKey('home-scan-pressed-overlay')),
-        findsNothing,
+        tester
+            .getSemantics(scan)
+            .getSemanticsData()
+            .hasAction(SemanticsAction.tap),
+        isFalse,
       );
+      final gesture = await tester.startGesture(tester.getCenter(scan));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(
+        (tester
+                    .widget<CustomPaint>(
+                      find.descendant(
+                        of: scan,
+                        matching: find.byType(CustomPaint),
+                      ),
+                    )
+                    .painter!
+                as HomeDialPainter)
+            .pressed,
+        isFalse,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     } finally {
       semantics.dispose();
