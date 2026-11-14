@@ -767,6 +767,11 @@ private final class RetirementTestPresenter: UIViewController {
 }
 
 final class VaultTests: XCTestCase {
+  private func walletAdditionMetadata(origin: UInt8) throws -> Data {
+    try IOSWalletAdditionMetadata(
+      origin: origin, setupMonth: "2026-11", walletStart: .none).bytes
+  }
+
   private func actualMultiWalletStore(installWallet: Bool = true)
     throws -> (IOSMultiWalletStore, SyntheticWalletRootKeychain, URL) {
     XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
@@ -809,7 +814,7 @@ final class VaultTests: XCTestCase {
       start: try XCTUnwrap(completed.response.data), count: completed.response.len)
     let added = try store.finishAddition(
       authorization: authorization.continuation, material: payload,
-      metadata: Data([2]) + Data("2026-11".utf8), current: { true })
+      metadata: try walletAdditionMetadata(origin: 2), current: { true })
     XCTAssertEqual(added.outcome, .ok)
 
     return (store, rootKeychain, directory)

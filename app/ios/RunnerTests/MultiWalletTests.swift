@@ -629,7 +629,7 @@ final class MultiWalletTests: XCTestCase {
       try store.finishAddition(
         authorization: authorization.continuation,
         material: $0.bindMemory(to: UInt8.self),
-        metadata: Data([1]) + Data("2026-11".utf8), current: { true })
+        metadata: try walletAdditionMetadata(origin: 1), current: { true })
     }
     assertOK(added)
     let before = try walletFiles.snapshot()
@@ -855,6 +855,11 @@ final class MultiWalletTests: XCTestCase {
     return pin
   }
 
+  private func walletAdditionMetadata(origin: UInt8) throws -> Data {
+    try IOSWalletAdditionMetadata(
+      origin: origin, setupMonth: "2026-11", walletStart: .none).bytes
+  }
+
   /// Public BIP39 test vector: 23 x abandon, then art. The returned payload is
   /// copied only inside the test target and never represents a user wallet.
   private func publicFixturePayload() throws -> Data {
@@ -892,7 +897,7 @@ final class MultiWalletTests: XCTestCase {
         try store.finishAddition(
           authorization: authorization.continuation,
           material: $0.bindMemory(to: UInt8.self),
-          metadata: Data([UInt8((index % 8) + 1)]) + Data("2026-11".utf8),
+          metadata: try walletAdditionMetadata(origin: UInt8(index + 1)),
           current: { true })
       }
       assertOK(added)
@@ -2287,7 +2292,7 @@ final class MultiWalletTests: XCTestCase {
       try store.finishAddition(
         authorization: authorization.continuation,
         material: $0.bindMemory(to: UInt8.self),
-        metadata: Data([1]) + Data("2026-11".utf8), current: { true })
+        metadata: try walletAdditionMetadata(origin: 1), current: { true })
     })
     let before = try walletFiles.snapshot()
     let root = keychain.root
@@ -2321,7 +2326,7 @@ final class MultiWalletTests: XCTestCase {
       try store.finishAddition(
         authorization: authorization.continuation,
         material: $0.bindMemory(to: UInt8.self),
-        metadata: Data([1]) + Data("2026-11".utf8), current: { true })
+        metadata: try walletAdditionMetadata(origin: 1), current: { true })
     })
     let before = try walletFiles.snapshot()
     try store.roots.removeUnclaimed()
@@ -2355,7 +2360,7 @@ final class MultiWalletTests: XCTestCase {
       try store.finishAddition(
         authorization: authorization.continuation,
         material: $0.bindMemory(to: UInt8.self),
-        metadata: Data([1]) + Data("2026-11".utf8), current: { true })
+        metadata: try walletAdditionMetadata(origin: 1), current: { true })
     }
     assertOK(added)
     let before = try walletFiles.snapshot()
@@ -2391,7 +2396,7 @@ final class MultiWalletTests: XCTestCase {
     assertOK(try payload.withUnsafeBytes {
       try store.finishAddition(authorization: authorization.continuation,
         material: $0.bindMemory(to: UInt8.self),
-        metadata: Data([1]) + Data("2026-11".utf8), current: { true })
+        metadata: try walletAdditionMetadata(origin: 1), current: { true })
     })
     let before = try walletFiles.snapshot()
     let root = keychain.root
@@ -2779,7 +2784,7 @@ final class MultiWalletTests: XCTestCase {
     let walletPIN = pin([1, 2, 3, 4, 5, 6])
     assertOK(try initial.addDraft(
       pin: walletPIN, draftToken: draft.lease, answers: .restoredDraft(),
-      metadata: Data([2]) + Data("2026-11".utf8), current: { true }))
+      metadata: try walletAdditionMetadata(origin: 2), current: { true }))
     try initial.lock()
 
     try Data([0xA5]).write(
@@ -2827,7 +2832,7 @@ final class MultiWalletTests: XCTestCase {
     }
 
     let walletPIN = pin([1, 2, 3, 4, 5, 6])
-    let metadata = Data([2]) + Data("2026-11".utf8)
+    let metadata = try walletAdditionMetadata(origin: 2)
     let payload = try publicFixturePayload()
 
     let (addition, additionFiles) = try freshStore("addition")
@@ -4400,7 +4405,7 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(draft.status, 0)
     assertOK(try store.addDraft(
       pin: pin([1, 2, 3, 4, 5, 6]), draftToken: draft.lease,
-      answers: .restoredDraft(), metadata: Data([2]) + Data("2026-11".utf8),
+      answers: .restoredDraft(), metadata: try walletAdditionMetadata(origin: 2),
       current: { true }))
     let originalPresentation = try store.selectedPresentation()
     let originalBinding = try store.selectedBinding()
@@ -4482,7 +4487,7 @@ final class MultiWalletTests: XCTestCase {
     let draft = indices.withUnsafeBytes { vault_custody_restore($0.baseAddress, $0.count) }
     assertOK(try store.addDraft(
       pin: pin([1, 2, 3, 4, 5, 6]), draftToken: draft.lease,
-      answers: .restoredDraft(), metadata: Data([2]) + Data("2026-11".utf8),
+      answers: .restoredDraft(), metadata: try walletAdditionMetadata(origin: 2),
       current: { true }))
     let session = try store.selectionSession()
     var replacements = 0
@@ -4526,7 +4531,7 @@ final class MultiWalletTests: XCTestCase {
     let walletPIN = pin([1, 2, 3, 4, 5, 6])
     assertOK(try store.addDraft(
       pin: walletPIN, draftToken: draft.lease, answers: .restoredDraft(),
-      metadata: Data([2]) + Data("2026-11".utf8),
+      metadata: try walletAdditionMetadata(origin: 2),
       current: { true }))
     let originalBinding = try store.selectedBinding()
 
@@ -4571,7 +4576,7 @@ final class MultiWalletTests: XCTestCase {
       try additionStore.finishAddition(
         authorization: authorization.continuation,
         material: bytes.bindMemory(to: UInt8.self),
-        metadata: Data([2]) + Data("2026-11".utf8),
+        metadata: try walletAdditionMetadata(origin: 2),
         current: { true })
     }) {
       XCTAssertEqual($0 as? IOSVaultFailure, .unavailable)
@@ -4586,7 +4591,7 @@ final class MultiWalletTests: XCTestCase {
       try additionStore.finishAddition(
         authorization: retryAuthorization.continuation,
         material: bytes.bindMemory(to: UInt8.self),
-        metadata: Data([2]) + Data("2026-11".utf8),
+        metadata: try walletAdditionMetadata(origin: 2),
         current: { true })
     })
     XCTAssertTrue(try additionFiles.startupHint())
@@ -4614,7 +4619,7 @@ final class MultiWalletTests: XCTestCase {
     let firstPIN = pin([1, 2, 3, 4, 5, 6])
     let secondPIN = pin([6, 5, 4, 3, 2, 1])
     let changedFirstPIN = pin([2, 4, 6, 8, 0, 2])
-    let metadata = Data([2]) + Data("2026-11".utf8)
+    let metadata = try walletAdditionMetadata(origin: 2)
 
     func addWallet(using pin: IOSWalletPIN) throws {
       let authorization = try store.perform(
@@ -4710,7 +4715,7 @@ final class MultiWalletTests: XCTestCase {
 
     XCTAssertThrowsError(try store.addDraft(
       pin: passcode, draftToken: draft.lease, answers: answers,
-      metadata: Data([2]) + Data("2026-11".utf8), current: { true })) { error in
+      metadata: try walletAdditionMetadata(origin: 2), current: { true })) { error in
         XCTAssertEqual(error as? IOSVaultFailure, .unavailable)
       }
     XCTAssertEqual(keychain.protectedCopyCount, 1)
@@ -4718,7 +4723,7 @@ final class MultiWalletTests: XCTestCase {
 
     let added = try store.addDraft(
       pin: passcode, draftToken: draft.lease, answers: answers,
-      metadata: Data([2]) + Data("2026-11".utf8), current: { true })
+      metadata: try walletAdditionMetadata(origin: 2), current: { true })
     assertOK(added)
     XCTAssertEqual(keychain.protectedCopyCount, 2,
       "Each addition attempt must perform exactly one fresh Root64 read")
@@ -4740,7 +4745,7 @@ final class MultiWalletTests: XCTestCase {
     let draft = indices.withUnsafeBytes { vault_custody_restore($0.baseAddress, $0.count) }
     assertOK(try store.addDraft(
       pin: pin([1, 2, 3, 4, 5, 6]), draftToken: draft.lease,
-      answers: .restoredDraft(), metadata: Data([2]) + Data("2026-11".utf8),
+      answers: .restoredDraft(), metadata: try walletAdditionMetadata(origin: 2),
       current: { true }))
     let original = try XCTUnwrap(store.files.snapshot().document)
 
@@ -4783,7 +4788,7 @@ final class MultiWalletTests: XCTestCase {
     let draft = indices.withUnsafeBytes { vault_custody_restore($0.baseAddress, $0.count) }
     assertOK(try store.addDraft(
       pin: pin([1, 2, 3, 4, 5, 6]), draftToken: draft.lease,
-      answers: .restoredDraft(), metadata: Data([2]) + Data("2026-11".utf8),
+      answers: .restoredDraft(), metadata: try walletAdditionMetadata(origin: 2),
       current: { true }))
     let binding = try store.selectedBinding()
     XCTAssertEqual(binding.withUnsafeBytes {
