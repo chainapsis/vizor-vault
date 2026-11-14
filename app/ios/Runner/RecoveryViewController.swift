@@ -93,6 +93,7 @@ final class IOSRecoveryViewController: UIViewController {
   private let secretWakeOwner = "recovery:\(UUID().uuidString)"
   private let native: IOSRecoveryNative
   private let committer: IOSRecoveryCommitter
+  private let currentMonth: () -> UInt32
   private let cleanupFailure: () -> Void
   private var completion: ((Result<Void, IOSVaultFailure>) -> Void)?
   private var session: IOSRecoverySession?
@@ -145,8 +146,10 @@ final class IOSRecoveryViewController: UIViewController {
   convenience init(testMode: IOSRecoverySession.Mode, native: IOSRecoveryNative = IOSDirectRecoveryNative(),
                    committer: IOSRecoveryCommitter, capture: @escaping () -> CaptureState,
                    idle: IOSIdlePreferenceController = .shared,
+                   currentMonth: @escaping () -> UInt32 = { IOSWalletStartSelection.localMonth() },
                    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
-    self.init(mode: testMode, native: native, committer: committer, cleanupFailure: {}, idle: idle, completion: completion)
+    self.init(mode: testMode, native: native, committer: committer, cleanupFailure: {},
+      idle: idle, currentMonth: currentMonth, completion: completion)
     testCapture = capture
   }
   func testCaptureChanged() { captureChanged() }
@@ -171,11 +174,13 @@ final class IOSRecoveryViewController: UIViewController {
 
   init(mode: IOSRecoverySession.Mode, native: IOSRecoveryNative, committer: IOSRecoveryCommitter,
        cleanupFailure: @escaping () -> Void, idle: IOSIdlePreferenceController = .shared,
+       currentMonth: @escaping () -> UInt32 = { IOSWalletStartSelection.localMonth() },
        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     self.mode = mode
     self.idle = idle
     self.native = native
     self.committer = committer
+    self.currentMonth = currentMonth
     self.cleanupFailure = cleanupFailure
     self.completion = completion
     super.init(nibName: nil, bundle: nil)
@@ -260,7 +265,8 @@ final class IOSRecoveryViewController: UIViewController {
     do {
       try IOSRecoveryStyle.registerFonts()
       idle.beginSecret(owner: secretWakeOwner)
-      let session = try IOSRecoverySession(mode: mode, native: native, cleanupFailure: cleanupFailure)
+      let session = try IOSRecoverySession(
+        mode: mode, native: native, currentMonth: currentMonth, cleanupFailure: cleanupFailure)
       self.session = session
       let submission = IOSRecoverySubmission(session: session, committer: committer)
       self.submission = submission
@@ -765,6 +771,9 @@ final class IOSRecoveryViewController: UIViewController {
     let month = IOSWalletStartChoiceControl(
       title: IOSNativeCopy.walletStartMonthAndYear,
       identifier: IOSNativeAccessibilityID.recoveryWalletStartMonth)
+    let localMonth = currentMonth()
+    month.isEnabled = IOSWalletStartChoice.isCanonicalMonth(localMonth)
+      && localMonth >= IOSWalletStartChoice.minimumMonth
     let height = IOSWalletStartChoiceControl(
       title: IOSNativeCopy.walletStartBlockHeight,
       identifier: IOSNativeAccessibilityID.recoveryWalletStartHeight)
@@ -812,7 +821,7 @@ final class IOSRecoveryViewController: UIViewController {
     switch session.walletStartSelection.mode {
     case .unknown: break
     case .month:
-      let current = IOSWalletStartSelection.localMonth()
+      let current = currentMonth()
       if IOSWalletStartChoice.isCanonicalMonth(current), current >= IOSWalletStartChoice.minimumMonth {
         let pickerRow = IOSWalletStartMonthRow(
           month: session.walletStartSelection.month ?? current,
@@ -889,7 +898,8 @@ final class IOSRecoveryViewController: UIViewController {
       // The creation flow still owns its original empty-storage admission.
       // No Save was admitted: retire UI buffers, then request a fresh Rust draft.
       if case .failure(let failure) = old.close() { throw failure }
-      let fresh = try IOSRecoverySession(mode: mode, native: native, cleanupFailure: cleanupFailure)
+      let fresh = try IOSRecoverySession(
+        mode: mode, native: native, currentMonth: currentMonth, cleanupFailure: cleanupFailure)
       session = fresh
       let submission = IOSRecoverySubmission(session: fresh, committer: committer)
       self.submission = submission

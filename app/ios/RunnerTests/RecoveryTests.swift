@@ -3020,6 +3020,38 @@ final class RecoveryTests: XCTestCase {
     wait(for: [done], timeout: 8)
   }
 
+  func testRestoreWalletStartDisablesMonthChoiceBeforeSupportedFloor() throws {
+    let shown = expectation(description: "wallet start shown")
+    let done = expectation(description: "wallet start cancelled")
+    let committer = ManualRecoveryCommitter()
+    var ui: NativeRecoveryTestUI?
+    try onMain {
+      let controller = IOSRecoveryViewController(
+        testMode: .restore,
+        committer: committer,
+        capture: { .safe },
+        currentMonth: { 201709 }
+      ) { result in
+        self.assertFailure(result, .cancelled); done.fulfill()
+      }
+      ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+    }
+    defer { onMain { ui?.hide() } }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      for _ in 0..<23 { try ui!.enter("abandon") }
+      try ui!.enter("art")
+      try ui!.click(IOSNativeCopy.restoreWallet)
+      let month = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .compactMap { $0 as? IOSWalletStartChoiceControl }
+        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartMonth })
+      XCTAssertFalse(month.isEnabled)
+      XCTAssertFalse(month.isSelected)
+    }
+    onMain { ui?.controller.close() }
+    wait(for: [done], timeout: 8)
+  }
+
   func testNativeWordGridAdaptsColumnsWithoutShrinkingTheWords() throws {
     XCTAssertEqual(IOSSecretWordGrid.columnCount(width: 342, fontScale: 1), 3)
     XCTAssertEqual(IOSSecretWordGrid.columnCount(width: 272, fontScale: 2), 1)

@@ -1075,6 +1075,77 @@ final class MultiWalletTests: XCTestCase {
     }) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
   }
 
+  func testPresentationRejectsMonthOutsideSetupMonthButAllowsHeightWithoutHistory() throws {
+    func presentation(
+      setupMonth: String?, walletStart: IOSWalletStartChoice
+    ) -> Data {
+      var bytes = Data(repeating: 0, count: 154)
+      bytes[132] = 2
+      if let setupMonth {
+        bytes[133] = 1
+        bytes.replaceSubrange(134..<141, with: Data(setupMonth.utf8))
+      }
+      let wire = walletStart.wire
+      bytes[141] = wire.kind
+      bytes.replaceSubrange(142..<146,
+        with: withUnsafeBytes(of: wire.value.bigEndian) { Data($0) })
+      bytes.replaceSubrange(146..<154, with: Data([1, 2, 3, 4, 5, 6, 7, 8]))
+      return bytes
+    }
+
+    for bytes in [
+      presentation(setupMonth: nil, walletStart: .month(202303)),
+      presentation(setupMonth: "2023-02", walletStart: .month(202303)),
+    ] {
+      XCTAssertThrowsError(try bytes.withUnsafeBytes {
+        try IOSWalletPresentation($0.bindMemory(to: UInt8.self))
+      }) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
+    }
+
+    let height = presentation(setupMonth: nil, walletStart: .height(419200))
+    XCTAssertEqual(try height.withUnsafeBytes {
+      try IOSWalletPresentation($0.bindMemory(to: UInt8.self))
+    }.walletStart, .height(419200))
+  }
+
+  func testEffectiveHeightReplyRejectsUnexpectedPublicFieldsAndMalformedExtra() throws {
+    let zeroToken = Data(repeating: 0, count: 32)
+    let validHeight = withUnsafeBytes(of: UInt32(419200).bigEndian) { Data($0) }
+    XCTAssertNil(try IOSMultiWalletStore.decodeSelectedEffectiveHeightReply(
+      outcome: IOSWalletOutcome.ok.rawValue,
+      token: zeroToken,
+      counter: Data(),
+      document: Data(),
+      extra: Data()))
+    XCTAssertEqual(try IOSMultiWalletStore.decodeSelectedEffectiveHeightReply(
+      outcome: IOSWalletOutcome.ok.rawValue,
+      token: zeroToken,
+      counter: Data(),
+      document: Data(),
+      extra: validHeight), 419200)
+
+    var nonzeroToken = zeroToken
+    nonzeroToken[0] = 1
+    let invalidReplies = [
+      (nonzeroToken, Data(), Data(), Data()),
+      (zeroToken, Data([1]), Data(), Data()),
+      (zeroToken, Data(), Data([1]), Data()),
+      (zeroToken, Data(), Data(), Data([1])),
+      (zeroToken, Data(), Data(), Data(repeating: 0, count: 5)),
+      (zeroToken, Data(), Data(),
+        withUnsafeBytes(of: UInt32(419199).bigEndian) { Data($0) }),
+    ]
+    for (token, counter, document, extra) in invalidReplies {
+      XCTAssertThrowsError(try IOSMultiWalletStore.decodeSelectedEffectiveHeightReply(
+        outcome: IOSWalletOutcome.ok.rawValue,
+        token: token,
+        counter: counter,
+        document: document,
+        extra: extra
+      )) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
+    }
+  }
+
   func testWalletStartChoiceRejectsNonCanonicalKindValuePairs() throws {
     XCTAssertEqual(try IOSWalletStartChoice(kind: 0, value: 0), .none)
     XCTAssertEqual(try IOSWalletStartChoice(kind: 1, value: 201810), .month(201810))

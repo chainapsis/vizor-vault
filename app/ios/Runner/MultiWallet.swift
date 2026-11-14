@@ -90,6 +90,13 @@ enum IOSWalletStartChoice: Equatable {
   static func isCanonicalMonth(_ value: UInt32) -> Bool {
     value >= minimumMonth && value <= 999_912 && (1...12).contains(value % 100)
   }
+
+  static func canonicalMonthValue(_ value: String) -> UInt32? {
+    guard IOSVaultSetupMonth.isCanonical(value),
+          let year = UInt32(value.prefix(4)),
+          let month = UInt32(value.suffix(2)) else { return nil }
+    return year * 100 + month
+  }
 }
 
 struct IOSWalletAdditionMetadata: Equatable {
@@ -99,7 +106,7 @@ struct IOSWalletAdditionMetadata: Equatable {
 
   init(origin: UInt8, setupMonth: String, walletStart: IOSWalletStartChoice) throws {
     guard [UInt8(1), 2].contains(origin), IOSVaultSetupMonth.isCanonical(setupMonth),
-          let setupValue = Self.monthValue(setupMonth) else {
+          let setupValue = IOSWalletStartChoice.canonicalMonthValue(setupMonth) else {
       throw IOSVaultFailure.invalidInput
     }
     switch walletStart {
@@ -132,12 +139,6 @@ struct IOSWalletAdditionMetadata: Equatable {
     var result = Data([origin]) + Data(setupMonth.utf8) + Data([wire.kind])
     withUnsafeBytes(of: &value) { result.append(contentsOf: $0) }
     return result
-  }
-
-  private static func monthValue(_ value: String) -> UInt32? {
-    guard IOSVaultSetupMonth.isCanonical(value),
-          let year = UInt32(value.prefix(4)), let month = UInt32(value.suffix(2)) else { return nil }
-    return year * 100 + month
   }
 }
 
@@ -179,7 +180,15 @@ struct IOSWalletPresentation: Equatable {
     month = decodedMonth
     let startValue = bytes[142..<146].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
     walletStart = try IOSWalletStartChoice(kind: bytes[141], value: startValue)
-    guard origin == 2 || walletStart == .none else { throw IOSVaultFailure.corrupt }
+    switch walletStart {
+    case .none: break
+    case .month(let value):
+      guard origin == 2,
+            let setupMonth = decodedMonth.flatMap(IOSWalletStartChoice.canonicalMonthValue),
+            value <= setupMonth else { throw IOSVaultFailure.corrupt }
+    case .height:
+      guard origin == 2 else { throw IOSVaultFailure.corrupt }
+    }
     session = try IOSWalletSelectionSession(Data(bytes[146..<154]))
   }
 }
@@ -1756,18 +1765,35 @@ final class IOSMultiWalletStore {
   func selectedEffectiveHeight(session: IOSWalletSelectionSession) throws -> UInt32? {
     let reply = try IOSWalletNative.call(19, token: session.bytes)
     defer { reply.close() }
-    guard reply.outcome == IOSWalletOutcome.ok.rawValue else {
-      throw reply.outcome == IOSWalletOutcome.stale.rawValue ? IOSVaultFailure.cancelled : .storage
+    return try reply.withExtra { bytes in
+      try Self.decodeSelectedEffectiveHeightReply(
+        outcome: reply.outcome,
+        token: reply.token,
+        counter: reply.counter,
+        document: reply.document,
+        extra: Data(bytes))
     }
-    guard reply.extraCount == 0 || reply.extraCount == 4 else {
+  }
+
+  static func decodeSelectedEffectiveHeightReply(
+    outcome: UInt32,
+    token: Data,
+    counter: Data,
+    document: Data,
+    extra: Data
+  ) throws -> UInt32? {
+    guard token.count == 32, !token.contains(where: { $0 != 0 }),
+          counter.isEmpty, document.isEmpty else {
       throw IOSVaultFailure.storage
     }
-    return try reply.withExtra { bytes in
-      guard bytes.count == 4 else { return nil }
-      let value = bytes.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
-      guard value >= IOSWalletStartChoice.minimumHeight else { throw IOSVaultFailure.storage }
-      return value
+    guard outcome == IOSWalletOutcome.ok.rawValue else {
+      throw outcome == IOSWalletOutcome.stale.rawValue ? IOSVaultFailure.cancelled : .storage
     }
+    guard extra.isEmpty || extra.count == 4 else { throw IOSVaultFailure.storage }
+    guard extra.count == 4 else { return nil }
+    let value = extra.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+    guard value >= IOSWalletStartChoice.minimumHeight else { throw IOSVaultFailure.storage }
+    return value
   }
 
   func updateSelectedPresentation(
