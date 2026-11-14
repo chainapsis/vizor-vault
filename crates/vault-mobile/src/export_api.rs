@@ -519,6 +519,60 @@ mod tests {
     }
 
     #[test]
+    fn wallet_switch_without_lock_uses_only_the_new_wallet_start() {
+        use vault_core::multi_wallet::{SetupOrigin, WalletStart};
+        let _guard = crate::global_c_abi_test_guard();
+        select_wallet_start(
+            SetupOrigin::Restored,
+            Some("2026-11"),
+            WalletStart::Height(419200),
+        );
+        let Message::AccountExport(first) = decode(ACCOUNT_EXPORT_KIND) else {
+            panic!("first account")
+        };
+        assert_eq!(first.wallet_start_height, Some(419200));
+
+        select_wallet_start_with_material(
+            generated_material(),
+            SetupOrigin::Restored,
+            Some("2026-11"),
+            WalletStart::None,
+        );
+        let Message::AccountExport(second) = decode(ACCOUNT_EXPORT_KIND) else {
+            panic!("second account")
+        };
+        assert_ne!(second.account_commitment, first.account_commitment);
+        assert_eq!(second.wallet_start_height, None);
+    }
+
+    #[test]
+    fn export_started_before_hidden_open_blocks_the_context_and_finishes_bound_base() {
+        use vault_core::multi_wallet::{SetupOrigin, WalletStart};
+        let _guard = crate::global_c_abi_test_guard();
+        select_wallet_start(
+            SetupOrigin::Restored,
+            Some("2026-11"),
+            WalletStart::Height(419200),
+        );
+        let intent = [0x72; EXPORT_INTENT_BYTES];
+        // SAFETY: This immutable public intent remains readable for the call.
+        let started = unsafe {
+            vault_custody_export_begin(ACCOUNT_EXPORT_KIND, intent.as_ptr(), intent.len())
+        };
+        assert_eq!(started.status, VaultNativeStatus::Ok);
+
+        let hidden = vault_passphrase_context_begin();
+        assert_eq!(hidden.status, VaultNativeStatus::Pending);
+        let bytes = copied(vault_custody_export_finish(started.lease));
+        let Message::AccountExport(base) =
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), bytes.as_slice()).unwrap()
+        else {
+            panic!("base account")
+        };
+        assert_eq!(base.wallet_start_height, Some(419200));
+    }
+
+    #[test]
     fn selected_wallet_rejects_a_foreign_legacy_viewing_install() {
         use vault_core::multi_wallet::{SetupOrigin, WalletStart};
         let _guard = crate::global_c_abi_test_guard();

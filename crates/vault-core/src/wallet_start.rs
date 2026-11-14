@@ -61,6 +61,9 @@ mod tests {
     }
     #[test]
     fn frozen_month_table_has_no_late_rounding_or_extrapolation() {
+        assert_eq!(month_to_height(201812), Some(433200));
+        assert_eq!(month_to_height(201901), Some(451200));
+        assert_eq!(month_to_height(202001), Some(668200));
         assert_eq!(month_to_height(202205), Some(1643200));
         assert_eq!(month_to_height(202303), Some(1992200));
         assert_eq!(month_to_height(202610), Some(3493200));
@@ -84,7 +87,8 @@ mod tests {
         // https://zips.z.cash/zip-0252 ; https://z.cash/upgrade/nu5/
         // NU5: 2022-05-31 17:50:05 UTC, 1687104.
         assert!(month_to_height(201810).unwrap() <= 419200);
-        assert!(month_to_height(202205).unwrap() <= 1687104);
+        // The 2022-06 cutoff is 2022-05-25, only six days before NU5.
+        assert!(month_to_height(202206).unwrap() <= 1687104);
     }
     #[test]
     fn stored_choice_controls_resolution_without_rewriting_months() {

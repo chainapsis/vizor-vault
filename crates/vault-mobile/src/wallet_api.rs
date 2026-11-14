@@ -1392,6 +1392,18 @@ mod tests {
             .unwrap()
     }
 
+    fn copied_native(result: VaultNativeFinishResult) -> Zeroizing<Vec<u8>> {
+        assert_eq!(result.status, VaultNativeStatus::Ok);
+        assert!(!result.response.data.is_null());
+        // SAFETY: The Rust-owned result remains live until the paired free below.
+        let bytes = Zeroizing::new(unsafe {
+            std::slice::from_raw_parts(result.response.data, result.response.len).to_vec()
+        });
+        // SAFETY: This exact successful allocation is returned once.
+        unsafe { crate::vault_mobile_free(result.response) };
+        bytes
+    }
+
     #[test]
     fn wallet_start_addition_metadata_has_no_old_length_fallback() {
         for bytes in [
@@ -1409,6 +1421,113 @@ mod tests {
         assert!(origin == SetupOrigin::Restored);
         assert_eq!(month, "2026-11");
         assert!(start == WalletStart::Height(u32::MAX));
+    }
+
+    #[test]
+    fn created_draft_command_14_accepts_exact_13_byte_metadata() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        crate::vault_api::reset_draft();
+        let root = call(0, [&[]; 8]).extra;
+        let doc = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let created = crate::vault_custody_create();
+        assert_eq!(created.status, VaultNativeStatus::Ok);
+        let words = copied_native(crate::vault_custody_words(created.lease));
+        let positions = copied_native(crate::vault_custody_challenge(created.lease));
+        let answers = Zeroizing::new(
+            positions
+                .iter()
+                .flat_map(|position| {
+                    let offset = usize::from(*position) * 2;
+                    [words[offset], words[offset + 1]]
+                })
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            // SAFETY: The exact six-byte answer packet remains readable for the call.
+            unsafe {
+                crate::vault_custody_check_confirmation(
+                    created.lease,
+                    answers.as_ptr(),
+                    answers.len(),
+                )
+            }
+            .status,
+            VaultNativeStatus::Ok
+        );
+
+        let reserved = call(2, [&root, &doc, &[], &[], &[], &clock(), &[], &[6]]);
+        assert_eq!(reserved.code, OK);
+        let checked = call(
+            3,
+            [
+                &root,
+                &doc,
+                &reserved.counter,
+                b"012345",
+                &[],
+                &clock(),
+                &reserved.token,
+                &[],
+            ],
+        );
+        assert_eq!(checked.code, PENDING);
+        let authorized = call(
+            4,
+            [
+                &[],
+                &checked.doc,
+                &checked.counter,
+                &[],
+                &[],
+                &[],
+                &checked.token,
+                &[],
+            ],
+        );
+        assert_eq!(authorized.code, OK);
+        let metadata = b"\x012026-11\x00\x00\x00\x00\x00";
+        assert_eq!(metadata.len(), 13);
+        let staged = call(
+            14,
+            [
+                &root,
+                &doc,
+                &checked.counter,
+                &answers,
+                &created.lease.bytes,
+                &[],
+                &authorized.token,
+                metadata,
+            ],
+        );
+        assert_eq!(staged.code, PENDING);
+        let done = call(
+            4,
+            [
+                &[],
+                &staged.doc,
+                &staged.counter,
+                &[],
+                &[],
+                &[],
+                &staged.token,
+                &[],
+            ],
+        );
+        assert_eq!(done.code, OK);
+        let presentation = call(11, [&[]; 8]).extra;
+        assert_eq!(presentation.len(), 154);
+        assert_eq!(presentation[132], SetupOrigin::Created as u8);
+        assert_eq!(&presentation[133..141], b"\x012026-11");
+        assert_eq!(&presentation[141..146], &[0; 5]);
+        let preview = call(
+            19,
+            [&[], &[], &[], &[], &[], &[], &presentation[146..154], &[]],
+        );
+        assert_eq!(preview.code, OK);
+        assert_eq!(preview.extra.as_slice(), 3493200u32.to_be_bytes());
+        call(6, [&[]; 8]);
     }
     fn round(
         root: &[u8],
