@@ -431,6 +431,89 @@ final class RecoveryFaultNative: IOSRecoveryNative {
 }
 
 final class RecoveryTests: XCTestCase {
+  func testKeepCurrentWordAcceptsTheInstalledKeyboardAccessory() throws {
+    try exerciseKeepCurrentOwnership(.installed)
+  }
+
+  func testKeepCurrentWordRejectsDetachedAndForeignControls() throws {
+    try exerciseKeepCurrentOwnership(.detached)
+    try exerciseKeepCurrentOwnership(.foreignView)
+    try exerciseKeepCurrentOwnership(.reparentedToBody)
+    try exerciseKeepCurrentOwnership(.foreignInput)
+    try exerciseKeepCurrentOwnership(.replacementAccessory)
+  }
+
+  func testKeepCurrentWordRejectsRetiredControlsAndActionsAfterClose() throws {
+    try exerciseKeepCurrentOwnership(.retired)
+    try exerciseKeepCurrentOwnership(.closed)
+  }
+
+  private enum KeepCurrentPlacement {
+    case installed, detached, foreignView, reparentedToBody, foreignInput, replacementAccessory, retired, closed
+  }
+
+  private func exerciseKeepCurrentOwnership(_ placement: KeepCurrentPlacement) throws {
+    let shown = expectation(description: "public restore shown"), done = expectation(description: "restore closed")
+    var ui: NativeRecoveryTestUI!
+    var completions = 0
+    try onMain {
+      ui = try NativeRecoveryTestUI(IOSRecoveryViewController(testMode: .restore,
+        committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in
+          completions += 1; done.fulfill()
+        }, shown: { shown.fulfill() })
+    }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      for index in 0..<24 { try ui.typeAndSubmit(index == 23 ? "art" : "abandon") }
+      try ui.activate("Recovery word 2")
+      let input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UITextField }.first)
+      let accessory = try XCTUnwrap(input.inputAccessoryView)
+      let keep = try XCTUnwrap(NativeRecoveryTestUI.descendants(accessory).compactMap { $0 as? UIButton }
+        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryKeepCurrent })
+      // UIKit hosts this input accessory in its keyboard window, outside the controller's view.
+      XCTAssertFalse(keep.isDescendant(of: ui.controller.view))
+      let stack = try XCTUnwrap(keep.superview as? UIStackView)
+      let foreignView = UIView(), foreignInput = UITextField()
+      switch placement {
+      case .installed: break
+      case .detached: keep.removeFromSuperview()
+      case .foreignView: foreignView.addSubview(keep)
+      case .reparentedToBody: ui.controller.view.addSubview(keep)
+      case .foreignInput:
+        input.inputAccessoryView = nil
+        foreignInput.inputAccessoryView = accessory
+      case .replacementAccessory:
+        let replacement = UIView()
+        replacement.addSubview(keep)
+        input.inputAccessoryView = replacement
+      case .retired:
+        try ui.typeAndSubmit("abandon")
+        try ui.activate("Recovery word 3")
+      case .closed: ui.controller.close()
+      }
+      keep.sendActions(for: .touchUpInside)
+      let editing = NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UITextField }.first
+      switch placement {
+      case .installed:
+        XCTAssertNil(editing, "An owned accessory action must return to the 24-word review")
+        XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view).contains {
+          $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryRestore
+        })
+      case .closed: XCTAssertTrue(ui.controller.testShieldVisible)
+      default:
+        XCTAssertNotNil(editing, "A detached, foreign or retired control must not end editing")
+      }
+      // Restore the current accessory only for cleanup; no rejected action is replayed.
+      if placement != .installed && placement != .retired && placement != .closed {
+        input.inputAccessoryView = accessory
+        stack.addArrangedSubview(keep)
+      }
+      ui.hide()
+    }
+    wait(for: [done], timeout: 8)
+    XCTAssertEqual(completions, 1)
+  }
+
   private func fillPublicConfirmation(_ session: IOSRecoverySession, wrong: Int = 0) throws {
     for slot in 0..<3 {
       let position = try XCTUnwrap(session.confirmationRequestedPosition(at: slot))

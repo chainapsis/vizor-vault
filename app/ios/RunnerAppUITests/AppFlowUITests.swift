@@ -284,6 +284,7 @@ final class AppFlowUITests: XCTestCase {
   private var isIOSSigningFaultBatch: Bool { name.contains("testIOSSigningFaultBatch") }
   private var isSystemKeychainRestoreSignTest: Bool {
     name.contains("testSystemKeychainRestoreLockOpenSignAndVerifyOriginalPCZT")
+      || name.contains("testRestoreKeepCurrentWordReturnsToReview")
   }
   private var walletStartCapturePrefix: String? {
     guard isSystemKeychainRestoreSignTest else { return nil }
@@ -731,6 +732,9 @@ final class AppFlowUITests: XCTestCase {
     continueAfterFailure = false
     app = XCUIApplication(bundleIdentifier: "com.chainapsis.seal.e2e")
     app.launchArguments = ["--seal-app-e2e"]
+    if name.contains("testRestoreKeepCurrentWordReturnsToReviewLargeText") {
+      app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+    }
     if isFlowMotionCapture {
       app.launchArguments += [
         "--seal-flow-motion-capture-e2e", "-AppleInterfaceStyle",
@@ -5143,9 +5147,18 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
+  func testRestoreKeepCurrentWordReturnsToReview() {
+    restoreFixture(exerciseEditReturn: true, stopAfterEditReturn: true)
+  }
+
+  func testRestoreKeepCurrentWordReturnsToReviewLargeText() {
+    restoreFixture(exerciseEditReturn: true, stopAfterEditReturn: true)
+  }
+
   private func restoreFixture(
     captureDesign: Bool = false,
     exerciseEditReturn: Bool = false,
+    stopAfterEditReturn: Bool = false,
     deferFixtureNetworkSelection: Bool = false
   ) {
     tap(identifier: "vault.setup.restore")
@@ -5174,12 +5187,24 @@ final class AppFlowUITests: XCTestCase {
     }
     if exerciseEditReturn {
       tap(identifier: "vault.native.recovery.word.2")
+      if stopAfterEditReturn {
+        XCTAssertEqual(app.frame.width, 375, accuracy: 1)
+        XCTAssertEqual(app.frame.height, 812, accuracy: 1)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        recordDesignScreen("keep-current-edit.png")
+      }
       tap(identifier: "vault.native.recovery.keep_current")
       wait("Check your 24 words")
       let unchanged = app.descendants(matching: .any)
         .matching(NSPredicate(format: "label == %@", "Recovery word 2")).firstMatch
       XCTAssertTrue(unchanged.exists)
       XCTAssertEqual(unchanged.value as? String, "abandon")
+      if stopAfterEditReturn {
+        XCTAssertFalse(element(identifier: "vault.native.recovery.word_input").exists)
+        XCTAssertTrue(element(identifier: "vault.native.recovery.restore").isEnabled)
+        recordDesignScreen("keep-current-review.png")
+        return
+      }
     }
     tap(identifier: "vault.native.recovery.restore")
     continueRestoreFromWalletStart(capturePrefix: walletStartCapturePrefix)

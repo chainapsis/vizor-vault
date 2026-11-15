@@ -116,6 +116,7 @@ final class IOSRecoveryViewController: UIViewController {
   private let column = UIStackView()
   private var inputTitle: UILabel?
   private var prefixInput: UITextField?
+  private weak var wordInputAccessory: UIView?
   private var inputError: IOSRecoveryInputErrorView?
   private var updatingPrefixInput = false
   private var matches: UIStackView?
@@ -648,8 +649,9 @@ final class IOSRecoveryViewController: UIViewController {
       suggestions.heightAnchor.constraint(equalTo: accessory.frameLayoutGuide.heightAnchor, constant: -8),
     ])
     input.inputAccessoryView = accessory
+    wordInputAccessory = accessory
     if restoring {
-      keepCurrent = button(IOSNativeCopy.keepCurrentWord, filled: false) {
+      keepCurrent = button(IOSNativeCopy.keepCurrentWord, filled: false, inInputAccessory: true) {
         self.mutate {
           let position = session.editingPosition
           try session.keepCurrentWord()
@@ -1205,6 +1207,7 @@ final class IOSRecoveryViewController: UIViewController {
     prefixInput?.text = ""
     prefixInput?.resignFirstResponder()
     prefixInput = nil
+    wordInputAccessory = nil
     walletStartHeightInput?.resignFirstResponder()
     walletStartHeightInput = nil
     keyboardTopInView = nil
@@ -1337,11 +1340,20 @@ final class IOSRecoveryViewController: UIViewController {
     ])
     return value
   }
-  private func button(_ title: String, filled: Bool, action: @escaping () -> Void) -> UIButton {
+  private func button(_ title: String, filled: Bool, inInputAccessory: Bool = false, action: @escaping () -> Void) -> UIButton {
     let button = IOSRecoveryButton(title: title, filled: filled)
     button.heightAnchor.constraint(greaterThanOrEqualToConstant: filled ? 56 : 48).isActive = true
     button.addAction(UIAction { [weak self, weak button] _ in
-      guard let self, let button, !self.closed, button.isDescendant(of: self.view) else { return }
+      guard let self, let button, !self.closed else { return }
+      if inInputAccessory {
+        // UIKit hosts the keyboard accessory outside self.view. Only the exact
+        // current control and accessory installed on our still-owned input qualify.
+        guard self.keepCurrent === button, let input = self.prefixInput,
+              input.isDescendant(of: self.view), let accessory = self.wordInputAccessory,
+              input.inputAccessoryView === accessory, button.isDescendant(of: accessory) else { return }
+      } else {
+        guard button.isDescendant(of: self.view) else { return }
+      }
       action()
     }, for: .touchUpInside)
     return button
