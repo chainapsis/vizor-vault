@@ -1627,8 +1627,8 @@ final class IOSWalletStartMonthRow: UIStackView {
     components.year = Int(month / 100); components.month = Int(month % 100); components.day = 1
     guard let date = components.date else { return String(month) }
     let formatter = DateFormatter()
-    formatter.calendar = calendar
     formatter.locale = locale
+    formatter.calendar = calendar
     formatter.timeZone = TimeZone(secondsFromGMT: 0)
     formatter.setLocalizedDateFormatFromTemplate("MMMM yyyy")
     return formatter.string(from: date)
@@ -1706,6 +1706,7 @@ final class IOSWalletStartHeightField: UIStackView, UITextFieldDelegate {
     field.textColor = IOSRecoveryStyle.heading; field.tintColor = IOSRecoveryStyle.heading
     field.adjustsFontForContentSizeCategory = true
     field.textContentType = nil; field.autocorrectionType = .no
+    field.textDragInteraction?.isEnabled = false
     field.addTarget(self, action: #selector(valueChanged), for: .editingChanged)
     addArrangedSubview(label); addArrangedSubview(field)
   }
@@ -1726,10 +1727,9 @@ final class IOSWalletStartHeightField: UIStackView, UITextFieldDelegate {
 
 final class IOSWalletStartHeightTextField: IOSPrivateTextField {
   override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-    let blocked = [#selector(copy(_:)), #selector(cut(_:)), NSSelectorFromString("share:"),
-      NSSelectorFromString("_share:"), NSSelectorFromString("lookup:"),
-      NSSelectorFromString("_lookup:")]
-    return blocked.contains(action) ? false : super.canPerformAction(action, withSender: sender)
+    let allowed = [#selector(paste(_:)), #selector(select(_:)), #selector(selectAll(_:)),
+      #selector(delete(_:))]
+    return allowed.contains(action) && super.canPerformAction(action, withSender: sender)
   }
 }
 

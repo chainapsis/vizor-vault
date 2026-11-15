@@ -3139,6 +3139,7 @@ final class RecoveryTests: XCTestCase {
         .compactMap { $0 as? UITextField }.first)
       XCTAssertNil(height.textContentType)
       XCTAssertEqual(height.accessibilityLabel, IOSNativeCopy.walletStartBlockHeight)
+      XCTAssertFalse(height.textDragInteraction?.isEnabled == true)
       height.text = "419200"
       height.selectedTextRange = height.textRange(
         from: height.beginningOfDocument, to: height.endOfDocument)
