@@ -2278,7 +2278,7 @@ final class RecoveryTests: XCTestCase {
       let row = IOSWalletStartMonthRow(
         month: nil, initialMonth: 202611, minimum: 201810, maximum: 202611)
       released = row
-      row.confirmed = { [weak row] _ in row?.update(month: 202303) }
+      row.confirmed = { [row] _ in row.update(month: 202303) }
       row.retire()
     }
     XCTAssertNil(released)
@@ -3133,9 +3133,13 @@ final class RecoveryTests: XCTestCase {
         .compactMap { $0 as? UITextField }.first)
       XCTAssertNil(height.textContentType)
       XCTAssertEqual(height.accessibilityLabel, IOSNativeCopy.walletStartBlockHeight)
+      height.text = "419200"
+      height.selectedTextRange = height.textRange(
+        from: height.beginningOfDocument, to: height.endOfDocument)
       XCTAssertFalse(height.canPerformAction(#selector(UITextField.copy(_:)), withSender: nil))
       XCTAssertFalse(height.canPerformAction(#selector(UITextField.cut(_:)), withSender: nil))
-      XCTAssertFalse(height.canPerformAction(NSSelectorFromString("share:"), withSender: nil))
+      XCTAssertFalse(height.canPerformAction(NSSelectorFromString("_share:"), withSender: nil))
+      XCTAssertFalse(height.canPerformAction(NSSelectorFromString("_translate:"), withSender: nil))
       RunLoop.main.run(until: Date().addingTimeInterval(0.05))
       XCTAssertTrue(height.isFirstResponder)
       height.text = "419200"; height.sendActions(for: .editingChanged)
