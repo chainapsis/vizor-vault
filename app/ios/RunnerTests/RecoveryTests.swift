@@ -2205,6 +2205,11 @@ final class RecoveryTests: XCTestCase {
     row.togglePicker()
     row.togglePicker()
     XCTAssertEqual(row.picker.selectedMonth, 202303)
+
+    row.picker.selectRow(0, inComponent: 0, animated: true)
+    row.confirmSelection()
+    XCTAssertEqual(confirmed, 201810,
+      "Done must stop an animated wheel and confirm the row it leaves selected")
   }
 
   func testWalletStartMonthPickerOpenKeepsDoneVisibleAndBlocksContinue() throws {
@@ -2246,6 +2251,7 @@ final class RecoveryTests: XCTestCase {
         XCTAssertTrue(continueButton.isEnabled)
 
         row.togglePicker()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
         controller.view.layoutIfNeeded()
         XCTAssertFalse(continueButton.isEnabled,
           "Continue must not commit the prior month while the picker shows an unconfirmed value")
@@ -2256,7 +2262,8 @@ final class RecoveryTests: XCTestCase {
         let toolbarFrame = toolbar.convert(toolbar.bounds, to: scroll)
         let visibleFrame = CGRect(origin: scroll.contentOffset, size: scroll.bounds.size)
         XCTAssertTrue(visibleFrame.contains(toolbarFrame),
-          "Opening Month must expose Done without a manual scroll at 375x812")
+          "Opening Month must expose Done without a manual scroll at 375x812; "
+            + "visible=\(visibleFrame) toolbar=\(toolbarFrame)")
 
         ui.hide()
       }

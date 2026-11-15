@@ -847,6 +847,17 @@ final class IOSRecoveryViewController: UIViewController {
           pickerRow.update(month: value)
           continueButton.isEnabled = (try? session.walletStartSelection.validatedChoice()) != nil
         }
+        pickerRow.expandedChanged = { [weak self, weak continueButton, weak pickerRow] expanded in
+          guard let self, let continueButton, let pickerRow, !self.closed else { return }
+          continueButton.isEnabled = !expanded
+            && (try? session.walletStartSelection.validatedChoice()) != nil
+          guard expanded else { return }
+          self.view.layoutIfNeeded()
+          var rect = pickerRow.confirmationFrame(in: self.scroll)
+          rect = rect.insetBy(dx: 0, dy: -16)
+          self.scroll.scrollRectToVisible(
+            rect, animated: !UIAccessibility.isReduceMotionEnabled)
+        }
         let help = addText(IOSNativeCopy.walletStartMonthHelp, size: 14)
         help.textColor = IOSRecoveryStyle.secondary
       }
@@ -1538,6 +1549,7 @@ final class IOSWalletStartMonthRow: UIStackView {
   private let pickerToolbar = UIToolbar()
   private var tapTarget: IOSWalletStartMonthTapTarget?
   var confirmed: ((UInt32) -> Void)?
+  var expandedChanged: ((Bool) -> Void)?
 
   init(month: UInt32?, initialMonth: UInt32, minimum: UInt32, maximum: UInt32) {
     confirmedMonth = month
@@ -1580,13 +1592,19 @@ final class IOSWalletStartMonthRow: UIStackView {
     picker.isHidden.toggle()
     pickerToolbar.isHidden = picker.isHidden
     picker.superview?.setNeedsLayout()
+    expandedChanged?(!picker.isHidden)
     UIAccessibility.post(notification: .layoutChanged, argument: picker.isHidden ? self : picker)
   }
   func confirmSelection() {
-    confirmed?(picker.selectedMonth)
+    guard let month = picker.stopMotionForConfirmation() else { return }
     picker.isHidden = true; pickerToolbar.isHidden = true
     picker.superview?.setNeedsLayout()
+    confirmed?(month)
+    expandedChanged?(false)
     UIAccessibility.post(notification: .layoutChanged, argument: self)
+  }
+  func confirmationFrame(in view: UIView) -> CGRect {
+    picker.convert(picker.bounds, to: view).union(pickerToolbar.convert(pickerToolbar.bounds, to: view))
   }
   func update(month: UInt32?) {
     confirmedMonth = month
@@ -1595,6 +1613,7 @@ final class IOSWalletStartMonthRow: UIStackView {
   }
   func retire() {
     confirmed = nil
+    expandedChanged = nil
     picker.dataSource = nil
     picker.delegate = nil
     pickerToolbar.items = nil
@@ -1631,6 +1650,13 @@ final class IOSWalletStartMonthPicker: UIPickerView, UIPickerViewDataSource, UIP
   func select(month: UInt32) {
     guard let row = months.firstIndex(of: month) else { return }
     selectRow(row, inComponent: 0, animated: false)
+  }
+  func stopMotionForConfirmation() -> UInt32? {
+    let row = selectedRow(inComponent: 0)
+    guard months.indices.contains(row) else { return nil }
+    selectRow(row, inComponent: 0, animated: false)
+    layoutIfNeeded()
+    return months[row]
   }
   init(minimum: UInt32, maximum: UInt32, selected: UInt32) {
     var values: [UInt32] = []
