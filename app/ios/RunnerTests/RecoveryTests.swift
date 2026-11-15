@@ -2207,6 +2207,63 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(row.picker.selectedMonth, 202303)
   }
 
+  func testWalletStartMonthPickerOpenKeepsDoneVisibleAndBlocksContinue() throws {
+    let profiles: [UIContentSizeCategory] = [.large, .accessibilityLarge]
+    for category in profiles {
+      let shown = expectation(description: "restore shown \(category.rawValue)")
+      let done = expectation(description: "restore closed \(category.rawValue)")
+      let committer = ManualRecoveryCommitter()
+      var ui: NativeRecoveryTestUI!
+      try onMain {
+        let controller = IOSRecoveryViewController(
+          testMode: .restore, committer: committer, capture: { .safe }, currentMonth: { 202611 }
+        ) { result in
+          self.assertFailure(result, .cancelled)
+          done.fulfill()
+        }
+        if #available(iOS 17.0, *) {
+          controller.traitOverrides.preferredContentSizeCategory = category
+        }
+        ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+      }
+      wait(for: [shown], timeout: 8)
+      try onMain {
+        let controller = ui.controller
+        controller.view.frame = CGRect(x: 0, y: 0, width: 375, height: 812)
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+        for _ in 0..<23 { try ui.enter("abandon") }
+        try ui.enter("art")
+        try ui.click(IOSNativeCopy.restoreWallet)
+        try ui.activate(IOSNativeCopy.walletStartMonthAndYear)
+        let row = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view)
+          .compactMap { $0 as? IOSWalletStartMonthRow }.first)
+        row.picker.select(month: 202303)
+        row.confirmSelection()
+        let continueButton = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view)
+          .compactMap { $0 as? UIButton }
+          .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartContinue })
+        XCTAssertTrue(continueButton.isEnabled)
+
+        row.togglePicker()
+        controller.view.layoutIfNeeded()
+        XCTAssertFalse(continueButton.isEnabled,
+          "Continue must not commit the prior month while the picker shows an unconfirmed value")
+        let scroll = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view)
+          .compactMap { $0 as? UIScrollView }.first)
+        let toolbar = try XCTUnwrap(NativeRecoveryTestUI.descendants(row)
+          .compactMap { $0 as? UIToolbar }.first)
+        let toolbarFrame = toolbar.convert(toolbar.bounds, to: scroll)
+        let visibleFrame = CGRect(origin: scroll.contentOffset, size: scroll.bounds.size)
+        XCTAssertTrue(visibleFrame.contains(toolbarFrame),
+          "Opening Month must expose Done without a manual scroll at 375x812")
+
+        ui.hide()
+      }
+      wait(for: [done], timeout: 8)
+    }
+  }
+
   func testWalletStartMonthRowReleasesConfirmationOwnerAfterRetirement() throws {
     try IOSRecoveryStyle.registerFonts()
     weak var released: IOSWalletStartMonthRow?

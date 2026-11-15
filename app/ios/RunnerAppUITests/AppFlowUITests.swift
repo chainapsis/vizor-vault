@@ -5302,7 +5302,6 @@ final class AppFlowUITests: XCTestCase {
     let wheel = app.pickerWheels.firstMatch
     XCTAssertTrue(wheel.waitForExistence(timeout: 10))
     let done = app.buttons["Done"]
-    reveal("Done")
     XCTAssertTrue(done.exists && done.isEnabled && done.isHittable)
     if let prefix = walletStartCapturePrefix {
       recordDesignScreen("\(prefix)-wallet-start-month-picker-open.png")
