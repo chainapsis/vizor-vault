@@ -867,7 +867,6 @@ internal class AndroidRecoveryOverlay(
             setHintTextColor(secondary)
             background = nativeRecoveryControl(base, heading, dp(16).toFloat(), dp(2), outline = heading)
             setPadding(dp(16), dp(12), dp(16), dp(12))
-            (walletStartHeightDraft ?: selected?.value?.toString())?.let(::setText)
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -879,6 +878,7 @@ internal class AndroidRecoveryOverlay(
                 }
                 override fun afterTextChanged(s: Editable?) = Unit
             })
+            (walletStartHeightDraft ?: selected?.value?.toString())?.let(::setText)
             setTextIsSelectable(false)
             isLongClickable = false
             setOnDragListener { _, _: DragEvent -> true }
