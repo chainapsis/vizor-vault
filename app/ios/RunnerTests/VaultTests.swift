@@ -4774,9 +4774,12 @@ final class VaultTests: XCTestCase {
 
   func testPhraseActualBackgroundDuringRootReadCancelsOnceAndDrains() throws {
     let sessions = FaultVaultSessions()
-    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    let (coordinator, keychain, store, directory) = try actualMultiWalletCoordinatorWithStore(
+      sessions: sessions)
     defer {
-      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      // The independent test reauthorization queue can still own a Rust claim
+      // after phrase cancellation. Require the normal bounded lock drain.
+      XCTAssertNoThrow(try store.lockUntilSettled())
       try? FileManager.default.removeItem(at: directory)
     }
     onMain { coordinator.didBecomeActive() }
