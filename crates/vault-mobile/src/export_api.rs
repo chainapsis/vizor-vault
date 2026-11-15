@@ -641,6 +641,12 @@ mod tests {
         );
         assert_eq!(
             vault_viewing_install_cancel(install.install),
+            VaultNativeStatus::ViewingStale
+        );
+        let replacement = vault_viewing_install_begin();
+        assert_eq!(replacement.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            vault_viewing_install_cancel(replacement.install),
             VaultNativeStatus::Ok
         );
     }

@@ -492,8 +492,10 @@ uint32_t vault_custody_reveal_phrase(VaultNativeToken handle,
     const uint8_t *payload, size_t payload_len, uint8_t *output, size_t output_len);
 
 /* Process viewing identity installation. Prepare derives and stages viewing
- * data but never publishes it. The platform clears protected plaintext and
- * releases its storage owner before commit makes the identity available. */
+ * data but never publishes it. Result 3 means the payload does not match the
+ * selected wallet and consumes that install; do not commit or cancel it.
+ * The platform clears protected plaintext and releases its storage owner
+ * before commit makes the identity available. */
 typedef struct VaultViewingInstallResult {
   uint32_t status;
   VaultNativeToken install;

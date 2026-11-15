@@ -775,6 +775,7 @@ fn stage_base_identity(
             .as_ref()
             .is_some_and(|selected| selected.matches(&identity))
     {
+        owner.pending = None;
         return VaultNativeStatus::BindingMismatch;
     }
     owner
