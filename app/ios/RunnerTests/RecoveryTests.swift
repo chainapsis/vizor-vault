@@ -2261,9 +2261,15 @@ final class RecoveryTests: XCTestCase {
           .compactMap { $0 as? UIToolbar }.first)
         let toolbarFrame = toolbar.convert(toolbar.bounds, to: scroll)
         let visibleFrame = CGRect(origin: scroll.contentOffset, size: scroll.bounds.size)
-        XCTAssertTrue(visibleFrame.contains(toolbarFrame),
-          "Opening Month must expose Done without a manual scroll at 375x812; "
-            + "visible=\(visibleFrame) toolbar=\(toolbarFrame)")
+        let clearFrame = visibleFrame.inset(
+          by: UIEdgeInsets(top: 0, left: 0, bottom: 32, right: 0))
+        XCTAssertTrue(clearFrame.contains(toolbarFrame),
+          "Opening Month must keep the whole Done row above the bottom fade at 375x812; "
+            + "clear=\(clearFrame) toolbar=\(toolbarFrame)")
+        let bottomEdge = try XCTUnwrap(scroll.subviews.filter { $0.layer is CAGradientLayer }
+          .max { $0.frame.minY < $1.frame.minY })
+        XCTAssertTrue(bottomEdge.isHidden || !toolbarFrame.intersects(bottomEdge.frame),
+          "The Done hit row must not intersect the visible bottom fade")
 
         ui.hide()
       }

@@ -854,7 +854,7 @@ final class IOSRecoveryViewController: UIViewController {
           guard expanded else { return }
           self.view.layoutIfNeeded()
           var rect = pickerRow.confirmationFrame(in: self.scroll)
-          rect = rect.insetBy(dx: 0, dy: -16)
+          rect = rect.inset(by: UIEdgeInsets(top: -16, left: 0, bottom: -40, right: 0))
           self.scroll.scrollRectToVisible(
             rect, animated: !UIAccessibility.isReduceMotionEnabled)
         }
