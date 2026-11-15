@@ -1658,8 +1658,33 @@ class MultiWalletInstrumentation : Instrumentation() {
             ) as E2EMainActivity
             val fixtureRoot = activity.testRoot
             try {
+                // A real user can only start after the first public observation
+                // has returned and the Welcome window is interactive. Do not race
+                // its storage observation by calling native admission directly.
+                step = "coordinator-initial-inventory-and-window"
+                awaitCondition("coordinator-initial-inventory-and-window") {
+                    runOnMainValue {
+                        activity.lastInventoryState == VaultInventoryState.EMPTY &&
+                            activity.hasWindowFocus() && !activity.recoveryCustodyBusy()
+                    }
+                }
+                waitForIdleSync()
                 step = "coordinator-submit-first-wallet"
-                runOnMainSync { activity.beginRestore() }
+                var launchFailure: VaultFailureCode? = null
+                var launchCompleted = false
+                runOnMainSync {
+                    activity.beginRestore()
+                    launchCompleted = activity.recoveryResult != null
+                    launchFailure = (activity.recoveryResult?.exceptionOrNull() as? VaultFailure)?.code
+                }
+                check(!launchCompleted) { "Coordinator restore entry unexpectedly completed: $launchFailure" }
+                awaitCondition("coordinator-first-restore-input") {
+                    runOnMainValue {
+                        descendants(activity.window.decorView).filterIsInstance<EditText>()
+                            .singleOrNull { it.id == R.id.vault_native_recovery_word_input }
+                            ?.isShown == true
+                    }
+                }
                 repeat(24) { position ->
                     runOnMainSync {
                         val input = descendants(activity.window.decorView)
