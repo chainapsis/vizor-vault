@@ -1543,6 +1543,8 @@ internal class AndroidRecoveryOverlay(
                     mutate {
                         session.beginEdit(position)
                         walletStartMode = -1
+                        walletStartConfirmedMonth = null
+                        walletStartHeightDraft = null
                         updatingPrefixInput = true
                         prefixInput?.setText("")
                         updatingPrefixInput = false

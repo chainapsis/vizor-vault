@@ -273,6 +273,17 @@ class RecoveryInputPresentationTest {
             assertEquals(AndroidRecoverySession.Phase.ENTERING, session.phase)
             assertEquals(1, native.aborts)
             assertEquals(0, native.resets)
+            val replacement = overlay.findViewById<EditText>(R.id.vault_native_recovery_word_input)
+            replacement.setText(session.dictionary[0])
+            replacement.onEditorAction(EditorInfo.IME_ACTION_NEXT)
+            overlay.findViewById<Button>(R.id.vault_native_recovery_primary).performClick()
+            assertEquals(AndroidRecoverySession.Phase.WALLET_START, session.phase)
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_month).performClick()
+            assertEquals(WalletStartChoice.None, session.walletStartChoice)
+            assertFalse(overlay.findViewById<Button>(R.id.vault_native_recovery_primary).isEnabled)
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_height).performClick()
+            assertEquals("", overlay.findViewById<EditText>(
+                R.id.vault_native_wallet_start_height_input).text.toString())
         } finally {
             overlay.close()
             activityController.pause().stop().destroy()
