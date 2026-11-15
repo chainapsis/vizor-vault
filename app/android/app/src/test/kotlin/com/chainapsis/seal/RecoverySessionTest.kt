@@ -599,6 +599,13 @@ class RecoverySessionTest {
         f.enterPhrase()
         f.session.beginConfirmation()
         assertEquals(AndroidRecoverySession.Phase.WALLET_START, f.session.phase)
+        assertCode(VaultFailureCode.CANCELLED) { f.session.beginEdit(0) }
+        assertNull(f.session.wordIndex(0))
+        f.session.confirmWalletStart()
+        assertEquals(AndroidRecoverySession.Phase.READY_TO_PROTECT, f.session.phase)
+        assertCode(VaultFailureCode.CANCELLED) { f.session.beginEdit(0) }
+        assertNull(f.session.wordIndex(0))
+        f.session.returnToWalletStart()
         f.session.showRestoreReview()
         assertEquals(AndroidRecoverySession.Phase.RESTORE_REVIEW, f.session.phase)
         f.session.beginEdit(0)
