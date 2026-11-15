@@ -855,11 +855,10 @@ internal class AndroidRecoveryOverlay(
             importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
             isSaveEnabled = false
-            filters = arrayOf(InputFilter { source, start, end, _, _, _ ->
-                val digits = buildString(end - start) {
-                    for (index in start until end) if (source[index] in '0'..'9') append(source[index])
-                }
-                if (digits.length == end - start) null else digits
+            filters = arrayOf(InputFilter { source, start, end, dest, dstart, dend ->
+                val replacementIsValid = (start until end).all { source[it] in '0'..'9' }
+                val resultLength = dest.length - (dend - dstart) + (end - start)
+                if (replacementIsValid && resultLength <= 10) null else dest.subSequence(dstart, dend)
             }, InputFilter.LengthFilter(10))
             hint = resources.getString(R.string.native_wallet_start_block_height)
             textSize = 22f
