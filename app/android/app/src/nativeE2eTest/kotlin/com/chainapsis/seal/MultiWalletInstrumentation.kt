@@ -897,15 +897,13 @@ class MultiWalletInstrumentation : Instrumentation() {
         root: AccessibilityNodeInfo,
         picker: NumberPicker,
     ): AccessibilityNodeInfo? {
-        val expected = runOnMainValue {
-            android.graphics.Rect().also {
-                check(picker.getGlobalVisibleRect(it) && !it.isEmpty)
-            }
-        }
+        val expected = pickerScreenBounds(picker)
         var best: Pair<AccessibilityNodeInfo, Int>? = null
+        val candidates = mutableListOf<android.graphics.Rect>()
         fun visit(node: AccessibilityNodeInfo) {
             if (node.className?.toString() == NumberPicker::class.java.name) {
                 val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+                candidates += bounds
                 val overlap = android.graphics.Rect(bounds)
                 if (overlap.intersect(expected)) {
                     val area = overlap.width() * overlap.height()
@@ -915,7 +913,19 @@ class MultiWalletInstrumentation : Instrumentation() {
             repeat(node.childCount) { index -> node.getChild(index)?.let(::visit) }
         }
         visit(root)
+        pickerDiagnostic = "expectedScreen=${expected.toShortString()} " +
+            "numberPickerNodes=${candidates.joinToString("|") { it.toShortString() }}"
         return best?.first
+    }
+
+    private fun pickerScreenBounds(picker: NumberPicker): android.graphics.Rect = runOnMainValue {
+        val location = IntArray(2).also(picker::getLocationOnScreen)
+        android.graphics.Rect(
+            location[0],
+            location[1],
+            location[0] + picker.width,
+            location[1] + picker.height,
+        ).also { check(picker.isShown && !it.isEmpty) }
     }
 
     private fun clickNumberPickerVirtualItem(picker: NumberPicker, lower: Boolean): Int {
@@ -925,10 +935,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             return before
         }
         val host = accessibilityNodeForPicker(root, picker) ?: run {
-            val expected = runOnMainValue {
-                android.graphics.Rect().also { picker.getGlobalVisibleRect(it) }
-            }
-            pickerDiagnostic = "missing NumberPicker host bounds=$expected root=${root.packageName}"
+            pickerDiagnostic = "missing NumberPicker host root=${root.packageName} $pickerDiagnostic"
             return before
         }
         val hostBounds = android.graphics.Rect().also(host::getBoundsInScreen)
