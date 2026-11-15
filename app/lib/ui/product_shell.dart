@@ -1639,7 +1639,11 @@ class HomeScreen extends StatelessWidget {
         warning: true,
         identifier: VaultSemanticIds.connectionSettingsOpen,
         onTap: connectionState!.openSettings,
-        message: warning,
+        message: [
+          warning,
+          if (connectionState?.settingsFailure case final failure?)
+            controllerMessageText(failure),
+        ].join('\n'),
         actions: [
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 8),
@@ -1654,8 +1658,6 @@ class HomeScreen extends StatelessWidget {
               ],
             ),
           ),
-          if (connectionState?.settingsFailure case final failure?)
-            Text(controllerMessageText(failure)),
         ],
       );
     }
