@@ -5274,8 +5274,10 @@ final class AppFlowUITests: XCTestCase {
       XCTAssertTrue(monthPicker.exists)
       let continueButton = element(identifier: "vault.native.recovery.wallet_start.continue")
       if reuseConfirmedMonth {
+        let monthRow = app.buttons["Month"]
+        XCTAssertTrue(monthRow.exists && monthRow.isEnabled)
         XCTAssertTrue(continueButton.isEnabled)
-        XCTAssertEqual(monthPicker.value as? String, walletStartConfirmedCaptureMonth)
+        XCTAssertEqual(monthRow.value as? String, walletStartConfirmedCaptureMonth)
       } else {
         XCTAssertFalse(continueButton.isEnabled)
         confirmRestoreWalletStartMonth()
@@ -5300,6 +5302,7 @@ final class AppFlowUITests: XCTestCase {
     let wheel = app.pickerWheels.firstMatch
     XCTAssertTrue(wheel.waitForExistence(timeout: 10))
     let done = app.buttons["Done"]
+    reveal("Done")
     XCTAssertTrue(done.exists && done.isEnabled && done.isHittable)
     if let prefix = walletStartCapturePrefix {
       recordDesignScreen("\(prefix)-wallet-start-month-picker-open.png")
