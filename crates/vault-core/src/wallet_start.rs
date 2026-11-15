@@ -94,6 +94,7 @@ mod tests {
     fn stored_choice_controls_resolution_without_rewriting_months() {
         use SetupOrigin::{Created, Restored, Unknown};
         for (origin, month, start, height) in [
+            (Created, Some("2022-05"), WalletStart::None, Some(1643200)),
             (Created, Some("2026-11"), WalletStart::None, Some(3493200)),
             (Created, Some("9999-12"), WalletStart::None, Some(3493200)),
             (Created, Some("2018-09"), WalletStart::None, None),

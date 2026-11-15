@@ -1617,6 +1617,11 @@ pub(super) fn reset_for_test() {
 }
 
 #[cfg(test)]
+pub(super) fn inject_wallet_identity_for_test(identity: Arc<VaultProcessViewingIdentity>) {
+    owner().lock().unwrap().wallet_identity = Some(identity);
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use vault_core::native_vault::{BackupConfirmation, VaultDraft, WORD_COUNT};

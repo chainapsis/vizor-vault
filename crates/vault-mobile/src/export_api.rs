@@ -536,17 +536,17 @@ mod tests {
             generated_material(),
             SetupOrigin::Restored,
             Some("2026-11"),
-            WalletStart::None,
+            WalletStart::Month(202205),
         );
         let Message::AccountExport(second) = decode(ACCOUNT_EXPORT_KIND) else {
             panic!("second account")
         };
         assert_ne!(second.account_commitment, first.account_commitment);
-        assert_eq!(second.wallet_start_height, None);
+        assert_eq!(second.wallet_start_height, Some(1643200));
     }
 
     #[test]
-    fn export_started_before_hidden_open_blocks_the_context_and_finishes_bound_base() {
+    fn export_lease_blocks_hidden_open_and_restores_the_same_base_after_close() {
         use vault_core::multi_wallet::{SetupOrigin, WalletStart};
         let _guard = crate::global_c_abi_test_guard();
         select_wallet_start(
@@ -592,6 +592,28 @@ mod tests {
             panic!("restored base account")
         };
         assert_eq!(restored_base.wallet_start_height, Some(419200));
+    }
+
+    #[test]
+    fn wallet_start_height_is_omitted_for_an_injected_identity_mismatch() {
+        use vault_core::multi_wallet::{SetupOrigin, WalletStart};
+        let _guard = crate::global_c_abi_test_guard();
+        select_wallet_start(
+            SetupOrigin::Restored,
+            Some("2026-11"),
+            WalletStart::Height(419200),
+        );
+        let foreign_identity = std::sync::Arc::new(
+            generated_material()
+                .into_process_viewing_identity()
+                .unwrap(),
+        );
+        crate::viewing_api::inject_wallet_identity_for_test(foreign_identity);
+
+        let Message::AccountExport(account) = decode(ACCOUNT_EXPORT_KIND) else {
+            panic!("account")
+        };
+        assert_eq!(account.wallet_start_height, None);
     }
 
     #[test]
