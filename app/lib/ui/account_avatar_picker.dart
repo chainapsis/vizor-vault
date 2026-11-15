@@ -135,8 +135,9 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
 
   /// With no saved choice, Home and Settings show the first image; mark it
   /// as current without turning it into a pending draft.
-  AccountAvatar? get _shown =>
-      widget.controller.available ? AccountAvatar.profile01 : null;
+  AccountAvatar? get _shown => widget.controller.available
+      ? widget.controller.value ?? AccountAvatar.profile01
+      : null;
   @override
   void initState() {
     super.initState();

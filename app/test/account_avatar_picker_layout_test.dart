@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_avatar.dart';
+import 'package:vault/data/native_service.dart';
 import 'package:vault/ui/account_avatar_controller.dart';
 import 'package:vault/ui/account_avatar_picker.dart';
 import 'package:vault/ui/app_theme.dart';
@@ -284,4 +285,46 @@ void main() {
       semantics.dispose();
     }
   });
+  testWidgets(
+    'retry marks the stored avatar rather than a default after read recovery',
+    (t) async {
+      final semantics = t.ensureSemantics();
+      try {
+        final store = MemoryAvatarStore()
+          ..onLoad = () async => throw const NativeFailure('vault_busy');
+        final c = AccountAvatarController(store, canUse: () => true);
+        addTearDown(c.dispose);
+        await c.load();
+        expect(c.available, isFalse);
+        await t.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: Scaffold(
+              body: AccountAvatarPicker(controller: c, onFinished: (_) {}),
+            ),
+          ),
+        );
+        store.onLoad = () async => AccountAvatar.profile04;
+        await t.tap(find.text('Try again'));
+        await t.pumpAndSettle();
+        expect(c.value, AccountAvatar.profile04);
+        bool selected(AccountAvatar avatar) =>
+            t
+                .getSemantics(find.bySemanticsLabel(avatar.label))
+                .flagsCollection
+                .isSelected ==
+            ui.Tristate.isTrue;
+        expect(AccountAvatar.values.where(selected), [AccountAvatar.profile04]);
+        expect(
+          t
+              .widget<VaultButton>(find.byKey(const ValueKey('avatar-save')))
+              .onPressed,
+          isNull,
+        );
+        expect(store.saves, 0);
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
 }
