@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/connection_state_service.dart';
 import 'package:vault/data/vault_service.dart';
@@ -92,6 +93,36 @@ void main() {
               t.getBottomRight(find.byType(HomeGuidanceCard)).dy,
             ),
           );
+          final message = find.text(card.message);
+          final scrollable = find.ancestor(
+            of: message,
+            matching: find.byType(SingleChildScrollView),
+          );
+          expect(scrollable, findsOneWidget);
+          final state = t.state<ScrollableState>(
+            find.descendant(of: scrollable, matching: find.byType(Scrollable)),
+          );
+          if (state.position.maxScrollExtent > 0) {
+            await t.drag(scrollable, const Offset(0, -400));
+            await t.pumpAndSettle();
+            expect(state.position.extentAfter, closeTo(0, 0.01));
+          }
+          final paragraph = t.renderObject<RenderParagraph>(message);
+          const failure = 'Connection settings could not be opened.';
+          final boxes = paragraph.getBoxesForSelection(
+            TextSelection(
+              baseOffset: card.message.indexOf(failure),
+              extentOffset: card.message.length,
+            ),
+          );
+          expect(boxes, isNotEmpty);
+          final end = paragraph.localToGlobal(boxes.last.toRect().center);
+          expect(
+            t.getRect(scrollable).contains(end),
+            isTrue,
+            reason: 'The failure sentence must be reachable inside the clipped message viewport.',
+          );
+          expect(action.hitTestable(), findsOneWidget);
         },
       );
     }
