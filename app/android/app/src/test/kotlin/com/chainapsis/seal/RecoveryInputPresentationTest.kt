@@ -49,6 +49,54 @@ import org.robolectric.shadows.ShadowDialog
 class RecoveryInputPresentationTest {
     private val errorCopy = "Type a full recovery word, or choose a suggestion."
 
+    @Test fun explicitAppearanceMonthDialogKeepsActivityOwnerAndThemeColors() {
+        for (theme in listOf(AppAppearance.Theme.LIGHT, AppAppearance.Theme.DARK)) {
+            val activityController = Robolectric.buildActivity(Activity::class.java).setup().visible()
+            val activity = activityController.get()
+            AppAppearance.write(activity, theme)
+            val fontAssets = repositoryFontAssets()
+            check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+                .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
+            val native = SyntheticRecoveryNative()
+            val session = AndroidRecoverySession(native, SystemClock::elapsedRealtime,
+                AndroidRecoverySession.Mode.RESTORE) { YearMonth.of(2026, 11) }
+            repeat(24) { index ->
+                native.dictionaryWords[index].forEach(session::type)
+                session.select(index)
+            }
+            session.beginConfirmation()
+            val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
+                RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+                    arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
+                { error("No custody owner") }, {})
+            val parent = FrameLayout(activity)
+            activity.setContentView(parent)
+            val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator) {}
+            try {
+                overlay.present(parent)
+                overlay.findViewById<View>(R.id.vault_native_wallet_start_month).performClick()
+                overlay.findViewById<View>(R.id.vault_native_wallet_start_month_picker).performClick()
+                val dialog = ShadowDialog.getLatestDialog() as android.app.AlertDialog
+                var owner: android.content.Context? = dialog.context
+                while (owner is android.content.ContextWrapper && owner !== activity) {
+                    val next = owner.baseContext
+                    if (next === owner) break
+                    owner = next
+                }
+                assertSame("$theme dialog must retain the real Activity owner", activity, owner)
+                val attributes = dialog.context.obtainStyledAttributes(
+                    intArrayOf(android.R.attr.textColorPrimary))
+                val primary = try { attributes.getColor(0, Color.TRANSPARENT) } finally { attributes.recycle() }
+                assertEquals(theme == AppAppearance.Theme.DARK, Color.luminance(primary) > 0.5f)
+                assertTrue(dialog.isShowing)
+            } finally {
+                overlay.close()
+                activityController.pause().stop().destroy()
+                check(fontAssets.delete())
+            }
+        }
+    }
+
     @Test fun walletStartMonthCommitsAKeyboardEditedYearBeforeOk() {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = activityController.get()

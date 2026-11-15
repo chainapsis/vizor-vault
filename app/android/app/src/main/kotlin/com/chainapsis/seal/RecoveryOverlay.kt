@@ -26,6 +26,7 @@ import android.text.method.DigitsKeyListener
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.ActionMode
+import android.view.ContextThemeWrapper
 import android.view.DragEvent
 import android.view.Menu
 import android.view.MenuItem
@@ -943,7 +944,7 @@ internal class AndroidRecoveryOverlay(
             addView(month, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
             addView(year, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         }
-        val dialog = AlertDialog.Builder(context)
+        val dialog = AlertDialog.Builder(ContextThemeWrapper(activity, context.theme))
             .setView(content)
             .setPositiveButton(android.R.string.ok, null)
             .setNegativeButton(android.R.string.cancel, null)
