@@ -968,4 +968,77 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.actionClose));
     expect(dismissals, 1);
   });
+  testWidgets(
+    'compact Home uses dark status icons once the light panel covers the status bar',
+    (t) async {
+      t.view.physicalSize = const Size(320, 740);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(320, 740),
+              padding: EdgeInsets.only(top: 47, bottom: 34),
+              textScaler: TextScaler.linear(2),
+            ),
+            child: Scaffold(
+              body: HomePresentation(
+                header: const SafeArea(child: Text('Account 0')),
+                network: const HomeNetworkChip(label: 'Zcash mainnet'),
+                connect: HomeActionTile(
+                  label: 'Connect a wallet app',
+                  icon: VaultGlyph.link,
+                  identifier: 'connect',
+                  onTap: () {},
+                ),
+                receive: HomeActionTile(
+                  label: 'Check receive address',
+                  icon: VaultGlyph.shieldCheck,
+                  identifier: 'receive',
+                  onTap: () {},
+                ),
+                scan: HomeDialButton(
+                  label: 'Scan request',
+                  identifier: 'scan',
+                  onTap: () {},
+                ),
+                guidance: HomeGuidanceCard(
+                  kind: 'connection',
+                  warning: true,
+                  icon: VaultGlyph.warning,
+                  message: 'Airplane Mode is off. Wi-Fi is on. Bluetooth is on. USB debugging is on.',
+                  actions: const [
+                    Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Text('Open connection settings'),
+                    ),
+                    Text(
+                      'Connection settings could not be opened. Open system settings manually and check again.',
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.drag(
+        find.byKey(const ValueKey('home-compact-scroll')),
+        const Offset(0, -1000),
+      );
+      await t.pumpAndSettle();
+      expect(
+        t.getTopLeft(find.byKey(const ValueKey('home-action-panel'))).dy,
+        lessThan(0),
+      );
+      expect(
+        SystemChrome.latestStyle?.statusBarIconBrightness,
+        Brightness.dark,
+      );
+    },
+  );
 }

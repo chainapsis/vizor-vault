@@ -46,46 +46,59 @@ class HomePresentation extends StatelessWidget {
     painter: _HomeGroundPainter(compact: compact),
   );
 
-  Widget _panel(BuildContext context, {required bool compact}) => Container(
-    key: const ValueKey('home-action-panel'),
-    decoration: BoxDecoration(
-      color: Theme.of(context).scaffoldBackgroundColor,
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-    ),
-    padding: compact
-        ? EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            16 + MediaQuery.paddingOf(context).bottom,
-          )
-        : const EdgeInsets.fromLTRB(16, 20, 16, 34),
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (compact) ...[
-          Align(alignment: AlignmentDirectional.centerStart, child: network),
-          const SizedBox(height: 12),
-          if (guidance != null) ...[guidance!, const SizedBox(height: 12)],
-          connect,
-          const SizedBox(height: 12),
-          receive,
-        ] else
-          SizedBox(
-            height: 96,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: connect),
-                const SizedBox(width: 12),
-                Expanded(child: receive),
-              ],
+  Widget _panel(BuildContext context, {required bool compact}) {
+    final panel = Container(
+      key: const ValueKey('home-action-panel'),
+      decoration: BoxDecoration(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      padding: compact
+          ? EdgeInsets.fromLTRB(
+              16,
+              16,
+              16,
+              16 + MediaQuery.paddingOf(context).bottom,
+            )
+          : const EdgeInsets.fromLTRB(16, 20, 16, 34),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (compact) ...[
+            Align(alignment: AlignmentDirectional.centerStart, child: network),
+            const SizedBox(height: 12),
+            if (guidance != null) ...[guidance!, const SizedBox(height: 12)],
+            connect,
+            const SizedBox(height: 12),
+            receive,
+          ] else
+            SizedBox(
+              height: 96,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: connect),
+                  const SizedBox(width: 12),
+                  Expanded(child: receive),
+                ],
+              ),
             ),
-          ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+    if (!compact) return panel;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarBrightness: Theme.of(context).brightness,
+        statusBarIconBrightness: Theme.of(context).brightness == Brightness.dark
+            ? Brightness.light
+            : Brightness.dark,
+      ),
+      child: panel,
+    );
+  }
 
   @override
   Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
