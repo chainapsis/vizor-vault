@@ -16,6 +16,7 @@ import 'package:vault/data/signer_network.dart';
 import 'package:vault/ui/account_screen.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/copy/app_messages.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/vault_controller.dart';
 
@@ -33,7 +34,7 @@ class _Presentation implements QrPresentationService {
 class _Rig {
   _Rig(this.metadata, int? height) {
     expect(kSignerNetwork, 'mainnet');
-    final display = AccountDisplay.fromNative(
+    display = AccountDisplay.fromNative(
       jsonDecode(
         File('test/fixtures/wallet-start/${height ?? 'none'}.json')
             .readAsStringSync(),
@@ -52,6 +53,7 @@ class _Rig {
     );
   }
   final VaultSetupMetadata? metadata;
+  late final AccountDisplay display;
   final signer = VaultController(CustodyObservationNative());
   final account = RecordingAccountService();
   final passphrase = PassphraseFake();
@@ -355,7 +357,9 @@ void main() {
       rig.app.acknowledgeAccount(true);
       await rig.app.revealAccount();
       expect(rig.app.accountDisplay, isNull);
-      expect(rig.app.accountStartMetadata, isNull);
+      expect(rig.account.reveals, hasLength(1));
+      expect(rig.display.isClosed, isTrue);
+      expect(rig.app.accountMessage, AppMessage.accountRevealStorage);
     },
   );
 

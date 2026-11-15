@@ -4,9 +4,11 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/native_service.dart';
+import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/data/setup_metadata_service.dart';
 import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/vault_service.dart';
+import 'package:vault/data/wallet_selection_session.dart';
 import 'package:vault/ui/account_screen.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
@@ -69,6 +71,7 @@ void main() {
           });
           await app.refreshInventory();
           if (mode == 'hidden') await app.openPassphraseWallet();
+          expect(app.hasPassphraseWallet, mode == 'hidden');
           expect(app.setupMetadataKnown, isFalse);
           final pending = Completer<VaultSetupMetadata?>();
           metadata.read = () => pending.future;
@@ -126,6 +129,36 @@ void main() {
             find.text(ScreenCopy.connectCheckWalletStart),
             hintAllowed ? findsOneWidget : findsNothing,
           );
+          if (mode == 'hidden') {
+            await tester.tap(find.byTooltip('Close'));
+            await tester.pumpAndSettle();
+            // A late base-context read must not leak its known month into the
+            // hidden guide. This exercises metadata suppression separately
+            // from the pending-read/unknown guidance above.
+            app.setupMetadata = VaultSetupMetadata(
+              origin: VaultSetupOrigin.restored,
+              month: '2026-11',
+              session: WalletSelectionSession.latest ?? '0100000000000000',
+              network: PresentationNetwork.mainnet,
+              startKind: VaultWalletStartKind.month,
+              startValue: 202205,
+              effectiveHeight: 1643200,
+            );
+            app.setupMetadataKnown = true;
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: buildAppTheme(viewport.brightness),
+                home: AccountScreen(controller: app),
+              ),
+            );
+            await tester.pumpAndSettle();
+            await tester.ensureVisible(find.text(ScreenCopy.howToConnect));
+            await tester.tap(find.text(ScreenCopy.howToConnect));
+            await tester.pumpAndSettle();
+            expect(find.text(ScreenCopy.unknownWalletStart), findsOneWidget);
+            expect(find.text(ScreenCopy.connectCheckWalletStart), findsNothing);
+            expect(find.textContaining('November 2026'), findsNothing);
+          }
           await tester.pumpWidget(const SizedBox.shrink());
         },
       );
