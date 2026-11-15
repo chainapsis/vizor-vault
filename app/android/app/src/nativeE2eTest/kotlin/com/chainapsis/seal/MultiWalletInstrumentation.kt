@@ -46,6 +46,7 @@ class MultiWalletInstrumentation : Instrumentation() {
     private lateinit var location: java.io.File
     private var requestedCase = "all"
     private var walletStartE2eChoice: String? = null
+    private var walletStartE2eAppearance: String? = null
     private var pickerDiagnostic = "none"
     private fun record(name: String, body: () -> Unit) {
         step = name
@@ -59,6 +60,10 @@ class MultiWalletInstrumentation : Instrumentation() {
         check(requestedCase in setOf("all", "native-flow", "keystore-policy", "actual-keystore-flow", "temporary-cleanup"))
         walletStartE2eChoice = arguments?.getString("walletStartChoice")?.also {
             check(requestedCase == "actual-keystore-flow" && it in setOf("month", "height"))
+        }
+        walletStartE2eAppearance = arguments?.getString("walletStartAppearance")?.also {
+            check(requestedCase == "actual-keystore-flow" && walletStartE2eChoice == "month" &&
+                it in setOf("light", "dark"))
         }
         start()
     }
@@ -316,6 +321,9 @@ class MultiWalletInstrumentation : Instrumentation() {
         record("actual-android-keystore-create-lock-unlock-sign") {
             check(WalletNative.lock())
             check(NativeBridge.signerNetwork() == 1) { "A cold process must start Mainnet" }
+            walletStartE2eAppearance?.let { appearance ->
+                AppAppearance.write(targetContext, AppAppearance.Theme.parse(appearance)!!)
+            }
             val namespace = "actual-system-${System.nanoTime()}"
             val activity = startActivitySync(
                 Intent(targetContext, E2EMainActivity::class.java)
@@ -750,25 +758,40 @@ class MultiWalletInstrumentation : Instrumentation() {
             descendants(checkNotNull(dialog.window).decorView)
                 .filterIsInstance<NumberPicker>()
         }
+        val yearPicker = pickers.single { it.contentDescription ==
+            activity.getString(R.string.native_wallet_start_month_year) }
+        val monthPicker = pickers.single { it.contentDescription ==
+            activity.getString(R.string.native_wallet_start_month) }
         moveNumberPicker(
-            pickers.single { it.contentDescription ==
-                activity.getString(R.string.native_wallet_start_month_year) },
-            2023,
-            "$prefix-wallet-start-year",
-        )
-        moveNumberPicker(
-            pickers.single { it.contentDescription ==
-                activity.getString(R.string.native_wallet_start_month) },
+            monthPicker,
             3,
             "$prefix-wallet-start-month",
         )
         runOnMainSync {
+            val yearInput = descendants(yearPicker).filterIsInstance<EditText>().single()
+            check(yearInput.requestFocus())
+            yearInput.setText("2023")
+            yearInput.setSelection(yearInput.text.length)
             val overlay = visibleRecoveryOverlay(activity)
             val dialog = checkNotNull(walletStartMonthDialog(overlay) as? android.app.AlertDialog)
             check(dialog.isShowing)
             check(recoverySession(overlay).walletStartChoice == WalletStartChoice.None)
         }
-        awaitHostSystemCapture("$prefix-wallet-start-month-picker-system")
+        val pickerCapture = "$prefix-wallet-start-month-picker-${walletStartE2eAppearance ?: "system"}-system"
+        runOnMainSync {
+            activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            checkNotNull(walletStartMonthDialog(visibleRecoveryOverlay(activity))?.window)
+                .clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        try {
+            awaitHostSystemCapture(pickerCapture)
+        } finally {
+            runOnMainSync {
+                activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                walletStartMonthDialog(visibleRecoveryOverlay(activity))?.window
+                    ?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
         runOnMainValue {
             val overlay = visibleRecoveryOverlay(activity)
             val dialog = checkNotNull(walletStartMonthDialog(overlay) as? android.app.AlertDialog)
