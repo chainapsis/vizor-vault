@@ -741,7 +741,7 @@ final class IOSRecoveryViewController: UIViewController {
     _ session: IOSRecoverySession,
     resumesPasscode: Bool = false
   ) -> UIView {
-    idle.endSecret(owner: secretWakeOwner)
+    idle.beginSecret(owner: secretWakeOwner)
     let heading = addBackTaskHeading(IOSNativeCopy.restoreWallet) {
       if resumesPasscode {
         self.showingPasscodeWalletStart = false
@@ -793,6 +793,7 @@ final class IOSRecoveryViewController: UIViewController {
         }
         if resumesPasscode {
           let choice = try session.walletStartSelection.validatedChoice()
+          self.idle.endSecret(owner: self.secretWakeOwner)
           guard self.submission?.resumeRestoredPasscodeEntry(walletStart: choice) == true else {
             throw IOSVaultFailure.cancelled
           }

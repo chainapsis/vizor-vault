@@ -3644,7 +3644,7 @@ extension RecoveryTests {
 
 
 extension RecoveryTests {
-  func testInitialWalletStartReleasesWakeAndBackReacquiresIt() throws {
+  func testInitialWalletStartKeepsWakeThroughWordReviewAndReleasesOnInterruption() throws {
     let shown = expectation(description: "restore shown")
     let done = expectation(description: "background interruption drained")
     var disabled = false
@@ -3655,6 +3655,7 @@ extension RecoveryTests {
         testMode: .restore, committer: ManualRecoveryCommitter(), capture: { .safe }, idle: idle
       ) { result in
         self.assertFailure(result, .recoveryInterrupted)
+        XCTAssertFalse(disabled, "Terminal recovery delivery must release the wake lease")
         done.fulfill()
       }, shown: { shown.fulfill() })
     }
@@ -3664,15 +3665,16 @@ extension RecoveryTests {
       try ui.enter("art")
       XCTAssertTrue(disabled)
       try ui.click(IOSNativeCopy.restoreWallet)
-      XCTAssertFalse(disabled)
+      XCTAssertTrue(disabled, "The initial wallet-start choice keeps the recovery wake lease")
       let back = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
         .compactMap { $0 as? UIButton }
         .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartBack })
       back.sendActions(for: .touchUpInside)
       XCTAssertTrue(disabled)
       try ui.click(IOSNativeCopy.restoreWallet)
-      XCTAssertFalse(disabled)
+      XCTAssertTrue(disabled, "Returning to wallet start keeps the same recovery wake lease")
       ui.controller.interrupt()
+      XCTAssertFalse(disabled, "Interrupting wallet start must release the wake lease")
     }
     wait(for: [done], timeout: 8)
     onMain { ui.window.isHidden = true }
@@ -3682,12 +3684,15 @@ extension RecoveryTests {
     let shown = expectation(description: "restore shown")
     let done = expectation(description: "explicit close drained")
     let committer = ManualRecoveryCommitter()
+    var disabled = false
     var ui: NativeRecoveryTestUI!
     try onMain {
+      let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
       ui = try NativeRecoveryTestUI(IOSRecoveryViewController(
-        testMode: .restore, committer: committer, capture: { .safe }
+        testMode: .restore, committer: committer, capture: { .safe }, idle: idle
       ) { result in
         self.assertFailure(result, .cancelled)
+        XCTAssertFalse(disabled, "Terminal recovery delivery must release the wake lease")
         done.fulfill()
       }, shown: { shown.fulfill() })
     }
@@ -3695,7 +3700,9 @@ extension RecoveryTests {
     try onMain {
       try ui.restoreAndConfirm()
       let exactDeadline = try XCTUnwrap(committer.deadline)
+      XCTAssertFalse(disabled, "Passcode entry is outside the recovery wake lease")
       committer.passcodeBackHandler?()
+      XCTAssertTrue(disabled, "PIN back to wallet start must reacquire the recovery wake lease")
 
       XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
         .contains { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartUnknown })
@@ -3710,11 +3717,13 @@ extension RecoveryTests {
       height.text = "419200"
       height.sendActions(for: .editingChanged)
       try ui.click(IOSNativeCopy.walletStartContinue)
+      XCTAssertFalse(disabled, "Resuming passcode entry must release the recovery wake lease")
       XCTAssertEqual(committer.passcodeResumeCount, 1)
       XCTAssertEqual(committer.restoredWalletStarts, [.none, .height(419200)])
       XCTAssertEqual(committer.deadline, exactDeadline,
         "Changing the choice step must not replace or extend the admitted recovery owner")
       ui.controller.close()
+      XCTAssertFalse(disabled)
       XCTAssertEqual(committer.cancels, 1)
       committer.cleanup?(.success(()))
     }
@@ -3743,7 +3752,7 @@ extension RecoveryTests {
       let exactDeadline = try XCTUnwrap(committer.deadline)
       XCTAssertFalse(disabled, "Passcode entry is not a secret-word presentation")
       committer.passcodeBackHandler?()
-      XCTAssertFalse(disabled, "The wallet-start choice is not a secret-word presentation")
+      XCTAssertTrue(disabled, "The wallet-start choice keeps the recovery wake lease")
       let back = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
         .compactMap { $0 as? UIButton }
         .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartBack })
@@ -3761,7 +3770,7 @@ extension RecoveryTests {
       }
       XCTAssertEqual(values.compactMap { $0 }, Array(repeating: "abandon", count: 23) + ["art"])
       try ui.click(IOSNativeCopy.restoreWallet)
-      XCTAssertFalse(disabled)
+      XCTAssertTrue(disabled, "Returning from words to wallet start keeps the wake lease")
       try ui.click(IOSNativeCopy.walletStartContinue)
       XCTAssertEqual(committer.passcodeResumeCount, 1)
       XCTAssertEqual(committer.deadline, exactDeadline,

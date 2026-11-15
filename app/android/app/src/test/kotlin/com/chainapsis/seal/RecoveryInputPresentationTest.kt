@@ -117,9 +117,13 @@ class RecoveryInputPresentationTest {
             { error("No custody owner") }, {})
         val parent = FrameLayout(activity)
         activity.setContentView(parent)
-        val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator) {}
+        var keepAwake = false
+        val idle = AndroidIdlePreferenceController({ keepAwake }, { keepAwake = it }, RoundScheduler())
+        val overlay = AndroidRecoveryOverlay(
+            activity, session, AndroidVaultProfile.entries.first(), coordinator, idle = idle) {}
         try {
             overlay.present(parent)
+            assertTrue("Wallet start must keep the recovery wake lease", keepAwake)
             overlay.findViewById<View>(R.id.vault_native_wallet_start_month).performClick()
             overlay.findViewById<View>(R.id.vault_native_wallet_start_month_picker).performClick()
             val dialog = ShadowDialog.getLatestDialog() as android.app.AlertDialog
@@ -135,6 +139,7 @@ class RecoveryInputPresentationTest {
             assertEquals(WalletStartChoice.Month(201911), session.walletStartChoice)
         } finally {
             overlay.close()
+            assertFalse("Closing recovery must release the wake lease", keepAwake)
             activityController.pause().stop().destroy()
             check(fontAssets.delete())
         }
