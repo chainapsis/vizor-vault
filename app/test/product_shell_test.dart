@@ -3,6 +3,7 @@ import 'package:vault/ui/vault_motion.dart';
 import 'package:vault/ui/unified_scan_screen.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/copy/app_messages.dart';
+import 'package:vault/ui/copy/app_copy.dart';
 import 'package:vault/ui/copy/model_copy.dart';
 
 import 'dart:async';
@@ -1345,6 +1346,84 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'additional-wallet Welcome hides Home guidance until Back returns Home',
+      (tester) async {
+        await pumpLockedHome(tester);
+        final app = tester
+            .widget<ProductShell>(find.byType(ProductShell))
+            .controller;
+        final guidance = AppCopy.message(AppMessage.phraseInterrupted);
+        app
+          ..recoveryMessage = AppMessage.phraseInterrupted
+          ..notifyListeners();
+        await tester.pumpAndSettle();
+        expect(find.text(guidance), findsOneWidget);
+
+        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          vaultControl(VaultSemanticIds.settingsAddWallet),
+          240,
+          scrollable: find.descendant(
+            of: find.byType(SettingsScreen),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.settingsAddWallet),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(vaultControl(VaultSemanticIds.settingsAddWallet));
+        await tester.pumpAndSettle();
+        expect(app.stage, AppStage.welcome);
+        expect(app.recoveryMessage, AppMessage.phraseInterrupted);
+        expect(find.text(guidance), findsNothing);
+
+        await tester.tap(find.byTooltip('Back'));
+        await tester.pumpAndSettle();
+        expect(app.stage, AppStage.shell);
+        expect(app.section, AppSection.settings);
+        expect(app.recoveryMessage, AppMessage.phraseInterrupted);
+        expect(find.text(guidance), findsNothing);
+
+        await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+        await tester.pumpAndSettle();
+        expect(app.section, AppSection.home);
+        expect(find.text(guidance), findsOneWidget);
+      },
+    );
+
+    testWidgets('initial Welcome keeps its setup interruption notice', (
+      tester,
+    ) async {
+      final signer = _controller(ProductNative());
+      addTearDown(signer.dispose);
+      await tester.pumpWidget(
+        VaultApp(
+          connectionStateService: ConnectionFake(),
+          passphraseService: PassphraseFake(),
+          controller: signer,
+          vaultService: MemoryVaultService(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final app = tester
+          .widget<ProductShell>(find.byType(ProductShell))
+          .controller;
+      app
+        ..recoveryMessage = AppMessage.recoveryInterrupted
+        ..notifyListeners();
+      await tester.pumpAndSettle();
+
+      expect(app.stage, AppStage.welcome);
+      expect(app.hasWalletAdditionRoute, isFalse);
+      expect(
+        find.text(AppCopy.message(AppMessage.recoveryInterrupted)),
+        findsOneWidget,
+      );
+    });
 
     testWidgets(
       'connection introduction precedes the hidden-response reminder',

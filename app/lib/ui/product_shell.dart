@@ -436,9 +436,12 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                     : null,
                 onCreate: () => _begin(RecoveryMode.create),
                 onRestore: () => _begin(RecoveryMode.restore),
-                notice: AppCopy.optional(
-                  controller.recoveryMessage ?? controller.retirementMessage,
-                ),
+                notice: controller.hasWalletAdditionRoute
+                    ? null
+                    : AppCopy.optional(
+                        controller.recoveryMessage ??
+                            controller.retirementMessage,
+                      ),
                 onReviewExposure:
                     controller.recoveryMessage ==
                             AppMessage.recoveryScreenshotExposure &&
