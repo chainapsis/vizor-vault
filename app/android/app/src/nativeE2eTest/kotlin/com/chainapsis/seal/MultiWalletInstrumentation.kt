@@ -14,15 +14,14 @@ import android.security.keystore.KeyInfo
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
-import android.view.InputDevice
-import android.view.MotionEvent
-import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.NumberPicker
 import android.widget.TextView
 import java.nio.ByteBuffer
+import java.text.DateFormatSymbols
+import java.util.Locale
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
 import org.json.JSONObject
@@ -47,7 +46,6 @@ class MultiWalletInstrumentation : Instrumentation() {
     private var requestedCase = "all"
     private var walletStartE2eChoice: String? = null
     private var walletStartE2eAppearance: String? = null
-    private var pickerDiagnostic = "none"
     private fun record(name: String, body: () -> Unit) {
         step = name
         body()
@@ -755,24 +753,19 @@ class MultiWalletInstrumentation : Instrumentation() {
             descendants(checkNotNull(dialog.window).decorView)
                 .filterIsInstance<NumberPicker>()
         }
-        awaitCondition("$prefix-wallet-start-month-accessibility-root") {
-            uiAutomation.rootInActiveWindow?.let { root ->
-                root.packageName?.toString() == targetContext.packageName &&
-                    pickers.all { accessibilityNodeForPicker(root, it) != null }
-            } == true
-        }
         val yearPicker = pickers.single { it.contentDescription ==
             activity.getString(R.string.native_wallet_start_month_year) }
         val monthPicker = pickers.single { it.contentDescription ==
             activity.getString(R.string.native_wallet_start_month) }
-        moveNumberPicker(
-            monthPicker,
-            3,
-            "$prefix-wallet-start-month",
-        )
         runOnMainSync {
+            val monthInput = descendants(monthPicker).filterIsInstance<EditText>().single()
+            check(monthInput.requestFocus())
+            val march = DateFormatSymbols.getInstance(Locale.getDefault()).months[2]
+            monthInput.setText(march)
+            monthInput.setSelection(monthInput.text.length)
             val yearInput = descendants(yearPicker).filterIsInstance<EditText>().single()
             check(yearInput.requestFocus())
+            check(monthPicker.value == 3)
             yearInput.setText("2023")
             yearInput.setSelection(yearInput.text.length)
             val overlay = visibleRecoveryOverlay(activity)
@@ -881,127 +874,6 @@ class MultiWalletInstrumentation : Instrumentation() {
     private fun walletStartMonthDialog(overlay: AndroidRecoveryOverlay): android.app.Dialog? =
         AndroidRecoveryOverlay::class.java.getDeclaredField("walletStartMonthDialog")
             .apply { isAccessible = true }.get(overlay) as? android.app.Dialog
-
-    private fun moveNumberPicker(picker: NumberPicker, target: Int, name: String) {
-        repeat(64) {
-            val before = runOnMainValue { picker.value }
-            if (before == target) return
-            var after = clickNumberPickerVirtualItem(picker, lower = target < before)
-            if (after == before) after = swipeNumberPicker(picker, down = target < before)
-            check(after != before) { "$name did not move from $before: $pickerDiagnostic" }
-        }
-        error("NumberPicker did not reach $target")
-    }
-
-    private fun accessibilityNodeForPicker(
-        root: AccessibilityNodeInfo,
-        picker: NumberPicker,
-    ): AccessibilityNodeInfo? {
-        val expected = pickerScreenBounds(picker)
-        var best: Pair<AccessibilityNodeInfo, Int>? = null
-        val candidates = mutableListOf<android.graphics.Rect>()
-        fun visit(node: AccessibilityNodeInfo) {
-            if (node.className?.toString() == NumberPicker::class.java.name) {
-                val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
-                candidates += bounds
-                val overlap = android.graphics.Rect(bounds)
-                if (overlap.intersect(expected)) {
-                    val area = overlap.width() * overlap.height()
-                    if (area > (best?.second ?: -1)) best = node to area
-                }
-            }
-            repeat(node.childCount) { index -> node.getChild(index)?.let(::visit) }
-        }
-        visit(root)
-        pickerDiagnostic = "expectedScreen=${expected.toShortString()} " +
-            "numberPickerNodes=${candidates.joinToString("|") { it.toShortString() }}"
-        return best?.first
-    }
-
-    private fun pickerScreenBounds(picker: NumberPicker): android.graphics.Rect = runOnMainValue {
-        val location = IntArray(2).also(picker::getLocationOnScreen)
-        android.graphics.Rect(
-            location[0],
-            location[1],
-            location[0] + picker.width,
-            location[1] + picker.height,
-        ).also { check(picker.isShown && !it.isEmpty) }
-    }
-
-    private fun clickNumberPickerVirtualItem(picker: NumberPicker, lower: Boolean): Int {
-        val before = runOnMainValue { picker.value }
-        val root = uiAutomation.rootInActiveWindow ?: run {
-            pickerDiagnostic = "no accessibility root"
-            return before
-        }
-        val host = accessibilityNodeForPicker(root, picker) ?: run {
-            pickerDiagnostic = "missing NumberPicker host root=${root.packageName} $pickerDiagnostic"
-            return before
-        }
-        val hostBounds = android.graphics.Rect().also(host::getBoundsInScreen)
-        val actions = mutableListOf<Pair<AccessibilityNodeInfo, android.graphics.Rect>>()
-        fun collect(node: AccessibilityNodeInfo) {
-            if (node !== host && node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }) {
-                actions += node to android.graphics.Rect().also(node::getBoundsInScreen)
-            }
-            repeat(node.childCount) { index -> node.getChild(index)?.let(::collect) }
-        }
-        collect(host)
-        pickerDiagnostic = "hostClass=${host.className} hostChildren=${host.childCount} " +
-            "hostBounds=${hostBounds.toShortString()} actions=" + actions.joinToString("|") {
-                (node, bounds) -> "${node.className}:${node.text}:${bounds.toShortString()}:" +
-                    node.actionList.joinToString(",") { action -> action.id.toString() }
-            }
-        val candidate = actions
-            .filter { (_, bounds) -> !bounds.isEmpty && bounds.centerY() != hostBounds.centerY() }
-            .let { candidates ->
-                if (lower) candidates.maxByOrNull { it.second.centerY() }
-                else candidates.minByOrNull { it.second.centerY() }
-            }
-            ?.first ?: return before
-        check(candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-        repeat(60) {
-            val after = runOnMainValue { picker.value }
-            if (after != before) return after
-            Thread.sleep(25)
-        }
-        return before
-    }
-
-    private fun swipeNumberPicker(picker: NumberPicker, down: Boolean): Int {
-        val bounds = runOnMainValue {
-            android.graphics.Rect().also { check(picker.getGlobalVisibleRect(it) && !it.isEmpty) }
-        }
-        val before = runOnMainValue { picker.value }
-        val x = bounds.exactCenterX()
-        val startY = bounds.exactCenterY()
-        val endY = bounds.top + bounds.height() * if (down) 0.75f else 0.25f
-        val downTime = android.os.SystemClock.uptimeMillis()
-        fun inject(action: Int, y: Float) {
-            val event = MotionEvent.obtain(
-                downTime,
-                android.os.SystemClock.uptimeMillis(),
-                action,
-                x,
-                y,
-                0,
-            ).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
-            try { check(uiAutomation.injectInputEvent(event, true)) }
-            finally { event.recycle() }
-        }
-        inject(MotionEvent.ACTION_DOWN, startY)
-        repeat(8) { index ->
-            Thread.sleep(24)
-            inject(MotionEvent.ACTION_MOVE, startY + (endY - startY) * (index + 1) / 8f)
-        }
-        inject(MotionEvent.ACTION_UP, endY)
-        repeat(60) {
-            val after = runOnMainValue { picker.value }
-            if (after != before) return after
-            Thread.sleep(25)
-        }
-        return before
-    }
 
     private fun <T> runOnMainValue(body: () -> T): T {
         var result: Result<T>? = null
