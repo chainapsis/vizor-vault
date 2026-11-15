@@ -958,9 +958,7 @@ internal class AndroidRecoveryOverlay(
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             year.clearFocus()
             month.clearFocus()
-            val committedYear = year.value
-            val committedMonth = month.value
-            val candidate = runCatching { YearMonth.of(committedYear, committedMonth) }.getOrNull()
+            val candidate = runCatching { YearMonth.of(pendingYear, pendingMonth) }.getOrNull()
             val latestNow = runCatching { session.latestWalletStartMonth() }.getOrNull()
             if (candidate == null || latestNow == null ||
                 candidate < AndroidRecoverySession.MIN_WALLET_START_MONTH || candidate > latestNow) {
@@ -969,7 +967,7 @@ internal class AndroidRecoveryOverlay(
                 return@setOnClickListener
             }
             mutate {
-                val choice = WalletStartChoice.Month(committedYear * 100L + committedMonth)
+                val choice = WalletStartChoice.Month(pendingYear * 100L + pendingMonth)
                 session.selectWalletStartMonth(choice.value.toInt())
                 walletStartConfirmedMonth = choice
                 dismissWalletStartMonthDialog()
