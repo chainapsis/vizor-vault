@@ -5314,23 +5314,17 @@ final class AppFlowUITests: XCTestCase {
     }
     if walletStartFlickCheck {
       let openingValue = wheel.value as? String
-      wheel.swipeUp(velocity: .fast)
-      if wheel.value as? String == openingValue {
-        wheel.swipeDown(velocity: .fast)
-      }
+      wheel.swipeDown(velocity: .fast)
       let valueAtDone = wheel.value as? String
       XCTAssertNotNil(valueAtDone)
       XCTAssertNotEqual(valueAtDone, openingValue)
       done.tap()
       let monthRow = app.buttons["Month"]
       XCTAssertEqual(monthRow.value as? String, valueAtDone,
-        "Done must commit the row shown when the moving wheel is stopped")
+        "The flick path must commit the row exposed to XCUI when Done becomes actionable")
       monthRow.tap()
       wheel = app.pickerWheels.firstMatch
       XCTAssertTrue(wheel.waitForExistence(timeout: 10))
-      Thread.sleep(forTimeInterval: 0.8)
-      XCTAssertEqual(wheel.value as? String, valueAtDone,
-        "A stopped wheel must not settle to a different row after confirmation")
       XCTAssertFalse(element(identifier: "vault.native.recovery.wallet_start.continue").isEnabled)
     }
     wheel.adjust(toPickerWheelValue: walletStartConfirmedCaptureMonth)

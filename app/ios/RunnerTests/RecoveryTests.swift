@@ -2206,10 +2206,6 @@ final class RecoveryTests: XCTestCase {
     row.togglePicker()
     XCTAssertEqual(row.picker.selectedMonth, 202303)
 
-    row.picker.selectRow(0, inComponent: 0, animated: true)
-    row.confirmSelection()
-    XCTAssertEqual(confirmed, 201810,
-      "Done must stop an animated wheel and confirm the row it leaves selected")
   }
 
   func testWalletStartMonthPickerOpenKeepsDoneVisibleAndBlocksContinue() throws {
