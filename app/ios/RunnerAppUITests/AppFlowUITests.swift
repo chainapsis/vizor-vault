@@ -293,6 +293,12 @@ final class AppFlowUITests: XCTestCase {
     guard isSystemKeychainRestoreSignTest else { return "none" }
     return ProcessInfo.processInfo.environment["VAULT_IOS_WALLET_START_CHOICE"] ?? "none"
   }
+  private var walletStartFlickCheck: Bool {
+    guard isSystemKeychainRestoreSignTest else { return false }
+    let value = ProcessInfo.processInfo.environment["VAULT_IOS_WALLET_START_FLICK_CHECK"] ?? "0"
+    precondition(value == "0" || value == "1", "Invalid wallet-start flick-check option")
+    return value == "1"
+  }
   private var walletStartCaptureSetupMonth: String {
     let formatter = DateFormatter()
     formatter.calendar = Calendar(identifier: .gregorian)
@@ -5299,15 +5305,36 @@ final class AppFlowUITests: XCTestCase {
 
   private func confirmRestoreWalletStartMonth() {
     tap(identifier: "vault.native.recovery.wallet_start.month_picker")
-    let wheel = app.pickerWheels.firstMatch
+    var wheel = app.pickerWheels.firstMatch
     XCTAssertTrue(wheel.waitForExistence(timeout: 10))
     let done = app.buttons["Done"]
     XCTAssertTrue(done.exists && done.isEnabled && done.isHittable)
     if let prefix = walletStartCapturePrefix {
       recordDesignScreen("\(prefix)-wallet-start-month-picker-open.png")
     }
+    if walletStartFlickCheck {
+      let openingValue = wheel.value as? String
+      wheel.swipeUp(velocity: .fast)
+      if wheel.value as? String == openingValue {
+        wheel.swipeDown(velocity: .fast)
+      }
+      let valueAtDone = wheel.value as? String
+      XCTAssertNotNil(valueAtDone)
+      XCTAssertNotEqual(valueAtDone, openingValue)
+      done.tap()
+      let monthRow = app.buttons["Month"]
+      XCTAssertEqual(monthRow.value as? String, valueAtDone,
+        "Done must commit the row shown when the moving wheel is stopped")
+      monthRow.tap()
+      wheel = app.pickerWheels.firstMatch
+      XCTAssertTrue(wheel.waitForExistence(timeout: 10))
+      Thread.sleep(forTimeInterval: 0.8)
+      XCTAssertEqual(wheel.value as? String, valueAtDone,
+        "A stopped wheel must not settle to a different row after confirmation")
+      XCTAssertFalse(element(identifier: "vault.native.recovery.wallet_start.continue").isEnabled)
+    }
     wheel.adjust(toPickerWheelValue: walletStartConfirmedCaptureMonth)
-    done.tap()
+    app.buttons["Done"].tap()
   }
 
   private func tapWalletStartChoice(identifier: String) {
