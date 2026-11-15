@@ -22,7 +22,7 @@ Color _homePanelSurface(BuildContext context, {required bool onPanel}) =>
 bool _compactHome(BuildContext context) {
   final size = MediaQuery.sizeOf(context);
   return size.width < 360 ||
-      size.height < 812 ||
+      size.height < 747 ||
       MediaQuery.textScalerOf(context).scale(15) > 15.75;
 }
 
