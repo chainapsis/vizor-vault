@@ -1282,7 +1282,7 @@ class AppController extends ChangeNotifier {
   Future<void> lockWallet() => _lockAndEnterWallet();
   Future<void> addWallet() async {
     if (!canManageWallet) return;
-    if (recoveryMessage == _setupCompletedMessage) recoveryMessage = null;
+    _consumeSetupCompletedMessage();
     _additionWelcome = true;
     section = AppSection.home;
     _dispatch(AppEvent.walletSetup);
