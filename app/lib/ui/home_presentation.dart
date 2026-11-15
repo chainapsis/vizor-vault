@@ -715,6 +715,10 @@ class _HomeGuidanceCardState extends State<HomeGuidanceCard> {
                 child: ScrollAffordance(
                   expand: false,
                   fadeColor: surface,
+                  // The bounded message has room for two 22-point lines.
+                  // Keep its overflow cue outside those readable glyphs.
+                  topFadeHeight: 4,
+                  bottomFadeHeight: 4,
                   builder: (scroll) => SingleChildScrollView(
                     controller: scroll,
                     padding: messageInsets,
