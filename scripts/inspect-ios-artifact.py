@@ -60,6 +60,11 @@ EXPECTED_DEPENDENCIES = {
         "/usr/lib/libSystem.B.dylib",
     },
     "Frameworks/Flutter.framework/Flutter": {
+        "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+        "/System/Library/Frameworks/_Translation_SwiftUI.framework/_Translation_SwiftUI",
+        "/usr/lib/swift/libswiftCoreGraphics.dylib",
+        "/usr/lib/swift/libswiftSpatial.dylib",
+        "/usr/lib/swift/libswift_Concurrency.dylib",
         "@rpath/Flutter.framework/Flutter",
         "/usr/lib/libSystem.B.dylib",
         "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
