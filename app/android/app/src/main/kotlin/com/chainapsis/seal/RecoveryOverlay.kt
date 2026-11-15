@@ -935,7 +935,6 @@ internal class AndroidRecoveryOverlay(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(16), dp(16), dp(16))
-            background = surface(base)
             isSaveEnabled = false
             isSaveFromParentEnabled = false
             importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -955,6 +954,13 @@ internal class AndroidRecoveryOverlay(
         }
         dialog.setCanceledOnTouchOutside(true)
         dialog.show()
+        for (which in listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE)) {
+            dialog.getButton(which).apply {
+                setTextColor(heading)
+                minHeight = maxOf(minHeight, dp(48))
+                minWidth = maxOf(minWidth, dp(48))
+            }
+        }
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             year.clearFocus()
             month.clearFocus()
@@ -980,7 +986,8 @@ internal class AndroidRecoveryOverlay(
             window.decorView.importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             window.decorView.importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
             window.decorView.filterTouchesWhenObscured = true
-            window.setBackgroundDrawableResource(android.R.color.transparent)
+            window.setBackgroundDrawable(surface(base))
+            window.decorView.clipToOutline = true
         }
     }
 

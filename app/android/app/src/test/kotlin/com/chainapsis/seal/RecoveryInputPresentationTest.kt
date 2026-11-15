@@ -49,6 +49,96 @@ import org.robolectric.shadows.ShadowDialog
 class RecoveryInputPresentationTest {
     private val errorCopy = "Type a full recovery word, or choose a suggestion."
 
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun walletStartMonthLightButtonsShareThePickerPlate() {
+        assertMonthDialogButtonsSharePlate(AppAppearance.Theme.LIGHT)
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun walletStartMonthDarkButtonsShareThePickerPlate() {
+        assertMonthDialogButtonsSharePlate(AppAppearance.Theme.DARK)
+    }
+
+    private fun assertMonthDialogButtonsSharePlate(theme: AppAppearance.Theme) {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = activityController.get()
+        AppAppearance.write(activity, theme)
+        val fontAssets = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
+        val native = SyntheticRecoveryNative()
+        val session = AndroidRecoverySession(native, SystemClock::elapsedRealtime,
+            AndroidRecoverySession.Mode.RESTORE) { YearMonth.of(2026, 11) }
+        repeat(24) { index ->
+            native.dictionaryWords[index].forEach(session::type)
+            session.select(index)
+        }
+        session.beginConfirmation()
+        val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
+            RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+                arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
+            { error("No custody owner") }, {})
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator) {}
+        try {
+            overlay.present(parent)
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_month).performClick()
+            overlay.findViewById<View>(R.id.vault_native_wallet_start_month_picker).performClick()
+            val dialog = ShadowDialog.getLatestDialog() as android.app.AlertDialog
+            val decor = requireNotNull(dialog.window).decorView
+            shadowOf(Looper.getMainLooper()).idle()
+            val style = NativeVizorStyle(overlay.context)
+            val density = activity.resources.displayMetrics.density
+            fun dp(value: Int) = (value * density).toInt()
+            decor.measure(View.MeasureSpec.makeMeasureSpec(dp(328), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(dp(600), View.MeasureSpec.AT_MOST))
+            decor.layout(0, 0, decor.measuredWidth, decor.measuredHeight)
+            val bitmap = android.graphics.Bitmap.createBitmap(decor.width, decor.height,
+                android.graphics.Bitmap.Config.ARGB_8888)
+            try {
+                decor.draw(android.graphics.Canvas(bitmap))
+                val failures = mutableListOf<String>()
+                for ((which, label) in listOf(
+                    android.app.AlertDialog.BUTTON_POSITIVE to android.R.string.ok,
+                    android.app.AlertDialog.BUTTON_NEGATIVE to android.R.string.cancel,
+                )) {
+                    val button = dialog.getButton(which)
+                    val rect = android.graphics.Rect(0, 0, button.width, button.height)
+                    (decor as ViewGroup).offsetDescendantRectToMyCoords(button, rect)
+                    if (rect.width() < dp(48) || rect.height() < dp(48)) {
+                        failures += "$which target is $rect, smaller than 48 dp"
+                    }
+                    if (button.text.toString() != activity.getString(label)) failures += "$which system label changed"
+                    if (button.currentTextColor != style.heading) {
+                        failures += "$which ink ${Integer.toHexString(button.currentTextColor)} != ${Integer.toHexString(style.heading)}"
+                    }
+                    val pixel = bitmap.getPixel(rect.centerX(), rect.top + dp(2))
+                    if (pixel != style.base) failures += "$which row pixel ${Integer.toHexString(pixel)} != plate ${Integer.toHexString(style.base)}"
+                }
+                val background = decor.background as? android.graphics.drawable.GradientDrawable
+                if (background?.color?.defaultColor != style.base ||
+                    background.cornerRadius != dp(NativeUiRadii.SURFACE).toFloat()) {
+                    failures += "dialog must have one rounded Vault surface behind picker and buttons"
+                }
+                val foregroundLuminance = Color.luminance(style.heading)
+                val backgroundLuminance = Color.luminance(style.base)
+                val contrast = (maxOf(foregroundLuminance, backgroundLuminance) + .05f) /
+                    (minOf(foregroundLuminance, backgroundLuminance) + .05f)
+                if (contrast < 4.5f) failures += "button contrast $contrast is below 4.5:1"
+                assertTrue("$theme: ${failures.joinToString("; ")}", failures.isEmpty())
+                dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick()
+                shadowOf(Looper.getMainLooper()).idle()
+                assertFalse(dialog.isShowing)
+                assertEquals(WalletStartChoice.None, session.walletStartChoice)
+            } finally { bitmap.recycle() }
+        } finally {
+            overlay.close()
+            activityController.pause().stop().destroy()
+            check(fontAssets.delete())
+        }
+    }
+
     @Test fun explicitAppearanceMonthDialogKeepsActivityOwnerAndThemeColors() {
         for (theme in listOf(AppAppearance.Theme.LIGHT, AppAppearance.Theme.DARK)) {
             val activityController = Robolectric.buildActivity(Activity::class.java).setup().visible()
