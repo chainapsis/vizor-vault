@@ -750,7 +750,13 @@ class MultiWalletInstrumentation : Instrumentation() {
             }
         }
         awaitCondition("$prefix-wallet-start-month-accessibility-root") {
-            uiAutomation.rootInActiveWindow?.packageName?.toString() == targetContext.packageName
+            uiAutomation.rootInActiveWindow?.let { root ->
+                root.packageName?.toString() == targetContext.packageName &&
+                    accessibilityTreeContainsAll(root, setOf(
+                        activity.getString(R.string.native_wallet_start_month),
+                        activity.getString(R.string.native_wallet_start_month_year),
+                    ))
+            } == true
         }
         val pickers = runOnMainValue {
             val overlay = visibleRecoveryOverlay(activity)
@@ -888,6 +894,19 @@ class MultiWalletInstrumentation : Instrumentation() {
             check(after != before) { "$name did not move from $before: $pickerDiagnostic" }
         }
         error("NumberPicker did not reach $target")
+    }
+
+    private fun accessibilityTreeContainsAll(
+        root: AccessibilityNodeInfo,
+        expectedDescriptions: Set<String>,
+    ): Boolean {
+        val remaining = expectedDescriptions.toMutableSet()
+        fun visit(node: AccessibilityNodeInfo) {
+            node.contentDescription?.toString()?.let(remaining::remove)
+            repeat(node.childCount) { index -> node.getChild(index)?.let(::visit) }
+        }
+        visit(root)
+        return remaining.isEmpty()
     }
 
     private fun clickNumberPickerVirtualItem(picker: NumberPicker, lower: Boolean): Int {
