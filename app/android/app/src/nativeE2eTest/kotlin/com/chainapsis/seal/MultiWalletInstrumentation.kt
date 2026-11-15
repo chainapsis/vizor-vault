@@ -749,20 +749,17 @@ class MultiWalletInstrumentation : Instrumentation() {
                 walletStartMonthDialog(visibleRecoveryOverlay(activity))?.isShowing == true
             }
         }
-        awaitCondition("$prefix-wallet-start-month-accessibility-root") {
-            uiAutomation.rootInActiveWindow?.let { root ->
-                root.packageName?.toString() == targetContext.packageName &&
-                    accessibilityTreeContainsAll(root, setOf(
-                        activity.getString(R.string.native_wallet_start_month),
-                        activity.getString(R.string.native_wallet_start_month_year),
-                    ))
-            } == true
-        }
         val pickers = runOnMainValue {
             val overlay = visibleRecoveryOverlay(activity)
             val dialog = checkNotNull(walletStartMonthDialog(overlay) as? android.app.AlertDialog)
             descendants(checkNotNull(dialog.window).decorView)
                 .filterIsInstance<NumberPicker>()
+        }
+        awaitCondition("$prefix-wallet-start-month-accessibility-root") {
+            uiAutomation.rootInActiveWindow?.let { root ->
+                root.packageName?.toString() == targetContext.packageName &&
+                    pickers.all { accessibilityNodeForPicker(root, it) != null }
+            } == true
         }
         val yearPicker = pickers.single { it.contentDescription ==
             activity.getString(R.string.native_wallet_start_month_year) }
@@ -896,35 +893,42 @@ class MultiWalletInstrumentation : Instrumentation() {
         error("NumberPicker did not reach $target")
     }
 
-    private fun accessibilityTreeContainsAll(
+    private fun accessibilityNodeForPicker(
         root: AccessibilityNodeInfo,
-        expectedDescriptions: Set<String>,
-    ): Boolean {
-        val remaining = expectedDescriptions.toMutableSet()
+        picker: NumberPicker,
+    ): AccessibilityNodeInfo? {
+        val expected = runOnMainValue {
+            android.graphics.Rect().also {
+                check(picker.getGlobalVisibleRect(it) && !it.isEmpty)
+            }
+        }
+        var best: Pair<AccessibilityNodeInfo, Int>? = null
         fun visit(node: AccessibilityNodeInfo) {
-            node.contentDescription?.toString()?.let(remaining::remove)
+            if (node.className?.toString() == NumberPicker::class.java.name) {
+                val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+                val overlap = android.graphics.Rect(bounds)
+                if (overlap.intersect(expected)) {
+                    val area = overlap.width() * overlap.height()
+                    if (area > (best?.second ?: -1)) best = node to area
+                }
+            }
             repeat(node.childCount) { index -> node.getChild(index)?.let(::visit) }
         }
         visit(root)
-        return remaining.isEmpty()
+        return best?.first
     }
 
     private fun clickNumberPickerVirtualItem(picker: NumberPicker, lower: Boolean): Int {
         val before = runOnMainValue { picker.value }
-        val description = runOnMainValue { picker.contentDescription.toString() }
         val root = uiAutomation.rootInActiveWindow ?: run {
             pickerDiagnostic = "no accessibility root"
             return before
         }
-        fun find(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-            if (node.contentDescription?.toString() == description) return node
-            repeat(node.childCount) { index ->
-                node.getChild(index)?.let { child -> find(child)?.let { return it } }
+        val host = accessibilityNodeForPicker(root, picker) ?: run {
+            val expected = runOnMainValue {
+                android.graphics.Rect().also { picker.getGlobalVisibleRect(it) }
             }
-            return null
-        }
-        val host = find(root) ?: run {
-            pickerDiagnostic = "missing host description=$description root=${root.packageName}"
+            pickerDiagnostic = "missing NumberPicker host bounds=$expected root=${root.packageName}"
             return before
         }
         val hostBounds = android.graphics.Rect().also(host::getBoundsInScreen)
@@ -936,7 +940,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             repeat(node.childCount) { index -> node.getChild(index)?.let(::collect) }
         }
         collect(host)
-        pickerDiagnostic = "description=$description hostChildren=${host.childCount} " +
+        pickerDiagnostic = "hostClass=${host.className} hostChildren=${host.childCount} " +
             "hostBounds=${hostBounds.toShortString()} actions=" + actions.joinToString("|") {
                 (node, bounds) -> "${node.className}:${node.text}:${bounds.toShortString()}:" +
                     node.actionList.joinToString(",") { action -> action.id.toString() }
