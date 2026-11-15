@@ -3,8 +3,69 @@ import XCTest
 import Darwin
 @testable import Runner
 
+private final class PresentationPreferencesTestMessenger: NSObject, FlutterBinaryMessenger {
+  private var handler: FlutterBinaryMessageHandler?
+
+  func send(onChannel channel: String, message: Data?) {}
+  func send(
+    onChannel channel: String,
+    message: Data?,
+    binaryReply callback: FlutterBinaryReply?
+  ) {
+    callback?(nil)
+  }
+
+  func setMessageHandlerOnChannel(
+    _ channel: String,
+    binaryMessageHandler handler: FlutterBinaryMessageHandler?
+  ) -> Int64 {
+    if channel == NativeBridge.channelName { self.handler = handler }
+    return 1
+  }
+
+  func cleanUpConnection(_ connection: Int64) { handler = nil }
+
+  func call(_ method: String, arguments: Any?) -> Data? {
+    let codec = FlutterStandardMethodCodec.sharedInstance()
+    let request = codec.encode(FlutterMethodCall(methodName: method, arguments: arguments))
+    var completed = false
+    var response: Data?
+    handler?(request) {
+      response = $0
+      completed = true
+    }
+    XCTAssertTrue(completed, "The configured native channel must complete every call")
+    return response
+  }
+}
+
+private struct PresentationPreferencesEmptyKeychain: IOSVaultKeychain {
+  func add(_ query: CFDictionary) -> OSStatus { errSecInteractionNotAllowed }
+  func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) { (errSecItemNotFound, nil) }
+  func delete(_ query: CFDictionary) -> OSStatus { errSecItemNotFound }
+}
+
+private struct PresentationPreferencesEmptyExpectations: IOSVaultExpectations {
+  func read() throws -> Bool { false }
+  func commitNew() throws { throw IOSVaultFailure.storage }
+  func removeVerified() throws { throw IOSVaultFailure.missing }
+  func prepareRemoval() throws -> IOSPreparedVaultExpectationRemoval {
+    throw IOSVaultFailure.missing
+  }
+  func readPendingCreation() throws -> IOSVaultPendingCreation? { nil }
+  func prepareCreation(_ network: IOSVaultNetwork) throws -> IOSVaultPendingCreation {
+    throw IOSVaultFailure.storage
+  }
+  func authorizeCreation(_ prepared: IOSVaultPendingCreation) throws -> IOSVaultPendingCreation {
+    throw IOSVaultFailure.storage
+  }
+  func deleteCreation(_ value: IOSVaultPendingCreation) throws {
+    throw IOSVaultFailure.storage
+  }
+}
+
 final class PresentationPreferencesTests: XCTestCase {
-  func testNativeBridgeKeepsThemeRoutesAndRejectsRetiredHomeImageRoutes() {
+  func testNativeBridgeKeepsThemeRoutesAndRejectsRetiredHomeImageRoutes() throws {
     XCTAssertTrue(NativeBridge.handlesAppAppearanceMethod("appAppearanceRead"))
     XCTAssertTrue(NativeBridge.handlesAppAppearanceMethod("appAppearanceWrite"))
     XCTAssertFalse(NativeBridge.handlesAppAppearanceMethod("vaultHomeImageRead"))
@@ -13,6 +74,50 @@ final class PresentationPreferencesTests: XCTestCase {
       method: "appAppearanceRead", arguments: ["version": 1]))
     XCTAssertNil(IOSAppAppearanceCommand.parse(
       method: "vaultHomeImageRead", arguments: ["version": 1]))
+
+    let keys = [IOSAppAppearanceStore.key, "vault_ui_home_art"]
+    let defaults = UserDefaults.standard
+    let previous = keys.map { ($0, defaults.object(forKey: $0)) }
+    defer {
+      for (key, value) in previous {
+        if let value { defaults.set(value, forKey: key) }
+        else { defaults.removeObject(forKey: key) }
+      }
+    }
+    defaults.set("dark", forKey: IOSAppAppearanceStore.key)
+    defaults.set("stamp", forKey: "vault_ui_home_art")
+    let expected = keys.map { defaults.object(forKey: $0) as? String }
+
+    let admission = IOSRustAdmission()
+    let vault = IOSVaultCoordinator(
+      testKeychain: PresentationPreferencesEmptyKeychain(),
+      testExpectations: PresentationPreferencesEmptyExpectations(),
+      admission: admission
+    )
+    let bridge = NativeBridge(testVault: vault, admission: admission)
+    let messenger = PresentationPreferencesTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }) }
+
+    let codec = FlutterStandardMethodCodec.sharedInstance()
+    let themeReply = onMain {
+      messenger.call("appAppearanceRead", arguments: ["version": 1])
+    }
+    let theme = try codec.decodeEnvelope(XCTUnwrap(themeReply)) as? [String: Any]
+    XCTAssertEqual(theme?["theme"] as? String, "dark")
+
+    for (method, arguments): (String, [String: Any]) in [
+      ("vaultHomeImageRead", ["version": 1]),
+      ("vaultHomeImageWrite", ["version": 1, "homeImage": "letter"]),
+    ] {
+      let response = onMain { messenger.call(method, arguments: arguments) }
+      XCTAssertNil(response, "A nil MethodChannel reply is FlutterMethodNotImplemented")
+      XCTAssertEqual(keys.map { defaults.object(forKey: $0) as? String }, expected)
+    }
+  }
+
+  private func onMain<T>(_ body: () -> T) -> T {
+    if Thread.isMainThread { return body() }
+    return DispatchQueue.main.sync(execute: body)
   }
 
   func testAccountNameRejectsControlsBidiNonNFCAndBounds() {
