@@ -6,6 +6,7 @@ import 'vault_draft_asset.dart';
 
 import 'app_theme.dart';
 import 'copy/screen_copy.dart';
+import 'balanced_title.dart';
 import 'design_tokens.dart';
 import 'scan_completion_motion.dart';
 import 'scan_progress_bar.dart';
@@ -225,7 +226,7 @@ class SharedScanViewport extends StatelessWidget {
     final height = math.min(694.0, maxHeight.isFinite ? maxHeight : 694.0);
     final side = math.min(256.0, width - 64);
     final titleTop = height >= 650 ? 84.0 : 40.0;
-    const heading = TextStyle(
+    const headingBase = TextStyle(
       fontFamily: VaultType.brandFamily,
       fontSize: 30,
       fontWeight: FontWeight.w400,
@@ -233,6 +234,13 @@ class SharedScanViewport extends StatelessWidget {
       letterSpacing: 0,
       color: Colors.white,
     );
+    final heading = balancedTitleLayout(
+      title: title,
+      style: headingBase,
+      scaler: MediaQuery.textScalerOf(context),
+      direction: Directionality.of(context),
+      maxWidth: width - 64,
+    ).style;
     const status = TextStyle(
       fontFamily: 'Geist',
       fontSize: 16,
@@ -522,7 +530,7 @@ class _PermissionCard extends StatelessWidget {
     child: Padding(
       padding: const EdgeInsets.all(24),
       child: Theme(
-        data: buildAppTheme(Brightness.dark),
+        data: _permissionTheme(),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -557,6 +565,17 @@ class _PermissionCard extends StatelessWidget {
             Align(alignment: Alignment.centerRight, child: close),
           ],
         ),
+      ),
+    ),
+  );
+}
+
+ThemeData _permissionTheme() {
+  final theme = buildAppTheme(Brightness.dark);
+  return theme.copyWith(
+    filledButtonTheme: FilledButtonThemeData(
+      style: theme.filledButtonTheme.style?.copyWith(
+        minimumSize: const WidgetStatePropertyAll(Size.fromHeight(50)),
       ),
     ),
   );
