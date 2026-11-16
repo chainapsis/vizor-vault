@@ -729,6 +729,8 @@ void main() {
       expect(rig.app.walletEntryState, WalletEntryState.opened);
       expect(rig.app.accountDisplayName.customLabel, 'Added');
       expect(selectedProofReads, 1);
+      expect(rig.app.setupCompletionSerial, 1);
+      expect(rig.app.setupCompletedFirstWallet, isFalse);
     },
   );
 

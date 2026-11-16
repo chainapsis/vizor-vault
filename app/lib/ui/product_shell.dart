@@ -219,7 +219,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       if (controller.stage == AppStage.shell) {
         setState(() {
           _entrySerial = _seenSetupSerial;
-          _showHomeIntroduction = true;
+          _showHomeIntroduction = controller.setupCompletedFirstWallet;
         });
       }
     }

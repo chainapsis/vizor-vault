@@ -909,6 +909,10 @@ class AppController extends ChangeNotifier {
   String? get signingAccountLabel =>
       hasViewingContext ? accountDisplayName.signingLabel : null;
   int get setupCompletionSerial => _setupCompletionSerial;
+  // Initial setup starts only from an empty store; adding starts with an
+  // existing selected-wallet route. No wallet count crosses the native bridge.
+  bool get setupCompletedFirstWallet => _setupCompletedFirstWallet;
+  bool _setupCompletedFirstWallet = false;
   bool get _privateWork =>
       _inventoryAuthenticating ||
       !_privateOwner.isIdle ||
@@ -2197,6 +2201,7 @@ class AppController extends ChangeNotifier {
     final lease = _beginOperation(PrivateOperationKind.recovery);
     if (lease == null) return;
     _newPrivateRoute();
+    final firstWalletSetup = !hasWalletAdditionRoute;
     final attemptEpoch = _navigationEpoch;
     final returnsToWelcomeOnCancel = guardedRestoreEpoch != null;
     _invalidateAccountName();
@@ -2222,6 +2227,7 @@ class AppController extends ChangeNotifier {
       }
       if (outcome == RecoveryOutcome.completed) {
         _expectedCreatedProfile = profile;
+        _setupCompletedFirstWallet = firstWalletSetup;
       } else if (outcome == RecoveryOutcome.capacityReached) {
         recoveryMessage = null;
         _dispatch(AppEvent.walletCapacityReached);

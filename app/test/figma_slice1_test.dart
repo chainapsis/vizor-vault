@@ -39,6 +39,8 @@ class _IntroductionApp extends AppController {
   int completedSetups = 0;
   @override
   int get setupCompletionSerial => completedSetups;
+  @override
+  bool get setupCompletedFirstWallet => completedSetups == 1;
   void completePublicSetupEvent() {
     completedSetups++;
     recoveryMessage = AppMessage.setupCompleted;
@@ -246,8 +248,8 @@ void main() {
       await t.pumpAndSettle();
       expect(
         intro,
-        findsOneWidget,
-        reason: 'A new setup has its own introduction.',
+        findsNothing,
+        reason: 'Adding another wallet is not the first app introduction.',
       );
     },
   );
