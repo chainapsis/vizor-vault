@@ -1,0 +1,32 @@
+import 'package:material_ui/material_ui.dart';
+
+/// Source SVGs and their filters are rendered once by the development renderer.
+/// Root dimensions are the export's logical dimensions, not the pixel variant.
+class VaultDraftAsset extends StatelessWidget {
+  const VaultDraftAsset(this.name, {super.key, this.color});
+  final String name;
+  final Color? color;
+  @override
+  Widget build(BuildContext context) {
+    final (width, height) = switch (name) {
+      'welcome-logo' => (96.7238, 27.8309),
+      'home-dial-ticks' => (257.0, 257.0),
+      'home-dial-ring' => (159.54, 159.54),
+      'icon-qr' => (40.0, 40.0),
+      'icon-cog' => (18.3333, 18.3334),
+      'icon-link' => (18.1748, 18.1992),
+      'icon-shield-outline' => (20.0, 22.0),
+      'icon-cross' => (15.0, 15.0),
+      _ => throw ArgumentError.value(name, 'name'),
+    };
+    return Image.asset(
+      'assets/figma/$name.webp',
+      width: width,
+      height: height,
+      color: color,
+      colorBlendMode: color == null ? null : BlendMode.srcIn,
+      excludeFromSemantics: true,
+      filterQuality: FilterQuality.high,
+    );
+  }
+}

@@ -1,0 +1,309 @@
+{
+  "renderer": "resvg-py 0.3.2 0.46.0",
+  "entries": [
+    {
+      "source": "home-dial-ring.svg",
+      "source_sha256": "189fc2921e92f858357983efe0e12bda615de2d0a6f5063e9892a6aa4d5906f2",
+      "width": 159.54,
+      "height": 159.54,
+      "variants": [
+        {
+          "scale": 1,
+          "size": [
+            160,
+            160
+          ],
+          "file": "home-dial-ring.webp",
+          "sha256": "1e7204fcb2e8d36a637fc227bc89a7042444daee822e41cc57f53d54fbed6725",
+          "rgba_sha256": "5340e3e83b858ea99dd1ef0daa9c2611c2a669bacf3c7e57772a93e01190dab0"
+        },
+        {
+          "scale": 2,
+          "size": [
+            320,
+            320
+          ],
+          "file": "2.0x/home-dial-ring.webp",
+          "sha256": "b8deff6e994fd4850578e8218ad92b8db33eb5ea403f4c1c8163e7660da15527",
+          "rgba_sha256": "57b0135938d624565a13438b06a7c6d7906348264e93f8fb6d7653f8068df594"
+        },
+        {
+          "scale": 3,
+          "size": [
+            480,
+            480
+          ],
+          "file": "3.0x/home-dial-ring.webp",
+          "sha256": "f84ac28181abc8f9b0033bbf1c87f0d7bb5f68831566d833352c4f3861d88d29",
+          "rgba_sha256": "9d77c3b6d627a08b4f1c32353e6781d87c271bfa0228fab25dc92ffd0b124d4a"
+        }
+      ]
+    },
+    {
+      "source": "home-dial-ticks.svg",
+      "source_sha256": "ad8fa1a7b925276ec7eef1813751eaf8878ce157656089a95107095029c0051b",
+      "width": 257.0,
+      "height": 257.0,
+      "variants": [
+        {
+          "scale": 1,
+          "size": [
+            257,
+            257
+          ],
+          "file": "home-dial-ticks.webp",
+          "sha256": "f99f9bdacfd245eed7ddae4a6ae11761f3dca32118ec12849cb8ea5d21cefbe3",
+          "rgba_sha256": "1c4e686987063e035354a7febaf95816f80844ae3db23d0a3763393df57e3652"
+        },
+        {
+          "scale": 2,
+          "size": [
+            514,
+            514
+          ],
+          "file": "2.0x/home-dial-ticks.webp",
+          "sha256": "3296848b9fba8b3ff1e03e8a8046df3e172b3e49fd03e3e100a1bf211ed5ae7c",
+          "rgba_sha256": "42bf434d086c25d2c720685fff3123818202d13ea733694506a039edc022fc5b"
+        },
+        {
+          "scale": 3,
+          "size": [
+            771,
+            771
+          ],
+          "file": "3.0x/home-dial-ticks.webp",
+          "sha256": "69da0fde35c9e08bb4aaf7b0466fc46db530863a488c82853af197fddf19959b",
+          "rgba_sha256": "484fc113cae0afd42fb46fbacfdeffe547ea14e11dfc851fe9fbf4bd5f8d76c4"
+        }
+      ]
+    },
+    {
+      "source": "icon-cog.svg",
+      "source_sha256": "f12e624feafbf0c7d738f8e341428975f1c0208602fa55d189aab9e9518edf8a",
+      "width": 18.3333,
+      "height": 18.3334,
+      "variants": [
+        {
+          "scale": 1,
+          "size": [
+            18,
+            18
+          ],
+          "file": "icon-cog.webp",
+          "sha256": "68b35d5e93662af991dd880ad0f661551b9544d2e505470008039e13ef99cbf6",
+          "rgba_sha256": "7929e98e977f9df0894229f1f4f9877c5d3af47107ab4476e91fe57f068580c7"
+        },
+        {
+          "scale": 2,
+          "size": [
+            36,
+            36
+          ],
+          "file": "2.0x/icon-cog.webp",
+          "sha256": "b1d6ef4d86cbc1aee59794f69560ff168b1e8211f765279356321adc05b1704d",
+          "rgba_sha256": "a74f63b31dc43dd7e98230726e315814cc647ec90754ada0a6881298330d7afa"
+        },
+        {
+          "scale": 3,
+          "size": [
+            54,
+            54
+          ],
+          "file": "3.0x/icon-cog.webp",
+          "sha256": "6bd65d11b74928ed4084f7d03f909c60e5feccb483fda4402dbc8de93023c326",
+          "rgba_sha256": "3f49510a7c51fb1276e12d01c2c9b06e70948b2cbe98ef8539f6189c3116c402"
+        }
+      ]
+    },
+    {
+      "source": "icon-cross.svg",
+      "source_sha256": "b6589394317f7aa9ce82379ca5ef58dfbae65ea632aea647253ece47dd167310",
+      "width": 15.0,
+      "height": 15.0,
+      "variants": [
+        {
+          "scale": 1,
+          "size": [
+            15,
+            15
+          ],
+          "file": "icon-cross.webp",
+          "sha256": "11b5933f64548044dbf40bc79676bfa57b2accf97f8f45bd1fbe197bbcc0c835",
+          "rgba_sha256": "76ece1943015d5a3a267c93468f94e9311a07deb17e852bdaeeb0bea8d1f29db"
+        },
+        {
+          "scale": 2,
+          "size": [
+            30,
+            30
+          ],
+          "file": "2.0x/icon-cross.webp",
+          "sha256": "598babfd9e5a87ccb72551e60880ed61cc1ef877f3eb0917f5662a113d8abd49",
+          "rgba_sha256": "eafbe62563a0154c7618e2a5efeb246c5972689d58c82eb40b61663ae3400d39"
+        },
+        {
+          "scale": 3,
+          "size": [
+            45,
+            45
+          ],
+          "file": "3.0x/icon-cross.webp",
+          "sha256": "066019198daeb30de86e7c0b17023cb25415c2aa3f69622e02ecbbf7a22c7717",
+          "rgba_sha256": "11fc871fca207418008022761e8e875e195ed8d2f44f7ea4489aa831dcc8b8d7"
+        }
+      ]
+    },
+    {
+      "source": "icon-link.svg",
+      "source_sha256": "88855a7c408f8fa05c58e2246e1cc77dc1018acdafec22cfeb7d24a5d885b286",
+      "width": 18.1748,
+      "height": 18.1992,
+      "variants": [
+        {
+          "scale": 1,
+          "size": [
+            18,
+            18
+          ],
+          "file": "icon-link.webp",
+          "sha256": "6ad7b209395806ae70aa21200243aa9567d204725871e587503b37ab9138405e",
+          "rgba_sha256": "48fa9d3241e02ba59507169558c05222c927387f390e603575d717c2474d8d22"
+        },
+        {
+          "scale": 2,
+          "size": [
+            36,
+            36
+          ],
+          "file": "2.0x/icon-link.webp",
+          "sha256": "72e3a7d173541976f00ed59f254c038473b1c8562294c57d63c703cf60d373d7",
+          "rgba_sha256": "2e86e8b313b2e14f7a6fbc51595f3b5bd131f3fd9a0a86fba917eafa204c4911"
+        },
+        {
+          "scale": 3,
+          "size": [
+            54,
+            54
+          ],
+          "file": "3.0x/icon-link.webp",
+          "sha256": "c3a988f65e7ab3effd9bb0d2df872360a5f51e142b993f049582ed3ea552246b",
+          "rgba_sha256": "018ad25cff5ee84edac8d0a0b288ff18f6fccffe94f03c19d1e92d6a86e854db"
+        }
+      ]
+    },
+    {
+      "source": "icon-qr.svg",
+      "source_sha256": "49f5212efd00108333a4f04233b1c0c84ee408e02e13e88ff3c5b2671ddd63bb",
+      "width": 40.0,
+      "height": 40.0,
+      "variants": [
+        {
+          "scale": 1,
+          "size": [
+            40,
+            40
+          ],
+          "file": "icon-qr.webp",
+          "sha256": "6939c65fdd0bab94b0b5af2c2b5a4ff80867a0a9b4e4466684b151a0369ef5d9",
+          "rgba_sha256": "a00ef847f60fa64b95d130e5d261fbe507b609f6d082d177c9e72e2d58b5d4bd"
+        },
+        {
+          "scale": 2,
+          "size": [
+            80,
+            80
+          ],
+          "file": "2.0x/icon-qr.webp",
+          "sha256": "c52e9a17dd9f1411543fb634c9edafb4df4fc55fd1f69595c0a728822f082c55",
+          "rgba_sha256": "024e4bcd42dd6b0020191977dcf879d96119c8c7bc601d0175823e3efd0b9b5c"
+        },
+        {
+          "scale": 3,
+          "size": [
+            120,
+            120
+          ],
+          "file": "3.0x/icon-qr.webp",
+          "sha256": "71896a99b5e2c735c16673eb2fd5629663bb483c6ba2f34b38f85c40f58c8774",
+          "rgba_sha256": "0a311f7bd90af58e11240a1ff313bb105ee9bd18919a1c19dc7aec39a9ba18a6"
+        }
+      ]
+    },
+    {
+      "source": "icon-shield-outline.svg",
+      "source_sha256": "7a5436240adba5927f7842ab529051f6fbb8f36c3fb24ba3d905585bcaaf624d",
+      "width": 20.0,
+      "height": 22.0,
+      "variants": [
+        {
+          "scale": 1,
+          "size": [
+            20,
+            22
+          ],
+          "file": "icon-shield-outline.webp",
+          "sha256": "3d19bb2809df00273b6a1c602e3dc5926f4db546610c26dbf239ab6283b97fe0",
+          "rgba_sha256": "4c3265e7c791aae988ff64628c9ddd1441295336e9d6aa7c17ef38a0f7bd226c"
+        },
+        {
+          "scale": 2,
+          "size": [
+            40,
+            44
+          ],
+          "file": "2.0x/icon-shield-outline.webp",
+          "sha256": "a81042ea2c1490f05745ec703793ed4476bcfde2235920a6ac8d799c69736158",
+          "rgba_sha256": "6be84e5a27db2001fe8699104c0e09cef2cd770d18ff20522f6f73aa07a01345"
+        },
+        {
+          "scale": 3,
+          "size": [
+            60,
+            66
+          ],
+          "file": "3.0x/icon-shield-outline.webp",
+          "sha256": "ad4584b77cb79e66c6d10ffeed66c1b2eacf0f7be65fe95c99fe17fbaf027e27",
+          "rgba_sha256": "36065dae27671c7d4f0bc8792bc626aac97fe0f940753b247b5999a701a1f5f9"
+        }
+      ]
+    },
+    {
+      "source": "welcome-logo.svg",
+      "source_sha256": "68f3ca9247b295e4946df41ffd75e1067559808f84a87107ccb270c9dbc916b0",
+      "width": 96.7238,
+      "height": 27.8309,
+      "variants": [
+        {
+          "scale": 1,
+          "size": [
+            97,
+            28
+          ],
+          "file": "welcome-logo.webp",
+          "sha256": "5eb306f9bbb64683787811f3e53a9af186222bd3ce62585644d8ee3f31635bf5",
+          "rgba_sha256": "37a3ced1a0bb1cff826329275a7d201bb6b2a60a474960a56493cc2071686c39"
+        },
+        {
+          "scale": 2,
+          "size": [
+            194,
+            56
+          ],
+          "file": "2.0x/welcome-logo.webp",
+          "sha256": "27c6cf11957d6709a06a07022ebb0d543af6a1200a635af110d512b0273fbaaa",
+          "rgba_sha256": "67613adf0d8f7f649d6f832e30f9d896eaba050078d948187486dbe7a1f8d1d7"
+        },
+        {
+          "scale": 3,
+          "size": [
+            291,
+            84
+          ],
+          "file": "3.0x/welcome-logo.webp",
+          "sha256": "dbb10f91d6b7ae21b24186702557ff203923663b62643715b5fdaf5faf19f27d",
+          "rgba_sha256": "38e67b1958af9405e1a5ef8daaf52a474d0b86ce9e60b2517c0fc500a87ffcf3"
+        }
+      ]
+    }
+  ]
+}
