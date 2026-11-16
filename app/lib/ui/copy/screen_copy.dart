@@ -6,6 +6,16 @@ import '../review_presentation.dart' show reviewAddressGroups;
 /// Keep protocol identifiers, diagnostic codes, asset paths, and internal
 /// bindings at their point of use; this catalog owns display copy only.
 abstract final class ScreenCopy {
+  // Approved Figma-first display copy; existing semantic action IDs stay stable.
+  static const vaultInYourHands = 'Vault in your hands';
+  static const newVault = 'New Vault';
+  static const importVault = 'Import Vault';
+  static const draftScanRequest = 'Scan Request';
+  static const connectWallet = 'Connect wallet';
+  static const checkAddress = 'Check address';
+  static const welcomeToVault = 'Welcome to the Vizor Vault';
+  static const firstScanGuidance =
+      'Hit here to scan the QR request from Vizor Wallet';
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address verification';
   static const settingOff = 'Off';

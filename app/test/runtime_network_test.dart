@@ -395,7 +395,7 @@ void main() {
       find.bySemanticsIdentifier(VaultSemanticIds.settingsEntry),
       findsNothing,
     );
-    expect(find.text('Create wallet'), findsOneWidget);
-    expect(find.text('Restore wallet'), findsOneWidget);
+    expect(find.text('New Vault'), findsOneWidget);
+    expect(find.text('Import Vault'), findsOneWidget);
   });
 }

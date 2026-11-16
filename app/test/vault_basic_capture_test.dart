@@ -93,7 +93,10 @@ void main() {
             vaultControl(VaultSemanticIds.setupRestore),
           );
           await tester.pumpAndSettle();
-          expect(find.text('Restore wallet').hitTestable(), findsOneWidget);
+          expect(
+            vaultControl(VaultSemanticIds.setupRestore).hitTestable(),
+            findsOneWidget,
+          );
           await tester.tap(vaultControl(VaultSemanticIds.setupRestore));
           await tester.pumpAndSettle();
           if (scenario != 'gallery-preparation') {

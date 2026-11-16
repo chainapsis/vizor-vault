@@ -1,19 +1,16 @@
-import '../data/signer_network.dart';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-
-import 'app_theme.dart';
-
 import 'package:flutter/services.dart';
 
+import '../data/signer_network.dart';
 import 'copy/screen_copy.dart';
 import 'copy/model_copy.dart';
 import 'design_tokens.dart';
 import 'vault_components.dart';
+import 'vault_draft_asset.dart';
 import 'vault_icon.dart';
-import 'scroll_affordance.dart';
 import 'vault_semantic_ids.dart';
-import 'vault_identified_semantics.dart';
 
 class WelcomeScreen extends StatelessWidget {
   const WelcomeScreen({
@@ -26,8 +23,24 @@ class WelcomeScreen extends StatelessWidget {
   });
   final VoidCallback onCreate, onRestore;
   final String? notice;
-  final VoidCallback? onReviewExposure;
-  final VoidCallback? onBack;
+  final VoidCallback? onReviewExposure, onBack;
+  static const _heading = TextStyle(
+    fontFamily: VaultType.brandFamily,
+    fontSize: 56,
+    fontWeight: FontWeight.w400,
+    height: 1.02,
+    letterSpacing: -1.68,
+    color: Colors.white,
+  );
+
+  static const _brandStyle = TextStyle(
+    fontFamily: 'Geist',
+    fontSize: 20,
+    fontWeight: FontWeight.w500,
+    height: 1.02,
+    letterSpacing: -.6,
+    color: Colors.white,
+  );
 
   @override
   Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
@@ -36,215 +49,172 @@ class WelcomeScreen extends StatelessWidget {
       identifier: VaultSemanticIds.screenWelcome,
       container: true,
       child: Scaffold(
-        backgroundColor: AppColors.welcomeGround,
+        backgroundColor: const Color(0xFF0F0F0F),
         body: Stack(
           children: [
-            Positioned(
-              top: 76,
-              left: 0,
-              right: 0,
-              child: ExcludeSemantics(
-                child: AspectRatio(
-                  aspectRatio: 864 / 1536,
-                  child: Image.asset(
-                    'assets/artwork/welcome-seal.webp',
-                    fit: BoxFit.cover,
+            LayoutBuilder(
+              builder: (context, bounds) {
+                final scaler = MediaQuery.textScalerOf(context);
+                final top = math.max(
+                  96.0 * math.min(bounds.maxHeight / 852, 1.0),
+                  MediaQuery.paddingOf(context).top + 20,
+                );
+                final bottom = math.max(
+                  32.0 + MediaQuery.paddingOf(context).bottom,
+                  85.0 * math.min(bounds.maxHeight / 852, 1.0),
+                );
+                final heading = TextPainter(
+                  text: const TextSpan(
+                    text: ScreenCopy.vaultInYourHands,
+                    style: _heading,
                   ),
-                ),
-              ),
-            ),
-            const Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              height: 250,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        AppColors.welcomeClearGround,
-                        AppColors.welcomeGround,
-                      ],
+                  textDirection: Directionality.of(context),
+                  textScaler: scaler,
+                )..layout(maxWidth: math.min(313, bounds.maxWidth - 32));
+                final headingHeight = heading.height;
+                heading.dispose();
+                final brand = TextPainter(
+                  text: const TextSpan(text: 'Vault', style: _brandStyle),
+                  textDirection: Directionality.of(context),
+                  textScaler: scaler,
+                )..layout();
+                final brandWidth = math.min(
+                  bounds.maxWidth - 32,
+                  math.max(179.0, 112 + brand.width),
+                );
+                final brandWraps = 112 + brand.width > brandWidth;
+                final brandHeight = brandWraps
+                    ? 40 + 8 + brand.height + 4.4
+                    : math.max(40.0, brand.height + 4.4);
+                brand.dispose();
+                final primaryHeight = math.max(50.0, scaler.scale(17) + 28);
+                final secondaryHeight = math.max(50.0, scaler.scale(17) + 24);
+                final scopeHeight = kSignerNetwork == 'testnet'
+                    ? scaler.scale(25) + 12
+                    : 0.0;
+                final gap = notice != null
+                    ? 40.0
+                    : math.max(
+                        40.0,
+                        bounds.maxHeight -
+                            top -
+                            bottom -
+                            brandHeight -
+                            scopeHeight -
+                            headingHeight -
+                            52 -
+                            primaryHeight -
+                            16 -
+                            secondaryHeight,
+                      );
+                return SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minWidth: bounds.maxWidth,
+                      minHeight: bounds.maxHeight,
                     ),
-                  ),
-                ),
-              ),
-            ),
-            SafeArea(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 520),
-                  child: ScrollAffordance(
-                    fadeEnabled: false,
-                    builder: (scroll) => LayoutBuilder(
-                      builder: (context, bounds) => SingleChildScrollView(
-                        controller: scroll,
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            minHeight: bounds.maxHeight,
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 64, 16, 16),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                _WelcomeTitleBackdrop(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Semantics(
-                                        header: true,
-                                        child: Text(
-                                          ScreenCopy.productName,
-                                          textAlign: TextAlign.center,
-                                          style: VaultType.brand.copyWith(
-                                            fontSize: 44,
-                                            height: 48 / 44,
-                                            letterSpacing: -.8,
-                                            color: Colors.white,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 10),
-                                      const Text(
-                                        ScreenCopy.yourZcashUnderSeal,
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(
-                                          fontFamily: 'Geist',
-                                          fontSize: 18,
-                                          height: 26 / 18,
-                                          color: AppColors.welcomeCaption,
-                                        ),
-                                      ),
-                                      if (kSignerNetwork == 'testnet') ...[
-                                        const SizedBox(height: 12),
-                                        VaultScopeLine(
-                                          labels: [
-                                            signerNetworkState
-                                                .signerNetworkLabel,
-                                          ],
-                                          cautionLabels: {
-                                            signerNetworkState
-                                                .signerNetworkLabel,
-                                          },
-                                        ),
-                                      ],
-                                      const SizedBox(height: 48),
-                                    ],
-                                  ),
-                                ),
-                                Column(
-                                  mainAxisSize: MainAxisSize.min,
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(16, top, 16, bottom),
+                      child: Column(
+                        children: [
+                          Semantics(
+                            label: ScreenCopy.productName,
+                            image: true,
+                            child: ExcludeSemantics(
+                              child: SizedBox(
+                                width: brandWidth,
+                                child: Wrap(
+                                  alignment: brandWraps
+                                      ? WrapAlignment.center
+                                      : WrapAlignment.start,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 6,
+                                  runSpacing: 8,
                                   children: [
-                                    if (notice case final message?) ...[
-                                      VaultSurface(
-                                        child: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Semantics(
-                                              liveRegion: true,
-                                              child: Text(message),
-                                            ),
-                                            if (onReviewExposure != null)
-                                              TextButton(
-                                                onPressed: onReviewExposure,
-                                                child: const Text(
-                                                  ScreenCopy
-                                                      .recoveryWordsMayBeExposed,
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                      ),
-                                      const SizedBox(height: 16),
-                                    ],
-                                    SizedBox(
-                                      width: 272,
-                                      child: VaultIdentifiedSemantics(
-                                        identifier:
-                                            VaultSemanticIds.setupCreate,
-                                        child: FilledButton(
-                                          key: const ValueKey('welcome-create'),
-                                          style: FilledButton.styleFrom(
-                                            backgroundColor:
-                                                AppColors.welcomePrimary,
-                                            foregroundColor:
-                                                AppColors.welcomePrimaryInk,
-                                            minimumSize: const Size(272, 56),
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 24,
-                                              vertical: 12,
-                                            ),
-                                            textStyle: VaultType.action
-                                                .copyWith(
-                                                  fontFamily:
-                                                      VaultType.brandFamily,
-                                                  fontSize: 19,
-                                                  fontWeight: FontWeight.w400,
-                                                ),
-                                          ),
-                                          onPressed: onCreate,
-                                          child: const Text(
-                                            ScreenCopy.createWallet,
-                                            textAlign: TextAlign.center,
-                                          ),
-                                        ),
+                                    const SizedBox(
+                                      width: 106,
+                                      height: 40,
+                                      child: Center(
+                                        child: VaultDraftAsset('welcome-logo'),
                                       ),
                                     ),
-                                    const SizedBox(height: VaultSpacing.xs),
-                                    SizedBox(
-                                      width: 272,
-                                      child: VaultIdentifiedSemantics(
-                                        identifier:
-                                            VaultSemanticIds.setupRestore,
-                                        child: OutlinedButton(
-                                          key: const ValueKey(
-                                            'welcome-restore',
-                                          ),
-                                          style: OutlinedButton.styleFrom(
-                                            foregroundColor:
-                                                AppColors.welcomePrimary,
-                                            side: const BorderSide(
-                                              color: AppColors
-                                                  .welcomeRestoreOutline,
-                                              width: 1.5,
-                                            ),
-                                            minimumSize: const Size(272, 56),
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 24,
-                                              vertical: 12,
-                                            ),
-                                            textStyle: VaultType.action
-                                                .copyWith(
-                                                  fontFamily:
-                                                      VaultType.brandFamily,
-                                                  fontSize: 19,
-                                                  fontWeight: FontWeight.w400,
-                                                ),
-                                          ),
-                                          onPressed: onRestore,
-                                          child: const Text(
-                                            ScreenCopy.restoreWallet,
-                                            textAlign: TextAlign.center,
-                                          ),
-                                        ),
-                                      ),
+                                    const Padding(
+                                      padding: EdgeInsets.only(top: 4.4),
+                                      child: Text('Vault', style: _brandStyle),
                                     ),
                                   ],
                                 ),
-                              ],
+                              ),
                             ),
                           ),
-                        ),
+                          if (kSignerNetwork == 'testnet')
+                            Padding(
+                              padding: const EdgeInsets.only(top: 12),
+                              child: Text(
+                                signerNetworkState.signerNetworkLabel,
+                                style: const TextStyle(
+                                  fontFamily: 'Geist',
+                                  fontSize: 16,
+                                  height: 25 / 16,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          SizedBox(height: gap),
+                          Semantics(
+                            header: true,
+                            child: const SizedBox(
+                              width: 313,
+                              child: Text(
+                                ScreenCopy.vaultInYourHands,
+                                textAlign: TextAlign.center,
+                                style: _heading,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 52),
+                          if (notice case final message?) ...[
+                            VaultSurface(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Semantics(
+                                    liveRegion: true,
+                                    child: Text(message),
+                                  ),
+                                  if (onReviewExposure != null)
+                                    TextButton(
+                                      onPressed: onReviewExposure,
+                                      child: const Text(
+                                        ScreenCopy.recoveryWordsMayBeExposed,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                          ],
+                          _WelcomeAction(
+                            key: const ValueKey('welcome-create'),
+                            label: ScreenCopy.newVault,
+                            identifier: VaultSemanticIds.setupCreate,
+                            onPressed: onCreate,
+                            primary: true,
+                          ),
+                          const SizedBox(height: 16),
+                          _WelcomeAction(
+                            key: const ValueKey('welcome-restore'),
+                            label: ScreenCopy.importVault,
+                            identifier: VaultSemanticIds.setupRestore,
+                            onPressed: onRestore,
+                            primary: false,
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
             if (onBack != null)
               Positioned(
@@ -266,44 +236,75 @@ class WelcomeScreen extends StatelessWidget {
   );
 }
 
-/// The fade follows the laid-out title and caption, including text scaling.
-class _WelcomeTitleBackdrop extends StatelessWidget {
-  const _WelcomeTitleBackdrop({required this.child});
-  final Widget child;
+class _WelcomeAction extends StatelessWidget {
+  const _WelcomeAction({
+    super.key,
+    required this.label,
+    required this.identifier,
+    required this.onPressed,
+    required this.primary,
+  });
+  final String label, identifier;
+  final VoidCallback onPressed;
+  final bool primary;
   @override
-  Widget build(BuildContext context) => Stack(
-    alignment: Alignment.topCenter,
-    clipBehavior: Clip.none,
-    children: [
-      Positioned(
-        top: -64,
-        left: -16,
-        right: -16,
-        bottom: 0,
-        child: IgnorePointer(
-          key: const ValueKey('welcome-title-scrim'),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Expanded(child: ColoredBox(color: AppColors.welcomeScrim)),
-              Container(
-                height: 48,
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
+  Widget build(BuildContext context) => Semantics(
+    key: ValueKey(identifier),
+    identifier: identifier,
+    label: label,
+    button: true,
+    enabled: true,
+    onTap: onPressed,
+    excludeSemantics: true,
+    child: SizedBox(
+      width: 240,
+      child: Material(
+        color: Colors.transparent,
+        child: Ink(
+          decoration: BoxDecoration(
+            color: primary ? null : const Color(0x1FF7F7F7),
+            gradient: primary
+                ? const LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [
-                      AppColors.welcomeScrim,
-                      AppColors.welcomeClearGround,
-                    ],
+                    colors: [Color(0xFF9CA1AE), Color(0xFF3C3C43)],
+                  )
+                : null,
+            border: primary ? Border.all(color: Colors.white, width: 2) : null,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: InkWell(
+            onTap: onPressed,
+            excludeFromSemantics: true,
+            borderRadius: BorderRadius.circular(999),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: primary ? 46 : 50),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                child: Center(
+                  child: Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontFamily: 'Geist',
+                      fontSize: 16,
+                      height: 17 / 16,
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: -.04,
+                      color: primary
+                          ? const Color(0xFFE5E6E9)
+                          : const Color(0xFFF7F7F7),
+                    ),
                   ),
                 ),
               ),
-            ],
+            ),
           ),
         ),
       ),
-      child,
-    ],
+    ),
   );
 }
