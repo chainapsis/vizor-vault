@@ -179,7 +179,7 @@ void main() {
       );
     });
     testWidgets(
-      'Mainnet green and Testnet caution remain explicit in $brightness',
+      'Mainnet text and Testnet caution keep readable roles in $brightness',
       (t) async {
         viewport(t);
         Widget subject(String label, bool caution) => MaterialApp(
@@ -190,10 +190,22 @@ void main() {
         );
         final semantics = t.ensureSemantics();
         await t.pumpWidget(subject('Zcash Mainnet', false));
-        expect(
-          t.widget<Text>(find.text('Zcash Mainnet')).style!.color,
-          const Color(0xFF00A460),
-        );
+        final mainnet = t.widget<Text>(find.text('Zcash Mainnet'));
+        final mainnetContext = t.element(find.byType(HomeNetworkChip));
+        expect(mainnet.style!.color, mainnetContext.positiveText);
+        expect(find.bySemanticsLabel('Zcash Mainnet'), findsOneWidget);
+        final theme = Theme.of(t.element(find.byType(HomeNetworkChip)));
+        for (final ground in [
+          theme.scaffoldBackgroundColor,
+          theme.colorScheme.surface,
+        ]) {
+          final inkLuminance = mainnet.style!.color!.computeLuminance();
+          final groundLuminance = ground.computeLuminance();
+          final contrast = inkLuminance > groundLuminance
+              ? (inkLuminance + .05) / (groundLuminance + .05)
+              : (groundLuminance + .05) / (inkLuminance + .05);
+          expect(contrast, greaterThanOrEqualTo(4.5));
+        }
         await t.pumpWidget(subject('Zcash Testnet', true));
         expect(find.bySemanticsLabel('Zcash Testnet'), findsOneWidget);
         expect(

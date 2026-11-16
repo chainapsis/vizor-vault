@@ -993,7 +993,7 @@ class HomeNetworkChip extends StatelessWidget {
       height: 25 / 16,
       letterSpacing: -.21,
       fontWeight: FontWeight.w500,
-      color: caution ? context.warningMark : const Color(0xFF00A460),
+      color: caution ? context.warningMark : context.positiveText,
     ),
   );
 }
