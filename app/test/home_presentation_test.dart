@@ -208,6 +208,13 @@ void main() {
     expect(t.getRect(find.byKey(const ValueKey('scan'))).top, 228);
     expect(t.getRect(find.byKey(const ValueKey('home-vault-card'))).left, 17);
     expect(t.getRect(find.byKey(const ValueKey('scan'))).left, 71);
+    final box = t.widget<DecoratedBox>(
+      find.byKey(const ValueKey('home-vault-card')),
+    );
+    final gradient =
+        (box.decoration as BoxDecoration).gradient! as LinearGradient;
+    expect((gradient.begin as Alignment).x, closeTo(1.094, .002));
+    expect((gradient.begin as Alignment).y, closeTo(-.942, .002));
   });
   for (final size in const [Size(390, 844), Size(320, 568)]) {
     for (final brightness in Brightness.values) {

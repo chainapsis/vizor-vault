@@ -97,6 +97,16 @@ class HomePresentation extends StatelessWidget {
                       bounds.maxHeight - top - (19 + 134 + 37 + 25 + bottom),
                     ),
                   );
+            // Convert the exported CSS angle to physical endpoints before
+            // normalizing each axis for Flutter's rectangular Alignment space.
+            final angle = 220.2512224258416 * math.pi / 180;
+            final gradientX = math.sin(angle), gradientY = -math.cos(angle);
+            final gradientLength =
+                width * gradientX.abs() + cardHeight * gradientY.abs();
+            final gradientBegin = Alignment(
+              -gradientX * gradientLength / width,
+              -gradientY * gradientLength / cardHeight,
+            );
             final dialRect = Rect.fromLTWH(
               (bounds.maxWidth - dialSize) / 2 + 1.5,
               top + dialTop,
@@ -123,10 +133,10 @@ class HomePresentation extends StatelessWidget {
                               key: const ValueKey('home-vault-card'),
                               decoration: BoxDecoration(
                                 borderRadius: BorderRadius.circular(43),
-                                gradient: const LinearGradient(
-                                  begin: Alignment(.6428, -.7660),
-                                  end: Alignment(-.6428, .7660),
-                                  colors: [
+                                gradient: LinearGradient(
+                                  begin: gradientBegin,
+                                  end: -gradientBegin,
+                                  colors: const [
                                     Color(0xFF101112),
                                     Color(0xFF242526),
                                     Color(0xFF080909),
