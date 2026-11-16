@@ -24,6 +24,8 @@ colors:
   dark-seal: "#D9718F"
   light-positive: "#226C52"
   dark-positive: "#7EC5A0"
+  light-positive-text: "#007F49"
+  dark-positive-text: "#7EC5A0"
   light-warning: "#825B29"
   dark-warning: "#D7B481"
   light-destructive: "#963E49"
@@ -51,6 +53,8 @@ This system is based on the existing Flutter screens and state contracts. Its ad
 
 ## Typography
 
+**Reading size on migrated screens.** On screens migrated to the Figma draft, reading text and control labels are at least 16. Smaller sizes are for places with no room: the recovery-word grid’s numbers, badges, and supporting identifiers. Unmigrated screens keep their current sizes until their slice.
+
 Typography follows the approved Vizor visual language: locally bundled Young Serif for serif roles throughout the app, including the Welcome headline, task headings, headline amounts and status titles, with Geist and Geist Mono retained for reading and verified values. Welcome uses its approved two-line identity and subtitle over the full-screen draft illustration. These visual rules do not change native surfaces, custody or authentication.
 
 Young Serif is the Google Fonts `ofl/youngserif/YoungSerif-Regular.ttf` build at commit `447b80922b0da6c69353c337337590dd8e24217a`, pinned with its SHA-256 and OFL in `app/assets/fonts/YoungSerif-source.md`. Flutter and both native platforms load the same bundled bytes; board parity renders must use this file rather than a remote CSS font or a different upstream build.
@@ -69,6 +73,20 @@ All shared Young Serif title, status and amount roles use lining figures, includ
 All text except the lockup scales with the platform preference. Young Serif, Geist and Geist Mono are locally bundled with their licenses; no runtime font download. The global serif choice does not approve a new application icon. Artwork and Welcome-specific type follow the composition below.
 
 ## Color and surfaces
+
+**Colour carries meaning.** Colour is kept for what it means (positive, caution, destructive, shielded) and removed from everything else, so the one coloured thing on a screen is the thing to notice.
+
+**Readable text passes 4.5:1 in the pair it is drawn in.** Check each text colour against the ground it actually sits on, in both appearances, not against the page ground in general. A token tuned for the page is not reused on the dark card, and the reverse. Three draft colours fail on the light ground and are not used for text there:
+
+| Draft colour | On #F7F7F7 | Use instead for text |
+| --- | --- | --- |
+| Positive green #00A460 | 3.0:1 | the darker positive #007F49 through the `positiveText` role on light ground |
+| Muted grey #858686 | 3.4:1 | the secondary text role; muted is for disabled or decorative text only |
+| Attention orange #FD7E35 (the draft's airplane On) | 2.4:1 | the existing caution role, with its icon; orange may stay as a fill behind a white glyph |
+
+Colours reach feature code through roles. No hex value is written in a screen. `positiveText` uses #007F49 in light and #7EC5A0 in dark for reading text on themed ground/card surfaces. Existing `positiveMark` colours remain separate; neither role is an automatic choice for the permanently dark Home card. Explicit approved contrast exceptions remain recorded with their affected composition below.
+
+**Cards.** On migrated screens a card is a ground fill with the subtle surface shadow and no stroke. Borders mark structure (a hairline, the selected choice, an input), never elevation.
 
 Use the semantic color roles above through the shared Flutter theme. Light appearance uses a neutral #F7F7F7 ground and white cards; dark appearance uses #1B1F1F and #232828. Primary buttons and signing sliders use the same neutral primary/on-primary pair, rather than a crimson progress fill. A small approved recipient accent never implies payment submission or confirmation. Positive, warning and destructive colors reinforce a normal-text label and distinct icon. Public-recipient warnings remain amber cards in the primary review, not collapsed details. The approved control outline remains #858686; monetary rows do not add grey trailing-zero padding.
 
@@ -89,6 +107,12 @@ the selected app colors without recreating a private operation. OS credential
 prompts and keyboards remain OS-owned surfaces.
 
 ## Layout and dimensions
+
+**Minimum heights, not fixed heights.** A row, label or button that holds text takes a minimum height, never a fixed one, so larger text grows the control instead of clipping.
+
+**Fixed-layout screens fit the reference phone.** A screen whose content is meant to be seen at once (a QR with its instruction and action, the readiness result, Home without a notice) fits 393×852 without scrolling at ordinary text. Check that fit before growing anything on such a screen.
+
+**One footer gap.** Bottom actions sit one shared distance above the bottom safe-area inset on every screen. The distance is a token, not a per-screen number. A disabled bottom button stays solid, so content never shows through a button that floats over it.
 
 Use spacing4,8,12,16,24,32,48 and64. The reconstructed Vizor task pages use16-point horizontal insets, matching shared `VaultSpacing.pageInset` consumption. Unrelated unreconstructed page defaults are not retrospectively redefined by that rule. Task content caps at640-680. Primary command buttons on screens migrated to the approved Figma draft are50 high at ordinary text, growing for scaled text; this scoped value does not change native recovery or unmigrated screens. On unmigrated screens primary command buttons are56 high at ordinary text and pill-shaped; secondary and Close request buttons retain50-point height; signing sliders are56 high with a fixed28-point radius, including their fill and clip geometry. At large text, controls may grow and slider labels wrap to at most two lines without losing the exact approval amount; do not compute slider corners from half the enlarged height. Screen-header close controls are plain, transparent upper-right X actions with44×44 targets (no white circle); floating-sheet close controls retain their grey Vizor circle. Review and scan use the existing accessible names **Cancel request** or **Cancel scan**. Other icon controls retain their existing48-point targets. Cards, inputs, selection rows and read-only address, memo and context surfaces use16-point radii; floating sheets use32-point radii on all four corners; camera and outer QR cards use24. The migrated scan uses the linear progress surface specified below. Proportional illustration paths, circular avatar/knob geometry and square QR modules retain their own geometry. OS credential prompts and keyboards are outside app styling. Full-window privacy covers remain opaque edge-to-edge rectangles: never round their corners.
 
@@ -123,6 +147,8 @@ Outside **Vault in your hands**, add no promotional support copy or security slo
 The approved seal application icon is unchanged. Welcome uses the supplied logo asset and live text, with no background illustration. Home uses SVG-authored dial artwork with lossless density variants; it has no Home-photo picker or per-art scan pictures. Source artwork is separate from live text and interactive state. Reviews, QR, passcode, recovery words and address results carry no illustration. Do not restore the retired Welcome, paper/night, Home-photo or horizon artwork as a fallback. Native privacy and input behavior is unchanged.
 
 ## Shared component and state language
+
+**Shared pieces first.** Build a screen from the shared components before writing anything new. Do not keep a private copy of a shared component inside a feature. When a reusable component is added or a new visual rule is settled, record it in this document in the same change.
 
 - **Task page:** centered serif heading, short instruction, grouped content and one primary next action. Review and scan use the upper-right X; status remedies keep their explicit actions. Initial, loading, empty, error and recovery states keep the same reading order.
 - **Facts/ledger:** exact amount and destination first; related fees, debit and verified change grouped once. Disclosure reduces repetition without hiding material facts.
@@ -204,6 +230,14 @@ On the migrated Welcome, compact first-run introduction and scan card, long disp
 
 ## Motion
 
+**Frequency decides whether something moves.** Things done many times a session (typing, a row tap, a passcode digit) do not animate. Longer motion is for one-off moments only.
+
+**Entrances play once.** An entrance animation plays when something is new. It does not replay when the widget is rebuilt, scrolled back into view or remounted.
+
+**Nothing moves at rest.** A screen at rest produces no frames. No timer, shader or progress value repaints an idle screen, and a value that is shown rounded is watched rounded.
+
+**Press feedback starts on touch-down.** A control shows it was touched when the finger lands, not when it lifts. Passcode keys register on touch and their pressed state never delays the next digit. This applies to the native keypad as well.
+
 Ordinary navigation enters24points over 220 ms with ease-out deceleration, while the outgoing ordinary page fades and immediately loses pointer, focus and semantics. Back reverses the entry direction; repeated navigation retargets from the current opacity. Home and Settings retain their mounted state. Private outgoing review, QR, recovery-word consent and address subtrees leave in the first changed frame; never keep them in AnimatedSwitcher, a snapshot or overlay. Cameras use the same mounted slot through neutral-to-selected intake and receive no page/video fade. Exact first-video-frame fade remains deferred until a native first-frame signal exists; view creation, start replies, scanReady and hidden ACK are not that signal.
 
 Within-view feedback uses140ms with the header/dock and frozen-review scroll retention intact. QR modules, exact numbers and addresses do not morph, zoom or animate their layout. Sheet entry/exit is200/160ms; dismissed sheet content disappears before the card's exit finishes, retaining dimensions only. Loading indicators wait300ms inside their reserved final geometry. Native work, input admission, expiry, concealment, cleanup and rendered ACK never wait for an animation or indicator. Reduced motion and inactive/background transitions finish immediately. A static capture or host replay does not establish physical motion quality.
@@ -213,6 +247,8 @@ The exceptional paper reveal occurs once after creation/restoration reports comp
 The paper reveal lasts about 1.2 seconds and uncovers one stationary Home, with no second surface change. Interruption, background, route change or skip immediately reveals the current valid target. Reduced motion uses an immediate or brief opacity equivalent. Focus and semantics never reach invisible actions. Do not reuse old Samurai artwork or claim physical smoothness without frame-time evidence.
 
 ## Screen and validation scope
+
+**Tests compare against tokens.** A layout test asserts the shared token or the relationship that matters (reachable without scrolling, inside the safe area, not overlapping), not a copied literal coordinate, so it fails for a real regression and not for a deliberate redesign.
 
 Apply this system to Welcome; storage/preparation/protection; create and restore handoffs; locked Home and OS unlock context; account sharing; request/address scans; ordinary, multiple-recipient and independent-batch reviews; signing/auth/response/result states; settings/security; phrase/recovery/removal and cleanup-blocked states. The separately authorized selected-network linked-TEX and transparent-operation routes use the same Scan request and bound approval flow; visual adoption never admits another unsupported profile.
 
@@ -276,6 +312,15 @@ original deadline. Never draw or request OS credentials. A timed session uses th
 Native privacy, one-use authorization, applicable native-enforced action deadlines and exact concealed-frame acknowledgement/drain remain authoritative on their owning flows; setup/recovery and passphrase input or retry-ready state are untimed, phone auto-lock remains authoritative, and signing/QR lifetimes are unchanged. A visual comparison records theme, viewport, text scale, fixture and source revision separately; widget captures do not replace actual simulator or physical acceptance.
 
 ## Do's and Don'ts
+
+The shared-component, sizing, contrast, motion and validation principles above adapt the wallet's [Mobile UI Standards, PR1222](https://github.com/chainapsis/vizor-wallet/pull/1222), approved for Vault on 2026-11-16. They are Vault requirements, not a claim that the upstream pull request is merged or that every existing screen already conforms.
+
+Deliberately not adopted from the wallet:
+
+- Shrinking a long amount to fit: Vault keeps the chosen reading size and wraps the exact value, without shrinking or clipping.
+- Instant onboarding steps: Vault keeps its ordinary 220ms entry. One decision per sheet is not a rule; the protection details sheet retains its two approved steps.
+- The Show verb for secret menu items: approved **View recovery words** remains. Vault keeps 44/48-point targets rather than a 24-point minimum.
+- A new haptic vocabulary, balance masking, flip-to-hide, tab bars, activity rows, long-list search or transaction-record artwork: none is introduced for the offline signer.
 
 - Do derive every reviewed value and ownership claim locally from the parsed request and vault state.
 - Do keep the exact immutable scope visible through review, approval, authentication, and signing.

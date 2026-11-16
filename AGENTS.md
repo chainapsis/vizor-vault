@@ -22,6 +22,8 @@
 
 ## Ownership and delivery
 
+- A change that adds a reusable UI component or settles a visual rule updates `DESIGN.md` in the same change.
+
 - Work in `/Users/rowan/keplr-workspace/vizor-offline-wallet-poc`. The GitHub remote is `chainapsis/vizor-offline-wallet-poc`; the final product name is undecided. Do not use `.omx/` for persistence.
 - `/Users/rowan/keplr-workspace/vizor-wallet` is a separate repository. It is read-only unless an implementation goal explicitly includes Vizor integration.
 - Never modify, commit to, reset, merge into, fast-forward, or push Vizor's local or remote `main`. Any authorized integration uses a separate `rowan/` branch/worktree and preserves unrelated work.
