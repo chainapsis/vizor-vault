@@ -396,6 +396,20 @@ class MultiWalletInstrumentation : Instrumentation() {
                 onMain { submitPasscode(descendants(activity.window.decorView)
                     .filterIsInstance<WalletPasscodeOverlay>().single { it.isShown }) }
                 awaitCondition("h1-selected-wallet-open") { NativeBridge.viewingStatus() == 0 }
+                // Viewing installation precedes the cold-unlock terminal reply.
+                // A user starts the next action from Home, after that owner drains.
+                awaitCondition("h1-unlock-delivered-to-home") {
+                    var settled = false
+                    onMain {
+                        settled = !activity.nativeVault.isBusy && !activity.recoveryCustodyBusy() &&
+                            !AndroidVaultStorageGate.process.hasForeignOwner(null)
+                    }
+                    fun home(node: android.view.accessibility.AccessibilityNodeInfo): Boolean {
+                        if (node.isVisibleToUser && node.viewIdResourceName == "vault.settings.entry") return true
+                        return (0 until node.childCount).any { node.getChild(it)?.let(::home) == true }
+                    }
+                    settled && uiAutomation.rootInActiveWindow?.let(::home) == true
+                }
                 var removal: Result<Unit>? = null
                 onMain { activity.presentActualSystemRemoval { removal = it } }
                 awaitCondition("h1-real-removal-pin") { descendants(activity.window.decorView)
