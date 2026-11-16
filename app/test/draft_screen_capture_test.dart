@@ -17,6 +17,7 @@ import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/app_messages.dart';
+import 'package:vault/ui/copy/app_copy.dart';
 import 'package:vault/ui/copy/controller_messages.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/home_presentation.dart';
@@ -87,8 +88,11 @@ void main() {
         );
         for (final scene in [
           'welcome',
+          'welcome-notice',
+          'welcome-back',
           'home',
           'home-first-run',
+          'home-first-run-attention',
           'home-exposure',
           'home-scan-failure',
           'home-passphrase',
@@ -180,9 +184,11 @@ void main() {
                   null,
                 ),
               );
-              if (scene == 'home-first-run')
+              if (scene == 'home-first-run') {
                 app.recoveryMessage = AppMessage.setupCompleted;
-              if (scene == 'home-exposure') {
+              }
+              if (scene == 'home-exposure' ||
+                  scene == 'home-first-run-attention') {
                 app.recoveryMessage = AppMessage.phraseScreenshotExposure;
               }
               final key = GlobalKey();
@@ -191,12 +197,19 @@ void main() {
                 connectionState: scene == 'home-connection-warning'
                     ? connection
                     : null,
-                firstRun: scene == 'home-first-run',
+                firstRun: scene.startsWith('home-first-run'),
                 onDismissIntroduction: () {},
               );
               final Widget screen;
-              if (scene == 'welcome') {
-                screen = WelcomeScreen(onCreate: () {}, onRestore: () {});
+              if (scene.startsWith('welcome')) {
+                screen = WelcomeScreen(
+                  onCreate: () {},
+                  onRestore: () {},
+                  onBack: scene == 'welcome-back' ? () {} : null,
+                  notice: scene == 'welcome-notice'
+                      ? AppCopy.message(AppMessage.recoveryInterrupted)
+                      : null,
+                );
               } else if (scene.startsWith('scan')) {
                 screen = ScanCardBackdrop(
                   builder: (_) => home(),
@@ -287,6 +300,11 @@ void main() {
                         const ValueKey('vault.home.check_receive_address'),
                       ),
                     ),
+                    'close': rect(
+                      find.byKey(
+                        const ValueKey(VaultSemanticIds.requestCancel),
+                      ),
+                    ),
                     'scanCard': rect(
                       find.byKey(const ValueKey('scan-modal-card')),
                     ),
@@ -307,12 +325,12 @@ void main() {
                 },
               );
               await captureFrame('');
-              final target = scene == 'welcome'
+              final target = scene.startsWith('welcome')
                   ? find.byKey(const ValueKey('welcome-restore'))
                   : scene == 'home-first-run'
                   ? find.text(ScreenCopy.firstScanGuidance)
                   : scene.startsWith('scan')
-                  ? find.byTooltip(ScreenCopy.cancelScan)
+                  ? find.text(ScreenCopy.scanKeepCameraGuidance)
                   : find.text(signerNetworkState.signerNetworkLabel);
               final before = target.evaluate().isEmpty
                   ? null

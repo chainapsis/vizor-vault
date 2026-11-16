@@ -4006,7 +4006,13 @@ void main() {
           final camera = tester.getRect(
             find.byKey(const ValueKey('scan-viewport-square')),
           );
-          final visible = tester.getRect(find.byType(Scrollable).first);
+          final visible = tester.getRect(
+            find.byKey(const ValueKey('scan-modal-card')),
+          );
+          expect(
+            vaultControl(VaultSemanticIds.requestCancel).hitTestable(),
+            findsOneWidget,
+          );
           expect(camera.top, greaterThanOrEqualTo(visible.top));
           expect(camera.bottom, lessThanOrEqualTo(visible.bottom));
         }

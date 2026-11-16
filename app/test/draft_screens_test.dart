@@ -2,8 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 
-import 'dart:ui' show SemanticsAction;
-
 import 'package:flutter/rendering.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/home_presentation.dart';

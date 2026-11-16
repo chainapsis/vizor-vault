@@ -450,7 +450,7 @@ class SharedScanViewport extends StatelessWidget {
                             ),
                           ),
                         ],
-                        if (extraActions != null) extraActions!,
+                        ?extraActions,
                       ],
                     ),
                   ),

@@ -360,12 +360,13 @@ void main() {
           previousWindow = rect;
           final camera = find.byKey(const ValueKey('public-camera'));
           expect(camera, findsOneWidget);
-          if (previousCamera != null)
+          if (previousCamera != null) {
             expect(
               tester.getRect(camera),
               previousCamera,
               reason: 'Selecting a request must not resize or reposition the camera.',
             );
+          }
           previousCamera = tester.getRect(camera);
           cameraElement ??= tester.element(camera);
           expect(tester.element(camera), same(cameraElement));
