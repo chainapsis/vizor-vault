@@ -285,6 +285,7 @@ final class AppFlowUITests: XCTestCase {
   private var isSystemKeychainRestoreSignTest: Bool {
     name.contains("testSystemKeychainRestoreLockOpenSignAndVerifyOriginalPCZT")
       || name.contains("testRestoreKeepCurrentWordReturnsToReview")
+      || name.contains("testSystemKeychainLastWalletRemovalStartsAtWelcome")
   }
   private var walletStartCapturePrefix: String? {
     guard isSystemKeychainRestoreSignTest else { return nil }
@@ -1589,6 +1590,32 @@ final class AppFlowUITests: XCTestCase {
     attachment.name = "system-keychain-restore-lock-open-sign.json"
     attachment.lifetime = .keepAlways
     add(attachment)
+  }
+
+  func testSystemKeychainLastWalletRemovalStartsAtWelcome() throws {
+    XCTAssertTrue(isSystemKeychainRestoreSignTest)
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    // Public words, real Security.framework root, files, Rust and PIN flow.
+    restoreFixture()
+    waitForLockedHome()
+    openSettings()
+    tap(identifier: "vault.retirement.entry")
+    slideToApprove(identifier: "vault.retirement.approve")
+    enterSelectedWalletPIN(expectedPrompt: 1)
+    wait("Wallet removed")
+
+    app.terminate()
+    app.launchArguments += ["--seal-system-keychain-resume-empty-e2e"]
+    app.launch()
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    let create = element(identifier: "vault.setup.create")
+    XCTAssertTrue(create.exists && create.isHittable)
+    XCTAssertFalse(element("Enter passcode").exists)
+    XCTAssertFalse(element("Storage could not be checked").exists)
+    let image = XCTAttachment(screenshot: app.screenshot())
+    image.name = "actual-keychain-last-wallet-removed-cold-welcome"
+    image.lifetime = .keepAlways
+    add(image)
   }
 
   func testSharedSpendPartialCancelRescan() throws {

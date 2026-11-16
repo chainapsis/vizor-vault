@@ -1547,6 +1547,9 @@ private enum IOSSystemKeychainE2E {
     ProcessInfo.processInfo.arguments.contains("--seal-system-keychain-e2e")
   }
   static let keychain = IOSObservedSystemKeychain()
+  static var resumingAfterLastRemoval: Bool {
+    ProcessInfo.processInfo.arguments.contains("--seal-system-keychain-resume-empty-e2e")
+  }
   static var runId: String {
     ProcessInfo.processInfo.environment["VAULT_IOS_SYSTEM_KEYCHAIN_RUN_ID"] ?? ""
   }
@@ -1558,6 +1561,20 @@ private enum IOSSystemKeychainE2E {
     precondition(IOSSigningRoundE2E.lifecycleCase == nil)
     precondition(runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
     precondition(!IOSCreationModeE2E.enabled && !IOSDiceCreationE2E.enabled)
+  }
+
+  static func recordInventory(_ observation: IOSVaultInventoryObservation) {
+    guard enabled else { return }
+    let payload: [String: Any] = [
+      "schema": "vault.ios-system-keychain.inventory.v1", "runId": runId,
+      "pid": ProcessInfo.processInfo.processIdentifier,
+      "resumingAfterLastRemoval": resumingAfterLastRemoval,
+      "inventory": observation.wire, "keychain": keychain.evidence,
+    ]
+    let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+    let path = directory.appendingPathComponent(
+      "seal-system-keychain-inventory-\(ProcessInfo.processInfo.processIdentifier).json")
+    try! JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]).write(to: path)
   }
 
   static var evidence: [String: Any] {
@@ -3583,14 +3600,21 @@ enum IOSAppE2E {
     let multiWallet: IOSMultiWalletStore
     if IOSSystemKeychainE2E.enabled {
       let directory = IOSWalletFiles.forApp().directory
-      precondition(!FileManager.default.fileExists(atPath: directory.path),
-        "The System Keychain lane requires a fresh app container")
-      // Only this isolated public-fixture lane may remove its previous root,
-      // and only after proving the test app has no wallet document to retain.
-      IOSSystemKeychainE2E.keychain.prepareEmptyOwnedKeychain()
       let root = IOSWalletRootStore(keychain: IOSSystemKeychainE2E.keychain)
-      precondition((try? root.present()) == false,
-        "The System Keychain lane requires an empty owned Simulator Keychain")
+      if IOSSystemKeychainE2E.resumingAfterLastRemoval {
+        // This is a new process over the same real Keychain and files. Never
+        // reset or synthesize an empty store to make the cold-entry check pass.
+        precondition(FileManager.default.fileExists(atPath: directory.path))
+        precondition((try? root.present()) == true)
+      } else {
+        precondition(!FileManager.default.fileExists(atPath: directory.path),
+          "The System Keychain lane requires a fresh app container")
+        // Only this isolated public-fixture lane may remove its previous root,
+        // and only after proving the test app has no wallet document to retain.
+        IOSSystemKeychainE2E.keychain.prepareEmptyOwnedKeychain()
+        precondition((try? root.present()) == false,
+          "The System Keychain lane requires an empty owned Simulator Keychain")
+      }
       // Simulator Foundation does not report NSFileProtectionKey even after
       // the real protection setter succeeds. This focused test adapter verifies
       // only that metadata assertion by inode, while production checks and the
@@ -3610,6 +3634,10 @@ enum IOSAppE2E {
             throw IOSVaultFailure.corrupt
           }
         })
+      if IOSSystemKeychainE2E.resumingAfterLastRemoval {
+        precondition((try? files.startupHint()) == false,
+          "The previous process must leave a real zero-slot document")
+      }
       multiWallet = IOSMultiWalletStore(files: files, roots: root)
     } else if IOSSigningRoundE2E.enabled || IOSFlowMotionCaptureE2E.enabled {
       let directory = IOSWalletFiles.forApp().directory
@@ -3645,7 +3673,9 @@ enum IOSAppE2E {
                               "reason": "Excluded Simulator test adapter."]]]
       }, testInventoryObservation: {
         if IOSSigningRoundE2E.enabled || IOSFlowMotionCaptureE2E.enabled {
-          return multiWallet.observation()
+          let observation = multiWallet.observation()
+          IOSSystemKeychainE2E.recordInventory(observation)
+          return observation
         }
         let observation = IOSVaultInventory.observe(keychain: keychain, expectations: activeExpectations())
         let inventory = observation.state
