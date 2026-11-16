@@ -206,6 +206,8 @@ void main() {
     expect(t.getSize(find.byKey(const ValueKey('connect'))).height, 134);
     expect(t.getSize(find.byKey(const ValueKey('receive'))).height, 134);
     expect(t.getRect(find.byKey(const ValueKey('scan'))).top, 228);
+    expect(t.getRect(find.byKey(const ValueKey('home-vault-card'))).left, 17);
+    expect(t.getRect(find.byKey(const ValueKey('scan'))).left, 71);
   });
   for (final size in const [Size(390, 844), Size(320, 568)]) {
     for (final brightness in Brightness.values) {

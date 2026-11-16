@@ -267,6 +267,11 @@ void main() {
                       find.byKey(const ValueKey('home-vault-card')),
                     ),
                     'dial': rect(find.byType(HomeDialButton)),
+                    'scanTarget': rect(
+                      find.byKey(
+                        const ValueKey(VaultSemanticIds.actionScanRequest),
+                      ),
+                    ),
                     'notice': rect(find.byType(HomeGuidanceCard)),
                     'connect': rect(
                       find.byKey(

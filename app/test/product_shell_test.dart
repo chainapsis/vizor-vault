@@ -1688,7 +1688,7 @@ void main() {
           tester.getSize(dial).width,
           closeTo(254 * (390 - 33) / 360, .01),
         );
-        expect(tester.getCenter(dial).dx, 195);
+        expect(tester.getCenter(dial).dx, 196.5);
         expect(tester.getRect(dial).top, greaterThan(200));
         final panel = tester.getRect(
           find.byKey(const ValueKey('home-action-panel')),

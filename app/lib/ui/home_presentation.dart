@@ -98,7 +98,7 @@ class HomePresentation extends StatelessWidget {
                     ),
                   );
             final dialRect = Rect.fromLTWH(
-              (bounds.maxWidth - dialSize) / 2,
+              (bounds.maxWidth - dialSize) / 2 + 1.5,
               top + dialTop,
               dialSize,
               dialSize,
@@ -112,69 +112,75 @@ class HomePresentation extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       SizedBox(height: top - MediaQuery.paddingOf(context).top),
-                      Center(
-                        child: SizedBox(
-                          width: width,
-                          height: cardHeight,
-                          child: DecoratedBox(
-                            key: const ValueKey('home-vault-card'),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(43),
-                              gradient: const LinearGradient(
-                                begin: Alignment(.6428, -.7660),
-                                end: Alignment(-.6428, .7660),
-                                colors: [
-                                  Color(0xFF101112),
-                                  Color(0xFF242526),
-                                  Color(0xFF080909),
-                                ],
-                                stops: [.13157, .55332, .87412],
+                      // The 393-point export has 17 left / 16 right insets.
+                      Padding(
+                        padding: const EdgeInsets.only(left: 1),
+                        child: Center(
+                          child: SizedBox(
+                            width: width,
+                            height: cardHeight,
+                            child: DecoratedBox(
+                              key: const ValueKey('home-vault-card'),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(43),
+                                gradient: const LinearGradient(
+                                  begin: Alignment(.6428, -.7660),
+                                  end: Alignment(-.6428, .7660),
+                                  colors: [
+                                    Color(0xFF101112),
+                                    Color(0xFF242526),
+                                    Color(0xFF080909),
+                                  ],
+                                  stops: [.13157, .55332, .87412],
+                                ),
+                                boxShadow: VaultSheetTokens.shadows,
                               ),
-                              boxShadow: VaultSheetTokens.shadows,
-                            ),
-                            child: Stack(
-                              children: [
-                                Positioned.fill(
-                                  left: 17,
-                                  right: 17,
-                                  top: 19,
-                                  bottom: 19,
-                                  child: IgnorePointer(
-                                    child: DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        border: Border.all(
-                                          color: const Color(0xFF3E3E3E),
+                              child: Stack(
+                                children: [
+                                  Positioned.fill(
+                                    left: 17,
+                                    right: 17,
+                                    top: 19,
+                                    bottom: 19,
+                                    child: IgnorePointer(
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          border: Border.all(
+                                            color: const Color(0xFF3E3E3E),
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            29,
+                                          ),
                                         ),
-                                        borderRadius: BorderRadius.circular(29),
                                       ),
                                     ),
                                   ),
-                                ),
-                                const Positioned.fill(
-                                  child: IgnorePointer(
-                                    child: CustomPaint(
-                                      painter: _DraftInnerEdge(),
+                                  const Positioned.fill(
+                                    child: IgnorePointer(
+                                      child: CustomPaint(
+                                        painter: _DraftInnerEdge(),
+                                      ),
                                     ),
                                   ),
-                                ),
-                                Positioned(
-                                  left: compact ? 16 : 37,
-                                  right: compact ? 16 : 24,
-                                  top: 32,
-                                  child: header,
-                                ),
-                                Positioned(
-                                  top: dialTop,
-                                  left: 0,
-                                  right: 0,
-                                  child: Center(
-                                    child: _HomeDialSize(
-                                      size: dialSize,
-                                      child: scan,
+                                  Positioned(
+                                    left: compact ? 16 : 37,
+                                    right: compact ? 16 : 25,
+                                    top: 32,
+                                    child: header,
+                                  ),
+                                  Positioned(
+                                    top: dialTop,
+                                    left: 0,
+                                    right: 0,
+                                    child: Center(
+                                      child: _HomeDialSize(
+                                        size: dialSize,
+                                        child: scan,
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -560,75 +566,79 @@ class _HomeDialButtonState extends State<HomeDialButton> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Semantics(
-          key: ValueKey(widget.identifier),
-          identifier: widget.identifier,
-          button: true,
-          enabled: enabled,
-          label: widget.checkWallet ? widget.label : ScreenCopy.scanRequest,
-          onTap: widget.onTap,
-          excludeSemantics: true,
-          child: SizedBox.square(
-            dimension: side,
-            child: ClipOval(
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  onTap: widget.onTap,
-                  excludeFromSemantics: true,
-                  customBorder: const CircleBorder(),
-                  splashFactory: NoSplash.splashFactory,
-                  overlayColor: const WidgetStatePropertyAll(
-                    Colors.transparent,
-                  ),
-                  onHighlightChanged: (value) =>
-                      setState(() => _pressed = value),
-                  child: Opacity(
-                    opacity: dimmed ? .35 : 1,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        FittedBox(
-                          child: SizedBox.square(
-                            dimension: 254,
-                            child: Stack(
-                              alignment: Alignment.center,
-                              clipBehavior: Clip.none,
-                              children: [
-                                OverflowBox(
-                                  maxWidth: 257,
-                                  maxHeight: 257,
-                                  child: VaultDraftAsset('home-dial-ticks'),
-                                ),
-                                VaultDraftAsset('home-dial-ring'),
-                                if (!widget.loading && !widget.checkWallet)
-                                  VaultDraftAsset('icon-qr'),
-                                if (widget.checkWallet && !widget.loading)
-                                  const VaultIcon(
-                                    VaultGlyph.lock,
-                                    size: 40,
-                                    color: Colors.white,
+        // The exported dial sits one point right of the card's center.
+        Transform.translate(
+          offset: const Offset(1, 0),
+          child: Semantics(
+            key: ValueKey(widget.identifier),
+            identifier: widget.identifier,
+            button: true,
+            enabled: enabled,
+            label: widget.checkWallet ? widget.label : ScreenCopy.scanRequest,
+            onTap: widget.onTap,
+            excludeSemantics: true,
+            child: SizedBox.square(
+              dimension: side,
+              child: ClipOval(
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    onTap: widget.onTap,
+                    excludeFromSemantics: true,
+                    customBorder: const CircleBorder(),
+                    splashFactory: NoSplash.splashFactory,
+                    overlayColor: const WidgetStatePropertyAll(
+                      Colors.transparent,
+                    ),
+                    onHighlightChanged: (value) =>
+                        setState(() => _pressed = value),
+                    child: Opacity(
+                      opacity: dimmed ? .35 : 1,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          FittedBox(
+                            child: SizedBox.square(
+                              dimension: 254,
+                              child: Stack(
+                                alignment: Alignment.center,
+                                clipBehavior: Clip.none,
+                                children: [
+                                  OverflowBox(
+                                    maxWidth: 257,
+                                    maxHeight: 257,
+                                    child: VaultDraftAsset('home-dial-ticks'),
                                   ),
-                              ],
+                                  VaultDraftAsset('home-dial-ring'),
+                                  if (!widget.loading && !widget.checkWallet)
+                                    VaultDraftAsset('icon-qr'),
+                                  if (widget.checkWallet && !widget.loading)
+                                    const VaultIcon(
+                                      VaultGlyph.lock,
+                                      size: 40,
+                                      color: Colors.white,
+                                    ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                        if (widget.loading)
-                          const SizedBox.square(
-                            dimension: 28,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
+                          if (widget.loading)
+                            const SizedBox.square(
+                              dimension: 28,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            ),
+                          Positioned.fill(
+                            child: CustomPaint(
+                              painter: HomeDialPainter(
+                                pressed: enabled && _pressed,
+                              ),
                             ),
                           ),
-                        Positioned.fill(
-                          child: CustomPaint(
-                            painter: HomeDialPainter(
-                              pressed: enabled && _pressed,
-                            ),
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
