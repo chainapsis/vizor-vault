@@ -89,7 +89,10 @@ Future<Map<String, Object>> _secondLineContrast(
       format: ui.ImageByteFormat.rawRgba,
     ))!.buffer.asUint8List();
     final width = actual.width;
-    final bg = AppColors.darkBase;
+    final cardContext = tester.element(find.byType(HomeGuidanceCard));
+    final bg = Theme.of(cardContext).brightness == Brightness.dark
+        ? AppColors.darkBase
+        : Colors.white;
     final background = _luminance(
       (bg.r * 255).round(),
       (bg.g * 255).round(),

@@ -147,15 +147,16 @@ void main() {
                 size,
                 reason: 'Probe keeps real physical constraints.',
               );
-              final compact = find
-                  .byKey(const ValueKey('home-compact-scroll'))
-                  .evaluate()
-                  .isNotEmpty;
+              final compact = withCard || size.height < minimumNormal;
               final header = t.getRect(find.byWidget(home.header));
               final dial = t.getRect(find.byType(HomeDialButton));
               final network = t.getRect(find.byWidget(home.network));
-              final panel = t.getRect(
-                find.byKey(const ValueKey('home-action-panel')),
+              final darkCard = t.getRect(
+                find.byKey(const ValueKey('home-vault-card')),
+              );
+              expect(
+                dial.width,
+                closeTo(compact ? 190 : 254 * (size.width - 33) / 360, .01),
               );
               final cardRect = withCard
                   ? t.getRect(find.byType(HomeGuidanceCard))
@@ -174,7 +175,9 @@ void main() {
                 'headerClearance': clearance,
                 'dialBottom': dial.bottom,
                 'networkTop': network.top,
-                'panelTop': panel.top,
+                'panelTop': t
+                    .getRect(find.byKey(const ValueKey('home-action-panel')))
+                    .top,
                 'cardTop': cardRect?.top,
                 'cardBottom': cardRect?.bottom,
               };
@@ -190,9 +193,11 @@ void main() {
                 record['messageLines'] = painter.computeLineMetrics().length;
                 painter.dispose();
                 expect(record['messageLines'], 2);
+                final action = find.text('Recovery words may be exposed');
+                expect(action, findsOneWidget);
                 expect(
-                  find.text('Recovery words may be exposed').hitTestable(),
-                  findsOneWidget,
+                  t.getRect(action).bottom,
+                  lessThanOrEqualTo(cardRect!.bottom),
                 );
               }
               if (output.isNotEmpty) {
@@ -214,18 +219,26 @@ void main() {
                 });
               }
               if (!probe) {
-                expect(compact, size.height < minimumNormal);
                 if (!compact) {
                   expect(clearance, greaterThanOrEqualTo(12));
                   expect(network.top - dial.bottom, greaterThanOrEqualTo(12));
                   if (cardRect != null) {
-                    expect(cardRect.bottom, lessThanOrEqualTo(panel.top - 12));
+                    expect(
+                      cardRect.top,
+                      greaterThanOrEqualTo(darkCard.bottom + 19),
+                    );
+                    expect(
+                      cardRect.bottom,
+                      lessThanOrEqualTo(
+                        t.getRect(find.byWidget(home.connect)).top - 19,
+                      ),
+                    );
                   }
-                  final key = '$size-$safeTop-$brightness';
+                  final key = '$size-$safeTop-$brightness-$withCard';
                   expect(
                     dial,
                     dialPositions.putIfAbsent(key, () => dial),
-                    reason: 'Badge and guidance never move the target.',
+                    reason: 'Badge never moves the target within the chosen card size.',
                   );
                 }
               }
@@ -276,8 +289,8 @@ void main() {
       );
       await t.pumpAndSettle();
       expect(
-        find.byKey(const ValueKey('home-compact-scroll')),
-        config.compact ? findsOneWidget : findsNothing,
+        t.getSize(find.byType(HomeDialButton)).width,
+        closeTo(config.compact ? 190 : 254 * (config.width - 33) / 360, .01),
       );
       expect(t.takeException(), isNull);
     });

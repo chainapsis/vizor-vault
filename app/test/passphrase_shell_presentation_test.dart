@@ -1,3 +1,4 @@
+import 'package:vault/ui/home_presentation.dart';
 import 'package:vault/data/wallet_selection_session.dart';
 
 import 'dart:async';
@@ -142,18 +143,17 @@ void main() {
           final settings = tester.getRect(
             vaultControl(VaultSemanticIds.settingsEntry),
           );
-          if (scale == 2) {
-            expect(badge.top, greaterThanOrEqualTo(settings.bottom));
-            expect(
-              badge.top,
-              greaterThanOrEqualTo(tester.getRect(avatar).bottom),
-            );
-            expect(badge.left, tester.getRect(avatar).left);
-            expect(badge.right, lessThanOrEqualTo(settings.right));
-          } else {
-            expect(badge.center.dy, closeTo(settings.center.dy, .01));
-            expect(badge.left, greaterThan(tester.getRect(avatar).right));
-          }
+          expect(badge.top, greaterThanOrEqualTo(settings.bottom));
+          expect(
+            badge.top,
+            greaterThanOrEqualTo(tester.getRect(avatar).bottom),
+          );
+          expect(badge.left, tester.getRect(avatar).left);
+          expect(badge.right, lessThanOrEqualTo(settings.right));
+          expect(
+            tester.getRect(find.byType(HomeDialButton)).top,
+            greaterThanOrEqualTo(badge.bottom + 12),
+          );
           expect(tester.takeException(), isNull);
           await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
           await tester.pumpAndSettle();

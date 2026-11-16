@@ -195,7 +195,7 @@ void main() {
     'protection': ['Check device protection'],
     'create': ['Create wallet'],
     'restore': ['Restore wallet'],
-    'locked-home': ['Scan request'],
+    'locked-home': ['Scan Request'],
     'account-consent': ['Slide to show QR'],
     'account-reveal': ['Done'],
     'receive-verified': ['Hide and return home'],

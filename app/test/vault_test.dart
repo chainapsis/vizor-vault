@@ -188,7 +188,7 @@ void main() {
       }
       pixels.dispose();
     });
-    expect(find.text('Scan request'), findsOneWidget);
+    expect(find.text('Scan Request'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

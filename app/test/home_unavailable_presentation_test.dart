@@ -97,12 +97,12 @@ void main() {
           );
           expect(find.text('Public base alias'), findsNothing);
           expect(find.text('Ready to sign'), findsNothing);
-          expect(find.text('Connect a wallet app'), findsOneWidget);
+          expect(find.text('Connect wallet'), findsOneWidget);
           expect(
             tester
                 .widget<HomeActionTile>(
                   find.ancestor(
-                    of: find.text('Connect a wallet app'),
+                    of: find.text('Connect wallet'),
                     matching: find.byType(HomeActionTile),
                   ),
                 )
@@ -110,7 +110,7 @@ void main() {
             isNull,
           );
           expect(find.text('This phone'), findsNothing);
-          expect(find.text('Scan request'), findsNothing);
+          expect(find.text('Scan Request'), findsNothing);
           expect(find.text('Check this wallet'), findsOneWidget);
           expect(
             find.text('Check this wallet before continuing.'),
@@ -120,13 +120,13 @@ void main() {
             vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
             findsOneWidget,
           );
-          expect(
-            tester
-                .getRect(vaultControl(VaultSemanticIds.settingsRecheck))
-                .center
-                .dy,
-            scale == 1 ? 339 : 178,
+          final darkCard = tester.getRect(
+            find.byKey(const ValueKey('home-vault-card')),
           );
+          final retryRect = tester.getRect(
+            vaultControl(VaultSemanticIds.settingsRecheck),
+          );
+          expect(darkCard.contains(retryRect.center), isTrue);
           await tester.ensureVisible(
             vaultControl(VaultSemanticIds.settingsRecheck),
           );
@@ -134,7 +134,7 @@ void main() {
           final retry = vaultControl(VaultSemanticIds.settingsRecheck)
               .hitTestable();
           expect(retry, findsOneWidget);
-          expect(tester.getSize(retry).width, scale == 1 ? 254 : 132);
+          expect(tester.getSize(retry).width, 190);
           expect(tester.takeException(), isNull);
         },
       );
@@ -192,7 +192,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(app.homeAccessUnavailable, isFalse);
       expect(find.text('Public base alias'), findsOneWidget);
-      expect(find.text('Scan request'), findsOneWidget);
+      expect(find.text('Scan Request'), findsOneWidget);
       expect(find.text('Check this wallet'), findsNothing);
       expect(tester.takeException(), isNull);
     },

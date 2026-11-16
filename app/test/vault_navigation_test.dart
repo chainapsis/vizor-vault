@@ -64,7 +64,11 @@ void main() {
           vaultControl(VaultSemanticIds.actionScanRequest),
           100,
         );
-        expect(find.text('Scan request'), findsOneWidget);
+        expect(find.text('Scan Request'), findsOneWidget);
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.settingsEntry),
+        );
+        await tester.pump();
         final homeScrolls = find.byType(Scrollable);
         final homeOffset = homeScrolls.evaluate().isEmpty
             ? null

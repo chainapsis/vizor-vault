@@ -53,7 +53,7 @@ void main() {
         expect(find.byType(HomePresentation), findsOneWidget);
         expect(
           SystemChrome.latestStyle?.statusBarIconBrightness,
-          Brightness.light,
+          brightness == Brightness.dark ? Brightness.light : Brightness.dark,
         );
 
         final pending = Completer<VaultInventory>();

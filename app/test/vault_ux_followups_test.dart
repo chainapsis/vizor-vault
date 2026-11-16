@@ -243,7 +243,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      await capture('application-settings-failed-home', ['Scan request']);
+      await capture('application-settings-failed-home', ['Scan Request']);
       expect(tester.takeException(), isNull);
     });
 
@@ -336,13 +336,13 @@ void main() {
         vaultControl(VaultSemanticIds.actionScanRequest),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Scan request').hitTestable(), findsOneWidget);
+      expect(find.text('Scan Request').hitTestable(), findsOneWidget);
       expect(
         tester.getRect(vaultControl(VaultSemanticIds.actionScanRequest)).bottom,
         lessThanOrEqualTo(viewport.size.height),
       );
       expect(find.textContaining('this payment again'), findsNothing);
-      await capture('migration-home', ['Scan request']);
+      await capture('migration-home', ['Scan Request']);
 
       app.selectSection(AppSection.settings);
       await tester.pumpAndSettle();

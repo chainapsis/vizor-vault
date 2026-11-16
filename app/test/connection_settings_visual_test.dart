@@ -165,7 +165,7 @@ void main() {
         if (homeState.pending) {
           if (variant.scale == 2) {
             await tester.scrollUntilVisible(
-              find.text('Connect a wallet app'),
+              find.text('Connect wallet'),
               180,
               scrollable: find
                   .descendant(
@@ -184,14 +184,14 @@ void main() {
           expect(find.text('Ready to sign'), findsNothing);
           expect(
             find.textContaining('scan this phone’s account QR'),
-            homeState.name == 'created' ? findsOneWidget : findsNothing,
+            findsNothing,
           );
           expect(
             find.textContaining('scan a request right away'),
-            homeState.name == 'restored' ? findsOneWidget : findsNothing,
+            findsNothing,
           );
         } else {
-          expect(find.text('Scan request'), findsOneWidget);
+          expect(find.text('Scan Request'), findsOneWidget);
           expect(
             vaultControlAncestor<HomeDialButton>(
               VaultSemanticIds.actionScanRequest,
@@ -209,7 +209,7 @@ void main() {
         );
 
         if (homeState.pending) {
-          if (find.text('Scan request').evaluate().isEmpty) {
+          if (find.text('Scan Request').evaluate().isEmpty) {
             final scroll = tester
                 .state<ScrollableState>(
                   find.descendant(
@@ -221,9 +221,9 @@ void main() {
             scroll.jumpTo(scroll.maxScrollExtent);
             await tester.pumpAndSettle();
           }
-          await tester.ensureVisible(find.text('Scan request'));
+          await tester.ensureVisible(find.text('Scan Request'));
           await tester.pumpAndSettle();
-          expect(find.text('Scan request').hitTestable(), findsOneWidget);
+          expect(find.text('Scan Request').hitTestable(), findsOneWidget);
         }
 
         if (homeState.name == 'established') {

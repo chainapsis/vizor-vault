@@ -268,7 +268,11 @@ void main() {
             findsOneWidget,
           );
         }
-        if (viewport.textScale == 1 && scene != 'name' && scene != 'settings') {
+        if (viewport.textScale == 1 &&
+            scene != 'name' &&
+            scene != 'settings' &&
+            scene != 'home' &&
+            scene != 'restored-home') {
           for (final element in find.byType(Scrollable).evaluate()) {
             final state = (element as StatefulElement).state as ScrollableState;
             expect(
@@ -281,7 +285,7 @@ void main() {
         if (scene == 'home' || scene == 'restored-home') {
           expect(find.text('Viewing access'), findsNothing);
           expect(find.byType(VaultZcashSeal), findsNothing);
-          expect(findVaultIcon(VaultGlyph.shield), findsOneWidget);
+          expect(find.byType(HomeActionTile), findsNWidgets(2));
           expect(
             find.byWidgetPredicate(
               (w) => w is CustomPaint && w.painter is HomeDialPainter,
@@ -293,7 +297,10 @@ void main() {
           final scan = tester.getRect(
             vaultControl(VaultSemanticIds.actionScanRequest),
           );
-          expect(scan.size, const Size.square(254));
+          expect(
+            scan.size.width,
+            closeTo(254 * (viewport.size.width - 33).clamp(0, 360) / 360, .01),
+          );
           final panel = tester.getRect(
             find.byKey(const ValueKey('home-action-panel')),
           );

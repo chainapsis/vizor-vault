@@ -240,7 +240,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('Create wallet').hitTestable(),
+      vaultControl(VaultSemanticIds.setupCreate).hitTestable(),
       240,
     );
     await tester.pumpAndSettle();
@@ -283,11 +283,14 @@ void main() {
       findsNothing,
     );
     await tester.scrollUntilVisible(
-      find.text('Create wallet').hitTestable(),
+      vaultControl(VaultSemanticIds.setupCreate).hitTestable(),
       180,
     );
     await tester.pumpAndSettle();
-    expect(find.text('Create wallet').hitTestable(), findsOneWidget);
+    expect(
+      vaultControl(VaultSemanticIds.setupCreate).hitTestable(),
+      findsOneWidget,
+    );
   });
 
   testWidgets(
@@ -325,7 +328,7 @@ void main() {
         vaultControl(VaultSemanticIds.setupCreate),
         200,
       );
-      expect(find.text('Create wallet'), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.setupCreate), findsOneWidget);
       await tester.tap(vaultControl(VaultSemanticIds.setupProtectionDetails));
       await tester.pumpAndSettle();
       expect(find.text('Check protection again'), findsOneWidget);
@@ -361,6 +364,7 @@ void main() {
     expect(find.text('This phone can’t protect a wallet yet'), findsOneWidget);
     expect(controller.capability!.recoveryProfiles, isEmpty);
     expect(find.text('Create wallet'), findsNothing);
+    expect(find.text('New Vault'), findsNothing);
     expect(find.text('Check protection again'), findsOneWidget);
     await tester.tap(vaultControl(VaultSemanticIds.setupProtectionDetails));
     await tester.pumpAndSettle();
@@ -477,7 +481,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.actionBack));
     await tester.pumpAndSettle();
-    expect(find.text('Create wallet'), findsOneWidget);
+    expect(vaultControl(VaultSemanticIds.setupCreate), findsOneWidget);
 
     await _reachProtection(tester);
     await tester.tap(vaultControl(VaultSemanticIds.actionBack));
@@ -517,6 +521,7 @@ void main() {
         expect(recovery.calls, hasLength(1));
         expect(find.byType(ProtectionScreen), findsNothing);
         expect(find.text('Create wallet'), findsNothing);
+        expect(find.text('New Vault'), findsNothing);
         expect(find.text('Opening your wallet…'), findsNothing);
 
         if (completed) {
@@ -532,6 +537,7 @@ void main() {
           await tester.pump(const Duration(milliseconds: 220));
           expect(find.byType(ProtectionScreen), findsNothing);
           expect(find.text('Create wallet'), findsNothing);
+          expect(find.text('New Vault'), findsNothing);
           expect(find.byType(HomeScreen), findsNothing);
           entry.complete(VaultEntryOpened(await vault.inventory()));
         }
@@ -648,10 +654,18 @@ void main() {
         expect(find.byType(ChoiceChip), findsNothing);
         expect(find.byType(ProtectionScreen), findsNothing);
         expect(find.byType(HomeScreen), findsOneWidget);
-        expect(find.text('Scan request'), findsOneWidget);
+        if (find
+            .textContaining('Welcome\nto the Vizor Vault')
+            .evaluate()
+            .isNotEmpty) {
+          await tester.tapAt(const Offset(4, 300));
+          await tester.pumpAndSettle();
+        }
+        expect(find.text('Scan Request'), findsOneWidget);
         expect(find.text('Zcash testnet'), findsOneWidget);
         expect(find.textContaining('Zcash testnet ·'), findsNothing);
         expect(find.text('Create wallet'), findsNothing);
+        expect(find.text('New Vault'), findsNothing);
       },
     );
   }
@@ -689,6 +703,9 @@ void main() {
     );
     expect(find.text(signerNetworkState.signerNetworkLabel), findsOneWidget);
     expect(find.text('Create wallet'), findsNothing);
+    expect(find.text('New Vault'), findsNothing);
+    await tester.ensureVisible(vaultControl(VaultSemanticIds.settingsEntry));
+    await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
     await tester.pumpAndSettle();
     expect(find.text('Security'), findsNothing);
@@ -713,7 +730,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Wallet records do not match'), findsOneWidget);
     expect(find.text('Create wallet'), findsNothing);
+    expect(find.text('New Vault'), findsNothing);
     expect(find.text('Create wallet'), findsNothing);
+    expect(find.text('New Vault'), findsNothing);
     vault.state = VaultState.missing;
     await tester.pumpWidget(
       VaultApp(
@@ -731,7 +750,9 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Create wallet'), findsNothing);
+    expect(find.text('New Vault'), findsNothing);
     expect(find.text('Create wallet'), findsNothing);
+    expect(find.text('New Vault'), findsNothing);
   });
 
   testWidgets(
@@ -819,7 +840,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Code: IOS-A04'), findsOneWidget);
     expect(find.text('Create wallet'), findsNothing);
-    expect(find.text('Scan request'), findsNothing);
+    expect(find.text('New Vault'), findsNothing);
+    expect(find.text('Scan Request'), findsNothing);
     await tester.tap(vaultControl(VaultSemanticIds.actionClose));
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
@@ -986,7 +1008,7 @@ void main() {
         expect(find.text('Check again'), findsNothing);
         expect(vault.inspections, 1);
         expect(advice, findsOneWidget);
-        expect(find.text('Scan request'), findsNothing);
+        expect(find.text('Scan Request'), findsNothing);
         await tester.scrollUntilVisible(
           vaultControl(VaultSemanticIds.reviewSupportDetails),
           180,
@@ -1075,12 +1097,14 @@ void main() {
     expect(find.byType(HomeDialButton), findsOneWidget);
     expect(find.byType(HomeScreen), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('Scan request').hitTestable(),
+      find.text('Scan Request').hitTestable(),
       160,
     );
     await tester.pumpAndSettle();
-    expect(find.text('Scan request').hitTestable(), findsOneWidget);
+    expect(find.text('Scan Request').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
+    await tester.ensureVisible(vaultControl(VaultSemanticIds.settingsEntry));
+    await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
     await tester.pumpAndSettle();
     expect(find.text('Security'), findsNothing);
@@ -1113,6 +1137,8 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(vaultControl(VaultSemanticIds.settingsEntry));
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
     await tester.pumpAndSettle();
@@ -1197,6 +1223,10 @@ void main() {
         final app = tester
             .widget<ProductShell>(find.byType(ProductShell))
             .controller;
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.settingsEntry),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
         await tester.pumpAndSettle();
         expect(app.section, AppSection.settings);
@@ -1234,7 +1264,7 @@ void main() {
       for (final compact in [false, true]) {
         for (final origin in VaultSetupOrigin.values) {
           testWidgets(
-            'intro ring paints after Material settles: ${brightness.name} $compact ${origin.name}',
+            'draft Home replaces the introductory card and ring: ${brightness.name} $compact ${origin.name}',
             (tester) async {
               tester.platformDispatcher.accessibilityFeaturesTestValue =
                   const FakeAccessibilityFeatures(disableAnimations: true);
@@ -1258,15 +1288,6 @@ void main() {
                     w is HomeActionTile &&
                     w.identifier == VaultSemanticIds.homeConnectWallet,
               );
-              final border = find.descendant(
-                of: tile,
-                matching: find.byWidgetPredicate(
-                  (w) => w is CustomPaint && w.foregroundPainter != null,
-                ),
-              );
-              final ink = brightness == Brightness.dark
-                  ? Colors.white
-                  : const Color(0xFF141818);
               app
                 ..connectionIntroductionPending = true
                 ..setupMetadata = VaultSetupMetadata(
@@ -1275,27 +1296,21 @@ void main() {
                 );
               app.notifyListeners();
               await tester.pump();
-              expect(tester.widget<HomeActionTile>(tile).emphasized, isTrue);
+              expect(tester.widget<HomeActionTile>(tile).onTap, isNotNull);
               expect(
                 find.byKey(const ValueKey('home-guidance-introduction')),
-                findsOneWidget,
+                findsNothing,
               );
-              expect(border, findsOneWidget);
-              // The old capture helper sampled this zero-elapsed tween frame.
-              expect(
-                tester.renderObject(border),
-                isNot(paints..drrect(color: ink)),
-              );
-              await tester.pumpAndSettle();
               await tester.ensureVisible(tile);
               await tester.pumpAndSettle();
               final material = tester.widget<Material>(
                 find.descendant(of: tile, matching: find.byType(Material)),
               );
-              final shape = material.shape! as RoundedRectangleBorder;
-              expect(shape.side, BorderSide(color: ink, width: 1.5));
-              expect(tester.renderObject(border), paints..drrect(color: ink));
-              expect(tester.getRect(tile).top, greaterThanOrEqualTo(0));
+              expect(
+                (material.shape! as RoundedRectangleBorder).side,
+                BorderSide.none,
+              );
+              expect(tester.getRect(tile).top, greaterThanOrEqualTo(47));
               expect(
                 tester.getRect(tile).bottom,
                 lessThanOrEqualTo(size.height),
@@ -1308,7 +1323,7 @@ void main() {
     }
 
     testWidgets(
-      'connection introduction precedes the dismissible setup notice',
+      'draft introduction is removed but the dismissible setup status remains',
       (tester) async {
         await pumpLockedHome(tester);
         final app = tester
@@ -1322,11 +1337,11 @@ void main() {
 
         expect(
           find.byKey(const ValueKey('home-guidance-introduction')),
-          findsOneWidget,
+          findsNothing,
         );
         expect(
           find.text('Vault setup completed. Keep your recovery backup safe.'),
-          findsNothing,
+          findsOneWidget,
         );
 
         app
@@ -1361,6 +1376,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text(guidance), findsOneWidget);
 
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.settingsEntry),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
         await tester.pumpAndSettle();
         await tester.scrollUntilVisible(
@@ -1426,7 +1445,7 @@ void main() {
     });
 
     testWidgets(
-      'connection introduction precedes the hidden-response reminder',
+      'hidden-response safety reminder remains without an introductory card',
       (tester) async {
         await pumpLockedHome(tester);
         final app = tester
@@ -1440,13 +1459,13 @@ void main() {
 
         expect(
           find.byKey(const ValueKey('home-guidance-introduction')),
-          findsOneWidget,
+          findsNothing,
         );
         expect(
           find.text(
             'The response QR was closed. Check your wallet app before signing this request again.',
           ),
-          findsNothing,
+          findsOneWidget,
         );
 
         app
@@ -1498,11 +1517,18 @@ void main() {
           final card = vaultControl(VaultSemanticIds.homeConnectWallet);
           final icon = find.descendant(
             of: card,
-            matching: findVaultIcon(VaultGlyph.link),
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Image &&
+                  widget.image is AssetImage &&
+                  (widget.image as AssetImage).assetName.endsWith(
+                    'icon-link.webp',
+                  ),
+            ),
           );
           final label = find.descendant(
             of: card,
-            matching: find.text('Connect a wallet app'),
+            matching: find.text('Connect wallet'),
           );
           expect(
             find.descendant(
@@ -1522,7 +1548,20 @@ void main() {
           );
           final iconBounds = tester.getRect(icon);
           final labelBounds = tester.getRect(label);
-          expect(iconBounds.width, 24);
+          expect(iconBounds.width, closeTo(18.1748, .001));
+          expect(
+            tester.getSize(
+              find
+                  .ancestor(
+                    of: icon,
+                    matching: find.byWidgetPredicate(
+                      (w) => w is SizedBox && w.width == 24 && w.height == 24,
+                    ),
+                  )
+                  .first,
+            ),
+            const Size.square(24),
+          );
           expect(labelBounds.top, greaterThanOrEqualTo(iconBounds.bottom));
           final point = switch (target) {
             'icon' => iconBounds.center,
@@ -1548,33 +1587,44 @@ void main() {
     testWidgets(
       'Home receive and request actions share unified scan admission',
       (tester) async {
-        await pumpLockedHome(tester);
-        final app = tester
-            .widget<ProductShell>(find.byType(ProductShell))
-            .controller;
-        final receive = tester.widget<HomeActionTile>(
-          find.byWidgetPredicate(
-            (w) =>
-                w is HomeActionTile &&
-                w.identifier == 'vault.home.check_receive_address',
-          ),
-        );
-        final scan = tester.widget<HomeDialButton>(find.byType(HomeDialButton));
-        expect(receive.onTap, isNotNull);
-        receive.onTap!();
-        await tester.pump();
-        expect(app.stage, AppStage.unifiedScan);
-        expect(app.unified.purpose, UnifiedScanPurpose.address);
-        await app.closeUnifiedScan();
-        await tester.pumpAndSettle();
+        final semantics = tester.ensureSemantics();
+        try {
+          await pumpLockedHome(tester);
+          final app = tester
+              .widget<ProductShell>(find.byType(ProductShell))
+              .controller;
+          final receive = tester.widget<HomeActionTile>(
+            find.byWidgetPredicate(
+              (w) =>
+                  w is HomeActionTile &&
+                  w.identifier == 'vault.home.check_receive_address',
+            ),
+          );
+          final scan = tester.widget<HomeDialButton>(
+            find.byType(HomeDialButton),
+          );
+          expect(receive.onTap, isNotNull);
+          receive.onTap!();
+          await tester.pump();
+          expect(app.stage, AppStage.unifiedScan);
+          expect(app.unified.purpose, UnifiedScanPurpose.address);
+          await app.closeUnifiedScan();
+          await tester.pumpAndSettle();
 
-        expect(scan.onTap, isNotNull);
-        scan.onTap!();
-        await tester.pump();
-        expect(app.stage, AppStage.unifiedScan);
-        expect(app.unified.purpose, UnifiedScanPurpose.any);
-        expect(find.byType(HomeScreen), findsOneWidget);
-        expect(tester.takeException(), isNull);
+          expect(scan.onTap, isNotNull);
+          scan.onTap!();
+          await tester.pump();
+          expect(app.stage, AppStage.unifiedScan);
+          expect(app.unified.purpose, UnifiedScanPurpose.any);
+          expect(find.byType(HomeScreen), findsAtLeastNWidgets(1));
+          expect(
+            vaultSemanticsControl(VaultSemanticIds.screenHome),
+            findsNothing,
+          );
+          expect(tester.takeException(), isNull);
+        } finally {
+          semantics.dispose();
+        }
       },
     );
 
@@ -1593,8 +1643,8 @@ void main() {
         await pumpLockedHome(tester, size: const Size(320, 693), textScale: 2);
         expect(homeScroll(tester).pixels, 0);
         expect(
-          tester.getSize(find.byKey(const ValueKey('home-dial-ground'))).height,
-          377,
+          tester.getSize(find.byKey(const ValueKey('home-vault-card'))).height,
+          greaterThan(400),
         );
         final connect = tester.getRect(
           vaultControl(VaultSemanticIds.homeConnectWallet),
@@ -1602,7 +1652,8 @@ void main() {
         final receive = tester.getRect(
           vaultControl('vault.home.check_receive_address'),
         );
-        expect(receive.top, greaterThan(connect.bottom));
+        expect(receive.top, connect.top);
+        expect(receive.height, connect.height);
         expect(
           vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
           findsOneWidget,
@@ -1633,13 +1684,20 @@ void main() {
       testWidgets('uses the vector dial in ${brightness.name}', (tester) async {
         await pumpLockedHome(tester, brightness: brightness);
         final dial = vaultControl(VaultSemanticIds.actionScanRequest);
-        expect(tester.getSize(dial), const Size.square(254));
-        expect(tester.getCenter(dial), const Offset(195, 339));
+        expect(
+          tester.getSize(dial).width,
+          closeTo(254 * (390 - 33) / 360, .01),
+        );
+        expect(tester.getCenter(dial).dx, 195);
+        expect(tester.getRect(dial).top, greaterThan(200));
         final panel = tester.getRect(
           find.byKey(const ValueKey('home-action-panel')),
         );
-        expect(panel.top, 694);
-        expect(panel.height, 150);
+        expect(
+          panel.top,
+          tester.getRect(find.byKey(const ValueKey('home-vault-card'))).bottom,
+        );
+        expect(panel.height, greaterThan(134));
         expect(tester.takeException(), isNull);
       });
     }
@@ -1656,8 +1714,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('home-dial-ground')), findsOneWidget);
-      expect(find.text('Scan request').hitTestable(), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vault-card')), findsOneWidget);
+      expect(find.text('Scan Request').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -1665,6 +1723,8 @@ void main() {
       tester,
     ) async {
       await pumpLockedHome(tester);
+      await tester.ensureVisible(vaultControl(VaultSemanticIds.settingsEntry));
+      await tester.pumpAndSettle();
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
@@ -1686,6 +1746,10 @@ void main() {
       final semantics = tester.ensureSemantics();
       try {
         await pumpLockedHome(tester);
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.settingsEntry),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
         await tester.pumpAndSettle();
         for (final title in ['Account', 'Appearance', 'Protection']) {
@@ -1713,6 +1777,8 @@ void main() {
       tester,
     ) async {
       await pumpLockedHome(tester);
+      await tester.ensureVisible(vaultControl(VaultSemanticIds.settingsEntry));
+      await tester.pumpAndSettle();
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await tester.pumpAndSettle();
       expect(find.text('Account'), findsOneWidget);
@@ -1835,6 +1901,10 @@ void main() {
         });
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.settingsEntry),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
         await tester.pump();
         await tester.scrollUntilVisible(
@@ -1893,6 +1963,10 @@ void main() {
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
         await pumpLockedHome(tester);
 
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.settingsEntry),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
         await tester.pumpAndSettle();
         final key = find.byKey(
@@ -2514,14 +2588,14 @@ void main() {
           );
           if (!home) {
             await tester.scrollUntilVisible(
-              find.text('Create wallet').hitTestable(),
+              vaultControl(VaultSemanticIds.setupCreate).hitTestable(),
               160,
             );
             await tester.pumpAndSettle();
             await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
             await tester.pumpAndSettle();
           }
-          final action = home ? 'Scan request' : 'Check device protection';
+          final action = home ? 'Scan Request' : 'Check device protection';
           if (home) {
             await tester.ensureVisible(
               vaultControl(VaultSemanticIds.actionScanRequest),

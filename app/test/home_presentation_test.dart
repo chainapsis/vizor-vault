@@ -39,13 +39,13 @@ Widget _home({
         network: HomeNetworkChip(label: networkLabel),
         guidance: guidance,
         connect: HomeActionTile(
-          label: 'Connect a wallet app',
+          label: 'Connect wallet',
           icon: VaultGlyph.link,
           identifier: 'connect',
           onTap: action,
         ),
         receive: HomeActionTile(
-          label: 'Check receive address',
+          label: 'Check address',
           icon: VaultGlyph.shieldCheck,
           identifier: 'receive',
           onTap: action,
@@ -62,98 +62,151 @@ Widget _home({
 
 void main() {
   setUpAll(loadCaptureFonts);
-  for (final brightness in Brightness.values) {
-    testWidgets('dark Home hero keeps status icons legible in $brightness', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      await tester.pumpWidget(_home(brightness: brightness));
-      final overlay = find.descendant(
-        of: find.byType(HomePresentation),
-        matching: find.byWidgetPredicate(
-          (widget) =>
-              widget is AnnotatedRegion<SystemUiOverlayStyle> &&
-              widget.value.statusBarBrightness == Brightness.dark &&
-              widget.value.statusBarIconBrightness == Brightness.light,
-        ),
-      );
-      expect(overlay, findsOneWidget);
-    });
+  void viewport(WidgetTester tester, [Size size = const Size(390, 844)]) {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
   }
+
   for (final brightness in Brightness.values) {
+    for (final size in const [
+      Size(393, 852),
+      Size(375, 812),
+      Size(360, 747),
+      Size(320, 740),
+    ]) {
+      for (final scale in [1.0, 1.05, if (size.width == 320) 2.0]) {
+        testWidgets(
+          'draft Home geometry and reachable notices at $size/$scale/$brightness',
+          (t) async {
+            viewport(t, size);
+            var actions = 0;
+            Rect? dial;
+            for (final message in [
+              'One line.',
+              List.filled(12, 'Existing safety guidance.').join(' '),
+            ]) {
+              await t.pumpWidget(
+                _home(
+                  brightness: brightness,
+                  logicalSize: size,
+                  scale: scale,
+                  action: () {},
+                  guidance: HomeGuidanceCard(
+                    kind: 'notice',
+                    icon: VaultGlyph.info,
+                    message: message,
+                    actions: [
+                      TextButton(
+                        onPressed: () => actions++,
+                        child: const Text('Existing action'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+              await t.pumpAndSettle();
+              final card = t.getRect(
+                find.byKey(const ValueKey('home-vault-card')),
+              );
+              final notice = find.byKey(const ValueKey('home-guidance-notice'));
+              final currentDial = t.getRect(find.byType(HomeDialButton));
+              if (dial != null) {
+                expect(
+                  currentDial,
+                  dial,
+                  reason: 'Message length never moves the target.',
+                );
+              }
+              dial = currentDial;
+              expect(t.getRect(notice).top, greaterThan(card.bottom));
+              expect(
+                t.getRect(find.text('Existing action')).bottom,
+                lessThan(t.getRect(find.byKey(const ValueKey('connect'))).top),
+              );
+              await t.ensureVisible(find.text('Existing action'));
+              await t.pumpAndSettle();
+              expect(
+                find.text('Existing action').hitTestable(),
+                findsOneWidget,
+              );
+              await t.tap(find.text('Existing action'));
+              // Return to the beginning before comparing the next message's geometry.
+              await t.drag(
+                find.byKey(const ValueKey('home-page-scroll')),
+                const Offset(0, 5000),
+              );
+              await t.pumpAndSettle();
+              expect(t.takeException(), isNull);
+            }
+            expect(actions, 2);
+          },
+        );
+      }
+    }
+    testWidgets('draft ground keeps status icons legible in $brightness', (
+      t,
+    ) async {
+      viewport(t);
+      await t.pumpWidget(_home(brightness: brightness));
+      final region = t.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+        find
+            .descendant(
+              of: find.byType(HomePresentation),
+              matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+            )
+            .first,
+      );
+      expect(
+        region.value.statusBarIconBrightness,
+        brightness == Brightness.light ? Brightness.dark : Brightness.light,
+      );
+    });
     testWidgets(
-      'compact Home keeps panel content on the panel surface in $brightness',
-      (tester) async {
-        tester.view.physicalSize = const Size(320, 568);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        await tester.pumpWidget(
-          _home(
-            brightness: brightness,
-            logicalSize: const Size(320, 568),
-            guidance: const HomeGuidanceCard(
-              icon: VaultGlyph.link,
-              message: 'Message',
-              kind: 'panel-surface',
-            ),
+      'Mainnet green and Testnet caution remain explicit in $brightness',
+      (t) async {
+        viewport(t);
+        Widget subject(String label, bool caution) => MaterialApp(
+          theme: buildAppTheme(brightness),
+          home: Scaffold(
+            body: HomeNetworkChip(label: label, caution: caution),
           ),
         );
-        final dark = brightness == Brightness.dark;
-        final surface = dark ? AppColors.darkBase : Colors.white;
-        final onSurface = buildAppTheme(brightness).colorScheme.onSurface;
-        final panel = find.byKey(const ValueKey('home-action-panel'));
-        Color boxColor(Finder of) =>
-            (tester
-                        .widget<DecoratedBox>(
-                          find
-                              .descendant(
-                                of: of,
-                                matching: find.byType(DecoratedBox),
-                              )
-                              .first,
-                        )
-                        .decoration
-                    as BoxDecoration)
-                .color!;
-        final card = find.descendant(
-          of: panel,
-          matching: find.byKey(const ValueKey('home-guidance-panel-surface')),
-        );
-        expect(boxColor(card), surface);
+        final semantics = t.ensureSemantics();
+        await t.pumpWidget(subject('Zcash Mainnet', false));
         expect(
-          tester
-              .renderObject<RenderParagraph>(find.text('Message'))
-              .text
-              .style!
-              .color,
-          onSurface,
+          t.widget<Text>(find.text('Zcash Mainnet')).style!.color,
+          const Color(0xFF00A460),
         );
-        final chip = find.descendant(
-          of: panel,
-          matching: find.byType(HomeNetworkChip),
-        );
-        expect(boxColor(chip), surface);
+        await t.pumpWidget(subject('Zcash Testnet', true));
+        expect(find.bySemanticsLabel('Zcash Testnet'), findsOneWidget);
         expect(
-          tester
-              .renderObject<RenderParagraph>(find.text('Zcash mainnet'))
-              .text
-              .style!
-              .color,
-          onSurface,
+          t.widget<Text>(find.text('Zcash Testnet')).style!.color,
+          t.element(find.byType(HomeNetworkChip)).warningMark,
         );
-        expect(
-          (tester.widget<Container>(panel).padding! as EdgeInsets).bottom,
-          16 + 34,
-          reason: 'The last tile clears the home indicator.',
-        );
+        semantics.dispose();
       },
     );
   }
-
+  testWidgets('reference dark card and tiles use the exact draft sizes', (
+    t,
+  ) async {
+    viewport(t, const Size(393, 852));
+    await t.pumpWidget(_home(logicalSize: const Size(393, 852), action: () {}));
+    await t.pumpAndSettle();
+    expect(
+      t.getSize(find.byKey(const ValueKey('home-vault-card'))),
+      const Size(360, 494),
+    );
+    expect(
+      t.getSize(find.byKey(const ValueKey('scan'))),
+      const Size.square(254),
+    );
+    expect(t.getSize(find.byKey(const ValueKey('connect'))).height, 134);
+    expect(t.getSize(find.byKey(const ValueKey('receive'))).height, 134);
+    expect(t.getRect(find.byKey(const ValueKey('scan'))).top, 228);
+  });
   for (final size in const [Size(390, 844), Size(320, 568)]) {
     for (final brightness in Brightness.values) {
       testWidgets(
@@ -216,302 +269,6 @@ void main() {
     }
   }
 
-  testWidgets(
-    'compact Home never fades its dark hero toward the light ground',
-    (tester) async {
-      tester.view.physicalSize = const Size(320, 568);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      await tester.pumpWidget(_home(logicalSize: const Size(320, 568)));
-      await tester.pumpAndSettle();
-      final scroll = find.byKey(const ValueKey('home-compact-scroll'));
-      await tester.drag(scroll, const Offset(0, -80));
-      await tester.pumpAndSettle();
-      expect(
-        tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels,
-        greaterThan(24),
-      );
-      final topFade = find.byKey(const ValueKey('scroll-top-fade'));
-      expect(
-        topFade.evaluate().isEmpty || tester.getSize(topFade).height == 0,
-        isTrue,
-        reason: 'A ground-colored fade over the hero reads as white haze.',
-      );
-      await tester.drag(scroll, const Offset(0, 80));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsOneWidget);
-    },
-  );
-
-  testWidgets('short guidance takes its content height above the panel', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(430, 932);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(
-      _home(
-        logicalSize: const Size(430, 932),
-        guidance: const HomeGuidanceCard(
-          icon: VaultGlyph.info,
-          message: 'One line.',
-          kind: 'short',
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final card = tester.getRect(
-      find.byKey(const ValueKey('home-guidance-short')),
-    );
-    final panel = tester.getRect(
-      find.byKey(const ValueKey('home-action-panel')),
-    );
-    expect(card.height, 76, reason: 'No empty surface below one line.');
-    expect(card.bottom, panel.top - 12);
-  });
-
-  for (final size in const [Size(375, 812), Size(390, 844), Size(430, 932)]) {
-    testWidgets(
-      'two lines and an action row fit above the panel at ${size.width}x${size.height}',
-      (tester) async {
-        tester.view.physicalSize = size;
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        Widget home(String message) => _home(
-          logicalSize: size,
-          action: () {},
-          guidance: HomeGuidanceCard(
-            kind: 'notice',
-            icon: VaultGlyph.info,
-            message: message,
-            onClose: () {},
-            actions: const [
-              Padding(
-                padding: EdgeInsets.symmetric(vertical: 8),
-                child: Text('Details for support'),
-              ),
-            ],
-          ),
-        );
-        await tester.pumpWidget(
-          home('The scan could not be completed. Start a new scan and try.'),
-        );
-        await tester.pumpAndSettle();
-        final panel = tester.getRect(
-          find.byKey(const ValueKey('home-action-panel')),
-        );
-        final card = tester.getRect(
-          find.byKey(const ValueKey('home-guidance-notice')),
-        );
-        final message = tester.getRect(find.textContaining('The scan could'));
-        final action = tester.getRect(find.text('Details for support'));
-        expect(message.height, 44, reason: 'The fixture wraps to two lines.');
-        expect(card.bottom, panel.top - 12);
-        expect(message.top, greaterThanOrEqualTo(card.top + 14));
-        expect(action.bottom, lessThanOrEqualTo(card.bottom - 14));
-        expect(find.text('Details for support').hitTestable(), findsOneWidget);
-        expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsNothing);
-        final dial = tester.getRect(vaultControl('scan'));
-        expect(dial.size, const Size.square(254));
-        expect(
-          tester.getRect(find.text('Scan request')).bottom,
-          lessThanOrEqualTo(
-            tester.getRect(find.byType(HomeNetworkChip)).top - 12,
-          ),
-        );
-
-        await tester.pumpWidget(
-          home(List.filled(6, 'The scan could not be completed.').join(' ')),
-        );
-        await tester.pumpAndSettle();
-        expect(tester.getRect(vaultControl('scan')), dial);
-        final pinned = tester.getRect(find.text('Details for support'));
-        final longCard = tester.getRect(
-          find.byKey(const ValueKey('home-guidance-notice')),
-        );
-        expect(pinned.bottom, lessThanOrEqualTo(longCard.bottom - 14));
-        expect(find.text('Details for support').hitTestable(), findsOneWidget);
-        expect(
-          find.byKey(const ValueKey('scroll-bottom-fade')),
-          findsOneWidget,
-          reason: 'Only the message scrolls.',
-        );
-      },
-    );
-  }
-
-  testWidgets('long guidance keeps the dial fixed and its action reachable', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    var opened = 0;
-    await tester.pumpWidget(
-      _home(
-        action: () {},
-        guidance: HomeGuidanceCard(
-          kind: 'notice',
-          icon: VaultGlyph.info,
-          message: List.filled(6, 'The scan could not be completed.').join(' '),
-          actions: [
-            TextButton(
-              onPressed: () => opened++,
-              child: const Text('Details for support'),
-            ),
-          ],
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final dial = tester.getRect(vaultControl('scan'));
-    final guidance = tester.getRect(find.byType(HomeGuidanceCard));
-    expect(dial.center, const Offset(195, 339));
-    expect(guidance.top, greaterThanOrEqualTo(dial.bottom + 22 + 22 + 12));
-    expect(guidance.bottom, 682);
-    final overflow = tester.widget<ScrollAffordance>(
-      find.descendant(
-        of: find.byType(HomeGuidanceCard),
-        matching: find.byType(ScrollAffordance),
-      ),
-    );
-    expect(
-      overflow.fadeColor,
-      AppColors.darkBase,
-      reason: 'Dark guidance must not fade to the light page ground',
-    );
-    await tester.ensureVisible(find.text('Details for support'));
-    await tester.tap(find.text('Details for support'));
-    await tester.pump();
-    expect(opened, 1);
-    expect(tester.getRect(vaultControl('scan')), dial);
-    expect(tester.takeException(), isNull);
-  });
-  testWidgets('dial is the only 254 point scan target and stays fixed', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final semantics = tester.ensureSemantics();
-    try {
-      for (final guidance in <HomeGuidanceCard?>[
-        null,
-        const HomeGuidanceCard(
-          icon: VaultGlyph.info,
-          message: 'Connect a wallet app.',
-          kind: 'introduction',
-        ),
-      ]) {
-        await tester.pumpWidget(_home(action: () {}, guidance: guidance));
-        await tester.pumpAndSettle();
-        final scan = find.byKey(const ValueKey('scan'));
-        expect(tester.getSize(scan), const Size.square(254));
-        expect(tester.getCenter(scan), const Offset(195, 339));
-        expect(find.bySemanticsLabel('Scan request'), findsOneWidget);
-        expect(find.text('Scan request'), findsOneWidget);
-        expect(
-          tester
-              .getSize(find.byKey(const ValueKey('home-action-panel')))
-              .height,
-          150,
-        );
-      }
-    } finally {
-      semantics.dispose();
-    }
-  });
-  for (final size in const [Size(390, 844), Size(320, 568)]) {
-    for (final brightness in Brightness.values) {
-      testWidgets(
-        'Home marks Testnet with the caution ink at ${size.width} $brightness',
-        (tester) async {
-          tester.view.physicalSize = size;
-          tester.view.devicePixelRatio = 1;
-          addTearDown(tester.view.resetPhysicalSize);
-          addTearDown(tester.view.resetDevicePixelRatio);
-          Color ink(String label) => tester
-              .renderObject<RenderParagraph>(find.text(label))
-              .text
-              .style!
-              .color!;
-          Widget home(String label, {required bool caution}) => MaterialApp(
-            theme: buildAppTheme(brightness),
-            home: MediaQuery(
-              data: MediaQueryData(size: size),
-              child: Scaffold(
-                body: HomePresentation(
-                  header: const SizedBox.shrink(),
-                  network: HomeNetworkChip(label: label, caution: caution),
-                  connect: const SizedBox.shrink(),
-                  receive: const SizedBox.shrink(),
-                  scan: const SizedBox.shrink(),
-                ),
-              ),
-            ),
-          );
-          await tester.pumpWidget(home('Zcash mainnet', caution: false));
-          final plain = ink('Zcash mainnet');
-          await tester.pumpWidget(home('Zcash testnet', caution: true));
-          final context = tester.element(find.byType(HomeNetworkChip));
-          final onPanel = size.height < 812;
-          expect(
-            ink('Zcash testnet'),
-            onPanel ? context.warningMark : AppColors.warning,
-          );
-          expect(ink('Zcash testnet'), isNot(plain));
-          expect(
-            tester
-                .widget<VaultIcon>(
-                  find.descendant(
-                    of: find.byType(HomeNetworkChip),
-                    matching: find.byType(VaultIcon),
-                  ),
-                )
-                .color,
-            ink('Zcash testnet'),
-          );
-        },
-      );
-    }
-  }
-
-  testWidgets('Testnet stays explicit in text and semantics in compact Home', (
-    tester,
-  ) async {
-    final semantics = tester.ensureSemantics();
-    try {
-      tester.view.physicalSize = const Size(320, 640);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      await tester.pumpWidget(
-        _home(
-          networkLabel: 'Zcash testnet',
-          logicalSize: const Size(320, 640),
-          scale: 2,
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Zcash testnet'), findsOneWidget);
-      expect(find.bySemanticsLabel('Zcash testnet'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    } finally {
-      semantics.dispose();
-    }
-  });
-  void viewport(WidgetTester tester, [Size size = const Size(390, 844)]) {
-    tester.view.physicalSize = size;
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-  }
-
   for (final brightness in Brightness.values) {
     testWidgets('Home action tile ink and disabled opacity: $brightness', (
       tester,
@@ -523,8 +280,8 @@ void main() {
         );
         await tester.pumpAndSettle();
         for (final (id, label) in [
-          ('connect', 'Connect a wallet app'),
-          ('receive', 'Check receive address'),
+          ('connect', 'Connect wallet'),
+          ('receive', 'Check address'),
         ]) {
           final tile = find.byKey(ValueKey(id));
           final text = tester.widget<Text>(
@@ -534,9 +291,9 @@ void main() {
             text.style!.color,
             brightness == Brightness.dark
                 ? Colors.white
-                : const Color(0xFF141818),
+                : const Color(0xFF0E0E0E),
           );
-          expect(text.style!.fontSize, 15);
+          expect(text.style!.fontSize, 16);
           expect(text.style!.fontWeight, FontWeight.w500);
           expect(tester.widget<Semantics>(tile).properties.enabled, enabled);
           expect(
@@ -549,116 +306,12 @@ void main() {
                 .opacity,
             enabled ? 1 : .4,
           );
-          expect(tester.getSize(tile).height, 96);
+          expect(tester.getSize(tile).height, 134);
         }
       }
       expect(tester.takeException(), isNull);
     });
   }
-
-  for (final brightness in Brightness.values) {
-    testWidgets(
-      'Home fullbleed/panel geometry survives system insets: $brightness',
-      (tester) async {
-        viewport(tester);
-        await tester.pumpWidget(
-          _home(
-            brightness: brightness,
-            action: () {},
-            guidance: const HomeGuidanceCard(
-              icon: VaultGlyph.info,
-              message: 'Connect a wallet app.',
-              kind: 'introduction',
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        final art = tester.getRect(
-          find.byKey(const ValueKey('home-dial-ground')),
-        );
-        final panel = tester.getRect(
-          find.byKey(const ValueKey('home-action-panel')),
-        );
-        expect(art.top, 0);
-        expect(art.height, 718);
-        expect(panel.top, 694);
-        expect(panel.height, 150);
-        expect(panel.bottom, 844);
-        expect(art.bottom - panel.top, 24);
-        final connect = tester.getRect(find.byKey(const ValueKey('connect')));
-        final receive = tester.getRect(find.byKey(const ValueKey('receive')));
-        final scan = tester.getRect(find.byKey(const ValueKey('scan')));
-        expect(connect.height, 96);
-        expect(receive.height, 96);
-        expect(scan.height, 254);
-        expect(connect.left, 16);
-        expect(receive.left - connect.right, 12);
-        expect(scan.bottom, lessThan(connect.top));
-        expect(panel.bottom - connect.bottom, 34);
-        expect(
-          tester
-              .getRect(find.byKey(const ValueKey('home-guidance-introduction')))
-              .bottom,
-          panel.top - 12,
-        );
-        expect(find.byType(Scrollbar), findsNothing);
-        expect(tester.takeException(), isNull);
-      },
-    );
-  }
-
-  testWidgets(
-    'Home compact text stacks actions and scrolls instead of clipping',
-    (tester) async {
-      viewport(tester, const Size(320, 693));
-      await tester.pumpWidget(
-        _home(
-          scale: 2,
-          logicalSize: const Size(320, 693),
-          action: () {},
-          guidance: const HomeGuidanceCard(
-            icon: VaultGlyph.info,
-            message: 'Choose to connect Vizor Vault in your wallet app, then scan this phone’s account QR.',
-            kind: 'introduction',
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        tester.getSize(find.byKey(const ValueKey('home-dial-ground'))).height,
-        377,
-      );
-      final panel = tester.getRect(
-        find.byKey(const ValueKey('home-action-panel')),
-      );
-      final notice = tester.getRect(
-        find.byKey(const ValueKey('home-guidance-introduction')),
-      );
-      expect(panel.top, 353);
-      expect(
-        notice.top,
-        tester.getRect(find.byType(HomeNetworkChip)).bottom + 12,
-      );
-      final connect = tester.getRect(find.byKey(const ValueKey('connect')));
-      final receive = tester.getRect(find.byKey(const ValueKey('receive')));
-      expect(receive.top - connect.bottom, 12);
-      await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('receive')),
-        200,
-        scrollable: find.byType(Scrollable),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('receive')).hitTestable(),
-        findsOneWidget,
-      );
-      await tester.ensureVisible(find.byKey(const ValueKey('scan')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('scan')).hitTestable(), findsOneWidget);
-      expect(find.byType(Scrollbar), findsNothing);
-      expect(tester.takeException(), isNull);
-    },
-  );
 
   for (final reduced in [false, true]) {
     testWidgets(
@@ -968,77 +621,4 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.actionClose));
     expect(dismissals, 1);
   });
-  testWidgets(
-    'compact Home uses dark status icons once the light panel covers the status bar',
-    (t) async {
-      t.view.physicalSize = const Size(320, 740);
-      t.view.devicePixelRatio = 1;
-      addTearDown(t.view.resetPhysicalSize);
-      addTearDown(t.view.resetDevicePixelRatio);
-      await t.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: MediaQuery(
-            data: const MediaQueryData(
-              size: Size(320, 740),
-              padding: EdgeInsets.only(top: 47, bottom: 34),
-              textScaler: TextScaler.linear(2),
-            ),
-            child: Scaffold(
-              body: HomePresentation(
-                header: const SafeArea(child: Text('Account 0')),
-                network: const HomeNetworkChip(label: 'Zcash mainnet'),
-                connect: HomeActionTile(
-                  label: 'Connect a wallet app',
-                  icon: VaultGlyph.link,
-                  identifier: 'connect',
-                  onTap: () {},
-                ),
-                receive: HomeActionTile(
-                  label: 'Check receive address',
-                  icon: VaultGlyph.shieldCheck,
-                  identifier: 'receive',
-                  onTap: () {},
-                ),
-                scan: HomeDialButton(
-                  label: 'Scan request',
-                  identifier: 'scan',
-                  onTap: () {},
-                ),
-                guidance: HomeGuidanceCard(
-                  kind: 'connection',
-                  warning: true,
-                  icon: VaultGlyph.warning,
-                  message: 'Airplane Mode is off. Wi-Fi is on. Bluetooth is on. USB debugging is on.',
-                  actions: const [
-                    Padding(
-                      padding: EdgeInsets.symmetric(vertical: 8),
-                      child: Text('Open connection settings'),
-                    ),
-                    Text(
-                      'Connection settings could not be opened. Open system settings manually and check again.',
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await t.pumpAndSettle();
-      await t.drag(
-        find.byKey(const ValueKey('home-compact-scroll')),
-        const Offset(0, -1000),
-      );
-      await t.pumpAndSettle();
-      expect(
-        t.getTopLeft(find.byKey(const ValueKey('home-action-panel'))).dy,
-        lessThan(0),
-      );
-      expect(
-        SystemChrome.latestStyle?.statusBarIconBrightness,
-        Brightness.dark,
-      );
-    },
-  );
 }

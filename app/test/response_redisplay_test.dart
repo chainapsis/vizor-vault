@@ -989,18 +989,18 @@ void main() {
           await staleRedisplay();
           expect(app.stage, AppStage.shell);
           expect(service.redisplays, isEmpty);
-          if (viewport.textScale == 1) {
-            for (final e in find.byType(Scrollable).evaluate()) {
-              final scroll = (e as StatefulElement).state as ScrollableState;
-              expect(scroll.position.maxScrollExtent, lessThanOrEqualTo(1));
-            }
-          }
+          // Safety notices now live below the dark card and keep full content
+          // height, so the page may scroll even at the default text size.
+          final scan = vaultControl(VaultSemanticIds.actionScanRequest);
+          await tester.ensureVisible(scan);
+          await tester.pump();
+          expect(scan.hitTestable(), findsOneWidget);
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,
             scenario: completed ? 'request-home-done' : 'request-home-hidden',
             viewport: viewport,
-            primaryControls: const ['Scan request'],
+            primaryControls: const ['Scan Request'],
             evidence: const {
               'publicSyntheticOnly': true,
               'safeAreaTop': 47,

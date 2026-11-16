@@ -175,7 +175,7 @@ void main() {
       expect(rootRoute.isCurrent, isTrue);
       await tester.tap(vaultControl(VaultSemanticIds.actionBack));
       await pumpProductFrames(tester);
-      expect(find.text('Scan request'), findsOneWidget);
+      expect(find.text('Scan Request'), findsOneWidget);
     },
   );
   for (final replacement in ['Theme', 'Name', 'Details']) {
@@ -293,7 +293,7 @@ void main() {
         expect(find.text('Settings'), findsOneWidget);
         await tester.tap(vaultControl(VaultSemanticIds.actionBack));
         await pumpProductFrames(tester);
-        expect(find.text('Scan request'), findsOneWidget);
+        expect(find.text('Scan Request'), findsOneWidget);
       },
     );
   }
