@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../data/signer_network.dart';
 import 'copy/screen_copy.dart';
+import 'balanced_title.dart';
 import 'copy/model_copy.dart';
 import 'design_tokens.dart';
 import 'vault_components.dart';
@@ -63,10 +64,17 @@ class WelcomeScreen extends StatelessWidget {
                   32.0 + MediaQuery.paddingOf(context).bottom,
                   85.0 * math.min(bounds.maxHeight / 852, 1.0),
                 );
+                final headingStyle = balancedTitleLayout(
+                  title: ScreenCopy.vaultInYourHands,
+                  style: _heading,
+                  scaler: scaler,
+                  direction: Directionality.of(context),
+                  maxWidth: math.min(313, bounds.maxWidth - 32),
+                ).style;
                 final heading = TextPainter(
-                  text: const TextSpan(
+                  text: TextSpan(
                     text: ScreenCopy.vaultInYourHands,
-                    style: _heading,
+                    style: headingStyle,
                   ),
                   textDirection: Directionality.of(context),
                   textScaler: scaler,
@@ -107,109 +115,130 @@ class WelcomeScreen extends StatelessWidget {
                             16 -
                             secondaryHeight,
                       );
-                return SingleChildScrollView(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minWidth: bounds.maxWidth,
-                      minHeight: bounds.maxHeight,
-                    ),
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(16, top, 16, bottom),
-                      child: Column(
-                        children: [
-                          Semantics(
-                            label: ScreenCopy.productName,
-                            image: true,
-                            child: ExcludeSemantics(
-                              child: SizedBox(
-                                width: brandWidth,
-                                child: Wrap(
-                                  alignment: brandWraps
-                                      ? WrapAlignment.center
-                                      : WrapAlignment.start,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  spacing: 6,
-                                  runSpacing: 8,
-                                  children: [
-                                    const SizedBox(
-                                      width: 106,
-                                      height: 40,
-                                      child: Center(
-                                        child: VaultDraftAsset('welcome-logo'),
-                                      ),
-                                    ),
-                                    const Padding(
-                                      padding: EdgeInsets.only(top: 4.4),
-                                      child: Text('Vault', style: _brandStyle),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
+                return Padding(
+                  padding: EdgeInsets.only(
+                    top: MediaQuery.paddingOf(context).top,
+                  ),
+                  child: ClipRect(
+                    child: SingleChildScrollView(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minWidth: bounds.maxWidth,
+                          minHeight:
+                              bounds.maxHeight -
+                              MediaQuery.paddingOf(context).top,
+                        ),
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            16,
+                            top - MediaQuery.paddingOf(context).top,
+                            16,
+                            bottom,
                           ),
-                          if (kSignerNetwork == 'testnet')
-                            Padding(
-                              padding: const EdgeInsets.only(top: 12),
-                              child: Text(
-                                signerNetworkState.signerNetworkLabel,
-                                style: const TextStyle(
-                                  fontFamily: 'Geist',
-                                  fontSize: 16,
-                                  height: 25 / 16,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                          SizedBox(height: gap),
-                          Semantics(
-                            header: true,
-                            child: const SizedBox(
-                              width: 313,
-                              child: Text(
-                                ScreenCopy.vaultInYourHands,
-                                textAlign: TextAlign.center,
-                                style: _heading,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 52),
-                          if (notice case final message?) ...[
-                            VaultSurface(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Semantics(
-                                    liveRegion: true,
-                                    child: Text(message),
+                          child: Column(
+                            children: [
+                              Semantics(
+                                label: ScreenCopy.productName,
+                                image: true,
+                                child: ExcludeSemantics(
+                                  child: SizedBox(
+                                    width: brandWidth,
+                                    child: Wrap(
+                                      alignment: brandWraps
+                                          ? WrapAlignment.center
+                                          : WrapAlignment.start,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      spacing: 6,
+                                      runSpacing: 8,
+                                      children: [
+                                        const SizedBox(
+                                          width: 106,
+                                          height: 40,
+                                          child: Center(
+                                            child: VaultDraftAsset(
+                                              'welcome-logo',
+                                            ),
+                                          ),
+                                        ),
+                                        const Padding(
+                                          padding: EdgeInsets.only(top: 4.4),
+                                          child: Text(
+                                            'Vault',
+                                            style: _brandStyle,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                  if (onReviewExposure != null)
-                                    TextButton(
-                                      onPressed: onReviewExposure,
-                                      child: const Text(
-                                        ScreenCopy.recoveryWordsMayBeExposed,
-                                      ),
-                                    ),
-                                ],
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 16),
-                          ],
-                          _WelcomeAction(
-                            key: const ValueKey('welcome-create'),
-                            label: ScreenCopy.newVault,
-                            identifier: VaultSemanticIds.setupCreate,
-                            onPressed: onCreate,
-                            primary: true,
+                              if (kSignerNetwork == 'testnet')
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 12),
+                                  child: Text(
+                                    signerNetworkState.signerNetworkLabel,
+                                    style: const TextStyle(
+                                      fontFamily: 'Geist',
+                                      fontSize: 16,
+                                      height: 25 / 16,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              SizedBox(height: gap),
+                              Semantics(
+                                header: true,
+                                child: SizedBox(
+                                  width: 313,
+                                  child: Text(
+                                    ScreenCopy.vaultInYourHands,
+                                    textAlign: TextAlign.center,
+                                    style: headingStyle,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 52),
+                              if (notice case final message?) ...[
+                                VaultSurface(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Semantics(
+                                        liveRegion: true,
+                                        child: Text(message),
+                                      ),
+                                      if (onReviewExposure != null)
+                                        TextButton(
+                                          onPressed: onReviewExposure,
+                                          child: const Text(
+                                            ScreenCopy
+                                                .recoveryWordsMayBeExposed,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+                              ],
+                              _WelcomeAction(
+                                key: const ValueKey('welcome-create'),
+                                label: ScreenCopy.newVault,
+                                identifier: VaultSemanticIds.setupCreate,
+                                onPressed: onCreate,
+                                primary: true,
+                              ),
+                              const SizedBox(height: 16),
+                              _WelcomeAction(
+                                key: const ValueKey('welcome-restore'),
+                                label: ScreenCopy.importVault,
+                                identifier: VaultSemanticIds.setupRestore,
+                                onPressed: onRestore,
+                                primary: false,
+                              ),
+                            ],
                           ),
-                          const SizedBox(height: 16),
-                          _WelcomeAction(
-                            key: const ValueKey('welcome-restore'),
-                            label: ScreenCopy.importVault,
-                            identifier: VaultSemanticIds.setupRestore,
-                            onPressed: onRestore,
-                            primary: false,
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   ),

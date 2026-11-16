@@ -45,6 +45,11 @@ void main() {
               ),
             );
             await t.pumpAndSettle();
+            expect(
+              t.getTopLeft(find.byType(SingleChildScrollView)).dy,
+              t.view.padding.top / t.view.devicePixelRatio,
+              reason: 'Scrolling content stays below the status bar.',
+            );
             expect(find.text('Haze'), findsNothing);
             expect(find.text('Vault in your hands'), findsOneWidget);
             expect(find.bySemanticsLabel('Vizor Vault'), findsOneWidget);
