@@ -128,6 +128,9 @@ class MultiWalletInstrumentation : Instrumentation() {
                 } else failure.message ?: "none"
             )
             result.putString("failureCode", (failure as? VaultFailure)?.code?.name ?: "none")
+            failure.stackTrace.firstOrNull { it.className.startsWith("com.chainapsis.seal") }?.let {
+                result.putString("failureSite", "${it.methodName}:${it.lineNumber}")
+            }
             finish(Activity.RESULT_CANCELED, result)
         }
     }
@@ -364,8 +367,31 @@ class MultiWalletInstrumentation : Instrumentation() {
         }
         fun clickFlutter(id: String) {
             step = "h1-flutter-$id"
-            awaitCondition(step) { flutterNode(id)?.isEnabled == true }
-            check(flutterNode(id)!!.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+            fun action(): android.view.accessibility.AccessibilityNodeInfo? {
+                val role = flutterNode(id) ?: return null
+                fun actionable(node: android.view.accessibility.AccessibilityNodeInfo) =
+                    node.packageName?.toString() == targetContext.packageName &&
+                        node.isVisibleToUser && node.isEnabled && node.isClickable
+                val children = mutableListOf<android.view.accessibility.AccessibilityNodeInfo>()
+                fun visit(node: android.view.accessibility.AccessibilityNodeInfo) {
+                    if (actionable(node)) children.add(node)
+                    repeat(node.childCount) { node.getChild(it)?.let(::visit) }
+                }
+                repeat(role.childCount) { role.getChild(it)?.let(::visit) }
+                check(children.size <= 1)
+                children.singleOrNull()?.let { return it }
+                if (actionable(role)) return role
+                val parents = mutableListOf<android.view.accessibility.AccessibilityNodeInfo>()
+                var parent = role.parent
+                while (parent?.packageName?.toString() == targetContext.packageName) {
+                    if (actionable(parent!!)) parents.add(parent!!)
+                    parent = parent!!.parent
+                }
+                check(parents.size <= 1)
+                return parents.singleOrNull()
+            }
+            awaitCondition(step) { action() != null }
+            check(action()!!.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
             waitForIdleSync()
         }
         fun openedHome() {

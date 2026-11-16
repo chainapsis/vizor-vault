@@ -79,7 +79,7 @@ def main():
             raise RuntimeError(name + ' failed; first result preserved')
     execute('compile', IOS['build_command'](args.destination, args.derived_data))
     built = IOS['resolve_build'](args.derived_data)
-    IOS['verify_adhoc_signatures'](built, args.output)
+    IOS['verify_adhoc_signatures'](built, args.output / 'signatures')
     manifest = next((args.derived_data / 'Build/Products').glob('*.xctestrun'))
     run_id = secrets.token_hex(32)
     selected = args.output / 'selected.xctestrun'
