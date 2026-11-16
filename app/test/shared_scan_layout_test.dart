@@ -272,6 +272,24 @@ void main() {
     picture.dispose();
   });
 
+  testWidgets(
+    'multipart receiving retains the approved steady-camera sentence',
+    (t) async {
+      await t.pumpWidget(
+        MaterialApp(
+          home: SharedScanPresentation(
+            camera: const SizedBox.expand(),
+            message: 'Receiving request',
+            progress: .5,
+            onCancel: () async {},
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text(ScreenCopy.scanKeepCameraGuidance), findsOneWidget);
+    },
+  );
+
   testWidgets('scan backdrop rejects keyboard focus as well as taps', (
     t,
   ) async {

@@ -287,6 +287,10 @@ class SharedScanViewport extends StatelessWidget {
     final controlsTop = height - 72;
     final statusBottom = controlsTop - 16;
     final label = effectiveProgress == null ? message : statusLabel;
+    final showCameraGuidance =
+        !verifying &&
+        completionVisual?.verifyingOverlay != true &&
+        completionVisual?.received != true;
     final statusSemantics = contextLabel == null
         ? semanticsMessage
         : ScreenCopy.scanSemantics(contextLabel!, semanticsMessage);
@@ -378,6 +382,9 @@ class SharedScanViewport extends StatelessWidget {
               container: true,
               liveRegion: true,
               label: statusSemantics,
+              value: showCameraGuidance
+                  ? ScreenCopy.scanKeepCameraGuidance
+                  : null,
               child: ExcludeSemantics(
                 child: ClipRect(
                   child: SingleChildScrollView(
@@ -427,6 +434,20 @@ class SharedScanViewport extends StatelessWidget {
                             progress: effectiveProgress!,
                             strokeWidth: progressStrokeWidth + 1,
                             onProgressComplete: onProgressComplete,
+                          ),
+                        ],
+                        if (showCameraGuidance) ...[
+                          const SizedBox(height: 12),
+                          const Text(
+                            ScreenCopy.scanKeepCameraGuidance,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontFamily: 'Geist',
+                              fontSize: 16,
+                              height: 22 / 16,
+                              fontWeight: FontWeight.w500,
+                              color: Colors.white,
+                            ),
                           ),
                         ],
                         if (extraActions != null) extraActions!,
