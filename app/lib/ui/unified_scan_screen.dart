@@ -70,6 +70,10 @@ final class UnifiedScanScreen extends StatelessWidget {
           controller.message?.code ==
               ControllerMessageCode.applicationSettingsOpenFailed;
       return SharedScanPresentation(
+        permissionRequired: cameraRetry,
+        title: controller.purpose == UnifiedScanPurpose.address
+            ? ScreenCopy.checkReceiveAddress
+            : ScreenCopy.draftScanRequest,
         camera: scanning
             ? _EntryCamera(
                 handle: handle,
@@ -103,12 +107,6 @@ final class UnifiedScanScreen extends StatelessWidget {
                       label: ScreenCopy.tryAgain,
                       semanticsIdentifier: VaultSemanticIds.actionRetry,
                       onPressed: controller.canStart ? controller.start : null,
-                    ),
-                    VaultButton(
-                      label: ScreenCopy.close,
-                      semanticsIdentifier: VaultSemanticIds.actionClose,
-                      kind: VaultButtonKind.secondary,
-                      onPressed: onExit,
                     ),
                   ],
                 ),

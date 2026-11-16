@@ -1,19 +1,34 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
-import 'action_dock.dart';
+import 'vault_draft_asset.dart';
+
 import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
-import 'vault_components.dart';
-import 'scan_progress_ring.dart';
 import 'scan_completion_motion.dart';
-import 'vault_semantic_ids.dart';
+import 'scan_progress_bar.dart';
+import 'vault_identified_semantics.dart';
 import 'vault_icon.dart';
+import 'vault_semantic_ids.dart';
 
-/// The stable camera presentation shared by neutral and selected QR scans.
-///
-/// Selection changes only the status copy and progress value. The camera,
-/// message slot, progress perimeter, and fixed action stay in the same geometry.
+/// Supplies a live, noninteractive Home behind the scan card, never a snapshot
+/// or an outgoing copy of a private route/platform camera.
+class ScanCardBackdrop extends InheritedWidget {
+  const ScanCardBackdrop({
+    super.key,
+    required this.builder,
+    required super.child,
+  });
+  final WidgetBuilder builder;
+  @override
+  bool updateShouldNotify(ScanCardBackdrop oldWidget) =>
+      builder != oldWidget.builder;
+}
+
+/// Neutral and selected scans share the same camera card. Ownership, capture
+/// completion and result routing remain entirely in their existing controllers.
 class SharedScanPresentation extends StatelessWidget {
   const SharedScanPresentation({
     super.key,
@@ -30,74 +45,105 @@ class SharedScanPresentation extends StatelessWidget {
     this.trailing,
     this.cancelEnabled = true,
     this.bottomNavigationBar,
+    this.title = ScreenCopy.draftScanRequest,
+    this.permissionRequired = false,
   });
-
   final Widget camera;
-  final String message;
+  final String message, title;
   final Future<void> Function() onCancel;
   final String? contextLabel;
   final double? progress;
-  final bool verifying;
-  final bool mutedCorners;
+  final bool verifying, mutedCorners, cancelEnabled, permissionRequired;
   final double progressStrokeWidth;
   final VoidCallback? onProgressComplete;
   final ScanCompletionVisual? completionVisual;
-  final Widget? trailing;
-  final bool cancelEnabled;
-  final Widget? bottomNavigationBar;
+  final Widget? trailing, bottomNavigationBar;
 
   @override
   Widget build(BuildContext context) {
-    final compactHeight = usesCompactConsentLayout(context);
+    final backdrop = context
+        .dependOnInheritedWidgetOfExactType<ScanCardBackdrop>();
     return Semantics(
       identifier: VaultSemanticIds.screenRequestScan,
       container: true,
       child: Scaffold(
-        appBar: vaultAppBar(
-          context,
-          title: const Text(ScreenCopy.scanRequest),
-          trailing:
-              trailing ??
-              VaultCloseButton(
-                label: ScreenCopy.cancelScan,
-                identifier: VaultSemanticIds.requestCancel,
-                onPressed: cancelEnabled
-                    ? () {
-                        onCancel();
-                      }
-                    : null,
-              ),
-        ),
-        body: SafeArea(
-          child: VaultPage(
-            verticalInset: compactHeight ? 0 : VaultSpacing.md,
-            child: LayoutBuilder(
-              builder: (context, bounds) => SingleChildScrollView(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: bounds.maxHeight),
-                  child: Align(
-                    alignment: Alignment.center,
-                    child: SharedScanViewport(
-                      maxSide: bounds.maxWidth,
-                      maxHeight: bounds.maxHeight,
-                      compactHeight: compactHeight,
-                      camera: camera,
-                      message: message,
-                      contextLabel: contextLabel,
-                      progress: progress,
-                      verifying: verifying,
-                      mutedCorners: mutedCorners,
-                      progressStrokeWidth: progressStrokeWidth,
-                      onProgressComplete: onProgressComplete,
-                      completionVisual: completionVisual,
+        backgroundColor: Colors.transparent,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (backdrop != null)
+              ExcludeSemantics(
+                child: IgnorePointer(child: backdrop.builder(context)),
+              )
+            else
+              ColoredBox(color: Theme.of(context).scaffoldBackgroundColor),
+            const ColoredBox(color: Color(0x33141818)),
+            SafeArea(
+              child: LayoutBuilder(
+                builder: (context, bounds) => SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(16, 40, 16, 29),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(32),
+                      boxShadow: VaultSheetTokens.shadows,
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(32),
+                      child: permissionRequired
+                          ? _PermissionCard(
+                              title: title,
+                              message: message,
+                              actions: bottomNavigationBar,
+                              close: _ScanCloseControl(
+                                label: ScreenCopy.cancelScan,
+                                identifier: VaultSemanticIds.requestCancel,
+                                onPressed: cancelEnabled
+                                    ? () {
+                                        onCancel();
+                                      }
+                                    : null,
+                                icon: const VaultDraftAsset('icon-cross'),
+                              ),
+                            )
+                          : SharedScanViewport(
+                              maxSide: bounds.maxWidth - 32,
+                              maxHeight: math.max(400, bounds.maxHeight - 69),
+                              camera: camera,
+                              message: message,
+                              contextLabel: contextLabel,
+                              progress: progress,
+                              verifying: verifying,
+                              mutedCorners: mutedCorners,
+                              progressStrokeWidth: progressStrokeWidth,
+                              onProgressComplete: onProgressComplete,
+                              completionVisual: completionVisual,
+                              title: title,
+                              extraActions: bottomNavigationBar,
+                              closeControl:
+                                  trailing ??
+                                  _ScanCloseControl(
+                                    label: ScreenCopy.cancelScan,
+                                    identifier: VaultSemanticIds.requestCancel,
+                                    onPressed: cancelEnabled
+                                        ? () {
+                                            onCancel();
+                                          }
+                                        : null,
+                                    icon: SizedBox.square(
+                                      dimension: 30,
+                                      child: Center(
+                                        child: VaultDraftAsset('icon-cross'),
+                                      ),
+                                    ),
+                                  ),
+                            ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
+          ],
         ),
-        bottomNavigationBar: bottomNavigationBar,
       ),
     );
   }
@@ -118,32 +164,33 @@ class SharedScanViewport extends StatelessWidget {
     this.maxSide = double.infinity,
     this.maxHeight = double.infinity,
     this.compactHeight = false,
+    this.title = ScreenCopy.draftScanRequest,
+    this.closeControl,
+    this.extraActions,
   });
-
   final Widget camera;
-  final String message;
+  final String message, title;
   final String? contextLabel;
   final double? progress;
-  final bool verifying;
-  final bool mutedCorners;
+  final bool verifying, mutedCorners, compactHeight;
   final double progressStrokeWidth;
   final VoidCallback? onProgressComplete;
   final ScanCompletionVisual? completionVisual;
-  final double maxSide;
-  final double maxHeight;
-  final bool compactHeight;
+  final double maxSide, maxHeight;
+  final Widget? closeControl, extraActions;
   double? get effectiveProgress =>
       verifying || completionVisual?.received == true ? 1 : progress;
+
+  int? get displayPercent => effectiveProgress == null
+      ? null
+      : (effectiveProgress! * 100).floor().clamp(0, 100);
+  int? get announcementPercent =>
+      displayPercent == null ? null : (displayPercent! ~/ 25) * 25;
   String get statusLabel =>
       completionVisual?.verifyingOverlay == true ||
           (completionVisual == null && verifying)
       ? ScreenCopy.checkingRequest
       : ScreenCopy.receivingRequestLabel;
-  int? get displayPercent => effectiveProgress == null
-      ? null
-      : (effectiveProgress! * 100).floor().clamp(0, 100).toInt();
-  int? get announcementPercent =>
-      displayPercent == null ? null : (displayPercent! ~/ 25) * 25;
   String get semanticsMessage =>
       completionVisual != null && announcementPercent != null
       ? '$statusLabel · $announcementPercent%'
@@ -153,139 +200,164 @@ class SharedScanViewport extends StatelessWidget {
       ? message
       : ScreenCopy.receivingRequest(announcementPercent!);
 
-  @override
-  Widget build(BuildContext context) {
-    final textStyle = compactHeight
-        ? Theme.of(context).textTheme.bodySmall
-        : Theme.of(context).textTheme.bodyMedium;
-    final semanticsLabel = contextLabel == null
-        ? semanticsMessage
-        : ScreenCopy.scanSemantics(contextLabel!, semanticsMessage);
-    return Semantics(
-      container: true,
-      liveRegion: true,
-      label: semanticsLabel,
-      child: ExcludeSemantics(
-        child: compactHeight
-            ? _compactContent(context, textStyle)
-            : _standardContent(context, textStyle),
+  double _height(
+    BuildContext context,
+    String text,
+    TextStyle style,
+    double width,
+  ) {
+    final p = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: DefaultTextStyle.of(context).style.merge(style),
       ),
-    );
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: width);
+    final h = p.height;
+    p.dispose();
+    return h;
   }
 
-  Widget _standardContent(BuildContext context, TextStyle? textStyle) =>
-      _content(context, textStyle);
-  Widget _compactContent(BuildContext context, TextStyle? textStyle) =>
-      _content(context, textStyle);
-
-  Widget _content(BuildContext context, TextStyle? textStyle) {
+  @override
+  Widget build(BuildContext context) {
     final width = maxSide.isFinite ? maxSide : MediaQuery.sizeOf(context).width;
-    final statusStyle = Theme.of(context).textTheme.bodyMedium
-        ?.copyWith(fontWeight: FontWeight.w500);
-    final receivingLabelStyle = Theme.of(context).textTheme.bodyMedium
-        ?.copyWith(color: context.secondaryText);
-    final percentStyle = VaultType.task.copyWith(
-      fontSize: 40,
-      height: 46 / 40,
-      color: Theme.of(context).colorScheme.onSurface,
-      fontFeatures: const [
-        FontFeature.liningFigures(),
-        FontFeature.tabularFigures(),
-      ],
+    final height = math.min(694.0, maxHeight.isFinite ? maxHeight : 694.0);
+    final side = math.min(256.0, width - 64);
+    final titleTop = height >= 650 ? 84.0 : 40.0;
+    const heading = TextStyle(
+      fontFamily: VaultType.brandFamily,
+      fontSize: 30,
+      fontWeight: FontWeight.w400,
+      height: 32 / 30,
+      letterSpacing: 0,
+      color: Colors.white,
     );
-    final guidanceHeight = _textHeight(
-      context,
-      textStyle,
-      ScreenCopy.scanKeepCameraGuidance,
-      width,
+    const status = TextStyle(
+      fontFamily: 'Geist',
+      fontSize: 16,
+      fontWeight: FontWeight.w600,
+      height: 22 / 16,
+      letterSpacing: 0,
+      color: Colors.white,
     );
-    final minimumStatusHeight = _lineHeight(context, statusStyle) * 2;
-    final measuredStatusHeight = _textHeight(
-      context,
-      statusStyle,
-      message,
-      width,
+    final windowTop = math.max(
+      (height - side) / 2 - 10,
+      titleTop + _height(context, title, heading, width - 64) + 24,
     );
+    final statusTop = windowTop + side + 24;
+    final label = effectiveProgress == null ? message : statusLabel;
     final statusHeight =
-        displayPercent == null && measuredStatusHeight > minimumStatusHeight
-        ? measuredStatusHeight
-        : minimumStatusHeight;
-    final percentHeight = _textHeight(context, percentStyle, '100%', width);
-    final receivingLabelHeight =
-        [
-              ScreenCopy.receivingRequestLabel,
-              if (completionVisual != null || verifying) ...[
-                ScreenCopy.checkingRequest,
-              ],
-            ]
-            .map(
-              (label) =>
-                  _textHeight(context, receivingLabelStyle, label, width),
-            )
-            .reduce((a, b) => a > b ? a : b);
-    final receivingHeight = percentHeight + receivingLabelHeight + 2;
-    final supportingHeight = statusHeight + guidanceHeight + 8;
-    final lowerHeight = receivingHeight > supportingHeight
-        ? receivingHeight
-        : supportingHeight;
-    final contextHeight = _lineHeight(context, textStyle);
-    final fixedHeight = lowerHeight + contextHeight + 32;
-    final budget = maxHeight.isFinite
-        ? (maxHeight - fixedHeight).clamp(136.0, width)
-        : width;
-    final side = width < budget ? width : budget;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(
-          height: contextHeight,
-          child: Text(
-            contextLabel ?? '',
-            key: const ValueKey('shared-scan-context-slot'),
-            textAlign: TextAlign.center,
-            style: textStyle,
+        _height(context, label, status, width - 48) +
+        (effectiveProgress == null
+            ? 0
+            : _height(context, '$displayPercent%', status, width - 48)) +
+        (contextLabel == null
+            ? 0
+            : _height(context, contextLabel!, status, width - 48) + 8);
+    final controlsTop = math.max(
+      height - 70,
+      statusTop + statusHeight + (effectiveProgress == null ? 0 : 30) + 24,
+    );
+    final cardHeight = controlsTop + 70 + (extraActions == null ? 0 : 180);
+    final window = Rect.fromLTWH((width - side) / 2, windowTop, side, side);
+
+    return SizedBox(
+      key: const ValueKey('scan-modal-card'),
+      width: width,
+      height: cardHeight,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          const ColoredBox(
+            key: ValueKey('shared-scan-black-backing'),
+            color: AppColors.darkBase,
           ),
-        ),
-        const SizedBox(height: 12),
-        Center(child: _cameraSurface(context, side)),
-        const SizedBox(height: 20),
-        SizedBox(
-          height: lowerHeight,
-          child: displayPercent == null
-              ? Column(
-                  mainAxisSize: MainAxisSize.min,
+          camera,
+          IgnorePointer(child: CustomPaint(painter: _ScanCardShade(window))),
+          if (completionVisual case final visual?)
+            ColoredBox(
+              key: const ValueKey('scan-completion-dim'),
+              color: AppColors.lightHeading.withValues(
+                alpha: .6 * visual.backdropProgress,
+              ),
+            ),
+          Positioned(
+            top: titleTop,
+            left: 32,
+            right: 32,
+            child: Text(title, textAlign: TextAlign.center, style: heading),
+          ),
+          Positioned.fromRect(
+            rect: window,
+            child: IgnorePointer(
+              child: SizedBox.expand(
+                key: const ValueKey('scan-viewport-square'),
+                child: Opacity(
+                  key: const ValueKey('scan-completion-corners'),
+                  opacity: completionVisual == null
+                      ? 1
+                      : 1 - completionVisual!.backdropProgress,
+                  child: CustomPaint(
+                    painter: _ScanCardCorners(
+                      Offset.zero & window.size,
+                      color: mutedCorners || verifying
+                          ? AppColors.lightControlOutline
+                          : Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (completionVisual?.verifyingOverlay == true ||
+              (completionVisual == null && verifying))
+            Positioned.fromRect(
+              rect: window,
+              child: Center(
+                child: SizedBox.square(
+                  key: const ValueKey('shared-scan-verifying-indicator'),
+                  dimension: completionVisual == null ? 36 : 32,
+                  child: VaultMotion.reduced(context)
+                      ? const VaultIcon(
+                          VaultGlyph.hourglass,
+                          size: 32,
+                          color: Colors.white,
+                        )
+                      : const CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                ),
+              ),
+            ),
+          Positioned(
+            top: statusTop,
+            left: 24,
+            right: 24,
+            child: Semantics(
+              liveRegion: true,
+              label: contextLabel == null
+                  ? semanticsMessage
+                  : ScreenCopy.scanSemantics(contextLabel!, semanticsMessage),
+              child: ExcludeSemantics(
+                child: Column(
                   children: [
-                    SizedBox(
-                      height: statusHeight,
-                      child: Text(
-                        message,
-                        key: const ValueKey('shared-scan-message-slot'),
+                    if (contextLabel != null) ...[
+                      Text(
+                        contextLabel!,
+                        key: const ValueKey('shared-scan-context-slot'),
+                        style: status,
                         textAlign: TextAlign.center,
-                        style: statusStyle,
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      ScreenCopy.scanKeepCameraGuidance,
-                      textAlign: TextAlign.center,
-                      style: textStyle?.copyWith(color: context.secondaryText),
-                    ),
-                  ],
-                )
-              : Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '$displayPercent%',
-                      key: const ValueKey('shared-scan-progress-percent'),
-                      style: percentStyle,
-                    ),
+                      const SizedBox(height: 8),
+                    ],
                     if (completionVisual == null)
                       Text(
-                        statusLabel,
+                        label,
                         key: const ValueKey('shared-scan-message-slot'),
-                        style: receivingLabelStyle,
+                        style: status,
+                        textAlign: TextAlign.center,
                       )
                     else
                       AnimatedSwitcher(
@@ -294,154 +366,198 @@ class SharedScanViewport extends StatelessWidget {
                             ? Duration.zero
                             : const Duration(milliseconds: 140),
                         child: Text(
-                          statusLabel,
-                          key: ValueKey(statusLabel),
+                          label,
+                          key: ValueKey(label),
+                          style: status,
                           textAlign: TextAlign.center,
-                          style: receivingLabelStyle,
                         ),
                       ),
+                    if (effectiveProgress != null)
+                      Text(
+                        '$displayPercent%',
+                        key: const ValueKey('shared-scan-progress-percent'),
+                        style: status,
+                      ),
+                    if (effectiveProgress != null) ...[
+                      const SizedBox(height: 16),
+                      ScanProgressBar(
+                        progress: effectiveProgress!,
+                        strokeWidth: progressStrokeWidth + 1,
+                        onProgressComplete: onProgressComplete,
+                      ),
+                    ],
                   ],
                 ),
-        ),
-      ],
+              ),
+            ),
+          ),
+          if (extraActions != null)
+            Positioned(
+              top: controlsTop,
+              left: 24,
+              right: 24,
+              child: Theme(
+                data: Theme.of(context).copyWith(brightness: Brightness.dark),
+                child: extraActions!,
+              ),
+            ),
+          if (closeControl != null)
+            Positioned(
+              top: cardHeight - 72,
+              right: 30,
+              child: IconTheme(
+                data: const IconThemeData(color: Colors.white),
+                child: Theme(
+                  data: Theme.of(context).copyWith(
+                    iconButtonTheme: IconButtonThemeData(
+                      style: IconButton.styleFrom(
+                        foregroundColor: Colors.white,
+                      ),
+                    ),
+                  ),
+                  child: closeControl!,
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
+}
 
-  Widget _cameraSurface(BuildContext context, double side) => SizedBox.square(
-    dimension: side,
-    child: ScanProgressRing(
-      progress: effectiveProgress ?? 0,
-      strokeWidth: progressStrokeWidth,
-      onProgressComplete: onProgressComplete,
-      child: AspectRatio(
-        key: const ValueKey('scan-viewport-square'),
-        aspectRatio: 1,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(VaultRadii.cameraQr),
-          child: Stack(
-            key: const ValueKey('shared-scan-camera-stack'),
-            fit: StackFit.expand,
-            children: [
-              const ColoredBox(
-                key: ValueKey('shared-scan-black-backing'),
-                color: AppColors.darkBase,
+class _ScanCardShade extends CustomPainter {
+  const _ScanCardShade(this.window);
+  final Rect window;
+  @override
+  void paint(Canvas canvas, Size size) => canvas.drawPath(
+    Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(Offset.zero & size)
+      ..addRRect(RRect.fromRectAndRadius(window, const Radius.circular(32))),
+    Paint()..color = Colors.black.withValues(alpha: .7),
+  );
+  @override
+  bool shouldRepaint(_ScanCardShade oldDelegate) =>
+      window != oldDelegate.window;
+}
+
+class _ScanCardCorners extends CustomPainter {
+  const _ScanCardCorners(this.window, {required this.color});
+  final Rect window;
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = color
+      ..strokeWidth = 4
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    canvas.save();
+    canvas.translate(window.center.dx, window.center.dy);
+    for (var i = 0; i < 4; i++) {
+      final half = window.width / 2;
+      canvas.drawPath(
+        Path()
+          ..moveTo(-half + 56, -half)
+          ..lineTo(-half + 32, -half)
+          ..arcToPoint(
+            Offset(-half, -half + 32),
+            radius: const Radius.circular(32),
+            clockwise: false,
+          )
+          ..lineTo(-half, -half + 56),
+        p,
+      );
+      canvas.rotate(math.pi / 2);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_ScanCardCorners oldDelegate) =>
+      window != oldDelegate.window || color != oldDelegate.color;
+}
+
+class _ScanCloseControl extends StatelessWidget {
+  const _ScanCloseControl({
+    required this.label,
+    required this.identifier,
+    required this.onPressed,
+    required this.icon,
+  });
+  final String label, identifier;
+  final VoidCallback? onPressed;
+  final Widget icon;
+  @override
+  Widget build(BuildContext context) => VaultIdentifiedSemantics(
+    identifier: identifier,
+    child: IconButton(
+      tooltip: label,
+      onPressed: onPressed,
+      icon: Opacity(opacity: onPressed == null ? .38 : 1, child: icon),
+      style: IconButton.styleFrom(
+        foregroundColor: Colors.white,
+        padding: EdgeInsets.zero,
+        minimumSize: const Size.square(44),
+        maximumSize: const Size.square(44),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+    ),
+  );
+}
+
+class _PermissionCard extends StatelessWidget {
+  const _PermissionCard({
+    required this.title,
+    required this.message,
+    this.actions,
+    required this.close,
+  });
+  final String title, message;
+  final Widget? actions;
+  final Widget close;
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+    color: AppColors.darkBase,
+    child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Theme(
+        data: buildAppTheme(Brightness.dark),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontFamily: VaultType.brandFamily,
+                fontSize: 30,
+                fontWeight: FontWeight.w400,
+                height: 32 / 30,
+                color: Colors.white,
               ),
-              camera,
-              if (completionVisual case final visual?)
-                ColoredBox(
-                  key: const ValueKey('scan-completion-dim'),
-                  color: AppColors.lightHeading.withValues(
-                    alpha: .6 * visual.backdropProgress,
-                  ),
-                ),
-              if (completionVisual?.verifyingOverlay == true ||
-                  (completionVisual == null && verifying))
-                ColoredBox(
-                  color: completionVisual == null
-                      ? AppColors.cameraBusyShade
-                      : Colors.transparent,
-                  child: Center(
-                    child: SizedBox.square(
-                      key: const ValueKey('shared-scan-verifying-indicator'),
-                      dimension: completionVisual == null ? 36 : 32,
-                      child: VaultMotion.reduced(context)
-                          ? const VaultIcon(
-                              VaultGlyph.hourglass,
-                              size: 32,
-                              color: Colors.white,
-                            )
-                          : const CircularProgressIndicator(
-                              color: Colors.white,
-                              backgroundColor: AppColors.cameraSpinnerTrack,
-                            ),
-                    ),
-                  ),
-                ),
-              IgnorePointer(
-                child: Opacity(
-                  key: const ValueKey('scan-completion-corners'),
-                  opacity: completionVisual == null
-                      ? 1
-                      : 1 - completionVisual!.backdropProgress,
-                  child: CustomPaint(
-                    painter: _ScanCorners(
-                      color:
-                          completionVisual == null &&
-                              (mutedCorners || verifying)
-                          ? AppColors.lightControlOutline
-                          : Colors.white,
-                    ),
-                  ),
+            ),
+            const SizedBox(height: 24),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontFamily: 'Geist',
+                  fontSize: 16,
+                  height: 25 / 16,
+                  color: Colors.white,
                 ),
               ),
-            ],
-          ),
+            ),
+            if (actions != null) ...[const SizedBox(height: 24), actions!],
+            const SizedBox(height: 16),
+            Align(alignment: Alignment.centerRight, child: close),
+          ],
         ),
       ),
     ),
   );
-
-  double _textHeight(
-    BuildContext context,
-    TextStyle? style,
-    String text,
-    double width,
-  ) {
-    final painter = TextPainter(
-      text: TextSpan(text: text, style: style),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-    )..layout(maxWidth: width);
-    final height = painter.height;
-    painter.dispose();
-    return height;
-  }
-
-  double _lineHeight(BuildContext context, TextStyle? style) {
-    final painter = TextPainter(
-      text: TextSpan(text: 'Ag', style: style),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-      maxLines: 1,
-    )..layout();
-    final height = painter.height;
-    painter.dispose();
-    return height;
-  }
-}
-
-class _ScanCorners extends CustomPainter {
-  const _ScanCorners({required this.color});
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = 3
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    final scale = size.shortestSide / 342;
-    final inset = 55 * scale;
-    final length = 36 * scale;
-    for (final (x, y, dx, dy) in [
-      (inset, inset, 1.0, 1.0),
-      (size.width - inset, inset, -1.0, 1.0),
-      (inset, size.height - inset, 1.0, -1.0),
-      (size.width - inset, size.height - inset, -1.0, -1.0),
-    ]) {
-      canvas.drawPath(
-        Path()
-          ..moveTo(x + dx * length, y)
-          ..lineTo(x, y)
-          ..lineTo(x, y + dy * length),
-        paint,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _ScanCorners oldDelegate) =>
-      color != oldDelegate.color;
 }

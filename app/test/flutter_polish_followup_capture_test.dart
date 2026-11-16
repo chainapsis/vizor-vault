@@ -1,4 +1,3 @@
-import 'package:vault/ui/shared_scan_layout.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/camera_service.dart';
@@ -82,22 +81,21 @@ void main() {
       final preview = tester.getRect(
         find.byKey(const ValueKey('scan-viewport-square')),
       );
-      final appBar = tester.getRect(find.byType(AppBar));
-      final cancel = tester.getRect(find.byTooltip('Cancel scan'));
-      final bodyBottom = viewport.size.height - tester.view.padding.bottom;
-      final usableCenter = (appBar.bottom + bodyBottom) / 2;
-      expect(preview.top, greaterThan(appBar.bottom));
-      expect(preview.bottom, lessThanOrEqualTo(bodyBottom));
-      expect(cancel.bottom, lessThanOrEqualTo(appBar.bottom));
+      final card = tester.getRect(
+        find.byKey(const ValueKey('scan-modal-card')),
+      );
+      final cancelFinder = find.byTooltip('Cancel scan');
+      final cancel = tester.getRect(cancelFinder);
+      expect(preview.top, greaterThan(card.top));
+      expect(preview.bottom, lessThanOrEqualTo(card.bottom));
+      expect(cancel.bottom, lessThanOrEqualTo(card.bottom));
+      expect(cancel.top, greaterThan(preview.bottom));
       if (viewport.textScale == 1) {
-        expect(
-          (tester.getRect(find.byType(SharedScanViewport)).center.dy -
-                  usableCenter)
-              .abs(),
-          lessThan(48),
-          reason: 'The complete scan viewport stays centered in the body below the header.',
-        );
+        expect((preview.center.dy - (card.center.dy - 10)).abs(), lessThan(48));
       }
+      await tester.ensureVisible(cancelFinder);
+      await tester.pump();
+      expect(cancelFinder.hitTestable(), findsOneWidget);
       expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsNothing);
 
       await captureDesignSurface(
@@ -113,7 +111,7 @@ void main() {
             'width': preview.width,
             'height': preview.height,
           },
-          'usableVerticalCenter': usableCenter,
+          'usableVerticalCenter': card.center.dy,
           'cameraVerticalCenter': preview.center.dy,
           'cameraInputPolicyChanged': false,
         },

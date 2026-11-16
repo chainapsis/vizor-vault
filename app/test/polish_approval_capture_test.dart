@@ -1,4 +1,4 @@
-import 'package:vault/ui/scan_progress_ring.dart';
+import 'package:vault/ui/scan_progress_bar.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -242,88 +242,66 @@ void main() {
           await _frames(tester);
           final name = 'scan-${dense ? 'dense' : 'normal'}-${brightness.name}';
           final guidance = find.text('Point your camera at the request');
-          final progress = find.byType(ScanProgressRing);
+          final progress = find.byType(ScanProgressBar);
           final camera = find.byKey(const ValueKey('scan-viewport-square'));
           final cancel = find.byTooltip('Cancel scan');
-          expect(camera.hitTestable(), findsOneWidget);
+          expect(camera, findsOneWidget); // Decorative window ignores taps.
+          expect(guidance, findsOneWidget);
+          expect(progress, findsNothing); // No multipart count has arrived.
+          final card = find.byKey(const ValueKey('scan-modal-card'));
+          final windowInCard = tester
+              .getRect(camera)
+              .shift(-tester.getRect(card).topLeft);
+          expect(windowInCard.width, greaterThanOrEqualTo(100));
+          await tester.ensureVisible(cancel);
+          await tester.pump();
           expect(cancel.hitTestable(), findsOneWidget);
-          expect(guidance.hitTestable(), findsOneWidget);
-          expect(tester.widget<ScanProgressRing>(progress).progress, 0);
-          expect(
-            find.byKey(const ValueKey('scroll-bottom-fade')),
-            findsNothing,
-          );
-          final viewport = tester.getRect(camera);
-          final initialStatus = tester.getRect(
-            find.byKey(const ValueKey('shared-scan-message-slot')),
-          );
-          expect(initialStatus.top, greaterThanOrEqualTo(viewport.bottom));
-          expect(initialStatus.bottom, lessThanOrEqualTo(size.height - 34));
-          final progressRect = tester.getRect(progress);
-          final initialCancel = tester.getRect(cancel);
-          expect(viewport.center.dy, greaterThan(initialCancel.bottom));
-          expect(viewport.bottom, greaterThan(initialCancel.bottom));
-          expect(
-            tester.getRect(guidance).bottom,
-            greaterThanOrEqualTo(initialCancel.bottom),
-          );
-          expect(
-            progressRect.bottom,
-            greaterThanOrEqualTo(initialCancel.bottom),
-          );
-          expect(progress.hitTestable(), findsOneWidget);
-          if (dense) expect(viewport.width, greaterThanOrEqualTo(100));
           await _capture(tester, boundary, name, 'empty');
 
           final scroll = tester.state<ScrollableState>(
-            find
-                .descendant(
-                  of: find.byType(SingleChildScrollView),
-                  matching: find.byType(Scrollable),
-                )
-                .first,
-          );
-          expect(
-            scroll.position.maxScrollExtent,
-            dense ? greaterThanOrEqualTo(0) : 0,
+            find.byType(Scrollable).first,
           );
           expect(scroll.position.maxScrollExtent.isFinite, isTrue);
-          expect(scroll.position.pixels, 0);
           expect(tester.takeException(), isNull);
-
-          service.emitProgress(controller.operationId!, remainingMs: 120000);
-          await _frames(tester);
-          expect(tester.getRect(camera), viewport);
-          final statusBounds = tester.getRect(
-            find.byKey(const ValueKey('shared-scan-message-slot')),
+          service.emitProgress(
+            controller.operationId!,
+            uniqueFragments: 1,
+            expectedFragments: 9,
+            remainingMs: 120000,
           );
-          expect(statusBounds.top, greaterThanOrEqualTo(viewport.bottom));
-          expect(statusBounds.bottom, lessThanOrEqualTo(size.height - 34));
-          expect(tester.getRect(progress), progressRect);
-          expect(tester.getRect(cancel), initialCancel);
+          await _frames(tester);
+          expect(
+            tester.widget<ScanProgressBar>(progress).progress,
+            closeTo(1 / 9, .001),
+          );
+          expect(tester.getSize(progress).width, 128);
+          expect(
+            tester.getRect(camera).shift(-tester.getRect(card).topLeft),
+            windowInCard,
+          );
+          final receivingStatus = find.byKey(
+            const ValueKey('shared-scan-message-slot'),
+          );
+          expect(
+            tester.getRect(receivingStatus).top,
+            greaterThanOrEqualTo(tester.getRect(camera).bottom),
+          );
           await _capture(tester, boundary, name, 'receiving');
           service.emitScanReady(controller.operationId!, remainingMs: 120000);
           await _frames(tester);
           expect(controller.phase, RequestPhase.verifying);
-          expect(tester.widget<ScanProgressRing>(progress).progress, 1);
-          expect(tester.getRect(camera), viewport);
-          final verifyingStatusBounds = tester.getRect(
-            find.byKey(const ValueKey('shared-scan-message-slot')),
-          );
+          expect(tester.widget<ScanProgressBar>(progress).progress, 1);
           expect(
-            verifyingStatusBounds.top,
-            greaterThanOrEqualTo(viewport.bottom),
+            tester.getRect(camera).shift(-tester.getRect(card).topLeft),
+            windowInCard,
           );
-          expect(
-            verifyingStatusBounds.bottom,
-            lessThanOrEqualTo(size.height - 34),
-          );
-          expect(tester.getRect(progress), progressRect);
-          expect(tester.getRect(cancel), initialCancel);
           // The existing completion motion keeps slow-checking feedback hidden for 300ms.
           await tester.pump(const Duration(milliseconds: 300));
           await tester.pump();
-          expect(find.text('Checking request').hitTestable(), findsOneWidget);
+          final checking = find.text('Checking request');
+          await tester.ensureVisible(checking);
+          await tester.pump();
+          expect(checking.hitTestable(), findsOneWidget);
           await _capture(tester, boundary, name, 'verifying');
           await tester.pumpWidget(const SizedBox.shrink());
           final closing = controller.close(terminal: true);

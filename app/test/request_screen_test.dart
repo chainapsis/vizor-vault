@@ -1,3 +1,5 @@
+import 'package:vault/ui/shared_scan_layout.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -198,6 +200,10 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Start scan'), findsNothing);
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.requestCancel),
+        );
+        await tester.pump();
         expect(
           vaultControl(VaultSemanticIds.requestCancel).hitTestable(),
           findsOneWidget,
@@ -337,8 +343,8 @@ void main() {
 }
 
 Finder get _scanRequestAppBarTitle => find.descendant(
-  of: find.byType(AppBar),
-  matching: find.text('Scan request'),
+  of: find.byType(SharedScanViewport),
+  matching: find.text('Scan Request'),
 );
 
 Future<void> _pumpSharedRoute(WidgetTester tester) async {

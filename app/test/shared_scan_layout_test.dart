@@ -1,9 +1,11 @@
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/scan_progress_ring.dart';
+import 'package:vault/ui/scan_progress_bar.dart';
 import 'package:vault/ui/shared_scan_layout.dart';
 import 'package:vault/ui/unified_scan_controller.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
@@ -149,102 +151,7 @@ void main() {
     },
   );
 
-  testWidgets(
-    'long payment-link status paints fully above guidance at 320/200',
-    (tester) async {
-      const viewport = (
-        name: '320-200-light',
-        size: Size(320, 568),
-        textScale: 2.0,
-        brightness: Brightness.light,
-      );
-      configureCaptureViewport(tester, viewport, safeArea: true);
-      final message = controllerMessageText(
-        UnifiedScanController.paymentLinkMessage,
-      );
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: SharedScanPresentation(
-            camera: const ColoredBox(color: Colors.black),
-            message: message,
-            onCancel: () async {},
-          ),
-        ),
-      );
-      await tester.pump();
-
-      final messageText = find.byKey(
-        const ValueKey('shared-scan-message-slot'),
-      );
-      final statusBox = find.byWidgetPredicate(
-        (widget) =>
-            widget is SizedBox &&
-            widget.child is Text &&
-            (widget.child! as Text).key ==
-                const ValueKey('shared-scan-message-slot'),
-      );
-      final paragraph = tester.renderObject<RenderParagraph>(
-        find.descendant(of: messageText, matching: find.byType(RichText)),
-      );
-      const lastSentence = 'Show the plain address QR in your wallet app.';
-      final sentenceStart = message.indexOf(lastSentence);
-      expect(sentenceStart, greaterThanOrEqualTo(0));
-      final sentenceBoxes = paragraph.getBoxesForSelection(
-        TextSelection(
-          baseOffset: sentenceStart,
-          extentOffset: sentenceStart + lastSentence.length,
-        ),
-      );
-      final statusRect = tester.getRect(statusBox);
-      final messageRect = tester.getRect(messageText);
-      final guidanceRect = tester.getRect(
-        find.text(ScreenCopy.scanKeepCameraGuidance),
-      );
-
-      expect(sentenceBoxes, isNotEmpty);
-      expect(
-        sentenceBoxes.every(
-          (box) =>
-              box.top >= 0 && box.bottom <= tester.getSize(statusBox).height,
-        ),
-        isTrue,
-      );
-      expect(messageRect.top, greaterThanOrEqualTo(statusRect.top));
-      expect(messageRect.bottom, lessThanOrEqualTo(statusRect.bottom));
-      expect(statusRect.bottom, lessThan(guidanceRect.top));
-      expect(find.text(message), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(loadCaptureFonts);
-
-  test('ring path starts at top centre and advances clockwise', () {
-    const painter = ScanProgressPainter(
-      progress: .25,
-      strokeWidth: 5,
-      trackColor: Color(0xFFE1E1E1),
-      progressColor: Color(0xFF2E3232),
-    );
-    final metric = painter
-        .perimeterPath(const Size.square(358))
-        .computeMetrics()
-        .single;
-    final start = metric.getTangentForOffset(0)!;
-    final quarter = metric.getTangentForOffset(metric.length * .25)!;
-
-    expect(start.position.dx, closeTo(179, .01));
-    expect(start.position.dy, closeTo(2.5, .01));
-    expect(start.vector.dx, greaterThan(0));
-    expect(quarter.position.dx, closeTo(355.5, .01));
-    expect(quarter.position.dy, closeTo(179, .01));
-    expect(quarter.vector.dy, greaterThan(0));
-  });
-
-  testWidgets('ring eases forward for 120ms and never moves backward', (
+  testWidgets('bar eases forward for 120ms and never moves backward', (
     tester,
   ) async {
     var completions = 0;
@@ -252,23 +159,23 @@ void main() {
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
           home: Center(
-            child: SizedBox.square(
-              dimension: 358,
-              child: ScanProgressRing(
+            child: SizedBox(
+              width: 128,
+              height: 6,
+              child: ScanProgressBar(
                 progress: progress,
                 onProgressComplete: onProgressComplete,
-                child: const ColoredBox(color: Colors.black),
               ),
             ),
           ),
         );
-    ScanProgressPainter painter() =>
+    ScanProgressBarPainter painter() =>
         tester
                 .widget<CustomPaint>(
-                  find.byKey(const ValueKey('shared-scan-progress-ring')),
+                  find.byKey(const ValueKey('scan-card-progress')),
                 )
                 .painter!
-            as ScanProgressPainter;
+            as ScanProgressBarPainter;
 
     await tester.pumpWidget(subject(0));
     await tester.pumpWidget(subject(.8));
@@ -296,7 +203,7 @@ void main() {
     expect(completions, 1, reason: 'A recreated callback is not a new scan.');
   });
 
-  testWidgets('reduced motion reports an initially complete keyed ring once', (
+  testWidgets('reduced motion reports an initially complete keyed bar once', (
     tester,
   ) async {
     var completions = 0;
@@ -305,13 +212,13 @@ void main() {
       home: MediaQuery(
         data: const MediaQueryData(disableAnimations: true),
         child: Center(
-          child: SizedBox.square(
-            dimension: 358,
-            child: ScanProgressRing(
+          child: SizedBox(
+            width: 128,
+            height: 6,
+            child: ScanProgressBar(
               key: key,
               progress: 1,
               onProgressComplete: callback,
-              child: const ColoredBox(color: Colors.black),
             ),
           ),
         ),
@@ -334,26 +241,53 @@ void main() {
     expect(completions, 2, reason: 'A new logical scan key resets completion.');
   });
 
+  test('bar paints white progress from the left over the 40% track', () async {
+    final recorder = ui.PictureRecorder();
+    const painter = ScanProgressBarPainter(
+      progress: .25,
+      strokeWidth: 6,
+      trackColor: Color(0x66FFFFFF),
+      progressColor: Colors.white,
+    );
+    painter.paint(Canvas(recorder), const Size(128, 6));
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(128, 6);
+    final bytes = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!
+        .buffer
+        .asUint8List();
+    expect(bytes.sublist((3 * 128 + 8) * 4, (3 * 128 + 8) * 4 + 4), [
+      255,
+      255,
+      255,
+      255,
+    ]);
+    // rawRgba is premultiplied; the 40% white track is 102 in each channel.
+    expect(bytes.sublist((3 * 128 + 96) * 4, (3 * 128 + 96) * 4 + 4), [
+      102,
+      102,
+      102,
+      102,
+    ]);
+    image.dispose();
+    picture.dispose();
+  });
+
   for (final viewport in _viewports) {
     testWidgets(
-      'scan keeps camera stable and progress below it at ${viewport.name}',
+      'card keeps camera/window stable and cancel reachable at ${viewport.name}',
       (tester) async {
-        configureCaptureViewport(
-          tester,
-          viewport,
-          safeArea: true,
-          devicePixelRatio: 3,
-        );
+        configureCaptureViewport(tester, viewport, safeArea: true);
         var cancellations = 0;
-        Rect? camera;
+        Rect? previousWindow;
+        Element? cameraElement;
         for (final state in _states) {
           await tester.pumpWidget(
             MaterialApp(
               theme: buildAppTheme(viewport.brightness),
               home: SharedScanPresentation(
                 camera: const ColoredBox(
-                  key: ValueKey('honest-synthetic-camera'),
-                  color: Colors.black,
+                  key: ValueKey('public-camera'),
+                  color: Colors.grey,
                 ),
                 message: state.message,
                 contextLabel: state.contextLabel,
@@ -366,95 +300,66 @@ void main() {
             ),
           );
           await tester.pump();
-          expect(tester.takeException(), isNull);
-          final current = tester.getRect(
-            find.byKey(const ValueKey('scan-viewport-square')),
+          await tester.pump(const Duration(milliseconds: 200));
+          final card = find.byKey(const ValueKey('scan-modal-card'));
+          final window = find.byKey(const ValueKey('scan-viewport-square'));
+          final scrollable = tester.state<ScrollableState>(
+            find.ancestor(of: card, matching: find.byType(Scrollable)).first,
           );
-          camera ??= current;
+          final rect = tester
+              .getRect(window)
+              .translate(0, scrollable.position.pixels);
+          expect(rect.size.width, lessThanOrEqualTo(256));
+          expect(rect.size.width, rect.size.height);
+          if (previousWindow != null) expect(rect, previousWindow);
+          previousWindow = rect;
+          final camera = find.byKey(const ValueKey('public-camera'));
+          expect(camera, findsOneWidget);
+          cameraElement ??= tester.element(camera);
+          expect(tester.element(camera), same(cameraElement));
           expect(
-            current,
-            camera,
-            reason:
-                'Selecting a request must not resize/reposition the camera.',
+            tester.getSize(camera),
+            tester.getSize(card),
+            reason: 'Camera fills the card, not only the window.',
           );
-          expect(current.width, current.height);
-          expect(current.width, greaterThanOrEqualTo(120));
-          final ring = tester.getRect(
-            find.byKey(const ValueKey('shared-scan-progress-ring')),
+          expect(find.byType(AppBar), findsNothing);
+          final message = find.byKey(
+            const ValueKey('shared-scan-message-slot'),
           );
-          expect(ring.width, current.width + 16);
-          expect(ring.height, current.height + 16);
-          expect(ring.center, current.center);
-          expect(find.byType(LinearProgressIndicator), findsNothing);
-          final ringPainter =
-              tester
-                      .widget<CustomPaint>(
-                        find.byKey(const ValueKey('shared-scan-progress-ring')),
-                      )
-                      .painter!
-                  as ScanProgressPainter;
-          expect(ringPainter.strokeWidth, 5);
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: message, matching: find.byType(RichText)),
+          );
+          expect(paragraph.didExceedMaxLines, isFalse);
+          final close = find.byTooltip('Cancel scan');
+          expect(tester.getSize(close), const Size.square(44));
           expect(
-            ringPainter.trackColor,
-            viewport.brightness == Brightness.dark
-                ? const Color(0xFF2D3232)
-                : const Color(0xFFE1E1E1),
+            tester.getRect(message).bottom,
+            lessThan(tester.getRect(close).top),
           );
-          expect(
-            ringPainter.progressColor,
-            viewport.brightness == Brightness.dark
-                ? const Color(0xFFF7F7F7)
-                : const Color(0xFF2E3232),
-          );
-          expect(
-            find.byKey(const ValueKey('honest-synthetic-camera')),
-            findsOneWidget,
-          );
-          expect(
-            find.byKey(const ValueKey('shared-scan-action-dock')),
-            findsNothing,
-          );
-          final close = find.byTooltip(ScreenCopy.cancelScan);
-          expect(close.hitTestable(), findsOneWidget);
-          expect(tester.getSize(close), const Size(44, 44));
-          await tester.tap(close);
-          expect(cancellations, greaterThan(0));
-          final percent = state.verifying
-              ? 100
-              : state.progress == null
-              ? null
-              : (state.progress! * 100).floor();
-          if (percent == null) {
-            expect(find.text(state.message), findsOneWidget);
+          if (state.progress != null || state.verifying) {
+            final bar =
+                tester
+                        .widget<CustomPaint>(
+                          find.byKey(const ValueKey('scan-card-progress')),
+                        )
+                        .painter!
+                    as ScanProgressBarPainter;
+            expect(bar.progressColor, Colors.white);
+            expect(bar.trackColor, const Color(0x66FFFFFF));
+            expect(bar.strokeWidth, 6);
             expect(
-              find.text(ScreenCopy.scanKeepCameraGuidance),
-              findsOneWidget,
+              tester.getSize(find.byType(ScanProgressBar)),
+              const Size(128, 6),
             );
-            expect(
-              find.byKey(const ValueKey('shared-scan-progress-percent')),
-              findsNothing,
-            );
-          } else {
-            expect(find.text('$percent%'), findsOneWidget);
-            expect(
-              find.text(
-                state.verifying
-                    ? ScreenCopy.checkingRequest
-                    : ScreenCopy.receivingRequestLabel,
-              ),
-              findsOneWidget,
-            );
-            expect(find.text(ScreenCopy.scanKeepCameraGuidance), findsNothing);
-            final semantics = state.verifying
-                ? state.message
-                : ScreenCopy.receivingRequest((percent ~/ 25) * 25);
-            final semanticsLabel = state.contextLabel == null
-                ? semantics
-                : ScreenCopy.scanSemantics(state.contextLabel!, semantics);
-            expect(find.bySemanticsLabel(semanticsLabel), findsOneWidget);
           }
+          await tester.ensureVisible(close);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 200));
+          expect(close.hitTestable(), findsOneWidget);
+          await tester.tap(close);
           expect(tester.takeException(), isNull);
         }
+        expect(cancellations, _states.length);
       },
     );
   }

@@ -31,7 +31,7 @@ import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/passphrase_wallet_badge.dart';
 import 'package:vault/ui/shared_scan_layout.dart';
-import 'package:vault/ui/scan_progress_ring.dart';
+import 'package:vault/ui/scan_progress_bar.dart';
 import 'package:vault/ui/scan_presentation_commit.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/task_components.dart';
@@ -2156,7 +2156,7 @@ void main() {
           tester.view.physicalSize / tester.view.devicePixelRatio,
         );
         if (!reduced) {
-          final ring = find.byType(ScanProgressRing);
+          final ring = find.byType(ScanProgressBar);
           final completedState = tester.state(ring);
           var previousProgress = 0.0;
           void expectStableScan({required bool completed}) {
@@ -2164,12 +2164,10 @@ void main() {
             final painter =
                 tester
                         .widget<CustomPaint>(
-                          find.byKey(
-                            const ValueKey('shared-scan-progress-ring'),
-                          ),
+                          find.byKey(const ValueKey('scan-card-progress')),
                         )
                         .painter!
-                    as ScanProgressPainter;
+                    as ScanProgressBarPainter;
             if (completed) {
               expect(painter.progress, 1);
             } else {
@@ -2304,7 +2302,7 @@ void main() {
             findsNothing,
           );
           await tester.pump(const Duration(milliseconds: 80));
-          expect(find.byType(ScanProgressRing), findsOneWidget);
+          expect(find.byType(ScanProgressBar), findsOneWidget);
           expect(find.byType(ScanPresentationCommit), findsNothing);
           expect(impacts, 1);
         }

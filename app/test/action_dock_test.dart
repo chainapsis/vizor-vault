@@ -1,3 +1,4 @@
+import 'package:vault/ui/shared_scan_layout.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
@@ -126,6 +127,10 @@ void main() {
                     matching: find.bySubtype<ButtonStyleButton>(),
                   )
                   .first;
+        if (scenario == 'request') {
+          await tester.ensureVisible(primary);
+          await tester.pump();
+        }
         expect(primary.hitTestable(), findsOneWidget);
         expect(
           find.ancestor(of: primary, matching: find.byType(VaultActionDock)),
@@ -160,7 +165,19 @@ void main() {
           expect(viewport.size.height - lowest.bottom, lessThanOrEqualTo(72));
         }
         if (scenario == 'request') {
-          expect(before.top, lessThan(viewport.size.height * .25));
+          expect(
+            before.top,
+            greaterThan(
+              tester
+                  .getRect(
+                    find.descendant(
+                      of: find.byType(SharedScanViewport),
+                      matching: find.text('Scan Request'),
+                    ),
+                  )
+                  .bottom,
+            ),
+          );
           expect(before.right, lessThanOrEqualTo(viewport.size.width));
         } else {
           await tester.drag(
