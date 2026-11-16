@@ -1718,7 +1718,9 @@ class HomeScreen extends StatelessWidget {
     );
     if (recoveryNotice != null) {
       return HomeGuidanceCard(
-        kind: 'notice',
+        kind: controller.recoveryMessage == AppMessage.setupCompleted
+            ? 'setup-completed'
+            : 'notice',
         icon: VaultGlyph.info,
         message: recoveryNotice,
         onClose: controller.recoveryMessageDismissible

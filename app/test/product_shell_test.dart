@@ -654,13 +654,26 @@ void main() {
         expect(find.byType(ChoiceChip), findsNothing);
         expect(find.byType(ProtectionScreen), findsNothing);
         expect(find.byType(HomeScreen), findsOneWidget);
-        if (find
-            .textContaining('Welcome\nto the Vizor Vault')
-            .evaluate()
-            .isNotEmpty) {
-          await tester.tapAt(const Offset(4, 300));
-          await tester.pumpAndSettle();
-        }
+        expect(
+          tester
+              .widget<ProductShell>(find.byType(ProductShell))
+              .controller
+              .recoveryMessage,
+          AppMessage.setupCompleted,
+        );
+        expect(
+          find.byKey(const ValueKey('home-introduction-cutout')),
+          findsOneWidget,
+        );
+        final intro = find.byKey(const ValueKey('home-introduction-dismiss'));
+        expect(intro, findsOneWidget);
+        await tester.tapAt(
+          tester
+              .getRect(vaultControl(VaultSemanticIds.actionScanRequest))
+              .center,
+        );
+        await tester.pumpAndSettle();
+        expect(intro, findsNothing);
         expect(find.text('Scan Request'), findsOneWidget);
         expect(find.text('Zcash testnet'), findsOneWidget);
         expect(find.textContaining('Zcash testnet ·'), findsNothing);

@@ -1,5 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
+
+import 'dart:ui' show SemanticsAction;
+
 import 'package:flutter/rendering.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/home_presentation.dart';
@@ -181,6 +185,10 @@ void main() {
   testWidgets(
     'setup event shows the introduction once without dropping its status',
     (t) async {
+      t.view.physicalSize = const Size(393, 852);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
       final signer = VaultController(CustodyObservationNative());
       final app = _IntroductionApp(
         signer,
@@ -211,7 +219,12 @@ void main() {
       app.completePublicSetupEvent();
       await t.pumpAndSettle();
       expect(intro, findsOneWidget);
-      await t.tapAt(const Offset(4, 300));
+      expect(
+        find.byKey(const ValueKey('home-introduction-cutout')),
+        findsOneWidget,
+      );
+      final dial = find.byKey(const ValueKey('vault.action.scan_request'));
+      await t.tapAt(t.getRect(dial).center);
       await t.pumpAndSettle();
       expect(intro, findsNothing);
       expect(
@@ -238,6 +251,82 @@ void main() {
       );
     },
   );
+  testWidgets('attention defers the introduction and focus cannot reach Home', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(393, 852);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final signer = VaultController(CustodyObservationNative());
+    final app = _IntroductionApp(
+      signer,
+      vaultService: MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      ),
+      passphraseService: PassphraseFake(),
+      networkService: RemovalNetworkService(),
+      accountDisplayNameStore: EditorStore(),
+      accountAvatarStore: MemoryAvatarStore(),
+    );
+    addTearDown(() {
+      app.dispose();
+      signer.dispose();
+    });
+    await app.refreshInventory();
+    final semantics = t.ensureSemantics();
+    try {
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
+      );
+      await t.pumpAndSettle();
+      app.completePublicSetupEvent();
+      app.recoveryMessage = AppMessage.phraseScreenshotExposure;
+      app.notifyListeners();
+      await t.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('home-introduction-dismiss')),
+        findsNothing,
+      );
+      expect(find.text('Recovery words may be exposed'), findsOneWidget);
+      app.recoveryMessage = null;
+      app.notifyListeners();
+      await t.pumpAndSettle();
+      final intro = find.byKey(const ValueKey('home-introduction-dismiss'));
+      expect(intro, findsOneWidget);
+      expect(t.getSemantics(intro).getSemanticsData().label, 'Close');
+      for (var i = 0; i < 8; i++) {
+        await t.sendKeyEvent(LogicalKeyboardKey.tab);
+        await t.pump();
+        final focus = FocusManager.instance.primaryFocus?.context;
+        if (focus != null) {
+          expect(focus.findAncestorWidgetOfExactType<HomeActionTile>(), isNull);
+          expect(focus.findAncestorWidgetOfExactType<HomeDialButton>(), isNull);
+        }
+      }
+      expect(
+        SystemChrome.latestStyle?.statusBarIconBrightness,
+        Brightness.light,
+      );
+      t.semantics.tap(
+        find.semantics.byPredicate(
+          (node) =>
+              node.label == 'Close' &&
+              node.getSemanticsData().hasAction(SemanticsAction.tap),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(intro, findsNothing);
+      expect(app.stage, AppStage.shell);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
   testWidgets('completion pulse changes the bar without repeating completion', (
     t,
   ) async {

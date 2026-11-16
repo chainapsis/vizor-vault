@@ -52,6 +52,7 @@ abstract final class VaultSemanticIds {
   static const connectionSettingsOpen = 'vault.connection_settings.open';
 
   static const homeConnectWallet = 'vault.home.connect_wallet';
+  static const homeDismissIntroduction = 'vault.home.dismiss_introduction';
   static const actionScanRequest = 'vault.action.scan_request';
   static const actionScanNextRequest = 'vault.action.scan_next_request';
   static const actionScanNewRequest = 'vault.action.scan_new_request';

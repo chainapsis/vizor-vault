@@ -47,8 +47,12 @@ class HomePresentation extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final showIntroduction =
+        firstRun && (guidance == null || guidance!.kind == 'setup-completed');
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+      value: showIntroduction || dark
+          ? SystemUiOverlayStyle.light
+          : SystemUiOverlayStyle.dark,
       child: ColoredBox(
         color: Theme.of(context).scaffoldBackgroundColor,
         child: LayoutBuilder(
@@ -56,7 +60,9 @@ class HomePresentation extends StatelessWidget {
             final width = math.min(360.0, bounds.maxWidth - 33);
             final scale = width / 360;
             final compactLayout = _compactHome(context);
-            final compact = compactLayout || guidance != null;
+            final compact =
+                compactLayout ||
+                (guidance != null && guidance!.kind != 'setup-completed');
             final dialSize = compact ? 190.0 : 254.0 * scale;
             final dialTop = compact
                 ? math.max(
@@ -239,82 +245,115 @@ class HomePresentation extends StatelessWidget {
             return Stack(
               fit: StackFit.expand,
               children: [
-                ExcludeSemantics(excluding: firstRun, child: content),
-                if (firstRun)
+                ExcludeFocus(
+                  excluding: showIntroduction,
+                  child: IgnorePointer(
+                    ignoring: showIntroduction,
+                    child: ExcludeSemantics(
+                      excluding: showIntroduction,
+                      child: content,
+                    ),
+                  ),
+                ),
+                if (showIntroduction)
                   BlockSemantics(
                     child: Semantics(
-                      label:
+                      key: const ValueKey('home-introduction-dismiss'),
+                      identifier: VaultSemanticIds.homeDismissIntroduction,
+                      label: ScreenCopy.close,
+                      value:
                           '${ScreenCopy.welcomeToVault}. ${ScreenCopy.firstScanGuidance}',
                       excludeSemantics: true,
                       button: true,
                       onTap: onDismissIntroduction,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: onDismissIntroduction,
-                        child: compact
-                            ? _CompactIntroduction(scan: scan)
-                            : Stack(
-                                children: [
-                                  Positioned.fill(
-                                    child: CustomPaint(
-                                      painter: _IntroductionScrim(dialRect),
-                                    ),
+                      child: FocusableActionDetector(
+                        autofocus: true,
+                        shortcuts: const {
+                          SingleActivator(LogicalKeyboardKey.enter):
+                              ActivateIntent(),
+                          SingleActivator(LogicalKeyboardKey.space):
+                              ActivateIntent(),
+                        },
+                        actions: {
+                          ActivateIntent: CallbackAction<ActivateIntent>(
+                            onInvoke: (_) {
+                              onDismissIntroduction?.call();
+                              return null;
+                            },
+                          ),
+                        },
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: onDismissIntroduction,
+                          child: compact
+                              ? _CompactIntroduction(scan: scan)
+                              : Stack(
+                                  key: const ValueKey(
+                                    'home-introduction-cutout',
                                   ),
-                                  Positioned(
-                                    top: math.max(
-                                      MediaQuery.paddingOf(context).top + 16,
-                                      dialRect.top - 91,
-                                    ),
-                                    left: 32,
-                                    right: 32,
-                                    child: Text(
-                                      ScreenCopy.welcomeToVault.replaceFirst(
-                                        ' to ',
-                                        '\nto ',
-                                      ),
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        fontFamily: VaultType.brandFamily,
-                                        fontSize: 30,
-                                        fontWeight: FontWeight.w400,
-                                        height: 32 / 30,
-                                        color: Colors.white,
+                                  children: [
+                                    Positioned.fill(
+                                      child: CustomPaint(
+                                        painter: _IntroductionScrim(dialRect),
                                       ),
                                     ),
-                                  ),
-                                  Positioned(
-                                    top: dialRect.bottom + 22,
-                                    left: bounds.maxWidth / 2,
-                                    height: compact ? 64 : 132,
-                                    width: 1,
-                                    child: const ColoredBox(
-                                      color: Color(0xFF858686),
+                                    Positioned(
+                                      top: math.max(
+                                        MediaQuery.paddingOf(context).top + 16,
+                                        dialRect.top - 91,
+                                      ),
+                                      left: 32,
+                                      right: 32,
+                                      child: Text(
+                                        ScreenCopy.welcomeToVault.replaceFirst(
+                                          ' to ',
+                                          '\nto ',
+                                        ),
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontFamily: VaultType.brandFamily,
+                                          fontSize: 30,
+                                          fontWeight: FontWeight.w400,
+                                          height: 32 / 30,
+                                          color: Colors.white,
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                  Positioned(
-                                    top:
-                                        dialRect.bottom + (compact ? 105 : 177),
-                                    left: 40,
-                                    right: 40,
-                                    child: const Center(
-                                      child: SizedBox(
-                                        width: 230,
-                                        child: Text(
-                                          ScreenCopy.firstScanGuidance,
-                                          textAlign: TextAlign.center,
-                                          style: TextStyle(
-                                            fontFamily: 'Geist',
-                                            fontSize: 18,
-                                            height: 22 / 18,
-                                            fontWeight: FontWeight.w500,
-                                            color: Colors.white,
+                                    Positioned(
+                                      top: dialRect.bottom + 22,
+                                      left: bounds.maxWidth / 2,
+                                      height: compact ? 64 : 132,
+                                      width: 1,
+                                      child: const ColoredBox(
+                                        color: Color(0xFF858686),
+                                      ),
+                                    ),
+                                    Positioned(
+                                      top:
+                                          dialRect.bottom +
+                                          (compact ? 105 : 177),
+                                      left: 40,
+                                      right: 40,
+                                      child: const Center(
+                                        child: SizedBox(
+                                          width: 230,
+                                          child: Text(
+                                            ScreenCopy.firstScanGuidance,
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              fontFamily: 'Geist',
+                                              fontSize: 18,
+                                              height: 22 / 18,
+                                              fontWeight: FontWeight.w500,
+                                              color: Colors.white,
+                                            ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                ],
-                              ),
+                                  ],
+                                ),
+                        ),
                       ),
                     ),
                   ),

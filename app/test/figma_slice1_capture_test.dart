@@ -178,6 +178,8 @@ void main() {
                   null,
                 ),
               );
+              if (scene == 'home-first-run')
+                app.recoveryMessage = AppMessage.setupCompleted;
               if (scene == 'home-exposure') {
                 app.recoveryMessage = AppMessage.phraseScreenshotExposure;
               }
