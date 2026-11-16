@@ -867,6 +867,40 @@ final class VaultTests: XCTestCase {
     }
   }
 
+  func testTorchUsesConfirmedHardwareStateAndTurnsOffOnPauseAndClose() throws {
+    var available = true, enabled = true
+    var writes: [Bool] = []
+    let control = IOSQrTorchSwitch()
+    control.bind(IOSQrTorchDevice(available: { available }, enabled: { enabled }, write: {
+      writes.append($0); enabled = $0
+    }))
+    XCTAssertEqual(writes, [false])
+    XCTAssertEqual(control.state?.enabled, false)
+    try control.setEnabled(true, current: { true })
+    XCTAssertEqual(control.state?.enabled, true)
+    control.turnOff()
+    XCTAssertEqual(control.state?.enabled, false)
+    XCTAssertThrowsError(try control.setEnabled(true, current: { false }))
+    XCTAssertEqual(writes, [false, true, false])
+    available = false
+    XCTAssertThrowsError(try control.setEnabled(true, current: { true }))
+    control.close()
+    XCTAssertEqual(writes.last, false)
+    XCTAssertNil(control.state)
+    XCTAssertThrowsError(try control.setEnabled(true, current: { true }))
+  }
+
+  func testTorchFailureDoesNotPublishAnOptimisticEnabledState() {
+    let control = IOSQrTorchSwitch()
+    control.bind(IOSQrTorchDevice(available: { true }, enabled: { false }, write: { _ in
+      throw IOSQrTorchSwitch.Failure.unavailable
+    }))
+    XCTAssertThrowsError(try control.setEnabled(true, current: { true }))
+    XCTAssertEqual(control.state?.enabled, false)
+    control.close()
+    XCTAssertNil(control.state)
+  }
+
   private final class FirstFramePreviewLayer: AVCaptureVideoPreviewLayer {
     private var rendering = false
     override var isPreviewing: Bool { rendering }
@@ -927,6 +961,52 @@ final class VaultTests: XCTestCase {
     let detached = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in preview.testSession == nil }, object: nil)
     wait(for: [detached], timeout: 8)
     onMain { layer.setRendering(false); layer.setRendering(true); XCTAssertEqual(events, 1); platform = nil }
+    _ = bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", arguments)
+  }
+
+  func testNativeCameraCloseRetiresFlashlightWithoutAnAppLifecycleChange() {
+    let admission = IOSRustAdmission(), keychain = SyntheticVaultKeychain()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain,
+      testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: FaultVaultSessions())
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testCameraAuthorized: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+    create(coordinator)
+    let arguments: [String: Any] = ["version": 1, "id": String(repeating: "ce", count: 32)]
+    let handle = (bridgeCall(messenger, "startVaultAddressScan", arguments) as! [String: Any])["handle"] as! String
+    let bound = expectation(description: "Torch bound to exact camera")
+    let available = expectation(description: "Native capability published")
+    let retired = expectation(description: "Native close clears toggle without lifecycle/dispose")
+    var enabled = false
+    var preview: IOSQrPreviewView!, platform: IOSQrCameraPlatformView!, layer: FirstFramePreviewLayer!
+    onMain {
+      layer = FirstFramePreviewLayer(); preview = IOSQrPreviewView(testPreviewLayer: layer)
+      messenger.outbound = { call in
+        guard call.method == "torchState", let value = call.arguments as? [String: Any] else { return }
+        XCTAssertEqual(value["viewId"] as? Int64, 92)
+        if value["available"] as? Bool == true { available.fulfill() }
+        else {
+          XCTAssertEqual(value["enabled"] as? Bool, false)
+          retired.fulfill()
+        }
+      }
+      platform = IOSQrCameraPlatformView(testPreview: preview, viewId: 92,
+        arguments: ["handle": handle], messenger: messenger, bridge: bridge)
+      platform.testBindTorchDevice(IOSQrTorchDevice(available: { true }, enabled: { enabled },
+        write: { enabled = $0 }), completion: { bound.fulfill() })
+    }
+    wait(for: [bound], timeout: 5)
+    onMain { layer.setRendering(true) }
+    wait(for: [available], timeout: 5)
+    // Native custody admission closes this camera without a Flutter lifecycle event.
+    onMain { NotificationCenter.default.post(name: NativeBridge.custodyAdmission, object: nil) }
+    wait(for: [retired], timeout: 5)
+    let detached = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in preview.testSession == nil }, object: nil)
+    wait(for: [detached], timeout: 8)
+    XCTAssertFalse(enabled)
+    onMain { platform = nil }
+    _ = bridgeCall(messenger, "cancelVaultAddressScan", arguments)
     _ = bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", arguments)
   }
 

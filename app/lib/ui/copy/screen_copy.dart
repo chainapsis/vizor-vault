@@ -330,6 +330,7 @@ abstract final class ScreenCopy {
   static const playQr = 'Play QR';
   static const next = 'Next';
   static const nextFrame = 'Next frame';
+  static const flashlight = 'Flashlight';
   static const qrCameraPreview = 'QR scanner camera preview';
   static const qrCameraHint = 'Keep the full QR code inside the camera frame.';
   static const cameraRequiresMobile = 'Camera requires Android or iOS.';

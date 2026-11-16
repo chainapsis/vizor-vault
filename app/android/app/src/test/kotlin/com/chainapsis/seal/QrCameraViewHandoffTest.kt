@@ -3,6 +3,13 @@ package com.chainapsis.seal
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.StandardMethodCodec
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraInfo
+import androidx.camera.core.CameraControl
+import androidx.camera.core.CameraState
+import androidx.camera.core.TorchState
+import com.google.common.util.concurrent.ListenableFuture
+import java.util.concurrent.TimeUnit
 import androidx.camera.view.PreviewView
 import androidx.lifecycle.MutableLiveData
 import android.os.Looper
@@ -33,8 +40,10 @@ class QrCameraViewHandoffTest {
         val messages = mutableListOf<MethodCall>()
         val channels = mutableListOf<String>()
         val publishedOnMain = mutableListOf<Boolean>()
+        var incoming: BinaryMessenger.BinaryMessageHandler? = null
         private val messenger = Proxy.newProxyInstance(BinaryMessenger::class.java.classLoader,
             arrayOf(BinaryMessenger::class.java)) { _, method, args ->
+            if (method.name == "setMessageHandler") incoming = args!![1] as? BinaryMessenger.BinaryMessageHandler
             if (method.name == "send") {
                 val bytes = (args!![1] as ByteBuffer).duplicate().apply { flip() }
                 messages.add(StandardMethodCodec.INSTANCE.decodeMethodCall(bytes))
@@ -88,6 +97,20 @@ class QrCameraViewHandoffTest {
             .apply { isAccessible = true }.set(activity, value)
         fun viewField(name: String, value: Any?) = QrCameraView::class.java.getDeclaredField(name)
             .apply { isAccessible = true }.set(view, value)
+        fun requestTorch(value: Any?): Any? {
+            val input = StandardMethodCodec.INSTANCE.encodeMethodCall(MethodCall("setTorch", value))
+            input.flip()
+            var response: Any? = "NO_REPLY"
+            incoming!!.onMessage(input) { buffer ->
+                val reply = buffer!!.duplicate().apply { flip() }
+                response = try { StandardMethodCodec.INSTANCE.decodeEnvelope(reply) }
+                    catch (error: io.flutter.plugin.common.FlutterException) { error.code }
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            return response
+        }
+        fun observeTorch() = QrCameraView::class.java.getDeclaredMethod("observeTorch")
+            .apply { isAccessible = true }.invoke(view)
         fun assertOneFrame() {
             assertEquals(listOf("firstVideoFrame"), messages.map { it.method })
             assertEquals(mapOf("version" to 1, "viewId" to 5), messages.single().arguments)
@@ -95,6 +118,88 @@ class QrCameraViewHandoffTest {
             assertEquals(listOf(true), publishedOnMain)
         }
         override fun close() { view.dispose(); endpoint.retire() }
+    }
+
+    private class TorchCamera(val hasFlash: Boolean = true) {
+        val writes = mutableListOf<Boolean>()
+        val state = MutableLiveData(TorchState.OFF)
+        val cameraState = MutableLiveData(CameraState.create(CameraState.Type.CLOSED))
+        val control = Proxy.newProxyInstance(CameraControl::class.java.classLoader,
+            arrayOf(CameraControl::class.java)) { _, method, args ->
+            if (method.name == "enableTorch") {
+                val enabled = args!![0] as Boolean
+                writes.add(enabled)
+                state.value = if (enabled) TorchState.ON else TorchState.OFF
+                object : ListenableFuture<Void?> {
+                    override fun addListener(task: Runnable, executor: Executor) = executor.execute(task)
+                    override fun cancel(interrupt: Boolean) = false
+                    override fun isCancelled() = false
+                    override fun isDone() = true
+                    override fun get(): Void? = null
+                    override fun get(timeout: Long, unit: TimeUnit): Void? = null
+                }
+            } else null
+        } as CameraControl
+        val info = Proxy.newProxyInstance(CameraInfo::class.java.classLoader,
+            arrayOf(CameraInfo::class.java)) { _, method, _ -> when (method.name) {
+                "hasFlashUnit" -> hasFlash
+                "getTorchState" -> state
+                "getCameraState" -> cameraState
+                else -> null
+            }
+        } as CameraInfo
+        val camera = Proxy.newProxyInstance(Camera::class.java.classLoader,
+            arrayOf(Camera::class.java)) { _, method, _ -> when (method.name) {
+                "getCameraInfo" -> info
+                "getCameraControl" -> control
+                else -> null
+            }
+        } as Camera
+    }
+
+    @Test fun torchDefaultsOffReportsHardwareStateAndSwitchesOffBeforeClose() {
+        PreviewFixture().use { f ->
+            val hardware = TorchCamera()
+            f.viewField("camera", hardware.camera)
+            f.observeTorch()
+            assertEquals(listOf(false), hardware.writes)
+            assertTrue(f.messages.isEmpty())
+            f.stream.value = PreviewView.StreamState.STREAMING
+            assertEquals(mapOf("version" to 1, "viewId" to 5, "available" to true,
+                "enabled" to false), f.messages.last().arguments)
+            assertNull(f.requestTorch(true))
+            assertEquals(TorchState.ON, hardware.state.value)
+            assertEquals(true, (f.messages.last().arguments as Map<*, *>)["enabled"])
+            assertEquals("invalid_argument", f.requestTorch(1))
+            assertTrue(f.record.ingressOpen)
+            f.view.closeForLifecycle()
+            assertEquals(false, hardware.writes.last())
+            assertEquals(TorchState.OFF, hardware.state.value)
+            assertFalse(hardware.state.hasObservers())
+            assertEquals("camera_inactive", f.requestTorch(true))
+            assertFalse(f.messages.any { it.method == "result" })
+        }
+    }
+
+    @Test fun torchWithoutAFlashOrAVisibleOwnerCannotTurnOn() {
+        PreviewFixture().use { f ->
+            val hardware = TorchCamera(false)
+            f.viewField("camera", hardware.camera)
+            f.observeTorch()
+            f.stream.value = PreviewView.StreamState.STREAMING
+            assertEquals(false, (f.messages.last().arguments as Map<*, *>)["available"])
+            assertEquals("torch_unavailable", f.requestTorch(true))
+            assertFalse(hardware.writes.contains(true))
+        }
+        PreviewFixture().use { f ->
+            val hardware = TorchCamera()
+            f.viewField("camera", hardware.camera)
+            f.observeTorch()
+            f.stream.value = PreviewView.StreamState.STREAMING
+            f.activityField("isForeground", false)
+            assertEquals("camera_inactive", f.requestTorch(true))
+            assertFalse(hardware.writes.contains(true))
+        }
     }
 
     @Test fun compatibleVisibleStreamPublishesOnlyTheExactMetadataOnce() {

@@ -217,8 +217,12 @@ completion timing, cancellation and approved status copy remain unchanged.
   text increases the card's content height and scrolls. Permission actions stay
   in the card; the single X keeps its existing cancellation action.
 - A visible40-point icon slot never reduces its hit area: Close is at least44,
-  and the future torch is at least48. Torch implementation waits for its
-  accessible-name approval. Native camera creation still waits for page entry;
+  and Flashlight is48, with a30-point glyph. **Flashlight** is its accessible
+  name with ordinary toggle semantics and no visible label. It is hidden until
+  the current native camera confirms availability, and only actual native torch
+  state selects it. Each camera starts off; pause/close requests off before
+  capture shutdown. No preference is stored.
+  Native camera creation still waits for page entry;
   its existing first-frame cover fades, never the platform view itself.
 - Supplied SVG bytes remain in app/assets/figma/source. Development-only resvg
   renders their filters into lossless1x/2x/3x WebP assets with a checked pixel/hash

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'vault_draft_asset.dart';
 
 import 'app_theme.dart';
+import 'qr_camera.dart';
 import 'copy/screen_copy.dart';
 import 'balanced_title.dart';
 import 'design_tokens.dart';
@@ -60,7 +61,13 @@ class SharedScanPresentation extends StatelessWidget {
   final Widget? trailing, bottomNavigationBar;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      QrCameraTorchHost(builder: _buildPresentation);
+
+  Widget _buildPresentation(
+    BuildContext context,
+    QrCameraTorchController torch,
+  ) {
     final backdrop = context
         .dependOnInheritedWidgetOfExactType<ScanCardBackdrop>();
     return Semantics(
@@ -124,6 +131,10 @@ class SharedScanPresentation extends StatelessWidget {
                                 completionVisual: completionVisual,
                                 title: title,
                                 extraActions: bottomNavigationBar,
+                                torchControl: _ScanTorchControl(
+                                  controller: torch,
+                                  enabled: cancelEnabled && !verifying,
+                                ),
                                 closeControl:
                                     trailing ??
                                     _ScanCloseControl(
@@ -173,6 +184,7 @@ class SharedScanViewport extends StatelessWidget {
     this.compactHeight = false,
     this.title = ScreenCopy.draftScanRequest,
     this.closeControl,
+    this.torchControl,
     this.extraActions,
   });
   final Widget camera;
@@ -184,7 +196,7 @@ class SharedScanViewport extends StatelessWidget {
   final VoidCallback? onProgressComplete;
   final ScanCompletionVisual? completionVisual;
   final double maxSide, maxHeight;
-  final Widget? closeControl, extraActions;
+  final Widget? closeControl, torchControl, extraActions;
   double? get effectiveProgress =>
       verifying || completionVisual?.received == true ? 1 : progress;
 
@@ -458,6 +470,8 @@ class SharedScanViewport extends StatelessWidget {
               ),
             ),
           ),
+          if (torchControl != null)
+            Positioned(top: controlsTop - 2, left: 28, child: torchControl!),
           if (closeControl != null)
             Positioned(
               top: controlsTop,
@@ -533,6 +547,49 @@ class _ScanCardCorners extends CustomPainter {
   @override
   bool shouldRepaint(_ScanCardCorners oldDelegate) =>
       window != oldDelegate.window || color != oldDelegate.color;
+}
+
+class _ScanTorchControl extends StatelessWidget {
+  const _ScanTorchControl({required this.controller, required this.enabled});
+  final QrCameraTorchController controller;
+  final bool enabled;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, _) {
+      if (!controller.available) return const SizedBox.shrink();
+      final action = enabled && !controller.busy ? controller.toggle : null;
+      return Semantics(
+        key: const ValueKey(VaultSemanticIds.scanFlashlight),
+        identifier: VaultSemanticIds.scanFlashlight,
+        label: ScreenCopy.flashlight,
+        button: true,
+        toggled: controller.enabled,
+        enabled: action != null,
+        onTap: action,
+        excludeSemantics: true,
+        child: Material(
+          type: MaterialType.transparency,
+          shape: const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: IconButton(
+            onPressed: action,
+            icon: Opacity(
+              opacity: action == null ? .38 : 1,
+              child: const VaultDraftAsset('icon-flashlight-on'),
+            ),
+            style: IconButton.styleFrom(
+              foregroundColor: Colors.white,
+              padding: EdgeInsets.zero,
+              minimumSize: const Size.square(48),
+              maximumSize: const Size.square(48),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 class _ScanCloseControl extends StatelessWidget {

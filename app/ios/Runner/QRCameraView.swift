@@ -605,6 +605,35 @@ private final class IOSQrCameraChannelRetirement {
   }
 }
 
+// All torch hardware access is serialized on the existing camera session queue.
+struct IOSQrTorchDevice {
+  let available: () -> Bool
+  let enabled: () -> Bool
+  let write: (Bool) throws -> Void
+}
+
+final class IOSQrTorchSwitch {
+  enum Failure: Error { case inactive, unavailable }
+  private var device: IOSQrTorchDevice?
+  var state: (available: Bool, enabled: Bool)? {
+    guard let device else { return nil }
+    let available = device.available()
+    return (available, available && device.enabled())
+  }
+  func bind(_ device: IOSQrTorchDevice) {
+    close()
+    self.device = device
+    turnOff()
+  }
+  func setEnabled(_ enabled: Bool, current: () -> Bool) throws {
+    guard current(), let device else { throw Failure.inactive }
+    guard !enabled || device.available() else { throw Failure.unavailable }
+    try device.write(enabled)
+  }
+  func turnOff() { try? device?.write(false) }
+  func close() { turnOff(); device = nil }
+}
+
 final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
   AVCaptureMetadataOutputObjectsDelegate
 {
@@ -623,6 +652,9 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
   private let sessionQueue = DispatchQueue(label: "com.chainapsis.seal.qr-camera.session")
   private let metadataQueue = DispatchQueue(label: "com.chainapsis.seal.qr-camera.metadata")
   private let captureSession = AVCaptureSession()
+  private let torchSwitch = IOSQrTorchSwitch()
+  private var torchObservations: [NSKeyValueObservation] = []
+  private var lastTorchState: [String: Bool]?
   private let metadataOutput = AVCaptureMetadataOutput()
   private let frameAdmission = IOSQrFrameAdmission()
   private let captureLifecycle = IOSQrCaptureLifecycle()
@@ -901,6 +933,11 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     let owner = bridge; let admission = cameraAdmission
     if Thread.isMainThread { preview.conceal() }
     else { DispatchQueue.main.async { preview.conceal() } }
+    let torch = torchSwitch, torchTokens = torchObservations
+    sessionQueue.async {
+      torchTokens.forEach { $0.invalidate() }
+      torch.close()
+    }
     IOSCameraShutdown.stop(on: sessionQueue, use: nil,
       isRunning: { session.isRunning }, stopRunning: session.stopRunning) {
         metadataQueue.async {
@@ -934,6 +971,13 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     coordinator.receive(fragment)
   }
 
+  func testBindTorchDevice(_ device: IOSQrTorchDevice, completion: @escaping () -> Void) {
+    sessionQueue.async { [weak self] in
+      self?.torchSwitch.bind(device)
+      DispatchQueue.main.async(execute: completion)
+    }
+  }
+
   func testEnqueueMetadataWork(_ work: @escaping () -> Void) {
     metadataQueue.async(execute: DispatchWorkItem(block: work))
   }
@@ -962,10 +1006,79 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     publishedFirstVideoFrame = true
     previewView.stopObservingFirstVideoFrame()
     channel.invokeMethod("firstVideoFrame", arguments: ["version": 1, "viewId": viewId])
+    refreshTorchState()
+  }
+
+  private func canUseTorch() -> Bool {
+    precondition(Thread.isMainThread)
+    guard publishedFirstVideoFrame, !firstVideoFrameRetired, !sourceFenced,
+          captureLifecycle.canReceive(), let admission = cameraAdmission,
+          bridge.isCameraPresentationCurrent(admission) else { return false }
+    if let record = captureRecord {
+      return !record.isClosing && !record.hasFault
+        && record.currentConsumer.handle == admission.handle
+    }
+    return !unifiedCaptureOrigin
+  }
+
+  private func refreshTorchState() {
+    sessionQueue.async { [weak self] in
+      guard let self, let state = self.torchSwitch.state else { return }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.canUseTorch() else { return }
+        let value = ["available": state.available, "enabled": state.enabled]
+        guard self.lastTorchState != value else { return }
+        self.lastTorchState = value
+        self.channel?.invokeMethod("torchState", arguments: ["version": 1,
+          "viewId": self.viewId, "available": state.available, "enabled": state.enabled])
+      }
+    }
+  }
+
+  private func setTorch(_ argument: Any?, result: @escaping FlutterResult) {
+    guard let value = argument as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else {
+      result(FlutterError(code: "invalid_argument", message: "setTorch takes a boolean.", details: nil))
+      return
+    }
+    guard canUseTorch() else {
+      result(FlutterError(code: "camera_inactive", message: nil, details: nil)); return
+    }
+    let record = captureRecord
+    sessionQueue.async { [weak self] in
+      guard let self else {
+        DispatchQueue.main.async { result(FlutterError(code: "camera_inactive", message: nil, details: nil)) }
+        return
+      }
+      let replyError: FlutterError?
+      do {
+        try self.torchSwitch.setEnabled(value.boolValue, current: {
+          self.captureLifecycle.canReceive() && record?.isClosing != true
+        })
+        replyError = nil
+      } catch IOSQrTorchSwitch.Failure.inactive {
+        replyError = FlutterError(code: "camera_inactive", message: nil, details: nil)
+      } catch {
+        replyError = FlutterError(code: "torch_unavailable", message: nil, details: nil)
+      }
+      self.refreshTorchState()
+      DispatchQueue.main.async { result(replyError) }
+    }
+  }
+
+  private func closeTorch() {
+    torchObservations.forEach { $0.invalidate() }
+    torchObservations.removeAll()
+    torchSwitch.close()
   }
 
   private func retireFirstVideoFrame() {
     precondition(Thread.isMainThread)
+    // A native-only close need not produce a Flutter lifecycle/dispose event.
+    if lastTorchState != nil {
+      lastTorchState = nil
+      channel?.invokeMethod("torchState", arguments: ["version": 1, "viewId": viewId,
+        "available": false, "enabled": false])
+    }
     firstVideoFrameRetired = true
     previewView.stopObservingFirstVideoFrame()
   }
@@ -1184,6 +1297,10 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     result: @escaping FlutterResult
   ) {
     dispatchPrecondition(condition: .onQueue(.main))
+    if call.method == "setTorch" {
+      setTorch(call.arguments, result: result)
+      return
+    }
     guard call.method == "start" || call.method == "stop" else {
       result(FlutterMethodNotImplemented)
       return
@@ -1243,9 +1360,13 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
   private func pauseUnifiedCapture() {
     dispatchPrecondition(condition: .onQueue(.main))
     guard cameraAdmission?.purpose == .unified, captureLifecycle.pause() else { return }
+    lastTorchState = nil
     metadataOutput.setMetadataObjectsDelegate(nil, queue: nil)
     let session = captureSession
-    sessionQueue.async { if session.isRunning { session.stopRunning() } }
+    sessionQueue.async { [self] in
+      torchSwitch.turnOff()
+      if session.isRunning { session.stopRunning() }
+    }
   }
 
   private func resumeUnifiedCapture() {
@@ -1260,6 +1381,7 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       output.setMetadataObjectsDelegate(self.metadataProxy ?? self, queue: queue)
       if !session.isRunning { session.startRunning() }
       if self.captureLifecycle.isClosed(), session.isRunning { session.stopRunning() }
+      self.refreshTorchState()
     }
   }
 
@@ -1292,6 +1414,20 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
         return
       }
 
+      self.torchSwitch.bind(IOSQrTorchDevice(
+        available: { device.hasTorch && device.isTorchAvailable },
+        enabled: { device.isTorchActive },
+        write: { enabled in
+          guard device.hasTorch else { return }
+          try device.lockForConfiguration()
+          defer { device.unlockForConfiguration() }
+          if enabled { try device.setTorchModeOn(level: AVCaptureDevice.maxAvailableTorchLevel) }
+          else { device.torchMode = .off }
+        }))
+      self.torchObservations = [
+        device.observe(\.isTorchAvailable, options: [.new]) { [weak self] _, _ in self?.refreshTorchState() },
+        device.observe(\.isTorchActive, options: [.new]) { [weak self] _, _ in self?.refreshTorchState() }
+      ]
       self.captureSession.beginConfiguration()
       var configurationCommitted = false
       defer {
@@ -1409,6 +1545,7 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       let session = captureSession
       let output = metadataOutput
       sessionQueue.async { [self] in
+        closeTorch()
         output.setMetadataObjectsDelegate(nil, queue: nil)
         guard record.mark(.configurationSealed, capture: record.identity) else {
           failCaptureCleanup(record); return
@@ -1503,6 +1640,11 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     let use = cameraUse; cameraUse = nil
     let preview = previewView; let metadataQueue = metadataQueue
     let owner = bridge; let admission = cameraAdmission
+    let torch = torchSwitch, torchTokens = torchObservations
+    sessionQueue.async {
+      torchTokens.forEach { $0.invalidate() }
+      torch.close()
+    }
     IOSCameraShutdown.stop(on: sessionQueue, use: nil,
       isRunning: { session.isRunning }, stopRunning: session.stopRunning) {
         metadataQueue.async {

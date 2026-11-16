@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:flutter/services.dart';
 
@@ -12,6 +13,111 @@ import 'design_tokens.dart';
 
 typedef CameraResult = void Function(Map<String, dynamic> response);
 typedef CameraBuilder = Widget Function(String handle, CameraResult onResult);
+
+/// Ephemeral control state for one mounted native camera; never a preference.
+class QrCameraTorchController extends ChangeNotifier {
+  Object? _owner;
+  Future<void> Function(bool)? _write;
+  bool _available = false, _enabled = false, _busy = false;
+  bool _disposed = false, _notificationPending = false;
+  bool get available => _available;
+  bool get enabled => _enabled;
+  bool get busy => _busy;
+
+  void _notify() {
+    if (_disposed) return;
+    if (WidgetsBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      if (_notificationPending) return;
+      _notificationPending = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _notificationPending = false;
+        if (!_disposed) notifyListeners();
+      });
+    } else {
+      notifyListeners();
+    }
+  }
+
+  void _attach(Object owner, Future<void> Function(bool) write) {
+    if (_disposed) return;
+    _owner = owner;
+    _write = write;
+    _available = _enabled = _busy = false;
+    _notify();
+  }
+
+  void _observe(Object owner, bool available, bool enabled) {
+    if (_disposed || !identical(_owner, owner)) return;
+    _available = available;
+    _enabled = enabled;
+    _notify();
+  }
+
+  void _detach(Object owner) {
+    if (!identical(_owner, owner)) return;
+    _owner = null;
+    _write = null;
+    _available = _enabled = _busy = false;
+    _notify();
+  }
+
+  Future<void> toggle() async {
+    final write = _write;
+    if (_disposed || !_available || _busy || write == null) return;
+    final owner = _owner;
+    _busy = true;
+    _notify();
+    try {
+      await write(!_enabled);
+    } catch (_) {
+      // Hardware rejection does not become a QR/decode failure. Only native
+      // torch-state events change the selected state.
+    } finally {
+      if (!_disposed && identical(_owner, owner)) {
+        _busy = false;
+        _notify();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _owner = null;
+    _write = null;
+    super.dispose();
+  }
+}
+
+class QrCameraTorchHost extends StatefulWidget {
+  const QrCameraTorchHost({super.key, required this.builder});
+  final Widget Function(BuildContext, QrCameraTorchController) builder;
+  @override
+  State<QrCameraTorchHost> createState() => _QrCameraTorchHostState();
+}
+
+class _QrCameraTorchHostState extends State<QrCameraTorchHost> {
+  final controller = QrCameraTorchController();
+  @override
+  Widget build(BuildContext context) => _QrCameraTorchScope(
+    controller: controller,
+    child: widget.builder(context, controller),
+  );
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+}
+
+class _QrCameraTorchScope extends InheritedWidget {
+  const _QrCameraTorchScope({required this.controller, required super.child});
+  final QrCameraTorchController controller;
+  @override
+  bool updateShouldNotify(_QrCameraTorchScope oldWidget) =>
+      controller != oldWidget.controller;
+}
 
 class QrCameraSurface extends StatelessWidget {
   const QrCameraSurface({
@@ -74,6 +180,8 @@ class QrCamera extends StatefulWidget {
 class _QrCameraState extends State<QrCamera>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   MethodChannel? _channel;
+  QrCameraTorchController? _torch;
+  Object? _torchOwner;
   late final AnimationController _previewCover;
   int _viewEpoch = 0;
   bool _firstFrameSeen = false;
@@ -108,6 +216,8 @@ class _QrCameraState extends State<QrCamera>
       _revealFirstFrame();
       return;
     }
+    final owner = _torchOwner;
+    if (owner != null) _torch?._observe(owner, false, false);
     // Native unified capture pauses across a transient inactive interval. Keep
     // its rendering fact, but never reveal while inactive or after background.
     if (state != AppLifecycleState.inactive) _presentationClosed = true;
@@ -133,6 +243,26 @@ class _QrCameraState extends State<QrCamera>
     final channel = MethodChannel('com.chainapsis.seal/qr-camera/$id');
     final epoch = ++_viewEpoch;
     _channel = channel;
+    final priorOwner = _torchOwner;
+    if (priorOwner != null) _torch?._detach(priorOwner);
+    final torch = context
+        .getInheritedWidgetOfExactType<_QrCameraTorchScope>()
+        ?.controller;
+    final torchOwner = Object();
+    _torch = torch;
+    _torchOwner = torchOwner;
+    torch?._attach(torchOwner, (enabled) async {
+      if (!mounted ||
+          _presentationClosed ||
+          !_foreground ||
+          epoch != _viewEpoch ||
+          !identical(_channel, channel)) {
+        return;
+      }
+      await channel
+          .invokeMethod<void>('setTorch', enabled)
+          .timeout(const Duration(seconds: 10));
+    });
     _firstFrameSeen = false;
     _firstFramePresented = false;
     _previewCover.value = 1;
@@ -154,6 +284,29 @@ class _QrCameraState extends State<QrCamera>
         }
         _firstFrameSeen = true;
         _revealFirstFrame();
+        return;
+      }
+      if (call.method == 'torchState') {
+        final value = call.arguments;
+        if (_presentationClosed ||
+            epoch != _viewEpoch ||
+            !identical(_channel, channel) ||
+            value is! Map ||
+            value.length != 4 ||
+            value['version'] is! int ||
+            value['version'] != 1 ||
+            value['viewId'] is! int ||
+            value['viewId'] != id ||
+            value['available'] is! bool ||
+            value['enabled'] is! bool ||
+            value['available'] == false && value['enabled'] == true) {
+          return;
+        }
+        torch?._observe(
+          torchOwner,
+          _foreground && value['available'] == true,
+          _foreground && value['enabled'] == true,
+        );
         return;
       }
       if (call.method != 'result') return;
@@ -178,6 +331,10 @@ class _QrCameraState extends State<QrCamera>
   void dispose() {
     _presentationClosed = true;
     _viewEpoch++;
+    final owner = _torchOwner;
+    if (owner != null) _torch?._detach(owner);
+    _torch = null;
+    _torchOwner = null;
     WidgetsBinding.instance.removeObserver(this);
     final channel = _channel;
     if (channel != null) {

@@ -15,6 +15,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraState
+import androidx.camera.core.TorchState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
@@ -86,6 +87,8 @@ internal class QrCameraView(
     private val analyzing = AtomicBoolean(false)
     private var cameraProvider: ProcessCameraProvider? = null
     private var camera: Camera? = null
+    private var torchObserver: Observer<Int>? = null
+    private var lastTorchState: Pair<Boolean, Boolean>? = null
     private var addressOpenObserver: AutoCloseable? = null
     private var addressCameraOpened = false
     private var preview: Preview? = null
@@ -113,6 +116,7 @@ internal class QrCameraView(
                         }
                     }
                 }
+                "setTorch" -> setTorch(call.arguments, result)
                 STOP_METHOD -> {
                     if (call.arguments != null) {
                         result.error("invalid_argument", "stop takes no arguments.", null)
@@ -185,6 +189,7 @@ internal class QrCameraView(
             cameraProvider = provider; preview = localPreview; analysis = localAnalysis
             unifiedBindingAttempted = true
             camera = provider.bindToLifecycle(activity, CameraSelector.DEFAULT_BACK_CAMERA, localPreview, localAnalysis)
+            observeTorch()
             if (admission.purpose == CameraPurpose.RECEIVE_ADDRESS) {
                 val state = camera!!.cameraInfo.cameraState
                 val observer = CaptureOpenedObserver(this)
@@ -246,6 +251,80 @@ internal class QrCameraView(
             firstVideoFrameObserved = false
         }
         removePreviewObserver()
+        publishTorchState()
+    }
+
+    private fun canUseTorch(): Boolean {
+        val record = captureRecord ?: return false
+        val physical = admission ?: return false
+        return !closed && !disposed && firstVideoFrameSent &&
+            activity.canPublishCameraPreview(record, physical, viewId, presentationConsumerEpoch)
+    }
+
+    private fun observeTorch() {
+        val bound = camera ?: return
+        // CameraX owns the flash for this bound camera; no separate camera is opened.
+        try { bound.cameraControl.enableTorch(false) } catch (_: Exception) { }
+        val recipient = WeakReference(this)
+        val observer = Observer<Int> { recipient.get()?.publishTorchState() }
+        torchObserver = observer
+        bound.cameraInfo.torchState.observeForever(observer)
+    }
+
+    private fun publishTorchState() {
+        if (!canUseTorch()) return
+        val bound = camera ?: return
+        val available = bound.cameraInfo.hasFlashUnit()
+        val enabled = available && bound.cameraInfo.torchState.value == TorchState.ON
+        val state = available to enabled
+        if (lastTorchState == state) return
+        lastTorchState = state
+        try {
+            channel.invokeMethod("torchState", mapOf("version" to 1, "viewId" to viewId,
+                "available" to available, "enabled" to enabled))
+        } catch (_: Exception) { lastTorchState = null }
+    }
+
+    private fun setTorch(argument: Any?, result: MethodChannel.Result) {
+        if (argument !is Boolean) {
+            result.error("invalid_argument", "setTorch takes a boolean.", null)
+            return
+        }
+        val bound = camera
+        if (!canUseTorch() || bound == null) {
+            result.error("camera_inactive", null, null)
+            return
+        }
+        if (!bound.cameraInfo.hasFlashUnit()) {
+            result.error("torch_unavailable", null, null)
+            return
+        }
+        try {
+            val change = bound.cameraControl.enableTorch(argument)
+            val recipient = WeakReference(this)
+            change.addListener({
+                try {
+                    change.get()
+                    recipient.get()?.publishTorchState()
+                    result.success(null)
+                } catch (_: Exception) { result.error("torch_unavailable", null, null) }
+            }, ContextCompat.getMainExecutor(activity))
+        } catch (_: Exception) { result.error("torch_unavailable", null, null) }
+    }
+
+    private fun closeTorch() {
+        val bound = camera ?: return
+        torchObserver?.let { bound.cameraInfo.torchState.removeObserver(it) }
+        torchObserver = null
+        // Request OFF before unbinding; CameraX also turns the torch off on unbind.
+        try { bound.cameraControl.enableTorch(false) } catch (_: Exception) { }
+        if (lastTorchState != null && !disposed) {
+            try {
+                channel.invokeMethod("torchState", mapOf("version" to 1, "viewId" to viewId,
+                    "available" to false, "enabled" to false))
+            } catch (_: Exception) { /* Torch metadata never blocks capture cleanup. */ }
+        }
+        lastTorchState = null
     }
 
     private fun removePreviewObserver() {
@@ -524,6 +603,7 @@ internal class QrCameraView(
     internal fun stopCaptureOnMain(record: ScanCaptureRecord) {
         if (record !== captureRecord || closed) return
         closed = true
+        closeTorch()
         removePreviewObserver()
         callbackManager.withdrawWaiter(this)
         previewView.visibility = View.INVISIBLE

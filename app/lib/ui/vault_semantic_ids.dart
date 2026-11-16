@@ -12,6 +12,7 @@ abstract final class VaultSemanticIds {
   static const screenAddressScan = 'vault.screen.address_scan';
   static const screenRetirement = 'vault.screen.retirement';
   static const screenRecovery = 'vault.screen.recovery';
+  static const scanFlashlight = 'vault.scan.flashlight';
   static const screenRequestScan = 'vault.screen.request_scan';
   static const screenAccountExport = 'vault.screen.account_export';
   static const screenPhrase = 'vault.screen.phrase';
