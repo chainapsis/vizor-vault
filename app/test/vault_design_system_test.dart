@@ -151,7 +151,7 @@ void main() {
     expect(
       manifest.listAssets(),
       containsAll([
-        'assets/artwork/welcome-seal.webp',
+        'assets/figma/welcome-logo.webp',
         'assets/marks/vault-seal.webp',
       ]),
     );
@@ -160,6 +160,14 @@ void main() {
         (asset) => asset.startsWith('assets/artwork/home'),
       ),
       isEmpty,
+    );
+    expect(
+      manifest.listAssets(),
+      isNot(contains('assets/artwork/welcome-seal.webp')),
+    );
+    expect(
+      manifest.listAssets(),
+      isNot(contains('assets/figma/manifest.json')),
     );
     final font = await rootBundle.load('assets/fonts/YoungSerif-Regular.ttf');
     expect(font.getUint32(0), 0x00010000);

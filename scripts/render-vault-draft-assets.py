@@ -13,7 +13,7 @@ import os
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
-from PIL import Image
+from PIL import Image, __version__ as pillow_version
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'app/assets/figma'
@@ -24,6 +24,8 @@ def sha(data):
 
 
 def main():
+    if pillow_version != '11.3.0':
+        raise SystemExit(f'Unexpected Pillow version: {pillow_version}')
     python = os.environ.get('VAULT_RESVG_PYTHON', sys.executable)
     version = subprocess.check_output([python, '-c',
         'import resvg_py; print(resvg_py.__version__, resvg_py.__resvg_version__)'], text=True).strip()
@@ -49,7 +51,7 @@ def main():
                 file=str(destination.relative_to(ASSETS)), sha256=sha(destination.read_bytes()),
                 rgba_sha256=sha(image.tobytes())))
         entries.append(entry)
-    (ASSETS / 'manifest.json').write_text(json.dumps(dict(renderer='resvg-py '+version,
+    (ROOT / 'design/figma-ui/manifest.json').write_text(json.dumps(dict(renderer='resvg-py '+version,
         entries=entries), indent=2) + '\n')
     print(f'Rendered {len(entries)} unchanged SVG sources at 1x, 2x and 3x; lossless pixels verified.')
 

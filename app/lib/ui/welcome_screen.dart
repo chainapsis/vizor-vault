@@ -83,7 +83,10 @@ class WelcomeScreen extends StatelessWidget {
                 final headingHeight = heading.height;
                 heading.dispose();
                 final brand = TextPainter(
-                  text: const TextSpan(text: 'Vault', style: _brandStyle),
+                  text: TextSpan(
+                    text: ScreenCopy.productNameSecond.trim(),
+                    style: _brandStyle,
+                  ),
                   textDirection: Directionality.of(context),
                   textScaler: scaler,
                 )..layout();
@@ -162,10 +165,12 @@ class WelcomeScreen extends StatelessWidget {
                                             ),
                                           ),
                                         ),
-                                        const Padding(
-                                          padding: EdgeInsets.only(top: 4.4),
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 4.4,
+                                          ),
                                           child: Text(
-                                            'Vault',
+                                            ScreenCopy.productNameSecond.trim(),
                                             style: _brandStyle,
                                           ),
                                         ),

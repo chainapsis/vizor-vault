@@ -8,8 +8,8 @@ The app's own account avatars remain dynamic; no sample profile/camera picture
 from the design is shipped.
 
 The development-only `scripts/render-vault-draft-assets.py` uses resvg-py
-0.3.2 (resvg 0.46.0) to render the SVG filters, then Pillow 11.3.0 for lossless
-WebP. There is no runtime SVG or network dependency. `manifest.json` records
+0.3.2 (resvg 0.46.0), checked before rendering, to render the SVG filters, then Pillow 11.3.0 for lossless
+WebP, checked before rendering. There is no runtime SVG or network dependency. `design/figma-ui/manifest.json` records
 source hashes, logical dimensions, variant sizes, file and decoded RGBA hashes.
 PNG-to-WebP decoded pixels are checked on every generation. Flutter selects
 1x, 2x or 3x, while `VaultDraftAsset` keeps the source's logical dimensions.
@@ -25,3 +25,8 @@ The exact private Figma file and licensed supplied exports are the source of
 these assets. No external project code or copy was imported. The bundled Young
 Serif Regular remains the approved substitute for the draft's unavailable
 Medium; no font was added.
+
+The manifest is development evidence only and is not bundled at runtime. The
+asset bundle test excludes retired artwork and this manifest. Run the Python
+integrity check above with every asset change; it checks all sources, file hashes
+and decoded pixels rather than trusting the generator receipt.

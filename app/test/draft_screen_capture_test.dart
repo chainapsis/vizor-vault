@@ -99,7 +99,9 @@ void main() {
           'scan-progress',
           'scan-permission',
         ]) {
-          testWidgets('slice1 capture $scene ${viewport.name}', (t) async {
+          testWidgets('draft screen capture $scene ${viewport.name}', (
+            t,
+          ) async {
             final previousShadows = debugDisableShadows;
             debugDisableShadows = false;
             try {

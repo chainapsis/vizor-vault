@@ -30,7 +30,6 @@ abstract final class ScreenCopy {
   static String approvingTransactions(int count) =>
       'Approving $count transactions';
   static const enterWalletPasscode = 'Enter this wallet’s passcode';
-  static const yourZcashUnderSeal = 'Your Zcash, under seal.';
   static const thisPhone = 'This phone';
   static const supportedNetworkUpgrade = 'Supported network upgrade';
   static const recoveryWordsConsent =

@@ -8,7 +8,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 assets = ROOT / 'app/assets/figma'
-manifest = json.loads((assets / 'manifest.json').read_text())
+manifest = json.loads((ROOT / 'design/figma-ui/manifest.json').read_text())
 assert manifest['renderer'] == 'resvg-py 0.3.2 0.46.0'
 expected = {'welcome-logo', 'home-dial-ticks', 'home-dial-ring', 'icon-qr',
             'icon-cog', 'icon-link', 'icon-shield-outline', 'icon-cross'}

@@ -21,7 +21,6 @@ flutter:
   assets:
     - assets/figma/
     - assets/marks/vault-seal.webp
-    - assets/artwork/welcome-seal.webp
     - assets/fonts/YoungSerif-OFL.txt
     - assets/artwork/welcome-paper.webp
     - assets/artwork/welcome-night.webp
