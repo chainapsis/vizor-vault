@@ -8157,70 +8157,81 @@ mod tests {
 
     #[test]
     fn retained_base_fixtures_complete_with_exact_native_review_facts() {
-        let mut cases = vec![
-            RetainedRoundCase::Ordinary,
-            RetainedRoundCase::SelfPayment,
-            RetainedRoundCase::MaximumNoChange,
-            RetainedRoundCase::OrdinaryTransparentInput,
-            RetainedRoundCase::EphemeralRefundShielding,
-            RetainedRoundCase::LinkedTransparentParent,
-        ];
-        if crate::selected_network() == NetworkId::Testnet {
-            cases.push(RetainedRoundCase::LinkedShieldedParent);
-        }
-        for case in cases {
-            let _guard = crate::lock_process_owner_for_test();
-            let selection = install_base_selection();
-            let fixture = retained_round_fixture(case);
-            assert!(!fixture.label.is_empty());
-            assert_eq!(fixture.network, crate::selected_network());
-            assert_eq!(
-                fixture.account.account_commitment,
-                selection.account_commitment
-            );
-            assert_eq!(
-                selection.material.protected_payload().unwrap().as_slice(),
-                selection.payload.as_slice()
-            );
-            let begun = prepare_round_zero(
-                fixture.request,
-                SpendPolicyV2::provisional(crate::selected_network()),
-                limits(),
-            )
-            .unwrap();
-            let snapshot = review(begun.review()).unwrap();
-            assert_eq!(snapshot.fee_zat(), fixture.fee_zat);
-            assert_eq!(snapshot.total_leaving_zat(), fixture.total_leaving_zat);
-            if let Some(expected) = fixture.pools {
-                assert_eq!(snapshot.pools().len(), expected.len());
-                for (actual, expected) in snapshot.pools().iter().zip(expected) {
-                    assert_eq!(actual.pool(), expected.pool);
-                    assert_eq!(actual.input_zat(), expected.input_zat);
-                    assert_eq!(actual.owned_output_zat(), expected.owned_output_zat);
-                    assert_eq!(actual.external_output_zat(), expected.external_output_zat);
-                    assert_eq!(actual.net_zat(), expected.net_zat);
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let mut cases = vec![
+                RetainedRoundCase::Ordinary,
+                RetainedRoundCase::SelfPayment,
+                RetainedRoundCase::MaximumNoChange,
+                RetainedRoundCase::OrdinaryTransparentInput,
+                RetainedRoundCase::EphemeralRefundShielding,
+                RetainedRoundCase::LinkedTransparentParent,
+            ];
+            if network == NetworkId::Testnet {
+                cases.push(RetainedRoundCase::LinkedShieldedParent);
+            }
+            for case in cases {
+                let _guard = crate::lock_process_owner_for_test();
+                // Choose the fixture network only after the shared owner was reset.
+                let selection = if network == NetworkId::Testnet {
+                    install_one_time_testnet_selection()
+                } else {
+                    install_base_selection()
+                };
+                assert_eq!(crate::selected_network(), network);
+                let selected = crate::viewing_api::snapshot().unwrap();
+                let account_commitment = selected
+                    .identity
+                    .signing_account()
+                    .account_context()
+                    .account_commitment();
+                let fixture = retained_round_fixture(case);
+                assert!(!fixture.label.is_empty());
+                assert_eq!(fixture.network, crate::selected_network());
+                assert_eq!(fixture.account.account_commitment, account_commitment);
+                assert_eq!(
+                    selection.material.protected_payload().unwrap().as_slice(),
+                    selection.payload.as_slice()
+                );
+                let begun = prepare_round_zero(
+                    fixture.request,
+                    SpendPolicyV2::provisional(crate::selected_network()),
+                    limits(),
+                )
+                .unwrap();
+                let snapshot = review(begun.review()).unwrap();
+                assert_eq!(snapshot.fee_zat(), fixture.fee_zat);
+                assert_eq!(snapshot.total_leaving_zat(), fixture.total_leaving_zat);
+                if let Some(expected) = fixture.pools {
+                    assert_eq!(snapshot.pools().len(), expected.len());
+                    for (actual, expected) in snapshot.pools().iter().zip(expected) {
+                        assert_eq!(actual.pool(), expected.pool);
+                        assert_eq!(actual.input_zat(), expected.input_zat);
+                        assert_eq!(actual.owned_output_zat(), expected.owned_output_zat);
+                        assert_eq!(actual.external_output_zat(), expected.external_output_zat);
+                        assert_eq!(actual.net_zat(), expected.net_zat);
+                    }
                 }
+                if let Some(expected) = fixture.intermediate {
+                    assert_eq!(snapshot.verified_intermediates().len(), 1);
+                    let actual = snapshot.verified_intermediates()[0];
+                    assert_eq!(actual.parent_ordinal(), expected.parent_ordinal);
+                    assert_eq!(actual.pool(), expected.pool);
+                    assert_eq!(actual.action_index(), expected.action_index);
+                    assert_eq!(actual.value_zat(), expected.value_zat);
+                } else {
+                    assert!(snapshot.verified_intermediates().is_empty());
+                }
+                let binding = snapshot.review_binding();
+                drop(snapshot);
+                let response = finish(
+                    approve(begun.review(), binding).unwrap().lease,
+                    selection.payload.as_slice(),
+                )
+                .unwrap()
+                .response;
+                assert!(!redisplay(response).unwrap().metadata().is_empty());
+                terminal_cancel(begun.terminal_cancel()).unwrap();
             }
-            if let Some(expected) = fixture.intermediate {
-                assert_eq!(snapshot.verified_intermediates().len(), 1);
-                let actual = snapshot.verified_intermediates()[0];
-                assert_eq!(actual.parent_ordinal(), expected.parent_ordinal);
-                assert_eq!(actual.pool(), expected.pool);
-                assert_eq!(actual.action_index(), expected.action_index);
-                assert_eq!(actual.value_zat(), expected.value_zat);
-            } else {
-                assert!(snapshot.verified_intermediates().is_empty());
-            }
-            let binding = snapshot.review_binding();
-            drop(snapshot);
-            let response = finish(
-                approve(begun.review(), binding).unwrap().lease,
-                selection.payload.as_slice(),
-            )
-            .unwrap()
-            .response;
-            assert!(!redisplay(response).unwrap().metadata().is_empty());
-            terminal_cancel(begun.terminal_cancel()).unwrap();
         }
     }
 
