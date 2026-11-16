@@ -194,7 +194,7 @@ void main() {
                 painter.dispose();
                 expect(record['messageLines'], 2);
                 final action = find.text('Recovery words may be exposed');
-                expect(action, findsOneWidget);
+                expect(action.hitTestable(), findsOneWidget);
                 expect(
                   t.getRect(action).bottom,
                   lessThanOrEqualTo(cardRect!.bottom),

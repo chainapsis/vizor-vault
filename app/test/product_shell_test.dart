@@ -718,8 +718,6 @@ void main() {
     expect(find.text(signerNetworkState.signerNetworkLabel), findsOneWidget);
     expect(find.text('Create wallet'), findsNothing);
     expect(find.text('New Vault'), findsNothing);
-    await tester.ensureVisible(vaultControl(VaultSemanticIds.settingsEntry));
-    await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
     await tester.pumpAndSettle();
     expect(find.text('Security'), findsNothing);
@@ -1107,6 +1105,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(
+      vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
+      findsOneWidget,
+    );
     expect(find.bySemanticsLabel(RegExp('Scan request')), findsOneWidget);
     expect(find.byType(HomeDialButton), findsOneWidget);
     expect(find.byType(HomeScreen), findsOneWidget);
@@ -1117,8 +1119,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Scan Request').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
-    await tester.ensureVisible(vaultControl(VaultSemanticIds.settingsEntry));
+    // This test deliberately scrolled down to the large caption. Return to
+    // the page's header before opening Settings; initial visibility is pinned above.
+    await tester.drag(
+      find.byKey(const ValueKey('home-page-scroll')),
+      const Offset(0, 5000),
+    );
     await tester.pumpAndSettle();
+    expect(
+      vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
+      findsOneWidget,
+    );
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
     await tester.pumpAndSettle();
     expect(find.text('Security'), findsNothing);
@@ -1151,8 +1162,6 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(vaultControl(VaultSemanticIds.settingsEntry));
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
     await tester.pumpAndSettle();
@@ -1216,6 +1225,12 @@ void main() {
       );
       await tester.pumpWidget(app);
       await tester.pumpAndSettle();
+      expect(
+        vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
+        findsOneWidget,
+        reason: 'Initial Home exposes Settings without scrolling.',
+      );
+      expect(find.text('Scan Request'), findsOneWidget);
       return signer;
     }
 
@@ -1237,10 +1252,6 @@ void main() {
         final app = tester
             .widget<ProductShell>(find.byType(ProductShell))
             .controller;
-        await tester.ensureVisible(
-          vaultControl(VaultSemanticIds.settingsEntry),
-        );
-        await tester.pumpAndSettle();
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
         await tester.pumpAndSettle();
         expect(app.section, AppSection.settings);
@@ -1389,11 +1400,6 @@ void main() {
           ..notifyListeners();
         await tester.pumpAndSettle();
         expect(find.text(guidance), findsOneWidget);
-
-        await tester.ensureVisible(
-          vaultControl(VaultSemanticIds.settingsEntry),
-        );
-        await tester.pumpAndSettle();
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
         await tester.pumpAndSettle();
         await tester.scrollUntilVisible(
@@ -1737,8 +1743,6 @@ void main() {
       tester,
     ) async {
       await pumpLockedHome(tester);
-      await tester.ensureVisible(vaultControl(VaultSemanticIds.settingsEntry));
-      await tester.pumpAndSettle();
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
@@ -1760,10 +1764,6 @@ void main() {
       final semantics = tester.ensureSemantics();
       try {
         await pumpLockedHome(tester);
-        await tester.ensureVisible(
-          vaultControl(VaultSemanticIds.settingsEntry),
-        );
-        await tester.pumpAndSettle();
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
         await tester.pumpAndSettle();
         for (final title in ['Account', 'Appearance', 'Protection']) {
@@ -1791,8 +1791,6 @@ void main() {
       tester,
     ) async {
       await pumpLockedHome(tester);
-      await tester.ensureVisible(vaultControl(VaultSemanticIds.settingsEntry));
-      await tester.pumpAndSettle();
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await tester.pumpAndSettle();
       expect(find.text('Account'), findsOneWidget);
@@ -1914,11 +1912,6 @@ void main() {
           };
         });
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-
-        await tester.ensureVisible(
-          vaultControl(VaultSemanticIds.settingsEntry),
-        );
-        await tester.pumpAndSettle();
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
         await tester.pump();
         await tester.scrollUntilVisible(
@@ -1976,11 +1969,6 @@ void main() {
         });
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
         await pumpLockedHome(tester);
-
-        await tester.ensureVisible(
-          vaultControl(VaultSemanticIds.settingsEntry),
-        );
-        await tester.pumpAndSettle();
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
         await tester.pumpAndSettle();
         final key = find.byKey(

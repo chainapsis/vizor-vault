@@ -60,9 +60,10 @@ class HomePresentation extends StatelessWidget {
             final width = math.min(360.0, bounds.maxWidth - 33);
             final scale = width / 360;
             final compactLayout = _compactHome(context);
-            final compact =
-                compactLayout ||
-                (guidance != null && guidance!.kind != 'setup-completed');
+            final attentionNotice =
+                guidance != null && guidance!.kind != 'setup-completed';
+            final compact = compactLayout || attentionNotice;
+            final captionGap = attentionNotice ? 12.0 : 38.0;
             final dialSize = compact ? 190.0 : 254.0 * scale;
             final dialTop = compact
                 ? math.max(
@@ -80,10 +81,12 @@ class HomePresentation extends StatelessWidget {
                         12,
                   )
                 : 120.0;
-            final top = math.max(
-              MediaQuery.paddingOf(context).top + 20,
-              math.min(108.0, bounds.maxHeight * 108 / 852),
-            );
+            final top = attentionNotice
+                ? MediaQuery.paddingOf(context).top + 20
+                : math.max(
+                    MediaQuery.paddingOf(context).top + 20,
+                    math.min(108.0, bounds.maxHeight * 108 / 852),
+                  );
             final bottom = math.max(
               24.0,
               MediaQuery.paddingOf(context).bottom + 1,
@@ -91,9 +94,9 @@ class HomePresentation extends StatelessWidget {
             final minimumCard =
                 dialTop +
                 dialSize +
-                38 +
+                captionGap +
                 MediaQuery.textScalerOf(context).scale(25) +
-                31;
+                (attentionNotice ? 16 : 31);
             final cardHeight = compact
                 ? minimumCard + 1
                 : math.max(
@@ -122,122 +125,131 @@ class HomePresentation extends StatelessWidget {
             final content = Padding(
               padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
               child: ClipRect(
-                child: SingleChildScrollView(
-                  key: const ValueKey('home-page-scroll'),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      SizedBox(height: top - MediaQuery.paddingOf(context).top),
-                      // The 393-point export has 17 left / 16 right insets.
-                      Padding(
-                        padding: const EdgeInsets.only(left: 1),
-                        child: Center(
-                          child: SizedBox(
-                            width: width,
-                            height: cardHeight,
-                            child: DecoratedBox(
-                              key: const ValueKey('home-vault-card'),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(43),
-                                gradient: LinearGradient(
-                                  begin: gradientBegin,
-                                  end: -gradientBegin,
-                                  colors: const [
-                                    Color(0xFF101112),
-                                    Color(0xFF242526),
-                                    Color(0xFF080909),
-                                  ],
-                                  stops: [.13157, .55332, .87412],
+                child: ScrollAffordance(
+                  topFadeHeight: 8,
+                  bottomFadeHeight: 24,
+                  builder: (scroll) => SingleChildScrollView(
+                    controller: scroll,
+                    key: const ValueKey('home-page-scroll'),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          height: top - MediaQuery.paddingOf(context).top,
+                        ),
+                        // The 393-point export has 17 left / 16 right insets.
+                        Padding(
+                          padding: const EdgeInsets.only(left: 1),
+                          child: Center(
+                            child: SizedBox(
+                              width: width,
+                              height: cardHeight,
+                              child: DecoratedBox(
+                                key: const ValueKey('home-vault-card'),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(43),
+                                  gradient: LinearGradient(
+                                    begin: gradientBegin,
+                                    end: -gradientBegin,
+                                    colors: const [
+                                      Color(0xFF101112),
+                                      Color(0xFF242526),
+                                      Color(0xFF080909),
+                                    ],
+                                    stops: [.13157, .55332, .87412],
+                                  ),
+                                  boxShadow: VaultSheetTokens.shadows,
                                 ),
-                                boxShadow: VaultSheetTokens.shadows,
-                              ),
-                              child: Stack(
-                                children: [
-                                  Positioned.fill(
-                                    left: 17,
-                                    right: 17,
-                                    top: 19,
-                                    bottom: 19,
-                                    child: IgnorePointer(
-                                      child: DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          border: Border.all(
-                                            color: const Color(0xFF3E3E3E),
-                                          ),
-                                          borderRadius: BorderRadius.circular(
-                                            29,
+                                child: Stack(
+                                  children: [
+                                    Positioned.fill(
+                                      left: 17,
+                                      right: 17,
+                                      top: 19,
+                                      bottom: 19,
+                                      child: IgnorePointer(
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            border: Border.all(
+                                              color: const Color(0xFF3E3E3E),
+                                            ),
+                                            borderRadius: BorderRadius.circular(
+                                              29,
+                                            ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                  const Positioned.fill(
-                                    child: IgnorePointer(
-                                      child: CustomPaint(
-                                        painter: _DraftInnerEdge(),
+                                    const Positioned.fill(
+                                      child: IgnorePointer(
+                                        child: CustomPaint(
+                                          painter: _DraftInnerEdge(),
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  Positioned(
-                                    left: compact ? 16 : 37,
-                                    right: compact ? 16 : 25,
-                                    top: 32,
-                                    child: header,
-                                  ),
-                                  Positioned(
-                                    top: dialTop,
-                                    left: 0,
-                                    right: 0,
-                                    child: Center(
-                                      child: _HomeDialSize(
-                                        size: dialSize,
-                                        child: scan,
+                                    Positioned(
+                                      left: compact ? 16 : 37,
+                                      right: compact ? 16 : 25,
+                                      top: 32,
+                                      child: header,
+                                    ),
+                                    Positioned(
+                                      top: dialTop,
+                                      left: 0,
+                                      right: 0,
+                                      child: Center(
+                                        child: _HomeDialSize(
+                                          size: dialSize,
+                                          captionGap: captionGap,
+                                          child: scan,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                      Padding(
-                        key: const ValueKey('home-action-panel'),
-                        padding: EdgeInsets.fromLTRB(24, 19, 16, bottom),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (guidance != null) ...[
-                              guidance!,
-                              const SizedBox(height: 19),
-                            ],
-                            if (compactLayout)
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  connect,
-                                  const SizedBox(height: 11),
-                                  receive,
-                                ],
-                              )
-                            else
-                              IntrinsicHeight(
-                                child: Row(
+                        Padding(
+                          key: const ValueKey('home-action-panel'),
+                          padding: EdgeInsets.fromLTRB(24, 19, 16, bottom),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (guidance != null) ...[
+                                guidance!,
+                                const SizedBox(height: 19),
+                              ],
+                              if (compactLayout)
+                                Column(
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
                                   children: [
-                                    Expanded(flex: 169, child: connect),
-                                    const SizedBox(width: 11),
-                                    Expanded(flex: 173, child: receive),
+                                    connect,
+                                    const SizedBox(height: 11),
+                                    receive,
                                   ],
+                                )
+                              else
+                                IntrinsicHeight(
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Expanded(flex: 169, child: connect),
+                                      const SizedBox(width: 11),
+                                      Expanded(flex: 173, child: receive),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            const SizedBox(height: 37),
-                            Center(child: network),
-                          ],
+                              const SizedBox(height: 37),
+                              Center(child: network),
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -391,15 +403,23 @@ class _CompactIntroduction extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 24),
-            ClipRect(
-              child: SizedBox(
-                height: 190,
-                child: OverflowBox(
-                  alignment: Alignment.topCenter,
-                  maxHeight: 300,
-                  child: _HomeDialSize(
-                    size: 190,
-                    child: IgnorePointer(child: scan),
+            SizedBox.square(
+              dimension: 190,
+              child: FittedBox(
+                child: SizedBox.square(
+                  dimension: 254,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    clipBehavior: Clip.none,
+                    children: [
+                      OverflowBox(
+                        maxWidth: 257,
+                        maxHeight: 257,
+                        child: VaultDraftAsset('home-dial-ticks'),
+                      ),
+                      VaultDraftAsset('home-dial-ring'),
+                      VaultDraftAsset('icon-qr'),
+                    ],
                   ),
                 ),
               ),
@@ -471,10 +491,15 @@ class _IntroductionScrim extends CustomPainter {
 }
 
 class _HomeDialSize extends InheritedWidget {
-  const _HomeDialSize({required this.size, required super.child});
-  final double size;
+  const _HomeDialSize({
+    required this.size,
+    this.captionGap = 38,
+    required super.child,
+  });
+  final double size, captionGap;
   @override
-  bool updateShouldNotify(_HomeDialSize oldWidget) => size != oldWidget.size;
+  bool updateShouldNotify(_HomeDialSize oldWidget) =>
+      size != oldWidget.size || captionGap != oldWidget.captionGap;
 }
 
 /// One semantic/pointer action over the entire approved 96-pixel Home tile.
@@ -695,7 +720,13 @@ class _HomeDialButtonState extends State<HomeDialButton> {
             ),
           ),
         ),
-        const SizedBox(height: 38),
+        SizedBox(
+          height:
+              context
+                  .dependOnInheritedWidgetOfExactType<_HomeDialSize>()
+                  ?.captionGap ??
+              38,
+        ),
         ExcludeSemantics(
           child: Opacity(
             opacity: dimmed ? .45 : 1,

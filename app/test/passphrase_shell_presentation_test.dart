@@ -108,6 +108,24 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('Home announces the passphrase context exactly once', (
+    tester,
+  ) async {
+    await tester.runAsync(app.openPassphraseWallet);
+    final semantics = tester.ensureSemantics();
+    try {
+      await host(tester);
+      expect(
+        find.semantics.byPredicate(
+          (node) => node.label.contains('Passphrase wallet'),
+        ),
+        findsOneWidget,
+      );
+    } finally {
+      semantics.dispose();
+    }
+  });
+
   testWidgets('compact hidden wallet header remains clear of the dial', (
     tester,
   ) async {

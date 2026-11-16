@@ -36,7 +36,10 @@ Widget _home({
     child: Scaffold(
       body: HomePresentation(
         header: const SafeArea(child: Text('Account 0')),
-        network: HomeNetworkChip(label: networkLabel),
+        network: HomeNetworkChip(
+          label: networkLabel,
+          caution: networkLabel == 'Zcash testnet',
+        ),
         guidance: guidance,
         connect: HomeActionTile(
           label: 'Connect wallet',
@@ -125,7 +128,19 @@ void main() {
                 t.getRect(find.text('Existing action')).bottom,
                 lessThan(t.getRect(find.byKey(const ValueKey('connect'))).top),
               );
-              await t.ensureVisible(find.text('Existing action'));
+              if (message == 'One line.' && scale <= 1.05) {
+                expect(
+                  find.text('Existing action').hitTestable(),
+                  findsOneWidget,
+                );
+              } else {
+                // Arbitrarily long notices and scaled text intentionally scroll.
+                expect(
+                  find.byKey(const ValueKey('scroll-bottom-fade')),
+                  findsWidgets,
+                );
+                await t.ensureVisible(find.text('Existing action'));
+              }
               await t.pumpAndSettle();
               expect(
                 find.text('Existing action').hitTestable(),
@@ -189,6 +204,64 @@ void main() {
       },
     );
   }
+  testWidgets('compact Testnet keeps one caution label in the semantics tree', (
+    t,
+  ) async {
+    viewport(t, const Size(320, 740));
+    final semantics = t.ensureSemantics();
+    try {
+      await t.pumpWidget(
+        _home(
+          logicalSize: const Size(320, 740),
+          scale: 2,
+          networkLabel: 'Zcash testnet',
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.bySemanticsLabel('Zcash testnet'), findsOneWidget);
+      final network = t.widget<HomeNetworkChip>(find.byType(HomeNetworkChip));
+      expect(network.caution, isTrue);
+      expect(
+        t.widget<Text>(find.text('Zcash testnet')).style!.color,
+        t.element(find.text('Zcash testnet')).warningMark,
+      );
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  testWidgets(
+    'small Home exposes the tile row and a cue below a safety notice',
+    (t) async {
+      viewport(t, const Size(360, 747));
+      await t.pumpWidget(
+        _home(
+          logicalSize: const Size(360, 747),
+          action: () {},
+          guidance: HomeGuidanceCard(
+            kind: 'notice',
+            icon: VaultGlyph.info,
+            message: 'A screenshot may contain your recovery words. Delete it from Photos and Recently Deleted, then review recovery-word exposure.',
+            actions: [
+              TextButton(
+                onPressed: () {},
+                child: const Text('Recovery words may be exposed'),
+              ),
+            ],
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      final tile = t.getRect(find.byKey(const ValueKey('connect')));
+      expect(tile.top, lessThan(747 - 34));
+      expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsOneWidget);
+      expect(
+        find.text('Recovery words may be exposed').hitTestable(),
+        findsOneWidget,
+      );
+    },
+  );
+
   testWidgets('reference dark card and tiles use the exact draft sizes', (
     t,
   ) async {

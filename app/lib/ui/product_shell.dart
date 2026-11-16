@@ -1603,7 +1603,7 @@ class HomeScreen extends StatelessWidget {
             padding: EdgeInsets.only(top: 4),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: PassphraseWalletBadge(),
+              child: ExcludeSemantics(child: PassphraseWalletBadge()),
             ),
           ),
       ],
