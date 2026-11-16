@@ -16,6 +16,7 @@ internal enum class FlutterControlId(override val value: String) : FlutterContro
     SETTINGS_NETWORK_TESTNET_OPTION("vault.settings.network.testnet_option"),
     HOME_DISMISS_INTRODUCTION("vault.home.dismiss_introduction"),
     HOME_CONNECT_WALLET("vault.home.connect_wallet"),
+    HOME_CHECK_RECEIVE_ADDRESS("vault.home.check_receive_address"),
     ACTION_SCAN_REQUEST("vault.action.scan_request"),
     ACTION_SCAN_NEXT_REQUEST("vault.action.scan_next_request"),
     ACTION_SCAN_NEW_REQUEST("vault.action.scan_new_request"),

@@ -13,7 +13,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ScrollView
 import android.widget.TextView
@@ -25,9 +24,10 @@ import org.json.JSONObject
 /**
  * Successful app-level creation acceptance using only the excluded e2e source set.
  *
- * The creation adapter selects the public BIP39 test vector. The native recovery
- * session, native challenge, native confirmation and vault commit remain real.
- * Evidence contains only public UI pixels, counters and file-presence facts.
+ * Creation uses an unfunded native-generated draft and a native-only word relay;
+ * its words never enter instrumentation results, screenshots or logs. Restore uses
+ * the public BIP39 vector. Both exercise real Rust confirmation and the current
+ * multi-wallet document with an excluded synthetic root-key adapter.
  */
 class CreationModeInstrumentation : Instrumentation() {
     private lateinit var phase: String
@@ -47,10 +47,15 @@ class CreationModeInstrumentation : Instrumentation() {
         val result = Bundle()
         try {
             check(targetContext.packageName == "com.chainapsis.seal.e2e")
+            // Attach the accessibility service before the first Flutter frame.
+            uiAutomation.serviceInfo = uiAutomation.serviceInfo.apply {
+                flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+            }
             val owned = startActivitySync(
                 Intent(targetContext, E2EMainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .putExtra("vaultCreationMode", true),
+                    .putExtra("vaultCreationMode", true)
+                    .putExtra("vaultMultiWalletStoreMode", true),
             ) as E2EMainActivity
             activity = owned
             waitForIdleSync()
@@ -67,27 +72,29 @@ class CreationModeInstrumentation : Instrumentation() {
 
             val root = owned.testRoot
             val paths = listOf(
-                root.resolve("vault/vault.bin"),
-                root.resolve("vault/vault.expected"),
+                root.resolve("multi-wallet/wallets.bin"),
+                root.resolve("multi-wallet/root.bin"),
                 root.resolve("key-marker"),
             )
-            val expectedPresent = phase != "relaunch"
-            check(paths.all { Files.exists(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) } == expectedPresent)
+            val expectedOccupied = phase != "relaunch"
+            check(paths.all { Files.isRegularFile(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) })
+            mainNow { check(owned.inspectNativeInventory().state ==
+                if (expectedOccupied) VaultInventoryState.LOCKED else VaultInventoryState.EMPTY) }
             check(owned.creationModeLaunches.get() == 1)
-            check(owned.nativeProductionCreates.get() == 0)
-            check(owned.nativePublicDraftRestores.get() == if (phase == "create") 1 else 0)
+            check(owned.nativeProductionCreates.get() == if (phase == "create") 1 else 0)
+            check(owned.nativePublicDraftRestores.get() == if (phase == "restore") 1 else 0)
             check(owned.creationModeStoreCommits.get() == if (phase == "relaunch") 0 else 1)
 
             result.putString(
                 "creationModeEvidence",
                 JSONObject()
-                    .put("schema", "seal.android-creation-mode.phase.v1")
+                    .put("schema", "seal.android-creation-mode.phase.v2")
                     .put("phase", phase)
                     .put("syntheticOnly", true)
                     .put("pid", android.os.Process.myPid())
                     .put("qrFrames", accountQrFrameCount)
-                    .put("finalInventory", if (expectedPresent) "locked" else "empty")
-                    .put("filesPresent", expectedPresent)
+                    .put("finalInventory", if (expectedOccupied) "locked" else "empty")
+                    .put("filesPresent", true)
                     .put("creationModeLaunch", owned.creationModeLaunches.get())
                     .put("nativePublicDraftRestore", owned.nativePublicDraftRestores.get())
                     .put("nativeProductionCreate", owned.nativeProductionCreates.get())
@@ -99,6 +106,37 @@ class CreationModeInstrumentation : Instrumentation() {
             finish(Activity.RESULT_OK, result)
         } catch (error: Throwable) {
             val location = error.stackTrace.firstOrNull { it.className.startsWith("com.chainapsis.seal") }
+            result.putString("creationFailureTrace", error.stackTrace.take(6).joinToString(";") {
+                "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}"
+            })
+            if (phase == "restore") {
+                val visible = mutableListOf<String>()
+                fun observe(node: AccessibilityNodeInfo) {
+                    if (node.packageName?.toString() == targetContext.packageName && node.isVisibleToUser) {
+                        visible += "${node.viewIdResourceName}: ${node.text ?: node.contentDescription ?: ""}"
+                    }
+                    repeat(node.childCount) { node.getChild(it)?.let(::observe) }
+                }
+                uiAutomation.rootInActiveWindow?.let(::observe)
+                result.putString("restoreFailurePublicUI", visible.joinToString("\n").take(6000))
+                activity?.let { owned ->
+                    result.putString("restoreFailureNativeState", mainValue {
+                        JSONObject().put("inventory", owned.inspectNativeInventory().state.name)
+                            .put("viewingStatus", NativeBridge.viewingStatus())
+                            .put("nativeBusy", owned.nativeVault.isBusy)
+                            .put("nativeCleanupFault", owned.nativeVault.hasCleanupFault).toString()
+                    })
+                    mainNow { owned.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+                    try {
+                        Thread.sleep(250)
+                        uiAutomation.takeScreenshot()?.let { bitmap ->
+                            try { owned.filesDir.resolve("creation-restore-failure.png").outputStream().use {
+                                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                            } } finally { bitmap.recycle() }
+                        }
+                    } finally { mainNow { owned.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) } }
+                }
+            }
             result.putString(
                 "stream",
                 "Android creation-mode acceptance failed: ${error.javaClass.simpleName} during $stage at ${location?.methodName}:${location?.lineNumber}\n",
@@ -112,18 +150,16 @@ class CreationModeInstrumentation : Instrumentation() {
         revealFlutter("New Vault")
         clickFlutter(FlutterControlId.SETUP_CREATE)
         completePreparation()
-        clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
         clickFlutter(FlutterControlId.SETUP_CREATE)
         awaitOverlay(owned)
 
-        stage = "public creation words"
+        stage = "unfunded generated word grid"
         awaitNativeText(owned, R.id.vault_native_recovery_title, "Write down your recovery words")
         assertNativeFocusTarget(owned, R.id.vault_native_recovery_title, "Write down your recovery words")
         mainValue {
             val cells = descendants(owned.window.decorView).filterIsInstance<NativeSecretWordCell>().toList()
             check(cells.size == 24)
             cells.forEachIndexed { position, cell ->
-                assertPublicNativeWordCell(cell, position)
                 val node = cell.createAccessibilityNodeInfo()
                 check(node.text == null && node.contentDescription == "Recovery word ${position + 1}")
             }
@@ -136,24 +172,18 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun runRelaunch(owned: E2EMainActivity) {
         stage = "relaunch cold entry"
-        val protectedReadsBefore = E2EVaultKeys.protectedReads.get()
-        check(protectedReadsBefore == 1)
-        check(owned.testAuth.snapshot().let { events ->
-            events.length() == 1 && events.getJSONObject(0).getString("event") == "presented"
-        })
-        allow(owned)
+        await { descendants(owned.window.decorView).any { it is WalletPasscodeOverlay && it.isShown } }
+        check(NativeBridge.viewingStatus() != 0)
+        enterPIN(owned)
         stage = "relaunch locked home"
         awaitLockedHome(owned)
-        check(E2EVaultKeys.protectedReads.get() == protectedReadsBefore)
-        check(owned.testAuth.snapshot().let { events ->
-            events.length() == 2 &&
-                events.getJSONObject(0).getString("event") == "presented" &&
-                events.getJSONObject(1).getString("event") == "resolved" &&
-                events.getJSONObject(1).getString("source") == "allow"
-        })
+        check(NativeBridge.viewingStatus() == 0)
         captureAccountQr(owned)
-
-
+        clickFlutter(FlutterControlId.SETTINGS_ENTRY)
+        clickFlutter(FlutterControlId.RETIREMENT_ENTRY)
+        clickFlutter(FlutterControlId.RETIREMENT_APPROVE)
+        enterPIN(owned)
+        awaitFlutter("Wallet removed")
     }
 
     private fun runRestore(owned: E2EMainActivity) {
@@ -164,7 +194,10 @@ class CreationModeInstrumentation : Instrumentation() {
         repeat(23) { enterWord(owned, "abandon") }
         enterWord(owned, "art")
         click(owned, R.id.vault_native_recovery_primary)
-        allow(owned)
+        awaitNativeText(owned, R.id.vault_native_recovery_title, "When was this wallet first used?")
+        click(owned, R.id.vault_native_wallet_start_none)
+        click(owned, R.id.vault_native_recovery_primary)
+        enterPIN(owned, setup = true)
         awaitLockedHome(owned)
         mainNow {
             check(owned.lastInventoryState == VaultInventoryState.LOCKED)
@@ -182,15 +215,13 @@ class CreationModeInstrumentation : Instrumentation() {
         stage = "$phase native challenge"
         val positions = mutableListOf<Int>()
         repeat(3) {
-            val position = mainValue {
-                descendants(owned.window.decorView).filterIsInstance<TextView>()
-                    .map { it.text.toString() }
-                    .single { it.matches(Regex("Enter word [0-9]+")) }
-                    .substringAfterLast(' ').toInt()
-            }
+            await { descendants(owned.window.decorView).filterIsInstance<TextView>().any {
+                it.isShown && it.text.toString().matches(Regex("Enter word [0-9]+"))
+            } }
+            val position = mainValue { owned.answerDirectDiceConfirmation() }
             check(position in 1..24 && position !in positions)
             positions += position
-            enterWord(owned, if (position == 24) "art" else "abandon")
+            waitForIdleSync()
         }
         click(owned, R.id.vault_native_recovery_primary)
         awaitNativeText(owned, R.id.vault_native_recovery_title, "Backup confirmed")
@@ -200,7 +231,8 @@ class CreationModeInstrumentation : Instrumentation() {
     private fun commit(owned: E2EMainActivity) {
         stage = "$phase protect vault"
         click(owned, R.id.vault_native_recovery_primary)
-        allow(owned)
+        enterPIN(owned, setup = true)
+        mainNow { owned.clearDirectDiceWords() }
         awaitLockedHome(owned)
         mainNow {
             check(owned.lastInventoryState == VaultInventoryState.LOCKED)
@@ -211,13 +243,25 @@ class CreationModeInstrumentation : Instrumentation() {
     private fun captureAccountQr(owned: E2EMainActivity) {
         stage = "$phase account QR"
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutterFromTop("Your wallet app can see payments, amounts and messages, and create and track public receiving addresses and refunds for this account. Signing keys stay on this phone.")
+        awaitFlutterFromTop("Connect a wallet app")
         awaitFlutter("Slide to show QR")
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        allow(owned)
         accountQrFrameCount = awaitAccountQrFrameCount()
-        clickFlutter(FlutterControlId.QR_PAUSE)
-        awaitFlutter("Play QR")
+        val account = checkNotNull(owned.pairingContextExport).copyOf()
+        try {
+            check(account.size in 1..4096)
+            sendStatus(1, Bundle().apply {
+                putString("creationAccountExport", Base64.encodeToString(account, Base64.NO_WRAP))
+            })
+        } finally { account.fill(0) }
+        sendStatus(1, Bundle().apply { putInt("creationAccountQrFrameCount", accountQrFrameCount) })
+        if (accountQrFrameCount > 1) {
+            clickFlutter(FlutterControlId.QR_PAUSE)
+            awaitFlutter("Play QR")
+        } else {
+            check(flutterNode(FlutterControlId.QR_PAUSE) == null)
+            check(flutterNode(FlutterControlId.QR_NEXT_FRAME) == null)
+        }
 
         mainNow { owned.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
         try {
@@ -266,11 +310,10 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun verifyRotatedAddressOwnership(owned: E2EMainActivity) {
         stage = "restore native rotated-address ownership"
-        clickFlutter(FlutterTestOnlyControlId.ADDRESS_ENTRY)
-        awaitFlutterScreenText(FlutterScreenId.ADDRESS_SCAN, "Check a receiving address")
+        mainNow { owned.unifiedAddressFixture = "rotated_external" }
         val authenticationBefore = owned.testAuth.snapshot().length()
         val protectedReadsBefore = E2EVaultKeys.protectedReads.get()
-        clickFlutter(FlutterTestOnlyControlId.ACTION_SCAN_ADDRESS)
+        clickFlutter(FlutterControlId.HOME_CHECK_RECEIVE_ADDRESS)
         awaitFlutterFromTop("Receive address verified")
         check(owned.testAuth.snapshot().length() == authenticationBefore)
         check(E2EVaultKeys.protectedReads.get() == protectedReadsBefore)
@@ -281,7 +324,7 @@ class CreationModeInstrumentation : Instrumentation() {
         ).getJSONArray("cases")
         val rotated = (0 until fixture.length()).map { fixture.getJSONObject(it) }
             .single { it.getString("name") == "rotated_external" }
-        revealFlutter(rotated.getString("address"))
+        revealFlutter(fullAddressLabel(rotated.getString("address")))
         for (fact in listOf("Account 0", "Zcash testnet", "Unified address")) {
             revealFlutter(fact)
         }
@@ -318,6 +361,25 @@ class CreationModeInstrumentation : Instrumentation() {
             flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true) != null }
         check(flutterNode(FlutterControlId.HOME_DISMISS_INTRODUCTION) == null)
         mainNow { check(owned.lastInventoryState == VaultInventoryState.LOCKED && !owned.nativeVault.isBusy) }
+        if (NativeBridge.signerNetwork() != 2) {
+            check(NativeBridge.signerNetwork() == 1)
+            clickFlutter(FlutterControlId.SETTINGS_ENTRY)
+            clickFlutter(FlutterControlId.SETTINGS_NETWORK)
+            clickFlutter(FlutterControlId.SETTINGS_NETWORK_TESTNET_OPTION)
+            await { NativeBridge.signerNetwork() == 2 }
+            clickFlutter(FlutterControlId.ACTION_BACK)
+            await { flutterScreenNode(FlutterScreenId.HOME) != null }
+        }
+    }
+
+    private fun fullAddressLabel(address: String): String {
+        val prefixes = listOf("zregtestsapling1", "ztestsapling1", "texregtest1", "uregtest1",
+            "textest1", "utest1", "tex1", "zs1", "u1")
+        val prefix = prefixes.firstOrNull { address.startsWith(it, ignoreCase = true) }
+        val offset = prefix?.length ?: 0
+        val groups = (if (offset == 0) emptyList() else listOf(address.take(offset))) +
+            address.drop(offset).chunked(4)
+        return "Full address, " + groups.joinToString(" ")
     }
 
     private fun enterWord(owned: E2EMainActivity, word: String) {
@@ -348,16 +410,22 @@ class CreationModeInstrumentation : Instrumentation() {
         waitForIdleSync()
     }
 
-    private fun allow(owned: E2EMainActivity) {
-        await { owned.testAuth.overlay?.isShown == true }
-        mainNow {
-            val overlay = checkNotNull(owned.testAuth.overlay)
-            val keys = descendants(overlay).filterIsInstance<Button>()
-                .filter { it.isShown && it.isEnabled }
-            listOf(1, 2, 3, 4, 5, 6).forEach { digit ->
-                check(keys.single { it.text.toString() == digit.toString() }.performClick())
+    private fun enterPIN(owned: E2EMainActivity, setup: Boolean = false) {
+        for (title in if (setup) listOf("Set a passcode", "Enter it again") else listOf<String?>(null)) {
+            await { descendants(owned.window.decorView).filterIsInstance<WalletPasscodeOverlay>().any { overlay ->
+                overlay.isShown && (title == null || descendants(overlay).filterIsInstance<TextView>().any {
+                    it.isShown && it.text.toString() == title
+                })
+            } }
+            mainNow {
+                val overlay = descendants(owned.window.decorView).filterIsInstance<WalletPasscodeOverlay>().single { it.isShown }
+                for (digit in 1..6) check(descendants(overlay).filterIsInstance<Button>().single {
+                    it.isShown && it.isEnabled && it.text.toString() == digit.toString()
+                }.performClick())
             }
+            waitForIdleSync()
         }
+        await { descendants(owned.window.decorView).none { it is WalletPasscodeOverlay && it.isShown } }
     }
 
     private fun awaitNativeText(owned: E2EMainActivity, id: Int, expectedText: String) {

@@ -18,12 +18,12 @@ lane = runpy.run_path(str(Path(__file__).with_name("verify-android-creation-mode
 
 def phase_value(phase):
     final, present, restores, commits, rotated = {
-        "create": ("locked", True, 1, 1, False),
-        "relaunch": ("empty", False, 0, 0, False),
-        "restore": ("locked", True, 0, 1, True),
+        "create": ("locked", True, 0, 1, False),
+        "relaunch": ("empty", True, 0, 0, False),
+        "restore": ("locked", True, 1, 1, True),
     }[phase]
     return {
-        "schema": "seal.android-creation-mode.phase.v1",
+        "schema": "seal.android-creation-mode.phase.v2",
         "phase": phase,
         "syntheticOnly": True,
         "pid": 123,
@@ -32,10 +32,10 @@ def phase_value(phase):
         "filesPresent": present,
         "creationModeLaunch": 1,
         "nativePublicDraftRestore": restores,
-        "nativeProductionCreate": 0,
+        "nativeProductionCreate": 1 if phase == "create" else 0,
         "storeCommit": commits,
         "rotatedAddressOwnership": rotated,
-        "backupChallengePositions": [] if phase == "relaunch" else [2, 11, 24],
+        "backupChallengePositions": [2, 11, 24] if phase == "create" else [],
     }
 
 
@@ -55,8 +55,8 @@ class PhaseEvidenceTests(unittest.TestCase):
         mutations = []
         for key, replacement in (
             ("phase", "restore"), ("syntheticOnly", False), ("pid", 0),
-            ("qrFrames", 0), ("qrFrames", 7), ("nativeProductionCreate", 1),
-            ("nativePublicDraftRestore", 0), ("storeCommit", 0),
+            ("qrFrames", 0), ("qrFrames", 7), ("nativeProductionCreate", 0),
+            ("nativePublicDraftRestore", 1), ("storeCommit", 0),
             ("filesPresent", False), ("finalInventory", "empty"),
             ("rotatedAddressOwnership", True),
         ):
@@ -90,14 +90,38 @@ class PhaseEvidenceTests(unittest.TestCase):
 
     def test_backup_positions_are_exact_bounded_distinct_integers(self):
         for positions in ([], [1, 2], [1, 2, 25], [1, 1, 2], [True, 2, 3], [1.0, 2, 3]):
-            value = phase_value("restore")
+            value = phase_value("create")
             value["backupChallengePositions"] = positions
             with self.subTest(positions=positions), self.assertRaises(RuntimeError):
-                lane["parse_phase"](raw_phase("restore", value), "restore")
+                lane["parse_phase"](raw_phase("create", value), "create")
         relaunch = phase_value("relaunch")
         relaunch["backupChallengePositions"] = [1, 2, 3]
         with self.assertRaises(RuntimeError):
             lane["parse_phase"](raw_phase("relaunch", relaunch), "relaunch")
+
+
+class CurrentAccountEvidenceTests(unittest.TestCase):
+    def test_export_is_one_bounded_base64_packet(self):
+        account = b"public canonical account placeholder"
+        line = "INSTRUMENTATION_STATUS: creationAccountExport=" + base64.b64encode(account).decode()
+        self.assertEqual(lane["parse_account_export"](line), account)
+        for raw in ("", line + "\n" + line, line.replace("=cH", "=!H"),
+                    "INSTRUMENTATION_STATUS: creationAccountExport=" + base64.b64encode(bytes(4097)).decode()):
+            with self.subTest(raw=raw[:60]), self.assertRaises((RuntimeError, ValueError)):
+                lane["parse_account_export"](raw)
+
+    def test_restart_and_restore_have_distinct_exact_oracles(self):
+        generated = b"native generated account"
+        public = b"independent restored account"
+        lane["verify_phase_account"]("create", generated, public, None)
+        lane["verify_phase_account"]("relaunch", generated, public, generated)
+        lane["verify_phase_account"]("restore", public, public, generated)
+        for phase, account, created in (("relaunch", public, generated),
+                                         ("relaunch", generated, None),
+                                         ("restore", generated, generated),
+                                         ("unknown", generated, generated)):
+            with self.subTest(phase=phase), self.assertRaises(RuntimeError):
+                lane["verify_phase_account"](phase, account, public, created)
 
 
 class CapturePacketTests(unittest.TestCase):
@@ -137,7 +161,7 @@ class ArtifactBoundaryTests(unittest.TestCase):
     def test_expected_source_boundary_is_present(self):
         lane["verify_source_boundary"]()
 
-    def test_creation_factory_still_rejects_production_seed_creation(self):
+    def test_creation_factory_requires_real_confirmation_and_native_only_relay(self):
         original_root = lane["verify_source_boundary"].__globals__["ROOT"]
         with tempfile.TemporaryDirectory() as directory:
             fixture_root = Path(directory)
@@ -149,14 +173,17 @@ class ArtifactBoundaryTests(unittest.TestCase):
                 destination.write_text((original_root / name).read_text())
             adapter = fixture_root / lane["E2E_SOURCE"]
             source = adapter.read_text()
-            # Retain the required restoration/wipe statements, so only the
-            # forbidden creation inside the actual creation factory can reject.
-            source = source.replace("direct.restore(publicMnemonicIndices)",
-                                    "direct.create(); direct.restore(publicMnemonicIndices)", 1)
-            adapter.write_text(source)
-            with mock.patch.dict(lane["verify_source_boundary"].__globals__, ROOT=fixture_root):
-                with self.assertRaisesRegex(RuntimeError, "calls production seed creation"):
-                    lane["verify_source_boundary"]()
+            source = adapter.read_text()
+            # Removing the native-only relay or replacing generated creation by
+            # restore must fail instead of faking a generated backup proof.
+            for changed in (
+                source.replace("direct.create().also", "direct.restore(ByteArray(48)).also"),
+                source.replace("return directDiceRelay.wrap(object", "return object"),
+            ):
+                adapter.write_text(changed)
+                with mock.patch.dict(lane["verify_source_boundary"].__globals__, ROOT=fixture_root):
+                    with self.assertRaises(RuntimeError):
+                        lane["verify_source_boundary"]()
 
     def test_test_symbols_are_confined_to_excluded_artifacts(self):
         lane["verify_apk_bytes"](

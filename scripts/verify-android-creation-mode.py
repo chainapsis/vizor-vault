@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify Android create/restart/remove/restore with the public e2e account."""
+"""Verify current Android create/restart/remove and public-fixture restore."""
 from __future__ import annotations
 
 import argparse
@@ -49,6 +49,7 @@ def source_identity() -> dict[str, str]:
         "scripts/build-mobile-native.sh",
         "scripts/inspect-android-artifact.py",
         "scripts/decode-qr-raster.swift",
+        "scripts/decode-qr-screenshot.swift",
         "scripts/receive-address-qr.swift",
     ])
     paths = sorted(set(listing.split("\0")) - {""})
@@ -73,8 +74,10 @@ def verify_source_boundary() -> None:
             raise RuntimeError("Test creation adapter escaped into the main source set")
     for token in (
         'intent.getBooleanExtra("vaultCreationMode", false)',
-        "direct.restore(publicMnemonicIndices)",
-        "publicMnemonicIndices.fill(0)",
+        "return directDiceRelay.wrap(object",
+        "direct.create().also",
+        "direct.restore(words).also",
+        "directDiceRelay.withWordAt(position, ::enterDirectDiceWord)",
         "creationModeStoreCommits.incrementAndGet()",
     ):
         if token not in e2e:
@@ -84,15 +87,18 @@ def verify_source_boundary() -> None:
     )
     if factory is None:
         raise RuntimeError("Excluded e2e creation factory is incomplete")
-    if "direct.create()" in factory.group(0):
-        raise RuntimeError("Creation-mode adapter calls production seed creation")
+    if "direct.create().also" not in factory.group(0) or "return directDiceRelay.wrap(object" not in factory.group(0):
+        raise RuntimeError("Creation-mode adapter must exercise generated-draft confirmation through the native-only relay")
+    creation_branch = factory.group(0).split("if (!creationMode) return direct", 1)[-1]
+    if "override fun checkConfirmation" in creation_branch:
+        raise RuntimeError("Creation-mode adapter must not override the Rust backup proof")
     if 'sourceSets.getByName("androidTest").java.srcDir("src/nativeE2eTest/kotlin")' not in gradle:
         raise RuntimeError("Native e2e test source set is not isolated")
     for token in ("vaultCreationModeE2e", "CreationModeInstrumentation", "RecoveryInstrumentation"):
         if token not in gradle:
             raise RuntimeError("Dedicated creation instrumentation selection is incomplete")
     for token in (
-        "seal.android-creation-mode.phase.v1", "nativeProductionCreate",
+        "seal.android-creation-mode.phase.v2", "nativeProductionCreate",
         "creationModeEvidence", "verifyRotatedAddressOwnership",
     ):
         if token not in runner:
@@ -190,25 +196,26 @@ def parse_phase(raw: str, phase: str) -> dict:
         "pid", "qrFrames", "creationModeLaunch", "nativePublicDraftRestore",
         "nativeProductionCreate", "storeCommit",
     )
-    if set(value) != required or value["schema"] != "seal.android-creation-mode.phase.v1" or \
+    if set(value) != required or value["schema"] != "seal.android-creation-mode.phase.v2" or \
             value["phase"] != phase or value["syntheticOnly"] is not True or \
             any(type(value[field]) is not int for field in integer_fields) or \
             type(value["filesPresent"]) is not bool or type(value["rotatedAddressOwnership"]) is not bool or \
             value["pid"] <= 0 or value["qrFrames"] not in range(1, 7) or \
-            value["creationModeLaunch"] != 1 or value["nativeProductionCreate"] != 0:
+            value["creationModeLaunch"] != 1 or \
+            value["nativeProductionCreate"] != (1 if phase == "create" else 0):
         raise RuntimeError("Invalid creation-mode phase evidence")
     positions = value["backupChallengePositions"]
-    if phase == "relaunch":
+    if phase != "create":
         if positions != []:
-            raise RuntimeError("Relaunch unexpectedly reports a backup challenge")
+            raise RuntimeError("Relaunch/restore unexpectedly reports a generated backup challenge")
     elif not isinstance(positions, list) or len(positions) != 3 or \
             any(type(position) is not int or position not in range(1, 25) for position in positions) or \
             len(set(positions)) != 3:
-        raise RuntimeError("Creation or restoration lacks three distinct displayed backup positions")
+        raise RuntimeError("Creation lacks three distinct displayed backup positions")
     expected = {
-        "create": ("locked", True, 1, 1, False),
-        "relaunch": ("empty", False, 0, 0, False),
-        "restore": ("locked", True, 0, 1, True),
+        "create": ("locked", True, 0, 1, False),
+        "relaunch": ("empty", True, 0, 0, False),
+        "restore": ("locked", True, 1, 1, True),
     }[phase]
     observed = (
         value["finalInventory"], value["filesPresent"],
@@ -217,6 +224,25 @@ def parse_phase(raw: str, phase: str) -> dict:
     if observed != expected:
         raise RuntimeError("Creation-mode phase counters or final state differ")
     return value
+
+
+def parse_account_export(raw: str) -> bytes:
+    values = re.findall(r"^INSTRUMENTATION_STATUS: creationAccountExport=([A-Za-z0-9+/=]{1,5500})$", raw, re.MULTILINE)
+    if len(values) != 1:
+        raise RuntimeError("Expected one bounded native account export")
+    value = base64.b64decode(values[0], validate=True)
+    if not 1 <= len(value) <= 4096:
+        raise RuntimeError("Native account export exceeds the test bound")
+    return value
+
+
+def verify_phase_account(phase: str, account: bytes, public_oracle: bytes, created: bytes | None) -> None:
+    if phase not in PHASES:
+        raise RuntimeError("Unknown creation phase")
+    if phase == "relaunch" and (created is None or account != created):
+        raise RuntimeError("Restarted account differs from the created account")
+    if phase == "restore" and account != public_oracle:
+        raise RuntimeError("Restored account differs from the independent public oracle")
 
 
 def find_build_tools():
@@ -316,14 +342,6 @@ def main() -> None:
     compiled_account = (oracle / "compiled-account-export.cbor").read_bytes()
     verify_compiled_account(e2e_apk, compiled_account)
     receive_address_asset = verify_receive_address_asset(e2e_apk)
-    pairing = output / "pairing-context-oracle"
-    pairing.mkdir(parents=True, exist_ok=True)
-    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-pairing-context-qr-fixture", pairing])
-    pairing_cbor = pairing / "pairing-context.cbor"
-    pairing_frames = json.loads((pairing / "frames.json").read_text())
-    expected_frame_count = len(pairing_frames.get("frames", []))
-    if expected_frame_count not in range(1, 7):
-        raise RuntimeError("Independent account pairing oracle has an invalid frame count")
 
     for package in (TEST_PACKAGE, PACKAGE):
         subprocess.run(target + ["uninstall", package], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -350,18 +368,29 @@ def main() -> None:
         )
         (output / f"{phase}-instrumentation.txt").write_text(raw)
         parsed = parse_phase(raw, phase)
-        if parsed["qrFrames"] != expected_frame_count:
-            raise RuntimeError("Displayed account QR frame count differs from the independent oracle")
+        expected_frame_count = parsed["qrFrames"]
+        account = parse_account_export(raw)
+        verify_phase_account(phase, account, compiled_account, created_account if phase != "create" else None)
+        if phase == "create":
+            created_account = account
         pids.append(parsed["pid"])
         qr = output / f"{phase}-account-qr"
         qr.mkdir(parents=True, exist_ok=True)
-        (qr / "frames.json").write_bytes((pairing / "frames.json").read_bytes())
+        account_path = qr / "account-export.cbor"
+        account_path.write_bytes(account)
+        decoded_frames = []
         for frame in range(1, expected_frame_count + 1):
             (qr / f"frame-{frame - 1:03}.png").write_bytes(decode_capture_packets(raw, phase, frame))
-        run(["swift", ROOT / "scripts/decode-qr-raster.swift", qr])
+            decoded_path = qr / f"decoded-{frame:03}.json"
+            run(["swift", ROOT / "scripts/decode-qr-screenshot.swift", qr / f"frame-{frame - 1:03}.png", decoded_path])
+            decoded = json.loads(decoded_path.read_text())
+            if decoded.get("synthetic") is not True or len(decoded.get("frames", [])) != 1:
+                raise RuntimeError("Expected one independently decoded QR per displayed frame")
+            decoded_frames.extend(decoded["frames"])
+        (qr / "decoded-frames.json").write_text(json.dumps({"frames": decoded_frames}))
         run([
             "cargo", "run", "--locked", "-p", "vault-test-host", "--",
-            "verify-pairing-context-frames", qr / "decoded-frames.json", pairing_cbor,
+            "verify-account-export-frames", qr / "decoded-frames.json", account_path,
         ])
         evidence.append(parsed)
     if len(set(pids)) != len(PHASES):
@@ -388,22 +417,22 @@ def main() -> None:
         },
         "compiledAccountSha256": hashlib.sha256(compiled_account).hexdigest(),
         "receiveAddressOracleSha256": hashlib.sha256(receive_address_asset).hexdigest(),
-        "pairingContextSha256": digest(pairing_cbor),
+        "createdAccountSha256": hashlib.sha256(created_account).hexdigest(),
         "phases": evidence,
         "verified": [
             "actual Flutter create preparation and launch",
-            "one native 24-word public recovery grid",
+            "one native-generated 24-word grid; words never exported or captured",
             "actual native random-position challenge and confirmation",
-            "actual native vault commit through synthetic test authentication",
+            "actual native vault commit through set/confirm wallet PIN and synthetic root-key storage",
             "fresh-process locked restart and exact isolated wallet removal",
             "actual Flutter restore and second native vault commit",
             "restored vault native verification of the rotated external receiving address",
-            "every account QR frame from all three displays decoded by macOS Vision and matched to the independent host oracle",
+            "every displayed QR frame decoded by macOS Vision, validated as canonical and matched to the native export",
+            "created and restarted account bytes identical; restored account equals the independent public host oracle",
             "e2e adapter and instrumentation excluded from the production-shaped inspection APK",
         ],
         "notEstablished": [
-            "production vault_custody_create execution or OS CSPRNG generation",
-            "real Android Keystore or OS authentication",
+            "real Android Keystore hardware policy or physical OS authentication",
             "physical-device custody, camera exchange, distribution or device air gap",
         ],
         "syntheticCustodyOnly": True,

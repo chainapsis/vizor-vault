@@ -576,6 +576,7 @@ class E2EMainActivity : MainActivity() {
     internal val nativePublicDraftRestores = AtomicInteger()
     internal val nativeProductionCreates = AtomicInteger()
     internal val creationModeStoreCommits = AtomicInteger()
+    private val creationDraftPending = AtomicBoolean()
     private val multiWalletCommandEvents = java.util.Collections.synchronizedList(
         mutableListOf<String>()
     )
@@ -644,7 +645,7 @@ class E2EMainActivity : MainActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (walkthroughR3) directDiceRelay.clear()
+        if (walkthroughR3 || creationMode) directDiceRelay.clear()
     }
 
     internal override fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative {
@@ -682,24 +683,30 @@ class E2EMainActivity : MainActivity() {
         if (walkthroughR3) return directDiceRelay.wrap(direct, observeBackup = true)
         if (directDiceLane) return directDiceRelay.wrap(direct)
         if (!creationMode) return direct
-        return object : RecoveryNative by direct {
-            override fun create(): ByteArray {
-                nativePublicDraftRestores.incrementAndGet()
-                val publicMnemonicIndices = ByteArray(48).also { it[it.lastIndex] = 102 }
-                return try {
-                    direct.restore(publicMnemonicIndices)
-                } finally {
-                    publicMnemonicIndices.fill(0)
+        // The old public restored draft cannot satisfy Rust's generated-backup
+        // contract. Reuse the native-only relay for an unfunded generated draft;
+        // no word leaves this app process or enters logs/attachments.
+        return directDiceRelay.wrap(object : RecoveryNative by direct {
+            override fun create(): ByteArray = direct.create().also {
+                if (it.size == 36 && ByteBuffer.wrap(it).int == 0) {
+                    nativeProductionCreates.incrementAndGet()
                 }
             }
-        }
+            override fun restore(words: ByteArray): ByteArray = direct.restore(words).also {
+                if (it.size == 36 && ByteBuffer.wrap(it).int == 0) {
+                    nativePublicDraftRestores.incrementAndGet()
+                }
+            }
+        }, observeBackup = true)
     }
 
     internal fun answerDirectDiceConfirmation(): Int {
-        check(directDiceLane && directDiceRelay.hasWords())
-        val title = e2eViews(window.decorView).filterIsInstance<android.widget.TextView>()
-            .single { it.id == R.id.vault_native_recovery_title }.text.toString()
-        check(title.matches(Regex("Enter word [0-9]+")))
+        check((directDiceLane || creationMode) && directDiceRelay.hasWords())
+        val overlay = e2eViews(window.decorView).filterIsInstance<AndroidRecoveryOverlay>()
+            .single { it.isShown }
+        val title = e2eViews(overlay).filterIsInstance<android.widget.TextView>()
+            .single { it.isShown && it.id == R.id.vault_native_recovery_title &&
+                it.text.toString().matches(Regex("Enter word [0-9]+")) }.text.toString()
         val position = title.substringAfterLast(' ').toInt() - 1
         directDiceRelay.withWordAt(position, ::enterDirectDiceWord)
         return position + 1
@@ -708,8 +715,8 @@ class E2EMainActivity : MainActivity() {
     internal fun enterDirectDiceRestoreWord(position: Int) {
         check(directDiceLane && directDiceRelay.hasWords())
         val title = e2eViews(window.decorView).filterIsInstance<android.widget.TextView>()
-            .single { it.id == R.id.vault_native_recovery_title }.text.toString()
-        check(title.matches(Regex("Enter word [0-9]+ of 24")))
+            .single { it.isShown && it.id == R.id.vault_native_recovery_title &&
+                it.text.toString().matches(Regex("Enter word [0-9]+ of 24")) }.text.toString()
         check(title == "Enter word ${position + 1} of 24")
         directDiceRelay.withWordAt(position, ::enterDirectDiceWord)
     }
@@ -823,50 +830,15 @@ class E2EMainActivity : MainActivity() {
 
     private fun enterDirectDiceWord(word: String) {
         check(word.isNotEmpty() && word.all { it in 'a'..'z' })
-        word.forEach { letter -> check(e2eTestOnlyKeyboardKey(letter).performClick()) }
-        val suggestion = e2eViews(window.decorView).filterIsInstance<android.widget.Button>()
-            .single { it.id == R.id.vault_native_recovery_suggestion_0 }
-        check(suggestion.text.toString() == word)
-        check(suggestion.isEnabled && suggestion.performClick())
-    }
-
-    // Production recovery uses the OS IME. This excluded legacy harness keeps
-    // a closed expectation for its retired app-owned key controls so a missing
-    // control fails instead of falling back to visible text.
-    private fun e2eTestOnlyKeyboardKey(letter: Char): android.view.View {
-        val id = when (letter) {
-            'a' -> R.id.vault_test_recovery_key_a
-            'b' -> R.id.vault_test_recovery_key_b
-            'c' -> R.id.vault_test_recovery_key_c
-            'd' -> R.id.vault_test_recovery_key_d
-            'e' -> R.id.vault_test_recovery_key_e
-            'f' -> R.id.vault_test_recovery_key_f
-            'g' -> R.id.vault_test_recovery_key_g
-            'h' -> R.id.vault_test_recovery_key_h
-            'i' -> R.id.vault_test_recovery_key_i
-            'j' -> R.id.vault_test_recovery_key_j
-            'k' -> R.id.vault_test_recovery_key_k
-            'l' -> R.id.vault_test_recovery_key_l
-            'm' -> R.id.vault_test_recovery_key_m
-            'n' -> R.id.vault_test_recovery_key_n
-            'o' -> R.id.vault_test_recovery_key_o
-            'p' -> R.id.vault_test_recovery_key_p
-            'q' -> R.id.vault_test_recovery_key_q
-            'r' -> R.id.vault_test_recovery_key_r
-            's' -> R.id.vault_test_recovery_key_s
-            't' -> R.id.vault_test_recovery_key_t
-            'u' -> R.id.vault_test_recovery_key_u
-            'v' -> R.id.vault_test_recovery_key_v
-            'w' -> R.id.vault_test_recovery_key_w
-            'x' -> R.id.vault_test_recovery_key_x
-            'y' -> R.id.vault_test_recovery_key_y
-            'z' -> R.id.vault_test_recovery_key_z
-            else -> error("Recovery test keys are limited to lowercase ASCII")
-        }
-        return e2eViews(window.decorView).single { it.id == id }.also { key ->
-            check(key.isClickable && key.isEnabled && key is android.widget.TextView)
-            check((key as android.widget.TextView).text.toString() == letter.toString())
-        }
+        val input = e2eViews(window.decorView).filterIsInstance<android.widget.EditText>()
+            .single { it.isShown && it.id == R.id.vault_native_recovery_word_input }
+        check(input.isEnabled)
+        check(input.inputType and android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+        check(input.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+        check(!input.isSaveEnabled)
+        input.setText(word)
+        input.setSelection(word.length)
+        input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
     }
 
     private fun e2eViews(root: android.view.View): Sequence<android.view.View> = sequence {
@@ -1743,6 +1715,10 @@ class E2EMainActivity : MainActivity() {
                     val outcome = try { WalletNative.call(command, *fields) }
                         finally { if (fields !== supplied) fields.forEach { it.fill(0) } }
                     return outcome.also { reply ->
+                        if (creationMode && command == 14 && reply.outcome == 7) creationDraftPending.set(true)
+                        if (creationMode && command == 4 && reply.outcome == 0 && creationDraftPending.getAndSet(false)) {
+                            creationModeStoreCommits.incrementAndGet()
+                        }
                         if (flowMotionMode) multiWalletCommandEvents.add("call-$command-result-${reply.outcome}")
                         if (command == 5 && reply.outcome == 0 && reply.extra.size == 80) {
                             selectedPayloadReads.incrementAndGet()
