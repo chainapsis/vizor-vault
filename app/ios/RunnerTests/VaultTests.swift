@@ -890,6 +890,23 @@ final class VaultTests: XCTestCase {
     XCTAssertThrowsError(try control.setEnabled(true, current: { true }))
   }
 
+  private final class TorchObservationWitness: NSObject {
+    @objc dynamic var revision = 0
+  }
+
+  func testTorchObservationTokensRetireWithTheSessionOwnedSwitch() {
+    let witness = TorchObservationWitness(), control = IOSQrTorchSwitch()
+    var observed = 0
+    let token = witness.observe(\.revision, options: [.new]) { _, _ in observed += 1 }
+    control.installObservations([token])
+    witness.revision = 1
+    XCTAssertEqual(observed, 1)
+    control.close()
+    witness.revision = 2
+    XCTAssertEqual(observed, 1, "Session close must invalidate owned observation tokens")
+    XCTAssertNil(control.state)
+  }
+
   func testTorchFailureDoesNotPublishAnOptimisticEnabledState() {
     let control = IOSQrTorchSwitch()
     control.bind(IOSQrTorchDevice(available: { true }, enabled: { false }, write: { _ in

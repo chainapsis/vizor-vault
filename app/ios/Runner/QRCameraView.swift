@@ -615,6 +615,7 @@ struct IOSQrTorchDevice {
 final class IOSQrTorchSwitch {
   enum Failure: Error { case inactive, unavailable }
   private var device: IOSQrTorchDevice?
+  private var observations: [NSKeyValueObservation] = []
   var state: (available: Bool, enabled: Bool)? {
     guard let device else { return nil }
     let available = device.available()
@@ -630,8 +631,17 @@ final class IOSQrTorchSwitch {
     guard !enabled || device.available() else { throw Failure.unavailable }
     try device.write(enabled)
   }
+  func installObservations(_ tokens: [NSKeyValueObservation]) {
+    observations.forEach { $0.invalidate() }
+    observations = tokens
+  }
   func turnOff() { try? device?.write(false) }
-  func close() { turnOff(); device = nil }
+  func close() {
+    observations.forEach { $0.invalidate() }
+    observations.removeAll()
+    turnOff()
+    device = nil
+  }
 }
 
 final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
@@ -653,7 +663,6 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
   private let metadataQueue = DispatchQueue(label: "com.chainapsis.seal.qr-camera.metadata")
   private let captureSession = AVCaptureSession()
   private let torchSwitch = IOSQrTorchSwitch()
-  private var torchObservations: [NSKeyValueObservation] = []
   private var lastTorchState: [String: Bool]?
   private let metadataOutput = AVCaptureMetadataOutput()
   private let frameAdmission = IOSQrFrameAdmission()
@@ -933,11 +942,8 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     let owner = bridge; let admission = cameraAdmission
     if Thread.isMainThread { preview.conceal() }
     else { DispatchQueue.main.async { preview.conceal() } }
-    let torch = torchSwitch, torchTokens = torchObservations
-    sessionQueue.async {
-      torchTokens.forEach { $0.invalidate() }
-      torch.close()
-    }
+    let torch = torchSwitch
+    sessionQueue.async { torch.close() }
     IOSCameraShutdown.stop(on: sessionQueue, use: nil,
       isRunning: { session.isRunning }, stopRunning: session.stopRunning) {
         metadataQueue.async {
@@ -1063,12 +1069,6 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       self.refreshTorchState()
       DispatchQueue.main.async { result(replyError) }
     }
-  }
-
-  private func closeTorch() {
-    torchObservations.forEach { $0.invalidate() }
-    torchObservations.removeAll()
-    torchSwitch.close()
   }
 
   private func retireFirstVideoFrame() {
@@ -1424,10 +1424,10 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
           if enabled { try device.setTorchModeOn(level: AVCaptureDevice.maxAvailableTorchLevel) }
           else { device.torchMode = .off }
         }))
-      self.torchObservations = [
+      self.torchSwitch.installObservations([
         device.observe(\.isTorchAvailable, options: [.new]) { [weak self] _, _ in self?.refreshTorchState() },
         device.observe(\.isTorchActive, options: [.new]) { [weak self] _, _ in self?.refreshTorchState() }
-      ]
+      ])
       self.captureSession.beginConfiguration()
       var configurationCommitted = false
       defer {
@@ -1545,7 +1545,7 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       let session = captureSession
       let output = metadataOutput
       sessionQueue.async { [self] in
-        closeTorch()
+        torchSwitch.close()
         output.setMetadataObjectsDelegate(nil, queue: nil)
         guard record.mark(.configurationSealed, capture: record.identity) else {
           failCaptureCleanup(record); return
@@ -1640,11 +1640,8 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     let use = cameraUse; cameraUse = nil
     let preview = previewView; let metadataQueue = metadataQueue
     let owner = bridge; let admission = cameraAdmission
-    let torch = torchSwitch, torchTokens = torchObservations
-    sessionQueue.async {
-      torchTokens.forEach { $0.invalidate() }
-      torch.close()
-    }
+    let torch = torchSwitch
+    sessionQueue.async { torch.close() }
     IOSCameraShutdown.stop(on: sessionQueue, use: nil,
       isRunning: { session.isRunning }, stopRunning: session.stopRunning) {
         metadataQueue.async {
