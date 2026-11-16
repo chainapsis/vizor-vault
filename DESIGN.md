@@ -207,6 +207,9 @@ completion timing, cancellation and approved status copy remain unchanged.
   manifest; no runtime SVG/network dependency or font is introduced. The app's
   bundled Young Serif Regular substitutes for the draft's unavailable Medium.
 
+On the migrated Welcome, compact first-run introduction and scan card, long display-title words use the existing balanced-title fitting helper before any mid-word break, down to the existing 16-point body floor. Body text and button text keep their full requested text scale. The normal 393x852 display roles stay at the approved 56/30-point sizes. Compact Home tiles stack in reading order with an 11-point gap so large-text action words keep their full width.
+
+
 ## Motion
 
 Ordinary navigation enters24points over 220 ms with ease-out deceleration, while the outgoing ordinary page fades and immediately loses pointer, focus and semantics. Back reverses the entry direction; repeated navigation retargets from the current opacity. Home and Settings retain their mounted state. Private outgoing review, QR, recovery-word consent and address subtrees leave in the first changed frame; never keep them in AnimatedSwitcher, a snapshot or overlay. Cameras use the same mounted slot through neutral-to-selected intake and receive no page/video fade. Exact first-video-frame fade remains deferred until a native first-frame signal exists; view creation, start replies, scanReady and hidden ACK are not that signal.
@@ -268,7 +271,7 @@ original deadline. Never draw or request OS credentials. A timed session uses th
 
 | Surface | Hierarchy and state meaning |
 | --- | --- |
-| Home | Actual avatar/name/Settings header inside the dark card, SVG-authored Scan request dial (Check wallet when required), full-height priority safety/status notice below the card, two minimum134-point action tiles and the selected network. Compact states use a190-point dial; the whole page scrolls safely below the status bar. No history, balance or invented state |
+| Home | Actual avatar/name/Settings header inside the dark card, SVG-authored Scan request dial (Check wallet when required), full-height priority safety/status notice below the card, two minimum134-point action tiles and the selected network. At compact widths/text scales the tiles stack; compact states use a190-point dial; the whole page scrolls safely below the status bar. No history, balance or invented state |
 | Preparation/protection | Preparation has OS-update, offline and private-space steps; no configured screen lock is required. Keep this phone offline and actual Airplane Mode/Wi-Fi/Bluetooth observations (Android also USB debugging), the existing verification-limit sentence, Open connection settings and Details rows, then Check device protection. Unknown observations say Check manually. No Checked by the app label or checkmark before the existing probe. OS-update/private-space guidance stays in Details; Other options remains on the protection result. Measured StrongBox/TEE admission remains unchanged with no user picker |
 | Create/restore | Explain the native word/backup handoff. Completion requires fresh matching stored inventory before entering Home; Flutter never draws recovery words or OS credentials |
 | Account reveal | Center Share viewing access, its disclosure, Account/Network rows, copied-QR warning, Details and Slide to show QR. Native viewing-only disclosure adds no OS prompt. The account QR screen shows one instruction, its stable QR card, alias/network, conservative birthday guidance and **Done**. It remains one static frame; export does not establish pairing. Missing metadata does not block custody |

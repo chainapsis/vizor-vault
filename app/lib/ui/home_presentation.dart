@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import 'app_theme.dart';
 import 'copy/screen_copy.dart';
+import 'balanced_title.dart';
 import 'design_tokens.dart';
 import 'scroll_affordance.dart';
 import 'vault_identified_semantics.dart';
@@ -54,7 +55,8 @@ class HomePresentation extends StatelessWidget {
           builder: (context, bounds) {
             final width = math.min(360.0, bounds.maxWidth - 33);
             final scale = width / 360;
-            final compact = _compactHome(context) || guidance != null;
+            final compactLayout = _compactHome(context);
+            final compact = compactLayout || guidance != null;
             final dialSize = compact ? 190.0 : 254.0 * scale;
             final dialTop = compact
                 ? math.max(
@@ -187,16 +189,27 @@ class HomePresentation extends StatelessWidget {
                               guidance!,
                               const SizedBox(height: 19),
                             ],
-                            IntrinsicHeight(
-                              child: Row(
+                            if (compactLayout)
+                              Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  Expanded(flex: 169, child: connect),
-                                  const SizedBox(width: 11),
-                                  Expanded(flex: 173, child: receive),
+                                  connect,
+                                  const SizedBox(height: 11),
+                                  receive,
                                 ],
+                              )
+                            else
+                              IntrinsicHeight(
+                                child: Row(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Expanded(flex: 169, child: connect),
+                                    const SizedBox(width: 11),
+                                    Expanded(flex: 173, child: receive),
+                                  ],
+                                ),
                               ),
-                            ),
                             const SizedBox(height: 37),
                             Center(child: network),
                           ],
@@ -309,15 +322,17 @@ class _CompactIntroduction extends StatelessWidget {
         padding: const EdgeInsets.all(24),
         child: Column(
           children: [
-            Text(
-              ScreenCopy.welcomeToVault.replaceFirst(' to ', '\nto '),
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontFamily: VaultType.brandFamily,
-                fontSize: 30,
-                fontWeight: FontWeight.w400,
-                height: 32 / 30,
-                color: Colors.white,
+            VaultBalancedHeaderTitle(
+              Text(
+                ScreenCopy.welcomeToVault.replaceFirst(' to ', '\nto '),
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontFamily: VaultType.brandFamily,
+                  fontSize: 30,
+                  fontWeight: FontWeight.w400,
+                  height: 32 / 30,
+                  color: Colors.white,
+                ),
               ),
             ),
             const SizedBox(height: 24),

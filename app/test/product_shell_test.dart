@@ -1652,8 +1652,8 @@ void main() {
         final receive = tester.getRect(
           vaultControl('vault.home.check_receive_address'),
         );
-        expect(receive.top, connect.top);
-        expect(receive.height, connect.height);
+        expect(receive.top, greaterThanOrEqualTo(connect.bottom + 11));
+        expect(receive.width, connect.width);
         expect(
           vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
           findsOneWidget,

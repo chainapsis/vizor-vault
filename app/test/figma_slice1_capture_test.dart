@@ -9,6 +9,7 @@ import 'support/connection_state_fake.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
+import 'package:vault/ui/copy/model_copy.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/passphrase_service.dart';
@@ -18,6 +19,9 @@ import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/app_messages.dart';
 import 'package:vault/ui/copy/controller_messages.dart';
 import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/home_presentation.dart';
+import 'package:vault/ui/scan_progress_bar.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 import 'package:vault/ui/shared_scan_layout.dart';
 import 'package:vault/ui/unified_scan_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
@@ -236,10 +240,21 @@ void main() {
               await t.pump();
               await t.pump(const Duration(milliseconds: 600));
               expect(t.takeException(), isNull);
-              await captureDesignSurface(
+              Map<String, Object?> rect(Finder finder) {
+                if (finder.evaluate().isEmpty) return {};
+                final r = t.getRect(finder.first);
+                return {
+                  'x': r.left,
+                  'y': r.top,
+                  'width': r.width,
+                  'height': r.height,
+                };
+              }
+
+              Future<void> captureFrame(String suffix) => captureDesignSurface(
                 t,
                 boundaryKey: key,
-                scenario: scene,
+                scenario: '$scene$suffix',
                 viewport: viewport,
                 primaryControls: const [],
                 devicePixelRatio: 3,
@@ -247,8 +262,59 @@ void main() {
                   'publicPresentationOnly': true,
                   'cameraPixels':
                       'uniform public fixture; not native camera evidence',
+                  'geometryLogicalPoints': {
+                    'darkCard': rect(
+                      find.byKey(const ValueKey('home-vault-card')),
+                    ),
+                    'dial': rect(find.byType(HomeDialButton)),
+                    'notice': rect(find.byType(HomeGuidanceCard)),
+                    'connect': rect(
+                      find.byKey(
+                        const ValueKey(VaultSemanticIds.homeConnectWallet),
+                      ),
+                    ),
+                    'checkAddress': rect(
+                      find.byKey(
+                        const ValueKey('vault.home.check_receive_address'),
+                      ),
+                    ),
+                    'scanCard': rect(
+                      find.byKey(const ValueKey('scan-modal-card')),
+                    ),
+                    'cameraWindow': rect(
+                      find.byKey(const ValueKey('scan-viewport-square')),
+                    ),
+                    'progress': rect(find.byType(ScanProgressBar)),
+                    'welcomeTitle': rect(
+                      find.text(ScreenCopy.vaultInYourHands),
+                    ),
+                    'create': rect(
+                      find.byKey(const ValueKey('welcome-create')),
+                    ),
+                    'restore': rect(
+                      find.byKey(const ValueKey('welcome-restore')),
+                    ),
+                  },
                 },
               );
+              await captureFrame('');
+              final target = scene == 'welcome'
+                  ? find.byKey(const ValueKey('welcome-restore'))
+                  : scene == 'home-first-run'
+                  ? find.text(ScreenCopy.firstScanGuidance)
+                  : scene.startsWith('scan')
+                  ? find.byTooltip(ScreenCopy.cancelScan)
+                  : find.text(signerNetworkState.signerNetworkLabel);
+              final before = target.evaluate().isEmpty
+                  ? null
+                  : t.getTopLeft(target.first);
+              if (before != null) {
+                await t.ensureVisible(target.first);
+                await t.pump();
+                if ((t.getTopLeft(target.first) - before).distance > .1) {
+                  await captureFrame('-lower');
+                }
+              }
             } finally {
               debugDisableShadows = previousShadows;
             }

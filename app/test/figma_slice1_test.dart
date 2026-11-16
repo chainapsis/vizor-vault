@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/rendering.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/home_presentation.dart';
 import 'package:vault/ui/shared_scan_layout.dart';
 import 'package:vault/ui/vault_icon.dart';
 import 'package:vault/ui/welcome_screen.dart';
+import 'package:vault/ui/task_components.dart';
 
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
@@ -42,6 +44,140 @@ class _IntroductionApp extends AppController {
 
 void main() {
   setUpAll(loadCaptureFonts);
+  testWidgets('migrated permission card uses a 50 point primary', (t) async {
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: SharedScanPresentation(
+          camera: const ColoredBox(color: Colors.grey),
+          message: 'Allow camera access to scan.',
+          permissionRequired: true,
+          bottomNavigationBar: VaultButton(
+            label: 'Open Settings',
+            onPressed: () {},
+          ),
+          onCancel: () async {},
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(t.getSize(find.byType(FilledButton)).height, 50);
+  });
+
+  testWidgets('large Home tiles stack without splitting control words', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(320, 740);
+    t.view.devicePixelRatio = 1;
+    t.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          body: HomePresentation(
+            header: const SizedBox(height: 48),
+            network: const Text('Zcash mainnet'),
+            connect: HomeActionTile(
+              label: 'Connect wallet',
+              icon: VaultGlyph.link,
+              onTap: () {},
+              identifier: 'connect',
+            ),
+            receive: HomeActionTile(
+              label: 'Check address',
+              icon: VaultGlyph.shieldCheck,
+              onTap: () {},
+              identifier: 'receive',
+            ),
+            scan: HomeDialButton(
+              label: 'Scan Request',
+              identifier: 'scan',
+              onTap: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(
+      t.getRect(find.byKey(const ValueKey('receive'))).top,
+      greaterThanOrEqualTo(
+        t.getRect(find.byKey(const ValueKey('connect'))).bottom + 11,
+      ),
+    );
+    for (final title in ['Connect wallet', 'Check address']) {
+      final paragraph = t.renderObject<RenderParagraph>(find.text(title));
+      for (final match in RegExp(r'\S+').allMatches(title)) {
+        expect(
+          paragraph.getBoxesForSelection(
+            TextSelection(baseOffset: match.start, extentOffset: match.end),
+          ),
+          hasLength(1),
+          reason: 'Whole control word ${match.group(0)}',
+        );
+      }
+    }
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('large draft headings keep every word on one line', (t) async {
+    t.view.physicalSize = const Size(320, 740);
+    t.view.devicePixelRatio = 1;
+    t.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final (screen, title) in <(Widget, String)>[
+      (WelcomeScreen(onCreate: () {}, onRestore: () {}), 'Vault in your hands'),
+      (
+        Scaffold(
+          body: HomePresentation(
+            header: const SizedBox(height: 48),
+            network: const Text('Zcash mainnet'),
+            connect: const Text('Connect wallet'),
+            receive: const Text('Check address'),
+            firstRun: true,
+            onDismissIntroduction: () {},
+            scan: HomeDialButton(
+              label: 'Scan Request',
+              identifier: 'scan',
+              onTap: () {},
+            ),
+          ),
+        ),
+        'Welcome\nto the Vizor Vault',
+      ),
+      (
+        SharedScanPresentation(
+          camera: const ColoredBox(color: Colors.grey),
+          message: 'Existing status',
+          onCancel: () async {},
+        ),
+        'Scan Request',
+      ),
+    ]) {
+      await t.pumpWidget(
+        MaterialApp(theme: buildAppTheme(Brightness.light), home: screen),
+      );
+      await t.pumpAndSettle();
+      final paragraph = t.renderObject<RenderParagraph>(find.text(title));
+      for (final match in RegExp(r'\S+').allMatches(title)) {
+        final boxes = paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: match.start, extentOffset: match.end),
+        );
+        expect(
+          boxes,
+          hasLength(1),
+          reason: 'Whole word ${match.group(0)} in $title',
+        );
+      }
+      expect(t.takeException(), isNull);
+    }
+  });
+
   testWidgets(
     'setup event shows the introduction once without dropping its status',
     (t) async {
