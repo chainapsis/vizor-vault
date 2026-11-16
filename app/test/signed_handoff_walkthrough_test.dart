@@ -161,10 +161,6 @@ void main() {
         await _pumpSharedRoute(tester);
         expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
         expect(find.text('Start scan'), findsNothing);
-        await tester.ensureVisible(
-          vaultControl(VaultSemanticIds.requestCancel),
-        );
-        await tester.pump();
         expect(
           vaultControl(VaultSemanticIds.requestCancel).hitTestable(),
           findsOneWidget,

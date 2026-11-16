@@ -200,10 +200,6 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Start scan'), findsNothing);
-        await tester.ensureVisible(
-          vaultControl(VaultSemanticIds.requestCancel),
-        );
-        await tester.pump();
         expect(
           vaultControl(VaultSemanticIds.requestCancel).hitTestable(),
           findsOneWidget,

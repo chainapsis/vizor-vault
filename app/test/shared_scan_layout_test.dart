@@ -272,14 +272,46 @@ void main() {
     picture.dispose();
   });
 
+  testWidgets('scan backdrop rejects keyboard focus as well as taps', (
+    t,
+  ) async {
+    final node = FocusNode();
+    try {
+      await t.pumpWidget(
+        MaterialApp(
+          home: ScanCardBackdrop(
+            builder: (_) => TextButton(
+              focusNode: node,
+              onPressed: () {},
+              child: const Text('Home control'),
+            ),
+            child: SharedScanPresentation(
+              camera: const SizedBox.expand(),
+              message: 'Scanning',
+              onCancel: () async {},
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      node.requestFocus();
+      await t.pump();
+      expect(node.hasFocus, isFalse);
+    } finally {
+      await t.pumpWidget(const SizedBox.shrink());
+      node.dispose();
+    }
+  });
+
   for (final viewport in _viewports) {
     testWidgets(
       'card keeps camera/window stable and cancel reachable at ${viewport.name}',
       (tester) async {
         configureCaptureViewport(tester, viewport, safeArea: true);
         var cancellations = 0;
-        Rect? previousWindow;
+        Rect? previousWindow, previousCamera;
         Element? cameraElement;
+        final semantics = tester.ensureSemantics();
         for (final state in _states) {
           await tester.pumpWidget(
             MaterialApp(
@@ -303,18 +335,20 @@ void main() {
           await tester.pump(const Duration(milliseconds: 200));
           final card = find.byKey(const ValueKey('scan-modal-card'));
           final window = find.byKey(const ValueKey('scan-viewport-square'));
-          final scrollable = tester.state<ScrollableState>(
-            find.ancestor(of: card, matching: find.byType(Scrollable)).first,
-          );
-          final rect = tester
-              .getRect(window)
-              .translate(0, scrollable.position.pixels);
+          final rect = tester.getRect(window);
           expect(rect.size.width, lessThanOrEqualTo(256));
           expect(rect.size.width, rect.size.height);
           if (previousWindow != null) expect(rect, previousWindow);
           previousWindow = rect;
           final camera = find.byKey(const ValueKey('public-camera'));
           expect(camera, findsOneWidget);
+          if (previousCamera != null)
+            expect(
+              tester.getRect(camera),
+              previousCamera,
+              reason: 'Selecting a request must not resize or reposition the camera.',
+            );
+          previousCamera = tester.getRect(camera);
           cameraElement ??= tester.element(camera);
           expect(tester.element(camera), same(cameraElement));
           expect(
@@ -329,13 +363,48 @@ void main() {
           final paragraph = tester.renderObject<RenderParagraph>(
             find.descendant(of: message, matching: find.byType(RichText)),
           );
-          expect(paragraph.didExceedMaxLines, isFalse);
+          final paragraphBounds = tester.getRect(message);
+          expect(paragraph.size.height, greaterThan(0));
+          expect(
+            paragraphBounds.left,
+            greaterThanOrEqualTo(tester.getRect(card).left),
+          );
+          expect(
+            paragraphBounds.right,
+            lessThanOrEqualTo(tester.getRect(card).right),
+          );
           final close = find.byTooltip('Cancel scan');
           expect(tester.getSize(close), const Size.square(44));
-          expect(
-            tester.getRect(message).bottom,
-            lessThan(tester.getRect(close).top),
+          final statusViewport = find.byKey(
+            const ValueKey('scan-status-scroll'),
           );
+          final statusRect = tester.getRect(statusViewport);
+          expect(statusRect.bottom, lessThan(tester.getRect(close).top));
+          expect(
+            paragraph.text.toPlainText(),
+            state.progress == null && !state.verifying
+                ? state.message
+                : state.verifying
+                ? ScreenCopy.checkingRequest
+                : ScreenCopy.receivingRequestLabel,
+          );
+          if (paragraph.size.height > statusRect.height) {
+            final statusScroll = tester.state<ScrollableState>(
+              find
+                  .descendant(
+                    of: statusViewport,
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
+            );
+            statusScroll.position.jumpTo(statusScroll.position.maxScrollExtent);
+            await tester.pump();
+            expect(
+              tester.getRect(message).bottom,
+              lessThanOrEqualTo(statusRect.bottom),
+            );
+            expect(close.hitTestable(), findsOneWidget);
+          }
           if (state.progress != null || state.verifying) {
             final bar =
                 tester
@@ -352,14 +421,30 @@ void main() {
               const Size(128, 6),
             );
           }
-          await tester.ensureVisible(close);
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 200));
           expect(close.hitTestable(), findsOneWidget);
+          expect(
+            tester.getRect(close).bottom,
+            lessThanOrEqualTo(
+              viewport.size.height -
+                  tester.view.padding.bottom / tester.view.devicePixelRatio,
+            ),
+          );
+          final spoken = state.verifying
+              ? state.message
+              : state.progress == null
+              ? state.message
+              : ScreenCopy.receivingRequest(
+                  ((state.progress! * 100).floor() ~/ 25) * 25,
+                );
+          final spokenLabel = state.contextLabel == null
+              ? spoken
+              : ScreenCopy.scanSemantics(state.contextLabel!, spoken);
+          expect(find.bySemanticsLabel(spokenLabel), findsOneWidget);
           await tester.tap(close);
           expect(tester.takeException(), isNull);
         }
         expect(cancellations, _states.length);
+        semantics.dispose();
       },
     );
   }
