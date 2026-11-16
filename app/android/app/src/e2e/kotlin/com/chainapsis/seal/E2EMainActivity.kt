@@ -1526,7 +1526,17 @@ class E2EMainActivity : MainActivity() {
         ).also { lastInventoryState = it.state }
     }
 
-    internal override fun inspectCapabilities(): Map<String, Any> = if (actualSystemStoreMode) {
+    internal override fun inspectCapabilities(): Map<String, Any> = if (actualSystemStoreMode &&
+        intent.getBooleanExtra("vaultActualSystemSetupAdmission", false)) {
+        // Excluded test APK only: admit the UI to the same TEE-tagged real-store
+        // execution seam. The kept lane records actual KeyInfo software level0
+        // and verifies product refusal separately; this is not hardware evidence.
+        mapOf("platform" to "android", "status" to "available", "physicalValidation" to false,
+            "details" to listOf("Test-only software-key admission for ordinary setup."),
+            "profiles" to listOf(mapOf("id" to "android-tee", "status" to "available",
+                "securityLevel" to "trusted_environment", "hardwareAuthentication" to false,
+                "reason" to "Test UI admission only; actual KeyInfo is measured separately.")))
+    } else if (actualSystemStoreMode) {
         mapOf(
             "platform" to "android", "status" to "unavailable", "physicalValidation" to false,
             "details" to listOf(

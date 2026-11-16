@@ -12,38 +12,52 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 ANDROID = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
-PHASES = ("create", "remove", "reopen")
+PHASES = ("create", "remove", "reopen", "restore", "open-restored",
+          "remove-restored", "create-again", "open-created")
+EMPTY_PHASES = {"remove", "reopen", "remove-restored"}
+SETUP_PHASES = {"create", "restore", "create-again"}
+COLD_PIN_PHASES = {"remove", "open-restored", "remove-restored", "open-created"}
 PACKAGE = "com.chainapsis.seal.e2e"
 RUNNER = PACKAGE + ".test/com.chainapsis.seal.MultiWalletInstrumentation"
 EMPTY = {"version": 1, "state": "empty", "recoveryEligible": False}
 FIELDS = {"phase", "pid", "namespace", "inventory", "viewingStatus",
           "realAndroidKeyStore", "securityLevel", "productHardwarePolicyAccepted",
-          "testOnlySoftwareAdmission"}
+          "testOnlySoftwareAdmission", "retainedRootProfile", "rootRecordUnchanged",
+          "walletProfile", "ordinarySetup", "homeOpened", "coldPINAccepted"}
 
 
 def validate_metadata(value: dict, phase: str, namespace: str) -> None:
     if set(value) != FIELDS or value.get("phase") != phase or value.get("namespace") != namespace:
         raise ValueError("Unexpected last-removal evidence shape")
-    expected = EMPTY if phase != "create" else {
+    if phase not in PHASES:
+        raise ValueError("Unknown journey phase")
+    expected = EMPTY if phase in EMPTY_PHASES else {
         "version": 1, "state": "locked", "recoveryEligible": True, "profile": "android-tee"}
     # Strict JSON types: bool is an int subclass in Python.
     if json.dumps(value.get("inventory"), sort_keys=True) != json.dumps(expected, sort_keys=True):
         raise ValueError("Non-canonical inventory")
     if type(value.get("pid")) is not int or value["pid"] <= 0 or \
             type(value.get("viewingStatus")) is not int or \
-            value["viewingStatus"] != (0 if phase == "create" else 14):
+            value["viewingStatus"] != (14 if phase in EMPTY_PHASES or phase == "reopen" else 0):
         raise ValueError("Unexpected process/viewing state")
     if value.get("realAndroidKeyStore") is not True or \
             type(value.get("securityLevel")) is not int or value["securityLevel"] != 0 or \
             value.get("productHardwarePolicyAccepted") is not False or \
             value.get("testOnlySoftwareAdmission") is not True:
         raise ValueError("Actual Keystore/test-only admission evidence missing")
+    if value.get("retainedRootProfile") != "android-tee" or \
+            value.get("rootRecordUnchanged") is not True or \
+            value.get("walletProfile") != (None if phase in EMPTY_PHASES or phase == "reopen" else "android-tee") or \
+            value.get("ordinarySetup") is not (phase in SETUP_PHASES) or \
+            value.get("homeOpened") is not (phase != "reopen") or \
+            value.get("coldPINAccepted") is not (phase in COLD_PIN_PHASES):
+        raise ValueError("Incomplete ordinary setup/cold-open or changed root profile")
 
 
 def validate_processes(rows: list[dict]) -> None:
     if [row.get("phase") for row in rows] != list(PHASES) or \
-            len({row.get("pid") for row in rows}) != 3:
-        raise ValueError("Exactly three distinct processes are required")
+            len({row.get("pid") for row in rows}) != len(PHASES):
+        raise ValueError("All eight distinct journey processes are required")
 
 
 def main() -> None:
@@ -104,13 +118,14 @@ def main() -> None:
     validate_processes(rows)
     if ANDROID["source_identity"]() != source:
         raise RuntimeError("Source changed during the last-removal lane")
-    receipt = {"schema": "vault.android.actual-keystore.last-removal.v1", "status": "PASS",
+    receipt = {"schema": "vault.android.actual-keystore.last-removal.v2", "status": "PASS",
                "source": source, "resourcesSha256": resource_sha, "device": device,
                "artifacts": apks, "installed": installed, "phases": rows,
-               "welcomeAssertedInApp": True, "generatedWordsExported": False,
+               "welcomeAssertedInApp": True, "ordinaryRestoreAndCreateCompleted": True,
+               "restoredAndCreatedWalletsColdOpened": True, "retainedRootProfile": "android-tee", "generatedWordsExported": False,
                "hardwareCustodyEstablished": False, "physicalDevicesUsed": False}
     (args.output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
-    print("PASS: actual Keystore create, removal PIN, new-process Welcome; test admission only")
+    print("PASS: actual Keystore remove, cold Welcome, ordinary restore/create and cold PIN-opened Home; test admission only")
 
 
 if __name__ == "__main__":

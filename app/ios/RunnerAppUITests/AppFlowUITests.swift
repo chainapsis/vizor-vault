@@ -1616,6 +1616,32 @@ final class AppFlowUITests: XCTestCase {
     image.name = "actual-keychain-last-wallet-removed-cold-welcome"
     image.lifetime = .keepAlways
     add(image)
+
+    // Complete the journey that the invalid empty map had blocked, through
+    // ordinary Welcome restore, public words, wallet-start and native PIN UI.
+    restoreFixture()
+    waitForLockedHome()
+    openSettings()
+    tap(identifier: "vault.settings.lock_wallet")
+    wait("Enter passcode")
+    for digit in 1...6 { app.buttons[String(digit)].tap() }
+    waitForLockedHome()
+
+    // A third process must recover that newly restored slot without resetting
+    // its retained real Keychain root, then open Home with the actual PIN.
+    app.terminate()
+    app.launchArguments.removeAll { $0 == "--seal-system-keychain-resume-empty-e2e" }
+    app.launchArguments += ["--seal-system-keychain-resume-stored-e2e"]
+    app.launch()
+    wait("Enter passcode")
+    XCTAssertFalse(element(identifier: "vault.setup.create").exists)
+    for digit in 1...6 { app.buttons[String(digit)].tap() }
+    waitForLockedHome()
+    XCTAssertFalse(element("Storage could not be checked").exists)
+    let home = XCTAttachment(screenshot: app.screenshot())
+    home.name = "actual-keychain-post-removal-restored-cold-pin-open-home"
+    home.lifetime = .keepAlways
+    add(home)
   }
 
   func testSharedSpendPartialCancelRescan() throws {

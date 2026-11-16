@@ -22,6 +22,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   python3 scripts/test-native-build-rustc.py
   python3 scripts/test-verify-android-creation-mode.py
   python3 scripts/test-verify-android-last-wallet-removal.py
+  python3 scripts/test-verify-ios-last-wallet-removal.py
   python3 scripts/test-verify-ios-creation-mode.py
   python3 scripts/test-verify-android-source-parts.py
   python3 scripts/test-verify-ios-source-parts.py

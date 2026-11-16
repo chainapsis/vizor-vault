@@ -151,9 +151,13 @@ Keep the canonical empty-inventory regression at both levels. Android
 checks both observation entry points and unchanged root/document/key state.
 The owned-emulator lane uses actual AndroidKeyStore key generation, KeyInfo,
 wrapping, native Rust creation, backup confirmation and selected-wallet removal
-PIN. It stops and starts the test app in three distinct processes, then asserts
-visible Welcome and the exact empty inventory map. The emulator software-key
-admission exists only in the E2E source set; production still rejects that key.
+PIN. Eight distinct app processes cover last removal, cold canonical Welcome,
+ordinary public-phrase restoration, cold PIN-opened Home, removal again, ordinary
+genuine creation and cold PIN-opened Home. Every phase compares the retained
+opaque root record in the test sandbox; no plaintext root or words leave native
+code. New wallet profiles must match that retained root's profile. The emulator
+software-key admission (including the setup UI presentation) exists only in the
+E2E source set; actual KeyInfo remains software and production rejects that key.
 It exports metadata only and never captures a generated-word screen.
 
 After the native compile preflight, run on the explicitly owned emulator:
@@ -168,17 +172,27 @@ The host gate tests the witness validator. A wrong empty map, synthetic-store
 witness or reused process cannot produce a passing receipt. This is additional
 to the full native, actual-store signing and eight signing UI executions.
 
-On the owned iOS Simulator, select
+On the owned iOS Simulator, the kept lane executes
 `RunnerAppUITests/AppFlowUITests/testSystemKeychainLastWalletRemovalStartsAtWelcome`
-with the same System Keychain launch environment as the actual-store signing
-lane (`VAULT_IOS_SYSTEM_KEYCHAIN_RUN_ID`, a fresh 64-character hex nonce).
-It restores the public phrase through actual Security.framework, removes its
-last slot through the product PIN flow and launches a new process without
-clearing files or Keychain. The second launch requires the same existing root
-and a zero-slot document, then asserts Welcome and writes only the canonical
-inventory/Keychain counters to public test evidence. Simulator file-protection
-attribute substitution does not establish physical Data Protection. Neither
-platform lane establishes physical hardware custody or two-phone acceptance.
+with real Security.framework, files, Rust, public restore words and native PIN.
+After removal, a second process starts from the retained root/zero-slot document,
+restores through Welcome, sets a PIN, locks and opens Home; a third process opens
+the new slot through the actual PIN. No reset occurs after the initial process.
+The receipt requires zero resumed Keychain additions/deletions, valid root
+attributes, matching wallet/root profile and the complete observation history.
+
+```bash
+python3 scripts/verify-ios-last-wallet-removal.py \
+  --destination 'platform=iOS Simulator,id=<owned-id>' \
+  --resource-manifest <owned-resources.json> --resource-owner <owner> \
+  --derived-data <fresh-derived-directory> --output <fresh-directory>
+```
+
+The frozen iOS profile ID `ios-keychain-device-passcode` denotes the retained
+WhenUnlockedThisDeviceOnly root policy; no OS authentication is used. Simulator
+file-protection attribute substitution does not establish physical Data
+Protection. Neither lane establishes physical hardware custody or two-phone
+acceptance. Both witness validators run in the host gate.
 
 ### Signing UI execution gate
 

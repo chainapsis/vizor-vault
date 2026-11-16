@@ -1550,6 +1550,10 @@ private enum IOSSystemKeychainE2E {
   static var resumingAfterLastRemoval: Bool {
     ProcessInfo.processInfo.arguments.contains("--seal-system-keychain-resume-empty-e2e")
   }
+  static var resumingStoredWallet: Bool {
+    ProcessInfo.processInfo.arguments.contains("--seal-system-keychain-resume-stored-e2e")
+  }
+  private static var inventoryHistory: [[String: Any]] = []
   static var runId: String {
     ProcessInfo.processInfo.environment["VAULT_IOS_SYSTEM_KEYCHAIN_RUN_ID"] ?? ""
   }
@@ -1565,11 +1569,16 @@ private enum IOSSystemKeychainE2E {
 
   static func recordInventory(_ observation: IOSVaultInventoryObservation) {
     guard enabled else { return }
+    let entry: [String: Any] = ["inventory": observation.wire, "keychain": keychain.evidence]
+    inventoryHistory.append(entry)
     let payload: [String: Any] = [
-      "schema": "vault.ios-system-keychain.inventory.v1", "runId": runId,
+      "schema": "vault.ios-system-keychain.inventory.v2", "runId": runId,
       "pid": ProcessInfo.processInfo.processIdentifier,
       "resumingAfterLastRemoval": resumingAfterLastRemoval,
+      "resumingStoredWallet": resumingStoredWallet,
       "inventory": observation.wire, "keychain": keychain.evidence,
+      "history": inventoryHistory,
+      "retainedRootProtectionProfile": "ios-keychain-device-passcode",
     ]
     let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
     let path = directory.appendingPathComponent(
@@ -3601,7 +3610,7 @@ enum IOSAppE2E {
     if IOSSystemKeychainE2E.enabled {
       let directory = IOSWalletFiles.forApp().directory
       let root = IOSWalletRootStore(keychain: IOSSystemKeychainE2E.keychain)
-      if IOSSystemKeychainE2E.resumingAfterLastRemoval {
+      if IOSSystemKeychainE2E.resumingAfterLastRemoval || IOSSystemKeychainE2E.resumingStoredWallet {
         // This is a new process over the same real Keychain and files. Never
         // reset or synthesize an empty store to make the cold-entry check pass.
         precondition(FileManager.default.fileExists(atPath: directory.path))
@@ -3637,6 +3646,9 @@ enum IOSAppE2E {
       if IOSSystemKeychainE2E.resumingAfterLastRemoval {
         precondition((try? files.startupHint()) == false,
           "The previous process must leave a real zero-slot document")
+      } else if IOSSystemKeychainE2E.resumingStoredWallet {
+        precondition((try? files.startupHint()) == true,
+          "The previous process must leave a committed real wallet")
       }
       multiWallet = IOSMultiWalletStore(files: files, roots: root)
     } else if IOSSigningRoundE2E.enabled || IOSFlowMotionCaptureE2E.enabled {
