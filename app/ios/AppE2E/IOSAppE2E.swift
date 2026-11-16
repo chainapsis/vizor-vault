@@ -746,7 +746,11 @@ private enum IOSCreationModeE2E {
       let record = try! JSONSerialization.jsonObject(with: bytes) as! [String: Any]
       precondition(record["runId"] as? String == runId && record["nonce"] as? String == nonce)
       precondition(record["createDraftCalls"] as? Int == 1 && record["storeCommits"] as? Int == 1)
-      precondition(record["protectedReads"] as? Int == 1 && record["removals"] as? Int == 0)
+      let expectedRootReads = IOSAppE2E.welcomeFlow ? 2 : 1
+      precondition(record["protectedReads"] as? Int == expectedRootReads && record["removals"] as? Int == 0)
+      if IOSAppE2E.welcomeFlow {
+        precondition((record["authenticationEvents"] as? [[String: Any]])?.isEmpty == true)
+      }
     } else {
       for file in [fixture, evidence("fresh"), evidence("resume")] {
         if FileManager.default.fileExists(atPath: file.path) { try! FileManager.default.removeItem(at: file) }
@@ -3482,6 +3486,15 @@ enum IOSAppE2E {
   }
   static var usesPassphraseSigningFixture: Bool { passphraseE2E }
 
+  // Bounded Welcome/create/restore UI tests use the same root/document store as
+  // the current signing UI lane. This flag exists only in this excluded target.
+  static var welcomeFlow: Bool {
+    ProcessInfo.processInfo.arguments.contains("--seal-welcome-flow-e2e")
+  }
+  static var usesWalletRoot: Bool {
+    IOSSigningRoundE2E.enabled || IOSFlowMotionCaptureE2E.enabled || welcomeFlow
+  }
+
   static func makeBridge() -> NativeBridge {
     precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
     precondition(ProcessInfo.processInfo.arguments.contains("--seal-app-e2e"))
@@ -3651,9 +3664,9 @@ enum IOSAppE2E {
           "The previous process must leave a committed real wallet")
       }
       multiWallet = IOSMultiWalletStore(files: files, roots: root)
-    } else if IOSSigningRoundE2E.enabled || IOSFlowMotionCaptureE2E.enabled {
+    } else if usesWalletRoot {
       let directory = IOSWalletFiles.forApp().directory
-      if FileManager.default.fileExists(atPath: directory.path) {
+      if !preservePresentationFixture && FileManager.default.fileExists(atPath: directory.path) {
         try! FileManager.default.removeItem(at: directory)
       }
       let files = IOSWalletFiles(directory: directory, testProtectionVerification: { location in
@@ -3684,7 +3697,7 @@ enum IOSAppE2E {
                 "profiles": [["id": "ios-keychain-device-passcode", "status": "available",
                               "reason": "Excluded Simulator test adapter."]]]
       }, testInventoryObservation: {
-        if IOSSigningRoundE2E.enabled || IOSFlowMotionCaptureE2E.enabled {
+        if usesWalletRoot {
           let observation = multiWallet.observation()
           IOSSystemKeychainE2E.recordInventory(observation)
           return observation
@@ -5010,7 +5023,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   private let lock = NSLock()
   private var records: [String: Data] = [:]
   private var attributesByAccount: [String: [String: Any]] = [:]
-  private var usesWalletRoot: Bool { IOSSigningRoundE2E.enabled || IOSFlowMotionCaptureE2E.enabled }
+  private var usesWalletRoot: Bool { IOSAppE2E.usesWalletRoot }
   private var selectedAccount: String {
     usesWalletRoot
       ? IOSWalletRootIdentity.bound.account : IOSVaultIdentity.bound.account
@@ -5058,7 +5071,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
       let url = IOSCreationModeE2E.fixture
       persistedFixture = url
       guard IOSCreationModeE2E.resuming else { return }
-      guard let bytes = try? Data(contentsOf: url), bytes.count == IOSVaultQueries.payloadBytes else {
+      guard let bytes = try? Data(contentsOf: url), bytes.count == payloadBytes else {
         preconditionFailure("Missing durable public creation-mode fixture")
       }
       installPersistedPublicRecord(bytes)
@@ -5073,7 +5086,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
       return
     }
     guard iosPresentationE2EResuming,
-          let bytes = try? Data(contentsOf: url), bytes.count == IOSVaultQueries.payloadBytes else {
+          let bytes = try? Data(contentsOf: url), bytes.count == payloadBytes else {
       preconditionFailure("Missing durable public presentation fixture")
     }
     installPersistedPublicRecord(bytes)
@@ -5083,13 +5096,20 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   private func installPersistedPublicRecord(_ bytes: Data) {
     // Only the canonical custody domain is recognized, regardless of the
     // selected transaction fixture. This is public synthetic custody only.
-    precondition(bytes.count == IOSVaultQueries.payloadBytes && bytes[10] == 1)
-    let account = IOSVaultIdentity.bound.account
-    records[account] = bytes
-    attributesByAccount[account] = Self.fixtureMetadata()
+    precondition(bytes.count == payloadBytes)
+    if !usesWalletRoot { precondition(bytes[10] == 1) }
+    records[selectedAccount] = bytes
+    attributesByAccount[selectedAccount] = fixtureMetadata()
   }
 
-  private static func fixtureMetadata() -> [String: Any] {
+  private func fixtureMetadata() -> [String: Any] {
+    if usesWalletRoot {
+      var values = IOSWalletRootQueries.identity()
+      values.removeValue(forKey: kSecUseAuthenticationContext as String)
+      values[kSecAttrGeneric as String] = IOSWalletRootIdentity.bound.marker
+      values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+      return values
+    }
     let identity = IOSVaultIdentity.bound
     var values = IOSVaultQueries.identity(identity)
     values[kSecAttrGeneric as String] = identity.marker
@@ -5173,7 +5193,9 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     }
     precondition(attributesRequested && dataRequested)
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
-    precondition(!Thread.isMainThread)
+    // Legacy protected-record reads required a worker; the current root
+    // observation is explicitly noninteractive and can reconcile on the main queue.
+    if !usesWalletRoot { precondition(!Thread.isMainThread) }
     IOSPhraseLifecycleE2E.protectedReadReturned()
     if IOSSigningFaultE2E.shouldCorruptProtectedRead() {
       let invalid = Data(repeating: 255, count: 80)
