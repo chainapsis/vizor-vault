@@ -9227,7 +9227,14 @@ class RecoveryInstrumentation : Instrumentation() {
                     val sibling = parent.getChildAt(index)
                     if (sibling !== modal) check(sibling.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS)
                 }
-                check(!modal.accessibilityPaneTitle.isNullOrEmpty())
+                if (modal is WalletPasscodeOverlay) {
+                    // PIN uses its visible status heading rather than the
+                    // recovery/phrase modal's pane-title contract.
+                    val headings = descendants(modal).filterIsInstance<TextView>().filter {
+                        it.isShown && it.isAccessibilityHeading && !it.text.isNullOrEmpty()
+                    }.toList()
+                    check(headings.size == 1)
+                } else check(!modal.accessibilityPaneTitle.isNullOrEmpty())
                 descendants(modal).filterIsInstance<Button>().forEach { button ->
                     check(button.background is android.graphics.drawable.RippleDrawable)
                     check(button.background.isStateful)
