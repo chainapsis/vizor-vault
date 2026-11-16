@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../data/signer_network.dart';
 import 'copy/screen_copy.dart';
 import 'balanced_title.dart';
+import 'app_theme.dart';
 import 'copy/model_copy.dart';
 import 'design_tokens.dart';
 import 'vault_components.dart';
@@ -176,13 +177,15 @@ class WelcomeScreen extends StatelessWidget {
                               if (kSignerNetwork == 'testnet')
                                 Padding(
                                   padding: const EdgeInsets.only(top: 12),
-                                  child: Text(
-                                    signerNetworkState.signerNetworkLabel,
-                                    style: const TextStyle(
-                                      fontFamily: 'Geist',
-                                      fontSize: 16,
-                                      height: 25 / 16,
-                                      color: Colors.white,
+                                  child: Theme(
+                                    data: buildAppTheme(Brightness.dark),
+                                    child: VaultScopeLine(
+                                      labels: [
+                                        signerNetworkState.signerNetworkLabel,
+                                      ],
+                                      cautionLabels: {
+                                        signerNetworkState.signerNetworkLabel,
+                                      },
                                     ),
                                   ),
                                 ),

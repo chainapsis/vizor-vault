@@ -12,6 +12,10 @@ import 'package:vault/ui/copy/app_messages.dart';
 import 'package:vault/ui/welcome_screen.dart';
 import 'package:vault/ui/vault_draft_asset.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
+import 'package:vault/ui/vault_components.dart';
+import 'package:flutter/rendering.dart';
+
+import 'support/vault_semantic_finders.dart';
 
 import 'support/design_capture.dart';
 
@@ -50,6 +54,10 @@ void main() {
               t.view.padding.top / t.view.devicePixelRatio,
               reason: 'Scrolling content stays below the status bar.',
             );
+            expect(
+              find.bySemanticsIdentifier(VaultSemanticIds.screenWelcome),
+              findsOneWidget,
+            );
             expect(find.text('Haze'), findsNothing);
             expect(find.text('Vault in your hands'), findsOneWidget);
             expect(find.bySemanticsLabel('Vizor Vault'), findsOneWidget);
@@ -83,6 +91,20 @@ void main() {
               t.getRect(restore).center.dx,
               closeTo(viewport.size.width / 2, .01),
             );
+            if (notice == null &&
+                viewport.textScale == 1 &&
+                viewport.size.height >= 812) {
+              expect(create.hitTestable(), findsOneWidget);
+              expect(restore.hitTestable(), findsOneWidget);
+              expect(
+                t.getRect(create).top,
+                greaterThan(viewport.size.height * .7),
+              );
+              expect(
+                t.getRect(restore).bottom,
+                lessThanOrEqualTo(viewport.size.height - 34),
+              );
+            }
             for (final (button, label, event, id) in [
               (create, 'New Vault', 'create', VaultSemanticIds.setupCreate),
               (
@@ -108,6 +130,16 @@ void main() {
                 t.getRect(text).bottom,
                 lessThanOrEqualTo(t.getRect(button).bottom),
               );
+              final paragraph = t.renderObject<RenderParagraph>(text);
+              expect(t.widget<Text>(text).textAlign, TextAlign.center);
+              expect(
+                t.getRect(text).top,
+                greaterThan(t.getRect(button).top + 8),
+              );
+              expect(
+                paragraph.textScaler.scale(paragraph.text.style!.fontSize!),
+                16 * viewport.textScale,
+              );
               final control = find.bySemanticsIdentifier(id);
               expect(control, findsOneWidget);
               expect(
@@ -117,10 +149,14 @@ void main() {
                     .hasAction(SemanticsAction.tap),
                 isTrue,
               );
+              expect(t.getSemantics(control).getSemanticsData().label, label);
+              t.semantics.tap(vaultSemanticsControl(id));
+              await t.pump();
+              expect(actions.last, event);
               await t.tap(text);
               expect(actions.last, event);
             }
-            expect(actions, ['create', 'restore']);
+            expect(actions, ['create', 'create', 'restore', 'restore']);
             expect(t.takeException(), isNull);
           } finally {
             semantics.dispose();
@@ -161,6 +197,16 @@ void main() {
       ),
     );
     expect(find.text('Zcash testnet'), findsOneWidget);
+    final scope = t.widget<VaultScopeLine>(find.byType(VaultScopeLine));
+    expect(scope.cautionLabels, contains('Zcash testnet'));
+    expect(
+      t.widget<Text>(find.text('Zcash testnet')).style!.color,
+      AppColors.warning,
+    );
+    expect(
+      t.getRect(find.text('Zcash testnet')).center.dx,
+      closeTo(t.getRect(find.text('Vault in your hands')).center.dx, .01),
+    );
     await t.tap(find.byTooltip('Back'));
     expect(backs, 1);
   });

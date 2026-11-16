@@ -329,6 +329,7 @@ void main() {
         200,
       );
       expect(vaultControl(VaultSemanticIds.setupCreate), findsOneWidget);
+      expect(find.text('Create wallet').hitTestable(), findsOneWidget);
       await tester.tap(vaultControl(VaultSemanticIds.setupProtectionDetails));
       await tester.pumpAndSettle();
       expect(find.text('Check protection again'), findsOneWidget);
