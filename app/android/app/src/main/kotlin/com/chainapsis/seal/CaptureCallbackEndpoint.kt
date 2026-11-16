@@ -28,7 +28,7 @@ internal fun interface CaptureWorkerWaiter {
  *
  * This manager deliberately has no Activity, platform view, decoder, capture record, or native
  * capability fields. A released lease never permits another delegate until the old executor's
- * actual termination callback clears its slot.
+ * actual executor termination has been delivered outside its internal locks.
  */
 internal class CallbackDispatchManager(
     private val waiterExecutor: Executor,
@@ -53,7 +53,9 @@ internal class CallbackDispatchManager(
         if (admissionFault) return@synchronized null
         val current = delegate
         if (current == null) {
-            val replacement = Delegate(this, threadFactory)
+            val exitFactory = ExitThreadFactory(this, threadFactory)
+            val replacement = Delegate(exitFactory)
+            exitFactory.pool = replacement
             delegate = replacement
             activeLease = true
             creations++
@@ -99,29 +101,41 @@ internal class CallbackDispatchManager(
         }
 
         fun retire() {
-            synchronized(gate) {
+            val shutdown = synchronized(gate) {
                 if (retired) return
                 retired = true
                 if (delegate !== ownedDelegate) return
                 activeLease = false
                 shutdownIfDrained(ownedDelegate)
             }
+            shutdown?.let(::shutdownOutsideGate)
         }
 
         internal fun fault() = latchFault()
     }
 
     private fun taskFinished(finished: Delegate) {
-        synchronized(gate) {
+        val shutdown = synchronized(gate) {
             check(delegate === finished)
             check(finished.tasks > 0)
             finished.tasks--
             shutdownIfDrained(finished)
         }
+        shutdown?.let(::shutdownOutsideGate)
     }
 
-    private fun shutdownIfDrained(current: Delegate) {
-        if (!activeLease && current.tasks == 0 && !current.isShutdown) current.shutdown()
+    /** Reserves exact retirement under gate; never calls the executor there. */
+    private fun shutdownIfDrained(current: Delegate): Delegate? {
+        if (activeLease || current.tasks != 0 || current.shutdownRequested) return null
+        current.shutdownRequested = true
+        return current
+    }
+
+    private fun shutdownOutsideGate(current: Delegate) {
+        current.shutdown()
+        // An unused executor has no worker exit to deliver its termination.
+        // shutdown() has released its own lock before this exact-pool check.
+        if (current.isTerminated) terminated(current)
     }
 
     private fun latchFault() {
@@ -143,8 +157,27 @@ internal class CallbackDispatchManager(
         }
     }
 
-    internal class Delegate(
+    /** Delivers only after Worker.run has returned, outside executor locks. */
+    private class ExitThreadFactory(
         private val owner: CallbackDispatchManager,
+        private val factory: ThreadFactory,
+    ) : ThreadFactory {
+        lateinit var pool: Delegate
+        override fun newThread(command: Runnable): Thread? {
+            val exact = pool
+            return factory.newThread {
+                try {
+                    command.run()
+                } finally {
+                    // An abrupt worker exit may leave a live replacement in
+                    // this same executor; it must not release the delegate.
+                    if (exact.isTerminated) owner.terminated(exact)
+                }
+            }
+        }
+    }
+
+    internal class Delegate(
         threadFactory: ThreadFactory,
     ) : ThreadPoolExecutor(
         1,
@@ -156,7 +189,7 @@ internal class CallbackDispatchManager(
         ThreadPoolExecutor.AbortPolicy(),
     ) {
         var tasks = 0
-        override fun terminated() = owner.terminated(this)
+        var shutdownRequested = false
     }
 
     private companion object {

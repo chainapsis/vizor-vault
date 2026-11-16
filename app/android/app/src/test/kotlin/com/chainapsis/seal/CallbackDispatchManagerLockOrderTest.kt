@@ -1,5 +1,6 @@
 package com.chainapsis.seal
 
+import java.lang.ref.Reference
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
@@ -76,12 +77,13 @@ class CallbackDispatchManagerLockOrderTest {
         val lease = manager.acquire()!!
         pool = field(manager, "delegate") as ThreadPoolExecutor
         val executed = CountDownLatch(1)
+        val waiter = CaptureWorkerWaiter { notified.countDown() }
         assertTrue(lease.dispatch { executed.countDown() })
         assertTrue(executed.await(5, TimeUnit.SECONDS))
         eventually { thread.state == Thread.State.WAITING && thread.stackTrace.any { it.methodName == "getTask" } }
         try {
             lease.retire()
-            assertNull(manager.acquire(CaptureWorkerWaiter { notified.countDown() }))
+            assertNull(manager.acquire(waiter))
             assertTrue(manager.hasWorker)
             assertTrue(notifications.isEmpty())
         } finally {
@@ -89,6 +91,7 @@ class CallbackDispatchManagerLockOrderTest {
             thread.join(5000)
         }
         assertTrue(notified.await(5, TimeUnit.SECONDS))
+        Reference.reachabilityFence(waiter)
         assertEquals(listOf(true to false), notifications)
         assertFalse(manager.hasWorker)
         val successor = manager.acquire()!!
@@ -96,6 +99,27 @@ class CallbackDispatchManagerLockOrderTest {
         successor.retire()
         eventually { !manager.hasWorker }
         assertEquals(2, manager.workerCreations)
+    }
+
+    @Test fun abruptWorkerExitDoesNotReleaseTheStillActiveDelegate() {
+        val failed = CountDownLatch(1)
+        val completed = CountDownLatch(1)
+        val manager = CallbackDispatchManager(Executor { it.run() }, ThreadFactory { task ->
+            Thread(task, "camera-abrupt-exit-regression").apply {
+                isDaemon = true
+                uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, _ -> failed.countDown() }
+            }
+        })
+        val lease = manager.acquire()!!
+        assertTrue(lease.dispatch { throw IllegalStateException("expected callback failure") })
+        assertTrue(failed.await(5, TimeUnit.SECONDS))
+        assertTrue(manager.hasWorker)
+        assertNull(manager.acquire())
+        assertTrue(lease.dispatch { completed.countDown() })
+        assertTrue(completed.await(5, TimeUnit.SECONDS))
+        lease.retire()
+        eventually { !manager.hasWorker }
+        assertEquals(1, manager.workerCreations)
     }
 
     @Test fun unusedLeaseRetirementReleasesThePoolWithoutCreatingAThread() {
