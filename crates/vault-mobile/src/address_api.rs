@@ -513,6 +513,7 @@ mod tests {
 
     #[test]
     fn actual_protected_vault_distinguishes_rotation_internal_and_other_account() {
+        let _process_owner = crate::global_c_abi_test_guard();
         let payload = payload();
         if selected_network() == NetworkId::Mainnet {
             let own = vault_core::derive_orchard_only_address(
@@ -593,6 +594,7 @@ mod tests {
 
     #[test]
     fn foreign_network_address_is_a_domain_verdict_without_ownership_derivation() {
+        let _process_owner = crate::global_c_abi_test_guard();
         // Published BIP39 entropy-zero seed with an empty passphrase.
         let seed: [u8; 64] = [
             0x40, 0x8b, 0x28, 0x5c, 0x12, 0x38, 0x36, 0x00, 0x4f, 0x4b, 0x88, 0x42, 0xc8, 0x93,

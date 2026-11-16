@@ -3779,6 +3779,7 @@ mod tests {
 
     #[test]
     fn keyless_preflight_private_review_and_native_finish_share_one_binding() {
+        let _process_owner = crate::global_c_abi_test_guard();
         let material = vault_material();
         let payload = material.protected_payload().unwrap();
         let preflight =
@@ -3892,6 +3893,7 @@ mod tests {
 
     #[test]
     fn camera_ack_is_required_before_protected_review_state() {
+        let _process_owner = crate::global_c_abi_test_guard();
         let now = Instant::now();
         let handle = [0x29; 32];
         let mut owner = SessionOwner {
@@ -4180,6 +4182,7 @@ mod tests {
 
     #[test]
     fn wrong_lease_seed_network_and_stale_handle_fail_closed() {
+        let _process_owner = crate::global_c_abi_test_guard();
         let material = vault_material();
         let payload = material.protected_payload().unwrap();
         let context = vault_api::selected_material(payload.as_slice())

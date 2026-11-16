@@ -1578,6 +1578,7 @@ mod tests {
 
     #[test]
     fn selected_network_signing_rejects_a_foreign_record_and_ends_only_its_lease() {
+        let _process_owner = crate::global_c_abi_test_guard();
         use vault_core::native_vault::{VaultDraft, WORD_COUNT};
         let mut words = Zeroizing::new([0; WORD_COUNT]);
         words[23] = 102;
@@ -1733,6 +1734,7 @@ mod tests {
 
     #[test]
     fn selected_network_multiple_recipient_signatures_finalize_the_original() {
+        let _process_owner = crate::global_c_abi_test_guard();
         let account = selected_account();
         let fixture =
             vault_test_host::fixture::build_multiple_recipient_vault_fixture_for_seed_and_network(
@@ -1793,6 +1795,7 @@ mod tests {
 
     #[test]
     fn selected_network_independent_batch_finalizes_every_retained_original() {
+        let _process_owner = crate::global_c_abi_test_guard();
         use vault_protocol::{
             BatchId, EffectHash, IndependentBatchRequest, IndependentBatchRequestItem,
         };
@@ -1980,6 +1983,7 @@ mod tests {
 
     #[test]
     fn multiple_recipient_profile_owns_review_signing_and_response_display() {
+        let _process_owner = crate::global_c_abi_test_guard();
         let now = Instant::now();
         let mut current = SessionOwner::default();
         let (binding, review) = reviewed_multiple(&mut current, now);

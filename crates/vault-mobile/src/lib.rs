@@ -1848,6 +1848,7 @@ mod tests {
 
     #[test]
     fn all_profile_admission_keeps_the_build_selected_account_network() {
+        let _process_owner = crate::global_c_abi_test_guard();
         let foreign = match selected_network() {
             NetworkId::Mainnet => NetworkId::Testnet,
             NetworkId::Testnet => NetworkId::Mainnet,
@@ -1893,6 +1894,7 @@ mod tests {
 
     #[test]
     fn selected_network_abi_and_ordinary_admission_are_bound_together() {
+        let _process_owner = crate::global_c_abi_test_guard();
         assert_eq!(vault_signer_network(), selected_network() as u32);
         let account = account_for(selected_network());
         let selected_request = SigningRequest::new(
@@ -2137,6 +2139,7 @@ mod tests {
 
     #[test]
     fn frozen_request_opens_and_reviews_without_signing() {
+        let _process_owner = crate::global_c_abi_test_guard();
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let opened = open(&mut owner, now);
@@ -2356,6 +2359,7 @@ mod tests {
 
     #[test]
     fn malformed_wrong_type_and_validation_failures_clear_the_scan() {
+        let _process_owner = crate::global_c_abi_test_guard();
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let begun = scan_begin(&mut owner, now);
@@ -2452,6 +2456,7 @@ mod tests {
 
     #[test]
     fn incorrect_note_commitment_clears_the_scan_after_structural_validation() {
+        let _process_owner = crate::global_c_abi_test_guard();
         let Message::SigningRequest(current) =
             Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), request()).unwrap()
         else {
@@ -2880,6 +2885,7 @@ mod tests {
 
     #[test]
     fn foreign_network_account_and_request_are_rejected_before_validation() {
+        let _process_owner = crate::global_c_abi_test_guard();
         let Message::AccountExport(account) =
             Message::decode_for_ur_type(UrMessageType::Account.as_str(), account()).unwrap()
         else {

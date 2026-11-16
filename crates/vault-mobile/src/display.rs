@@ -615,6 +615,7 @@ mod tests {
 
     #[test]
     fn selected_network_display_accepts_and_labels_derived_export() {
+        let _process_owner = crate::global_c_abi_test_guard();
         let mut words = [0; WORD_COUNT];
         words[23] = 102;
         let draft = VaultDraft::restore_for_network(&words, selected_network()).unwrap();
@@ -679,6 +680,7 @@ mod tests {
 
     #[test]
     fn account_display_is_bounded_and_contains_exact_encoded_qr_modules() {
+        let _process_owner = crate::global_c_abi_test_guard();
         let encoded = match selected_network() {
             NetworkId::Testnet => ACCOUNT.to_vec(),
             NetworkId::Mainnet => {
@@ -886,6 +888,7 @@ mod tests {
 
     #[test]
     fn display_rejects_other_messages_networks_accounts_and_oversized_data() {
+        let _process_owner = crate::global_c_abi_test_guard();
         assert!(account_display("").is_err());
         assert!(account_display(&"00".repeat(MAX_ACCOUNT_BYTES + 1)).is_err());
         let Message::AccountExport(account) =
