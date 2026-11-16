@@ -1346,15 +1346,15 @@ internal class AndroidMultiWalletStore(
                                 if (hint.outcome != 0 || hint.extra.size != 1 ||
                                     hint.extra[0] !in 0.toByte()..1.toByte()
                                 ) throw VaultFailure(VaultFailureCode.CORRUPT)
-                                AndroidVaultInventory(
-                                    if (hint.extra[0] == 0.toByte()) {
-                                        VaultInventoryState.EMPTY
-                                    } else {
-                                        VaultInventoryState.LOCKED
-                                    },
-                                    envelope.profile,
-                                    true
-                                )
+                                if (hint.extra[0] == 0.toByte()) {
+                                    AndroidVaultInventory(VaultInventoryState.EMPTY)
+                                } else {
+                                    AndroidVaultInventory(
+                                        VaultInventoryState.LOCKED,
+                                        envelope.profile,
+                                        true
+                                    )
+                                }
                             }
                         } finally {
                             document.fill(0)
