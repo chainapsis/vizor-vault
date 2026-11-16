@@ -1814,6 +1814,19 @@ class E2EMainActivity : MainActivity() {
         flow.present()
     }
 
+    internal fun presentActualSystemRemoval(completion: (Result<Unit>) -> Unit) {
+        check(actualSystemStoreMode && componentOwner == null)
+        componentOwner = AndroidVaultStorageGate.process.reserveOwner()
+        val worker = Executors.newSingleThreadExecutor()
+        val flow = AndroidWalletFlow(this, nativeVault, worker, 5) { result ->
+            worker.shutdown()
+            componentOwner?.close()
+            componentOwner = null
+            completion(result)
+        }
+        flow.present()
+    }
+
     internal fun beginCreate() {
         recoveryResult = null
         presentRecovery(AndroidRecoverySession.Mode.CREATE, AndroidVaultProfile.STRONGBOX) { recoveryResult = it }

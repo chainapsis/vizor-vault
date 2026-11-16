@@ -642,6 +642,31 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test
+    fun validZeroSlotDocumentReturnsTheCanonicalEmptyInventoryWithoutChangingStorage() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        fixture.wallet.startupOccupied = false
+        val document = fixture.files.document()!!.copyOf()
+        val root = fixture.files.rootRecord()!!.copyOf()
+        try {
+            val inventory = fixture.cleanupInventory()
+            assertEquals(VaultInventoryState.EMPTY, inventory.state)
+            assertEquals(mapOf("version" to 1, "state" to "empty", "recoveryEligible" to false), inventory.wire())
+            assertEquals(null, inventory.profile)
+            assertFalse(inventory.recoveryEligible)
+            assertEquals(inventory.wire(), fixture.ownedInventory().wire())
+            assertArrayEquals(document, fixture.files.document())
+            assertArrayEquals(root, fixture.files.rootRecord())
+            assertTrue(fixture.keys.contains())
+            assertEquals(0, fixture.keys.deleteCalls)
+        } finally {
+            document.fill(0)
+            root.fill(0)
+            fixture.close()
+        }
+    }
+
+    @Test
     fun inventoryRetiresAValidEmptyDocumentEvenWhenItsRootIsMissing() {
         val fixture = fixture()
         fixture.installRootAndDocument()

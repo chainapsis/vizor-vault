@@ -44,6 +44,8 @@ class MultiWalletInstrumentation : Instrumentation() {
     private var step = "start"
     private lateinit var location: java.io.File
     private var requestedCase = "all"
+    private var removalPhase: String? = null
+    private var removalNamespace: String? = null
     private var walletStartE2eChoice: String? = null
     private var walletStartE2eAppearance: String? = null
     private fun record(name: String, body: () -> Unit) {
@@ -55,7 +57,13 @@ class MultiWalletInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         requestedCase = arguments?.getString("case") ?: "all"
-        check(requestedCase in setOf("all", "native-flow", "keystore-policy", "actual-keystore-flow", "temporary-cleanup"))
+        check(requestedCase in setOf("all", "native-flow", "keystore-policy", "actual-keystore-flow", "actual-keystore-last-removal", "temporary-cleanup"))
+        if (requestedCase == "actual-keystore-last-removal") {
+            removalPhase = arguments?.getString("phase").also { check(it in setOf("create", "remove", "reopen")) }
+            removalNamespace = arguments?.getString("namespace").also {
+                check(it != null && it.matches(Regex("h1-[a-z0-9-]{1,60}")))
+            }
+        }
         walletStartE2eChoice = arguments?.getString("walletStartChoice")?.also {
             check(requestedCase == "actual-keystore-flow" && it in setOf("month", "height"))
         }
@@ -78,6 +86,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 "temporary-cleanup" -> actualFilesystemTemporaryCleanup()
                 "keystore-policy" -> realKeyStorePolicy()
                 "actual-keystore-flow" -> actualKeystoreFlow()
+                "actual-keystore-last-removal" -> actualKeystoreLastRemoval()
                 else -> nativeFlow()
             }
             if (requestedCase == "all") {
@@ -112,7 +121,12 @@ class MultiWalletInstrumentation : Instrumentation() {
                 step
             )
             result.putString("failureClass", failure.javaClass.name)
-            result.putString("failureMessage", failure.message ?: "none")
+            result.putString(
+                "failureMessage",
+                if (requestedCase == "actual-keystore-last-removal") {
+                    "withheld for generated-word flow"
+                } else failure.message ?: "none"
+            )
             result.putString("failureCode", (failure as? VaultFailure)?.code?.name ?: "none")
             finish(Activity.RESULT_CANCELED, result)
         }
@@ -311,6 +325,130 @@ class MultiWalletInstrumentation : Instrumentation() {
                     check(Files.readAllBytes(directory.resolve(name)).contentEquals(bytes))
                 }
             }
+        }
+    }
+
+    // Genuine generated words stay in the existing native-only relay. This
+    // case never draws a bitmap or exports labels while words could be shown.
+    private fun actualKeystoreLastRemoval() {
+        val phase = checkNotNull(removalPhase)
+        val namespace = checkNotNull(removalNamespace)
+        val activity = startActivitySync(
+            Intent(targetContext, E2EMainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("vaultMultiWalletStoreMode", true)
+                .putExtra("vaultActualSystemStoreMode", true)
+                .putExtra("vaultWalkthroughR3", true)
+                .putExtra("vaultE2ERootNamespace", namespace),
+        ) as E2EMainActivity
+        val path = java.io.File(location, "last-removal-$phase.json")
+        fun onMain(body: () -> Unit) = runOnMainSync(body)
+        fun primary() {
+            onMain {
+                check(descendants(activity.window.decorView).filterIsInstance<Button>()
+                    .single { it.isShown && it.id == R.id.vault_native_recovery_primary }
+                    .performClick())
+            }
+            waitForIdleSync()
+        }
+        fun hasTitle(value: String) = descendants(activity.window.decorView).filterIsInstance<TextView>()
+            .any { it.isShown && it.text.toString() == value }
+        var wire: Map<String, Any>? = null
+        try {
+            if (phase == "create") {
+                awaitCondition("h1-initial-empty") { activity.lastInventoryState == VaultInventoryState.EMPTY }
+                step = "h1-real-keystore-genuine-create"
+                onMain {
+                    activity.presentRecovery(AndroidRecoverySession.Mode.CREATE, AndroidVaultProfile.TEE) {
+                        activity.recoveryResult = it
+                    }
+                }
+                awaitCondition("h1-word-grid") { hasTitle("Write down your recovery words") }
+                primary()
+                repeat(3) { question ->
+                    step = "h1-native-backup-question-$question"
+                    awaitCondition(step) { descendants(activity.window.decorView).filterIsInstance<TextView>()
+                        .any { it.isShown && it.text.toString().matches(Regex("Enter word [0-9]+")) } }
+                    onMain {
+                        activity.answerWalkthroughConfirmation(false) { word ->
+                            val input = descendants(activity.window.decorView).filterIsInstance<EditText>()
+                                .single { it.isShown && it.id == R.id.vault_native_recovery_word_input }
+                            input.setText(word)
+                            input.setSelection(word.length)
+                            input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
+                        }
+                    }
+                    waitForIdleSync()
+                }
+                primary()
+                awaitCondition("h1-backup-confirmed") { hasTitle("Backup confirmed") }
+                primary()
+                enterSetAndConfirmPasscode(activity)
+                awaitCondition("h1-committed-created-wallet") {
+                    activity.recoveryResult != null && !activity.nativeVault.isBusy
+                }
+                activity.recoveryResult!!.getOrThrow()
+                activity.clearDirectDiceWords()
+            } else if (phase == "remove") {
+                step = "h1-cold-unlock"
+                awaitCondition(step) { descendants(activity.window.decorView)
+                    .filterIsInstance<WalletPasscodeOverlay>().any { it.isShown } }
+                onMain { submitPasscode(descendants(activity.window.decorView)
+                    .filterIsInstance<WalletPasscodeOverlay>().single { it.isShown }) }
+                awaitCondition("h1-selected-wallet-open") { NativeBridge.viewingStatus() == 0 }
+                var removal: Result<Unit>? = null
+                onMain { activity.presentActualSystemRemoval { removal = it } }
+                awaitCondition("h1-real-removal-pin") { descendants(activity.window.decorView)
+                    .filterIsInstance<WalletPasscodeOverlay>().any { it.isShown } }
+                onMain { submitPasscode(descendants(activity.window.decorView)
+                    .filterIsInstance<WalletPasscodeOverlay>().single { it.isShown }) }
+                awaitCondition("h1-removal-complete") { removal != null && !activity.nativeVault.isBusy }
+                removal!!.getOrThrow()
+                check(NativeBridge.viewingStatus() != 0)
+            }
+            val inventory = activity.inspectNativeInventory()
+            wire = inventory.wire()
+            val observation = activity.actualSystemKeyObservation()
+            check(observation.securityLevel == KeyProperties.SECURITY_LEVEL_SOFTWARE)
+            check(!AndroidVaultPolicy.accepts(AndroidVaultProfile.TEE, observation))
+            check(activity.actualSystemKeys.load(AndroidVaultStorageForm.bound(AndroidVaultProfile.TEE, VaultNetwork.MAINNET)).key.encoded == null)
+            path.writeText(JSONObject().put("phase", phase).put("pid", android.os.Process.myPid())
+                .put("namespace", namespace).put("inventory", JSONObject(wire))
+                .put("viewingStatus", NativeBridge.viewingStatus()).put("realAndroidKeyStore", true)
+                .put("securityLevel", observation.securityLevel).put("productHardwarePolicyAccepted", false)
+                .put("testOnlySoftwareAdmission", true).toString(2))
+            if (phase == "reopen") {
+                step = "h1-new-process-welcome"
+                awaitCondition(step) {
+                    fun found(node: android.view.accessibility.AccessibilityNodeInfo): Boolean {
+                        if (node.isVisibleToUser && node.viewIdResourceName == "vault.setup.create") return true
+                        return (0 until node.childCount).any { node.getChild(it)?.let(::found) == true }
+                    }
+                    uiAutomation.rootInActiveWindow?.let(::found) == true
+                }
+                check(wire == mapOf("version" to 1, "state" to "empty", "recoveryEligible" to false))
+            }
+            rows.put(JSONObject().put("name", "actual-keystore-last-removal-$phase")
+                .put("pass", true).put("phase", phase).put("pid", android.os.Process.myPid())
+                .put("inventory", JSONObject(wire)).put("diagnostic", path.absolutePath))
+        } catch (failure: Throwable) {
+            // Only the empty reopen phase can capture, after asserting that no
+            // word or PIN overlay exists. Earlier phases produce metadata only.
+            if (phase == "reopen" && descendants(activity.window.decorView).none {
+                    it is AndroidRecoveryOverlay || it is AndroidPhraseOverlay || it is WalletPasscodeOverlay }) {
+                onMain { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+                android.os.SystemClock.sleep(250)
+                uiAutomation.takeScreenshot()?.let { image ->
+                    try { java.io.File(location, "last-removal-reopen.png").outputStream().use {
+                        check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    } } finally { image.recycle() }
+                }
+            }
+            throw failure
+        } finally {
+            activity.clearDirectDiceWords()
+            // The namespace persists across the three host-separated processes.
+            // It is a test namespace only; final cleanup is external and explicit.
         }
     }
 
