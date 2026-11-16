@@ -144,6 +144,42 @@ runtime gate or candidate acceptance run. A separately authorized, bounded
 platform-only read-only diagnostic stays within its assigned platform and does
 not require an unrelated build on the other platform.
 
+### Actual-store last-wallet removal regression
+
+Keep the canonical empty-inventory regression at both levels. Android
+`AndroidMultiWalletStoreTest.validZeroSlotDocumentReturnsTheCanonicalEmptyInventoryWithoutChangingStorage`
+checks both observation entry points and unchanged root/document/key state.
+The owned-emulator lane uses actual AndroidKeyStore key generation, KeyInfo,
+wrapping, native Rust creation, backup confirmation and selected-wallet removal
+PIN. It stops and starts the test app in three distinct processes, then asserts
+visible Welcome and the exact empty inventory map. The emulator software-key
+admission exists only in the E2E source set; production still rejects that key.
+It exports metadata only and never captures a generated-word screen.
+
+After the native compile preflight, run on the explicitly owned emulator:
+
+```bash
+python3 scripts/verify-android-last-wallet-removal.py \
+  --resource-manifest <owned-resources.json> --resource-owner <owner> \
+  --serial emulator-<port> --avd <owned-avd> --output <fresh-directory>
+```
+
+The host gate tests the witness validator. A wrong empty map, synthetic-store
+witness or reused process cannot produce a passing receipt. This is additional
+to the full native, actual-store signing and eight signing UI executions.
+
+On the owned iOS Simulator, select
+`RunnerAppUITests/AppFlowUITests/testSystemKeychainLastWalletRemovalStartsAtWelcome`
+with the same System Keychain launch environment as the actual-store signing
+lane (`VAULT_IOS_SYSTEM_KEYCHAIN_RUN_ID`, a fresh 64-character hex nonce).
+It restores the public phrase through actual Security.framework, removes its
+last slot through the product PIN flow and launches a new process without
+clearing files or Keychain. The second launch requires the same existing root
+and a zero-slot document, then asserts Welcome and writes only the canonical
+inventory/Keychain counters to public test evidence. Simulator file-protection
+attribute substitution does not establish physical Data Protection. Neither
+platform lane establishes physical hardware custody or two-phone acceptance.
+
 ### Signing UI execution gate
 
 `scripts/signing-ui-cases.json` is the closed six-slot manifest for Android and

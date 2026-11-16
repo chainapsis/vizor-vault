@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Run the real-Keystore create/remove/cold-entry regression on an owned AVD."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import re
+import runpy
+import secrets
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+ANDROID = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
+PHASES = ("create", "remove", "reopen")
+PACKAGE = "com.chainapsis.seal.e2e"
+RUNNER = PACKAGE + ".test/com.chainapsis.seal.MultiWalletInstrumentation"
+EMPTY = {"version": 1, "state": "empty", "recoveryEligible": False}
+FIELDS = {"phase", "pid", "namespace", "inventory", "viewingStatus",
+          "realAndroidKeyStore", "securityLevel", "productHardwarePolicyAccepted",
+          "testOnlySoftwareAdmission"}
+
+
+def validate_metadata(value: dict, phase: str, namespace: str) -> None:
+    if set(value) != FIELDS or value.get("phase") != phase or value.get("namespace") != namespace:
+        raise ValueError("Unexpected last-removal evidence shape")
+    expected = EMPTY if phase != "create" else {
+        "version": 1, "state": "locked", "recoveryEligible": True, "profile": "android-tee"}
+    # Strict JSON types: bool is an int subclass in Python.
+    if json.dumps(value.get("inventory"), sort_keys=True) != json.dumps(expected, sort_keys=True):
+        raise ValueError("Non-canonical inventory")
+    if type(value.get("pid")) is not int or value["pid"] <= 0 or \
+            type(value.get("viewingStatus")) is not int or \
+            value["viewingStatus"] != (0 if phase == "create" else 14):
+        raise ValueError("Unexpected process/viewing state")
+    if value.get("realAndroidKeyStore") is not True or \
+            type(value.get("securityLevel")) is not int or value["securityLevel"] != 0 or \
+            value.get("productHardwarePolicyAccepted") is not False or \
+            value.get("testOnlySoftwareAdmission") is not True:
+        raise ValueError("Actual Keystore/test-only admission evidence missing")
+
+
+def validate_processes(rows: list[dict]) -> None:
+    if [row.get("phase") for row in rows] != list(PHASES) or \
+            len({row.get("pid") for row in rows}) != 3:
+        raise ValueError("Exactly three distinct processes are required")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--resource-manifest", type=Path, required=True)
+    parser.add_argument("--resource-owner", required=True)
+    parser.add_argument("--serial", required=True)
+    parser.add_argument("--avd", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    _, resource_sha = ANDROID["load_resources"](
+        args.resource_manifest, args.resource_owner, args.serial, args.avd)
+    source = ANDROID["source_identity"]()
+    if source["dirty"]:
+        raise RuntimeError("The kept lane requires a clean committed source")
+    adb, aapt = ANDROID["find_android_tools"]()
+    target, device = ANDROID["validate_owned_emulator"](adb, args.serial, args.avd)
+    args.output.mkdir(parents=True, exist_ok=False)
+    command = [str(ANDROID["gradle_wrapper"]()), "-PvaultNativeE2e=true",
+               "-PvaultMultiWalletE2e=true", ":app:assembleE2e", ":app:assembleE2eAndroidTest"]
+    with (args.output / "build.log").open("xb") as log:
+        result = subprocess.run(command, cwd=ROOT / "app/android", stdout=log,
+                                stderr=subprocess.STDOUT, timeout=900)
+    if result.returncode:
+        raise RuntimeError("Last-removal test build failed")
+    build = ROOT / "app/build/app/outputs/apk"
+    apks, installed = ANDROID["install_build"](
+        target, aapt, build / "e2e/app-e2e.apk",
+        build / "androidTest/e2e/app-e2e-androidTest.apk", args.output)
+    namespace = "h1-" + secrets.token_hex(16)
+    rows = []
+    command_output = ANDROID["command"]
+    command_output(target + ["shell", "pm", "clear", PACKAGE])
+    for phase in PHASES:
+        command_output(target + ["shell", "am", "force-stop", PACKAGE])
+        invocation = target + ["shell", "am", "instrument", "-r", "-w",
+                               "-e", "case", "actual-keystore-last-removal",
+                               "-e", "phase", phase, "-e", "namespace", namespace, RUNNER]
+        raw = command_output(invocation, timeout=300)
+        (args.output / f"{phase}.log").write_text(raw)
+        if re.findall(r"^INSTRUMENTATION_CODE:\s*(-?\d+)\s*$", raw, re.MULTILINE) != ["-1"] or \
+                "INSTRUMENTATION_RESULT: status=PASS" not in raw:
+            raise RuntimeError(f"Last-removal {phase} phase failed; first failure preserved")
+        reports = re.findall(r"^INSTRUMENTATION_RESULT: report=(.+)$", raw, re.MULTILINE)
+        if len(reports) != 1 or re.fullmatch(
+                rf"/data/user/0/{re.escape(PACKAGE)}/no_backup/multi-wallet-phase3-\d+/report.json",
+                reports[0].strip()) is None:
+            raise RuntimeError("Missing bounded last-removal report")
+        report_path = reports[0].strip()
+        metadata = str(Path(report_path).with_name(f"last-removal-{phase}.json"))
+        encoded = command_output(target + ["exec-out", "run-as", PACKAGE, "cat", metadata])
+        if not 0 < len(encoded.encode()) <= 16_384:
+            raise RuntimeError("Last-removal metadata size is invalid")
+        value = json.loads(encoded)
+        validate_metadata(value, phase, namespace)
+        rows.append(value)
+        (args.output / f"{phase}.json").write_text(json.dumps(value, indent=2) + "\n")
+    validate_processes(rows)
+    if ANDROID["source_identity"]() != source:
+        raise RuntimeError("Source changed during the last-removal lane")
+    receipt = {"schema": "vault.android.actual-keystore.last-removal.v1", "status": "PASS",
+               "source": source, "resourcesSha256": resource_sha, "device": device,
+               "artifacts": apks, "installed": installed, "phases": rows,
+               "welcomeAssertedInApp": True, "generatedWordsExported": False,
+               "hardwareCustodyEstablished": False, "physicalDevicesUsed": False}
+    (args.output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    print("PASS: actual Keystore create, removal PIN, new-process Welcome; test admission only")
+
+
+if __name__ == "__main__":
+    main()
