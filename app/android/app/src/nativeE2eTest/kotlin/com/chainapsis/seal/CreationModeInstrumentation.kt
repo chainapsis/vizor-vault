@@ -109,7 +109,7 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun runCreate(owned: E2EMainActivity) {
         stage = "create preparation"
-        revealFlutter("Create wallet")
+        revealFlutter("New Vault")
         clickFlutter(FlutterControlId.SETUP_CREATE)
         completePreparation()
         clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
@@ -143,7 +143,7 @@ class CreationModeInstrumentation : Instrumentation() {
         })
         allow(owned)
         stage = "relaunch locked home"
-        awaitLockedHome(owned, "Ready to sign")
+        awaitLockedHome(owned)
         check(E2EVaultKeys.protectedReads.get() == protectedReadsBefore)
         check(owned.testAuth.snapshot().let { events ->
             events.length() == 2 &&
@@ -158,14 +158,14 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun runRestore(owned: E2EMainActivity) {
         stage = "restore preparation"
-        awaitFlutter("Restore wallet")
+        awaitFlutter("Import Vault")
         clickFlutter(FlutterControlId.SETUP_RESTORE)
         awaitOverlay(owned)
         repeat(23) { enterWord(owned, "abandon") }
         enterWord(owned, "art")
         click(owned, R.id.vault_native_recovery_primary)
         allow(owned)
-        awaitLockedHome(owned, "Connect your wallet app")
+        awaitLockedHome(owned)
         mainNow {
             check(owned.lastInventoryState == VaultInventoryState.LOCKED)
             check(!owned.nativeVault.isBusy)
@@ -201,7 +201,7 @@ class CreationModeInstrumentation : Instrumentation() {
         stage = "$phase protect vault"
         click(owned, R.id.vault_native_recovery_primary)
         allow(owned)
-        awaitLockedHome(owned, "Connect your wallet app")
+        awaitLockedHome(owned)
         mainNow {
             check(owned.lastInventoryState == VaultInventoryState.LOCKED)
             check(!owned.nativeVault.isBusy)
@@ -261,7 +261,7 @@ class CreationModeInstrumentation : Instrumentation() {
             mainNow { owned.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
         }
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
-        awaitLockedHome(owned, "Ready to sign")
+        awaitLockedHome(owned)
     }
 
     private fun verifyRotatedAddressOwnership(owned: E2EMainActivity) {
@@ -286,7 +286,7 @@ class CreationModeInstrumentation : Instrumentation() {
             revealFlutter(fact)
         }
         clickFlutter(FlutterControlId.RESPONSE_HIDE_HOME)
-        awaitLockedHome(owned, "Ready to sign")
+        awaitLockedHome(owned)
         val captures = owned.addressCaptures.snapshot()
         check(captures.length() == 1)
         val capture = captures.getJSONObject(0)
@@ -300,13 +300,23 @@ class CreationModeInstrumentation : Instrumentation() {
     private fun awaitOverlay(owned: E2EMainActivity) =
         await { descendants(owned.window.decorView).any { it is AndroidRecoveryOverlay } }
 
-    private fun awaitLockedHome(owned: E2EMainActivity, heading: String) {
+    private fun awaitLockedHome(owned: E2EMainActivity) {
         await {
             descendants(owned.window.decorView).none { it is AndroidRecoveryOverlay } &&
                 !owned.nativeVault.isBusy
         }
         scrollFlutterToTop()
-        awaitFlutter(heading)
+        await {
+            flutterNode(FlutterControlId.HOME_DISMISS_INTRODUCTION, action = true) != null ||
+                flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true) != null
+        }
+        if (flutterNode(FlutterControlId.HOME_DISMISS_INTRODUCTION, action = true) != null) {
+            check(flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true) == null)
+            clickFlutter(FlutterControlId.HOME_DISMISS_INTRODUCTION)
+        }
+        await { flutterScreenNode(FlutterScreenId.HOME) != null &&
+            flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true) != null }
+        check(flutterNode(FlutterControlId.HOME_DISMISS_INTRODUCTION) == null)
         mainNow { check(owned.lastInventoryState == VaultInventoryState.LOCKED && !owned.nativeVault.isBusy) }
     }
 

@@ -4293,7 +4293,7 @@ class RecoveryInstrumentation : Instrumentation() {
         waitForIdleSync()
 
         stage = "cancel clears actual system recovery input"
-        awaitFlutter("Restore wallet")
+        awaitFlutter("Import Vault")
         clickFlutter(FlutterControlId.SETUP_RESTORE)
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
         lateinit var cancelledInput: EditText
@@ -4305,7 +4305,7 @@ class RecoveryInstrumentation : Instrumentation() {
         click(activity, R.id.vault_native_recovery_close)
         await { descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
         mainNow { check(cancelledInput.text.isEmpty()) }
-        awaitFlutter("Restore wallet")
+        awaitFlutter("Import Vault")
 
         stage = "background clears accepted and partially typed recovery input"
         clickFlutter(FlutterControlId.SETUP_RESTORE)
@@ -4325,7 +4325,7 @@ class RecoveryInstrumentation : Instrumentation() {
             Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
         ))
         await { activity.hasWindowFocus() }
-        awaitFlutter("Restore wallet")
+        awaitFlutter("Import Vault")
         check(!Files.exists(root.resolve("vault/vault.bin")))
         check(!Files.exists(root.resolve("vault/vault.expected")))
 
@@ -5998,7 +5998,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.ACTION_BACK)
         awaitFlutter("Prepare this phone")
         clickFlutter(FlutterControlId.ACTION_BACK)
-        awaitFlutter("Restore wallet")
+        awaitFlutter("Import Vault")
         clickFlutter(FlutterControlId.SETUP_RESTORE)
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
     }
@@ -6424,9 +6424,24 @@ class RecoveryInstrumentation : Instrumentation() {
         return matches.singleOrNull()
     }
 
+    private fun dismissHomeIntroduction() {
+        await {
+            flutterNode(FlutterControlId.HOME_DISMISS_INTRODUCTION, action = true) != null ||
+                flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true) != null
+        }
+        if (flutterNode(FlutterControlId.HOME_DISMISS_INTRODUCTION, action = true) != null) {
+            check(flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true) == null)
+            clickFlutter(FlutterControlId.HOME_DISMISS_INTRODUCTION)
+            await { flutterNode(FlutterControlId.HOME_DISMISS_INTRODUCTION) == null }
+        }
+    }
+
     private fun awaitFlutterScreen(id: FlutterScreenId) {
         repeat(300) {
-            if (flutterScreenNode(id)?.isVisibleToUser == true) return
+            if (flutterScreenNode(id)?.isVisibleToUser == true) {
+                if (id == FlutterScreenId.HOME) dismissHomeIntroduction()
+                return
+            }
             Thread.sleep(50)
         }
         error("Flutter screen deadline exceeded: ${id.value}")
@@ -7312,7 +7327,8 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("Your wallet data didn't pass its check")
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
         check(flutterNode("Check again") == null)
-        check(flutterNode("Create wallet") == null)
+        check(flutterNode("New Vault") == null)
+        check(flutterNode("Import Vault") == null)
         clickFlutter(FlutterControlId.RECOVERY_STEPS)
         awaitFlutter("Recover on another signer")
         clickFlutter(FlutterControlId.RECOVERY_EXPOSURE)

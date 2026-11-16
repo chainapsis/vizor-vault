@@ -3701,8 +3701,8 @@ final class AppFlowUITests: XCTestCase {
 
   func testWelcomeEntryCopy() {
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
-    XCTAssertTrue(element("Create wallet").exists)
-    XCTAssertTrue(element("Restore wallet").exists)
+    XCTAssertTrue(element("New Vault").exists)
+    XCTAssertTrue(element("Import Vault").exists)
   }
 
   func testRuntimeNetworkWalletSwitching() throws {
@@ -4411,7 +4411,8 @@ final class AppFlowUITests: XCTestCase {
     wait("Your wallet data didn't pass its check")
     XCTAssertFalse(element("Your recovery words").exists)
     XCTAssertFalse(element("Check again").exists)
-    XCTAssertFalse(element("Create wallet").exists)
+    XCTAssertFalse(element("New Vault").exists)
+    XCTAssertFalse(element("Import Vault").exists)
     let faultScreenshot = XCTAttachment(screenshot: app.screenshot())
     faultScreenshot.name = "app-custody-fault-view.png"; faultScreenshot.lifetime = .keepAlways; add(faultScreenshot)
     tap(identifier: "vault.recovery.steps"); wait("Recover on another signer")
@@ -4881,6 +4882,7 @@ final class AppFlowUITests: XCTestCase {
 
   private func waitForFlowMotionHome() {
     wait(identifier: "vault.screen.home")
+    dismissHomeIntroduction()
     reveal(identifier: "vault.action.scan_request")
     XCTAssertTrue(element(identifier: "vault.action.scan_request").isHittable)
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
@@ -5527,7 +5529,7 @@ final class AppFlowUITests: XCTestCase {
     openRemoval(); tap(identifier: "vault.native.retirement.acknowledge"); tap(identifier: "vault.native.retirement.confirm")
     authenticate("Allow")
     wait("Wallet removed from this phone. Any other copies are unchanged.")
-    wait("Create wallet")
+    wait("New Vault")
     XCTAssertFalse(element(identifier: "vault.native.retirement.confirm").exists)
   }
 
@@ -5772,6 +5774,7 @@ final class AppFlowUITests: XCTestCase {
     wait(identifier: identifier)
     let screen = element(identifier: identifier)
     if identifier == "vault.screen.home" {
+      dismissHomeIntroduction()
       guard let witness = resolvedAction(identifier: "vault.action.scan_request",
                                          ownerScreen: identifier, requireButton: true) else {
         XCTFail("Home requires its unique actionable native Scan request button"); return
@@ -5828,7 +5831,8 @@ final class AppFlowUITests: XCTestCase {
         active = windows[0].descendants(matching: .any).matching(
           NSPredicate(format: "label == %@", expectedText)).allElementsBoundByIndex.filter { candidate in
             guard candidate.exists, candidate.isEnabled, candidate.isHittable,
-                  candidate.elementType == .staticText || candidate.elementType == .other else { return false }
+                  candidate.elementType == .staticText || candidate.elementType == .other ||
+                    (welcomeTitleIsInActiveScreen && candidate.elementType == .image) else { return false }
             let frame = candidate.frame
             return !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
               (frame.maxY <= screen.frame.minY ||
@@ -6008,8 +6012,29 @@ final class AppFlowUITests: XCTestCase {
     }
     XCTFail("UI field is not visible: \(identifier)")
   }
+  private func dismissHomeIntroduction() {
+    let deadline = Date().addingTimeInterval(15)
+    while Date() < deadline {
+      let intro = element(identifier: "vault.home.dismiss_introduction")
+      if intro.exists && intro.isHittable {
+        XCTAssertEqual(intro.label, "Close")
+        XCTAssertNil(resolvedAction(identifier: "vault.action.scan_request", requireButton: true))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "post-setup-introduction-with-status.png"
+        shot.lifetime = .keepAlways; add(shot)
+        intro.tap()
+        XCTAssertTrue(intro.waitForNonExistence(timeout: 5))
+        return
+      }
+      if resolvedAction(identifier: "vault.action.scan_request", requireButton: true) != nil { return }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    XCTFail("Home has neither its dismissible introduction nor the Scan request action")
+  }
+
   private func waitForLockedHome(selectFixtureNetwork: Bool = true) {
     wait(identifier: "vault.screen.home")
+    dismissHomeIntroduction()
     reveal("Account 0")
     XCTAssertTrue(element("Account 0").isHittable)
     reveal(identifier: "vault.action.scan_request")
