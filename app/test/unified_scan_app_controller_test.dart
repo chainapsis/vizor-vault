@@ -481,37 +481,21 @@ void main() {
   }
 
   test(
-    'new request intake clears only its stale hidden-response notice',
+    'request and address intake preserve unrelated recovery notices',
     () async {
-      final staleRequest = _Rig(selectionKind: 'request');
-      final addressCheck = _Rig(selectionKind: 'address');
-      final unrelatedNotice = _Rig(selectionKind: 'request');
-      rigs.addAll([staleRequest, addressCheck, unrelatedNotice]);
-      await Future.wait([
-        staleRequest.ready(),
-        addressCheck.ready(),
-        unrelatedNotice.ready(),
-      ]);
-
-      staleRequest.app.recoveryMessage = AppMessage.responseHiddenCheckWallet;
-      await staleRequest.app.openUnifiedScan();
-      expect(staleRequest.app.recoveryMessage, isNull);
-      expect(staleRequest.unified.starts, hasLength(1));
-
-      addressCheck.app.recoveryMessage = AppMessage.responseHiddenCheckWallet;
-      await addressCheck.app.openUnifiedScan(
-        purpose: UnifiedScanPurpose.address,
-      );
-      expect(
-        addressCheck.app.recoveryMessage,
-        AppMessage.responseHiddenCheckWallet,
-      );
-      expect(addressCheck.unified.starts, hasLength(1));
-
-      unrelatedNotice.app.recoveryMessage = AppMessage.phraseHidden;
-      await unrelatedNotice.app.openUnifiedScan();
-      expect(unrelatedNotice.app.recoveryMessage, AppMessage.phraseHidden);
-      expect(unrelatedNotice.unified.starts, hasLength(1));
+      for (final purpose in UnifiedScanPurpose.values) {
+        final rig = _Rig(
+          selectionKind: purpose == UnifiedScanPurpose.address
+              ? 'address'
+              : 'request',
+        );
+        rigs.add(rig);
+        await rig.ready();
+        rig.app.recoveryMessage = AppMessage.phraseHidden;
+        await rig.app.openUnifiedScan(purpose: purpose);
+        expect(rig.app.recoveryMessage, AppMessage.phraseHidden);
+        expect(rig.unified.starts, hasLength(1));
+      }
     },
   );
 

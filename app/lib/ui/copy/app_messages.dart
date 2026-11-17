@@ -49,7 +49,6 @@ enum AppMessage {
   unifiedScanCleanup,
   sharedRequestCleanup,
   remainingRequestsCancelled,
-  responseHiddenCheckWallet,
   addressCleanup,
 }
 

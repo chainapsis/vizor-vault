@@ -34,7 +34,7 @@ void main() {
   );
   for (final viewport in captureViewports) {
     testWidgets(
-      'normal shared handoff returns Home with a neutral completion at ${viewport.name}',
+      'normal shared handoff returns directly to a clean usable Home at ${viewport.name}',
       (tester) async {
         configureCaptureViewport(tester, viewport, safeArea: true);
         final calls = <MethodCall>[];
@@ -200,6 +200,11 @@ void main() {
           find.text(
             'The response QR was closed. Check your wallet app before signing this request again.',
           ),
+          findsNothing,
+        );
+        expect(find.byType(BottomSheet), findsNothing);
+        expect(
+          vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
           findsOneWidget,
         );
         expect(service.cancellations, isEmpty);
@@ -217,7 +222,7 @@ void main() {
           boundaryKey: boundary,
           scenario: 'completed-handoff-home',
           viewport: viewport,
-          primaryControls: ['Close'],
+          primaryControls: ['Scan request'],
           evidence: const {
             'fixture': 'public synthetic custody and shared response',
             'route': 'Home -> shared scan -> review -> Done -> Home',
@@ -225,13 +230,11 @@ void main() {
           },
         );
 
-        expect(find.byType(BottomSheet), findsOneWidget);
+        expect(find.byType(BottomSheet), findsNothing);
         expect(
           vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
-          findsNothing,
+          findsOneWidget,
         );
-        await tester.tap(find.byTooltip('Close').last);
-        await tester.pumpAndSettle();
         expect(app.pendingHomeAttention, isNull);
         await tester.ensureVisible(
           vaultControl(VaultSemanticIds.actionScanRequest),

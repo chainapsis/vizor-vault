@@ -359,8 +359,10 @@ internal class FlowMotionReviewCapture(private val test: Instrumentation, privat
                     transition("review-sign-pin", { slide("vault.review.approve") }, { waitNative("Enter this wallet’s passcode") })
                     transition("sign-response", { enterPIN() }, { waitRole("vault.response.done") })
                     Thread.sleep(1800)
-                    transition("response-reminder", { tap("vault.response.done") }, { waitRole("vault.action.close") })
-                    transition("reminder-home", { tap("vault.action.close") }, { home() })
+                    transition("response-home", { tap("vault.response.done") }, {
+                        home()
+                        check(!has("vault.action.close"))
+                    })
                 }
             }
         } catch (error: Throwable) {

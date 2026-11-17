@@ -1492,7 +1492,7 @@ void main() {
     });
 
     testWidgets(
-      'hidden-response safety reminder remains without an introductory card',
+      'interrupted viewing notice remains without an introductory card',
       (tester) async {
         await pumpLockedHome(tester);
         final app = tester
@@ -1500,7 +1500,7 @@ void main() {
             .controller;
         app
           ..connectionIntroductionPending = true
-          ..recoveryMessage = AppMessage.responseHiddenCheckWallet
+          ..recoveryMessage = AppMessage.phraseInterrupted
           ..notifyListeners();
         await tester.pumpAndSettle();
 
@@ -1509,9 +1509,7 @@ void main() {
           findsNothing,
         );
         expect(
-          find.text(
-            'The response QR was closed. Check your wallet app before signing this request again.',
-          ),
+          find.text(AppCopy.message(AppMessage.phraseInterrupted)),
           findsOneWidget,
         );
 
@@ -1520,9 +1518,7 @@ void main() {
           ..notifyListeners();
         await tester.pumpAndSettle();
         expect(
-          find.text(
-            'The response QR was closed. Check your wallet app before signing this request again.',
-          ),
+          find.text(AppCopy.message(AppMessage.phraseInterrupted)),
           findsOneWidget,
         );
       },
@@ -2104,7 +2100,7 @@ void main() {
     }
 
     testWidgets(
-      'connection advice cannot hide the one-time response reminder',
+      'connection advice cannot hide the interrupted viewing notice',
       (tester) async {
         final warning = ConnectionObservation.fromNative({
           'version': 1,
@@ -2119,15 +2115,13 @@ void main() {
             .widget<ProductShell>(find.byType(ProductShell))
             .controller;
         app
-          ..recoveryMessage = AppMessage.responseHiddenCheckWallet
+          ..recoveryMessage = AppMessage.phraseInterrupted
           ..notifyListeners();
         await tester.pumpAndSettle();
 
         expect(find.text(warning.warning!), findsNothing);
         expect(
-          find.text(
-            'The response QR was closed. Check your wallet app before signing this request again.',
-          ),
+          find.text(AppCopy.message(AppMessage.phraseInterrupted)),
           findsOneWidget,
         );
       },

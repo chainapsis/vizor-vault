@@ -2902,10 +2902,6 @@ class AppController extends ChangeNotifier {
     }
     final lease = _beginOperation(PrivateOperationKind.unifiedScan);
     if (lease == null) return;
-    if (purpose == UnifiedScanPurpose.any &&
-        recoveryMessage == AppMessage.responseHiddenCheckWallet) {
-      recoveryMessage = null;
-    }
     _clearUnifiedScanFailure();
     _newPrivateRoute();
     _dispatch(AppEvent.openUnifiedScan);
@@ -2996,11 +2992,6 @@ class AppController extends ChangeNotifier {
   Future<void> completeRequestResponse() async {
     if (!requests.responseHasNextRound) {
       await hideRequestResponse();
-      if (!_disposed && stage == AppStage.shell) {
-        // Done conceals the QR but cannot prove the wallet app accepted it.
-        recoveryMessage = AppMessage.responseHiddenCheckWallet;
-        notifyListeners();
-      }
       return;
     }
     if (_disposed || stage != AppStage.requestReview) return;
@@ -3847,7 +3838,6 @@ class AppController extends ChangeNotifier {
       recoveryMessage == AppMessage.appSettingsUnavailable ||
       recoveryMessage == AppMessage.accountQrPresentationFailed ||
       recoveryMessage == AppMessage.remainingRequestsCancelled ||
-      recoveryMessage == AppMessage.responseHiddenCheckWallet ||
       recoveryMessage == AppMessage.phraseScreenshotExposure;
 
   Future<void> setQrAutoClose(bool value) async {

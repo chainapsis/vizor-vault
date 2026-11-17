@@ -1793,7 +1793,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     await { activity.testAuth.overlay?.isShown == true }
                     allow(activity)
                     awaitFlutterScreenText(FlutterScreenId.RESPONSE, "Show to your wallet app")
-                    completeResponseAfterDone()
+                    completeResponseToUsableHome()
                     stage = "signing-fault response acknowledged Home"
                     awaitSharedSpendHome()
                     activity.signingFaultControl.record("firstResponseDisplayedAndClosed")
@@ -2571,7 +2571,7 @@ class RecoveryInstrumentation : Instrumentation() {
             decodedFrames,
         )
         if (completeResponse && fixture.finalRound) {
-            completeResponseAfterDone()
+            completeResponseToUsableHome()
             awaitSigningRoundHome(expectedOwners = 0)
             check(flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true)?.isVisibleToUser == true)
             fun retainedResponseCard(node: AccessibilityNodeInfo): Boolean {
@@ -3747,10 +3747,9 @@ class RecoveryInstrumentation : Instrumentation() {
         check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
         awaitFlutterScreen(FlutterScreenId.RESPONSE)
         check(activity.signingRoundRuntimeDiagnostic().getBoolean("responsePresent"))
-        completeResponseAfterDone()
+        completeResponseToUsableHome()
         walkthroughAwaitHome(activity)
         walkthroughCheckpoint("response_done_home")
-        check(flutterNode("The response QR was closed. Check your wallet app before signing this request again.") == null)
         walkthroughSavePublicScreen("done-home-public.png")
     }
 
@@ -4115,7 +4114,7 @@ class RecoveryInstrumentation : Instrumentation() {
         var matrices: JSONObject? = null
         mainNow { matrices = activity.sharedSpendFrameSnapshot() }
         val responseMatrices = matrices ?: error("Missing shared-spend response matrices")
-        completeResponseAfterDone()
+        completeResponseToUsableHome()
         awaitSharedSpendHome()
         val closedRuntime = activity.sharedSpendRuntimeDiagnostic()
         check(closedRuntime.getInt("ownerCount") == 0)
@@ -4867,7 +4866,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
             }
             val authenticationAfterSign = activity.testAuth.snapshot().toString()
-            completeResponseAfterDone()
+            completeResponseToUsableHome()
             awaitSigningRoundHome()
             val retained = activity.signingRoundRuntimeDiagnostic()
             check(retained.getBoolean("ownerPresent"))
@@ -5076,7 +5075,7 @@ class RecoveryInstrumentation : Instrumentation() {
             } finally {
                 mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
             }
-            completeResponseAfterDone()
+            completeResponseToUsableHome()
             awaitSharedSpendHome()
             val closed = activity.sharedSpendRuntimeDiagnostic()
             check(closed.getInt("ownerCount") == 0 && !closed.getBoolean("cleanupFault"))
@@ -6713,18 +6712,15 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
-    /**
-     * Current B1 actor: Done opens the response reminder modal, whose semantics
-     * expose only its close action. Callers verify terminal Home after this
-     * helper without weakening native owner or cleanup assertions.
-     */
-    private fun completeResponseAfterDone() {
+    /** Done returns directly to a clean Home with its primary scan action usable. */
+    private fun completeResponseToUsableHome() {
         clickFlutter(FlutterControlId.RESPONSE_DONE)
-        val reminder =
-            "The response QR was closed. Check your wallet app before signing this request again."
-        awaitFlutter(reminder)
-        clickFlutter(FlutterControlId.ACTION_CLOSE)
-        await { flutterNode(reminder) == null }
+        awaitFlutterScreen(FlutterScreenId.HOME)
+        awaitFlutterActions(FlutterControlId.ACTION_SCAN_REQUEST)
+        val scan = checkNotNull(flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true))
+        check(scan.isVisibleToUser && scan.isEnabled && scan.isClickable)
+        check(flutterNode("The response QR was closed. Check your wallet app before signing this request again.") == null)
+        check(flutterNode(FlutterControlId.ACTION_CLOSE, action = true) == null)
     }
 
     private fun awaitFlutterScreen(id: FlutterScreenId) {

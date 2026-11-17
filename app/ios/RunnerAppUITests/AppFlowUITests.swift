@@ -1119,7 +1119,7 @@ final class AppFlowUITests: XCTestCase {
     recordDesignScreen("two-app-signed-locally.png")
     XCTAssertFalse(qrFrame(identifierPrefix: "vault.qr.response.frame.").exists)
     tap(identifier: "vault.action.close")
-    dismissAfterDoneReminder()
+    assertCleanUsableHomeAfterDone()
     waitForLockedHome()
     recordDesignScreen("two-app-home-after-signing.png")
 
@@ -1543,7 +1543,7 @@ final class AppFlowUITests: XCTestCase {
 
     // Final-round Done terminally retires the exact owner before Home.
     tap(identifier: "vault.response.done")
-    dismissAfterDoneReminder()
+    assertCleanUsableHomeAfterDone()
     waitForLockedHome()
     assertFinalSigningHomeHasNoResponseCard()
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
@@ -1773,7 +1773,7 @@ final class AppFlowUITests: XCTestCase {
     enterSelectedWalletPIN(expectedPrompt: 1)
     captureCanonicalSigningRoundResponse(profile: profile, suffix: "signed-response")
     tap(identifier: "vault.response.done")
-    dismissAfterDoneReminder()
+    assertCleanUsableHomeAfterDone()
     waitForLockedHome()
     assertFinalSigningHomeHasNoResponseCard()
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
@@ -1842,7 +1842,7 @@ final class AppFlowUITests: XCTestCase {
       profile: "signing-round-two-round", suffix: "round-1-response")
     // Final-round Done retires the exact owner before returning Home.
     tap(identifier: "vault.response.done")
-    dismissAfterDoneReminder()
+    assertCleanUsableHomeAfterDone()
     waitForLockedHome()
     assertFinalSigningHomeHasNoResponseCard()
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
@@ -2117,24 +2117,25 @@ final class AppFlowUITests: XCTestCase {
     waitForScreen(identifier: "vault.screen.account_qr", expectedText: "Vault QR Code")
   }
 
-  /// Isolate the current B1 answer: final Done returns to Home with a blocking
-  /// reminder sheet, and the actor closes that sheet as a distinct step.
-  private func dismissAfterDoneReminder() {
-    let message = element(
-      "The response QR was closed. Check your wallet app before signing this request again."
+  private func assertCleanUsableHomeAfterDone() {
+    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan request")
+    let scan = resolvedAction(
+      identifier: "vault.action.scan_request",
+      ownerScreen: "vault.screen.home",
+      requireButton: true
     )
-    XCTAssertTrue(message.waitForExistence(timeout: 10))
-    XCTAssertNil(resolvedAction(identifier: "vault.action.scan_request", requireButton: true))
-    let close = uniqueAction(identifier: "vault.action.close")
-    XCTAssertEqual(close?.label, "Close")
-    XCTAssertTrue(close?.isEnabled == true && close?.isHittable == true)
-    close?.tap()
-    XCTAssertTrue(message.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(scan?.elementType, .button)
+    XCTAssertEqual(scan?.label, "Scan request")
+    XCTAssertTrue(scan?.isEnabled == true && scan?.isHittable == true)
+    XCTAssertFalse(element(
+      "The response QR was closed. Check your wallet app before signing this request again."
+    ).exists)
+    XCTAssertFalse(element(identifier: "vault.action.close").exists)
   }
 
   private func finishResponseToHome() {
     tap(identifier: "vault.response.done")
-    dismissAfterDoneReminder()
+    assertCleanUsableHomeAfterDone()
   }
 
   private func slideToApprove(identifier: String, expectedLabel: String? = nil) {
@@ -4351,7 +4352,7 @@ final class AppFlowUITests: XCTestCase {
         tap(identifier: "vault.response.done")
         waitForScreen(identifier: "vault.screen.response", expectedText: "Signed locally")
         tap(identifier: "vault.action.close")
-        dismissAfterDoneReminder()
+        assertCleanUsableHomeAfterDone()
         waitForLockedHome()
         return
       }
@@ -4371,7 +4372,7 @@ final class AppFlowUITests: XCTestCase {
       tap(identifier: "vault.response.done")
       waitForScreen(identifier: "vault.screen.response", expectedText: "Signed locally")
       tap(identifier: "vault.action.close")
-      dismissAfterDoneReminder()
+      assertCleanUsableHomeAfterDone()
       waitForLockedHome()
       return
     }

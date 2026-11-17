@@ -497,7 +497,8 @@ void main() {
       (id: id, displayId: sharedSpendFixtureDisplayId),
     ]);
     expect(rig.request.terminated, [id]);
-    expect(rig.app.recoveryMessage, AppMessage.responseHiddenCheckWallet);
+    expect(rig.app.recoveryMessage, isNull);
+    expect(rig.app.pendingHomeAttention, isNull);
     expect(rig.app.hasLockedVault, isTrue);
     expect(rig.app.hasViewingContext, isTrue);
     expect(rig.app.canSwitchNetwork, isTrue);

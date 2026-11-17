@@ -279,7 +279,7 @@ void main() {
         final app = tester
             .widget<ProductShell>(find.byType(ProductShell))
             .controller;
-        expect(app.recoveryMessage, AppMessage.responseHiddenCheckWallet);
+        expect(app.recoveryMessage, isNull);
         await tester.pumpAndSettle();
         expect(find.text('Account 0'), findsOneWidget);
         expect(find.text('Show response again'), findsNothing);
@@ -287,8 +287,7 @@ void main() {
           find.text('Response shown. Finish in your wallet app.'),
           findsNothing,
         );
-        // Connection advice is absent on Home. The existing Done reminder
-        // must be acknowledged before starting the next scan.
+        // Done settles its owner and returns directly to a usable Home.
         expect(
           find.byKey(const ValueKey('home-guidance-connection')),
           findsNothing,
@@ -297,11 +296,13 @@ void main() {
           find.text(
             'The response QR was closed. Check your wallet app before signing this request again.',
           ),
+          findsNothing,
+        );
+        expect(find.byType(BottomSheet), findsNothing);
+        expect(
+          vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
           findsOneWidget,
         );
-        expect(find.byType(BottomSheet), findsOneWidget);
-        await tester.tap(find.byTooltip('Close').last);
-        await tester.pumpAndSettle();
         expect(app.pendingHomeAttention, isNull);
         expect(service.cancellations, isEmpty);
         expect(service.acknowledgements, isEmpty);
