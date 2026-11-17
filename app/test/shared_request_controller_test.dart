@@ -376,6 +376,88 @@ void main() {
     return adoption;
   }
 
+  Future<(RecordingSharedSpendService, SharedRequestController, String)>
+  startSuccessorOfSelectedRound() async {
+    final (service, controller) = fixtureController();
+    final selection = selectedRequest('6' * 64);
+    final id = selection.session.id;
+    service.roundReviewOverride = service.defaultRoundReview(id)
+      ..['roundCount'] = 2
+      ..['final_round'] = false;
+    final adoption = adoptSelectedRound(controller, selection);
+    controller.applyUnifiedSelectedState(
+      adoption,
+      selectedSnapshot(
+        selection,
+        revision: 1,
+        phase: 'scanReady',
+        uniqueFragments: 9,
+      ),
+    );
+    await flush();
+    expect(controller.phase, RequestPhase.reviewing);
+    await controller.acknowledgeRenderedReview(controller.review!);
+    await controller.approve();
+    expect(controller.phase, RequestPhase.responded);
+    expect(service.approvals, hasLength(1));
+    await controller.hideResponse(completedNormally: true);
+    service.onStart = (startedId) async =>
+        SharedSpendScanSession.fromUnifiedReply({
+          'version': 1,
+          'id': startedId,
+          'handle': _foreign,
+          'phase': 'scanning',
+          'lifetime': {'kind': 'timed', 'remainingMs': 110000},
+          'stagedFinalCandidate': false,
+          'signingRound': true,
+        }, startedId);
+    await controller.start();
+    expect(controller.phase, RequestPhase.scanning);
+    expect(controller.scanHandle, _foreign);
+    return (service, controller, id);
+  }
+
+  test('selected round successor accepts its new scan progress', () async {
+    final (service, controller, id) = await startSuccessorOfSelectedRound();
+    service.emitProgress(id, uniqueFragments: 1, expectedFragments: 3);
+    await flush();
+    expect(controller.phase, RequestPhase.scanning);
+    expect(controller.uniqueFragments, 1);
+    expect(controller.expectedFragments, 3);
+    expect(service.roundScanAcknowledgements, [id]);
+    expect(service.cancellations, isEmpty);
+    expect(service.approvals, hasLength(1));
+  });
+
+  test('selected round successor completes once for its new handle', () async {
+    final (service, controller, id) = await startSuccessorOfSelectedRound();
+    service.emitScanReady(id, handle: _foreign);
+    await flush();
+    expect(controller.phase, RequestPhase.reviewing);
+    expect(service.roundScanAcknowledgements, [id, id]);
+    final review = controller.review;
+    service.emitScanReady(id, handle: _foreign);
+    service.emitProgress(id, uniqueFragments: 3, expectedFragments: 3);
+    await flush();
+    expect(controller.phase, RequestPhase.reviewing);
+    expect(controller.review, same(review));
+    expect(service.roundScanAcknowledgements, [id, id]);
+    expect(service.cancellations, isEmpty);
+    expect(service.approvals, hasLength(1));
+  });
+
+  test('selected round successor rejects the old scan ready handle', () async {
+    final (service, controller, id) = await startSuccessorOfSelectedRound();
+    service.emitScanReady(id, handle: _foreign);
+    await flush();
+    expect(controller.phase, RequestPhase.reviewing);
+    service.emitScanReady(id, handle: _handle);
+    await flush();
+    expect(controller.phase, RequestPhase.idle);
+    expect(service.roundScanAcknowledgements, [id, id]);
+    expect(service.approvals, hasLength(1));
+  });
+
   for (final mailboxFirst in [true, false]) {
     test('selected signing round coalesces mailbox and stream ready with '
         '${mailboxFirst ? 'mailbox' : 'stream'} first', () async {
