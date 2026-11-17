@@ -287,6 +287,21 @@ final class UnifiedScanTests: XCTestCase {
     }
   }
 
+  func testRetiredHeaderRecognitionKeepsNonUrPrefixesAsGuidance() throws {
+    for fragment in ["/ur:vv-sign-request/public", "//ur:vv-batch-request/public", " ur:vv-sign-request/public"] {
+      let rig = Rig(begin: begin(), validateAddress: { _ in false })
+      let started = try rig.coordinator.start(id: id, purpose: .any).get()
+      let alias = try XCTUnwrap(started["handle"] as? String)
+      _ = rig.installCapture(started)
+      XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: fragment), .unsupported)
+      XCTAssertEqual(rig.events.last?["phase"] as? String, "unsupported")
+      XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String, "unsupported_qr")
+      XCTAssertEqual(rig.neutralCancels, 0)
+      XCTAssertEqual(rig.prepareRoundCalls, 0)
+      retireNewAdmission(rig, response: started)
+    }
+  }
+
   func testTypedSingleAndBatchAreRefusedBeforeSpendAdoption() throws {
     for family in [VAULT_UR_SIGN_REQUEST.rawValue, VAULT_UR_BATCH_REQUEST.rawValue] {
       let rig = Rig(begin: begin())
