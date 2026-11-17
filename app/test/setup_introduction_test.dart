@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/recovery_service.dart';
@@ -6,9 +8,32 @@ import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/how_it_works_screen.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
+import 'support/custody_fakes.dart' show CustodyObservationNative;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'Back leaves the public readiness probe without launching recovery',
+    () async {
+      final pending = Completer<Map<String, dynamic>>();
+      final native = CustodyObservationNative()..onProbe = () => pending.future;
+      final rig = RetirementRig(native: native)..empty();
+      addTearDown(rig.dispose);
+      await rig.app.refreshInventory();
+      await rig.app.beginRestore();
+      rig.app.continueSetupIntroduction();
+      final checking = rig.app.inspectProtection();
+      expect(rig.app.stage, AppStage.protection);
+      expect(rig.app.busy, isTrue);
+      await rig.app.goBack();
+      expect(rig.app.stage, AppStage.checklist);
+      expect(rig.app.setupIntroductionPending, isFalse);
+      pending.complete(await CustodyObservationNative().probe());
+      await checking;
+      expect(rig.app.stage, AppStage.checklist);
+      expect(rig.recovery.calls, isEmpty);
+    },
+  );
   for (final restore in [false, true]) {
     test(
       'both setup routes wait for introduction and protection: restore=$restore',

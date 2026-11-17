@@ -3825,6 +3825,16 @@ class AppController extends ChangeNotifier {
       await closeAccountReveal();
       return;
     }
+    // The readiness probe owns no private operation. Its late reply may update
+    // advice, but must not hold the public preparation route open.
+    if (stage == AppStage.protection &&
+        signer.busy &&
+        _active &&
+        _privateOwner.isIdle) {
+      _dispatch(AppEvent.backToChecklist);
+      notifyListeners();
+      return;
+    }
     if (busy) return;
     switch (stage) {
       case AppStage.loading:
