@@ -10,7 +10,6 @@ import 'package:vault/data/vault_service.dart';
 import 'package:vault/main.dart';
 import 'package:vault/ui/lazy_qr_frame_player.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
-import 'package:vault/ui/copy/app_messages.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/qr_camera.dart';
 import 'package:vault/ui/vault_controller.dart';

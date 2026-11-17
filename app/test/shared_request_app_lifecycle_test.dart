@@ -6,7 +6,6 @@ import 'package:vault/data/native_service.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
-import 'package:vault/ui/copy/app_messages.dart';
 import 'package:vault/ui/request_phase.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
