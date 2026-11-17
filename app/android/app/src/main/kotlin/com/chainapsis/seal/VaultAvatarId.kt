@@ -9,7 +9,6 @@ internal enum class VaultAvatarId(val wire: String) {
     companion object {
         private val byWire = entries.associateBy(VaultAvatarId::wire)
         fun parse(value: String): VaultAvatarId? = byWire[value]
-        fun isValid(value: String): Boolean = parse(value) != null
         fun writeV2(arguments: Any?): Pair<String, String>? {
             val source = arguments as? Map<*, *> ?: return null
             val session = PresentationRequest.session(
