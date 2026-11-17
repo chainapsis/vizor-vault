@@ -1,17 +1,14 @@
 import 'dart:ui' show SemanticsAction;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/home_presentation.dart';
 import 'package:vault/ui/scroll_affordance.dart';
 import 'package:vault/ui/vault_icon.dart';
-import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart';
-import 'support/vault_semantic_finders.dart';
 
 Widget _home({
   String networkLabel = 'Zcash mainnet',
@@ -21,7 +18,6 @@ Widget _home({
   bool reduced = false,
   Size logicalSize = const Size(390, 844),
   VoidCallback? action,
-  HomeGuidanceCard? guidance,
 }) => MaterialApp(
   theme: buildAppTheme(brightness),
   scrollBehavior: const VaultScrollBehavior(),
@@ -40,7 +36,6 @@ Widget _home({
           label: networkLabel,
           caution: networkLabel == 'Zcash testnet',
         ),
-        guidance: guidance,
         connect: HomeActionTile(
           label: 'Connect wallet',
           icon: VaultGlyph.link,
@@ -80,84 +75,34 @@ void main() {
       Size(320, 740),
     ]) {
       for (final scale in [1.0, 1.05, if (size.width == 320) 2.0]) {
-        testWidgets(
-          'draft Home geometry and reachable notices at $size/$scale/$brightness',
-          (t) async {
-            viewport(t, size);
-            var actions = 0;
-            Rect? dial;
-            for (final message in [
-              'One line.',
-              List.filled(12, 'Existing safety guidance.').join(' '),
-            ]) {
-              await t.pumpWidget(
-                _home(
-                  brightness: brightness,
-                  logicalSize: size,
-                  scale: scale,
-                  action: () {},
-                  guidance: HomeGuidanceCard(
-                    kind: 'notice',
-                    icon: VaultGlyph.info,
-                    message: message,
-                    actions: [
-                      TextButton(
-                        onPressed: () => actions++,
-                        child: const Text('Existing action'),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-              await t.pumpAndSettle();
-              final card = t.getRect(
-                find.byKey(const ValueKey('home-vault-card')),
-              );
-              final notice = find.byKey(const ValueKey('home-guidance-notice'));
-              final currentDial = t.getRect(find.byType(HomeDialButton));
-              if (dial != null) {
-                expect(
-                  currentDial,
-                  dial,
-                  reason: 'Message length never moves the target.',
-                );
-              }
-              dial = currentDial;
-              expect(t.getRect(notice).top, greaterThan(card.bottom));
-              expect(
-                t.getRect(find.text('Existing action')).bottom,
-                lessThan(t.getRect(find.byKey(const ValueKey('connect'))).top),
-              );
-              if (message == 'One line.' && scale <= 1.05) {
-                expect(
-                  find.text('Existing action').hitTestable(),
-                  findsOneWidget,
-                );
-              } else {
-                // Arbitrarily long notices and scaled text intentionally scroll.
-                expect(
-                  find.byKey(const ValueKey('scroll-bottom-fade')),
-                  findsWidgets,
-                );
-                await t.ensureVisible(find.text('Existing action'));
-              }
-              await t.pumpAndSettle();
-              expect(
-                find.text('Existing action').hitTestable(),
-                findsOneWidget,
-              );
-              await t.tap(find.text('Existing action'));
-              // Return to the beginning before comparing the next message's geometry.
-              await t.drag(
-                find.byKey(const ValueKey('home-page-scroll')),
-                const Offset(0, 5000),
-              );
-              await t.pumpAndSettle();
-              expect(t.takeException(), isNull);
-            }
-            expect(actions, 2);
-          },
-        );
+        testWidgets('clean draft Home geometry at $size/$scale/$brightness', (
+          t,
+        ) async {
+          viewport(t, size);
+          var calls = 0;
+          await t.pumpWidget(
+            _home(
+              brightness: brightness,
+              logicalSize: size,
+              scale: scale,
+              action: () => calls++,
+            ),
+          );
+          await t.pumpAndSettle();
+          final card = t.getRect(find.byKey(const ValueKey('home-vault-card')));
+          final connect = find.byKey(const ValueKey('connect'));
+          expect(t.getRect(connect).top, greaterThan(card.bottom));
+          for (final id in ['connect', 'receive']) {
+            final action = find.byKey(ValueKey(id));
+            await t.ensureVisible(action);
+            await t.pumpAndSettle();
+            expect(action.hitTestable(), findsOneWidget);
+            await t.tap(action);
+          }
+          expect(calls, 2);
+          expect(find.text('Open connection settings'), findsNothing);
+          expect(t.takeException(), isNull);
+        });
       }
     }
     testWidgets('draft ground keeps status icons legible in $brightness', (
@@ -242,38 +187,6 @@ void main() {
     }
   });
 
-  testWidgets(
-    'small Home exposes the tile row and a cue below a safety notice',
-    (t) async {
-      viewport(t, const Size(360, 747));
-      await t.pumpWidget(
-        _home(
-          logicalSize: const Size(360, 747),
-          action: () {},
-          guidance: HomeGuidanceCard(
-            kind: 'notice',
-            icon: VaultGlyph.info,
-            message: 'A screenshot may contain your recovery words. Delete it from Photos and Recently Deleted, then review recovery-word exposure.',
-            actions: [
-              TextButton(
-                onPressed: () {},
-                child: const Text('Recovery words may be exposed'),
-              ),
-            ],
-          ),
-        ),
-      );
-      await t.pumpAndSettle();
-      final tile = t.getRect(find.byKey(const ValueKey('connect')));
-      expect(tile.top, lessThan(747 - 34));
-      expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsOneWidget);
-      expect(
-        find.text('Recovery words may be exposed').hitTestable(),
-        findsOneWidget,
-      );
-    },
-  );
-
   testWidgets('reference dark card and tiles use the exact draft sizes', (
     t,
   ) async {
@@ -301,68 +214,6 @@ void main() {
     expect((gradient.begin as Alignment).x, closeTo(1.094, .002));
     expect((gradient.begin as Alignment).y, closeTo(-.942, .002));
   });
-  for (final size in const [Size(390, 844), Size(320, 568)]) {
-    for (final brightness in Brightness.values) {
-      testWidgets(
-        'a warning card keeps a legible warning mark at ${size.width} $brightness',
-        (tester) async {
-          tester.view.physicalSize = size;
-          tester.view.devicePixelRatio = 1;
-          addTearDown(tester.view.resetPhysicalSize);
-          addTearDown(tester.view.resetDevicePixelRatio);
-          await tester.pumpWidget(
-            _home(
-              brightness: brightness,
-              logicalSize: size,
-              guidance: const HomeGuidanceCard(
-                icon: VaultGlyph.warning,
-                warning: true,
-                message: 'Turn off Wi-Fi.',
-                kind: 'connection',
-              ),
-            ),
-          );
-          final card = find.byKey(const ValueKey('home-guidance-connection'));
-          final surface =
-              (tester
-                          .widget<DecoratedBox>(
-                            find
-                                .descendant(
-                                  of: card,
-                                  matching: find.byType(DecoratedBox),
-                                )
-                                .first,
-                          )
-                          .decoration
-                      as BoxDecoration)
-                  .color!;
-          final mark = tester
-              .widget<VaultIcon>(
-                find.descendant(of: card, matching: find.byType(VaultIcon)),
-              )
-              .color!;
-          final a = mark.computeLuminance() + .05;
-          final b = surface.computeLuminance() + .05;
-          expect(
-            a > b ? a / b : b / a,
-            greaterThanOrEqualTo(3),
-            reason: 'The mark is what tells this card from ordinary guidance.',
-          );
-          expect(
-            mark,
-            isNot(
-              tester
-                  .renderObject<RenderParagraph>(find.text('Turn off Wi-Fi.'))
-                  .text
-                  .style!
-                  .color,
-            ),
-          );
-        },
-      );
-    }
-  }
-
   for (final brightness in Brightness.values) {
     testWidgets('Home action tile ink and disabled opacity: $brightness', (
       tester,
@@ -540,179 +391,5 @@ void main() {
     } finally {
       semantics.dispose();
     }
-  });
-
-  testWidgets('Connection guidance has one action over icon, body and row', (
-    tester,
-  ) async {
-    viewport(tester);
-    var calls = 0;
-    await tester.pumpWidget(
-      _home(
-        action: () {},
-        guidance: HomeGuidanceCard(
-          kind: 'connection',
-          identifier: 'connection',
-          icon: VaultGlyph.warning,
-          warning: true,
-          message: 'Airplane Mode is off. Wi-Fi is on.',
-          onTap: () => calls++,
-          actions: const [Text('Open connection settings')],
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final card = find.byKey(const ValueKey('home-guidance-connection'));
-    for (final point in [
-      tester.getCenter(
-        find.descendant(of: card, matching: find.byType(VaultIcon)),
-      ),
-      tester.getCenter(find.text('Airplane Mode is off. Wi-Fi is on.')),
-      tester.getCenter(find.text('Open connection settings')),
-    ]) {
-      final before = calls;
-      await tester.tapAt(point);
-      await tester.pump();
-      expect(calls, before + 1);
-    }
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets(
-    'only dismissible guidance exposes a non-overlapping 44px Close action',
-    (tester) async {
-      viewport(tester, const Size(320, 740));
-      const message =
-          'The scan could not be completed. Start a new scan and try again.';
-      var dismissals = 0;
-      await tester.pumpWidget(
-        _home(
-          scale: 2,
-          logicalSize: const Size(320, 740),
-          action: () {},
-          guidance: HomeGuidanceCard(
-            icon: VaultGlyph.info,
-            message: message,
-            kind: 'notice',
-            onClose: () => dismissals++,
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      final close = vaultControl(VaultSemanticIds.actionClose);
-      final card = find.byKey(const ValueKey('home-guidance-notice'));
-      expect(close, findsOneWidget);
-      expect(tester.getSize(close), const Size.square(44));
-      expect(tester.getSemantics(close).label, 'Close');
-      final hitRect = tester.getRect(close);
-      final cardRect = tester.getRect(card);
-      final iconRect = tester.getRect(
-        find.descendant(of: close, matching: find.byType(VaultIcon)),
-      );
-      expect(cardRect.contains(hitRect.topLeft), isTrue);
-      expect(cardRect.contains(hitRect.bottomRight), isTrue);
-      expect(cardRect.right - iconRect.right, 16);
-      expect(iconRect.center, hitRect.center);
-      expect(
-        tester
-            .widget<Material>(
-              find.ancestor(of: close, matching: find.byType(Material)).first,
-            )
-            .type,
-        MaterialType.transparency,
-      );
-      expect(
-        find.descendant(of: card, matching: find.byType(Tooltip)),
-        findsNothing,
-      );
-      expect(
-        tester.getRect(find.text(message)).right,
-        lessThanOrEqualTo(tester.getRect(close).left),
-      );
-
-      await tester.tap(close);
-      await tester.pump(const Duration(milliseconds: 139));
-      expect(dismissals, 0);
-      await tester.pump(const Duration(milliseconds: 1));
-      expect(dismissals, 1);
-
-      for (final kind in [
-        'unavailable',
-        'busy',
-        'unconfirmed',
-        'connection',
-        'introduction',
-      ]) {
-        await tester.pumpWidget(
-          _home(
-            action: () {},
-            guidance: HomeGuidanceCard(
-              icon: VaultGlyph.info,
-              message: kind,
-              kind: kind,
-            ),
-          ),
-        );
-        await tester.pump();
-        expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
-      }
-    },
-  );
-
-  testWidgets('all four Close hit-target corners work without a tooltip', (
-    tester,
-  ) async {
-    viewport(tester);
-    var dismissals = 0;
-    await tester.pumpWidget(
-      _home(
-        reduced: true,
-        action: () {},
-        guidance: HomeGuidanceCard(
-          icon: VaultGlyph.info,
-          message: 'Failure',
-          kind: 'notice',
-          onClose: () => dismissals++,
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final close = vaultControl(VaultSemanticIds.actionClose);
-    final rect = tester.getRect(close).deflate(1);
-    for (final point in [
-      rect.topLeft,
-      rect.topRight,
-      rect.bottomLeft,
-      rect.bottomRight,
-    ]) {
-      await tester.tapAt(point);
-    }
-    expect(dismissals, 4);
-    final press = await tester.startGesture(rect.center);
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.byType(Tooltip), findsNothing);
-    await press.up();
-  });
-
-  testWidgets('reduced motion dismisses guidance without a fade delay', (
-    tester,
-  ) async {
-    viewport(tester);
-    var dismissals = 0;
-    await tester.pumpWidget(
-      _home(
-        reduced: true,
-        action: () {},
-        guidance: HomeGuidanceCard(
-          icon: VaultGlyph.info,
-          message: 'Failure',
-          kind: 'notice',
-          onClose: () => dismissals++,
-        ),
-      ),
-    );
-    await tester.tap(vaultControl(VaultSemanticIds.actionClose));
-    expect(dismissals, 1);
   });
 }

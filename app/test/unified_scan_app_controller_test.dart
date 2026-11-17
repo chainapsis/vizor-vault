@@ -1165,17 +1165,16 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(home: ProductShell(controller: rig.app)),
     );
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
     expect(find.text('Details for support'), findsOneWidget);
 
     await tester.tap(vaultControl(VaultSemanticIds.actionClose));
-    await tester.pump(const Duration(milliseconds: 140));
-    await tester.pump();
+    await tester.pumpAndSettle();
 
     expect(rig.app.unifiedScanFailureNotice, isNull);
     expect(rig.app.unified.terminalFailure, isNull);
-    expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
+    expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
     expect(find.text('Details for support'), findsNothing);
     expect(rig.app.recoveryMessage, AppMessage.phraseHidden);
     expect(find.text('Recovery words hidden.'), findsOneWidget);

@@ -7,18 +7,15 @@ import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
-import 'package:vault/data/connection_state_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/connection_state_controller.dart';
 import 'package:vault/ui/copy/app_messages.dart';
-import 'package:vault/ui/home_presentation.dart';
+import 'package:vault/ui/copy/app_copy.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
 
 import 'support/account_avatar_fakes.dart';
-import 'support/connection_state_fake.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
@@ -89,10 +86,10 @@ Future<Map<String, Object>> _secondLineContrast(
       format: ui.ImageByteFormat.rawRgba,
     ))!.buffer.asUint8List();
     final width = actual.width;
-    final cardContext = tester.element(find.byType(HomeGuidanceCard));
-    final bg = Theme.of(cardContext).brightness == Brightness.dark
-        ? AppColors.darkBase
-        : Colors.white;
+    final cardContext = tester.element(
+      find.byKey(const ValueKey('home-attention-sheet')),
+    );
+    final bg = Theme.of(cardContext).colorScheme.surface;
     final background = _luminance(
       (bg.r * 255).round(),
       (bg.g * 255).round(),
@@ -151,99 +148,70 @@ void main() {
   setUpAll(loadCaptureFonts);
   for (final size in const [Size(375, 812), Size(390, 844), Size(430, 932)]) {
     for (final brightness in Brightness.values) {
-      for (final scenario in ['screenshot', 'connection-failure']) {
-        testWidgets('two readable guidance lines $scenario $size $brightness', (
-          t,
-        ) async {
-          t.view.physicalSize = size;
-          t.view.devicePixelRatio = 1;
-          addTearDown(t.view.resetPhysicalSize);
-          addTearDown(t.view.resetDevicePixelRatio);
-          final signer = VaultController(CustodyObservationNative());
-          final app = AppController(
-            signer,
-            vaultService: MemoryVaultService(
-              state: VaultState.locked,
-              profile: 'android-strongbox',
-            ),
-            passphraseService: PassphraseFake(),
-            networkService: RemovalNetworkService(),
-            accountDisplayNameStore: _Names(),
-            accountAvatarStore: MemoryAvatarStore(),
-          );
-          final service = ConnectionFake()
-            ..result = const ConnectionObservation(
-              support: ConnectionSupport.observed,
-              airplaneMode: ConnectionSetting.off,
-              wifi: ConnectionSetting.on,
-              bluetooth: ConnectionSetting.off,
-              usbDebugging: UsbDebuggingSetting.unknown,
-            )
-            ..onOpen = () async => throw StateError('public fixture');
-          final connection = ConnectionStateController(service);
-          addTearDown(() {
-            app.dispose();
-            signer.dispose();
-            connection.dispose();
-          });
-          await app.refreshInventory();
-          if (scenario == 'screenshot') {
-            app.recoveryMessage = AppMessage.phraseScreenshotExposure;
-          } else {
-            connection.onLifecycle(AppLifecycleState.resumed);
-            await t.pump();
-            await connection.openSettings();
-          }
-          final boundary = GlobalKey();
-          await t.pumpWidget(
-            RepaintBoundary(
-              key: boundary,
-              child: MaterialApp(
-                debugShowCheckedModeBanner: false,
-                theme: buildAppTheme(brightness),
-                home: MediaQuery(
-                  data: MediaQueryData(
-                    size: size,
-                    padding: const EdgeInsets.only(top: 47, bottom: 34),
-                    textScaler: TextScaler.noScaling,
-                  ),
-                  child: ProductShell(
-                    controller: app,
-                    connectionState: scenario == 'connection-failure'
-                        ? connection
-                        : null,
-                  ),
+      for (final exposure in [false, true]) {
+        testWidgets(
+          'event sheet keeps two readable lines $size/$brightness/exposure$exposure',
+          (t) async {
+            t.view.physicalSize = size;
+            t.view.devicePixelRatio = 1;
+            addTearDown(t.view.reset);
+            final signer = VaultController(CustodyObservationNative());
+            final app = AppController(
+              signer,
+              vaultService: MemoryVaultService(
+                state: VaultState.locked,
+                profile: 'android-strongbox',
+              ),
+              passphraseService: PassphraseFake(),
+              networkService: RemovalNetworkService(),
+              accountDisplayNameStore: _Names(),
+              accountAvatarStore: MemoryAvatarStore(),
+            );
+            addTearDown(() {
+              app.dispose();
+              signer.dispose();
+            });
+            await app.refreshInventory();
+            app.recoveryMessage = exposure
+                ? AppMessage.phraseScreenshotExposure
+                : AppMessage.phraseInterrupted;
+            final message = AppCopy.message(app.recoveryMessage!);
+            final boundary = GlobalKey();
+            await t.pumpWidget(
+              RepaintBoundary(
+                key: boundary,
+                child: MaterialApp(
+                  debugShowCheckedModeBanner: false,
+                  theme: buildAppTheme(brightness),
+                  home: ProductShell(controller: app),
                 ),
               ),
-            ),
-          );
-          await t.pumpAndSettle();
-          expect(t.takeException(), isNull);
-          final card = t.widget<HomeGuidanceCard>(
-            find.byType(HomeGuidanceCard),
-          );
-          expect(card.actions, hasLength(1));
-          final action = find.text(
-            scenario == 'screenshot'
-                ? 'Recovery words may be exposed'
-                : 'Open connection settings',
-          );
-          expect(action.hitTestable(), findsOneWidget);
-          final result = await _secondLineContrast(
-            t,
-            boundary,
-            card.message,
-            size,
-            '$scenario-${size.width.toInt()}x${size.height.toInt()}-${brightness.name}',
-          );
-          expect(result['corePixels'] as int, greaterThan(30));
-          expect(
-            result['secondLineMinimumCoreContrast'] as double,
-            greaterThanOrEqualTo(4.5),
-            reason: 'Two lines must be readable before the overflow fade.',
-          );
-          await t.pumpWidget(const SizedBox.shrink());
-        });
+            );
+            await t.pumpAndSettle();
+            expect(find.byType(BottomSheet), findsOneWidget);
+            expect(find.text(message).hitTestable(), findsOneWidget);
+            if (exposure) {
+              expect(
+                find.text('Recovery words may be exposed').hitTestable(),
+                findsOneWidget,
+              );
+            }
+            final result = await _secondLineContrast(
+              t,
+              boundary,
+              message,
+              size,
+              'sheet-${size.width.toInt()}x${size.height.toInt()}-${brightness.name}-exposure$exposure',
+            );
+            expect(result['corePixels'] as int, greaterThan(30));
+            expect(
+              result['secondLineMinimumCoreContrast'] as double,
+              greaterThanOrEqualTo(4.5),
+            );
+            expect(t.takeException(), isNull);
+            await t.pumpWidget(const SizedBox.shrink());
+          },
+        );
       }
     }
   }

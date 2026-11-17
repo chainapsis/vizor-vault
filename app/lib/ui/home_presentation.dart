@@ -10,14 +10,8 @@ import 'copy/screen_copy.dart';
 import 'balanced_title.dart';
 import 'design_tokens.dart';
 import 'scroll_affordance.dart';
-import 'vault_identified_semantics.dart';
 import 'vault_icon.dart';
 import 'vault_semantic_ids.dart';
-
-Color _homePanelSurface(BuildContext context) =>
-    Theme.of(context).brightness == Brightness.light
-    ? Colors.white
-    : AppColors.darkBase;
 
 bool _compactHome(BuildContext context) {
   final size = MediaQuery.sizeOf(context);
@@ -35,20 +29,17 @@ class HomePresentation extends StatelessWidget {
     required this.connect,
     required this.receive,
     required this.scan,
-    this.guidance,
     this.firstRun = false,
     this.onDismissIntroduction,
   });
   final Widget header, network, connect, receive, scan;
-  final HomeGuidanceCard? guidance;
   final bool firstRun;
   final VoidCallback? onDismissIntroduction;
 
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final showIntroduction =
-        firstRun && (guidance == null || guidance!.kind == 'setup-completed');
+    final showIntroduction = firstRun;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: showIntroduction || dark
           ? SystemUiOverlayStyle.light
@@ -60,10 +51,8 @@ class HomePresentation extends StatelessWidget {
             final width = math.min(360.0, bounds.maxWidth - 33);
             final scale = width / 360;
             final compactLayout = _compactHome(context);
-            final attentionNotice =
-                guidance != null && guidance!.kind != 'setup-completed';
-            final compact = compactLayout || attentionNotice;
-            final captionGap = attentionNotice ? 12.0 : 38.0;
+            final compact = compactLayout;
+            const captionGap = 38.0;
             final dialSize = compact ? 190.0 : 254.0 * scale;
             final dialTop = compact
                 ? math.max(
@@ -81,12 +70,10 @@ class HomePresentation extends StatelessWidget {
                         12,
                   )
                 : 120.0;
-            final top = attentionNotice
-                ? MediaQuery.paddingOf(context).top + 20
-                : math.max(
-                    MediaQuery.paddingOf(context).top + 20,
-                    math.min(108.0, bounds.maxHeight * 108 / 852),
-                  );
+            final top = math.max(
+              MediaQuery.paddingOf(context).top + 20,
+              math.min(108.0, bounds.maxHeight * 108 / 852),
+            );
             final bottom = math.max(
               24.0,
               MediaQuery.paddingOf(context).bottom + 1,
@@ -96,7 +83,7 @@ class HomePresentation extends StatelessWidget {
                 dialSize +
                 captionGap +
                 MediaQuery.textScalerOf(context).scale(25) +
-                (attentionNotice ? 16 : 31);
+                31;
             final cardHeight = compact
                 ? minimumCard + 1
                 : math.max(
@@ -217,10 +204,6 @@ class HomePresentation extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              if (guidance != null) ...[
-                                guidance!,
-                                const SizedBox(height: 19),
-                              ],
                               if (compactLayout)
                                 Column(
                                   crossAxisAlignment:
@@ -502,6 +485,85 @@ class _HomeDialSize extends InheritedWidget {
       size != oldWidget.size || captionGap != oldWidget.captionGap;
 }
 
+/// The unavailable state occupies the dial slot, leaving the account and cog.
+class HomeAccessPanel extends StatelessWidget {
+  const HomeAccessPanel({
+    super.key,
+    required this.title,
+    required this.message,
+    required this.action,
+  });
+  final String title, message;
+  final Widget action;
+  @override
+  Widget build(BuildContext context) {
+    final layout = context.dependOnInheritedWidgetOfExactType<_HomeDialSize>();
+    final height =
+        (layout?.size ?? 190) +
+        (layout?.captionGap ?? 38) +
+        MediaQuery.textScalerOf(context).scale(25);
+    return Theme(
+      data: Theme.of(context).brightness == Brightness.dark
+          ? Theme.of(context)
+          : buildAppTheme(Brightness.dark),
+      child: Builder(
+        builder: (context) => SizedBox(
+          height: height,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 32),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Flexible(
+                  child: ScrollAffordance(
+                    expand: false,
+                    fadeColor: AppColors.darkRaised,
+                    builder: (scroll) => SingleChildScrollView(
+                      controller: scroll,
+                      child: Column(
+                        children: [
+                          const VaultIcon(
+                            VaultGlyph.lock,
+                            size: 24,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            title,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              height: 26 / 18,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            message,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              height: 25 / 16,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                action,
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// One semantic/pointer action over the entire approved 96-pixel Home tile.
 class HomeActionTile extends StatelessWidget {
   const HomeActionTile({
@@ -766,217 +828,6 @@ class HomeDialPainter extends CustomPainter {
   @override
   bool shouldRepaint(HomeDialPainter oldDelegate) =>
       pressed != oldDelegate.pressed;
-}
-
-class HomeGuidanceCard extends StatefulWidget {
-  const HomeGuidanceCard({
-    super.key,
-    required this.icon,
-    required this.message,
-    this.warning = false,
-    this.onTap,
-    this.identifier,
-    this.title,
-    this.actions = const [],
-    this.onClose,
-    required this.kind,
-  });
-  final VaultGlyph icon;
-
-  /// Draws the icon in the warning ink that is legible on the card's surface.
-  final bool warning;
-  final VoidCallback? onTap;
-  final String? identifier;
-  final String message, kind;
-  final String? title;
-  final List<Widget> actions;
-  final VoidCallback? onClose;
-  @override
-  State<HomeGuidanceCard> createState() => _HomeGuidanceCardState();
-}
-
-class _HomeGuidanceCardState extends State<HomeGuidanceCard> {
-  bool _dismissing = false;
-
-  @override
-  void didUpdateWidget(covariant HomeGuidanceCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.onClose == null || oldWidget.kind != widget.kind) {
-      _dismissing = false;
-    }
-  }
-
-  Future<void> _dismiss() async {
-    if (_dismissing || widget.onClose == null) return;
-    if (VaultMotion.reduced(context)) {
-      widget.onClose!();
-      return;
-    }
-    setState(() => _dismissing = true);
-    await Future<void>.delayed(VaultMotion.feedback);
-    if (mounted) widget.onClose?.call();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // Every retained safety/status notice is on the lower surface, at its
-    // full content height. No message or action is constrained by the dial.
-    final foreground = Theme.of(context).colorScheme.onSurface;
-    final surface = _homePanelSurface(context);
-    final message = Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 1),
-          child: VaultIcon(
-            widget.icon,
-            size: 20,
-            color: widget.warning ? context.warningMark : foreground,
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Padding(
-            padding: EdgeInsets.only(right: widget.onClose == null ? 0 : 32),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (widget.title != null)
-                  Text(
-                    widget.title!,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: foreground,
-                    ),
-                  ),
-                Text(widget.message),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-    final hasActions = widget.actions.isNotEmpty;
-    final messageInsets = EdgeInsets.fromLTRB(16, 14, 16, hasActions ? 0 : 14);
-    // Only the message scrolls; the action row stays at the card's lower edge.
-    final scrollable = DefaultTextStyle(
-      style: Theme.of(context).textTheme.bodyMedium!
-          .copyWith(color: foreground, fontSize: 15, height: 22 / 15),
-      child: LayoutBuilder(
-        builder: (context, bounds) => Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (bounds.hasBoundedHeight)
-              Flexible(
-                child: ScrollAffordance(
-                  expand: false,
-                  fadeColor: surface,
-                  // The bounded message has room for two 22-point lines.
-                  // Keep its overflow cue outside those readable glyphs.
-                  topFadeHeight: 4,
-                  bottomFadeHeight: 4,
-                  builder: (scroll) => SingleChildScrollView(
-                    controller: scroll,
-                    padding: messageInsets,
-                    child: message,
-                  ),
-                ),
-              )
-            else
-              Padding(padding: messageInsets, child: message),
-            if (hasActions)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: widget.actions,
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-    final body = widget.onClose == null
-        ? scrollable
-        : Stack(
-            children: [
-              scrollable,
-              Positioned(
-                top: 2,
-                right: 4,
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: VaultIdentifiedSemantics(
-                    identifier: VaultSemanticIds.actionClose,
-                    child: Semantics(
-                      label: ScreenCopy.close,
-                      button: true,
-                      enabled: !_dismissing,
-                      onTap: _dismissing ? null : _dismiss,
-                      excludeSemantics: true,
-                      child: SizedBox.square(
-                        dimension: 44,
-                        child: IconButton(
-                          onPressed: _dismissing ? null : _dismiss,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints.tightFor(
-                            width: 44,
-                            height: 44,
-                          ),
-                          style: IconButton.styleFrom(
-                            foregroundColor: foreground,
-                            disabledForegroundColor: foreground.withValues(
-                              alpha: .55,
-                            ),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            backgroundColor: Colors.transparent,
-                          ),
-                          icon: const VaultIcon(VaultGlyph.close, size: 20),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          );
-    final reduced = VaultMotion.reduced(context);
-    return AnimatedOpacity(
-      opacity: _dismissing ? 0 : 1,
-      duration: reduced ? Duration.zero : VaultMotion.feedback,
-      curve: VaultMotion.exit,
-      child: Semantics(
-        key: widget.identifier == null ? null : ValueKey(widget.identifier),
-        identifier: widget.identifier,
-        liveRegion: true,
-        button: widget.onTap == null ? null : true,
-        onTap: widget.onTap,
-        child: GestureDetector(
-          onTap: widget.onTap,
-          excludeFromSemantics: true,
-          behavior: HitTestBehavior.opaque,
-          child: ClipRRect(
-            key: ValueKey('home-guidance-${widget.kind}'),
-            borderRadius: BorderRadius.circular(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 76),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: surface,
-                  borderRadius: BorderRadius.circular(24),
-                  boxShadow: VaultDraftSurface.shadows,
-                ),
-                child: body,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class HomeNetworkChip extends StatelessWidget {

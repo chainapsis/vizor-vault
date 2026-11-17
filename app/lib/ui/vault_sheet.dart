@@ -250,7 +250,7 @@ class VaultSheetContents extends StatelessWidget {
     this.closeKey,
   });
 
-  final String title;
+  final String? title;
   final Widget child;
   final VoidCallback? onClose;
   final String closeLabel;
@@ -289,13 +289,20 @@ class VaultSheetContents extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.only(
-                        right: VaultSheetTokens.titleClearance,
+                    if (title case final title?) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          right: VaultSheetTokens.titleClearance,
+                        ),
+                        child: Text(title, style: VaultSheetTokens.title),
                       ),
-                      child: Text(title, style: VaultSheetTokens.title),
-                    ),
-                    const SizedBox(height: VaultSheetTokens.titleGap),
+                      const SizedBox(height: VaultSheetTokens.titleGap),
+                    ] else
+                      const SizedBox(
+                        height:
+                            VaultSheetTokens.closeSize +
+                            VaultSheetTokens.titleGap,
+                      ),
                     DefaultTextStyle.merge(
                       style: const TextStyle(fontSize: 15, height: 22 / 15),
                       child: child,

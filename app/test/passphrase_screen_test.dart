@@ -102,9 +102,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Check this wallet'), findsOneWidget);
+      expect(find.byType(HomeDialButton), findsNothing);
+      expect(find.byType(HomeAccessPanel), findsOneWidget);
       expect(
-        tester.widget<HomeDialButton>(find.byType(HomeDialButton)).onTap,
-        isNotNull,
+        vaultControl(VaultSemanticIds.settingsRecheck).hitTestable(),
+        findsOneWidget,
       );
       expect(find.text('Scan request'), findsNothing);
       await tester.ensureVisible(

@@ -217,7 +217,7 @@ void main() {
           boundaryKey: boundary,
           scenario: 'completed-handoff-home',
           viewport: viewport,
-          primaryControls: ['Scan request'],
+          primaryControls: ['Close'],
           evidence: const {
             'fixture': 'public synthetic custody and shared response',
             'route': 'Home -> shared scan -> review -> Done -> Home',
@@ -225,6 +225,14 @@ void main() {
           },
         );
 
+        expect(find.byType(BottomSheet), findsOneWidget);
+        expect(
+          vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
+          findsNothing,
+        );
+        await tester.tap(find.byTooltip('Close').last);
+        await tester.pumpAndSettle();
+        expect(app.pendingHomeAttention, isNull);
         await tester.ensureVisible(
           vaultControl(VaultSemanticIds.actionScanRequest),
         );

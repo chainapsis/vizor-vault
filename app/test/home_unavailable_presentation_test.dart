@@ -84,7 +84,7 @@ void main() {
   for (final scale in [1.0, 2.0]) {
     for (final brightness in Brightness.values) {
       testWidgets(
-        'unavailable Home shows one status and central dial retry at $scale $brightness',
+        'unavailable Home keeps its header and puts status plus retry inside the dark card at $scale $brightness',
         (tester) async {
           await host(tester, scale: scale, brightness: brightness);
           final home = find.byType(HomeScreen);
@@ -134,7 +134,9 @@ void main() {
           final retry = vaultControl(VaultSemanticIds.settingsRecheck)
               .hitTestable();
           expect(retry, findsOneWidget);
-          expect(tester.getSize(retry).width, 190);
+          expect(find.byType(HomeDialButton), findsNothing);
+          expect(find.text('Wallet unavailable'), findsOneWidget);
+          expect(tester.getSize(retry).height, greaterThanOrEqualTo(50));
           expect(tester.takeException(), isNull);
         },
       );
@@ -159,24 +161,9 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(
-        tester
-            .widget<Opacity>(
-              find.descendant(of: retry, matching: find.byType(Opacity)).first,
-            )
-            .opacity,
-        1,
-        reason: 'A pending check is in progress, not unavailable.',
-      );
       expect(find.text('Check wallet'), findsOneWidget);
       expect(
-        tester
-            .widget<HomeDialButton>(
-              find
-                  .ancestor(of: retry, matching: find.byType(HomeDialButton))
-                  .first,
-            )
-            .onTap,
+        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
         isNull,
       );
       context.selected = WalletContextKind.base;

@@ -1374,7 +1374,7 @@ void main() {
     }
 
     testWidgets(
-      'draft introduction is removed but the dismissible setup status remains',
+      'setup-completed copy stays off Home because Ready replaces it',
       (tester) async {
         await pumpLockedHome(tester);
         final app = tester
@@ -1392,7 +1392,7 @@ void main() {
         );
         expect(
           find.text('Vault setup completed. Keep your recovery backup safe.'),
-          findsOneWidget,
+          findsNothing,
         );
 
         app
@@ -1401,7 +1401,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           find.text('Vault setup completed. Keep your recovery backup safe.'),
-          findsOneWidget,
+          findsNothing,
         );
 
         app.dismissRecoveryMessage();
@@ -1420,14 +1420,14 @@ void main() {
         final app = tester
             .widget<ProductShell>(find.byType(ProductShell))
             .controller;
+        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pumpAndSettle();
         final guidance = AppCopy.message(AppMessage.phraseInterrupted);
         app
           ..recoveryMessage = AppMessage.phraseInterrupted
           ..notifyListeners();
         await tester.pumpAndSettle();
-        expect(find.text(guidance), findsOneWidget);
-        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
-        await tester.pumpAndSettle();
+        expect(find.text(guidance), findsNothing);
         await tester.scrollUntilVisible(
           vaultControl(VaultSemanticIds.settingsAddWallet),
           240,
@@ -2102,34 +2102,35 @@ void main() {
       }
     }
 
-    testWidgets('connection warning precedes the hidden-response reminder', (
-      tester,
-    ) async {
-      final warning = ConnectionObservation.fromNative({
-        'version': 1,
-        'support': 'observed',
-        'airplaneMode': 'off',
-        'wifi': 'on',
-        'bluetooth': 'off',
-        'usbDebugging': 'unknown',
-      });
-      await mount(tester, ConnectionFake()..result = warning);
-      final app = tester
-          .widget<ProductShell>(find.byType(ProductShell))
-          .controller;
-      app
-        ..recoveryMessage = AppMessage.responseHiddenCheckWallet
-        ..notifyListeners();
-      await tester.pumpAndSettle();
+    testWidgets(
+      'connection advice cannot hide the one-time response reminder',
+      (tester) async {
+        final warning = ConnectionObservation.fromNative({
+          'version': 1,
+          'support': 'observed',
+          'airplaneMode': 'off',
+          'wifi': 'on',
+          'bluetooth': 'off',
+          'usbDebugging': 'unknown',
+        });
+        await mount(tester, ConnectionFake()..result = warning);
+        final app = tester
+            .widget<ProductShell>(find.byType(ProductShell))
+            .controller;
+        app
+          ..recoveryMessage = AppMessage.responseHiddenCheckWallet
+          ..notifyListeners();
+        await tester.pumpAndSettle();
 
-      expect(find.text(warning.warning!), findsOneWidget);
-      expect(
-        find.text(
-          'The response QR was closed. Check your wallet app before signing this request again.',
-        ),
-        findsNothing,
-      );
-    });
+        expect(find.text(warning.warning!), findsNothing);
+        expect(
+          find.text(
+            'The response QR was closed. Check your wallet app before signing this request again.',
+          ),
+          findsOneWidget,
+        );
+      },
+    );
 
     testWidgets(
       'Android preparation opens individual settings without gating setup',
@@ -2312,7 +2313,7 @@ void main() {
         final requests = app.requests;
         expect(
           find.text('Some connection settings could not be checked.'),
-          findsOneWidget,
+          findsNothing,
         );
         pending.complete(quietConnections);
         await tester.pumpAndSettle();

@@ -332,17 +332,22 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Account 0'), findsOneWidget);
-      await tester.ensureVisible(
-        vaultControl(VaultSemanticIds.actionScanRequest),
-      );
+      final scan = vaultControl(VaultSemanticIds.actionScanRequest);
+      expect(scan.hitTestable(), findsNothing);
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(find.textContaining('this payment again'), findsNothing);
+      await capture('migration-home', ['Close']);
+      await tester.tap(find.byTooltip('Close').last);
       await tester.pumpAndSettle();
-      expect(find.text('Scan Request').hitTestable(), findsOneWidget);
+      expect(app.pendingHomeAttention, isNull);
+      expect(app.requests.hasUnconfirmedResponse, isTrue);
+      await tester.ensureVisible(scan);
+      await tester.pumpAndSettle();
+      expect(scan.hitTestable(), findsOneWidget);
       expect(
-        tester.getRect(vaultControl(VaultSemanticIds.actionScanRequest)).bottom,
+        tester.getRect(scan).bottom,
         lessThanOrEqualTo(viewport.size.height),
       );
-      expect(find.textContaining('this payment again'), findsNothing);
-      await capture('migration-home', ['Scan Request']);
 
       app.selectSection(AppSection.settings);
       await tester.pumpAndSettle();

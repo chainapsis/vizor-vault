@@ -1,0 +1,242 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/passphrase_service.dart';
+import 'package:vault/data/unified_scan_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/connection_state_controller.dart';
+import 'package:vault/ui/copy/app_messages.dart';
+import 'package:vault/ui/home_presentation.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
+
+import 'account_name_editor_test.dart' show EditorStore;
+import 'support/account_avatar_fakes.dart';
+import 'support/connection_state_fake.dart';
+import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/request_fakes.dart';
+import 'support/retirement_fakes.dart';
+import 'support/unified_scan_fakes.dart';
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadCaptureFonts);
+  for (final brightness in Brightness.values) {
+    for (final (size, scale, profile) in [
+      (const Size(375, 812), 1.0, '375'),
+      (const Size(390, 844), 1.0, '390'),
+      (const Size(430, 932), 1.0, '430'),
+      (const Size(320, 740), 2.0, '320-200'),
+    ]) {
+      final viewport = (
+        name: '$profile-${brightness.name}',
+        size: size,
+        textScale: scale,
+        brightness: brightness,
+      );
+      for (final scene in [
+        'clean',
+        'recovery',
+        'exposure',
+        'scan-failure',
+        'unavailable',
+        'busy',
+        'protection',
+      ]) {
+        testWidgets('Home attention $scene ${viewport.name}', (tester) async {
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+          configureCaptureViewport(tester, viewport, safeArea: true);
+          final signer = VaultController(CustodyObservationNative());
+          final vault = MemoryVaultService(
+            state: VaultState.locked,
+            profile: 'android-strongbox',
+          );
+          final passphrase = PassphraseFake();
+          if (scene == 'unavailable') {
+            passphrase.selected = WalletContextKind.unavailable;
+          }
+          final unified = RecordingUnifiedScanService();
+          final app = AppController(
+            signer,
+            vaultService: vault,
+            passphraseService: passphrase,
+            networkService: RemovalNetworkService(),
+            accountDisplayNameStore: EditorStore(),
+            accountAvatarStore: MemoryAvatarStore(),
+            unifiedScanService: unified,
+            unifiedCameraService: RequestCamera(),
+            waitForHiddenFrame: () async {},
+          );
+          final connections = ConnectionStateController(ConnectionFake())
+            ..onLifecycle(AppLifecycleState.resumed);
+          addTearDown(() async {
+            connections.dispose();
+            app.dispose();
+            signer.dispose();
+            await unified.dispose();
+          });
+          await app.refreshInventory();
+          if (scene == 'recovery') {
+            app.recoveryMessage = AppMessage.phraseInterrupted;
+          }
+          if (scene == 'exposure') {
+            app.recoveryMessage = AppMessage.phraseScreenshotExposure;
+          }
+          if (scene == 'scan-failure') {
+            await app.openUnifiedScan();
+            final s = unified.session;
+            unified.eventsController.add(
+              UnifiedScanEvent.fromNative({
+                'version': 1,
+                'id': s.id,
+                'handle': s.handle,
+                'generation': s.generation,
+                'phase': 'error',
+                'result': {'code': 'unsupported_request'},
+              }),
+            );
+            for (var i = 0; i < 10; i++) {
+              await tester.pump();
+            }
+            expect(app.stage, AppStage.shell);
+          }
+          if (scene == 'protection') app.selectSection(AppSection.settings);
+          final boundary = GlobalKey();
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: boundary,
+              child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: buildAppTheme(brightness),
+                home: ProductShell(
+                  controller: app,
+                  connectionState: connections,
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          if (scene == 'protection') {
+            final details = find.text('Protection details');
+            await tester.ensureVisible(details);
+            await tester.pumpAndSettle();
+            await tester.tap(details);
+            await tester.pumpAndSettle();
+          }
+          Future<void>? refresh;
+          Completer<VaultInventory>? pending;
+          if (scene == 'busy') {
+            pending = Completer<VaultInventory>();
+            vault.onInventory = () => pending!.future;
+            refresh = app.refreshInventory();
+            await tester.pump(const Duration(milliseconds: 350));
+            expect(
+              tester
+                  .widget<HomeDialButton>(find.byType(HomeDialButton))
+                  .loading,
+              isTrue,
+            );
+          }
+          final hasSheet = [
+            'recovery',
+            'exposure',
+            'scan-failure',
+            'protection',
+          ].contains(scene);
+          expect(
+            find.byType(BottomSheet),
+            hasSheet ? findsOneWidget : findsNothing,
+          );
+          if (scene == 'unavailable') {
+            expect(find.byType(HomeDialButton), findsNothing);
+            final card = tester.getRect(
+              find.byKey(const ValueKey('home-vault-card')),
+            );
+            expect(
+              card.contains(
+                tester
+                    .getRect(
+                      find.bySemanticsIdentifier(
+                        VaultSemanticIds.settingsRecheck,
+                      ),
+                    )
+                    .center,
+              ),
+              isTrue,
+            );
+            expect(
+              find
+                  .bySemanticsIdentifier(VaultSemanticIds.settingsEntry)
+                  .hitTestable(),
+              findsOneWidget,
+            );
+          }
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'home-$scene',
+            viewport: viewport,
+            primaryControls: hasSheet
+                ? ['Close']
+                : scene == 'unavailable'
+                ? ['Check wallet']
+                : ['Scan request'],
+            evidence: {
+              'publicFixturesOnly': true,
+              'processScopedAttention': true,
+              'persistentNoticeStore': false,
+            },
+          );
+          if (scene == 'scan-failure' || scene == 'exposure') {
+            final action = find.text(
+              scene == 'scan-failure'
+                  ? 'Details for support'
+                  : 'Recovery words may be exposed',
+            );
+            await tester.ensureVisible(action);
+            await tester.pumpAndSettle();
+            expect(action.hitTestable(), findsOneWidget);
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario: 'home-$scene-action',
+              viewport: viewport,
+              primaryControls: [
+                'Close',
+                scene == 'scan-failure'
+                    ? 'Details for support'
+                    : 'Recovery words may be exposed',
+              ],
+            );
+          }
+          if (scene == 'scan-failure') {
+            await tester.tap(find.text('Details for support'));
+            await tester.pumpAndSettle();
+            expect(find.text('Code: unsupported_request'), findsOneWidget);
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario: 'home-scan-support',
+              viewport: viewport,
+              primaryControls: ['Close'],
+            );
+          }
+          if (pending != null) {
+            vault.onInventory = null;
+            pending.complete(await vault.inventory());
+            await refresh;
+          }
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+        });
+      }
+    }
+  }
+}

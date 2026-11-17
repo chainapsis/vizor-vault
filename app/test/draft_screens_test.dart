@@ -183,7 +183,7 @@ void main() {
   });
 
   testWidgets(
-    'setup event shows the introduction once without dropping its status',
+    'setup event shows the introduction once without the replaced notice',
     (t) async {
       t.view.physicalSize = const Size(393, 852);
       t.view.devicePixelRatio = 1;
@@ -234,7 +234,7 @@ void main() {
       );
       expect(
         find.text('Vault setup completed. Keep your recovery backup safe.'),
-        findsOneWidget,
+        findsNothing,
       );
       await t.tap(find.text('Account 0').first);
       await t.pumpAndSettle();
@@ -293,8 +293,7 @@ void main() {
         findsNothing,
       );
       expect(find.text('Recovery words may be exposed'), findsOneWidget);
-      app.recoveryMessage = null;
-      app.notifyListeners();
+      await t.tap(find.byTooltip('Close').last);
       await t.pumpAndSettle();
       final intro = find.byKey(const ValueKey('home-introduction-dismiss'));
       expect(intro, findsOneWidget);
@@ -405,64 +404,6 @@ void main() {
     await tester.tap(find.text('New Vault'));
     await tester.tap(find.text('Import Vault'));
     expect((creates, restores), (1, 1));
-  });
-  testWidgets('notice is below the dark Home card and before both tiles', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(393, 852);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: HomePresentation(
-            header: const Text('Account 0'),
-            network: const HomeNetworkChip(label: 'Zcash Mainnet'),
-            connect: HomeActionTile(
-              label: 'Connect wallet',
-              icon: VaultGlyph.link,
-              identifier: 'connect',
-              onTap: () {},
-            ),
-            receive: HomeActionTile(
-              label: 'Check address',
-              icon: VaultGlyph.shieldCheck,
-              identifier: 'receive',
-              onTap: () {},
-            ),
-            scan: HomeDialButton(
-              label: 'Scan Request',
-              identifier: 'scan',
-              onTap: () {},
-            ),
-            guidance: HomeGuidanceCard(
-              kind: 'exposure',
-              icon: VaultGlyph.info,
-              message: 'Existing safety notice',
-              actions: [
-                TextButton(
-                  onPressed: () {},
-                  child: const Text('Existing recovery action'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final card = tester.getRect(find.byKey(const ValueKey('home-vault-card')));
-    expect(
-      tester.getRect(find.text('Existing safety notice')).top,
-      greaterThan(card.bottom),
-    );
-    expect(
-      tester.getRect(find.text('Existing recovery action')).bottom,
-      lessThan(tester.getRect(find.byKey(const ValueKey('connect'))).top),
-    );
-    expect(tester.takeException(), isNull);
   });
   testWidgets('scan close is inside the card and keeps its existing action', (
     tester,

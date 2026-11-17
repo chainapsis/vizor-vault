@@ -1,3 +1,4 @@
+import 'package:vault/ui/home_presentation.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 
 import 'dart:async';
@@ -126,8 +127,11 @@ void main() {
         find.text(
           'Finish the current action on this phone before scanning or changing settings.',
         ),
-        findsOneWidget,
+        findsNothing,
       );
+      final dial = tester.widget<HomeDialButton>(find.byType(HomeDialButton));
+      expect(dial.loading, isTrue);
+      expect(dial.onTap, isNull);
       expect(find.text('Ready to sign'), findsNothing);
       await captureDesignSurface(
         tester,

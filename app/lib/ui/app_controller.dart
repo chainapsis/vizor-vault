@@ -1,3 +1,4 @@
+import 'home_attention.dart';
 import 'copy/model_copy.dart';
 import 'copy/app_messages.dart';
 import '../data/signer_network.dart';
@@ -677,7 +678,80 @@ class AppController extends ChangeNotifier {
 
   bool _networkVerified = false;
   RecoveryProfile? selectedProfile;
-  AppMessage? recoveryMessage;
+  AppMessage? _recoveryMessage;
+  Object _recoveryMessageOccurrence = Object();
+  Object? _acknowledgedRecoveryAttention;
+  Object? _acknowledgedResponseAttention;
+  AppMessage? get recoveryMessage => _recoveryMessage;
+  set recoveryMessage(AppMessage? value) {
+    _recoveryMessage = value;
+    _recoveryMessageOccurrence = Object();
+  }
+
+  /// Mirrors existing notice priority without consuming a custody/result flag.
+  HomeAttention? get pendingHomeAttention {
+    if (homeAccessUnavailable || setupReadyPending) return null;
+    if (_unifiedScanFailureNotice case final failure?) {
+      return HomeAttention(
+        kind: HomeAttentionKind.scanFailure,
+        occurrence: failure,
+        controllerMessage: failure.message,
+        supportCode: failure.supportCode,
+      );
+    }
+    final recoveryPending =
+        recoveryMessage != null &&
+        recoveryMessage != AppMessage.setupCompleted &&
+        !identical(_acknowledgedRecoveryAttention, _recoveryMessageOccurrence);
+    HomeAttention recovery() => HomeAttention(
+      kind: HomeAttentionKind.recovery,
+      occurrence: _recoveryMessageOccurrence,
+      appMessage: recoveryMessage,
+    );
+    if (recoveryPending &&
+        const {
+          AppMessage.accountQrPresentationFailed,
+          AppMessage.remainingRequestsCancelled,
+          AppMessage.phraseScreenshotExposure,
+        }.contains(recoveryMessage)) {
+      return recovery();
+    }
+    final response = requests.unconfirmedAttentionOccurrence;
+    if (response != null &&
+        !identical(response, _acknowledgedResponseAttention)) {
+      return HomeAttention(
+        kind: HomeAttentionKind.unconfirmed,
+        occurrence: response,
+        controllerMessage: requests.unconfirmedResponseMessageForCurrent,
+      );
+    }
+    return recoveryPending ? recovery() : null;
+  }
+
+  /// An exact visible sheet was dismissed. A later occurrence remains pending.
+  void acknowledgeHomeAttention(HomeAttention shown) {
+    if (_disposed) return;
+    switch (shown.kind) {
+      case HomeAttentionKind.scanFailure:
+        if (identical(shown.occurrence, _unifiedScanFailureNotice)) {
+          dismissUnifiedScanFailure();
+        }
+      case HomeAttentionKind.recovery:
+        if (!identical(shown.occurrence, _recoveryMessageOccurrence)) return;
+        _acknowledgedRecoveryAttention = shown.occurrence;
+        if (recoveryMessageDismissible) recoveryMessage = null;
+      case HomeAttentionKind.unconfirmed:
+        if (!identical(
+          shown.occurrence,
+          requests.unconfirmedAttentionOccurrence,
+        )) {
+          return;
+        }
+        _acknowledgedResponseAttention = shown.occurrence;
+    }
+    notifyListeners();
+  }
+
   Object? _setupInterruptionReceipt;
   bool _setupInterruptionAckInFlight = false;
 

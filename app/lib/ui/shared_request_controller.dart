@@ -71,6 +71,8 @@ const _responseFailureCodes = {
 };
 
 final class _SharedRequestOperation {
+  bool unconfirmedAttentionIssued = false;
+
   _SharedRequestOperation(this.id);
 
   String id;
@@ -272,6 +274,7 @@ final class SharedRequestController extends ChangeNotifier {
   bool _disposed = false;
   bool _cleanupFault = false;
   bool _hasUnconfirmedResponse = false;
+  Object _unconfirmedAttentionOccurrence = Object();
   bool _hasUnconfirmedVotingSignature = false;
   bool _signedResponseExpired = false;
   bool _responseCompletedNormally = false;
@@ -296,6 +299,8 @@ final class SharedRequestController extends ChangeNotifier {
   bool get hasOwner => _operation != null;
   bool get hasCleanupFault => _cleanupFault;
   bool get hasUnconfirmedResponse => _hasUnconfirmedResponse;
+  Object? get unconfirmedAttentionOccurrence =>
+      _hasUnconfirmedResponse ? _unconfirmedAttentionOccurrence : null;
   bool get signedResponseExpired => _signedResponseExpired;
   bool _lifetimeIsLive(QrLifetime? lifetime, Duration? deadline) {
     if (lifetime is UntimedQrLifetime) return true;
@@ -1777,6 +1782,11 @@ final class SharedRequestController extends ChangeNotifier {
   }
 
   void _markUnconfirmedResponse(_SharedRequestOperation? current) {
+    if (!_hasUnconfirmedResponse ||
+        current?.unconfirmedAttentionIssued == false) {
+      _unconfirmedAttentionOccurrence = Object();
+    }
+    current?.unconfirmedAttentionIssued = true;
     _hasUnconfirmedResponse = true;
     _responseCompletedNormally = false;
     if (current?.responseIsVoting == true) {

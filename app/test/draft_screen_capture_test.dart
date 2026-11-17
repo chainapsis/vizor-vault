@@ -289,7 +289,9 @@ void main() {
                         const ValueKey(VaultSemanticIds.actionScanRequest),
                       ),
                     ),
-                    'notice': rect(find.byType(HomeGuidanceCard)),
+                    'attentionSheet': rect(
+                      find.byKey(const ValueKey('home-attention-sheet')),
+                    ),
                     'connect': rect(
                       find.byKey(
                         const ValueKey(VaultSemanticIds.homeConnectWallet),

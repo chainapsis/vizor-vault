@@ -989,18 +989,19 @@ void main() {
           await staleRedisplay();
           expect(app.stage, AppStage.shell);
           expect(service.redisplays, isEmpty);
-          // Safety notices now live below the dark card and keep full content
-          // height, so the page may scroll even at the default text size.
           final scan = vaultControl(VaultSemanticIds.actionScanRequest);
-          await tester.ensureVisible(scan);
-          await tester.pump();
-          expect(scan.hitTestable(), findsOneWidget);
+          if (!completed) {
+            expect(find.byType(BottomSheet), findsOneWidget);
+            expect(scan.hitTestable(), findsNothing);
+          }
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,
             scenario: completed ? 'request-home-done' : 'request-home-hidden',
             viewport: viewport,
-            primaryControls: const ['Scan Request'],
+            primaryControls: completed
+                ? const ['Scan request']
+                : const ['Close'],
             evidence: const {
               'publicSyntheticOnly': true,
               'safeAreaTop': 47,
@@ -1009,6 +1010,15 @@ void main() {
               'receiptOrChainConfirmationClaimed': false,
             },
           );
+          if (!completed) {
+            await tester.tap(find.byTooltip('Close').last);
+            await tester.pumpAndSettle();
+            expect(app.requests.hasUnconfirmedResponse, isTrue);
+            expect(app.pendingHomeAttention, isNull);
+          }
+          await tester.ensureVisible(scan);
+          await tester.pump();
+          expect(scan.hitTestable(), findsOneWidget);
           await app.requests.close(terminal: true);
           await tester.pumpWidget(const SizedBox.shrink());
         },

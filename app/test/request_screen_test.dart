@@ -287,18 +287,22 @@ void main() {
           find.text('Response shown. Finish in your wallet app.'),
           findsNothing,
         );
-        // The unavailable connection observation takes precedence on Home;
-        // the ordinary Done reminder remains recorded without hiding it.
+        // Connection advice is absent on Home. The existing Done reminder
+        // must be acknowledged before starting the next scan.
         expect(
           find.byKey(const ValueKey('home-guidance-connection')),
-          findsOneWidget,
+          findsNothing,
         );
         expect(
           find.text(
             'The response QR was closed. Check your wallet app before signing this request again.',
           ),
-          findsNothing,
+          findsOneWidget,
         );
+        expect(find.byType(BottomSheet), findsOneWidget);
+        await tester.tap(find.byTooltip('Close').last);
+        await tester.pumpAndSettle();
+        expect(app.pendingHomeAttention, isNull);
         expect(service.cancellations, isEmpty);
         expect(service.acknowledgements, isEmpty);
         expect(service.terminated, [firstId]);

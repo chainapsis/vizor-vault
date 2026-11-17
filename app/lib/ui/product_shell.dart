@@ -1,3 +1,5 @@
+import '../data/connection_state_service.dart';
+import 'home_attention.dart';
 import '../data/unified_scan_service.dart' show UnifiedScanPurpose;
 import 'copy/screen_copy.dart';
 import 'copy/shell_copy.dart';
@@ -56,7 +58,7 @@ import 'vault_problem_details.dart';
 import 'welcome_screen.dart';
 import 'design_tokens.dart';
 import 'vault_components.dart';
-import 'vault_sheet.dart' show VaultRowPress;
+import 'vault_sheet.dart' show VaultRowPress, VaultSheetContents;
 import 'vault_motion.dart';
 import 'task_components.dart';
 import 'settings_toggle.dart';
@@ -873,6 +875,187 @@ class _HomeScreenState extends State<HomeScreen> {
   AppController get controller => widget.controller;
   ConnectionStateController? get connectionState => widget.connectionState;
   Widget? _homePaint;
+  bool _attentionScheduled = false;
+  bool _attentionShowing = false;
+  int _attentionGeneration = 0;
+  ModalRoute<dynamic>? _attentionRoute;
+  ModalRoute<dynamic>? _supportRoute;
+
+  @override
+  void initState() {
+    super.initState();
+    controller.addListener(_retireAttentionIfOutsideHome);
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, controller)) {
+      oldWidget.controller.removeListener(_retireAttentionIfOutsideHome);
+      _retireAttention();
+      controller.addListener(_retireAttentionIfOutsideHome);
+    }
+  }
+
+  void _retireAttentionIfOutsideHome() {
+    if (_attentionShowing &&
+        (controller.stage != AppStage.shell ||
+            controller.section != AppSection.home ||
+            !controller.hasLockedVault)) {
+      _retireAttention();
+    }
+  }
+
+  void _retireAttention() {
+    ++_attentionGeneration;
+    final routes = [_supportRoute, _attentionRoute];
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final route in routes) {
+        final navigator = route?.navigator;
+        if (route != null && route.isActive && navigator?.mounted == true) {
+          navigator!.removeRoute(route);
+        }
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    controller.removeListener(_retireAttentionIfOutsideHome);
+    _retireAttention();
+    super.dispose();
+  }
+
+  Future<void> _showAttentionSupport(BuildContext context, String code) async {
+    try {
+      await showVaultSheet<void>(
+        context,
+        builder: (context, onClose) {
+          _supportRoute = ModalRoute.of(context);
+          return VaultSheetContents(
+            title: ShellCopy.detailsForSupport,
+            onClose: onClose,
+            child: Text(ShellCopy.supportCode(code)),
+          );
+        },
+      );
+    } finally {
+      _supportRoute = null;
+    }
+  }
+
+  void _scheduleAttention(HomeAttention? attention) {
+    if (attention == null ||
+        _attentionScheduled ||
+        _attentionShowing ||
+        controller.busy ||
+        controller.stage != AppStage.shell ||
+        controller.section != AppSection.home ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    _attentionScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _attentionScheduled = false;
+      if (!mounted ||
+          controller.busy ||
+          controller.stage != AppStage.shell ||
+          controller.section != AppSection.home ||
+          ModalRoute.of(context)?.isCurrent == false ||
+          !identical(
+            controller.pendingHomeAttention?.occurrence,
+            attention.occurrence,
+          )) {
+        return;
+      }
+      unawaited(_showAttention(attention));
+    });
+  }
+
+  Future<void> _showAttention(HomeAttention attention) async {
+    final epoch = controller.walletPresentationEpoch;
+    final generation = _attentionGeneration;
+    setState(() => _attentionShowing = true);
+    var exposure = false;
+    try {
+      await showVaultSheet<void>(
+        context,
+        builder: (sheetContext, onClose) {
+          _attentionRoute = ModalRoute.of(sheetContext);
+          return VaultSheetContents(
+            title: null,
+            onClose: onClose,
+            child: DefaultTextStyle.merge(
+              style: const TextStyle(fontSize: 16, height: 25 / 16),
+              child: Column(
+                key: const ValueKey('home-attention-sheet'),
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Semantics(
+                    liveRegion: true,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const VaultIcon(VaultGlyph.info, size: 20),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            attention.appMessage != null
+                                ? AppCopy.message(attention.appMessage!)
+                                : controllerMessageText(
+                                    attention.controllerMessage!,
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (attention.supportCode case final code?) ...[
+                    const SizedBox(height: 16),
+                    _HomeGuidanceAction(
+                      label: ShellCopy.detailsForSupport,
+                      identifier: VaultSemanticIds.reviewSupportDetails,
+                      onTap: () => _showAttentionSupport(sheetContext, code),
+                    ),
+                  ],
+                  if (attention.appMessage ==
+                      AppMessage.phraseScreenshotExposure) ...[
+                    const SizedBox(height: 16),
+                    _HomeGuidanceAction(
+                      label: ScreenCopy.recoveryWordsMayBeExposed,
+                      identifier: VaultSemanticIds.recoveryExposure,
+                      onTap: () {
+                        if (exposure) return;
+                        exposure = true;
+                        onClose?.call();
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      );
+      // A route retired by lock/background or wallet replacement is not an ACK.
+      if (!mounted ||
+          generation != _attentionGeneration ||
+          controller.busy ||
+          controller.walletPresentationEpoch != epoch ||
+          controller.stage != AppStage.shell ||
+          controller.section != AppSection.home) {
+        return;
+      }
+      controller.acknowledgeHomeAttention(attention);
+      if (exposure) {
+        controller.openRecoveryGuide(topic: RecoveryTopic.phraseExposure);
+      }
+    } finally {
+      _attentionRoute = null;
+      if (mounted) setState(() => _attentionShowing = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -913,19 +1096,22 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           );
         }
+        final attention = controller.pendingHomeAttention;
+        _scheduleAttention(attention);
         final enabled =
+            attention == null &&
+            !_attentionShowing &&
             !controller.busy &&
             !controller.homeAccessUnavailable &&
             controller.hasViewingContext;
         return _homePaint = HomePresentation(
-          firstRun: widget.firstRun,
+          firstRun: widget.firstRun && attention == null && !_attentionShowing,
           onDismissIntroduction: widget.onDismissIntroduction,
           header: _header(context),
           network: HomeNetworkChip(
             label: signerNetworkState.signerNetworkLabel,
             caution: kSignerNetwork == 'testnet',
           ),
-          guidance: _guidance(context),
           connect: HomeActionTile(
             label: ScreenCopy.connectWallet,
             icon: VaultGlyph.link,
@@ -943,10 +1129,18 @@ class _HomeScreenState extends State<HomeScreen> {
                 : null,
           ),
           scan: controller.homeAccessUnavailable
-              ? _CheckWalletButton(controller: controller)
+              ? HomeAccessPanel(
+                  title: ShellCopy.checkThisWallet,
+                  message: [
+                    ShellCopy.checkThisWalletBeforeContinuing,
+                    ?ShellCopy.homeNotice(null, controller.recoveryMessage),
+                  ].join('\n'),
+                  action: _CheckWalletButton(controller: controller),
+                )
               : HomeDialButton(
                   label: ScreenCopy.draftScanRequest,
                   identifier: VaultSemanticIds.actionScanRequest,
+                  loading: controller.busy,
                   onTap: enabled ? controller.openUnifiedScan : null,
                 ),
         );
@@ -966,8 +1160,13 @@ class _HomeScreenState extends State<HomeScreen> {
     final showBadge = paintIdentity && controller.homeShowsPassphraseBadge;
     final name = showBadge
         ? ModelCopy.account0
-        : controller.homeAccountLabel ?? AppCopy.walletUnavailable;
-    final openSettings = controller.busy
+        : paintIdentity
+        ? controller.homeAccountLabel!
+        : AppCopy.walletUnavailable;
+    final openSettings =
+        controller.busy ||
+            _attentionShowing ||
+            controller.pendingHomeAttention != null
         ? null
         : () => controller.selectSection(AppSection.settings);
     final titleStyle = const TextStyle(
@@ -985,66 +1184,61 @@ class _HomeScreenState extends State<HomeScreen> {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (!paintIdentity)
-              const Spacer()
-            else
-              Expanded(
-                child: Semantics(
-                  button: true,
-                  enabled: openSettings != null,
-                  label: showBadge
-                      ? '$name, ${AppCopy.passphraseWallet}'
-                      : name,
+            Expanded(
+              child: Semantics(
+                button: true,
+                enabled: openSettings != null,
+                label: showBadge ? '$name, ${AppCopy.passphraseWallet}' : name,
+                onTap: openSettings,
+                excludeSemantics: true,
+                child: GestureDetector(
                   onTap: openSettings,
-                  excludeSemantics: true,
-                  child: GestureDetector(
-                    onTap: openSettings,
-                    excludeFromSemantics: true,
-                    behavior: HitTestBehavior.opaque,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: SizedBox.square(
-                              dimension: 40,
-                              child: controller.homeAvatarReady
-                                  ? AccountAvatarImage(
-                                      avatar: showBadge
-                                          ? null
-                                          : controller.homeAvatar,
-                                      size: 40,
-                                    )
-                                  : null,
+                  excludeFromSemantics: true,
+                  behavior: HitTestBehavior.opaque,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: SizedBox.square(
+                            dimension: 40,
+                            child: controller.homeAvatarReady
+                                ? AccountAvatarImage(
+                                    avatar: showBadge
+                                        ? null
+                                        : controller.homeAvatar,
+                                    size: 40,
+                                  )
+                                : null,
+                          ),
+                        ),
+                        const SizedBox(width: 17),
+                        Expanded(
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                              top:
+                                  ((48 -
+                                              MediaQuery.textScalerOf(context)
+                                                  .scale(25)) /
+                                          2)
+                                      .clamp(0, 12),
+                            ),
+                            child: Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: titleStyle,
                             ),
                           ),
-                          const SizedBox(width: 17),
-                          Expanded(
-                            child: Padding(
-                              padding: EdgeInsets.only(
-                                top:
-                                    ((48 -
-                                                MediaQuery.textScalerOf(context)
-                                                    .scale(25)) /
-                                            2)
-                                        .clamp(0, 12),
-                              ),
-                              child: Text(
-                                name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: titleStyle,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
               ),
+            ),
             VaultIdentifiedSemantics(
               identifier: VaultSemanticIds.settingsEntry,
               child: IconButton(
@@ -1081,127 +1275,6 @@ class _HomeScreenState extends State<HomeScreen> {
       ],
     );
   }
-
-  HomeGuidanceCard? _guidance(BuildContext context) {
-    if (controller.homeAccessUnavailable) {
-      final cause = ShellCopy.homeNotice(null, controller.recoveryMessage);
-      return HomeGuidanceCard(
-        kind: 'unavailable',
-        icon: VaultGlyph.lock,
-        title: ShellCopy.checkThisWallet,
-        message: [ShellCopy.checkThisWalletBeforeContinuing, ?cause].join('\n'),
-      );
-    }
-    if (controller.busy) {
-      return const HomeGuidanceCard(
-        kind: 'busy',
-        icon: VaultGlyph.hourglass,
-        message: ShellCopy.finishTheCurrentActionOnThisPhoneBeforeScanningOr,
-      );
-    }
-    final notice = ShellCopy.homeNotice(
-      controller.unifiedScanFailureNotice?.message,
-      null,
-    );
-    if (notice != null) {
-      return HomeGuidanceCard(
-        kind: 'notice',
-        icon: VaultGlyph.info,
-        message: notice,
-        onClose: controller.unifiedScanFailureNotice == null
-            ? null
-            : controller.dismissUnifiedScanFailure,
-        actions: [
-          if (controller.unifiedScanFailureNotice case final failure?)
-            _HomeGuidanceAction(
-              label: ShellCopy.detailsForSupport,
-              identifier: VaultSemanticIds.reviewSupportDetails,
-              onTap: () => showVaultDetailsSheet<void>(
-                context,
-                title: ShellCopy.detailsForSupport,
-                child: Text(ShellCopy.supportCode(failure.supportCode)),
-              ),
-            ),
-        ],
-      );
-    }
-    if (controller.recoveryMessage == AppMessage.accountQrPresentationFailed ||
-        controller.recoveryMessage == AppMessage.remainingRequestsCancelled ||
-        controller.recoveryMessage == AppMessage.phraseScreenshotExposure) {
-      return HomeGuidanceCard(
-        kind: 'notice',
-        icon: VaultGlyph.info,
-        message: AppCopy.message(controller.recoveryMessage!),
-        onClose: controller.dismissRecoveryMessage,
-        actions: [
-          if (controller.recoveryMessage == AppMessage.phraseScreenshotExposure)
-            _HomeGuidanceAction(
-              label: ScreenCopy.recoveryWordsMayBeExposed,
-              identifier: VaultSemanticIds.recoveryExposure,
-              onTap: () => controller.openRecoveryGuide(
-                topic: RecoveryTopic.phraseExposure,
-              ),
-            ),
-        ],
-      );
-    }
-    if (controller.requests.hasUnconfirmedResponse) {
-      return HomeGuidanceCard(
-        kind: 'unconfirmed',
-        icon: VaultGlyph.info,
-        message: controllerMessageText(
-          controller.requests.unconfirmedResponseMessageForCurrent,
-        ),
-      );
-    }
-    final warning = connectionState?.observation.warning;
-    if (warning != null) {
-      return HomeGuidanceCard(
-        kind: 'connection',
-        icon: VaultGlyph.warning,
-        warning: true,
-        identifier: VaultSemanticIds.connectionSettingsOpen,
-        onTap: connectionState!.openSettings,
-        message: [
-          warning,
-          if (connectionState?.settingsFailure case final failure?)
-            controllerMessageText(failure),
-        ].join('\n'),
-        actions: [
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 8),
-            child: Row(
-              children: [
-                Expanded(child: Text(ShellCopy.openConnectionSettings)),
-                VaultIcon(
-                  VaultGlyph.chevronRight,
-                  size: 16,
-                  color: AppColors.lightControlOutline,
-                ),
-              ],
-            ),
-          ),
-        ],
-      );
-    }
-    final recoveryNotice = ShellCopy.homeNotice(
-      null,
-      controller.recoveryMessage,
-    );
-    if (recoveryNotice != null) {
-      return HomeGuidanceCard(
-        kind: controller.recoveryMessage == AppMessage.setupCompleted
-            ? 'setup-completed'
-            : 'notice',
-        icon: VaultGlyph.info,
-        message: recoveryNotice,
-        onClose: controller.recoveryMessageDismissible
-            ? controller.dismissRecoveryMessage
-            : null,
-      );
-    }
-    return null;
-  }
 }
 
 class _HomeGuidanceAction extends StatelessWidget {
@@ -1218,17 +1291,20 @@ class _HomeGuidanceAction extends StatelessWidget {
     child: InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          children: [
-            Expanded(child: Text(label)),
-            const VaultIcon(
-              VaultGlyph.chevronRight,
-              size: 16,
-              color: AppColors.lightControlOutline,
-            ),
-          ],
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(
+            children: [
+              Expanded(child: Text(label)),
+              const VaultIcon(
+                VaultGlyph.chevronRight,
+                size: 16,
+                color: AppColors.lightControlOutline,
+              ),
+            ],
+          ),
         ),
       ),
     ),
@@ -1258,12 +1334,11 @@ class _CheckWalletButtonState extends State<_CheckWalletButton> {
   @override
   Widget build(BuildContext context) {
     final loading = _checking || widget.controller.inventoryBusy;
-    return HomeDialButton(
+    return VaultButton(
       label: ShellCopy.checkWallet,
-      identifier: VaultSemanticIds.settingsRecheck,
-      checkWallet: true,
+      semanticsIdentifier: VaultSemanticIds.settingsRecheck,
       loading: loading,
-      onTap: loading || widget.controller.busy ? null : _check,
+      onPressed: loading || widget.controller.busy ? null : _check,
     );
   }
 }
@@ -1278,6 +1353,78 @@ class SettingsScreen extends StatefulWidget {
   final ConnectionStateController? connectionState;
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsProtectionDetails extends StatelessWidget {
+  const _SettingsProtectionDetails({
+    required this.controller,
+    required this.connections,
+  });
+  final AppController controller;
+  final ConnectionStateController? connections;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([controller, connections]),
+    builder: (context, _) {
+      final observation = connections?.observation;
+      final observed = observation?.support == ConnectionSupport.observed;
+      String value(ConnectionSetting? state) => switch (state) {
+        ConnectionSetting.on => ShellCopy.on,
+        ConnectionSetting.off => ShellCopy.off,
+        _ => ShellCopy.checkManually,
+      };
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (controller.signer.capability case final assessment?) ...[
+            _CapabilityReport(assessment: assessment, framed: false),
+            const SizedBox(height: 16),
+          ],
+          const Text(ShellCopy.useADedicatedPhoneKeepTheOSCurrentAndTurn),
+          const SizedBox(height: 16),
+          if (observed) ...[
+            for (final (label, state) in [
+              (ShellCopy.airplaneMode, observation?.airplaneMode),
+              (ShellCopy.wiFi, observation?.wifi),
+              (ShellCopy.bluetooth, observation?.bluetooth),
+              (
+                ShellCopy.uSBDebugging,
+                switch (observation?.usbDebugging) {
+                  UsbDebuggingSetting.on => ConnectionSetting.on,
+                  _ => ConnectionSetting.unknown,
+                },
+              ),
+            ])
+              VaultFactRow(label: label, value: value(state)),
+            const SizedBox(height: 16),
+            const Text(
+              ShellCopy.cellularNFCAndUSBConnectionsAreNotFullyCheckedConfirm,
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: connections?.openSettings,
+              child: const Text(ShellCopy.openConnectionSettings),
+            ),
+            if (connections?.settingsFailure case final failure?)
+              Text(controllerMessageText(failure)),
+          ] else
+            const Text(ScreenCopy.openControlCenterAdvice),
+          TextButton(
+            onPressed: controller.busy
+                ? null
+                : () async {
+                    await Future.wait([
+                      controller.runCapabilityProbe(),
+                      if (connections != null) connections!.refresh(),
+                    ]);
+                  },
+            child: const Text(ShellCopy.checkProtectionAgain),
+          ),
+        ],
+      );
+    },
+  );
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
@@ -1901,6 +2048,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ]),
               _group(context, ShellCopy.protection, [
                 // The revised protection label/explanation awaits copy approval.
+                VaultListRow(
+                  label: ShellCopy.protectionDetails,
+                  showChevron: true,
+                  onTap: controller.busy
+                      ? null
+                      : () => showVaultDetailsSheet<void>(
+                          context,
+                          title: ShellCopy.protectionDetails,
+                          child: _SettingsProtectionDetails(
+                            controller: controller,
+                            connections: widget.connectionState,
+                          ),
+                        ),
+                ),
                 if (visuals.hasVault) ...[
                   // The uncertain-change result copy is awaiting approval.
                   // Keep this dependent entry unavailable until it is resolved.
