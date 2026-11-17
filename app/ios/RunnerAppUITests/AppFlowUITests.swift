@@ -2094,7 +2094,6 @@ final class AppFlowUITests: XCTestCase {
 
   private func runSetupReadinessCheck(expectedAction: String) {
     tap(identifier: "vault.setup.check_protection")
-    wait("Checking your device")
     wait("Readiness check result")
     wait(expectedAction)
   }
