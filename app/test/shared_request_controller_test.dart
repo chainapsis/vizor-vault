@@ -10,7 +10,6 @@ import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/native_support_diagnostic.dart';
 import 'package:vault/data/qr_lifetime.dart';
-import 'package:vault/data/review.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/data/spend_review.dart';
 import 'package:vault/data/unified_scan_service.dart';
@@ -21,7 +20,6 @@ import 'package:vault/ui/request_phase.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 
 import 'support/shared_spend_fixture_service.dart';
-import 'support/independent_batch_fakes.dart';
 
 const _channel = MethodChannel('com.chainapsis.seal/native');
 const _codec = StandardMethodCodec();
@@ -48,16 +46,6 @@ final class _Clock {
 
   void advance(Duration duration) => value += duration;
 }
-
-Map<String, dynamic> _binding() => {
-  'handle': _handle,
-  'requestId': _review['request_id'],
-  'requestDigest': _review['request_digest'],
-  'accountCommitment': _review['account_commitment'],
-  'reviewHash': _review['review_hash'],
-  'effectHash': _review['effect_hash'],
-  'shieldedSighash': _review['shielded_sighash'],
-};
 
 Map<String, dynamic> _event(
   String id,
@@ -107,6 +95,7 @@ final class _Rig {
   late final SharedRequestController controller;
   String? id;
   int hiddenFrames = 0;
+  final _reviewReplies = <String, Completer<Map<String, dynamic>>>{};
 
   Future<Object?> _handleCall(MethodCall call) async {
     calls.add(call);
@@ -136,11 +125,19 @@ final class _Rig {
               'frameCount': 2,
               'lifetime': {'kind': 'timed', 'remainingMs': 1200},
             },
-      'cancelSigningScan' => {
-        'version': 1,
-        'id': operationId,
-        'status': 'revoked',
-      },
+      'cancelSigningScan' =>
+        failHiddenAck
+            ? throw PlatformException(code: 'failed')
+            : {'version': 1, 'id': operationId, 'status': 'revoked'},
+      'cancelSharedSpendReview' =>
+        failHiddenAck
+            ? throw PlatformException(code: 'failed')
+            : {
+                'version': 1,
+                'id': operationId,
+                'status': 'cancelled',
+                'retained': false,
+              },
       'terminateSigningOperation' => {
         'version': 1,
         'id': operationId,
@@ -157,20 +154,27 @@ final class _Rig {
   Future<Map<String, dynamic>> _acknowledgeScanHidden(
     String operationId,
   ) async {
-    if (reviewDuringAck) {
-      await emit(
-        _event(operationId, 'review', {
-          'binding': _binding(),
-          'review': _review,
-          'lifetime': {'kind': 'timed', 'remainingMs': 1500},
-        }),
-      );
+    final pending = _reviewReplies.putIfAbsent(
+      operationId,
+      Completer<Map<String, dynamic>>.new,
+    );
+    if (reviewDuringAck && !pending.isCompleted) {
+      pending.complete(_roundReply(operationId, 1500));
     }
-    // Preserved schema-2 event-path regressions deliberately keep this old
-    // platform RPC pending. The canonical product path returns the typed
-    // Reviewed/Replay union and is covered separately.
-    return Completer<Map<String, dynamic>>().future;
+    return pending.future;
   }
+
+  Map<String, dynamic> _roundReply(String operationId, int remainingMs) => {
+    'version': 1,
+    'id': operationId,
+    'outcome': 'reviewed',
+    'phase': 'reviewing',
+    'ownerId': operationId,
+    'reviewId': _handle,
+    'binding': _handle,
+    'review': signingRoundReviewFixture(operationId, _review),
+    'lifetime': {'kind': 'timed', 'remainingMs': remainingMs},
+  };
 
   Future<void> emit(Map<String, dynamic> event) =>
       messenger.handlePlatformMessage(
@@ -202,13 +206,11 @@ final class _Rig {
   }
 
   Future<void> reviewReady({int remainingMs = 1500}) async {
-    await emit(
-      _event(id!, 'review', {
-        'binding': _binding(),
-        'review': _review,
-        'lifetime': {'kind': 'timed', 'remainingMs': remainingMs},
-      }),
+    final pending = _reviewReplies.putIfAbsent(
+      id!,
+      Completer<Map<String, dynamic>>.new,
     );
+    if (!pending.isCompleted) pending.complete(_roundReply(id!, remainingMs));
     await flush();
   }
 
@@ -280,7 +282,7 @@ void main() {
   SharedSpendScanSession adoptedSession(
     String id, {
     bool timed = true,
-    bool signingRound = false,
+    bool signingRound = true,
   }) => SharedSpendScanSession.fromUnifiedReply({
     'version': 1,
     'id': id,
@@ -295,7 +297,7 @@ void main() {
 
   UnifiedRequestSelection selectedRequest(
     String id, {
-    bool signingRound = false,
+    bool signingRound = true,
   }) {
     final source = UnifiedScanSession.fromReply({
       'version': 1,
@@ -1631,63 +1633,6 @@ void main() {
     },
   );
 
-  test(
-    'independent batch stays bound through one approval and response',
-    () async {
-      final (service, controller) = fixtureController();
-      final envelope = independentBatchReview();
-      service.adoptedReviewResult = {
-        'profile': IndependentBatchReview.profileName,
-        'binding': {
-          'profile': IndependentBatchReview.profileName,
-          'handle': _handle,
-          'batchDigest': envelope['batchDigest'],
-          'reviewHash': envelope['reviewHash'],
-        },
-        'review': envelope['review'],
-        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
-      };
-      final adoption = controller.prepareUnifiedSelection(
-        adoptedSession('a' * 64),
-        UnifiedRequestState.scanReady,
-        UnifiedScanProgress.fromNative({
-          'uniqueFragments': 1,
-          'expectedFragments': 1,
-        }),
-        confirmPresentation: () async {},
-      );
-      controller.commitUnifiedSelection(
-        controller.prepareUnifiedSelectionCommit(
-          adoption,
-          const TimedQrLifetime(Duration(seconds: 120)),
-        ),
-      );
-      await flush();
-
-      final ready = controller.review;
-      expect(ready, isA<SharedIndependentBatchReviewReady>());
-      expect(ready?.network, SpendNetwork.testnet);
-      expect(
-        (ready as SharedIndependentBatchReviewReady).review.items,
-        hasLength(3),
-      );
-
-      await controller.acknowledgeRenderedReview(ready);
-      expect(controller.canApprove, isTrue);
-      await controller.approve();
-      expect(controller.phase, RequestPhase.responded);
-      expect(
-        service.approvalBindings.single,
-        isA<SharedIndependentBatchBinding>(),
-      );
-      expect(
-        (service.approvalBindings.single as SharedIndependentBatchBinding)
-            .batchDigest,
-        '51' * 32,
-      );
-    },
-  );
-
   test('unified signing-round session adopts and reaches its review', () async {
     final (service, controller) = fixtureController();
     final id = 'c' * 64;
@@ -1713,34 +1658,6 @@ void main() {
     expect(controller.review, isA<SharedRoundReviewReady>());
     expect(controller.review?.binding, isA<SharedRoundBinding>());
     expect(service.roundScanAcknowledgements, [id]);
-  });
-
-  test('adopted ordinary review closes without round-review cleanup', () async {
-    final (service, controller) = fixtureController();
-    final id = 'b' * 64;
-    final adoption = controller.prepareUnifiedSelection(
-      adoptedSession(id),
-      UnifiedRequestState.scanReady,
-      UnifiedScanProgress.fromNative({
-        'uniqueFragments': 1,
-        'expectedFragments': 1,
-      }),
-      confirmPresentation: () async {},
-    );
-    controller.commitUnifiedSelection(
-      controller.prepareUnifiedSelectionCommit(
-        adoption,
-        const TimedQrLifetime(Duration(seconds: 120)),
-      ),
-    );
-    await flush();
-    expect(controller.review, isA<SharedSpendReviewReady>());
-
-    await controller.close();
-
-    expect(service.cancellations, [id]);
-    expect(service.cancelledReviews, isEmpty);
-    expect(service.terminated, isEmpty);
   });
 
   test(
@@ -1806,7 +1723,7 @@ void main() {
       );
       expect(value.controller.phase, RequestPhase.scanning);
 
-      await value.reviewReady();
+      await value.emit(_event(value.id!, 'review', <String, dynamic>{}));
       await value.waitForClosed();
       expect(value.controller.phase, RequestPhase.idle);
       expect(
@@ -1896,7 +1813,7 @@ void main() {
         value.calls.where(
           (call) => call.method == 'acknowledgeSharedSpendHidden',
         ),
-        hasLength(1),
+        isEmpty,
       );
       await value.controller.start();
       expect(value.controller.operationId, isNot(previous));
@@ -2107,7 +2024,7 @@ void main() {
       expect(value.controller.phase, RequestPhase.closing);
       expect(
         value.calls.map((call) => call.method),
-        contains('cancelSigningScan'),
+        contains('cancelSharedSpendReview'),
       );
 
       finish.complete({
@@ -2130,12 +2047,12 @@ void main() {
         SharedRequestController.unconfirmedResponseMessage,
       );
       final hiddenAck = value.calls.lastWhere(
-        (call) => call.method == 'acknowledgeSharedSpendHidden',
+        (call) => call.method == 'cancelSharedSpendReview',
       );
       expect(hiddenAck.arguments, {
         'version': 1,
         'id': value.id,
-        'displayId': _display,
+        'reviewId': _handle,
       });
     },
   );
@@ -2160,12 +2077,12 @@ void main() {
       expect(value.controller.hasOwner, isFalse);
       expect(value.controller.hasUnconfirmedResponse, isFalse);
       final hiddenAck = value.calls.lastWhere(
-        (call) => call.method == 'acknowledgeSharedSpendHidden',
+        (call) => call.method == 'cancelSharedSpendReview',
       );
       expect(hiddenAck.arguments, {
         'version': 1,
         'id': value.id,
-        'displayId': null,
+        'reviewId': _handle,
       });
 
       finish.complete({
@@ -2245,7 +2162,7 @@ void main() {
       final opening = Completer<SharedSpendScanSession>();
       final acknowledgement = Completer<void>();
       service.onStart = (_) => opening.future;
-      service.onAcknowledge = (_, _) => acknowledgement.future;
+      service.onNativeCleanup = (_) => acknowledgement.future;
 
       final starting = controller.start();
       await flush();
@@ -2312,12 +2229,12 @@ void main() {
       final finishing = Completer<SharedSpendResponse>();
       final acknowledgement = Completer<void>();
       service.onFinish = (_, _) => finishing.future;
-      service.onAcknowledge = (_, _) => acknowledgement.future;
+      service.onNativeCleanup = (_) => acknowledgement.future;
 
       await controller.start();
       service.emitScanReady(controller.operationId!);
       await flush();
-      service.emitReview(controller.operationId!);
+      await service.emitReview(controller.operationId!);
       final approval = controller.approve();
       await flush();
       service.emitRevoked(controller.operationId!);
@@ -2347,7 +2264,7 @@ void main() {
       await controller.start();
       service.emitScanReady(controller.operationId!);
       await flush();
-      service.emitReview(controller.operationId!);
+      await service.emitReview(controller.operationId!);
       final approval = controller.approve();
       await flush();
       service.emitRevoked(controller.operationId!);
@@ -2374,7 +2291,7 @@ void main() {
     await controller.start();
     service.emitScanReady(controller.operationId!);
     await flush();
-    service.emitReview(controller.operationId!);
+    await service.emitReview(controller.operationId!);
     final approval = controller.approve();
     await flush();
     service.emitRevoked(controller.operationId!);
@@ -2416,7 +2333,7 @@ void main() {
     await signingController.start();
     signingService.emitScanReady(signingController.operationId!);
     await flush();
-    signingService.emitReview(signingController.operationId!);
+    await signingService.emitReview(signingController.operationId!);
 
     await signingController.approve();
 
@@ -2445,7 +2362,7 @@ void main() {
       await controller.start();
       service.emitScanReady(controller.operationId!);
       await flush();
-      service.emitReview(controller.operationId!);
+      await service.emitReview(controller.operationId!);
 
       await controller.approve();
 
@@ -2469,7 +2386,7 @@ void main() {
       final id = controller.operationId!;
       service.emitScanReady(id);
       await flush();
-      service.emitReview(id);
+      await service.emitReview(id);
 
       await controller.approve();
 
@@ -2504,7 +2421,7 @@ void main() {
       final id = controller.operationId!;
       service.emitScanReady(id);
       await flush();
-      service.emitReview(id, remainingMs: 1500);
+      await service.emitReview(id, remainingMs: 1500);
       final review = controller.review;
       clock.advance(const Duration(milliseconds: 400));
 
@@ -2538,7 +2455,7 @@ void main() {
     final id = controller.operationId!;
     service.emitScanReady(id);
     await flush();
-    service.emitReview(id, remainingMs: 1000);
+    await service.emitReview(id, remainingMs: 1000);
 
     await controller.approve();
     await flush();
@@ -2557,7 +2474,7 @@ void main() {
       final id = controller.operationId!;
       service.emitScanReady(id);
       await flush();
-      service.emitReview(id);
+      await service.emitReview(id);
       await controller.approve();
       expect(controller.phase, RequestPhase.responded);
 
@@ -2613,7 +2530,7 @@ void main() {
       final id = controller.operationId!;
       service.emitScanReady(id);
       await flush();
-      service.emitReview(id);
+      await service.emitReview(id);
       final approval = controller.approve();
       await flush();
       expect(controller.phase, RequestPhase.authorizing);
@@ -2626,7 +2543,7 @@ void main() {
           'Signing stopped. Scan a new request when you are ready.';
       expect(controllerMessageText(controller.message!), expected);
       expect(controller.phase, RequestPhase.idle);
-      expect(service.cancellations, [id]);
+      expect(service.cancelledReviews.map((entry) => entry.id), [id]);
 
       finishing.completeError(const NativeFailure('denied'));
       await approval;
@@ -2636,7 +2553,7 @@ void main() {
         'Signing was not approved. Scan a new request when you are ready.',
       );
       expect(controller.canStart, isTrue);
-      expect(service.cancellations, [id]);
+      expect(service.cancelledReviews.map((entry) => entry.id), [id]);
       expect(controller.response, isNull);
     },
   );
@@ -2665,7 +2582,7 @@ void main() {
     await signingController.start();
     signingService.emitScanReady(signingController.operationId!);
     await flush();
-    signingService.emitReview(signingController.operationId!);
+    await signingService.emitReview(signingController.operationId!);
 
     await signingController.approve();
 
@@ -2692,7 +2609,7 @@ void main() {
         service.emitScanReady(id);
         await flush();
         if (signing) {
-          service.emitReview(id);
+          await service.emitReview(id);
           await controller.approve();
         }
         expect(controller.phase, RequestPhase.idle);
@@ -2711,7 +2628,11 @@ void main() {
           await flush();
           expect(controllerMessageText(controller.message!), expected);
           expect(controller.hasOwner, isFalse);
-          expect(service.cancellations, [id]);
+          if (signing) {
+            expect(service.cancelledReviews.map((entry) => entry.id), [id]);
+          } else {
+            expect(service.cancellations, [id]);
+          }
           expect(service.acknowledgements, acknowledgements);
         }
         expect(controller.canStart, isTrue);
@@ -2727,7 +2648,7 @@ void main() {
       final id = controller.operationId!;
       service.emitScanReady(id);
       await flush();
-      service.emitReview(id);
+      await service.emitReview(id);
       await controller.approve();
       await controller.close();
       expect(controller.hasOwner, isFalse);
@@ -2745,7 +2666,7 @@ void main() {
           SharedRequestController.unconfirmedResponseMessage,
         );
         expect(controller.hasUnconfirmedResponse, isTrue);
-        expect(service.cancellations, [id]);
+        expect(service.terminated, [id]);
         expect(service.acknowledgements, acknowledgements);
       }
     },
@@ -2784,7 +2705,7 @@ void main() {
       if (phase != RequestPhase.scanning) {
         service.emitScanReady(id);
         await flush();
-        service.emitReview(id);
+        await service.emitReview(id);
         if (phase == RequestPhase.responded) await controller.approve();
       }
       expect(controller.phase, phase);

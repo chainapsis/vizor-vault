@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -72,7 +74,7 @@ void main() {
               'index': arguments['index'],
               'count': 1,
               'size': 21,
-              'modules': '1${'0' * 440}',
+              'modules': Uint8List.fromList('1${'0' * 440}'.codeUnits),
             },
             'beginQrPresentation' => {
               'version': 1,
@@ -438,7 +440,7 @@ Future<Object?> _sharedReply(
       'index': arguments['index'],
       'count': 1,
       'size': 21,
-      'modules': '1${'0' * 440}',
+      'modules': Uint8List.fromList('1${'0' * 440}'.codeUnits),
     },
     'beginQrPresentation' => {'version': 1, 'id': id, 'status': 'active'},
     'endQrPresentation' => {'version': 1, 'id': id, 'status': 'ended'},

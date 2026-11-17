@@ -28,7 +28,7 @@ Map<String, dynamic> _selection({
   int remaining = 800,
   String handle = _selected,
   String requestState = 'scanning',
-  bool signingRound = false,
+  bool signingRound = true,
 }) => {
   'version': 1,
   'id': _id,
@@ -84,9 +84,7 @@ void main() {
         null,
         {'uniqueFragments': 0, 'expectedFragments': 9},
         {'uniqueFragments': true, 'expectedFragments': 9},
-        {'uniqueFragments': 257, 'expectedFragments': 9},
         {'uniqueFragments': 513, 'expectedFragments': 9},
-        {'uniqueFragments': 1, 'expectedFragments': 129},
         {'uniqueFragments': 1, 'expectedFragments': 181},
         {'uniqueFragments': 1, 'expectedFragments': 0},
         {'uniqueFragments': 1, 'expectedFragments': 9, 'pixels': <int>[]},
@@ -244,7 +242,7 @@ void main() {
       expect(parsed.phase, SelectedScanPhase.scanReady);
       expect(parsed.progress!.uniqueFragments, 2);
       expect(parsed.progress!.expectedFragments, 5);
-      for (final counters in [(0, 0), (0, 5), (2, 0), (257, 5), (2, 129)]) {
+      for (final counters in [(0, 0), (0, 5), (2, 0), (513, 5), (2, 181)]) {
         expect(
           () => SelectedScanState.fromReply({
             ...ready,
@@ -286,7 +284,7 @@ void main() {
         },
         {
           ..._selectedSnapshot(),
-          'progress': {'uniqueFragments': 1, 'expectedFragments': 129},
+          'progress': {'uniqueFragments': 1, 'expectedFragments': 181},
         },
         {
           'version': 1,

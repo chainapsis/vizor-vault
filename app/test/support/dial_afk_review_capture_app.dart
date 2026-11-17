@@ -481,8 +481,6 @@ class _NoOperations implements SharedSpendService {
   @override
   Future<void> cancel(String id, {String? handle}) async {}
   @override
-  Future<void> acknowledgeHidden(String id, {String? displayId}) async {}
-  @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw StateError('No native operations in presentation fixture');
 }

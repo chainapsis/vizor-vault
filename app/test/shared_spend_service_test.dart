@@ -6,11 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_service.dart';
 import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/native_service.dart';
-import 'package:vault/data/review.dart';
 import 'package:vault/data/shared_spend_service.dart';
-import 'package:vault/data/spend_review.dart';
-
-import 'support/independent_batch_fakes.dart';
 
 final _review = jsonDecode(
   File('test/fixtures/spend_v2_review.json').readAsStringSync(),
@@ -23,16 +19,6 @@ const _handle =
     'efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef';
 const _display =
     '1212121212121212121212121212121212121212121212121212121212121212';
-
-Map<String, dynamic> _binding({String? accountCommitment}) => {
-  'handle': _handle,
-  'requestId': _review['request_id'],
-  'requestDigest': _review['request_digest'],
-  'accountCommitment': accountCommitment ?? _review['account_commitment'],
-  'reviewHash': _review['review_hash'],
-  'effectHash': _review['effect_hash'],
-  'shieldedSighash': _review['shielded_sighash'],
-};
 
 Map<String, dynamic> _event(String phase, Map<String, dynamic> result) => {
   'version': 1,
@@ -98,7 +84,7 @@ void main() {
             'index': 1,
             'count': 2,
             'size': 21,
-            'modules': '0' * (21 * 21),
+            'modules': Uint8List.fromList(('0' * (21 * 21)).codeUnits),
           },
           'cancelSigningScan' => {'version': 1, 'id': _id, 'status': 'revoked'},
           'acknowledgeSharedSpendHidden' => {
@@ -110,7 +96,10 @@ void main() {
         };
       });
       final service = PlatformSharedSpendService();
-      final binding = SharedSpendBinding.fromNative(_binding());
+      final binding = SharedRoundBinding.fromNative({
+        'reviewId': _handle,
+        'binding': _handle,
+      });
 
       final session = await service.start(_id);
       expect(session.id, _id);
@@ -127,22 +116,19 @@ void main() {
       frame.close();
       expect(frame.frame.isDark(0, 0), isFalse);
       await service.cancel(_id);
-      await service.acknowledgeHidden(_id);
-      await service.acknowledgeHidden(_id, displayId: _display);
 
       expect(calls.map((call) => call.method), [
         'startSigningScan',
         'finishSharedSpend',
         'sharedSpendResponseFrame',
         'cancelSigningScan',
-        'acknowledgeSharedSpendHidden',
-        'acknowledgeSharedSpendHidden',
       ]);
       expect(calls[0].arguments, {'version': 1, 'id': _id});
       expect(calls[1].arguments, {
         'version': 1,
         'id': _id,
-        'binding': _binding(),
+        'reviewId': _handle,
+        'binding': _handle,
       });
       expect(calls[2].arguments, {
         'version': 1,
@@ -150,98 +136,6 @@ void main() {
         'displayId': _display,
         'index': 1,
       });
-      expect(calls[4].arguments, {'version': 1, 'id': _id, 'displayId': null});
-      expect(calls[5].arguments, {
-        'version': 1,
-        'id': _id,
-        'displayId': _display,
-      });
-    },
-  );
-
-  test(
-    'adopted ordinary request returns its typed review from hidden ack',
-    () async {
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        expect(call.method, 'acknowledgeSigningScanHidden');
-        return {
-          'version': 1,
-          'kind': 'sharedSpend',
-          'id': _id,
-          'phase': 'review',
-          'result': {
-            'binding': _binding(),
-            'review': _review,
-            'lifetime': {'kind': 'timed', 'remainingMs': 120000},
-          },
-        };
-      });
-      final service = PlatformSharedSpendService();
-      final session = SharedSpendScanSession.fromUnifiedReply({
-        'version': 1,
-        'id': _id,
-        'handle': _handle,
-        'phase': 'scanning',
-        'stagedFinalCandidate': false,
-        'signingRound': false,
-        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
-      }, _id);
-      service.prepareAdoptedSession(session);
-
-      final outcome = await service.acknowledgeRoundScanHidden(_id, _handle);
-
-      expect(session.signingRound, isFalse);
-      expect(outcome, isA<SharedRoundReviewed>());
-      final reviewed = outcome as SharedRoundReviewed;
-      expect(reviewed.ready, isA<SharedSpendReviewReady>());
-      expect(reviewed.ready.binding, isA<SharedSpendBinding>());
-      expect(reviewed.ready.binding.handle, _handle);
-    },
-  );
-
-  test(
-    'adopted independent batch returns its typed review from hidden ack',
-    () async {
-      final envelope = independentBatchReview();
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        expect(call.method, 'acknowledgeSigningScanHidden');
-        return {
-          'version': 1,
-          'kind': 'sharedSpend',
-          'id': _id,
-          'phase': 'review',
-          'result': {
-            'profile': IndependentBatchReview.profileName,
-            'binding': {
-              'profile': IndependentBatchReview.profileName,
-              'handle': _handle,
-              'batchDigest': envelope['batchDigest'],
-              'reviewHash': envelope['reviewHash'],
-            },
-            'review': envelope['review'],
-            'lifetime': {'kind': 'timed', 'remainingMs': 120000},
-          },
-        };
-      });
-      final service = PlatformSharedSpendService();
-      final session = SharedSpendScanSession.fromUnifiedReply({
-        'version': 1,
-        'id': _id,
-        'handle': _handle,
-        'phase': 'scanning',
-        'stagedFinalCandidate': false,
-        'signingRound': false,
-        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
-      }, _id);
-      service.prepareAdoptedSession(session);
-
-      final outcome = await service.acknowledgeRoundScanHidden(_id, _handle);
-
-      expect(outcome, isA<SharedRoundReviewed>());
-      final reviewed = outcome as SharedRoundReviewed;
-      expect(reviewed.ready, isA<SharedIndependentBatchReviewReady>());
-      expect(reviewed.ready.binding, isA<SharedIndependentBatchBinding>());
-      expect(reviewed.ready.binding.handle, _handle);
     },
   );
 
@@ -265,11 +159,14 @@ void main() {
         'index': 0,
         'count': 2,
         'size': 21,
-        'modules': '0' * 441,
+        'modules': Uint8List.fromList(('0' * 441).codeUnits),
       };
     });
     final service = PlatformSharedSpendService();
-    final binding = SharedSpendBinding.fromNative(_binding());
+    final binding = SharedRoundBinding.fromNative({
+      'reviewId': _handle,
+      'binding': _handle,
+    });
     final response = await service.finish(_id, binding);
     final before = calls;
     await expectLater(
@@ -296,7 +193,7 @@ void main() {
         'index': 0,
         'count': 2,
         'size': 21,
-        'modules': '0' * 441,
+        'modules': Uint8List.fromList(('0' * 441).codeUnits),
       };
       mutation(frameReply);
       messenger.setMockMethodCallHandler(channel, (_) async => frameReply);
@@ -316,7 +213,7 @@ void main() {
 
   test('preserves the response frame budget for an approved request', () async {
     final service = PlatformSharedSpendService();
-    for (final count in [1, 12, 13, 24]) {
+    for (final count in [1, 32, 33, 64]) {
       messenger.setMockMethodCallHandler(
         channel,
         (_) async => {
@@ -328,8 +225,11 @@ void main() {
           'lifetime': {'kind': 'timed', 'remainingMs': 120000},
         },
       );
-      final binding = SharedSpendBinding.fromNative(_binding());
-      if (count <= 12) {
+      final binding = SharedRoundBinding.fromNative({
+        'reviewId': _handle,
+        'binding': _handle,
+      });
+      if (count <= 32) {
         expect((await service.finish(_id, binding)).frameCount, count);
       } else {
         await expectLater(
@@ -345,19 +245,28 @@ void main() {
         'id': _id,
         'phase': 'response',
         'displayId': _display,
-        'frameCount': 25,
+        'frameCount': 65,
         'lifetime': {'kind': 'timed', 'remainingMs': 120000},
       },
     );
     await expectLater(
-      service.finish(_id, SharedSpendBinding.fromNative(_binding())),
+      service.finish(
+        _id,
+        SharedRoundBinding.fromNative({
+          'reviewId': _handle,
+          'binding': _handle,
+        }),
+      ),
       _failure('invalid_shared_spend_response'),
     );
   });
 
   test('preserves stable frame and closure error envelopes', () async {
     final service = PlatformSharedSpendService();
-    final binding = SharedSpendBinding.fromNative(_binding());
+    final binding = SharedRoundBinding.fromNative({
+      'reviewId': _handle,
+      'binding': _handle,
+    });
     messenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'finishSharedSpend') {
         return {
@@ -372,7 +281,7 @@ void main() {
       if (call.method == 'sharedSpendResponseFrame') {
         return _event('error', {'code': 'expired'});
       }
-      if (call.method == 'acknowledgeSharedSpendHidden') {
+      if (call.method == 'terminateSigningOperation') {
         return _event('error', {'code': 'storage'});
       }
       throw StateError('Unexpected method');
@@ -383,15 +292,15 @@ void main() {
       service.responseFrame(_id, response, 0),
       _failure('expired'),
     );
-    await expectLater(
-      service.acknowledgeHidden(_id, displayId: _display),
-      _failure('storage'),
-    );
+    await expectLater(service.terminate(_id), _failure('storage'));
   });
 
   test('promotes only fixed custody error envelopes to typed faults', () async {
     final service = PlatformSharedSpendService();
-    final binding = SharedSpendBinding.fromNative(_binding());
+    final binding = SharedRoundBinding.fromNative({
+      'reviewId': _handle,
+      'binding': _handle,
+    });
     messenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'finishSharedSpend') {
         return _event('error', {'code': 'custody_corrupt'});
@@ -518,111 +427,6 @@ void main() {
       }
     },
   );
-
-  test('decodes only exact review bindings and bounded review JSON', () {
-    final ready = SharedSpendEvent.fromNative(
-      _event('review', {
-        'binding': _binding(),
-        'review': _review,
-        'lifetime': {'kind': 'timed', 'remainingMs': 299999},
-      }),
-    );
-    expect(ready, isA<SharedSpendReviewReady>());
-    final review = ready as SharedSpendReviewReady;
-    expect(review.binding.handle, _handle);
-    expect(review.review.review.externalDebitZat, 210000);
-    expect(review.lifetime.remaining!.inMilliseconds, 299999);
-
-    final foreignAccount = (_review['account_commitment'] as String)
-        .replaceFirst(RegExp('^.'), '0');
-    expect(
-      () => SharedSpendEvent.fromNative(
-        _event('review', {
-          'binding': _binding(accountCommitment: foreignAccount),
-          'review': _review,
-          'lifetime': {'kind': 'timed', 'remainingMs': 1},
-        }),
-      ),
-      _failure('invalid_shared_spend_event'),
-    );
-    expect(
-      () => SharedSpendEvent.fromNative(
-        _event('review', {
-          'binding': _binding(),
-          'review': {'padding': 'x' * (128 * 1024)},
-          'lifetime': {'kind': 'timed', 'remainingMs': 1},
-        }),
-      ),
-      _failure('invalid_shared_spend_event'),
-    );
-    for (final obsoleteProfile in [
-      'linked_tex_v1',
-      'transparent_operation_v1',
-    ]) {
-      expect(
-        () => SharedSpendEvent.fromNative(
-          _event('review', {
-            'profile': obsoleteProfile,
-            'binding': _binding(),
-            'review': _review,
-            'lifetime': {'kind': 'timed', 'remainingMs': 1},
-          }),
-        ),
-        _failure('invalid_shared_spend_event'),
-      );
-    }
-  });
-
-  test('decodes the exact native independent batch profile and binding', () {
-    final envelope = independentBatchReview();
-    final ready = SharedSpendEvent.fromNative(
-      _event('review', {
-        'profile': IndependentBatchReview.profileName,
-        'binding': {
-          'profile': IndependentBatchReview.profileName,
-          'handle': envelope['handle'],
-          'batchDigest': envelope['batchDigest'],
-          'reviewHash': envelope['reviewHash'],
-        },
-        'review': envelope['review'],
-        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
-      }),
-    ) as SharedIndependentBatchReviewReady;
-
-    expect(ready.binding.handle, 'a' * 64);
-    expect(ready.binding.batchDigest, '51' * 32);
-    expect(ready.review.items, hasLength(3));
-    expect(ready.review.totalDebitZat, 680000);
-    expect(ready.network, SpendNetwork.testnet);
-
-    for (final binding in [
-      {
-        'profile': 'ordinary_v1',
-        'handle': envelope['handle'],
-        'batchDigest': envelope['batchDigest'],
-        'reviewHash': envelope['reviewHash'],
-      },
-      {
-        'profile': IndependentBatchReview.profileName,
-        'handle': envelope['handle'],
-        'batchDigest': envelope['batchDigest'],
-        'reviewHash': envelope['reviewHash'],
-        'extra': true,
-      },
-    ]) {
-      expect(
-        () => SharedSpendEvent.fromNative(
-          _event('review', {
-            'profile': IndependentBatchReview.profileName,
-            'binding': binding,
-            'review': envelope['review'],
-            'lifetime': {'kind': 'timed', 'remainingMs': 120000},
-          }),
-        ),
-        _failure('invalid_shared_spend_event'),
-      );
-    }
-  });
 
   test('request and signing-round progress keep distinct fragment limits', () {
     Object event(int expected) => _event('scanProgress', {

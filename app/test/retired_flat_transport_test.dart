@@ -4,6 +4,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/shared_spend_service.dart';
+import 'package:vault/ui/shared_request_controller.dart';
+
+import 'support/request_fakes.dart';
+import 'support/shared_spend_fixture_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -12,6 +16,34 @@ void main() {
   final review = jsonDecode(
     File('test/fixtures/spend_v2_review.json').readAsStringSync(),
   ) as Map<String, dynamic>;
+
+  test(
+    'round scan cancellation never calls the retired flat hidden ACK',
+    () async {
+      final service = RecordingSharedSpendService(canonicalRound: true)
+        ..installChannel();
+      var hiddenFrames = 0;
+      final controller = SharedRequestController(
+        service,
+        camera: RequestCamera(),
+        waitForHiddenFrame: () async {
+          hiddenFrames++;
+        },
+      );
+      try {
+        await controller.start();
+        final operation = controller.operationId!;
+        await controller.close();
+        expect(service.cancellations, [operation]);
+        expect(service.acknowledgements, isEmpty);
+        expect(hiddenFrames, 1);
+        expect(controller.hasOwner, isFalse);
+      } finally {
+        controller.dispose();
+        await service.dispose();
+      }
+    },
+  );
 
   test('a selected flat native session is refused before presentation', () {
     expect(
@@ -24,9 +56,13 @@ void main() {
         'stagedFinalCandidate': false,
         'signingRound': false,
       }, id),
-      throwsA(isA<NativeFailure>().having(
-        (failure) => failure.code, 'code', 'invalid_shared_spend_session',
-      )),
+      throwsA(
+        isA<NativeFailure>().having(
+          (failure) => failure.code,
+          'code',
+          'invalid_shared_spend_session',
+        ),
+      ),
     );
   });
 
@@ -51,9 +87,13 @@ void main() {
           'lifetime': {'kind': 'untimed'},
         },
       }),
-      throwsA(isA<NativeFailure>().having(
-        (failure) => failure.code, 'code', 'invalid_shared_spend_event',
-      )),
+      throwsA(
+        isA<NativeFailure>().having(
+          (failure) => failure.code,
+          'code',
+          'invalid_shared_spend_event',
+        ),
+      ),
     );
   });
 }

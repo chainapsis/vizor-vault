@@ -26,7 +26,6 @@ import 'package:vault/data/retirement_service.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/setup_metadata_service.dart';
-import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/data/unified_scan_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/address_controller.dart';
@@ -52,7 +51,6 @@ import 'package:vault/ui/vault_problem.dart' show RecoveryTopic;
 
 import 'support/custody_fakes.dart';
 import 'support/connection_state_fake.dart';
-import 'support/independent_batch_fakes.dart';
 
 import 'package:vault/ui/connection_state_controller.dart';
 
@@ -1986,75 +1984,6 @@ void main() {
           },
         );
       }
-      await capture('independent-batch-review', viewport, (boundary) async {
-        final envelope = independentBatchReview();
-        final profile = envelope['profile']! as String;
-        final handle = envelope['handle']! as String;
-        final id = 'c' * 64;
-        final service = RecordingSharedSpendService(autoClose: false)
-          ..adoptedReviewResult = {
-            'profile': profile,
-            'binding': {
-              'profile': profile,
-              'handle': handle,
-              'batchDigest': envelope['batchDigest'],
-              'reviewHash': envelope['reviewHash'],
-            },
-            'review': envelope['review'],
-            'lifetime': {'kind': 'untimed'},
-          }
-          ..installChannel();
-        final controller = SharedRequestController(
-          service,
-          camera: RequestCamera(),
-          waitForHiddenFrame: Future<void>.value,
-        );
-        final session = SharedSpendScanSession.fromUnifiedReply({
-          'version': 1,
-          'id': id,
-          'handle': handle,
-          'phase': 'scanning',
-          'stagedFinalCandidate': false,
-          'signingRound': false,
-          'lifetime': {'kind': 'untimed'},
-        }, id);
-        final adoption = controller.prepareUnifiedSelection(
-          session,
-          UnifiedRequestState.scanReady,
-          UnifiedScanProgress.fromNative({
-            'uniqueFragments': 1,
-            'expectedFragments': 1,
-          }),
-          confirmPresentation: () async {},
-        );
-        controller.commitUnifiedSelection(
-          controller.prepareUnifiedSelectionCommit(
-            adoption,
-            const UntimedQrLifetime(),
-          ),
-        );
-        await tester.runAsync(() async {
-          for (var i = 0; i < 8; i++) {
-            await Future<void>.delayed(Duration.zero);
-          }
-        });
-        expect(controller.phase, RequestPhase.reviewing);
-        addTearDown(() async {
-          await controller.close(terminal: true);
-          controller.dispose();
-          await service.dispose();
-        });
-        return _frame(
-          viewport,
-          boundary,
-          SharedRequestScreen(
-            controller: controller,
-            accountName: AccountDisplayName.defaultAccount0,
-            presentationService: _PresentationEffects(),
-            onExit: () async {},
-          ),
-        );
-      });
       late Future<void> Function() cleanupRemainingRequests;
       await capture(
         'remaining-requests-confirmation',

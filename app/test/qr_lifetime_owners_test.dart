@@ -35,7 +35,7 @@ void main() {
           expect(controller.phase, RequestPhase.scanning);
           service.emitScanReady(id);
           await _settle();
-          service.emitReview(id);
+          await service.emitReview(id);
           await _settle();
           expect(controller.review?.lifetime, isA<UntimedQrLifetime>());
           now += const Duration(hours: 1);

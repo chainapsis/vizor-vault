@@ -541,7 +541,7 @@ class _Rig {
     if (!verification.isCompleted) verification.complete();
     await _pump(tester);
     if (!scenario.canonical) {
-      service.emitReview(app.requests.operationId!, remainingMs: 120000);
+      await service.emitReview(app.requests.operationId!, remainingMs: 120000);
     }
     await _pump(tester);
     expect(

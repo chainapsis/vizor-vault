@@ -103,19 +103,6 @@ final class _PresentationService implements QrPresentationService {
   }
 }
 
-Map<String, dynamic> _binding([Map<String, dynamic>? source]) {
-  final review = source ?? _review;
-  return {
-    'handle': _handle,
-    'requestId': review['request_id'],
-    'requestDigest': review['request_digest'],
-    'accountCommitment': review['account_commitment'],
-    'reviewHash': review['review_hash'],
-    'effectHash': review['effect_hash'],
-    'shieldedSighash': review['shielded_sighash'],
-  };
-}
-
 Map<String, dynamic> _nativeMigrationReview([
   String scenario = 'migration-full-precision',
 ]) {
@@ -478,6 +465,7 @@ final class _ScreenRig {
   late final SharedRequestController controller;
   String? id;
   int hiddenFrames = 0;
+  final _reviewReply = Completer<Map<String, dynamic>>();
   int exitCalls = 0;
   bool exitCompleted = false;
   List<Map<String, dynamic>>? captureFrames;
@@ -521,8 +509,7 @@ final class _ScreenRig {
             ? {'kind': 'untimed'}
             : {'kind': 'timed', 'remainingMs': 300000},
       },
-      'acknowledgeSigningScanHidden' =>
-        Completer<Map<String, dynamic>>().future,
+      'acknowledgeSigningScanHidden' => _reviewReply.future,
       'finishSharedSpend' => _finish(operationId),
       'sharedSpendResponseFrame' when failResponseFrame =>
         throw PlatformException(code: 'response_frame_unavailable'),
@@ -535,9 +522,11 @@ final class _ScreenRig {
         'index': arguments['index'],
         'count': captureFrames?.length ?? 1,
         'size': captureFrames?[arguments['index'] as int]['size'] ?? 21,
-        'modules':
-            captureFrames?[arguments['index'] as int]['modules'] ??
-            '1${List.filled(440, '0').join()}',
+        'modules': Uint8List.fromList(
+          (captureFrames?[arguments['index'] as int]['modules'] as String? ??
+                  '1${List.filled(440, '0').join()}')
+              .codeUnits,
+        ),
       },
       'cancelSigningScan' => {
         'version': 1,
@@ -590,15 +579,24 @@ final class _ScreenRig {
     }),
   );
 
-  Future<void> reviewReady() => emit(
-    _event(id!, 'review', {
-      'binding': _binding(nativeReview),
-      'review': nativeReview,
-      'lifetime': untimedLifetime
-          ? {'kind': 'untimed'}
-          : {'kind': 'timed', 'remainingMs': reviewLifetimeMs},
-    }),
-  );
+  Future<void> reviewReady() async {
+    if (!_reviewReply.isCompleted) {
+      _reviewReply.complete({
+        'version': 1,
+        'id': id!,
+        'outcome': 'reviewed',
+        'phase': 'reviewing',
+        'ownerId': id!,
+        'reviewId': _handle,
+        'binding': _handle,
+        'review': signingRoundReviewFixture(id!, nativeReview),
+        'lifetime': untimedLifetime
+            ? {'kind': 'untimed'}
+            : {'kind': 'timed', 'remainingMs': reviewLifetimeMs},
+      });
+    }
+    await flush();
+  }
 
   Future<void> flush() async {
     await Future<void>.value();
@@ -851,8 +849,12 @@ Future<void> _captureVault2064SendDetails(
   CaptureViewport viewport,
 ) async {
   await _reachReview(tester, rig);
-  final review =
-      (rig.controller.review! as SharedSpendReviewReady).review.review;
+  final review = (rig.controller.review! as SharedRoundReviewReady)
+      .review
+      .members
+      .single
+      .review
+      .review;
   await tester.ensureVisible(
     vaultControl(VaultSemanticIds.reviewTransactionDetails),
   );
@@ -1112,7 +1114,10 @@ void main() {
             captureOverlay: true,
           );
           await _reachReview(tester, value);
-          final review = (value.controller.review! as SharedSpendReviewReady)
+          final review = (value.controller.review! as SharedRoundReviewReady)
+              .review
+              .members
+              .single
               .review
               .review;
           await tester.ensureVisible(
@@ -3228,8 +3233,12 @@ void main() {
     final semantics = tester.ensureSemantics();
     final value = rig();
     await _reachReview(tester, value);
-    final review =
-        (value.controller.review! as SharedSpendReviewReady).review.review;
+    final review = (value.controller.review! as SharedRoundReviewReady)
+        .review
+        .members
+        .single
+        .review
+        .review;
     await tester.ensureVisible(
       vaultControl(VaultSemanticIds.reviewTransactionDetails),
     );
@@ -3610,8 +3619,6 @@ void main() {
           await _reachReview(tester, value);
           final native = value.controller.review!;
           final address = switch (native) {
-            SharedSpendReviewReady() =>
-              native.review.review.payments.single.address,
             SharedRoundReviewReady() =>
               native
                   .review
@@ -3622,7 +3629,6 @@ void main() {
                   .payments
                   .single
                   .address,
-            _ => throw StateError('Expected a single payment'),
           };
           final recipient = find.byKey(
             const ValueKey('verified-value-output-address-0'),

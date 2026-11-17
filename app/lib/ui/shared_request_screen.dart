@@ -16,7 +16,6 @@ import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'vault_problem_details.dart' show VaultSupportEnvironmentDetails;
 import 'vault_components.dart';
-import 'independent_batch_review_body.dart';
 import 'lazy_qr_frame_player.dart';
 import 'qr_camera.dart';
 import 'qr_presentation_surface.dart';
@@ -390,13 +389,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         );
       }
       final frozen = controller.review;
-      final ordinaryReady = frozen is SharedSpendReviewReady ? frozen : null;
       final roundReady = frozen is SharedRoundReviewReady ? frozen : null;
-      final batchReady = frozen is SharedIndependentBatchReviewReady
-          ? frozen
-          : null;
       final roundReview = roundReady?.review;
-      final batchReview = batchReady?.review;
       final votingRound = roundReview?.voting;
       final singleRoundReview = switch (roundReview) {
         final value? when value.isPayment && value.members.length == 1 =>
@@ -405,7 +399,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       };
       final singleSendRoundDetails =
           roundReview != null && isSingleSendRoundDetailsReview(roundReview);
-      final review = ordinaryReady?.review.review;
       final response = controller.response;
       final source = controller.responseSource;
       final id = controller.operationId;
@@ -416,17 +409,13 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           : null;
       final showingReview = frozen != null && response == null;
       final roundLabel = _visibleRoundLabel(controller);
-      final presentationReview = singleRoundReview ?? review;
+      final presentationReview = singleRoundReview;
       final migrationOutput = presentationReview?.orchardToIronwoodOutput;
       final roundShielding = roundReview?.allMembersShielding ?? false;
       final shielding = roundShielding;
       final batchRound =
           roundReview?.isPayment == true && roundReview!.members.length > 1;
-      final internalMove =
-          (roundReview?.allMembersInternalMove ?? false) ||
-          (review != null &&
-              review.payments.isEmpty &&
-              review.internalOutputs.isNotEmpty);
+      final internalMove = roundReview?.allMembersInternalMove ?? false;
       final privateRoundTransfer =
           roundReview != null &&
           roundReview.roundCount > 1 &&
@@ -434,7 +423,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final authorizing = controller.phase == RequestPhase.authorizing;
       final responseAmount =
           votingRound?.delegatedAmountZat ??
-          batchReview?.totalRecipientZat ??
           (roundReview?.isPayment == true
               ? roundShielding
                     ? roundReview!.shieldedValueIncreaseZat
@@ -442,14 +430,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                     ? roundReview.internalOutputZat
                     : roundReview.paymentOutputZat
               : null) ??
-          (review == null
-              ? 0
-              : review.payments.isEmpty
-              ? review.internalOutputs.fold<int>(
-                  0,
-                  (sum, output) => sum + output.amountZat,
-                )
-              : review.externalPaymentZat);
+          0;
       final approvalAmount = formatReviewZecAmount(responseAmount);
       final approvalAction = votingRound != null
           ? ScreenCopy.delegateAmountVerb(approvalAmount)
@@ -461,8 +442,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           ? ScreenCopy.moveAmountVerb(approvalAmount)
           : batchRound && !roundReview.hasExternalPayment
           ? ScreenCopy.moveAmountVerb(approvalAmount)
-          : batchReview != null
-          ? ScreenCopy.sendAmountVerb(approvalAmount)
           : presentationReview != null && presentationReview.payments.isEmpty
           ? ScreenCopy.moveAmountVerb(approvalAmount)
           : ScreenCopy.sendAmountVerb(approvalAmount);
@@ -483,14 +462,13 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           ? ScreenCopy.approvingTransactions(roundReview.members.length)
           : ScreenCopy.approvingPayment(
               approvalAmount,
-              batchReview?.items.length ??
-                  (batchRound
-                      ? roundReview.members.fold<int>(
-                          0,
-                          (sum, member) =>
-                              sum + member.review.review.payments.length,
-                        )
-                      : presentationReview?.payments.length ?? 1),
+              (batchRound
+                  ? roundReview.members.fold<int>(
+                      0,
+                      (sum, member) =>
+                          sum + member.review.review.payments.length,
+                    )
+                  : presentationReview?.payments.length ?? 1),
             );
       final contentIdentity = showingReview
           ? 'review:${frozen.binding.reviewHash}'
@@ -523,8 +501,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                 : shielding
                 ? ScreenCopy.reviewShielding
                 : batchRound
-                ? ScreenCopy.reviewTransactions
-                : batchReview != null
                 ? ScreenCopy.reviewTransactions
                 : privateRoundTransfer
                 ? ScreenCopy.reviewTransfer
@@ -820,8 +796,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                   : ScreenCopy.youSend,
                                               accountName: widget.accountName,
                                               roundReview: roundReview,
-                                              batchReview: batchReview,
-                                              review: review,
                                               detailsIncludeAccount: false,
                                               detailsContent:
                                                   singleSendRoundDetails
@@ -846,11 +820,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                                 .accountName
                                                                 .signingLabel,
                                                     )
-                                                  : roundReview != null
-                                                  ? SigningRoundReviewBody(
+                                                  : SigningRoundReviewBody(
                                                       isPassphraseWallet: widget
                                                           .isPassphraseWallet,
-                                                      review: roundReview,
+                                                      review: roundReview!,
                                                       accountName:
                                                           widget.accountName,
                                                       showSigningAccount: true,
@@ -860,43 +833,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                                 .reviewTransactionDetails
                                                           : VaultSemanticIds
                                                                 .reviewDelegationDetails,
-                                                    )
-                                                  : batchReview != null
-                                                  ? IndependentBatchTransactionDetails(
-                                                      isPassphraseWallet: widget
-                                                          .isPassphraseWallet,
-                                                      review: batchReview,
-                                                    )
-                                                  : isSingleSendDetailsReview(
-                                                      review!,
-                                                    )
-                                                  ? SpendReviewDetails(
-                                                      isPassphraseWallet: widget
-                                                          .isPassphraseWallet,
-                                                      review: review,
-                                                      outputs:
-                                                          verifiedSpendOutputs(
-                                                            review,
-                                                            widget.accountName,
-                                                          ),
-                                                      singleSendAccountLabel:
-                                                          widget
-                                                              .isPassphraseWallet
-                                                          ? ModelCopy.account0
-                                                          : widget
-                                                                .accountName
-                                                                .signingLabel,
-                                                    )
-                                                  : SpendReviewBody(
-                                                      isPassphraseWallet: widget
-                                                          .isPassphraseWallet,
-                                                      review: review,
-                                                      accountName:
-                                                          widget.accountName,
-                                                      showSigningAccount: true,
-                                                      detailsSemanticsIdentifier:
-                                                          VaultSemanticIds
-                                                              .reviewTransactionDetails,
                                                     ),
                                             ),
                                           ),

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:vault/ui/shared_scan_layout.dart';
 
 import 'dart:async';
@@ -104,7 +106,7 @@ void main() {
               'index': arguments['index'],
               'count': 1,
               'size': 21,
-              'modules': '1${'0' * 440}',
+              'modules': Uint8List.fromList('1${'0' * 440}'.codeUnits),
             },
             'beginQrPresentation' => {
               'version': 1,

@@ -337,34 +337,6 @@ void main() {
     expect(foreign.frame.isDark(0, 0), isFalse);
     expect(source.isClosed, isTrue);
   });
-  test(
-    'ordinary channel keeps String matrices and rejects round bytes',
-    () async {
-      final ordinary = RecordingSharedSpendService()..installChannel();
-      final binding = SharedSpendBinding.fromNative({
-        'handle': id,
-        'requestId': id,
-        'requestDigest': id,
-        'accountCommitment': id,
-        'reviewHash': id,
-        'effectHash': id,
-        'shieldedSighash': id,
-      });
-      final descriptor = await ordinary.response(id, binding);
-      expect(descriptor.isSigningRound, isFalse);
-      (await ordinary.responseFrame(id, descriptor, 0)).close();
-      ordinary.transformReply = (method, reply) =>
-          method == 'sharedSpendResponseFrame'
-          ? (Map<Object?, Object?>.from(reply as Map)
-              ..['modules'] = Uint8List.fromList(List.filled(441, 49)))
-          : reply;
-      await expectLater(
-        ordinary.responseFrame(id, descriptor, 0),
-        throwsA(isA<NativeFailure>()),
-      );
-      await ordinary.dispose();
-    },
-  );
 
   test(
     'progress uses round limits only for the locally admitted scan',

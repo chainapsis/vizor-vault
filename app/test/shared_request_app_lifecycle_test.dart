@@ -95,7 +95,7 @@ final class _LifecycleRig {
       await _settleUntil(() => app.requests.phase == RequestPhase.reviewing);
     } else {
       await _settleUntil(() => app.requests.awaitingReview);
-      request.emitReview(id);
+      await request.emitReview(id);
     }
     expect(app.requests.phase, RequestPhase.reviewing);
     if (phase == RequestPhase.reviewing) return;
@@ -156,7 +156,7 @@ void main() {
         expect(rig.request.terminated, [id]);
         expect(rig.request.cancellations, isEmpty);
         if (phase == RequestPhase.verifying) {
-          rig.request.emitReview(id);
+          await rig.request.emitReview(id);
           expect(rig.app.requests.review, isNull);
           expect(rig.app.requests.canApprove, isFalse);
         }
@@ -212,7 +212,7 @@ void main() {
       expect(rig.app.stage, AppStage.requestReview);
       expect(rig.app.requests.phase, RequestPhase.verifying);
       expect(rig.app.requests.covered, isTrue);
-      rig.request.emitReview(id);
+      await rig.request.emitReview(id);
       await _settle();
       expect(rig.app.requests.phase, RequestPhase.verifying);
       expect(rig.app.requests.review, isNull);

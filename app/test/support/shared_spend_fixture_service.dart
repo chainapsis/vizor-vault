@@ -50,7 +50,9 @@ final class RecordingSharedSpendService implements SharedSpendService {
           ? {'kind': 'timed', 'remainingMs': milliseconds}
           : {'kind': 'untimed'});
   Object? Function(String method, Object? reply)? transformReply;
-  Map<String, dynamic>? adoptedReviewResult;
+  Map<String, dynamic>? roundReviewOverride;
+  final _reviewSignals = <String, Completer<SharedRoundScanOutcome>>{};
+  final _reviewLifetimes = <String, int>{};
   final String? roundOwnerId;
   final Map<String, dynamic> Function(String id)? roundReviewBuilder;
   final bool replayAfterFirstReview;
@@ -86,7 +88,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
   )?
   onResponseFrame;
   Future<void> Function(String id)? onCancel;
-  Future<void> Function(String id, String? displayId)? onAcknowledge;
+  Future<void> Function(String id)? onNativeCleanup;
   Future<SharedSpendResponse> Function(String id, bool signingRound)?
   onRedisplay;
   Future<void> Function(String id)? onTerminate;
@@ -115,17 +117,13 @@ final class RecordingSharedSpendService implements SharedSpendService {
     String handle,
   ) async {
     roundScanAcknowledgements.add(id);
-    // Older fixture scenarios inject a direct review event themselves.
-    // Adopted v1 request sessions always exercise the hidden-ack DTO path.
     if (!_signingRoundById.containsKey(id) && !canonicalRound) {
-      if (onScanAcknowledge != null) {
-        await onScanAcknowledge!(id);
-      }
-      return null;
+      if (onScanAcknowledge != null) await onScanAcknowledge!(id);
+      return _reviewSignals
+          .putIfAbsent(id, Completer<SharedRoundScanOutcome>.new)
+          .future;
     }
-    if (onScanAcknowledge != null) {
-      await onScanAcknowledge!(id);
-    }
+    if (onScanAcknowledge != null) await onScanAcknowledge!(id);
     return _platform.acknowledgeRoundScanHidden(id, handle);
   }
 
@@ -156,20 +154,11 @@ final class RecordingSharedSpendService implements SharedSpendService {
   @override
   Future<void> cancel(String id, {String? handle}) async {
     cancellations.add(id);
+    if (onNativeCleanup != null) await onNativeCleanup!(id);
     if (onCancel != null) {
       await onCancel!(id);
     } else {
       await _platform.cancel(id, handle: handle);
-    }
-  }
-
-  @override
-  Future<void> acknowledgeHidden(String id, {String? displayId}) async {
-    acknowledgements.add((id: id, displayId: displayId));
-    if (onAcknowledge != null) {
-      await onAcknowledge!(id, displayId);
-    } else {
-      await _platform.acknowledgeHidden(id, displayId: displayId);
     }
   }
 
@@ -194,6 +183,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
   @override
   Future<bool> cancelReview(String id, SharedRoundBinding binding) async {
     cancelledReviews.add((id: id, binding: binding));
+    if (onNativeCleanup != null) await onNativeCleanup!(id);
     return _platform.cancelReview(id, binding);
   }
 
@@ -221,17 +211,24 @@ final class RecordingSharedSpendService implements SharedSpendService {
 
   Map<String, dynamic> adoptedReviewReply(String id) => {
     'version': 1,
-    'kind': 'sharedSpend',
+    'outcome': 'reviewed',
     'id': id,
-    'phase': 'review',
-    'result':
-        adoptedReviewResult ??
-        {
-          'binding': _binding(),
-          'review': _review,
-          'lifetime': _lifetime(120000),
-        },
+    'phase': 'reviewing',
+    'ownerId': roundOwnerId ?? id,
+    'reviewId': sharedSpendFixtureHandle,
+    'binding': sharedSpendFixtureHandle,
+    'review': _roundReview(id),
+    'lifetime': _lifetime(_reviewLifetimes[id] ?? 120000),
   };
+
+  Future<SharedRoundBinding> binding(String id) async {
+    await _platform.start(id);
+    final result = await _platform.acknowledgeRoundScanHidden(
+      id,
+      sharedSpendFixtureHandle,
+    );
+    return (result as SharedRoundReviewed).ready.binding;
+  }
 
   Map<String, dynamic> defaultRoundReview(String id) => _defaultRoundReview(id);
 
@@ -258,19 +255,21 @@ final class RecordingSharedSpendService implements SharedSpendService {
     'lifetime': _lifetime(remainingMs),
   });
 
-  void emitReview(String id, {int remainingMs = 1500}) {
-    final ready = SharedSpendEvent.fromNative({
-      'version': 1,
-      'kind': 'sharedSpend',
-      'id': id,
-      'phase': 'review',
-      'result': {
-        'binding': _binding(),
-        'review': _review,
-        'lifetime': _lifetime(remainingMs),
-      },
-    }) as SharedReviewReady;
-    _events.add(ready);
+  Future<void> emitReview(String id, {int remainingMs = 1500}) async {
+    _reviewLifetimes[id] = remainingMs;
+    final signal = _reviewSignals.putIfAbsent(
+      id,
+      Completer<SharedRoundScanOutcome>.new,
+    );
+    if (!signal.isCompleted) {
+      signal.complete(
+        SharedRoundReviewed(
+          SharedRoundReviewReady.fromNativeReply(adoptedReviewReply(id), id),
+        ),
+      );
+    }
+    await Future<void>.value();
+    await Future<void>.value();
   }
 
   void emitRevoked(String id) => _emit(id, 'revoked', <String, dynamic>{});
@@ -296,16 +295,6 @@ final class RecordingSharedSpendService implements SharedSpendService {
     );
   }
 
-  Map<String, dynamic> _binding() => {
-    'handle': sharedSpendFixtureHandle,
-    'requestId': _review['request_id'],
-    'requestDigest': _review['request_digest'],
-    'accountCommitment': _review['account_commitment'],
-    'reviewHash': _review['review_hash'],
-    'effectHash': _review['effect_hash'],
-    'shieldedSighash': _review['shielded_sighash'],
-  };
-
   Future<Object?> _handleChannelCall(MethodCall call) async {
     channelCalls.add(call);
     final arguments = Map<String, dynamic>.from(call.arguments as Map);
@@ -325,9 +314,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
         'lifetime': _lifetime(120000),
       },
       'acknowledgeSigningScanHidden' =>
-        _signingRoundById[id] == false
-            ? adoptedReviewReply(id)
-            : replayAfterFirstReview && roundScanAcknowledgements.length > 1
+        replayAfterFirstReview && roundScanAcknowledgements.length > 1
             ? {
                 'version': 1,
                 'outcome': 'replay',
@@ -338,17 +325,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
                 'frameCount': 2,
                 'lifetime': _lifetime(120000),
               }
-            : {
-                'version': 1,
-                'outcome': 'reviewed',
-                'id': id,
-                'phase': 'reviewing',
-                'ownerId': roundOwnerId ?? id,
-                'reviewId': sharedSpendFixtureHandle,
-                'binding': sharedSpendFixtureHandle,
-                'review': _roundReview(id),
-                'lifetime': _lifetime(120000),
-              },
+            : adoptedReviewReply(id),
       'finishSharedSpend' => {
         'version': 1,
         'id': id,
@@ -364,12 +341,10 @@ final class RecordingSharedSpendService implements SharedSpendService {
         'index': arguments['index'],
         'count': 2,
         'size': presentationFrame?['size'] ?? 21,
-        'modules': canonicalRound
-            ? Uint8List.fromList(
-                (presentationFrame?['modules'] as String? ?? '0' * (21 * 21))
-                    .codeUnits,
-              )
-            : presentationFrame?['modules'] ?? '0' * (21 * 21),
+        'modules': Uint8List.fromList(
+          (presentationFrame?['modules'] as String? ?? '0' * (21 * 21))
+              .codeUnits,
+        ),
       },
       'cancelSigningScan' => {'version': 1, 'id': id, 'status': 'revoked'},
       'acknowledgeSharedSpendHidden' => {
@@ -407,71 +382,12 @@ final class RecordingSharedSpendService implements SharedSpendService {
   }
 
   Map<String, dynamic> _roundReview(String id) =>
-      roundReviewBuilder?.call(id) ?? _defaultRoundReview(id);
+      roundReviewOverride ??
+      roundReviewBuilder?.call(id) ??
+      _defaultRoundReview(id);
 
-  Map<String, dynamic> _defaultRoundReview(String id) {
-    final member = Map<String, dynamic>.from(_review)
-      ..['schema_version'] = 3
-      ..['transparent_inputs'] = <Object>[];
-    final pools = <Map<String, dynamic>>[];
-    for (final value in _review['pool_balances'] as List) {
-      final balance = Map<String, dynamic>.from(value as Map);
-      final pool = balance['pool'] as String;
-      final external = (_review['outputs'] as List)
-          .map((value) => Map<String, dynamic>.from(value as Map))
-          .where(
-            (output) =>
-                output['pool'] == pool && output['role'] == 'external_payment',
-          )
-          .fold<int>(0, (sum, output) => sum + output['amount_zat'] as int);
-      pools.add({
-        'pool': pool,
-        'input_zat': balance['input_zat'],
-        'owned_output_zat': (balance['output_zat'] as int) - external,
-        'external_output_zat': external,
-        'net_zat':
-            ((balance['input_zat'] as int) -
-                    ((balance['output_zat'] as int) - external))
-                .toString(),
-      });
-    }
-    return {
-      'schema_version': 2,
-      'profile': 'signing_round_v1',
-      'purpose': 'payment',
-      'operation_id': id,
-      'manifest_digest': '34' * 32,
-      'round_index': 0,
-      'roundCount': 1,
-      'first_ordinal': 0,
-      'end_ordinal': 1,
-      'expected_prefix_digest': null,
-      'projected_prefix_digest': '56' * 32,
-      'final_round': true,
-      'review_binding': sharedSpendFixtureHandle,
-      'projected_response_geometry': {
-        'canonical_bytes': 512,
-        'fragment_count': 2,
-        'max_qr_side': null,
-        'qr_payload_bytes': null,
-      },
-      'content': {
-        'fee_zat': _review['fee_zat'],
-        'fee_above_standard': _review['fee_above_standard'],
-        'change_index_unusual': _review['change_index_unusual'],
-        'total_leaving_zat': _review['external_debit_zat'],
-        'pools': pools,
-        'verified_intermediates': <Object>[],
-        'members': [
-          {
-            'global_ordinal': 0,
-            'change_index_unusual': _review['change_index_unusual'],
-            'review': member,
-          },
-        ],
-      },
-    };
-  }
+  Map<String, dynamic> _defaultRoundReview(String id) =>
+      signingRoundReviewFixture(id, _review);
 
   Map<String, dynamic> _votingRoundReview(
     String id, {
@@ -543,4 +459,71 @@ final class RecordingSharedSpendService implements SharedSpendService {
       },
     };
   }
+}
+
+Map<String, dynamic> signingRoundReviewFixture(
+  String id,
+  Map<String, dynamic> source,
+) {
+  final member = Map<String, dynamic>.from(source)
+    ..['schema_version'] = 3
+    ..['transparent_inputs'] = <Object>[];
+  final pools = <Map<String, dynamic>>[];
+  for (final value in source['pool_balances'] as List) {
+    final balance = Map<String, dynamic>.from(value as Map);
+    final pool = balance['pool'] as String;
+    final external = (source['outputs'] as List)
+        .map((value) => Map<String, dynamic>.from(value as Map))
+        .where(
+          (output) =>
+              output['pool'] == pool && output['role'] == 'external_payment',
+        )
+        .fold<int>(0, (sum, output) => sum + output['amount_zat'] as int);
+    pools.add({
+      'pool': pool,
+      'input_zat': balance['input_zat'],
+      'owned_output_zat': (balance['output_zat'] as int) - external,
+      'external_output_zat': external,
+      'net_zat':
+          ((balance['input_zat'] as int) -
+                  ((balance['output_zat'] as int) - external))
+              .toString(),
+    });
+  }
+  return {
+    'schema_version': 2,
+    'profile': 'signing_round_v1',
+    'purpose': 'payment',
+    'operation_id': id,
+    'manifest_digest': '34' * 32,
+    'round_index': 0,
+    'roundCount': 1,
+    'first_ordinal': 0,
+    'end_ordinal': 1,
+    'expected_prefix_digest': null,
+    'projected_prefix_digest': '56' * 32,
+    'final_round': true,
+    'review_binding': sharedSpendFixtureHandle,
+    'projected_response_geometry': {
+      'canonical_bytes': 512,
+      'fragment_count': 2,
+      'max_qr_side': null,
+      'qr_payload_bytes': null,
+    },
+    'content': {
+      'fee_zat': source['fee_zat'],
+      'fee_above_standard': source['fee_above_standard'],
+      'change_index_unusual': source['change_index_unusual'],
+      'total_leaving_zat': source['external_debit_zat'],
+      'pools': pools,
+      'verified_intermediates': <Object>[],
+      'members': [
+        {
+          'global_ordinal': 0,
+          'change_index_unusual': source['change_index_unusual'],
+          'review': member,
+        },
+      ],
+    },
+  };
 }

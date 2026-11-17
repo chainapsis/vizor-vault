@@ -1,34 +1,14 @@
-import 'dart:convert';
-
 import 'package:flutter/services.dart';
 
 import 'custody_fault.dart';
 import 'native_service.dart';
 import 'native_support_diagnostic.dart';
 import 'native_signing_round_review.dart';
-import 'native_spend_review.dart';
 import 'privacy_events.dart';
 import 'qr_frame.dart';
 import 'qr_lifetime.dart';
-import 'review.dart';
 import 'spend_review.dart';
 
-const _maximumReviewJsonBytes = 128 * 1024;
-const _bindingKeys = {
-  'handle',
-  'requestId',
-  'requestDigest',
-  'accountCommitment',
-  'reviewHash',
-  'effectHash',
-  'shieldedSighash',
-};
-const _independentBatchBindingKeys = {
-  'profile',
-  'handle',
-  'batchDigest',
-  'reviewHash',
-};
 const _stableErrorCodes = {
   'inactive',
   'busy',
@@ -65,74 +45,19 @@ sealed class SharedRequestBinding {
   Map<String, String> toChannelValue();
 }
 
-final class SharedSpendBinding extends SharedRequestBinding {
-  factory SharedSpendBinding.fromNative(Object? value) {
+final class SharedRoundBinding extends SharedRequestBinding {
+  factory SharedRoundBinding.fromNative(Object? value) {
     try {
-      final map = _exactMap(value, _bindingKeys);
-      final handle = _hex64(map['handle']);
-      final requestId = _hex64(map['requestId']);
-      final requestDigest = _hex64(map['requestDigest']);
-      final accountCommitment = _hex64(map['accountCommitment']);
-      final reviewHash = _hex64(map['reviewHash']);
-      final effectHash = _hex64(map['effectHash']);
-      final shieldedSighash = _hex64(map['shieldedSighash']);
-      return SharedSpendBinding._(
-        handle: handle,
-        requestId: requestId,
-        requestDigest: requestDigest,
-        accountCommitment: accountCommitment,
-        reviewHash: reviewHash,
-        effectHash: effectHash,
-        shieldedSighash: shieldedSighash,
-        identity: NativeSpendReviewIdentity(
-          requestId: _decodeHex(requestId),
-          requestDigest: _decodeHex(requestDigest),
-          accountCommitment: _decodeHex(accountCommitment),
-          reviewHash: _decodeHex(reviewHash),
-          effectHash: _decodeHex(effectHash),
-          shieldedSighash: _decodeHex(shieldedSighash),
-        ),
+      final fields = _exactMap(value, const {'reviewId', 'binding'});
+      return SharedRoundBinding._(
+        reviewId: _hex64(fields['reviewId']),
+        reviewBinding: _hex64(fields['binding']),
       );
     } catch (_) {
-      throw const NativeFailure('invalid_shared_spend_binding');
+      throw const NativeFailure('shared_spend_cleanup');
     }
   }
 
-  const SharedSpendBinding._({
-    required this.handle,
-    required this.requestId,
-    required this.requestDigest,
-    required this.accountCommitment,
-    required this.reviewHash,
-    required this.effectHash,
-    required this.shieldedSighash,
-    required this.identity,
-  });
-
-  @override
-  final String handle;
-  final String requestId;
-  final String requestDigest;
-  final String accountCommitment;
-  @override
-  final String reviewHash;
-  final String effectHash;
-  final String shieldedSighash;
-  final NativeSpendReviewIdentity identity;
-
-  @override
-  Map<String, String> toChannelValue() => {
-    'handle': handle,
-    'requestId': requestId,
-    'requestDigest': requestDigest,
-    'accountCommitment': accountCommitment,
-    'reviewHash': reviewHash,
-    'effectHash': effectHash,
-    'shieldedSighash': shieldedSighash,
-  };
-}
-
-final class SharedRoundBinding extends SharedRequestBinding {
   const SharedRoundBinding._({
     required this.reviewId,
     required this.reviewBinding,
@@ -151,44 +76,6 @@ final class SharedRoundBinding extends SharedRequestBinding {
   Map<String, String> toChannelValue() => {
     'reviewId': reviewId,
     'binding': reviewBinding,
-  };
-}
-
-final class SharedIndependentBatchBinding extends SharedRequestBinding {
-  factory SharedIndependentBatchBinding.fromNative(Object? value) {
-    try {
-      final map = _exactMap(value, _independentBatchBindingKeys);
-      if (map['profile'] != IndependentBatchReview.profileName) {
-        throw const FormatException();
-      }
-      return SharedIndependentBatchBinding._(
-        handle: _hex64(map['handle']),
-        batchDigest: _hex64(map['batchDigest']),
-        reviewHash: _hex64(map['reviewHash']),
-      );
-    } catch (_) {
-      throw const NativeFailure('invalid_shared_batch_binding');
-    }
-  }
-
-  const SharedIndependentBatchBinding._({
-    required this.handle,
-    required this.batchDigest,
-    required this.reviewHash,
-  });
-
-  @override
-  final String handle;
-  final String batchDigest;
-  @override
-  final String reviewHash;
-
-  @override
-  Map<String, String> toChannelValue() => {
-    'profile': IndependentBatchReview.profileName,
-    'handle': handle,
-    'batchDigest': batchDigest,
-    'reviewHash': reviewHash,
   };
 }
 
@@ -222,7 +109,7 @@ final class SharedSpendScanSession {
           reply['id'] != id ||
           reply['phase'] != 'scanning' ||
           reply['stagedFinalCandidate'] != false ||
-          reply['signingRound'] is! bool) {
+          reply['signingRound'] != true) {
         throw const FormatException();
       }
       return SharedSpendScanSession._(
@@ -230,7 +117,7 @@ final class SharedSpendScanSession {
         handle: _hex64(reply['handle']),
         lifetime: _lifetime(reply['lifetime']),
         stagedFinalCandidate: false,
-        signingRound: reply['signingRound'] as bool,
+        signingRound: true,
       );
     } catch (_) {
       throw const NativeFailure('invalid_shared_spend_session');
@@ -276,7 +163,7 @@ sealed class SharedRoundScanOutcome {
 
 final class SharedRoundReviewed extends SharedRoundScanOutcome {
   const SharedRoundReviewed(this.ready, {this.replaced = false});
-  final SharedReviewReady ready;
+  final SharedRoundReviewReady ready;
   final bool replaced;
 }
 
@@ -311,7 +198,6 @@ sealed class SharedSpendEvent {
       return switch (envelope['phase']) {
         'scanProgress' => _scanProgress(id, result, signingRound: signingRound),
         'scanReady' => _scanReady(id, result),
-        'review' => _reviewReady(id, result),
         'revoked' => _revoked(id, result),
         'error' => _error(id, result),
         _ => throw const FormatException(),
@@ -357,27 +243,41 @@ sealed class SharedReviewReady extends SharedSpendEvent {
   String get accountCommitmentHex;
 }
 
-final class SharedSpendReviewReady extends SharedReviewReady {
-  const SharedSpendReviewReady._(
-    super.id, {
-    required this.binding,
-    required this.review,
-    required this.lifetime,
-  });
-  @override
-  final SharedSpendBinding binding;
-  final NativeSpendReview review;
-  @override
-  final QrLifetime lifetime;
-
-  @override
-  SpendNetwork get network => review.review.network;
-
-  @override
-  String get accountCommitmentHex => binding.accountCommitment;
-}
-
 final class SharedRoundReviewReady extends SharedReviewReady {
+  factory SharedRoundReviewReady.fromNativeReply(Object? value, String id) {
+    final fields = _reply(value, const {
+      'version',
+      'id',
+      'outcome',
+      'phase',
+      'ownerId',
+      'reviewId',
+      'binding',
+      'review',
+      'lifetime',
+    }, 'shared_spend_cleanup');
+    if (fields['version'] is! int ||
+        fields['version'] != 1 ||
+        fields['id'] != id ||
+        fields['phase'] != 'reviewing' ||
+        !const {'reviewed', 'replaced'}.contains(fields['outcome'])) {
+      throw const NativeFailure('shared_spend_cleanup');
+    }
+    final binding = SharedRoundBinding.fromNative({
+      'reviewId': fields['reviewId'],
+      'binding': fields['binding'],
+    });
+    return SharedRoundReviewReady._(
+      _hex64(fields['ownerId']),
+      binding: binding,
+      review: NativeSigningRoundReview.fromNative(
+        fields['review'],
+        expectedBinding: binding.reviewBinding,
+      ),
+      lifetime: _lifetime(fields['lifetime']),
+    );
+  }
+
   const SharedRoundReviewReady._(
     super.id, {
     required this.binding,
@@ -388,27 +288,6 @@ final class SharedRoundReviewReady extends SharedReviewReady {
   @override
   final SharedRoundBinding binding;
   final NativeSigningRoundReview review;
-  @override
-  final QrLifetime lifetime;
-
-  @override
-  SpendNetwork get network => review.network;
-
-  @override
-  String get accountCommitmentHex => review.accountCommitmentHex;
-}
-
-final class SharedIndependentBatchReviewReady extends SharedReviewReady {
-  const SharedIndependentBatchReviewReady._(
-    super.id, {
-    required this.binding,
-    required this.review,
-    required this.lifetime,
-  });
-
-  @override
-  final SharedIndependentBatchBinding binding;
-  final IndependentBatchReview review;
   @override
   final QrLifetime lifetime;
 
@@ -444,7 +323,6 @@ abstract interface class SharedSpendService {
     int index,
   );
   Future<void> cancel(String id, {String? handle});
-  Future<void> acknowledgeHidden(String id, {String? displayId});
   Future<void> concealResponse(String id, String displayId);
   Future<SharedSpendResponse> redisplayResponse(
     String id, {
@@ -511,7 +389,7 @@ final class PlatformSharedSpendService implements SharedSpendService {
   void prepareAdoptedSession(SharedSpendScanSession session) {
     _requireId(session.id, 'invalid_shared_spend_session');
     _requireId(session.handle, 'invalid_shared_spend_session');
-    if (session.stagedFinalCandidate) {
+    if (session.stagedFinalCandidate || !session.signingRound) {
       throw const NativeFailure('invalid_shared_spend_session');
     }
     _roundScanId = session.signingRound ? session.id : null;
@@ -534,47 +412,13 @@ final class PlatformSharedSpendService implements SharedSpendService {
       throw const NativeFailure('shared_spend_cleanup');
     }
     if (_roundScanId != id) {
-      try {
-        final event = SharedSpendEvent.fromNative(value);
-        if (event is! SharedReviewReady || event.id != id) {
-          throw const FormatException();
-        }
-        return SharedRoundReviewed(event);
-      } catch (_) {
-        throw const NativeFailure('shared_spend_cleanup');
-      }
+      throw const NativeFailure('shared_spend_cleanup');
     }
     switch (value['outcome']) {
       case 'reviewed':
       case 'replaced':
-        final fields = _reply(value, const {
-          'version',
-          'id',
-          'outcome',
-          'phase',
-          'ownerId',
-          'reviewId',
-          'binding',
-          'review',
-          'lifetime',
-        }, 'shared_spend_cleanup');
-        if (fields['phase'] != 'reviewing') {
-          throw const NativeFailure('shared_spend_cleanup');
-        }
-        final binding = SharedRoundBinding._(
-          reviewId: _hex64(fields['reviewId']),
-          reviewBinding: _hex64(fields['binding']),
-        );
         return SharedRoundReviewed(
-          SharedRoundReviewReady._(
-            _hex64(fields['ownerId']),
-            binding: binding,
-            review: NativeSigningRoundReview.fromNative(
-              fields['review'],
-              expectedBinding: binding.reviewBinding,
-            ),
-            lifetime: _lifetime(fields['lifetime']),
-          ),
+          SharedRoundReviewReady.fromNativeReply(value, id),
           replaced: value['outcome'] == 'replaced',
         );
       case 'replay':
@@ -610,17 +454,17 @@ final class PlatformSharedSpendService implements SharedSpendService {
     SharedRequestBinding binding,
   ) async {
     _requireId(id, 'invalid_shared_spend_response');
+    if (binding is! SharedRoundBinding) {
+      throw const NativeFailure('invalid_shared_spend_response');
+    }
     final value = await _invoke('finishSharedSpend', {
       'version': 1,
       'id': id,
-      if (binding is SharedRoundBinding)
-        ...binding.toChannelValue()
-      else
-        'binding': binding.toChannelValue(),
+      ...binding.toChannelValue(),
     });
     _throwMethodError(value, id);
     try {
-      return _response(id, value, signingRound: binding is SharedRoundBinding);
+      return _response(id, value, signingRound: true);
     } catch (_) {
       throw const NativeFailure('invalid_shared_spend_response');
     }
@@ -667,27 +511,20 @@ final class PlatformSharedSpendService implements SharedSpendService {
       }
       try {
         final QrFrame frame;
-        if (response.isSigningRound) {
-          final size = reply['size'];
-          final modules = reply['modules'];
-          if (size is! int ||
-              size < 21 ||
-              size > 117 ||
-              size % 4 != 1 ||
-              modules is! Uint8List ||
-              modules.length != size * size) {
-            throw const NativeFailure('invalid_shared_spend_frame');
-          }
-          // The platform codec view is unowned and may be unmodifiable. Only
-          // this bounded copy becomes the frame's mutable, erasable storage.
-          ownedModules = Uint8List.fromList(modules);
-          frame = QrFrame.fromNativeBytes(size, ownedModules);
-        } else {
-          frame = QrFrame.fromNative({
-            'size': reply['size'],
-            'modules': reply['modules'],
-          });
+        final size = reply['size'];
+        final modules = reply['modules'];
+        if (size is! int ||
+            size < 21 ||
+            size > 117 ||
+            size % 4 != 1 ||
+            modules is! Uint8List ||
+            modules.length != size * size) {
+          throw const NativeFailure('invalid_shared_spend_frame');
         }
+        // The codec view is unowned. Only this bounded copy becomes the
+        // frame's mutable, erasable storage.
+        ownedModules = Uint8List.fromList(modules);
+        frame = QrFrame.fromNativeBytes(size, ownedModules);
         adopted = true;
         return SharedSpendResponseFrame._(
           id: id,
@@ -727,20 +564,6 @@ final class PlatformSharedSpendService implements SharedSpendService {
       throw const NativeFailure('shared_spend_cleanup');
     }
     if (_roundScanId == id) _roundScanId = null;
-  }
-
-  @override
-  Future<void> acknowledgeHidden(String id, {String? displayId}) async {
-    if (displayId != null && !isPrivateOperationId(displayId)) {
-      throw const NativeFailure('shared_spend_cleanup');
-    }
-    await _close(
-      'acknowledgeSharedSpendHidden',
-      id,
-      displayId: displayId,
-      statuses: const {'closed', 'absent'},
-      includeDisplay: true,
-    );
   }
 
   @override
@@ -895,39 +718,6 @@ SharedSpendScanReady _scanReady(String id, Object? value) {
   );
 }
 
-SharedReviewReady _reviewReady(String id, Object? value) {
-  if (value is! Map) throw const FormatException();
-  final profile = value['profile'];
-  final result = profile == IndependentBatchReview.profileName
-      ? _exactMap(value, const {'profile', 'binding', 'review', 'lifetime'})
-      : _exactMap(value, const {'binding', 'review', 'lifetime'});
-  final source = jsonEncode(result['review']);
-  if (utf8.encode(source).length > _maximumReviewJsonBytes) {
-    throw const FormatException();
-  }
-  if (profile == IndependentBatchReview.profileName) {
-    final binding = SharedIndependentBatchBinding.fromNative(result['binding']);
-    return SharedIndependentBatchReviewReady._(
-      id,
-      binding: binding,
-      review: IndependentBatchReview.fromSharedNative(
-        handle: binding.handle,
-        batchDigest: binding.batchDigest,
-        reviewHash: binding.reviewHash,
-        review: result['review'],
-      ),
-      lifetime: _lifetime(result['lifetime']),
-    );
-  }
-  final binding = SharedSpendBinding.fromNative(result['binding']);
-  return SharedSpendReviewReady._(
-    id,
-    binding: binding,
-    review: NativeSpendReview.decodeJson(source, identity: binding.identity),
-    lifetime: _lifetime(result['lifetime']),
-  );
-}
-
 SharedSpendError _error(String id, Object? value) {
   if (value is! Map) throw const FormatException();
   final result = _exactMap(
@@ -975,7 +765,8 @@ SharedSpendResponse _response(
       reply['phase'] != 'response' ||
       frameCount is! int ||
       frameCount < 1 ||
-      frameCount > (signingRound ? 32 : 12)) {
+      !signingRound ||
+      frameCount > 32) {
     throw const FormatException();
   }
   return SharedSpendResponse._(
@@ -1037,11 +828,6 @@ String _hex64(Object? value) {
   if (!isPrivateOperationId(value)) throw const FormatException();
   return value as String;
 }
-
-List<int> _decodeHex(String value) => [
-  for (var index = 0; index < value.length; index += 2)
-    int.parse(value.substring(index, index + 2), radix: 16),
-];
 
 QrLifetime _lifetime(Object? value) => QrLifetime.fromNative(value);
 

@@ -395,7 +395,7 @@ final class _RequestRig {
     final id = app.requests.operationId!;
     service.emitScanReady(id, remainingMs: 120000);
     await _flush(tester);
-    service.emitReview(id, remainingMs: 120000);
+    await service.emitReview(id, remainingMs: 120000);
     await _flush(tester);
     expect(app.requests.phase, RequestPhase.reviewing);
     expect(find.text('Review payment'), findsOneWidget);

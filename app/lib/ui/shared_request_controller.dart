@@ -1142,31 +1142,21 @@ final class SharedRequestController extends ChangeNotifier {
       if (outcome == null) return;
       switch (outcome) {
         case SharedRoundReviewed(:final ready, :final replaced):
-          if (ready is SharedRoundReviewReady) {
-            if (replaced) {
-              if (!current.stagedFinalCandidate ||
-                  !current.canonicalRound ||
-                  !current.retainedOwner ||
-                  current.id == ready.id) {
-                throw const NativeFailure('invalid_shared_spend_event');
-              }
-              // A native-validated round zero replaces the prior operation.
-              current.capturedLifetime = null;
-            } else if (current.stagedFinalCandidate) {
+          if (replaced) {
+            if (!current.stagedFinalCandidate ||
+                !current.canonicalRound ||
+                !current.retainedOwner ||
+                current.id == ready.id) {
               throw const NativeFailure('invalid_shared_spend_event');
             }
-            current.stagedFinalCandidate = false;
-            current.canonicalRound = true;
-            current.id = ready.id;
-          } else {
-            if (replaced ||
-                current.stagedFinalCandidate ||
-                current.canonicalRound ||
-                current.id != ready.id) {
-              throw const NativeFailure('invalid_shared_spend_event');
-            }
-            current.stagedFinalCandidate = false;
+            // A native-validated round zero replaces the prior operation.
+            current.capturedLifetime = null;
+          } else if (current.stagedFinalCandidate) {
+            throw const NativeFailure('invalid_shared_spend_event');
           }
+          current.stagedFinalCandidate = false;
+          current.canonicalRound = true;
+          current.id = ready.id;
           _acceptReview(current, ready);
         case SharedRoundReplay(:final response):
           if (current.stagedFinalCandidate) {
@@ -1715,15 +1705,6 @@ final class SharedRequestController extends ChangeNotifier {
     if (current.selectedPresentation) {
       try {
         await _confirmSelectedPresentation(current);
-      } catch (_) {
-        failed = true;
-      }
-    } else if (!current.canonicalRound && !current.terminalCleanup) {
-      try {
-        await _service.acknowledgeHidden(
-          current.id,
-          displayId: current.displayId,
-        );
       } catch (_) {
         failed = true;
       }

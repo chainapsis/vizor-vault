@@ -6,10 +6,6 @@ import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/native_support_diagnostic.dart';
 import 'package:vault/data/phrase_service.dart';
-import 'package:vault/data/review.dart';
-import 'package:vault/data/review_scan_service.dart';
-
-import 'support/request_fakes.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -68,13 +64,10 @@ void main() {
   );
 
   List<Future<Object?> Function()> protectedActions() {
-    final review = TransactionReview.fromNative(requestReviewFixture(handle));
     return [
       () => PlatformAccountService().reveal(id),
       () => PlatformPhraseService().launch(id),
       () => PlatformAddressService().verify(id, handle),
-      () => PlatformReviewScanService().start(id),
-      () => PlatformReviewScanService().approve(id, review),
     ];
   }
 

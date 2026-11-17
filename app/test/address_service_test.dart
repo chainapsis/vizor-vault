@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/address_service.dart';
 import 'package:vault/data/account_service.dart';
 import 'package:vault/data/native_service.dart';
-import 'package:vault/data/review_scan_service.dart';
 import 'package:vault/data/unified_scan_service.dart';
 import 'package:vault/data/signer_network.dart';
 
@@ -302,21 +301,15 @@ void main() {
   });
 
   test('one native privacy handler routes address events without replacing other purposes', () async {
-    final addresses = <String>[], accounts = <String>[], requests = <String>[];
+    final addresses = <String>[], accounts = <String>[];
     final unified = <String>[];
     final subscriptions = [
       PlatformAddressService().privacyRevocations.listen(addresses.add),
       PlatformAccountService().privacyRevocations.listen(accounts.add),
-      PlatformReviewScanService().privacyRevocations.listen(requests.add),
       PlatformUnifiedScanService().privacyRevocations.listen(unified.add),
     ];
     const codec = StandardMethodCodec();
-    for (final kind in [
-      'addressScan',
-      'account',
-      'reviewScan',
-      'unifiedScan',
-    ]) {
+    for (final kind in ['addressScan', 'account', 'unifiedScan']) {
       await messenger.handlePlatformMessage(
         channel.name,
         codec.encodeMethodCall(
@@ -327,7 +320,6 @@ void main() {
     }
     expect(addresses, [id]);
     expect(accounts, [id]);
-    expect(requests, [id]);
     expect(unified, [id]);
     for (final subscription in subscriptions) {
       await subscription.cancel();

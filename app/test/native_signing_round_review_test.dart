@@ -288,7 +288,7 @@ void main() {
       expect(outcome, isA<SharedRoundReviewed>());
       final ready = (outcome as SharedRoundReviewed).ready;
       expect(ready, isA<SharedRoundReviewReady>());
-      final review = (ready as SharedRoundReviewReady).review;
+      final review = ready.review;
       expect(review.operationId, _id);
       expect(review.members, hasLength(1));
       expect(review.members.single.review.review.schemaVersion, 3);

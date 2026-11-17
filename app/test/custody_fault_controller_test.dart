@@ -128,7 +128,7 @@ void main() {
               await settle();
               rig.address.privacy.add(id);
             } else {
-              rig.request.onAcknowledge = (_, _) => ack.future;
+              rig.request.onNativeCleanup = (_) => ack.future;
               if (purpose == 'request start') {
                 final read = Completer<SharedSpendScanSession>();
                 rig.request.onStart = (_) => read.future;
@@ -141,7 +141,8 @@ void main() {
                 id = rig.app.requests.operationId!;
                 rig.request.emitScanReady(id);
                 await settle();
-                rig.request.emitReview(id);
+                await rig.request.emitReview(id);
+                await settle();
                 final read = Completer<SharedSpendResponse>();
                 rig.request.onFinish = (_, _) => read.future;
                 pending = rig.app.requests.approve();
@@ -164,10 +165,13 @@ void main() {
             }
             await pending;
             await settle();
+            if (purpose != 'address') await rig.app.requests.close();
             await rig.assertBlocked(fault);
             expect(
               purpose == 'address'
                   ? rig.address.cancellations
+                  : purpose == 'request approval'
+                  ? rig.request.cancelledReviews.map((entry) => entry.id)
                   : rig.request.cancellations,
               [id],
             );
@@ -175,7 +179,7 @@ void main() {
               purpose == 'address'
                   ? rig.address.acknowledgements
                   : rig.request.acknowledgements,
-              purpose == 'address' ? [id] : [(id: id, displayId: null)],
+              purpose == 'address' ? [id] : [],
             );
           },
         );
@@ -330,7 +334,7 @@ void main() {
         if (purpose == 'request') {
           rig.request.onStart = (_) =>
               Future.error(const CustodyFault.corrupt());
-          rig.request.onAcknowledge = (_, _) =>
+          rig.request.onNativeCleanup = (_) =>
               Future.error(const NativeFailure('storage'));
           await rig.app.openRequestReview();
         } else if (purpose == 'address') {

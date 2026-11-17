@@ -854,7 +854,7 @@ void main() {
     rig.vault.onEntry = () async => const VaultEntryCancelled();
     await rig.app.lockWallet();
     expect(rig.vault.walletLocks, 1);
-    rig.request.emitReview(id);
+    await rig.request.emitReview(id);
     await settle();
     expect(rig.app.requests.review, isNull);
     expect(rig.app.requests.response, isNull);

@@ -610,14 +610,9 @@ void main() {
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final id = '11' * 32;
       final displayId = '22' * 32;
-      final binding = SharedSpendBinding.fromNative({
-        'handle': '33' * 32,
-        'requestId': '44' * 32,
-        'requestDigest': '55' * 32,
-        'accountCommitment': '66' * 32,
-        'reviewHash': '77' * 32,
-        'effectHash': '88' * 32,
-        'shieldedSighash': '99' * 32,
+      final binding = SharedRoundBinding.fromNative({
+        'reviewId': '33' * 32,
+        'binding': '77' * 32,
       });
       final pendingSecond = Completer<Object?>();
       final requested = <int>[];
@@ -633,7 +628,7 @@ void main() {
           'index': index,
           'count': 3,
           'size': size,
-          'modules': modules.join(),
+          'modules': Uint8List.fromList(modules.join().codeUnits),
         };
       }
 

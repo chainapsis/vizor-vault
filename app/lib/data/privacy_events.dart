@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'native_service.dart';
 
-enum PrivateOperation { account, reviewScan, addressScan, unifiedScan }
+enum PrivateOperation { account, addressScan, unifiedScan }
 
 final class WalletSelectionRetirement {
   WalletSelectionRetirement(this.epoch, {this.forAddition = false});
@@ -68,7 +68,6 @@ class PrivacyRevocation {
     }
     final kind = switch (arguments['kind']) {
       'account' => PrivateOperation.account,
-      'reviewScan' => PrivateOperation.reviewScan,
       'addressScan' => PrivateOperation.addressScan,
       'unifiedScan' => PrivateOperation.unifiedScan,
       _ => null,

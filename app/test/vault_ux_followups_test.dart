@@ -312,7 +312,7 @@ void main() {
       final id = shared.starts.single;
       shared.emitScanReady(id, remainingMs: 120000);
       await tester.pump();
-      shared.emitReview(id, remainingMs: 120000);
+      await shared.emitReview(id, remainingMs: 120000);
       await tester.pump();
       expect(app.requests.phase, RequestPhase.reviewing);
       await tester.runAsync(app.requests.approve);

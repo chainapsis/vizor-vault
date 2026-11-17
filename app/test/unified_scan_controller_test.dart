@@ -53,7 +53,7 @@ UnifiedScanSelection _selection(
         'phase': 'scanning',
         'lifetime': _lifetime(timed, remaining),
         'stagedFinalCandidate': false,
-        'signingRound': false,
+        'signingRound': true,
       } else
         'lifetime': _lifetime(timed, remaining),
     },
