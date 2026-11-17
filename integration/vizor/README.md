@@ -2,9 +2,16 @@
 
 The complete companion source and Git history live in [chainapsis/vizor-wallet-offline-companion](https://github.com/chainapsis/vizor-wallet-offline-companion). Edit and commit directly in its private working copy. This PoC retains the paired source manifest and independent protocol/validation fixtures; patch application is no longer part of development or verification.
 
+## Current product record
+
+[CURRENT_PAIRING.md](CURRENT_PAIRING.md) names the current released-product pair
+and its acceptance limits. `pairing.toml` below is the frozen schema-3 historical
+validation input; it does not identify the current installed product. Neither
+record inherits the other record's test or device results.
+
 ## Development checkout
 
-The designated writable checkout is `/Users/rowan/keplr-workspace/vizor-companion-android-device`; its active `rowan/` branch is task-specific and must be checked before writing. The paired manifest retains `rowan/offline-core-integration` and an exact revision/tree as its authority. A fresh verification checkout uses the private repository directly:
+The designated writable checkout is `/Users/rowan/keplr-workspace/vizor-companion-android-device`; its active `rowan/` branch is task-specific and must be checked before writing. The historical validation manifest retains `rowan/offline-core-integration` and its exact revision/tree as the authority for that frozen replay. A fresh verification checkout uses the private repository directly:
 
 ```bash
 git clone --branch rowan/offline-core-integration https://github.com/chainapsis/vizor-wallet-offline-companion.git
@@ -16,7 +23,7 @@ Keep only the designated private `origin`. Its installed guard checks the exact 
 
 ## Exact source pairing
 
-`pairing.toml` uses strict schema 3. Its committed values are authoritative; these placeholders only explain the shape:
+`pairing.toml` uses strict schema 3. Its committed values remain authoritative for its historical validation lane; these placeholders only explain the shape:
 
 ```toml
 schema_version = 3

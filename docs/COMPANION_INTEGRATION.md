@@ -4,6 +4,15 @@ Vizor companion implementation lives in the complete private repository [chainap
 
 The companion implements independent account admission, owned UR sessions, atomic account/binding storage, Flutter onboarding/bootstrap recovery, an isolated iOS import/restart lane and native ordinary signing with atomic checkpoint, owned submission, observation-only restart recovery and transactional result acknowledgement. The recorded ordinary native verification scope is `native-ordinary-durable-submission-and-original-pczt-verification`; current shared-spend source, native and application acceptance are separate gates below. Dedicated desktop/mobile transaction routes, lifecycle drain and durable result adoption are implemented. Actual ordinary two-app software execution has passed with an Android signer/iOS companion, two separate iOS apps and an iOS signer/Android companion. Dedicated multiple-recipient and independent-batch Android-signer/iOS-companion software lanes also pass at their recorded revisions. TEX application acceptance, audit closure, release and physical acceptance remain outstanding. Ordinary signing and basic wallet tasks take priority; TEX is a later extension.
 
+## Current released-product identity
+
+[The current product record](../integration/vizor/CURRENT_PAIRING.md) names
+Companion 4016, its actual product/SDK source pins and the current Vault release.
+It distinguishes recorded user/device checks from fresh software verification.
+The schema-3 `pairing.toml` and catalogs below remain frozen historical replay
+authorities, not current-product source or installation claims. No old checkpoint
+is relabelled and no verifier input is changed by the new product record.
+
 ## Current account contract
 
 The current account QR and TEX extension contain no capability field. Vault
@@ -23,7 +32,7 @@ compatibility parser or migration belongs to the current contract.
 
 ## Source storage and confidentiality
 
-The designated writable checkout is `/Users/rowan/keplr-workspace/vizor-companion-android-device`, backed by the complete private repository at `/Users/rowan/keplr-workspace/vizor-wallet-offline-local`. Its active `rowan/` branch changes with the assigned task; confirm its current owner and branch before writing. The schema-3 manifest retains `rowan/offline-core-integration` as the paired branch and pins the exact source commit/tree. The checkout's only remote is `https://github.com/chainapsis/vizor-wallet-offline-companion.git`. The private repository is the durable full-source record. The PoC keeps protocol specifications, independent canonical validation/fixtures and `integration/vizor/pairing.toml`; it does not carry a parallel patch series or development mirror. Strict source verification uses a disposable standalone checkout with its own complete Git objects, only the private origin and the installed tracked guard; a linked development worktree does not satisfy that ownership check.
+The designated writable checkout is `/Users/rowan/keplr-workspace/vizor-companion-android-device`, backed by the complete private repository at `/Users/rowan/keplr-workspace/vizor-wallet-offline-local`. Its active `rowan/` branch changes with the assigned task; confirm its current owner and branch before writing. The historical schema-3 manifest retains `rowan/offline-core-integration` and pins the exact source commit/tree for its dated verification. The checkout's only remote is `https://github.com/chainapsis/vizor-wallet-offline-companion.git`. The private repository is the durable full-source record. The PoC keeps protocol specifications, independent canonical validation/fixtures and `integration/vizor/pairing.toml`; it does not carry a parallel patch series or development mirror. Strict source verification uses a disposable standalone checkout with its own complete Git objects, only the private origin and the installed tracked guard; a linked development worktree does not satisfy that ownership check.
 
 After a fresh clone, install the companion's local push guard:
 
