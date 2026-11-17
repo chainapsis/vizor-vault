@@ -1,4 +1,3 @@
-import 'dart:typed_data';
 
 import 'package:vault/ui/shared_scan_layout.dart';
 

@@ -293,9 +293,32 @@ effect transaction IDs. Android's runtime lane substitutes protected reads;
 its separate JVM custody tests cover fresh authenticated Cipher/read dispatch.
 Neither layer proves actual Keystore or Keychain authentication enforcement.
 
-## Direct native ordinary-signing boundary
+## Canonical signing-round intake
 
-This interface implements shared signing mechanics, not platform authentication. Trusted Kotlin/Swift custody adapters must call it only after deliberate approval and actual protected retrieval; the native coordinators and the deliberate shared-app approval route implement that composition. Rust cannot verify an OS authentication result from plaintext bytes. A native process/OS compromise is outside this enforcement boundary.
+The current product admits `vv-round-request` only. Both former flat outer
+families (`vv-sign-request`, `vv-batch-request`) are refused with the existing
+unsupported-request guidance before adoption or a protected read. Their
+exclusive native owners, C/JNI exports, alternate scan channel and Dart
+transport DTOs are removed. Child request validators and frozen historical
+protocol evidence remain available to the canonical round path and its
+independent host verifier.
+
+The shared reset command is retained for common cleanup. It rejects a live
+round owner and preserves the selected viewing identity; it is not a wallet
+Lock operation. Native round review still follows stopped camera and hidden
+acknowledgement, with exact review binding, fresh selected-wallet PIN-authorized
+protected retrieval, one-use finish, bounded response frames and exact terminal
+cleanup. The mobile ABI gate exercises this round path plus the common BIP39,
+network, account export, address and phrase boundaries. Signing-UI acceptance
+continues to verify responses against the original PCZTs on both platforms.
+
+## Historical flat native ordinary-signing boundary
+
+This subsection records the retired flat interface for historical receipts.
+The exports and product routes described here no longer exist; the current
+boundary is [canonical signing-round intake](#canonical-signing-round-intake).
+
+This interface implemented shared signing mechanics, not platform authentication. Trusted Kotlin/Swift custody adapters must call it only after deliberate approval and actual protected retrieval; the native coordinators and the deliberate shared-app approval route implement that composition. Rust cannot verify an OS authentication result from plaintext bytes. A native process/OS compromise is outside this enforcement boundary.
 
 - `vault_native_begin` accepts a fixed 128-byte binding: the native review's handle, request digest, review hash and effect hash. It consumes the owned validated request, derives expected bindings internally and creates a random nonzero 32-byte lease. A wrong handle preserves the current review; a matched request with a binding mismatch is discarded and requires rescan. No lease is returned over JSON or Dart.
 - `vault_native_status` checks the exact current lease and original deadline. `vault_native_abort` accepts only cancellation, denied or unavailable terminal reasons; there is no successful-authentication reason.
@@ -371,7 +394,11 @@ The iOS coordinator conceals the exact viewer and accessibility subtree before e
 
 ## Review and lifecycle
 
-### Vault-derived scan primitive
+### Historical flat vault-derived scan primitive
+
+The following describes retired flat scan receipts, not a current application
+entry. `startVaultReviewScan`, its hidden-ACK methods and its exclusive owner
+are removed. Current request admission uses the canonical round boundary above.
 
 `vault_custody_begin_review_scan` is a direct-native C/JNI primitive with no protected-payload argument. It requires the current process viewing identity installed by cold entry or completed setup. Within the request owner, it rejects an occupied owner or recovery draft and adopts `Scanning` with the exact viewing generation. Its fixed result is `{status:uint32,handle:32 bytes}`; failure handles are zero. It returns no account export, seed, entropy, transaction or signing lease. Missing or stale viewing readiness fails without a lazy protected read.
 

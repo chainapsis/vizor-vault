@@ -2,6 +2,25 @@
 
 The vault signing route connects native request ownership, immutable review from the cold-entry viewing context, explicit approval, fresh protected signing and a transient response QR. Protected account reveal displays canonical account data derived from the local vault. Flutter/native setup and signing contracts are described in [G2_MOBILE.md](G2_MOBILE.md). Excluded Android/iOS app lanes exercise these product routes with public fixture custody, substituted authentication and injected decoded camera input; they do not establish sensor acquisition, real OS key-access enforcement or physical phone-to-phone usability. The product name is Vizor Vault; Vault is the internal name.
 
+## Accepted request intake
+
+The application admits only `vv-round-request` for signing. `vv-sign-request`
+and `vv-batch-request` are retired outer intake kinds: both platforms refuse
+these typed URs with the existing unsupported-request guidance before native
+adoption, review, protected retrieval or signing. They have no alternate JSON,
+legacy scan, shared-spend owner or C/JNI signing entry point in the app.
+
+Round children still use `SigningRequest` and the existing binding, policy,
+review and original-PCZT signature validators. Protocol encoders, frozen
+historical material and its independent verifier remain; retaining those
+formats does not admit a flat request into the application. Account exchange
+and receive-address verification are unchanged.
+
+The bounded JSON bridge now retains only the shared `reset` command. Reset
+refuses to replace a live round owner and does not invalidate the selected
+viewing identity. Request collection and exact cancellation use the closed
+native round/address/unified APIs, not a JSON request owner.
+
 ## Native scan presentation handoff
 
 One neutral-to-selected scan may retain one bounded, native-only inert image
@@ -38,8 +57,7 @@ renew any QR lifetime. Physical no-blink acceptance remains separate.
 independent of wallet, network and base/passphrase context. It survives ordinary
 wallet removal. OFF captures an explicit **Untimed** policy for a new logical QR
 exchange. ON captures the existing monotonic limits: 120s scans/address/account
-reveal; shared-spend review 300s and response 120s; linked and ordered-round
-exchanges retain their original 120s deadline. No countdown is shown when
+reveal; signing-round exchanges retain their original 120s deadline. No countdown is shown when
 Untimed. With ON, review/response countdowns appear only in the final minute.
 
 A preference change applies only to new logical exchanges. Existing owners,
