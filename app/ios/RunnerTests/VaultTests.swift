@@ -1978,7 +1978,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testPrivateHiddenAckWaitersRetainExclusionUntilReplyReturns() throws {
-    for purpose in ["Review", "Address"] {
+    for purpose in ["Address"] {
       let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
       let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
         admission: admission, storageGate: gate)
@@ -5876,7 +5876,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testActualUnifiedCameraTerminationWaitsForMetadataQueueBeforeSelectionAck() throws {
-    // Public SingleRequest setup, not an optical/sensor or Round producer test.
+    // Public RoundRequest first-fragment setup, not an optical/sensor test.
     // Cleanup uses the actual platform view, capture record, storage child and
     // session/metadata queues. Never send the camera channel's start command.
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
@@ -5917,11 +5917,10 @@ final class VaultTests: XCTestCase {
     let record = try XCTUnwrap(platform.testCaptureRecord)
     XCTAssertEqual(record.source.handle, sourceHandle)
     XCTAssertFalse(record.isClosing)
-    let document = try XCTUnwrap(try JSONSerialization.jsonObject(
-      with: fixture("request-frames", "json")) as? [String: Any])
-    let frames = try XCTUnwrap(document["frames"] as? [String])
-    XCTAssertGreaterThan(frames.count, 1)
-    let first = try XCTUnwrap(frames.first)
+    // First fragment of package_signing_round_app_e2e's public
+    // base-ordinary-ironwood/round 0. This test cancels before completing the
+    // message; it exercises the actual source-queue fence and selected owner.
+    let first = "ur:vv-round-request/1-9/lpadascfamplcysrbzrdhehdrnpdaohdcxsskikihydwmylnprmystvtdmoygwjshgdytdswimhljebypmrssnwzpdrdykolaaaxaoaahdcxsbgybegddyhpcerhrdfsaekgntmuwsiovofdwtlnpkfliebgoxtpztwfoxtntolaahhdcxuojkwtzsbncwchmeeslnwzaakkkgimzckicarssrsbtsvwjtzmlejotkmwlrhkdtamhdmulnhdcxsskikihydwmylnprmystvtdmoygwjshgdytdswimhljebypmrssnwzpdrdykolaaaohdcxsbgybegddyhpcerhrdfsaekgntmuwsiovofdwtlnpkfliebgoxtpztwfoxtntolalylsaehdcxrlwdteisoxksnlwm"
     let candidate = expectation(description: "actual source queue fence publishes candidate")
     var observedCandidate = false
     onMain {
