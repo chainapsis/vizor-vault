@@ -198,6 +198,9 @@ void main() {
 
             if (action == VaultSemanticIds.actionScanRequest) {
               await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
+              // A second request before the closing frame cannot cancel twice
+              // or restart the presentation deadline.
+              await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
             } else {
               await tester.binding.handlePopRoute();
             }

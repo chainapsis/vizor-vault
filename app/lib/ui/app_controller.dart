@@ -43,6 +43,7 @@ import 'vault_controller.dart';
 import 'shared_request_controller.dart';
 import 'address_controller.dart';
 import 'unified_scan_controller.dart';
+import 'design_tokens.dart';
 
 const _recoveryPresentationFailureCodes = {
   'vault_recovery_interrupted',
@@ -2792,6 +2793,16 @@ class AppController extends ChangeNotifier {
     await unified.start(purpose: purpose);
   }
 
+  Future<void> _awaitScanExit(Future<void> Function() afterHidden) async {
+    try {
+      await afterHidden().timeout(VaultMotion.scanCardExit);
+    } catch (_) {
+      // Native close, hidden acknowledgement and owner settlement succeeded
+      // before this presentation-only hook. A failed/disposed/muted animation
+      // must not strand the retired operation or change its native outcome.
+    }
+  }
+
   Future<void> closeUnifiedScan({Future<void> Function()? afterHidden}) async {
     if (stage != AppStage.unifiedScan) return;
     final route = _state.stamp;
@@ -2810,7 +2821,7 @@ class AppController extends ChangeNotifier {
       } else {
         // Presentation only: native hidden ACK and lease settlement are done.
         if (afterHidden != null) {
-          await afterHidden();
+          await _awaitScanExit(afterHidden);
           if (_disposed || epoch != _navigationEpoch) return;
         }
         _dispatch(AppEvent.closeUnifiedScan, from: route);
@@ -2954,7 +2965,7 @@ class AppController extends ChangeNotifier {
       _dispatch(AppEvent.storageFault);
     } else {
       if (afterHidden != null) {
-        await afterHidden();
+        await _awaitScanExit(afterHidden);
         if (_disposed || epoch != _navigationEpoch) return;
       }
       _dispatch(AppEvent.closeRequest, from: route);

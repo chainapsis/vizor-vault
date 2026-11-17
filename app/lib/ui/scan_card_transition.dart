@@ -60,7 +60,20 @@ class ScanCardTransitionState extends State<ScanCardTransition>
 
   /// Called after native close/hidden ACK and owner drain, before returning to
   /// Home. Neither camera retirement nor native work waits for this animation.
-  Future<void> close() => _exit ??= _close();
+  Future<void> close() => _exit ??= _close().timeout(
+    VaultMotion.scanCardExit,
+    onTimeout: _finishExit,
+  );
+
+  void _finishExit() {
+    if (!mounted) return;
+    // A muted TickerMode need not cancel its ticker. End the presentation even
+    // then, without keeping either layer or an abandoned animation alive.
+    _card.stop(canceled: true);
+    _scrim.stop(canceled: true);
+    _card.value = 0;
+    _scrim.value = 0;
+  }
 
   Future<void> _close() async {
     if (!mounted || !_active || !widget.animate) return;

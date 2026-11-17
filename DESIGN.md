@@ -227,6 +227,10 @@ completion timing, cancellation and approved status copy remain unchanged.
   the card reaches its final opacity and geometry; the camera is removed before
   exit motion, never animated or resized with the card. Lifecycle concealment
   and native cleanup never wait for an animation.
+  Exit hooks complete on ticker cancellation/disposal and are capped at the
+  combined440ms card/scrim duration, including when TickerMode stops frames.
+  This presentation-only deadline starts after native close/hidden ACK; it never
+  limits or bypasses native cleanup. Repeated Close reuses the original exit.
 - A visible40-point icon slot never reduces its hit area: Close is at least44,
   and Flashlight is48, with a30-point glyph. **Flashlight** is its accessible
   name with ordinary toggle semantics and no visible label. It is hidden until

@@ -134,6 +134,9 @@ abstract final class VaultMotion {
   static const feedback = Duration(milliseconds: 140);
   static const disclosure = Duration(milliseconds: 200);
   static const page = Duration(milliseconds: 220);
+
+  /// Card and scrim exit in sequence; the presentation wait cannot exceed them.
+  static final scanCardExit = page * 2;
   static const paperReveal = Duration(milliseconds: 1200);
   static const enter = Curves.easeOutCubic;
   static const exit = Curves.easeInCubic;

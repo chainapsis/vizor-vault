@@ -232,6 +232,102 @@ void main() {
     expect(rig.app.stage, AppStage.storageBlocked);
   });
 
+  for (final selected in [false, true]) {
+    testWidgets(
+      '${selected ? 'request' : 'unified'} close navigates after a cancelled presentation future',
+      (tester) async {
+        final rig = _Rig(selectionKind: 'request');
+        rigs.add(rig);
+        await rig.ready();
+        if (selected) {
+          await rig.app.openRequestReview();
+        } else {
+          await rig.app.openUnifiedScan();
+        }
+        var retiredBeforeHook = false;
+        final closing = selected
+            ? rig.app.closeRequestReview(
+                afterHidden: () {
+                  retiredBeforeHook = !rig.app.requests.hasOwner;
+                  return Future<void>.error(TickerCanceled());
+                },
+              )
+            : rig.app.closeUnifiedScan(
+                afterHidden: () {
+                  retiredBeforeHook = !rig.app.unified.hasOwner;
+                  return Future<void>.error(TickerCanceled());
+                },
+              );
+        await tester.pump();
+        await closing;
+        expect(retiredBeforeHook, isTrue);
+        expect(rig.app.stage, AppStage.shell);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      '${selected ? 'request' : 'unified'} close bounds a non-completing presentation after native hidden ACK',
+      (tester) async {
+        final rig = _Rig(selectionKind: 'request');
+        rigs.add(rig);
+        await rig.ready();
+        if (selected) {
+          await rig.app.openRequestReview();
+        } else {
+          await rig.app.openUnifiedScan();
+        }
+        final hidden = Completer<void>();
+        rig.hiddenFrameGate = hidden;
+        final presentation = Completer<void>();
+        var started = false;
+        var done = false;
+        Future<void> afterHidden() {
+          started = true;
+          return presentation.future;
+        }
+
+        final closing =
+            (selected
+                    ? rig.app.closeRequestReview(afterHidden: afterHidden)
+                    : rig.app.closeUnifiedScan(afterHidden: afterHidden))
+                .then((_) => done = true);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(started, isFalse);
+        expect(done, isFalse);
+        hidden.complete();
+        await tester.pump();
+        try {
+          expect(started, isTrue);
+          expect(
+            selected ? rig.app.requests.hasOwner : rig.app.unified.hasOwner,
+            isFalse,
+          );
+          if (selected) {
+            expect(rig.request.terminated, hasLength(1));
+            expect(rig.hiddenFrames, 1);
+          } else {
+            expect(rig.unified.cancellations, hasLength(1));
+            expect(rig.unified.cancelledHidden, hasLength(1));
+          }
+          await tester.pump(const Duration(milliseconds: 439));
+          expect(done, isFalse);
+          expect(
+            rig.app.stage,
+            selected ? AppStage.requestReview : AppStage.unifiedScan,
+          );
+          await tester.pump(const Duration(milliseconds: 1));
+          expect(done, isTrue);
+          expect(rig.app.stage, AppStage.shell);
+        } finally {
+          presentation.complete();
+          await closing;
+        }
+      },
+    );
+  }
+
   test('late scan presentation exit cannot undo background locking', () async {
     final rig = _Rig(selectionKind: 'request');
     rigs.add(rig);
