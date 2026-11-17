@@ -141,26 +141,7 @@ internal class E2ESigningFaultControl {
         record("signSeedReadSucceeded")
     }
 
-    fun holdSuccessfulFinish(lease: ByteArray) {
-        val phasePacket = NativeBridge.spendPhase(lease)
-        try {
-            check(phasePacket.size == 12 && ByteBuffer.wrap(phasePacket).int == 0)
-            val source = ByteBuffer.wrap(phasePacket)
-            source.int
-            heldPhase = source.int
-            heldNativeRemainingMs = source.int
-            check(heldPhase == 8 && checkNotNull(heldNativeRemainingMs) > 0)
-        } finally { phasePacket.fill(0) }
-        heldAtElapsedMs = android.os.SystemClock.elapsedRealtime()
-        finishResponsesHeld.incrementAndGet()
-        record("finishResponseHeld")
-        finishReturned.countDown()
-        check(releaseFinish.await(170, TimeUnit.SECONDS)) { "Signing-fault hold release timed out" }
-        releasedAtElapsedMs = android.os.SystemClock.elapsedRealtime()
-        finishResponsesReleased.incrementAndGet()
-        record("finishResponseReleased")
-        check(finishDeliveryPending.compareAndSet(false, true))
-    }
+
 
     fun awaitFinishHeld(timeoutMs: Long): Boolean = finishReturned.await(timeoutMs, TimeUnit.MILLISECONDS)
     fun releaseHeldFinish() = releaseFinish.countDown()
@@ -1542,65 +1523,10 @@ class E2EMainActivity : MainActivity() {
             override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
             override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
             override fun networkPrepare(token: ByteArray, payload: ByteArray) = NativeBridge.networkSwitchPrepare(token, payload)
-            override fun beginReviewScan() = NativeBridge.vaultBeginReviewScan()
-            override fun beginMultipleRecipientReviewScan() =
-                NativeBridge.vaultBeginMultipleRecipientReviewScan()
-            override fun beginIndependentBatchReviewScan() =
-                NativeBridge.vaultBeginIndependentBatchReviewScan()
             override fun classifyAddressCandidate(address: ByteArray) = NativeBridge.classifyAddressCandidate(address)
             override fun verifyAddress(handle: ByteArray, address: ByteArray) =
                 NativeBridge.verifyVaultAddress(handle, address)
             override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
-            override fun spendReview(handle: ByteArray): ByteArray {
-                appFaultCounters.reviewNativeCalls.incrementAndGet()
-                val packet = NativeBridge.vaultSpendReview(handle)
-                sharedSpendReviewStatus = packet.takeIf { it.size >= 4 }
-                    ?.let { ByteBuffer.wrap(it).int }
-                viewingStatusAfterReview = NativeBridge.viewingStatus()
-                if (signingFaultScenario != null) signingFaultControl.reviewNative(packet)
-                if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
-                    sharedSpendReviewPacket?.fill(0)
-                    sharedSpendReviewPacket = packet.copyOfRange(4, packet.size)
-                }
-                return packet
-            }
-            override fun spendFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
-                if (signingFaultScenario == null) {
-                    appFaultCounters.signProtectedReads.incrementAndGet()
-                    appFaultCounters.finishCalls.incrementAndGet()
-                }
-                if (signingFaultScenario != null) signingFaultControl.firstSignSeedRead()
-                val packet = NativeBridge.vaultSpendFinish(lease, payload)
-                if (signingFaultScenario != null) signingFaultControl.signNative(packet)
-                if (signingFaultScenario == SigningFaultScenario.CONSUMED_LEASE_REPLAY) {
-                    val replay = NativeBridge.vaultSpendFinish(lease, payload)
-                    try {
-                        signingFaultControl.signNative(replay)
-                        signingFaultControl.replayStatus = replay.takeIf { it.size >= 4 }
-                            ?.let { ByteBuffer.wrap(it).int }
-                        signingFaultControl.replayResponseBytes = (replay.size - 4).coerceAtLeast(0)
-                        signingFaultControl.record("consumedLeaseReplayed")
-                    } finally { replay.fill(0) }
-                }
-                if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0 &&
-                    signingFaultScenario in setOf(
-                        SigningFaultScenario.BACKGROUND_HELD_SIGN_COMPLETION,
-                        SigningFaultScenario.EXPIRED_HELD_SIGN_COMPLETION,
-                    )) {
-                    signingFaultControl.holdSuccessfulFinish(lease)
-                }
-                if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0 &&
-                    signingFaultScenario == SigningFaultScenario.RESPONSE_RENDER_REJECTED) {
-                    packet[4] = (packet[4].toInt() xor 1).toByte()
-                    signingFaultControl.renderFaultsInjected.incrementAndGet()
-                    signingFaultControl.record("responseConversionFaultInjected")
-                }
-                if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0 && signingFaultScenario == null) {
-                    sharedSpendResponse?.fill(0)
-                    sharedSpendResponse = packet.copyOfRange(4, packet.size)
-                }
-                return packet
-            }
             override fun roundFinish(
                 lease: ByteArray,
                 terminal: ByteArray,
@@ -1624,35 +1550,9 @@ class E2EMainActivity : MainActivity() {
             override fun passphrasePrepare(token: ByteArray, payload: ByteBuffer) =
                 NativeBridge.passphrasePrepare(token, payload)
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
-            override fun finish(lease: ByteArray, payload: ByteArray) = NativeBridge.finishNativeOperation(lease, payload)
         }
         val sessions = object : VaultNativeSessions {
             override fun beginPhrase() = consumeNativeBeginPacket(NativeBridge.beginPhraseReveal())
-            override fun begin(binding: ByteArray): ByteArray {
-                val packet = NativeBridge.beginNativeOperation(binding)
-                try {
-                    check(packet.size == 36 && java.nio.ByteBuffer.wrap(packet).int == 0)
-                    return packet.copyOfRange(4, 36)
-                } finally { packet.fill(0) }
-            }
-            override fun beginIndependentBatch(binding: ByteArray): ByteArray {
-                val packet = NativeBridge.beginIndependentBatchOperation(binding)
-                try {
-                    check(packet.size == 36 && java.nio.ByteBuffer.wrap(packet).int == 0)
-                    return packet.copyOfRange(4, 36)
-                } finally { packet.fill(0) }
-            }
-            override fun status(lease: ByteArray) = NativeBridge.nativeOperationStatus(lease)
-            override fun renderResponse(lease: ByteArray, response: ByteArray): ByteArray {
-                if (hasBoundaryDiagnostics) {
-                    appFaultCounters.renderCalls.incrementAndGet()
-                }
-                if (signingFaultScenario == null) {
-                    signedFixtureResponse?.fill(0)
-                    signedFixtureResponse = response.copyOf()
-                }
-                return NativeBridge.renderNativeResponse(lease, response)
-            }
             override fun renderAccount(account: ByteArray): ByteArray = try {
                 NativeBridge.vaultRenderAccount(account).also(pairingBoundaryDiagnostic::renderPacket)
             } catch (error: Throwable) {
@@ -1693,7 +1593,6 @@ class E2EMainActivity : MainActivity() {
             override fun beginPassphraseClose() = NativeBridge.passphraseCloseBegin()
             override fun commitPassphraseClose(token: ByteArray) = NativeBridge.passphraseCloseCommit(token)
             override fun passphraseStatus() = NativeBridge.passphraseStatus()
-            override fun abortSigning(lease: ByteArray, reason: Int) = NativeBridge.abortNativeOperation(lease, reason)
             override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
             override fun reset() = NativeBridge.resetOwner()
@@ -1879,10 +1778,6 @@ private fun AndroidVaultStore.coordinatorFixture():VaultProtectedStore {
     return object:VaultProtectedStore {
         override fun prepareCreation(profile:AndroidVaultProfile,passcode:ByteArray)=record.prepareCreation(profile)
         override fun preparePhraseReveal(handle:ByteArray)=record.preparePhraseReveal(handle)
-        override fun prepareSigning(operation:ByteArray,begin:()->ByteArray)=record.prepareSigning(begin())
-        override fun prepareSharedSpendSigning(lease:ByteArray)=record.prepareSharedSpendSigning(lease)
-        override fun prepareIndependentBatchSigning(lease:ByteArray)=record.prepareIndependentBatchSigning(lease)
-        override fun prepareFrozenIndependentBatchSigning(operation:ByteArray,begin:()->ByteArray)=record.prepareIndependentBatchSigning(begin())
         override fun prepareRoundSigning(lease:ByteArray,terminal:ByteArray,onPublished:()->Unit)=record.prepareRoundSigning(lease,terminal,onPublished)
         override fun prepareNetworkEntry(token:ByteArray)=record.prepareNetworkEntry(token)
         override fun preparePassphraseOpen(token:ByteArray)=record.preparePassphraseOpen(token)

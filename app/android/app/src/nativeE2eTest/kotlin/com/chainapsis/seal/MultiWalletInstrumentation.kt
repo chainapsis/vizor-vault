@@ -760,80 +760,33 @@ class MultiWalletInstrumentation : Instrumentation() {
                     check(activity.componentOwner == null) { "component owner remained after unlock" }
                     activity.componentOwner = AndroidVaultStorageGate.process.reserveOwner()
                 }
-                var scanResult: Result<AndroidQrLifetimeLease?>? = null
-                runOnMainSync { activity.nativeVault.beginReviewScan { scanResult = it } }
-                awaitCondition("actual-keystore-review-scan") { scanResult != null }
-                step = "actual-keystore-review-scan-result"
-                val borrowed = checkNotNull(scanResult!!.getOrThrow()).lease
-                val scanHandle = borrowed.copyOf()
-                borrowed.fill(0)
-                var transfer: Result<Unit>? = null
-                runOnMainSync { activity.nativeVault.transferReviewScan(scanHandle) { transfer = it } }
-                awaitCondition("actual-keystore-review-transfer") { transfer != null }
-                step = "actual-keystore-review-transfer-result"
-                transfer!!.getOrThrow()
-                check(borrowed.all { it == 0.toByte() }) { "transferred scan lease was not erased" }
-                val requestFrames = targetContext.assets.open("native-vault/request-frames.json").use {
-                    JSONObject(it.readBytes().toString(Charsets.UTF_8)).getJSONArray("frames")
-                }
-                lateinit var review: JSONObject
-                try {
-                    for (index in 0 until requestFrames.length()) {
-                        step = "actual-keystore-review-frame-$index"
-                        val command = JSONObject().put("op", "scanframe")
-                            .put("handle", scanHandle.joinToString("") { "%02x".format(it) })
-                            .put("fragment", requestFrames.getString(index))
-                            .toString().encodeToByteArray()
-                        val packet = NativeBridge.call(command)
-                        try { review = JSONObject(packet.toString(Charsets.UTF_8)) }
-                        finally { command.fill(0); packet.fill(0) }
-                        check(review.getBoolean("ok")) { "frame $index rejected: $review" }
-                    }
-                    step = "actual-keystore-review-final"
-                    check(review.has("review") &&
-                        review.getString("handle") == scanHandle.joinToString("") { "%02x".format(it) }) {
-                        "final review unavailable: $review"
-                    }
-                } finally { scanHandle.fill(0) }
-
-                step = "actual-keystore-native-keypad-sign"
-                val binding = listOf("handle", "requestDigest", "reviewHash", "effectHash")
-                    .flatMap { name ->
-                        review.getString(name).chunked(2).map { it.toInt(16).toByte() }
-                    }.toByteArray()
-                var signing: Result<Unit>? = null
-                runOnMainSync {
-                    activity.nativeVault.finishSigning(
-                        binding,
-                        android.os.SystemClock.elapsedRealtime() + 120_000,
-                    ) { signing = it }
-                }
-                binding.fill(0)
-                awaitCondition("actual-keystore-signing-keypad") {
-                    activity.testAuth.overlay?.isShown == true
-                }
-                runOnMainSync { submitPasscode(checkNotNull(activity.testAuth.overlay)) }
-                awaitCondition("actual-keystore-signing-complete") { signing != null }
-                signing!!.getOrThrow()
-                var rendered: ByteArray? = null
-                runOnMainSync { activity.nativeVault.renderSigningResponse { rendered = it.getOrThrow() } }
-                awaitCondition("actual-keystore-response-render") {
-                    rendered != null && activity.signedFixtureResponse != null
-                }
-                response = checkNotNull(activity.signedFixtureResponse).copyOf()
-                val responsePath = location.toPath().resolve("actual-keystore-response.cbor")
-                Files.write(responsePath, response)
-                val request = targetContext.assets.open("native-vault/request.cbor").use { it.readBytes() }
+                val round = NativeRoundFixture.open(targetContext)
+                val lease = round.approve()
+                val responsePath = location.toPath().resolve("actual-keystore-response-frames.json")
+                val request = targetContext.assets.open("${NativeRoundFixture.BASE}-request.cbor").use { it.readBytes() }
                 val requestHash = try { sha256(request) } finally { request.fill(0) }
-                val responseHash = sha256(response)
-                activity.signedFixtureResponse?.fill(0)
-                activity.signedFixtureResponse = null
-                runOnMainSync { activity.nativeVault.discardResponse { check(it.isSuccess) } }
-                awaitCondition("actual-keystore-response-cleanup") { !activity.nativeVault.isBusy }
-                check(rendered!!.all { it == 0.toByte() })
-                runOnMainSync {
-                    checkNotNull(activity.componentOwner).close()
-                    activity.componentOwner = null
+                val responseHash: String
+                try {
+                    step = "actual-keystore-native-keypad-sign"
+                    var signing: Result<ByteArray>? = null
+                    runOnMainSync {
+                        activity.nativeVault.finishRound("41".repeat(32), lease, round.requestRetire,
+                            round.terminal, android.os.SystemClock.elapsedRealtime() + 120_000) { signing = it }
+                    }
+                    awaitCondition("actual-keystore-signing-pin") { activity.testAuth.overlay?.isShown == true }
+                    runOnMainSync { submitPasscode(checkNotNull(activity.testAuth.overlay)) }
+                    awaitCondition("actual-keystore-signing-complete") { signing != null && !activity.nativeVault.isBusy }
+                    response = signing!!.getOrThrow()
+                    val rasters = NativeRoundFixture.captureFrames(checkNotNull(response), location)
+                    Files.write(responsePath, rasters.toString(2).encodeToByteArray())
+                    responseHash = sha256(Files.readAllBytes(responsePath))
+                } finally {
+                    lease.fill(0)
+                    round.close()
+                    runOnMainSync {
+                        checkNotNull(activity.componentOwner).close()
+                        activity.componentOwner = null
+                    }
                 }
 
                 rows.put(
@@ -859,7 +812,8 @@ class MultiWalletInstrumentation : Instrumentation() {
                         .put("requestSha256", requestHash)
                         .put("responseSha256", responseHash)
                         .put("responsePath", responsePath.toString())
-                        .put("nativeFinish", "DirectVaultNativeAccess.finishNativeOperation")
+                        .put("nativeFinish", "DirectVaultNativeAccess.vaultRoundFinish")
+                        .put("responseEncoding", "round-qr-png-manifest")
                         .put("frontend", JSONArray(listOf(
                             "native recovery word entry",
                             "native set and confirm passcode keypads",
@@ -1248,7 +1202,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             keys,
             writer,
             native = object : VaultNativeAccess by DirectVaultNativeAccess {
-                override fun finish(lease: ByteArray, payload: ByteArray): ByteArray {
+                override fun roundFinish(lease: ByteArray, terminal: ByteArray, payload: ByteBuffer): ByteArray {
                     selectedFinishDispatches++
                     return ByteBuffer.allocate(6)
                         .putInt(0)
@@ -1466,11 +1420,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             }
             record("production-selected-signing-retries-after-jni-passcode-mismatch") {
                 val operation = ByteArray(32) { 0x40 }
-                var begins = 0
-                val prepared = store.prepareSigning(operation) {
-                    begins++
-                    ByteArray(32) { 0x50 }
-                }
+                val prepared = store.prepareRoundSigning(operation, ByteArray(32) { 0x55 }) {}
                 val lifetime = AndroidVaultLifetime().also { it.resume() }
                 val ticket = lifetime.reserve()
                 try {
@@ -1480,7 +1430,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                     check(mismatch?.code == VaultFailureCode.PASSCODE_MISMATCH) {
                         "wrong-PIN failure=${mismatch?.code}"
                     }
-                    check(begins == 0) { "wrong PIN began signing $begins time(s)" }
                     check(selectedFinishDispatches == 0)
 
                     val response = prepared.finishWithPasscode(changed, lifetime, ticket)
@@ -1489,7 +1438,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                     } finally {
                         response.fill(0)
                     }
-                    check(begins == 1)
                     check(selectedFinishDispatches == 1)
                 } finally {
                     lifetime.cancel(ticket)
@@ -1503,12 +1451,8 @@ class MultiWalletInstrumentation : Instrumentation() {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 ) as E2EWalletPasscodeActivity
                 val operation = ByteArray(32) { 0x44 }
-                var begins = 0
                 val finishBefore = selectedFinishDispatches
-                val prepared = store.prepareSigning(operation) {
-                    begins++
-                    ByteArray(32) { 0x54 }
-                }
+                val prepared = store.prepareRoundSigning(operation, ByteArray(32) { 0x55 }) {}
                 val lifetime = AndroidVaultLifetime().also { it.resume() }
                 val ticket = lifetime.reserve()
                 val worker = Executors.newSingleThreadExecutor()
@@ -1572,7 +1516,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                                             }
                                 }
                         }
-                        check(begins == 0)
                         check(selectedFinishDispatches == finishBefore)
                         waitShown = onUi {
                             descendants(overlay).filterIsInstance<android.widget.TextView>()
@@ -1587,7 +1530,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                     check(onUi { descendants(overlay).filterIsInstance<Button>()
                         .filter { it.text.toString().singleOrNull()?.isDigit() == true }
                         .none { it.isEnabled } }) { "delayed keypad still enabled" }
-                    check(begins == 0)
                     check(selectedFinishDispatches == finishBefore)
 
                     val waitDeadline = android.os.SystemClock.elapsedRealtime() + 70_000
@@ -1608,7 +1550,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                         onUi { terminal?.isSuccess == true && !overlay.isShown }
                     }
                     terminal?.getOrNull()?.fill(0)
-                    check(begins == 1) { "correct retry began $begins signing operations" }
                     check(selectedFinishDispatches == finishBefore + 1) { "correct retry dispatch count mismatch" }
                     // Decay only this harness-owned mismatch history before the
                     // following independent old/new passcode assertion.
@@ -1639,9 +1580,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             record("production-selected-read-requires-fresh-reauth-grant") {
                 val readsBefore = successfulSelectedPayloadReads
                 val grantsBefore = successfulReauthorizationGrants
-                val prepared = store.prepareSigning(ByteArray(32) { 0x41 }) {
-                    ByteArray(32) { 0x51 }
-                }
+                val prepared = store.prepareRoundSigning(ByteArray(32) { 0x41 }, ByteArray(32) { 0x51 }) {}
                 val lifetime = AndroidVaultLifetime().also { it.resume() }
                 val ticket = lifetime.reserve()
                 try {

@@ -311,6 +311,9 @@ class RecoveryInstrumentation : Instrumentation() {
 
     override fun onStart() {
         val report = Bundle()
+        check(!byteBoundaryPath && !intakeBudgetPath && !sharedSpendPath && currentPairedNamespace == null) {
+            "Retired flat intake actors cannot exercise the current product; select the canonical round lane."
+        }
         check(nativeRemoveControls == null) { "The obsolete single-wallet remove fixture is unavailable." }
         if (walkthroughCase != null) {
             // This lane must never fall through to the legacy AX/screenshot error handler.
@@ -368,15 +371,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 finish(Activity.RESULT_OK, report)
                 return
             }
-            currentPairedNamespace?.let { namespace ->
-                runCurrentPaired(
-                    namespace,
-                    checkNotNull(currentPairedProfile),
-                    currentPairedImmediateNoteCount,
-                    report,
-                )
-                return
-            }
+
             canonicalPairedNamespace?.let { namespace ->
                 runCanonicalPaired(namespace, checkNotNull(canonicalPairedSource), report)
                 return
@@ -385,14 +380,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 runAppFaults(report)
                 return
             }
-            if (byteBoundaryPath) {
-                runByteBoundaries(report)
-                return
-            }
-            if (intakeBudgetPath) {
-                runIntakeBudgets(report)
-                return
-            }
+
+
             if (sourcePartBoundaryPath) {
                 runSourcePartBoundary(report)
                 return
@@ -405,10 +394,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 runSigningFaults(report)
                 return
             }
-            if (sharedSpendPath) {
-                runSharedSpendPath(report)
-                return
-            }
+
             if (unifiedSupplementPath) {
                 runUnifiedScanSupplement(report)
                 return
@@ -588,86 +574,20 @@ class RecoveryInstrumentation : Instrumentation() {
             await { !activity.nativeVault.isBusy }
             check(account!!.all { it == 0.toByte() })
 
-            stage = "protected scan adoption and exact transfer"
-            verifyProtectedScanTransfer(activity, expected)
-            report.putBoolean("nativeReviewScanTransfer", true)
-
-            stage = "unbound public fixture review admission rejection"
-            mainNow {
-                val request = targetContext.assets.open("native-vault/request.cbor").use { it.readBytes() }
-                val command = JSONObject().put("op", "open").put("account", hex(expected))
-                    .put("request", hex(request)).toString().encodeToByteArray()
-                val opened = NativeBridge.call(command)
-                val unboundReview = try { JSONObject(opened.toString(Charsets.UTF_8)) }
-                    finally { request.fill(0); command.fill(0); opened.fill(0) }
-                check(unboundReview.getBoolean("ok"))
-                val unboundBinding = listOf("handle", "requestDigest", "reviewHash", "effectHash")
-                    .flatMap { decodeHex(unboundReview.getString(it)).toList() }.toByteArray()
-                val packet = try { NativeBridge.beginNativeOperation(unboundBinding) }
-                    finally { unboundBinding.fill(0) }
+            stage = "retired direct flat intake commands are unavailable"
+            val readsBeforeRetiredCalls = E2EVaultKeys.protectedReads.get()
+            val authenticationBeforeRetiredCalls = activity.testAuth.snapshot().toString()
+            for (op in listOf("open", "scanbegin", "scanframe")) {
+                val command = JSONObject().put("op", op).toString().encodeToByteArray()
+                val packet = NativeBridge.call(command)
                 try {
-                    val status = packet.takeIf { it.size >= 4 }?.let { ByteBuffer.wrap(it).int }
-                    val productionRejection = runCatching { consumeNativeBeginPacket(packet.copyOf()) }.exceptionOrNull()
-                    report.putString("unboundReviewBeginDiagnostic", JSONObject()
-                        .put("stage", "beginNativeOperation").put("packetSize", packet.size)
-                        .put("nativeStatus", status).put("productionKnownRejection", productionRejection is VaultBeginRejection)
-                        .toString())
-                    check(packet.size == 36 && status == 15)
-                    check((4 until packet.size).all { packet[it] == 0.toByte() })
-                    check(productionRejection is VaultBeginRejection)
-                } finally { packet.fill(0) }
+                    val rejected = JSONObject(packet.toString(Charsets.UTF_8))
+                    check(!rejected.getBoolean("ok") && rejected.getString("error") == "invalid_json")
+                } finally { command.fill(0); packet.fill(0) }
             }
-            stage = "native viewing-bound review admission"
-            val readsBeforeReview = E2EVaultKeys.protectedReads.get()
-            val authenticationBeforeReview = activity.testAuth.snapshot().toString()
-            var scanResult: Result<AndroidQrLifetimeLease?>? = null
-            mainNow { activity.nativeVault.beginReviewScan { scanResult = it } }
-            await { scanResult != null }
-            val borrowedScan = checkNotNull(scanResult!!.getOrThrow()).also {
-                check(it.lifetime == AndroidQrLifetime.Untimed)
-            }.lease
-            val scanHandle = borrowedScan.copyOf()
-            var transferResult: Result<Unit>? = null
-            mainNow { activity.nativeVault.transferReviewScan(scanHandle) { transferResult = it } }
-            await { transferResult != null && !activity.nativeVault.isBusy }
-            transferResult!!.getOrThrow()
-            check(borrowedScan.all { it == 0.toByte() })
-            val requestFrames = targetContext.assets.open("native-vault/request-frames.json").use {
-                JSONObject(it.readBytes().toString(Charsets.UTF_8)).getJSONArray("frames")
-            }
-            check(requestFrames.length() in 1..128)
-            lateinit var review: JSONObject
-            try {
-                for (index in 0 until requestFrames.length()) mainNow {
-                    val command = JSONObject().put("op", "scanframe").put("handle", hex(scanHandle))
-                        .put("fragment", requestFrames.getString(index)).toString().encodeToByteArray()
-                    val packet = NativeBridge.call(command)
-                    try { review = JSONObject(packet.toString(Charsets.UTF_8)) }
-                    finally { command.fill(0); packet.fill(0) }
-                    check(review.getBoolean("ok"))
-                }
-                check(review.has("review") && review.getString("handle") == hex(scanHandle))
-            } finally { scanHandle.fill(0) }
-            check(activity.testAuth.snapshot().toString() == authenticationBeforeReview)
-            check(E2EVaultKeys.protectedReads.get() == readsBeforeReview)
-            val signingDeadline = android.os.SystemClock.elapsedRealtime() + 120_000
-            val binding = listOf("handle", "requestDigest", "reviewHash", "effectHash")
-                .flatMap { decodeHex(review.getString(it)).toList() }.toByteArray()
-            var response: ByteArray? = null
-            var signingReady = false
-            stage = "native signing"
-            mainNow { activity.nativeVault.finishSigning(binding, signingDeadline) { it.getOrThrow(); signingReady = true } }
-            binding.fill(0)
-            allow(activity)
-            await { signingReady }
-            mainNow { activity.nativeVault.renderSigningResponse { response = it.getOrThrow() } }
-            await { response != null }
-            report.putString("responseHex", hex(activity.signedFixtureResponse!!))
-            activity.signedFixtureResponse!!.fill(0)
-            activity.signedFixtureResponse = null
-            mainNow { activity.nativeVault.discardResponse { check(it.isSuccess) } }
-            await { !activity.nativeVault.isBusy }
-            check(response!!.all { it == 0.toByte() })
+            check(E2EVaultKeys.protectedReads.get() == readsBeforeRetiredCalls)
+            check(activity.testAuth.snapshot().toString() == authenticationBeforeRetiredCalls)
+            report.putBoolean("retiredFlatDirectCommandsRejectedWithoutProtectedRead", true)
 
             mainNow { activity.componentOwner!!.close(); activity.componentOwner = null }
             if (appFlow) {
@@ -697,7 +617,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check((activity.recoveryResult!!.exceptionOrNull() as VaultFailure).code == VaultFailureCode.STORAGE)
                 check(descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay })
             }
-            report.putString("stream", "Atomic no-replace publication, held-directory file retirement, native recovery, modal isolation, confirmed vault, export, protected scan transfer, one-use JNI signing and cleanup-fault gating passed. Synthetic custody only.\n")
+            report.putString("stream", "Atomic no-replace publication, held-directory file retirement, native recovery, modal isolation, confirmed vault, export, retired flat-command refusal and cleanup-fault gating passed; canonical round signing runs in its separate lane. Synthetic custody only.\n")
             finish(Activity.RESULT_OK, report)
         } catch (error: Throwable) {
             accountQrFailureDiagnostic?.let {
@@ -1149,181 +1069,6 @@ class RecoveryInstrumentation : Instrumentation() {
         finish(Activity.RESULT_OK, report)
     }
 
-    private fun runByteBoundaries(report: Bundle) {
-        check(targetContext.packageName == "com.chainapsis.seal.e2e")
-        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
-        Files.deleteIfExists(root.resolve("vault/vault.bin"))
-        Files.deleteIfExists(root.resolve("vault/vault.expected"))
-        Files.deleteIfExists(root.resolve("key-marker"))
-        val manifestBytes = E2EByteBoundaryInput.read(targetContext.assets, "manifest.json", 16 * 1024)
-        val manifest = JSONObject(manifestBytes.toString(Charsets.UTF_8))
-        check(manifest.getString("schema") == "seal.byte-boundary-fixtures.v1")
-        var activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
-        currentActivity = activity
-        waitForIdleSync()
-        stage = "byte boundary public fixture restoration"
-        verifyAppNavigation(activity)
-        enterAndRestore(activity)
-        allow(activity)
-        awaitSharedSpendHome()
-        val evidenceCases = org.json.JSONArray()
-        val handles = mutableSetOf<String>()
-        E2EByteBoundaryInput.sequence.forEach { id ->
-            mainNow { activity.finish() }
-            await { activity.isDestroyed }
-            activity = startActivitySync(
-                fixtureIntent(byteBoundaryScenario = id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            ) as E2EMainActivity
-            currentActivity = activity
-            waitForIdleSync()
-            awaitSharedSpendHome()
-            val input = checkNotNull(activity.byteBoundaryInput)
-            E2EVaultKeys.protectedReads.set(0)
-            mainNow { activity.testAuth.resetEvidence(); activity.appFaultCounters.reset() }
-            stage = "byte boundary $id scan"
-            scrollFlutterToTop()
-            clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-            var reviewMatched = false
-            if (input.reviews) {
-                awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review migration")
-                val expectedReview = checkNotNull(input.expectedReview)
-                val packet = checkNotNull(activity.sharedSpendReviewPacket)
-                check(packet.size == SharedSpendBinding.BYTES + expectedReview.size)
-                reviewMatched = packet.copyOfRange(SharedSpendBinding.BYTES, packet.size).contentEquals(expectedReview)
-                check(reviewMatched)
-                packet.fill(0)
-                activity.sharedSpendReviewPacket = null
-                check(uiAutomation.performGlobalAction(
-                    android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
-                ))
-                awaitSharedSpendHome()
-            } else {
-                awaitFlutter(if (input.expected.getString("expectedTerminal") == "resource_limit")
-                    "Return to your wallet app to prepare a new request."
-                    else "Couldn't verify this request")
-                if (input.expected.getString("expectedTerminal") == "resource_limit") {
-                    clickFlutter(FlutterControlId.ACTION_CLOSE_REQUEST)
-                    awaitSharedSpendHome()
-                }
-            }
-            awaitAppFaultRetired(activity)
-            val runtime = activity.appFaultRuntimeDiagnostic()
-            check(runtime.getInt("requestOwnersAfter") == 0 && runtime.getInt("cameraOwnersAfter") == 0)
-            check(runtime.getInt("cameraStarts") == 1 && runtime.getInt("cameraStops") == 1)
-            check(runtime.getInt("deliveredFrames") == input.attempts)
-            check(runtime.getInt("reviewProtectedReads") == 0)
-            check(runtime.getInt("reviewNativeCalls") == if (input.reviews) 1 else 0)
-            check(runtime.getInt("signProtectedReads") == 0 && runtime.getInt("finishCalls") == 0)
-            check(runtime.getInt("renderCalls") == 0 && !runtime.getBoolean("responseRetained"))
-            check(!runtime.getBoolean("frameRetained") && !runtime.getBoolean("cleanupFault"))
-            check(activity.testAuth.snapshot().length() == 0)
-            val capture = checkNotNull(activity.byteBoundaryCapture).snapshot()
-            check(handles.add(capture.getString("ownerHandle")))
-            evidenceCases.put(capture.put("runtime", runtime)
-                .put("errorCopyObserved", !input.reviews)
-                .put("reviewMatchedExpected", reviewMatched)
-                .put("expectedReviewSha256", input.expected.opt("expectedReviewSha256"))
-                .put("authenticationEvents", activity.testAuth.snapshot().length()))
-            input.expectedReview?.fill(0)
-        }
-        check(handles.size == 7)
-        report.putString("byteBoundaryEvidence", JSONObject()
-            .put("schema", "seal.android-byte-boundaries.v1")
-            .put("syntheticCustodyOnly", true).put("decodedFramesInjected", true)
-            .put("sourceRequestSha256", manifest.getString("sourceRequestSha256"))
-            .put("fixtureManifestSha256", sha256(manifestBytes))
-            .put("cases", evidenceCases).toString())
-        finish(Activity.RESULT_OK, report)
-    }
-
-    private fun runIntakeBudgets(report: Bundle) {
-        check(targetContext.packageName == "com.chainapsis.seal.e2e")
-        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
-        Files.deleteIfExists(root.resolve("vault/vault.bin"))
-        Files.deleteIfExists(root.resolve("vault/vault.expected"))
-        Files.deleteIfExists(root.resolve("key-marker"))
-        val manifestBytes = E2EIntakeBudgetInput.read(targetContext.assets, "manifest.json", 16 * 1024)
-        val manifest = JSONObject(manifestBytes.toString(Charsets.UTF_8))
-        check(manifest.getString("schema") == "seal.intake-budget-fixtures.v1")
-        val expectedReview = E2EIntakeBudgetInput.read(targetContext.assets, "expected-review.json", 16 * 1024)
-        check(sha256(expectedReview) == manifest.getString("expectedReviewSha256"))
-        val request = E2EIntakeBudgetInput.read(targetContext.assets, "request.cbor", 32 * 1024)
-        check(sha256(request) == manifest.getString("requestSha256") && request.size == 20783)
-        request.fill(0)
-        var activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
-        currentActivity = activity
-        waitForIdleSync()
-        stage = "intake budget public fixture restoration"
-        verifyAppNavigation(activity)
-        enterAndRestore(activity)
-        allow(activity)
-        awaitSharedSpendHome()
-        val evidenceCases = org.json.JSONArray()
-        val handles = mutableSetOf<String>()
-        E2EIntakeBudgetInput.failureIds.forEach { failureId ->
-            listOf(failureId, "$failureId-recovery").forEach { id ->
-                mainNow { activity.finish() }
-                await { activity.isDestroyed }
-                activity = startActivitySync(
-                    fixtureIntent(intakeBudgetScenario = id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                ) as E2EMainActivity
-                currentActivity = activity
-                waitForIdleSync()
-                awaitSharedSpendHome()
-                val input = checkNotNull(activity.intakeBudgetInput)
-                E2EVaultKeys.protectedReads.set(0)
-                mainNow { activity.testAuth.resetEvidence(); activity.appFaultCounters.reset() }
-                stage = "intake budget $id scan"
-                scrollFlutterToTop()
-                clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-                var reviewMatched = false
-                if (input.recovery) {
-                    awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review migration")
-                    val packet = checkNotNull(activity.sharedSpendReviewPacket)
-                    check(packet.size == SharedSpendBinding.BYTES + expectedReview.size)
-                    reviewMatched = packet.copyOfRange(SharedSpendBinding.BYTES, packet.size).contentEquals(expectedReview)
-                    check(reviewMatched)
-                    packet.fill(0)
-                    activity.sharedSpendReviewPacket = null
-                    check(uiAutomation.performGlobalAction(
-                        android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
-                    ))
-                    awaitSharedSpendHome()
-                } else {
-                    awaitFlutter("Return to your wallet app to prepare a new request.")
-                    clickFlutter(FlutterControlId.ACTION_CLOSE_REQUEST)
-                    awaitSharedSpendHome()
-                }
-                awaitAppFaultRetired(activity)
-                val runtime = activity.appFaultRuntimeDiagnostic()
-                check(runtime.getInt("requestOwnersAfter") == 0 && runtime.getInt("cameraOwnersAfter") == 0)
-                check(runtime.getInt("cameraStarts") == 1 && runtime.getInt("cameraStops") == 1)
-                check(runtime.getInt("deliveredFrames") == input.attempts)
-                check(runtime.getInt("reviewProtectedReads") == 0)
-                check(runtime.getInt("reviewNativeCalls") == if (input.recovery) 1 else 0)
-                check(runtime.getInt("signProtectedReads") == 0 && runtime.getInt("finishCalls") == 0)
-                check(runtime.getInt("renderCalls") == 0 && !runtime.getBoolean("responseRetained"))
-                check(!runtime.getBoolean("frameRetained") && !runtime.getBoolean("cleanupFault"))
-                check(activity.testAuth.snapshot().length() == 0)
-                val capture = checkNotNull(activity.intakeBudgetCapture).snapshot()
-                check(handles.add(capture.getString("ownerHandle")))
-                evidenceCases.put(capture.put("runtime", runtime)
-                    .put("resourceLimitCopyObserved", !input.recovery)
-                    .put("reviewMatchedExpected", reviewMatched)
-                    .put("authenticationEvents", activity.testAuth.snapshot().length()))
-            }
-        }
-        expectedReview.fill(0)
-        check(handles.size == 8)
-        report.putString("intakeBudgetEvidence", JSONObject()
-            .put("schema", "seal.android-intake-budget.v1")
-            .put("syntheticCustodyOnly", true).put("decodedFramesInjected", true)
-            .put("requestSha256", manifest.getString("requestSha256"))
-            .put("expectedReviewSha256", manifest.getString("expectedReviewSha256"))
-            .put("decodedAsciiBoundary", "direct-native-jni-length-guard")
-            .put("cases", evidenceCases).toString())
-        finish(Activity.RESULT_OK, report)
-    }
 
     private fun runSourcePartBoundary(report: Bundle) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
@@ -2012,7 +1757,6 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         error("Real OS camera permission denial control unavailable")
     }
-
 
 
     private fun runPublicDiceDraft(report: Bundle) {
@@ -3961,244 +3705,6 @@ class RecoveryInstrumentation : Instrumentation() {
         finish(Activity.RESULT_OK, report)
     }
 
-    private fun runSharedSpendPath(report: Bundle) {
-        check(targetContext.packageName == "com.chainapsis.seal.e2e")
-        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
-        Files.deleteIfExists(root.resolve("vault/vault.bin"))
-        Files.deleteIfExists(root.resolve("vault/vault.expected"))
-        Files.deleteIfExists(root.resolve("key-marker"))
-        var activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
-        currentActivity = activity
-        waitForIdleSync()
-
-        stage = "shared-spend public fixture restoration"
-        verifyAppNavigation(activity)
-        enterAndRestore(activity)
-        allow(activity)
-        awaitSharedSpendHome()
-        nativeProducerProfile?.let { verifyNativeProducerPairing(activity, it) }
-        val corpusSourceIdentity = nativeCorpusCase?.let { verifyNativeCorpusPairing(activity, it) }
-        val immediateSourceIdentity = nativeImmediateCase?.let {
-            verifyNativeImmediatePairing(activity, it)
-        }
-        E2EVaultKeys.protectedReads.set(0)
-        mainNow {
-            activity.appFaultCounters.reset()
-            activity.testAuth.resetEvidence()
-        }
-        val viewingStatusBeforeScan = NativeBridge.viewingStatus()
-        check(viewingStatusBeforeScan == 0) { "Process viewing identity is not ready before request scan" }
-        val noNativeFixture = nativeProducerProfile == null && nativeCorpusCase == null &&
-            nativeImmediateCase == null
-        var ordinaryFailureAuthentication: org.json.JSONArray? = null
-        var ordinaryFailureProtectedReads: Int? = null
-
-        if (noNativeFixture) {
-            stage = "shared-spend denied post-approval authentication"
-            scrollFlutterToTop()
-            clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-            awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review payment")
-            var diagnostic = activity.sharedSpendRuntimeDiagnostic()
-            check(diagnostic.getInt("authenticationPresented") == 0)
-            check(diagnostic.getInt("protectedReads") == 0)
-            activateFlutterAssistive(FlutterControlId.REVIEW_APPROVE)
-            await { activity.testAuth.overlay?.isShown == true }
-            deny(activity)
-            awaitFlutter("Signing was not approved. Scan a new request when you are ready.")
-            clickFlutter(FlutterControlId.ACTION_RETRY)
-
-            stage = "shared-spend post-approval background cancellation and late callback"
-            awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review payment")
-            diagnostic = activity.sharedSpendRuntimeDiagnostic()
-            check(diagnostic.getInt("authenticationPresented") == 1)
-            check(diagnostic.getInt("protectedReads") == 1)
-            activateFlutterAssistive(FlutterControlId.REVIEW_APPROVE)
-            await { activity.testAuth.overlay?.isShown == true }
-            allow(activity)
-            check(uiAutomation.performGlobalAction(
-                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME,
-            ))
-            Thread.sleep(2200)
-            targetContext.startActivity(fixtureIntent().addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
-            ))
-            await { activity.hasWindowFocus() }
-            awaitSharedSpendHome()
-            Thread.sleep(1800)
-            ordinaryFailureAuthentication = activity.testAuth.snapshot()
-            ordinaryFailureProtectedReads = E2EVaultKeys.protectedReads.get()
-            check(ordinaryFailureProtectedReads == 2)
-            mainNow {
-                activity.appFaultCounters.reset()
-                activity.testAuth.resetEvidence()
-            }
-            E2EVaultKeys.protectedReads.set(0)
-        }
-
-        stage = "shared-spend schema-2 review"
-        scrollFlutterToTop()
-        clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-        val reviewTitle = when {
-            nativeImmediateCase != null -> "Review migration"
-            else -> "Review payment"
-        }
-        awaitFlutterScreenText(FlutterScreenId.REVIEW, reviewTitle)
-        val reviewLabels = when {
-            nativeProducerProfile != null ->
-                listOf("Tx fee", "Signing with", "Account 0 · Zcash testnet")
-            nativeCorpusCase != null || nativeImmediateCase != null -> emptyList()
-            else -> listOf(
-                "From Account 0, spending from 0.01 ZEC, input pool Ironwood",
-                "To recipient, 0.002 ZEC",
-                fullAddressLabel("utest1synx0adsrnsph3m9rtxkv5tqlllcncaddn7nkutp0u360r0m0t8w5ehzgqhe4z3ys67aqnzkxrx0hsg7zggy3z2w73qvuy05rukd64gj"),
-                "Network fee, 0.0001 ZEC",
-                "Signing with", "Account 0 · Zcash testnet",
-                "Total leaving Account 0", "0.0021 ZEC",
-            )
-        }
-        scrollFlutterToTop()
-        for (label in reviewLabels) revealFlutter(label)
-        if (noNativeFixture) {
-            revealFlutter("Transaction details")
-            clickFlutter(FlutterControlId.REVIEW_TRANSACTION_DETAILS)
-            revealFlutter("Back to you, 0.0079 ZEC")
-            revealFlutter("Change pool, Ironwood")
-            revealFlutter(fullAddressLabel("utest1ha8pvk7kvp75ucl8skheqsvka4wjzdhx9dz2qtmg4qu66lsh77eugyqp5pxqvv6z0ed77qfel0jld456znzktzz2lsqrk2thwya3rkg3"))
-            clickFlutter(FlutterControlId.ACTION_CLOSE)
-        }
-        val reviewPacket = activity.sharedSpendReviewPacket ?: error("Missing native shared-spend review")
-        check(reviewPacket.size > SharedSpendBinding.BYTES)
-        val corpusVisibility = nativeCorpusCase?.let { case ->
-            verifyNativeCorpusReviewVisibility(
-                "native-producer-roundtrip", case, case.substringBefore('-'), reviewPacket,
-            )
-        }
-        val immediateVisibility = nativeImmediateCase?.let { case ->
-            verifyNativeCorpusReviewVisibility(
-                "native-immediate-producer", case, nativeImmediateNetwork(case), reviewPacket,
-                immediateMigration = true,
-            )
-        }
-        val beforeSlide = activity.sharedSpendRuntimeDiagnostic()
-        if (noNativeFixture) {
-            check(beforeSlide.getInt("authenticationPresented") == 0)
-            check(beforeSlide.getInt("authenticationResolved") == 0)
-            check(beforeSlide.getInt("protectedReads") == 0)
-            check(activity.appFaultCounters.reviewNativeCalls.get() == 1)
-            check(activity.appFaultCounters.reviewProtectedReads.get() == 0)
-        }
-
-        stage = "shared-spend assistive approval and fresh signing authentication"
-        activateFlutterAssistive(FlutterControlId.REVIEW_APPROVE)
-        allow(activity)
-        awaitFlutterScreenText(FlutterScreenId.RESPONSE, "Show to your wallet app")
-        val afterSign = activity.sharedSpendRuntimeDiagnostic()
-        if (noNativeFixture) {
-            check(afterSign.getInt("authenticationPresented") == 1)
-            check(afterSign.getInt("authenticationResolved") == 1)
-            check(afterSign.getInt("protectedReads") == 1)
-            check(activity.appFaultCounters.reviewProtectedReads.get() == 0)
-            check(activity.appFaultCounters.signProtectedReads.get() == 1)
-            check(activity.appFaultCounters.finishCalls.get() == 1)
-        }
-        if (nativeImmediateCase != null) {
-            val targetAmount = nativeImmediateTargetAmount(reviewPacket)
-            revealFlutter("Amount")
-            revealFlutter("${formatZat(targetAmount)} ZEC")
-            revealFlutter("To")
-            revealFlutter("This account")
-            revealFlutter("Details")
-        }
-        val response = activity.sharedSpendResponse ?: error("Missing native shared-spend response")
-        check(response.size in 1..(if (nativeImmediateCase == null) 1536 else 64 * 1024))
-        var matrices: JSONObject? = null
-        mainNow { matrices = activity.sharedSpendFrameSnapshot() }
-        val responseMatrices = matrices ?: error("Missing shared-spend response matrices")
-        completeResponseToUsableHome()
-        awaitSharedSpendHome()
-        val closedRuntime = activity.sharedSpendRuntimeDiagnostic()
-        check(closedRuntime.getInt("ownerCount") == 0)
-        check(!closedRuntime.getBoolean("cleanupFault"))
-
-        val evidence = JSONObject()
-            .put("schema", if (noNativeFixture) {
-                "seal.android-shared-spend-e2e.v2"
-            } else if (nativeProducerProfile != null) {
-                "seal.android-native-producer-spend-e2e.v1"
-            } else if (nativeCorpusCase != null) {
-                "seal.android-native-corpus-spend-e2e.v1"
-            } else "seal.android-native-immediate-spend-e2e.v1")
-            .put("syntheticOnly", if (noNativeFixture) true else org.json.JSONArray(
-                listOf("vault custody", "authentication", "decoded camera frames"),
-            ))
-            .put("captures", activity.requestCaptures.snapshot())
-            .put("cameraStops", activity.sharedSpendStops.snapshot())
-            .put("authenticationEvents", activity.testAuth.snapshot())
-            .put("protectedReads", E2EVaultKeys.protectedReads.get())
-            .put("reviewPacketHex", hex(reviewPacket))
-            .put("responseHex", hex(response))
-            .put("responseMatrices", responseMatrices)
-            .put("assistiveApproval", true)
-        if (nativeProducerProfile != null) {
-            evidence
-                .put("profile", nativeProducerProfile)
-                .put("responseHiddenOwnerCount", closedRuntime.getInt("ownerCount"))
-                .put("proofAndFinalTransaction", "pending-proven-pczt-and-final-transaction")
-        }
-        if (nativeCorpusCase != null) {
-            evidence
-                .put("case", nativeCorpusCase)
-                .put("network", nativeCorpusCase!!.substringBefore('-'))
-                .put("source", checkNotNull(corpusSourceIdentity))
-                .put("reviewVisibility", checkNotNull(corpusVisibility))
-                .put("responseHiddenOwnerCount", closedRuntime.getInt("ownerCount"))
-                .put("returnedHome", true)
-                .put("oneUseOwnerRetired", true)
-                .put("responsePixelEvidence", "native-matrix-snapshot-no-screenshot-decode")
-                .put("proofAndFinalTransaction", "not-verified-by-app-lane")
-        }
-        if (nativeImmediateCase != null) {
-            evidence
-                .put("syntheticOnly", org.json.JSONArray(listOf(
-                    "vault custody", "authentication", "decoded camera frames",
-                    "camera permission pre-grant",
-                )))
-                .put("case", nativeImmediateCase)
-                .put("network", nativeImmediateNetwork(nativeImmediateCase!!))
-                .put("source", checkNotNull(immediateSourceIdentity))
-                .put("reviewVisibility", checkNotNull(immediateVisibility))
-                .put("responseHiddenOwnerCount", closedRuntime.getInt("ownerCount"))
-                .put("returnedHome", true)
-                .put("oneUseOwnerRetired", true)
-                .put("responsePixelEvidence", "native-matrix-snapshot-no-screenshot-decode")
-                .put("proofAndFinalTransaction", "not-verified-by-app-lane")
-                .put("allNoteSelectionAuthenticated", false)
-        }
-        if (noNativeFixture) {
-            evidence
-                .put("viewingStatusBeforeScan", viewingStatusBeforeScan)
-                .put("beforeSlide", JSONObject()
-                    .put("authenticationPresented", beforeSlide.getInt("authenticationPresented"))
-                    .put("authenticationResolved", beforeSlide.getInt("authenticationResolved"))
-                    .put("protectedReads", beforeSlide.getInt("protectedReads"))
-                    .put("reviewNativeCalls", activity.appFaultCounters.reviewNativeCalls.get())
-                    .put("reviewPacketPresent", true))
-                .put("afterSign", JSONObject()
-                    .put("authenticationPresented", afterSign.getInt("authenticationPresented"))
-                    .put("authenticationResolved", afterSign.getInt("authenticationResolved"))
-                    .put("protectedReads", afterSign.getInt("protectedReads"))
-                    .put("reviewProtectedReads", activity.appFaultCounters.reviewProtectedReads.get())
-                    .put("signProtectedReads", activity.appFaultCounters.signProtectedReads.get())
-                    .put("finishCalls", activity.appFaultCounters.finishCalls.get())
-                    .put("responsePresent", afterSign.getBoolean("responsePresent")))
-                .put("failureAuthenticationEvents", checkNotNull(ordinaryFailureAuthentication))
-                .put("failureProtectedReads", checkNotNull(ordinaryFailureProtectedReads))
-        }
-        reviewPacket.fill(0); activity.sharedSpendReviewPacket = null
-        response.fill(0); activity.sharedSpendResponse = null
-        report.putString("sharedSpendEvidence", evidence.toString())
-        finish(Activity.RESULT_OK, report)
-    }
 
     private fun runColdEntryPath(report: Bundle) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
@@ -4931,195 +4437,6 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
-    private fun runCurrentPaired(
-        namespace: String,
-        profile: String,
-        immediateNoteCount: Int?,
-        report: Bundle,
-    ) {
-        check(targetContext.packageName == "com.chainapsis.seal.e2e")
-        val contract = CurrentPairedSigningContract.open(
-            targetContext.filesDir.toPath(),
-            namespace,
-            profile,
-            immediateNoteCount,
-        )
-        contract.reset()
-        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
-        Files.deleteIfExists(root.resolve("vault/vault.bin"))
-        Files.deleteIfExists(root.resolve("vault/vault.expected"))
-        Files.deleteIfExists(root.resolve("key-marker"))
-        val activity = startActivitySync(
-            fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        ) as E2EMainActivity
-        currentActivity = activity
-        waitForIdleSync()
-
-        stage = "current paired fixture restoration"
-        verifyAppNavigation(activity)
-        enterAndRestore(activity)
-        allow(activity)
-        awaitSharedSpendHome()
-        E2EVaultKeys.protectedReads.set(0)
-        mainNow { activity.testAuth.resetEvidence() }
-
-        stage = "current paired authenticated account display"
-        scrollFlutterToTop()
-        clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutter("Connect Vizor Wallet")
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.overlay?.isShown != true)
-        awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Vault QR Code")
-        val pairing = activity.pairingContextExport?.copyOf()
-            ?: error("Missing current paired account context")
-        val pairingSha256 = CurrentPairedSigningContract.sha256(pairing)
-        val pairingReady = try {
-            contract.publishPairing(pairing)
-        } finally {
-            pairing.fill(0)
-        }
-        mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
-        try {
-            awaitTwoAppFile(120_000, contract::pairingConsumedExists)
-            contract.readPairingConsumed(pairingReady, pairingSha256)
-        } finally {
-            mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
-            activity.pairingContextExport?.fill(0)
-            activity.pairingContextExport = null
-        }
-        clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
-        awaitSharedSpendHome()
-        E2EVaultKeys.protectedReads.set(0)
-        mainNow {
-            activity.appFaultCounters.reset()
-            activity.testAuth.resetEvidence()
-        }
-        val viewingStatusBeforeScan = NativeBridge.viewingStatus()
-        check(viewingStatusBeforeScan == 0) { "Process viewing identity is not ready before request scan" }
-
-        stage = "current paired dynamic request"
-        awaitTwoAppFile(120_000, contract::requestExists)
-        val request = contract.readRequest(pairingReady)
-        try {
-            activity.twoAppRequestFrames = request.frames
-            scrollFlutterToTop()
-            clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-            allow(activity)
-            awaitFlutter(if (profile == "immediate") "Review migration" else "Review payment")
-            val beforeSlide = activity.sharedSpendRuntimeDiagnostic()
-            check(beforeSlide.getInt("authenticationPresented") == 0)
-            check(beforeSlide.getInt("authenticationResolved") == 0)
-            check(beforeSlide.getInt("protectedReads") == 0)
-            check(activity.appFaultCounters.reviewNativeCalls.get() == 1)
-            val reviewPacket = activity.sharedSpendReviewPacket
-                ?: error("Missing current paired native review")
-            check(reviewPacket.size == SharedSpendBinding.BYTES + request.nativeReview.size)
-            val actualReview = reviewPacket.copyOfRange(SharedSpendBinding.BYTES, reviewPacket.size)
-            try {
-                check(actualReview.contentEquals(request.nativeReview)) {
-                    "Current paired native review differs from the SDK oracle"
-                }
-            } finally {
-                actualReview.fill(0)
-            }
-            try {
-                verifyCurrentPairedDisclosure(
-                    JSONObject(request.nativeReview.toString(Charsets.UTF_8)),
-                    profile,
-                    immediateNoteCount,
-                    report,
-                )
-            } catch (error: Throwable) {
-                val failedStage = stage
-                try {
-                    mainNow {
-                        check(
-                            descendants(activity.window.decorView).none {
-                                it is AndroidRecoveryOverlay || it is AndroidPhraseOverlay
-                            },
-                        ) { "Refusing to capture a protected native overlay" }
-                    }
-                    sendSharedSpendFailureDiagnostic(activity, failedStage, error)
-                } catch (diagnosticError: Throwable) {
-                    error.addSuppressed(diagnosticError)
-                }
-                throw error
-            }
-            contract.publishReviewReady(request, CurrentPairedSigningContract.sha256(request.nativeReview))
-
-            stage = "current paired protected signing"
-            activateFlutterAssistive(FlutterControlId.REVIEW_APPROVE)
-            allow(activity)
-            awaitFlutterScreenText(FlutterScreenId.RESPONSE, "Show to your wallet app")
-            val afterSign = activity.sharedSpendRuntimeDiagnostic()
-            check(afterSign.getInt("authenticationPresented") == 1)
-            check(afterSign.getInt("authenticationResolved") == 1)
-            check(afterSign.getInt("protectedReads") == 1)
-            check(activity.appFaultCounters.reviewProtectedReads.get() == 0)
-            check(activity.appFaultCounters.signProtectedReads.get() == 1)
-            check(activity.appFaultCounters.finishCalls.get() == 1)
-            val response = activity.sharedSpendResponse?.copyOf()
-                ?: error("Missing current paired native response")
-            val responseSha256 = CurrentPairedSigningContract.sha256(response)
-            val responseReady = try {
-                contract.publishResponse(response, request)
-            } finally {
-                response.fill(0)
-                activity.sharedSpendResponse?.fill(0)
-                activity.sharedSpendResponse = null
-            }
-            mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
-            try {
-                awaitTwoAppFile(120_000, contract::responseConsumedExists)
-                contract.readResponseConsumed(responseReady, request.requestSha256, responseSha256)
-            } finally {
-                mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
-            }
-            completeResponseToUsableHome()
-            awaitSharedSpendHome()
-            val closed = activity.sharedSpendRuntimeDiagnostic()
-            check(closed.getInt("ownerCount") == 0 && !closed.getBoolean("cleanupFault"))
-            val viewingEvidence = JSONObject()
-                .put("schema", "seal.android-current-paired-viewing.v1")
-                .put("viewingStatusBeforeScan", viewingStatusBeforeScan)
-                .put("beforeSlide", JSONObject()
-                    .put("authenticationPresented", beforeSlide.getInt("authenticationPresented"))
-                    .put("authenticationResolved", beforeSlide.getInt("authenticationResolved"))
-                    .put("protectedReads", beforeSlide.getInt("protectedReads"))
-                    .put("reviewNativeCalls", activity.appFaultCounters.reviewNativeCalls.get())
-                    .put("reviewPacketPresent", true))
-                .put("afterSign", JSONObject()
-                    .put("authenticationPresented", afterSign.getInt("authenticationPresented"))
-                    .put("authenticationResolved", afterSign.getInt("authenticationResolved"))
-                    .put("protectedReads", afterSign.getInt("protectedReads"))
-                    .put("reviewProtectedReads", activity.appFaultCounters.reviewProtectedReads.get())
-                    .put("signProtectedReads", activity.appFaultCounters.signProtectedReads.get())
-                    .put("finishCalls", activity.appFaultCounters.finishCalls.get())
-                    .put("responsePresent", afterSign.getBoolean("responsePresent")))
-                .put("authenticationEvents", activity.testAuth.snapshot())
-                .put("terminalOwnerCount", closed.getInt("ownerCount"))
-                .put("terminalCleanupFault", closed.getBoolean("cleanupFault"))
-            report.putString("currentPairedViewingEvidence", viewingEvidence.toString())
-            contract.publishComplete(request.requestSha256, responseSha256)
-            report.putString("currentPairedNamespace", namespace)
-            report.putString("currentPairedProfile", profile)
-            if (immediateNoteCount != null) {
-                report.putInt("currentPairedImmediateNoteCount", immediateNoteCount)
-            }
-            report.putString("currentPairedPairingSha256", pairingSha256)
-            report.putString("currentPairedRequestSha256", request.requestSha256)
-            report.putString("currentPairedResponseSha256", responseSha256)
-            report.putBoolean("currentPairedReturnedHome", true)
-            finish(Activity.RESULT_OK, report)
-        } finally {
-            request.nativeReview.fill(0)
-            activity.sharedSpendReviewPacket?.fill(0)
-            activity.sharedSpendReviewPacket = null
-            activity.sharedSpendResponse?.fill(0)
-            activity.sharedSpendResponse = null
-            activity.twoAppRequestFrames = null
-        }
-    }
 
     private fun verifyCurrentPairedDisclosure(
         review: JSONObject,
@@ -5504,113 +4821,6 @@ class RecoveryInstrumentation : Instrumentation() {
         else -> error("Unknown native Immediate network")
     }
 
-    private fun verifyNativeCorpusReviewVisibility(
-        assetRoot: String,
-        case: String,
-        network: String,
-        reviewPacket: ByteArray,
-        immediateMigration: Boolean = false,
-    ): JSONObject {
-        check(reviewPacket.size in (SharedSpendBinding.BYTES + 2)..(SharedSpendBinding.BYTES + 128 * 1024))
-        val reviewBytes = reviewPacket.copyOfRange(SharedSpendBinding.BYTES, reviewPacket.size)
-        val expectedBytes = targetContext.assets.open(
-            "$assetRoot/$case/expected-review.json",
-        ).use { it.readBytes() }
-        check(reviewBytes.contentEquals(expectedBytes)) {
-            "Native review JSON differs from the immutable host fixture"
-        }
-        val review = JSONObject(reviewBytes.toString(Charsets.UTF_8))
-        reviewBytes.fill(0)
-        val expectedKeys = setOf(
-            "account_commitment", "action_counts", "consensus_branch_id",
-            "conventional_fee_zat", "effect_hash", "expiry_height", "external_debit_zat",
-            "external_payment_zat", "fee_above_standard", "fee_overpay_zat", "fee_zat", "inputs", "network",
-            "outputs", "pool_balances", "request_digest", "request_id", "required_signatures",
-            "resource_usage", "review_hash", "schema_version", "scope", "shielded_sighash",
-            "transaction_version",
-        )
-        check(review.keys().asSequence().toSet() == expectedKeys)
-        check(review.get("fee_above_standard") is Boolean)
-        check(review.getString("network") == network)
-
-        val outputs = review.getJSONArray("outputs")
-        val payments = mutableListOf<JSONObject>()
-        val internal = mutableListOf<JSONObject>()
-        repeat(outputs.length()) { index ->
-            val output = outputs.getJSONObject(index)
-            when (output.getString("role")) {
-                "external_payment", "owned_external_payment" -> payments.add(output)
-                "owned_internal" -> internal.add(output)
-                else -> error("Unknown schema-2 output role")
-            }
-        }
-        check(payments.sumOf { it.getLong("amount_zat") } == review.getLong("external_payment_zat"))
-        check(
-            payments.filter { it.getString("role") == "external_payment" }
-                .sumOf { it.getLong("amount_zat") } + review.getLong("fee_zat") ==
-                review.getLong("external_debit_zat"),
-        )
-        val requiredInputs = review.getJSONArray("inputs").let { inputs ->
-            (0 until inputs.length()).map { inputs.getJSONObject(it) }.filter {
-                it.getString("authorization") == "required"
-            }
-        }
-        val selectedInputZat = requiredInputs.sumOf { it.getLong("value_zat") }
-        val balances = review.getJSONArray("pool_balances")
-        val sourcePools = (0 until balances.length()).map { balances.getJSONObject(it) }
-            .filter { it.getLong("input_zat") != 0L }
-            .joinToString(", ") { poolLabel(it.getString("pool")) }
-        check(sourcePools.isNotEmpty())
-        val sourceFact = "From Account 0, spending from ${formatZat(selectedInputZat)} ZEC, input pool $sourcePools"
-        revealFlutter(sourceFact)
-        if (immediateMigration) check(payments.isEmpty() && internal.size == 1)
-        payments.forEachIndexed { index, output ->
-            val title = if (payments.size == 1) "To recipient" else "Recipient ${index + 1} of ${payments.size}"
-            revealFlutter("$title, ${formatZat(output.getLong("amount_zat"))} ZEC")
-            revealFlutter("Recipient pool, ${poolLabel(output.getString("pool"))}")
-            revealFlutter(fullAddressLabel(output.getString("address")))
-            if (output.getString("role") == "owned_external_payment") revealFlutter("This address belongs to Account 0")
-            check(output.getString("memo_kind") == "empty")
-            revealFlutter("Message, Empty memo")
-        }
-        revealFlutter("Network fee, ${formatZat(review.getLong("fee_zat"))} ZEC")
-        if (internal.isEmpty()) revealFlutter("Back to you\n0 ZEC")
-        revealFlutter("Total leaving Account 0\n${formatZat(review.getLong("external_debit_zat"))} ZEC")
-        revealFlutter("Signing with\nAccount 0 · Zcash ${review.getString("network")}")
-        val expiryFact = "Expires at block\n${review.getLong("expiry_height")}"
-        check(flutterNode(expiryFact)?.isVisibleToUser != true)
-        revealFlutter("Transaction details")
-        clickFlutter(FlutterControlId.REVIEW_TRANSACTION_DETAILS)
-        internal.forEach { output ->
-            revealFlutter("Back to you, ${formatZat(output.getLong("amount_zat"))} ZEC")
-            revealFlutter("Change pool, ${poolLabel(output.getString("pool"))}")
-            revealFlutter(fullAddressLabel(output.getString("address")))
-        }
-        repeat(outputs.length()) { index ->
-            val output = outputs.getJSONObject(index)
-            check(output.getString("memo_kind") == "empty")
-            val memoHex = output.getString("memo_hex")
-            check(memoHex.length == 1024 && memoHex.matches(Regex("[0-9a-f]+")))
-            revealFlutter("Raw memo bytes, $memoHex")
-        }
-        revealFlutter(expiryFact)
-        clickFlutter(FlutterControlId.ACTION_CLOSE)
-        check(flutterNode(expiryFact)?.isVisibleToUser != true)
-        scrollFlutterToTop()
-        revealFlutter(sourceFact)
-
-        return JSONObject()
-            .put("expectedReviewSha256", sha256(expectedBytes))
-            .put("fieldCount", expectedKeys.size)
-            .put("paymentCount", payments.size)
-            .put("internalOutputCount", internal.size)
-            .put("paymentAddresses", org.json.JSONArray(payments.map { it.getString("address") }))
-            .put("ownedExternalAddresses", org.json.JSONArray(payments.filter {
-                it.getString("role") == "owned_external_payment"
-            }.map { it.getString("address") }))
-            .put("internalAddresses", org.json.JSONArray(internal.map { it.getString("address") }))
-            .put("noChangeReturned", internal.isEmpty())
-    }
 
     private fun accessibilityDescendants(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
         val result = mutableListOf<AccessibilityNodeInfo>()
@@ -5633,18 +4843,6 @@ class RecoveryInstrumentation : Instrumentation() {
         return node.isVisibleToUser && !bounds.isEmpty
     }
 
-    private fun nativeImmediateTargetAmount(reviewPacket: ByteArray): Long {
-        check(reviewPacket.size > SharedSpendBinding.BYTES)
-        val review = JSONObject(
-            reviewPacket.copyOfRange(SharedSpendBinding.BYTES, reviewPacket.size).toString(Charsets.UTF_8),
-        )
-        val outputs = review.getJSONArray("outputs")
-        val targets = (0 until outputs.length()).map { outputs.getJSONObject(it) }.filter {
-            it.getString("role") == "owned_internal" && it.getString("pool") == "ironwood"
-        }
-        check(targets.size == 1 && targets.single().getLong("amount_zat") > 0)
-        return targets.single().getLong("amount_zat")
-    }
 
     private fun formatZat(value: Long): String {
         check(value >= 0)
@@ -6133,87 +5331,36 @@ class RecoveryInstrumentation : Instrumentation() {
         error("Two-app file deadline exceeded")
     }
 
-    private fun verifyProtectedScanTransfer(activity: E2EMainActivity, account: ByteArray) {
-        fun adopted(): ByteArray {
-            val reads = E2EVaultKeys.protectedReads.get()
-            val authentication = activity.testAuth.snapshot().toString()
-            var result: Result<AndroidQrLifetimeLease?>? = null
-            mainNow { activity.nativeVault.beginReviewScan { result = it } }
-            await { result != null }
-            check(activity.testAuth.overlay?.isShown != true)
-            check(activity.testAuth.snapshot().toString() == authentication)
-            check(E2EVaultKeys.protectedReads.get() == reads)
-            val borrowed = result!!.getOrThrow()!!.also {
-                check(it.lifetime == AndroidQrLifetime.Untimed)
-            }.lease
-            check(borrowed.size == 32 && borrowed.any { it != 0.toByte() })
-            val handle = borrowed.copyOf()
-            var transferred: Result<Unit>? = null
-            mainNow { activity.nativeVault.transferReviewScan(handle) { transferred = it } }
-            await { transferred != null && !activity.nativeVault.isBusy }
-            transferred!!.getOrThrow()
-            check(borrowed.all { it == 0.toByte() })
-            check(NativeBridge.nativeOperationStatus(handle) == 6)
-            return handle
-        }
-        fun requireOccupied() {
-            val command = JSONObject().put("op", "scanbegin").put("account", hex(account)).toString().encodeToByteArray()
-            val packet = NativeBridge.call(command)
-            try {
-                val result = JSONObject(packet.toString(Charsets.UTF_8))
-                check(!result.getBoolean("ok") && result.getString("error") == "session_pending")
-            } finally { command.fill(0); packet.fill(0) }
-        }
-        val first = adopted()
-        var second: ByteArray? = null
-        try {
-            requireOccupied()
-            check(NativeBridge.cancelNativeHandle(first) == 0)
-            second = adopted()
-            check(!first.contentEquals(second))
-            check(NativeBridge.cancelNativeHandle(first) == 2)
-            requireOccupied()
-            check(NativeBridge.cancelNativeHandle(second) == 0)
-        } finally { first.fill(0); second?.fill(0) }
-    }
 
     private fun verifyUndeliveredScanStarts(activity: E2EMainActivity, report: Bundle) {
-        for (review in listOf(true, false)) {
-            stage = "undelivered ${if (review) "review" else "address"} scan start"
-            val reads = E2EVaultKeys.protectedReads.get()
-            val authentication = activity.testAuth.snapshot().toString()
-            val callbacks = java.util.concurrent.atomic.AtomicInteger()
-            var handle: ByteArray? = null
-            val result = object : io.flutter.plugin.common.MethodChannel.Result {
-                override fun success(value: Any?) {
-                    handle = decodeHex((value as Map<*, *>)["handle"] as String)
-                    callbacks.incrementAndGet(); error("Synthetic undelivered start")
-                }
-                override fun error(code: String, message: String?, details: Any?) { error("Unexpected start failure: $code") }
-                override fun notImplemented() { error("Unexpected missing handler") }
+        stage = "undelivered address scan start"
+        val reads = E2EVaultKeys.protectedReads.get()
+        val authentication = activity.testAuth.snapshot().toString()
+        val callbacks = java.util.concurrent.atomic.AtomicInteger()
+        var handle: ByteArray? = null
+        val result = object : io.flutter.plugin.common.MethodChannel.Result {
+            override fun success(value: Any?) {
+                handle = decodeHex((value as Map<*, *>)["handle"] as String)
+                callbacks.incrementAndGet(); error("Synthetic undelivered start")
             }
-            mainNow {
-                if (review) activity.startReviewScan("67".repeat(32), result)
-                else activity.startAddressScan("68".repeat(32), result)
-            }
-            await { callbacks.get() == 1 && !activity.nativeVault.isBusy && !AndroidVaultStorageGate.process.hasForeignOwner(null) }
-            check(activity.testAuth.overlay?.isShown != true)
-            check(activity.testAuth.snapshot().toString() == authentication)
-            check(E2EVaultKeys.protectedReads.get() == reads)
-            mainNow {
-                check(!activity.nativeVault.hasCleanupFault)
-                check(NativeBridge.cancelNativeHandle(handle!!) in setOf(2, 5))
-                handle!!.fill(0)
-                AndroidVaultStorageGate.process.reserveRemoval().close()
-            }
+            override fun error(code: String, message: String?, details: Any?) { error("Unexpected start failure: $code") }
+            override fun notImplemented() { error("Unexpected missing handler") }
         }
-        report.putBoolean("undeliveredScanStartCleanup", true)
+        mainNow {
+            activity.startAddressScan("68".repeat(32), result)
+        }
+        await { callbacks.get() == 1 && !activity.nativeVault.isBusy && !AndroidVaultStorageGate.process.hasForeignOwner(null) }
+        check(activity.testAuth.overlay?.isShown != true)
+        check(activity.testAuth.snapshot().toString() == authentication)
+        check(E2EVaultKeys.protectedReads.get() == reads)
+        mainNow {
+            check(!activity.nativeVault.hasCleanupFault)
+            check(NativeBridge.cancelNativeHandle(handle!!) in setOf(2, 5))
+            handle!!.fill(0)
+            AndroidVaultStorageGate.process.reserveRemoval().close()
+        }
+        report.putBoolean("undeliveredAddressScanStartCleanup", true)
     }
-
-
-
-
-
 
 
     private fun launchFlutterCreation(activity: E2EMainActivity) {

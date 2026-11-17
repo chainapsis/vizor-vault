@@ -501,7 +501,7 @@ internal class E2EReviewQrView(
     }
     private var captureUse: AndroidVaultStorageGate.Use? = null
     private var startupDebt: ScanCaptureRecord.Debt? = null
-    private val capture = if (activity.intakeBudgetInput == null && activity.byteBoundaryInput == null && admission.purpose in setOf(CameraPurpose.REQUEST_REVIEW, CameraPurpose.SHARED_SPEND))
+    private val capture = if (activity.intakeBudgetInput == null && activity.byteBoundaryInput == null && admission.purpose == CameraPurpose.SHARED_SPEND)
         captures.begin(admission.handle) else -1
     private val addressInput = if (admission.purpose == CameraPurpose.RECEIVE_ADDRESS ||
         (admission.purpose == CameraPurpose.UNIFIED && activity.unifiedAddressFixture != null))
@@ -744,22 +744,9 @@ internal class E2EReviewQrView(
             response.fill(0)
             return
         }
-        val final = parsed.has("review")
-        if (final) {
-            check(index == sourceFrames.lastIndex && activity.completeCamera(consumer, response))
-            recordResponse(response, true)
-            val delivered = response.copyOf()
-            response.fill(0)
-            captureRecord.close { outcome ->
-                if (outcome.isSuccess) emitResult(delivered) else delivered.fill(0)
-            }
-            return
-        }
-        check(index < sourceFrames.lastIndex && parsed.getString("status") in setOf("incomplete", "duplicate"))
-        recordResponse(response, false)
+        // No flat review payload is a valid camera completion after retirement.
         response.fill(0)
-        if (admission.purpose == CameraPurpose.UNIFIED) submit(index + 1)
-        else emitProgressThenContinue(parsed.toString().encodeToByteArray(), index + 1)
+        error("Retired flat camera response reached the E2E adapter")
     }
 
     private fun emitProgressThenContinue(response: ByteArray, next: Int) {
