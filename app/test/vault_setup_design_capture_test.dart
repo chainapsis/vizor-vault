@@ -73,6 +73,7 @@ void main() {
         if (scene != 'loading') await app.refreshInventory();
         if (isSetup) {
           await app.begin();
+          app.continueSetupIntroduction();
           if (scene != 'preparation') {
             final assessment = app.inspectProtection();
             if (scene != 'protection-pending') await assessment;
@@ -112,12 +113,15 @@ void main() {
           expect(find.text('Opening your wallet…'), findsNothing);
           await tester.pump(const Duration(milliseconds: 100));
           expect(find.text('Opening your wallet…'), findsOneWidget);
+        } else if (scene == 'protection-pending') {
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
         } else {
           await tester.pumpAndSettle();
         }
         if (scene == 'protection-details' || scene == 'phrase-support') {
           final label = scene == 'protection-details'
-              ? 'Details'
+              ? 'See details'
               : 'Details for support';
           await tester.scrollUntilVisible(find.text(label), 200);
           await tester.pumpAndSettle();
@@ -170,6 +174,7 @@ void main() {
           expect(find.text('Secure chip'), findsNothing);
         }
         if (viewport.textScale == 1 &&
+            !isSetup &&
             scene != 'protection-details' &&
             scene != 'phrase-support') {
           for (final element in find.byType(Scrollable).evaluate()) {
@@ -189,10 +194,10 @@ void main() {
           viewport: viewport,
           primaryControls: [
             if (scene == 'preparation' || scene == 'protection-pending')
-              'Check device protection',
+              'Check my phone protection',
             if (scene == 'protection-android' || scene == 'protection-ios')
-              'Create wallet',
-            if (scene == 'protection-unsupported') 'Check protection again',
+              'Create Wallet',
+            if (scene == 'protection-unsupported') 'Check again',
             if (scene.startsWith('unlock-')) 'Unlock wallet',
             if (scene == 'device-guide' || scene == 'exposure-guide') 'Back',
             if (scene.startsWith('phrase-')) 'Slide to view words',

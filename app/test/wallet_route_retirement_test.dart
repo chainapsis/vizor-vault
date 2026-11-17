@@ -12,6 +12,7 @@ import 'package:vault/ui/account_name_editor.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/how_it_works_screen.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
@@ -162,7 +163,7 @@ void main() {
 
   for (final brightness in Brightness.values) {
     testWidgets(
-      'addition cover discards the former route and ACKs Prepare first frame $brightness',
+      'addition cover discards the former route and ACKs the introduction first frame $brightness',
       (tester) async {
         final rig = RetirementRig();
         addTearDown(rig.dispose);
@@ -191,7 +192,7 @@ void main() {
         expect(rig.vault.walletAdditions, 1);
         expect(find.byType(HomeScreen), findsNothing);
         expect(find.byType(SettingsScreen), findsNothing);
-        expect(find.byType(PreparationScreen), findsNothing);
+        expect(find.byType(HowItWorksScreen), findsNothing);
         expect(rig.app.recoveryPresentationCovered, isTrue);
         var rendered = false;
         unawaited(retired.rendered.then((value) => rendered = value));
@@ -201,7 +202,7 @@ void main() {
         await tester.pump();
         await starting;
         await tester.pump();
-        expect(find.byType(PreparationScreen), findsOneWidget);
+        expect(find.byType(HowItWorksScreen), findsOneWidget);
         expect(find.byType(HomeScreen), findsNothing);
         expect(await retired.rendered, isTrue);
         expect(rig.vault.authenticatedInspections, 1);

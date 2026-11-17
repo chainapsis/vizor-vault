@@ -99,7 +99,15 @@ void main() {
           );
           await tester.tap(vaultControl(VaultSemanticIds.setupRestore));
           await tester.pumpAndSettle();
-          if (scenario != 'gallery-preparation') {
+          expect(find.text('How Vizor Vault works'), findsOneWidget);
+          await tester.tap(find.text('Continue'));
+          await tester.pumpAndSettle();
+          if (scenario == 'gallery-restore-selection') {
+            await tester.tap(
+              vaultControl(VaultSemanticIds.setupCheckProtection),
+            );
+            await tester.pumpAndSettle();
+            await tester.tap(vaultControl(VaultSemanticIds.setupRestore));
             await tester.pumpAndSettle();
           }
           if (scenario == 'gallery-restore-selection') {

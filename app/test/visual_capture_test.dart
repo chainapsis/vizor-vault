@@ -1,3 +1,4 @@
+import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/data/qr_lifetime.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -60,6 +61,11 @@ Future<_ProductRig> _productRig(String scenario) async {
   await app.refreshInventory();
   if (scenario != 'protection' && scenario != 'storage-fault') {
     await app.runCapabilityProbe();
+  }
+  if (empty) {
+    await app.begin();
+    app.continueSetupIntroduction();
+    if (scenario != 'protection') await app.inspectProtection();
   }
   switch (scenario) {
     case 'account-consent':
@@ -192,11 +198,11 @@ void main() {
   );
 
   const productScenarios = {
-    'protection': ['Check device protection'],
-    'create': ['Create wallet'],
-    'restore': ['Restore wallet'],
+    'protection': ['Check again'],
+    'create': ['Create Wallet'],
+    'restore': ['Import Wallet'],
     'locked-home': ['Scan Request'],
-    'account-consent': ['Slide to show QR'],
+    'account-consent': ["I'm ready, show my QR code"],
     'account-reveal': ['Done'],
     'receive-verified': ['Hide and return home'],
     'security': ['Close QR screens automatically'],
@@ -210,7 +216,7 @@ void main() {
         tester,
       ) async {
         final primaryControls = switch ((entry.key, viewport.textScale)) {
-          ('account-consent', 2) => const ['Slide to show QR'],
+          ('account-consent', 2) => const ["I'm ready, show my QR code"],
           ('removal', 2) => const ['Slide to remove'],
           _ => entry.value,
         };
@@ -240,22 +246,26 @@ void main() {
           await _makeVisible(tester, 'Privacy');
         }
         if (entry.key == 'account-consent') {
+          expect(find.text(ScreenCopy.viewingAccessWarning), findsOneWidget);
+          await _makeVisible(tester, 'Details');
+          await tester.tap(find.text('Details'));
+          await tester.pumpAndSettle();
           for (final disclosure in [
-            'Sees every payment, amount and memo',
-            'Tracks public receiving and refund addresses',
-            'It can also create them for this account.',
-            'Can’t spend or sign',
-            'Recovery words and signing keys stay on this phone.',
+            ScreenCopy.viewingAccessPayments,
+            ScreenCopy.viewingAccessPublicAddresses,
+            ScreenCopy.viewingAccessCannotSpend,
           ]) {
             await _makeVisible(tester, disclosure);
-            expect(_text(disclosure).hitTestable(), findsOneWidget);
+            expect(find.text(disclosure).hitTestable(), findsOneWidget);
           }
+          await tester.tap(find.byTooltip('Close').last);
+          await tester.pumpAndSettle();
         }
         if (viewport.textScale == 2) {
           _expectActionPlacement(tester, primaryControls);
         }
         final fullSemanticLabel = switch (entry.key) {
-          'account-consent' => 'Slide to show QR',
+          'account-consent' => "I'm ready, show my QR code",
           'removal' => 'Slide to remove',
           _ => null,
         };

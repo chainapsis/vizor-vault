@@ -64,9 +64,9 @@ void main() {
         vaultControlDescendant<FilledButton>(VaultSemanticIds.setupCreate),
         findsOneWidget,
       );
-      expect(find.text('Create wallet'), findsOneWidget);
+      expect(find.text('Create Wallet'), findsOneWidget);
       expect(find.text('Create with physical dice'), findsNothing);
-      await tester.scrollUntilVisible(find.text('Other options'), 180);
+      await tester.scrollUntilVisible(find.text('Extra security options'), 180);
       await tester.pumpAndSettle();
       await tester.tap(vaultControl(VaultSemanticIds.setupOtherOptions));
       await tester.pumpAndSettle();
@@ -114,7 +114,7 @@ void main() {
         vaultControlDescendant<FilledButton>(VaultSemanticIds.setupRestore),
         findsOneWidget,
       );
-      expect(find.text('Restore wallet'), findsOneWidget);
+      expect(find.text('Import Wallet'), findsOneWidget);
       expect(
         find.text('Create with physical dice').hitTestable(),
         findsNothing,
@@ -130,7 +130,7 @@ void main() {
       configureCaptureViewport(tester, viewport);
       final key = GlobalKey();
       await pumpEntry(tester, viewport: viewport, captureKey: key);
-      await tester.scrollUntilVisible(find.text('Other options'), 120);
+      await tester.scrollUntilVisible(find.text('Extra security options'), 120);
       await tester.pumpAndSettle();
       await tester.tap(vaultControl(VaultSemanticIds.setupOtherOptions));
       await tester.pumpAndSettle();

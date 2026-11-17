@@ -16,7 +16,7 @@ import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/task_components.dart';
-import 'package:vault/ui/vault_components.dart';
+import 'package:vault/ui/action_dock.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 
 import 'account_service_test.dart' show fixture;
@@ -109,81 +109,57 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(find.byType(CheckboxListTile), findsNothing);
-        if (scene.endsWith('consent')) {
+        if (scene == 'account-consent') {
+          expect(find.text(ScreenCopy.connectVizorWallet), findsOneWidget);
+          expect(find.text(ScreenCopy.viewingAccessWarning), findsOneWidget);
+          expect(
+            find.text(ScreenCopy.readyShowMyQr).hitTestable(),
+            findsOneWidget,
+          );
+          expect(find.byType(SlideToApprove), findsNothing);
+          await tester.ensureVisible(find.text(ScreenCopy.details));
+          await tester.tap(find.text(ScreenCopy.details));
+          await tester.pumpAndSettle();
+          for (final label in [
+            ScreenCopy.viewingAccessPayments,
+            ScreenCopy.viewingAccessPublicAddresses,
+            ScreenCopy.viewingAccessCannotSpend,
+          ]) {
+            expect(find.text(label), findsOneWidget);
+          }
+          await tester.tap(find.byTooltip(ScreenCopy.close).last);
+          await tester.pumpAndSettle();
+        }
+        if (scene == 'phrase-consent') {
           final consent = tester.widget<RevealConsent>(
             find.byType(RevealConsent),
           );
           final warning = find.text(consent.warning);
           expect(warning, findsOneWidget);
-          if (scene == 'account-consent') {
-            final heading = find.text(ScreenCopy.connectWalletApp);
-            final facts = find.byKey(
-              const ValueKey('account-connection-facts'),
-            );
-            final capabilities = find.text(
-              ScreenCopy.viewingAccessCapabilities,
-            );
-            final details = find.text(ScreenCopy.howToConnect);
-            expect(heading, findsOneWidget);
-            expect(find.text('Share viewing access'), findsNothing);
-            expect(
-              tester.getRect(heading).bottom,
-              lessThan(tester.getRect(facts).top),
-            );
-            expect(
-              tester.getRect(facts).bottom,
-              lessThan(tester.getRect(capabilities).top),
-            );
-            for (final label in [
-              ScreenCopy.viewingAccessPayments,
-              ScreenCopy.viewingAccessPublicAddresses,
-              ScreenCopy.viewingAccessCannotSpend,
-            ]) {
-              expect(find.text(label), findsOneWidget);
-              expect(
-                tester.getRect(find.text(label)).bottom,
-                lessThan(tester.getRect(warning).top),
-              );
-            }
-            expect(
-              tester.getRect(warning).bottom,
-              lessThan(tester.getRect(details).top),
-            );
-            for (final scope in consent.scopeLabels) {
-              expect(
-                find.descendant(
-                  of: facts,
-                  matching: find.byWidgetPredicate(
-                    (widget) =>
-                        widget is VaultRequestFactRow && widget.value == scope,
-                  ),
-                ),
-                findsOneWidget,
-              );
-            }
+          final heading = find.text(ScreenCopy.recoveryWords);
+          expect(heading, findsOneWidget);
+          expect(
+            tester.getRect(heading).bottom,
+            lessThan(tester.getRect(warning).top),
+          );
+          expect(
+            tester.getRect(warning).bottom,
+            lessThan(tester.getRect(find.text(ScreenCopy.details)).top),
+          );
+          final usable = tester.getRect(find.byType(VaultShortStatusLayout));
+          final content = tester.getRect(
+            find.byKey(const ValueKey('reveal-consent-content')),
+          );
+          if (viewport.textScale == 1) {
+            expect(content.center.dy, closeTo(usable.center.dy, .1));
           } else {
-            final heading = find.text(ScreenCopy.recoveryWords);
-            expect(heading, findsOneWidget);
             expect(
-              tester.getRect(heading).bottom,
-              lessThan(tester.getRect(warning).top),
+              tester
+                  .state<ScrollableState>(find.byType(Scrollable))
+                  .position
+                  .maxScrollExtent,
+              greaterThan(0),
             );
-            expect(
-              tester.getRect(warning).bottom,
-              lessThan(tester.getRect(find.text(ScreenCopy.details)).top),
-            );
-            final usable = tester.getRect(find.byType(VaultShortStatusLayout));
-            final content = tester.getRect(
-              find.byKey(const ValueKey('reveal-consent-content')),
-            );
-            if (viewport.textScale == 1) {
-              expect(content.center.dy, closeTo(usable.center.dy, 0.1));
-            } else {
-              final scroll = tester.state<ScrollableState>(
-                find.byType(Scrollable),
-              );
-              expect(scroll.position.maxScrollExtent, greaterThan(0));
-            }
           }
           expect(find.byType(ReviewApprovalDock).hitTestable(), findsOneWidget);
         }
@@ -201,7 +177,7 @@ void main() {
           expect(plate.top, greaterThanOrEqualTo(scroll.top));
           expect(plate.bottom, lessThanOrEqualTo(scroll.bottom));
         }
-        if (viewport.textScale == 1) {
+        if (viewport.textScale == 1 && scene == 'phrase-consent') {
           for (final element in find.byType(Scrollable).evaluate()) {
             final state = (element as StatefulElement).state as ScrollableState;
             expect(
@@ -230,7 +206,7 @@ void main() {
             if (scene == 'phrase-consent')
               'Slide to view words'
             else if (scene == 'account-consent')
-              'Slide to show QR'
+              ScreenCopy.readyShowMyQr
             else
               ScreenCopy.done,
           ],
@@ -241,14 +217,17 @@ void main() {
           },
         );
         if (viewport.textScale == 2 && scene.endsWith('consent')) {
-          final dock = tester.getRect(find.byType(ReviewApprovalDock));
-          final warning = tester
-              .widget<RevealConsent>(find.byType(RevealConsent))
-              .warning;
-          await tester.scrollUntilVisible(find.text(warning), 200);
+          final dockFinder = scene == 'phrase-consent'
+              ? find.byType(ReviewApprovalDock)
+              : find.byType(VaultActionDock);
+          final dock = tester.getRect(dockFinder);
+          final warning = scene == 'phrase-consent'
+              ? tester.widget<RevealConsent>(find.byType(RevealConsent)).warning
+              : ScreenCopy.viewingAccessWarning;
+          await tester.ensureVisible(find.text(warning));
           await tester.pumpAndSettle();
           expect(find.text(warning).hitTestable(), findsOneWidget);
-          expect(tester.getRect(find.byType(ReviewApprovalDock)), dock);
+          expect(tester.getRect(dockFinder), dock);
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,
@@ -257,7 +236,7 @@ void main() {
             primaryControls: [
               scene == 'phrase-consent'
                   ? 'Slide to view words'
-                  : 'Slide to show QR',
+                  : ScreenCopy.readyShowMyQr,
             ],
           );
         }

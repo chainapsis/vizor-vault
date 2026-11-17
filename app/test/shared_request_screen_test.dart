@@ -1027,9 +1027,21 @@ void main() {
         expect(find.text(ScreenCopy.scanNewRequest), findsNothing);
         expect(controller.responseFailureCode, code);
         expect(find.text(ScreenCopy.failureCode(code)), findsNothing);
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.reviewSupportDetails),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
-        await _pumpFrames(tester);
-        expect(find.text(ScreenCopy.failureCode(code)), findsOneWidget);
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text(ScreenCopy.failureCode(code)),
+          120,
+          scrollable: find.byType(Scrollable).last,
+        );
+        expect(
+          find.text(ScreenCopy.failureCode(code)).hitTestable(),
+          findsOneWidget,
+        );
         expect(
           find.textContaining('Update Vizor Vault'),
           code == 'unsupported_request' || code == 'unsupported_version'
@@ -1373,9 +1385,10 @@ void main() {
       expect(tester.getSize(button), const Size(44, 44));
       final title = find.text(ScreenCopy.scanRequest);
       final style = DefaultTextStyle.of(tester.element(title)).style;
-      expect(style.fontFamily, 'Young Serif');
-      expect(style.fontSize, 24);
-      expect(style.height, closeTo(28 / 24, .001));
+      expect(style.fontFamily, 'Geist');
+      expect(style.fontSize, 18);
+      expect(style.fontWeight, FontWeight.w600);
+      expect(style.height, closeTo(26 / 18, .001));
       expect(
         vaultControl(VaultSemanticIds.actionCloseRequest).hitTestable(),
         findsOneWidget,

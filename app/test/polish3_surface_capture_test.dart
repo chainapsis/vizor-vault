@@ -143,7 +143,12 @@ void main() {
     });
 
     for (final (scene, fullLabel, compactLabel, cancelLabel) in const [
-      ('account-consent', 'Slide to show QR', 'Show QR', 'Close account QR'),
+      (
+        'account-consent',
+        "I'm ready, show my QR code",
+        null,
+        'Close account QR',
+      ),
       (
         'phrase-consent',
         'Slide to view words',
@@ -188,12 +193,20 @@ void main() {
         await tester.pump(const Duration(milliseconds: 300));
 
         final expectedVisualLabel = fullLabel;
-        expect(
-          tester
-              .widget<SlideToApprove>(find.byType(SlideToApprove))
-              .compactLabel,
-          compactLabel,
-        );
+        if (scene == 'account-consent') {
+          expect(find.byType(SlideToApprove), findsNothing);
+          expect(
+            tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+            isNotNull,
+          );
+        } else {
+          expect(
+            tester
+                .widget<SlideToApprove>(find.byType(SlideToApprove))
+                .compactLabel,
+            compactLabel,
+          );
+        }
         expect(find.text(expectedVisualLabel).hitTestable(), findsOneWidget);
         expect(find.bySemanticsLabel(fullLabel).hitTestable(), findsOneWidget);
         expect(
