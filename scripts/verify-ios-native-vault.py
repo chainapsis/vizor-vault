@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Current round-only native ownership/parser/store coverage. Original-PCZT
 # signatures are independently verified by the separately mandatory eight
 # signing-UI executions; removed flat response attachments cannot substitute.
-MINIMUM_SUITE_PASSES = {'CaptureAuthorityTests': 13, 'MultiWalletTests': 117, 'NativeWorkTests': 13, 'OneTimeAddressVerificationPreferenceTests': 14, 'PassphraseTests': 5, 'PresentationPreferencesTests': 11, 'PrivacyCoverAppearanceTests': 8, 'QrAutoClosePreferenceTransactionTests': 12, 'QrCameraTeardownTests': 6, 'RecoveryTests': 89, 'RunnerTests': 29, 'ScanPreviewPresentationTests': 14, 'SelectedScanStateTests': 15, 'SharedSpendTests': 35, 'UnifiedScanTests': 37, 'VaultStorageGateTests': 13, 'VaultTests': 242}
+MINIMUM_SUITE_PASSES = {'CaptureAuthorityTests': 13, 'MultiWalletTests': 117, 'NativeWorkTests': 13, 'OneTimeAddressVerificationPreferenceTests': 14, 'PassphraseTests': 5, 'PresentationPreferencesTests': 11, 'PrivacyCoverAppearanceTests': 8, 'QrAutoClosePreferenceTransactionTests': 12, 'QrCameraTeardownTests': 6, 'RecoveryTests': 89, 'RunnerTests': 29, 'ScanPreviewPresentationTests': 14, 'SelectedScanStateTests': 15, 'SharedSpendTests': 35, 'UnifiedScanTests': 39, 'VaultStorageGateTests': 13, 'VaultTests': 243}
 
 SELECTED_PIN_TESTS = [
     "MultiWalletTests/testSelectedAuthorizationCloseBeforeSixDigitsConsumesNoAttemptOrSign()",
@@ -25,6 +25,7 @@ SELECTED_PIN_TESTS = [
 ]
 
 SIGNING_TESTS = [
+    "VaultTests/testInactiveRevokesQrAndHeldRoundReplayReopensOnlyAfterResume()",
     "SharedSpendTests/testPaymentRoundFeeWarningRequiresExactAnyMemberBoolean()",
     "SharedSpendTests/testPaymentRoundOpaqueZeroCountsExistOnlyInsideRawReview()",
     "SharedSpendTests/testPaymentRoundRequiresTypedTerminalEnvelopeAndCandidateFlagsWithoutCandidateInference()",
@@ -140,6 +141,8 @@ SCAN_TESTS = [
     "UnifiedScanTests/testTimedUnifiedScanExpiresAtItsCapturedDeadline()",
     "UnifiedScanTests/testTypedAccountResponsesAndUnknownUrNeverPrepareSigningReview()",
     "UnifiedScanTests/testTypedRequestRefusalAtFirstRoundFrameFailsBeforeSelectedCapture()",
+    "UnifiedScanTests/testRetiredRequestHeadersUseUnsupportedQrForEveryAsciiCaseAndPurpose()",
+    "UnifiedScanTests/testRetiredHeaderRecognitionKeepsNonUrPrefixesAsGuidance()",
     "UnifiedScanTests/testTypedSingleAndBatchAreRefusedBeforeSpendAdoption()",
     "UnifiedScanTests/testUncertainAdoptionReplyLatchesCleanupFault()",
     "UnifiedScanTests/testUnifiedCommandsUseExactClosedMapsAndStrictPositiveGeneration()",

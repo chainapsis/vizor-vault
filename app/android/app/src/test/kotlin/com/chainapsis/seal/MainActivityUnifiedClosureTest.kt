@@ -29,6 +29,7 @@ class MainActivityUnifiedClosureTest {
         val id = "ab".repeat(32); val source = "cd".repeat(32); val selected: String
         val scheduler = RoundScheduler()
         var rounds: AndroidSigningRoundAdapter? = null
+        var sdk: RoundNativeFake? = null
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
         val gate = AndroidVaultStorageGate(); val owner = gate.reserveOwner(); val captureUse = owner.acquireUse()
         val cameras = MainActivity::class.java.getDeclaredField("cameraAdmissions").apply { isAccessible = true }.get(activity) as CameraAdmissionRegistry
@@ -48,6 +49,7 @@ class MainActivityUnifiedClosureTest {
             check(cameras.associateRecord(physical, record)); record.fence {}
             if (withSdk) {
                 val native = RoundNativeFake().apply { lifetimeKind = 2; remaining = 0 }
+                sdk = native
                 val adapter = AndroidSigningRoundAdapter(scheduler, native, RoundProtectedFake(native), { true },
                     { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) }, { cameras.clearHandle(it)?.invoke() }, {}, native::decode)
                 rounds = adapter
@@ -210,6 +212,40 @@ class MainActivityUnifiedClosureTest {
         val target = AndroidUnifiedScanCoordinator::class.java.getDeclaredField("target").apply { isAccessible = true }.get(coordinator) as UnifiedScanTarget
         assertTrue(target.cameraStopped(f.id, f.selected))
         assertFalse(admission.isCurrent(before))
+    }
+
+    @Test fun onPauseDuringVerificationCannotPublishTheQueuedReview() {
+        val f = Fixture(withSdk = true)
+        f.ready()
+        val pending = f.call("handleRoundCall", "acknowledgeSigningScanHidden", f.selectedArgs())
+        assertNull(pending.value)
+        assertNull(pending.error)
+        assertTrue(f.scheduler.workers.isNotEmpty())
+        // Exercise the real Activity callback; OS wallet locking is a separate
+        // native/actual-store lane, and Robolectric cannot load device JNI.
+        f.activity.lifecycleWalletLock = { true }
+        val sessions = object : VaultNativeSessions {
+            override fun beginPhrase(): ByteArray = error("No phrase access")
+            override fun beginAccountExport(kind: Int, intent: ByteArray): ByteArray = error("No account access")
+            override fun cancelAccountExport(token: ByteArray) = 0
+            override fun abortDraft(token: ByteArray) = 0
+            override fun cancelHandle(handle: ByteArray) = 0
+            override fun reset() = true
+        }
+        val idleVault = AndroidVaultCoordinator({ error("No protected read") }, AndroidRustAdmission(),
+            f.scheduler, sessions, { error("No new owner") }, {})
+        val idleAddress = AndroidVaultAddressScan(idleVault, f.scheduler, { false }, { false },
+            { error("No new scan") }, { error("No address classification") }, { false }, {}, { 0 }, {}, { 2 })
+        for ((name, value) in listOf("nativeVault\$delegate" to idleVault, "addressScans\$delegate" to idleAddress)) {
+            MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.set(f.activity, lazyOf(value))
+        }
+        val pause = MainActivity::class.java.getDeclaredMethod("onPause").apply { isAccessible = true }
+        pause.invoke(f.activity)
+        f.scheduler.drain()
+        assertNull(pending.value)
+        assertEquals("vault_cancelled", pending.error)
+        assertEquals(0, f.sdk!!.approvals)
+        assertEquals(1, f.sdk!!.terminals)
     }
 
     @Test fun sdkPrepareStillRejectsBeforeActualCameraAndAppWorkDrain() {

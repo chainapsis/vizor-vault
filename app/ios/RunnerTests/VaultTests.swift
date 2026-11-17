@@ -10003,6 +10003,54 @@ final class VaultTests: XCTestCase {
   }
 
 
+  func testInactiveRevokesQrAndHeldRoundReplayReopensOnlyAfterResume() {
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+      admission: admission)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission)
+    let messenger = NativeBridgeTestMessenger()
+    let oldId = String(repeating: "d", count: 64)
+    let replayId = String(repeating: "e", count: 64)
+    var window: UIWindow!
+    var previous: UIWindow?
+    onMain {
+      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }!
+      previous = scene.windows.first { $0.isKeyWindow }
+      let presenter = UIViewController()
+      window = UIWindow(windowScene: scene)
+      window.rootViewController = presenter
+      window.makeKeyAndVisible()
+      bridge.configure(messenger: messenger, presenter: { presenter })
+      bridge.testRegisterSigningRoundHiddenResult(["outcome": "replay", "displayId": oldId])
+    }
+    defer { onMain { window.isHidden = true; previous?.makeKey() } }
+    func begin(_ id: String) -> String? {
+      (bridgeCall(messenger, "beginQrPresentation", [
+        "version": 1, "id": id, "boostBrightness": false,
+      ]) as? [String: Any])?["status"] as? String
+    }
+    func end(_ id: String) -> String? {
+      (bridgeCall(messenger, "endQrPresentation", ["version": 1, "id": id])
+        as? [String: Any])?["status"] as? String
+    }
+    XCTAssertEqual(begin(oldId), "active")
+    onMain { bridge.willResignActive() }
+    XCTAssertEqual(end(oldId), "absent")
+    onMain {
+      bridge.testRegisterSigningRoundHiddenResult([
+        "outcome": "replay", "displayId": replayId,
+      ])
+    }
+    // Holding a reply does not publish a QR or renew its revoked lease.
+    XCTAssertEqual(end(replayId), "absent")
+    onMain { bridge.didBecomeActive() }
+    XCTAssertEqual(begin(replayId), "active")
+    XCTAssertEqual(end(oldId), "absent")
+    XCTAssertEqual(end(replayId), "ended")
+  }
+
   func testNativeAccountPrivacyEventCarriesExactPurposeAndIdentity() {
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), admission: admission)
