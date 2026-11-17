@@ -63,8 +63,30 @@ class FaultRig {
     await request.dispose();
   }
 
+  Future<void> observeAutomaticStorageBlock() {
+    final blocked = Completer<void>();
+    void observe() {
+      if (app.stage == AppStage.storageBlocked && !blocked.isCompleted) {
+        blocked.complete();
+      }
+    }
+
+    app.addListener(observe);
+    observe();
+    return blocked.future
+        .timeout(const Duration(seconds: 1))
+        .whenComplete(() => app.removeListener(observe));
+  }
+
   Future<void> assertBlocked(CustodyFault fault) async {
-    expect(app.stage, AppStage.storageBlocked);
+    expect(
+      app.stage,
+      AppStage.storageBlocked,
+      reason:
+          'requestPhase=${app.requests.phase} owner=${app.requests.hasOwner} '
+          'canStart=${app.requests.canStart} outcome=${app.requests.settledOutcome} '
+          'custody=${app.requests.custodyFault?.kind}',
+    );
     expect(app.custodyFault?.kind, fault.kind);
     expect(app.hasLockedVault, isFalse);
     expect(app.canAttemptRecovery, isFalse);
@@ -157,6 +179,7 @@ void main() {
               ack.complete();
               await settle();
             }
+            final automaticBlock = rig.observeAutomaticStorageBlock();
             fail();
             await settle();
             if (!afterCleanup) {
@@ -165,6 +188,7 @@ void main() {
             }
             await pending;
             await settle();
+            await automaticBlock;
             await rig.assertBlocked(fault);
             expect(
               purpose == 'address'
