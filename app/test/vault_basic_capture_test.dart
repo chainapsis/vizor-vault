@@ -159,7 +159,7 @@ void main() {
           restorePending.complete(RecoveryOutcome.cancelled);
           await tester.pumpAndSettle();
           expect(app.recoveryPresentationCovered, isFalse);
-          expect(app.stage, AppStage.welcome);
+          expect(app.stage, AppStage.protection);
         }
       });
     }

@@ -2404,9 +2404,12 @@ class AppController extends ChangeNotifier {
               custodyFault == null &&
               _inventoryFailure == null &&
               _canSetUpObservedStore) {
-            if (outcome == RecoveryOutcome.cancelledAfterBackupExhaustion) {
+            if (outcome == RecoveryOutcome.cancelledAfterBackupExhaustion ||
+                presentationFailure != null) {
               selectedProfile = null;
-              recoveryMessage = null;
+              if (outcome == RecoveryOutcome.cancelledAfterBackupExhaustion) {
+                recoveryMessage = null;
+              }
               _dispatch(AppEvent.setupCancelled);
             }
             // A cancelled Import keeps its readiness result. Cleanup must still

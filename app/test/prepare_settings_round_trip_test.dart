@@ -9,7 +9,6 @@ import 'dart:async';
 
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/connection_state_controller.dart';
-import 'package:vault/ui/prepare_screen.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/setup_components.dart';
 
@@ -51,7 +50,9 @@ void main() {
               target == ConnectionSettingsTarget.airplane ||
               target == ConnectionSettingsTarget.bluetooth;
           service.onOpen = () async {
-            if (beforeResume) { retired = rig.walletSelections.retire(1); }
+            if (beforeResume) {
+              retired = rig.walletSelections.retire(1);
+            }
             for (final state in [
               AppLifecycleState.inactive,
               AppLifecycleState.hidden,
@@ -89,7 +90,9 @@ void main() {
           );
           connections.onLifecycle(AppLifecycleState.resumed);
           rig.app.onLifecycle(AppLifecycleState.resumed);
-          if (!beforeResume) { retired = rig.walletSelections.retire(1); }
+          if (!beforeResume) {
+            retired = rig.walletSelections.retire(1);
+          }
           await tester.pumpAndSettle();
           expect(await retired!.rendered, isTrue);
           expect(rig.app.stage, AppStage.checklist);
