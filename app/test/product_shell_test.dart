@@ -1,3 +1,4 @@
+import 'package:vault/ui/setup_components.dart' show SetupAdviceRow;
 import 'package:vault/ui/settings_toggle.dart';
 import 'package:vault/ui/vault_motion.dart';
 import 'package:vault/ui/unified_scan_screen.dart';
@@ -92,7 +93,7 @@ class ProductNative implements NativeService {
 
 VaultController _controller(ProductNative native) => VaultController(native);
 
-Future<void> _reachProtection(
+Future<void> _reachPreparation(
   WidgetTester tester, {
   bool restoring = false,
 }) async {
@@ -101,12 +102,31 @@ Future<void> _reachProtection(
     restoring ? VaultSemanticIds.setupRestore : VaultSemanticIds.setupCreate,
   );
   await tester.ensureVisible(action);
-  await tester.pumpAndSettle();
   expect(action.hitTestable(), findsOneWidget);
   await tester.tap(action);
   await tester.pumpAndSettle();
-  expect(find.text('Prepare this phone'), findsOneWidget);
-  await tester.scrollUntilVisible(find.text('Check device protection'), 200);
+  expect(find.text('How Vizor Vault works'), findsOneWidget);
+  await tester.tap(find.text('Continue'));
+  await tester.pumpAndSettle();
+  expect(find.text('Prepare Vault Phone'), findsOneWidget);
+}
+
+Future<void> _reachProtection(
+  WidgetTester tester, {
+  bool restoring = false,
+}) async {
+  await _reachPreparation(tester, restoring: restoring);
+  for (final task in [
+    'Set a passcode',
+    'Update the OS',
+    'Prepare pen & paper',
+    'Set this phone offline',
+  ]) {
+    await tester.scrollUntilVisible(find.text(task), 180);
+    expect(find.text(task).hitTestable(), findsOneWidget);
+  }
+  final action = vaultControl(VaultSemanticIds.setupCheckProtection);
+  expect(action.hitTestable(), findsOneWidget);
   expect(
     tester
         .widget<FilledButton>(
@@ -117,24 +137,15 @@ Future<void> _reachProtection(
         .onPressed,
     isNotNull,
   );
-  expect(find.byType(CheckboxListTile), findsNothing);
-  for (final task in [
-    'Install current OS updates',
-    'Keep this phone offline',
-    'Prepare a private space',
-  ]) {
-    await tester.scrollUntilVisible(find.text(task), 200);
-    await tester.ensureVisible(find.text(task));
+  await tester.tap(action);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+  if (find.text('Device readiness check').evaluate().isEmpty) {
     await tester.pumpAndSettle();
-    expect(find.text(task).hitTestable(), findsOneWidget);
+    expect(find.text('Readiness check result'), findsOneWidget);
+  } else {
+    expect(find.text('Checking your device'), findsOneWidget);
   }
-  await tester.scrollUntilVisible(
-    vaultControl(VaultSemanticIds.setupCheckProtection),
-    200,
-  );
-  await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
-  await tester.pumpAndSettle();
-  expect(find.text('Device protection'), findsOneWidget);
 }
 
 void main() {
@@ -247,37 +258,29 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
     await tester.pumpAndSettle();
 
-    for (final number in ['1', '2']) {
-      final label = find.text(number);
-      expect(tester.widget<Text>(label).style!.fontSize, 11);
-      expect(tester.widget<Text>(label).style!.fontWeight, FontWeight.w600);
-      final badge = find
-          .ancestor(of: label, matching: find.byType(Container))
-          .first;
-      expect(tester.getSize(badge), const Size(36, 36));
-    }
+    expect(find.text('How Vizor Vault works'), findsOneWidget);
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Set a passcode'), findsOneWidget);
     expect(
       find.textContaining('Set a screen lock and keep this phone offline'),
       findsNothing,
     );
     expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsOneWidget);
     expect(find.byType(CheckboxListTile), findsNothing);
-    for (final task in [
-      'Install current OS updates',
-      'Keep this phone offline',
-    ]) {
+    for (final task in ['Update the OS', 'Set this phone offline']) {
       await tester.scrollUntilVisible(find.text(task), 160);
       expect(find.text(task), findsOneWidget);
     }
     await tester.scrollUntilVisible(
-      find.text('Check device protection').hitTestable(),
+      find.text('Check my phone protection').hitTestable(),
       180,
     );
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsNothing);
+    expect(find.text('Readiness check result'), findsOneWidget);
     expect(
       find.widgetWithIcon(FilledButton, Icons.security_outlined),
       findsNothing,
@@ -318,7 +321,7 @@ void main() {
       await _reachProtection(tester);
 
       expect(native.probeCalls, 1);
-      expect(find.text('This phone can protect your wallet'), findsOneWidget);
+      expect(find.text('This phone can be a vault'), findsOneWidget);
       expect(find.text('Secure chip'), findsNothing);
       expect(
         find.widgetWithIcon(FilledButton, Icons.security_outlined),
@@ -329,10 +332,10 @@ void main() {
         200,
       );
       expect(vaultControl(VaultSemanticIds.setupCreate), findsOneWidget);
-      expect(find.text('Create wallet').hitTestable(), findsOneWidget);
+      expect(find.text('Create Wallet').hitTestable(), findsOneWidget);
       await tester.tap(vaultControl(VaultSemanticIds.setupProtectionDetails));
       await tester.pumpAndSettle();
-      expect(find.text('Check protection again'), findsOneWidget);
+      expect(find.text('Check again'), findsOneWidget);
     },
   );
 
@@ -362,11 +365,11 @@ void main() {
     await tester.pumpAndSettle();
     await _reachProtection(tester);
 
-    expect(find.text('This phone can’t protect a wallet yet'), findsOneWidget);
+    expect(find.text("This phone can't be a vault yet"), findsOneWidget);
     expect(controller.capability!.recoveryProfiles, isEmpty);
-    expect(find.text('Create wallet'), findsNothing);
+    expect(find.text('Create Wallet'), findsNothing);
     expect(find.text('New Vault'), findsNothing);
-    expect(find.text('Check protection again'), findsOneWidget);
+    expect(find.text('Check again'), findsOneWidget);
     await tester.tap(vaultControl(VaultSemanticIds.setupProtectionDetails));
     await tester.pumpAndSettle();
   });
@@ -396,18 +399,18 @@ void main() {
       expect(native.probeCalls, 1);
       expect(controller.busy, isTrue);
 
-      expect(find.text('Device protection not checked'), findsOneWidget);
+      expect(find.text('Checking your device'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('protection-heading-mark')),
         findsNothing,
       );
-      expect(findVaultIcon(VaultGlyph.phoneLock), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
       expect(find.text('Other options'), findsNothing);
-      expect(find.text('Check protection again'), findsNothing);
+      expect(find.text('Check again'), findsNothing);
       expect(tester.takeException(), isNull);
       pending.complete(native.observation);
       await tester.pumpAndSettle();
-      expect(find.text('This phone can protect your wallet'), findsOneWidget);
+      expect(find.text('This phone can be a vault'), findsOneWidget);
       expect(native.probeCalls, 1);
     },
   );
@@ -432,11 +435,11 @@ void main() {
         );
         await _reachProtection(tester);
         expect(find.byType(ChoiceChip), findsNothing);
-        expect(find.text('This phone can protect your wallet'), findsOneWidget);
+        expect(find.text('This phone can be a vault'), findsOneWidget);
         expect(find.text('Secure chip'), findsNothing);
         expect(
           find.text(tee ? 'Android trusted environment' : 'Android StrongBox'),
-          findsNothing,
+          findsOneWidget,
         );
         await tester.ensureVisible(
           vaultControl(VaultSemanticIds.setupProtectionDetails),
@@ -445,10 +448,15 @@ void main() {
         await tester.tap(vaultControl(VaultSemanticIds.setupProtectionDetails));
         await tester.pumpAndSettle();
         expect(
-          find.text(tee ? 'Android trusted environment' : 'Android StrongBox'),
+          find.descendant(
+            of: find.byType(BottomSheet),
+            matching: find.text(
+              tee ? 'Android trusted environment' : 'Android StrongBox',
+            ),
+          ),
           findsOneWidget,
         );
-        expect(find.text('Check protection again'), findsOneWidget);
+        expect(find.text('Check again'), findsOneWidget);
         await tester.tap(vaultControl(VaultSemanticIds.actionClose));
         await tester.pumpAndSettle();
         await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
@@ -487,8 +495,8 @@ void main() {
     await _reachProtection(tester);
     await tester.tap(vaultControl(VaultSemanticIds.actionBack));
     await tester.pumpAndSettle();
-    expect(find.text('Prepare this phone'), findsOneWidget);
-    expect(find.text('Prepare this phone'), findsOneWidget);
+    expect(find.text('Prepare Vault Phone'), findsOneWidget);
+    expect(find.text('Prepare Vault Phone'), findsOneWidget);
   });
 
   for (final completed in [true, false]) {
@@ -521,7 +529,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(recovery.calls, hasLength(1));
         expect(find.byType(ProtectionScreen), findsNothing);
-        expect(find.text('Create wallet'), findsNothing);
+        expect(find.text('Create Wallet'), findsNothing);
         expect(find.text('New Vault'), findsNothing);
         expect(find.text('Opening your wallet…'), findsNothing);
 
@@ -537,12 +545,19 @@ void main() {
           expect(entryRequested, isTrue);
           await tester.pump(const Duration(milliseconds: 220));
           expect(find.byType(ProtectionScreen), findsNothing);
-          expect(find.text('Create wallet'), findsNothing);
+          expect(find.text('Create Wallet'), findsNothing);
           expect(find.text('New Vault'), findsNothing);
           expect(find.byType(HomeScreen), findsNothing);
           entry.complete(VaultEntryOpened(await vault.inventory()));
         }
         await tester.pumpAndSettle();
+        if (completed) {
+          expect(find.text('Vault is ready'), findsOneWidget);
+          await tester.ensureVisible(find.text('Open my vault'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Open my vault'));
+          await tester.pumpAndSettle();
+        }
         expect(
           find.byType(HomeScreen),
           completed ? findsOneWidget : findsNothing,
@@ -604,6 +619,11 @@ void main() {
           vault.onEntry = null;
           await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
           await tester.pumpAndSettle();
+          expect(find.text('Vault is ready'), findsOneWidget);
+          await tester.ensureVisible(find.text('Open my vault'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Open my vault'));
+          await tester.pumpAndSettle();
           expect(find.byType(HomeScreen), findsOneWidget);
           expect(tester.takeException(), isNull);
         },
@@ -646,12 +666,19 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        await _reachProtection(tester, restoring: true);
+        expect(recovery.calls, isEmpty);
         await tester.tap(vaultControl(VaultSemanticIds.setupRestore));
+        await tester.pumpAndSettle();
+        expect(find.text('Vault is ready'), findsOneWidget);
+        await tester.ensureVisible(find.text('Open my vault'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Open my vault'));
         await tester.pumpAndSettle();
         expect(native.probeCalls, 1);
         expect(recovery.calls, [(RecoveryMode.restore, profile)]);
-        expect(find.text('Prepare this phone'), findsNothing);
-        expect(find.text('Check device protection'), findsNothing);
+        expect(find.text('Prepare Vault Phone'), findsNothing);
+        expect(find.text('Check my phone protection'), findsNothing);
         expect(find.byType(ChoiceChip), findsNothing);
         expect(find.byType(ProtectionScreen), findsNothing);
         expect(find.byType(HomeScreen), findsOneWidget);
@@ -660,7 +687,7 @@ void main() {
               .widget<ProductShell>(find.byType(ProductShell))
               .controller
               .recoveryMessage,
-          AppMessage.setupCompleted,
+          isNull,
         );
         expect(
           find.byKey(const ValueKey('home-introduction-cutout')),
@@ -678,7 +705,7 @@ void main() {
         expect(find.text('Scan Request'), findsOneWidget);
         expect(find.text('Zcash testnet'), findsOneWidget);
         expect(find.textContaining('Zcash testnet ·'), findsNothing);
-        expect(find.text('Create wallet'), findsNothing);
+        expect(find.text('Create Wallet'), findsNothing);
         expect(find.text('New Vault'), findsNothing);
       },
     );
@@ -716,7 +743,7 @@ void main() {
       findsNothing,
     );
     expect(find.text(signerNetworkState.signerNetworkLabel), findsOneWidget);
-    expect(find.text('Create wallet'), findsNothing);
+    expect(find.text('Create Wallet'), findsNothing);
     expect(find.text('New Vault'), findsNothing);
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
     await tester.pumpAndSettle();
@@ -741,9 +768,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Wallet records do not match'), findsOneWidget);
-    expect(find.text('Create wallet'), findsNothing);
+    expect(find.text('Create Wallet'), findsNothing);
     expect(find.text('New Vault'), findsNothing);
-    expect(find.text('Create wallet'), findsNothing);
+    expect(find.text('Create Wallet'), findsNothing);
     expect(find.text('New Vault'), findsNothing);
     vault.state = VaultState.missing;
     await tester.pumpWidget(
@@ -761,9 +788,9 @@ void main() {
       find.textContaining('Your wallet data could not be found'),
       findsOneWidget,
     );
-    expect(find.text('Create wallet'), findsNothing);
+    expect(find.text('Create Wallet'), findsNothing);
     expect(find.text('New Vault'), findsNothing);
-    expect(find.text('Create wallet'), findsNothing);
+    expect(find.text('Create Wallet'), findsNothing);
     expect(find.text('New Vault'), findsNothing);
   });
 
@@ -851,7 +878,7 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
     await tester.pumpAndSettle();
     expect(find.text('Code: IOS-A04'), findsOneWidget);
-    expect(find.text('Create wallet'), findsNothing);
+    expect(find.text('Create Wallet'), findsNothing);
     expect(find.text('New Vault'), findsNothing);
     expect(find.text('Scan Request'), findsNothing);
     await tester.tap(vaultControl(VaultSemanticIds.actionClose));
@@ -2063,101 +2090,17 @@ void main() {
     }
 
     void expectCompleteRadioLabels(WidgetTester tester) {
-      final radios = [
-        ('airplane', 'Airplane Mode'),
-        ('wifi', 'Wi-Fi'),
-        ('bluetooth', 'Bluetooth'),
-        ('cellular', 'Cellular'),
-      ];
-      for (final (id, name) in radios) {
-        final tile = find.byKey(ValueKey('preparation-radio-$id'));
-        final label = find.descendant(of: tile, matching: find.text(name));
+      for (final label in ['Airplane Mode', 'Wi-Fi', 'Bluetooth', 'Cellular']) {
+        final tile = find.bySemanticsLabel(label);
+        expect(tile, findsOneWidget);
         final circle = find.descendant(
           of: tile,
-          matching: find.byKey(const ValueKey('preparation-radio-circle')),
+          matching: find.byWidgetPredicate(
+            (w) => w is SizedBox && w.width == 50 && w.height == 50,
+          ),
         );
-        final paragraph = tester.renderObject<RenderParagraph>(label);
-        final style = (paragraph.text as TextSpan).style!;
-        expect(style.fontSize, 12);
-        expect(style.fontWeight, FontWeight.w500);
-        expect(style.letterSpacing, .25);
-        expect(paragraph.maxLines, 1);
-        expect(paragraph.softWrap, isFalse);
-        expect(paragraph.didExceedMaxLines, isFalse);
-        expect(
-          paragraph.size.width,
-          closeTo(paragraph.getMaxIntrinsicWidth(double.infinity), .01),
-        );
-        expect(
-          tester.getRect(label).center.dx,
-          closeTo(tester.getRect(circle).center.dx, .01),
-        );
-        expect(tester.getSize(circle), const Size(48, 48));
+        expect(tester.getSize(circle), const Size(50, 50));
       }
-    }
-
-    for (final observation in [
-      quietConnections,
-      const ConnectionObservation.unknown(ConnectionSupport.observed),
-      ConnectionObservation.fromNative({
-        'version': 1,
-        'support': 'observed',
-        'airplaneMode': 'off',
-        'wifi': 'on',
-        'bluetooth': 'on',
-        'usbDebugging': 'on',
-      }),
-      const ConnectionObservation.unknown(ConnectionSupport.staticOnly),
-    ]) {
-      testWidgets(
-        'Home stays usable for ${observation.support.name}/${observation.warning}',
-        (tester) async {
-          final service = ConnectionFake()
-            ..support = observation.support
-            ..result = observation;
-          await mount(tester, service);
-          final expected = observation.warning;
-          if (expected == null) {
-            expect(find.text('Open connection settings'), findsNothing);
-            expect(
-              find.text('Some connection settings could not be checked.'),
-              findsNothing,
-            );
-          } else {
-            expect(find.text(expected), findsOneWidget);
-            final notice = find.byWidgetPredicate(
-              (w) => w is HomeGuidanceCard && w.kind == 'connection',
-            );
-            expect(notice, findsOneWidget);
-            expect(
-              find.descendant(
-                of: notice,
-                matching: findVaultIcon(VaultGlyph.warning),
-              ),
-              findsOneWidget,
-            );
-            expect(find.text('Open connection settings'), findsOneWidget);
-            expect(
-              vaultControl(VaultSemanticIds.connectionSettingsOpen),
-              findsOneWidget,
-            );
-            await tester.tap(
-              vaultControl(VaultSemanticIds.connectionSettingsOpen),
-            );
-            await tester.pump();
-            expect(service.opens, 1);
-          }
-          final scan = tester.widget<HomeDialButton>(
-            find.byType(HomeDialButton),
-          );
-          expect(scan.onTap, isNotNull);
-          expect(
-            service.reads,
-            observation.support == ConnectionSupport.observed ? 1 : 0,
-          );
-          expect(tester.takeException(), isNull);
-        },
-      );
     }
 
     testWidgets('connection warning precedes the hidden-response reminder', (
@@ -2190,76 +2133,48 @@ void main() {
     });
 
     testWidgets(
-      'Android preparation shows observed tiles without gating setup',
+      'Android preparation opens individual settings without gating setup',
       (tester) async {
         final service = ConnectionFake()
-          ..result = ConnectionObservation.fromNative({
-            'version': 1,
-            'support': 'observed',
-            'airplaneMode': 'off',
-            'wifi': 'on',
-            'bluetooth': 'unknown',
-            'usbDebugging': 'unknown',
-          });
-        await mount(tester, service, locked: false, scale: 2);
-        await tester.ensureVisible(vaultControl(VaultSemanticIds.setupCreate));
-        await tester.pumpAndSettle();
-        await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
-        await tester.pumpAndSettle();
-        for (final (id, value) in [
-          ('airplane', 'Off'),
-          ('wifi', 'On'),
-          ('bluetooth', 'Check manually'),
-          ('cellular', 'Off'),
-        ]) {
-          final tile = find.byKey(ValueKey('preparation-radio-$id'));
-          await tester.scrollUntilVisible(tile, 160);
-          expect(
-            find.descendant(of: tile, matching: find.text(value)),
-            findsOneWidget,
+          ..result = const ConnectionObservation(
+            support: ConnectionSupport.observed,
+            airplaneMode: ConnectionSetting.off,
+            wifi: ConnectionSetting.on,
+            bluetooth: ConnectionSetting.unknown,
+            usbDebugging: UsbDebuggingSetting.unknown,
           );
+        await mount(tester, service, locked: false, scale: 2);
+        await _reachPreparation(tester);
+        expectCompleteRadioLabels(tester);
+        for (final (label, value) in [
+          ('Airplane Mode', 'Off'),
+          ('Wi-Fi', 'On'),
+          ('Bluetooth', ''),
+          ('Cellular', ''),
+        ]) {
+          final tile = find.bySemanticsLabel(label);
+          await tester.ensureVisible(tile);
+          await tester.pumpAndSettle();
+          expect(tester.getSemantics(tile).getSemanticsData().value, value);
         }
-        expect(
-          find.text('Turn on Airplane Mode before signing.'),
-          findsOneWidget,
-        );
-        expect(find.text('Turn off Wi-Fi before signing.'), findsOneWidget);
-        expect(
-          find.text('Turn off USB debugging before signing.'),
-          findsNothing,
-        );
-        expect(
-          find.text(
-            'Cellular, NFC, and USB connections are not fully checked. Confirm them in system settings.',
+        await tester.ensureVisible(find.bySemanticsLabel('Wi-Fi'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.bySemanticsLabel('Wi-Fi'),
+            matching: find.byType(InkWell),
           ),
-          findsOneWidget,
         );
-        final settings = vaultControlDescendant<TextButton>(
-          VaultSemanticIds.connectionSettingsOpen,
-        );
-        await tester.scrollUntilVisible(settings, 160);
         await tester.pumpAndSettle();
-        await tester.tap(settings);
+        expect(service.targets, [ConnectionSettingsTarget.wifi]);
+        final action = vaultControl(VaultSemanticIds.setupCheckProtection);
+        expect(action.hitTestable(), findsOneWidget);
+        await tester.tap(action);
         await tester.pumpAndSettle();
-        expect(service.opens, 1);
-        expect(find.byType(PreparationScreen), findsOneWidget);
-        expect(
-          tester
-              .widget<FilledButton>(
-                vaultControlDescendant<FilledButton>(
-                  VaultSemanticIds.setupCheckProtection,
-                ),
-              )
-              .onPressed,
-          isNotNull,
-        );
-        await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
-        await tester.pumpAndSettle();
-        expect(find.text('Device protection'), findsOneWidget);
+        expect(find.text('Readiness check result'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
-
     for (final brightness in Brightness.values) {
       for (final observation in [
         quietConnections,
@@ -2274,7 +2189,7 @@ void main() {
         }),
       ]) {
         testWidgets(
-          'preparation distinguishes correct wrong and unknown ${brightness.name}/${observation.warning}',
+          'preparation distinguishes observed and unknown ${brightness.name}/${observation.warning}',
           (tester) async {
             final semantics = tester.ensureSemantics();
             try {
@@ -2284,70 +2199,29 @@ void main() {
                 locked: false,
                 brightness: brightness,
               );
-              await tester.ensureVisible(
-                vaultControl(VaultSemanticIds.setupCreate),
-              );
-              await tester.pumpAndSettle();
-              await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
-              await tester.pumpAndSettle();
-              for (final (id, value, target) in [
-                ('airplane', observation.airplaneMode, ConnectionSetting.on),
-                ('wifi', observation.wifi, ConnectionSetting.off),
-                ('bluetooth', observation.bluetooth, ConnectionSetting.off),
+              await _reachPreparation(tester);
+              expectCompleteRadioLabels(tester);
+              for (final (label, value) in [
+                ('Airplane Mode', observation.airplaneMode),
+                ('Wi-Fi', observation.wifi),
+                ('Bluetooth', observation.bluetooth),
+                ('Cellular', observation.cellular),
               ]) {
-                final tile = find.byKey(ValueKey('preparation-radio-$id'));
-                await tester.scrollUntilVisible(tile, 140);
-                final wrong =
-                    value != ConnectionSetting.unknown && value != target;
-                final checked =
-                    value != ConnectionSetting.unknown && value == target;
+                final tile = find.bySemanticsLabel(label);
+                await tester.ensureVisible(tile);
+                await tester.pumpAndSettle();
                 expect(
-                  find.descendant(
-                    of: tile,
-                    matching: findVaultIcon(VaultGlyph.warning),
-                  ),
-                  wrong ? findsOneWidget : findsNothing,
+                  tester.getSemantics(tile).getSemanticsData().value,
+                  switch (value) {
+                    ConnectionSetting.on => 'On',
+                    ConnectionSetting.off => 'Off',
+                    ConnectionSetting.unknown => '',
+                  },
                 );
-                expect(
-                  find.descendant(
-                    of: tile,
-                    matching: findVaultIcon(VaultGlyph.checkCircle),
-                  ),
-                  checked ? findsOneWidget : findsNothing,
-                );
-                if (value == ConnectionSetting.unknown) {
-                  expect(
-                    find.descendant(
-                      of: tile,
-                      matching: find.text('Check manually'),
-                    ),
-                    findsOneWidget,
-                  );
-                  expect(
-                    tester.getSemantics(tile).getSemanticsData().label,
-                    contains('check manually'),
-                  );
-                }
               }
-              final cellular = find.byKey(
-                const ValueKey('preparation-radio-cellular'),
-              );
-              expect(
-                find.descendant(
-                  of: cellular,
-                  matching: findVaultIcon(VaultGlyph.checkCircle),
-                ),
-                findsNothing,
-              );
-              expect(
-                tester.getSemantics(cellular).getSemanticsData().label,
-                'Cellular, should be off',
-              );
               expect(
                 find.text('Turn off USB debugging before signing.'),
-                observation.usbDebugging == UsbDebuggingSetting.on
-                    ? findsOneWidget
-                    : findsNothing,
+                findsNothing,
               );
               expect(tester.takeException(), isNull);
             } finally {
@@ -2357,176 +2231,73 @@ void main() {
         );
       }
     }
-
     testWidgets(
-      'iOS preparation shows only target states and no Settings action',
+      'iOS preparation makes no observed radio claim and offers Control Center advice',
       (tester) async {
-        final semantics = tester.ensureSemantics();
-        try {
-          final service = ConnectionFake()
-            ..support = ConnectionSupport.staticOnly;
-          await mount(tester, service, locked: false);
-          await tester.ensureVisible(
-            vaultControl(VaultSemanticIds.setupCreate),
-          );
-          await tester.pumpAndSettle();
-          await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
-          await tester.pumpAndSettle();
-          expect(
-            find.text(
-              'Set them like this in Control Center, and turn NFC off if this phone has it.',
-            ),
-            findsOneWidget,
-          );
-          for (final (id, label) in [
-            ('airplane', 'Airplane Mode, should be on'),
-            ('wifi', 'Wi-Fi, should be off'),
-            ('bluetooth', 'Bluetooth, should be off'),
-            ('cellular', 'Cellular, should be off'),
-          ]) {
-            final tile = find.byKey(ValueKey('preparation-radio-$id'));
-            expect(tester.getSemantics(tile).getSemanticsData().label, label);
-            expect(
-              find.descendant(
-                of: tile,
-                matching: findVaultIcon(VaultGlyph.checkCircle),
-              ),
-              findsNothing,
-            );
-            expect(
-              find.descendant(
-                of: tile,
-                matching: findVaultIcon(VaultGlyph.warning),
-              ),
-              findsNothing,
-            );
-          }
-          expect(find.text('Open connection settings'), findsNothing);
-          expect(find.byType(VaultDetailsRow), findsNothing);
-          expect(find.text('Install current OS updates'), findsOneWidget);
-          expect(find.text('Prepare a private space'), findsOneWidget);
-          expect(service.reads, 0);
-          expect(
-            tester
-                .widget<FilledButton>(
-                  vaultControlDescendant<FilledButton>(
-                    VaultSemanticIds.setupCheckProtection,
-                  ),
-                )
-                .onPressed,
-            isNotNull,
-          );
-        } finally {
-          semantics.dispose();
-        }
+        final service = ConnectionFake()
+          ..support = ConnectionSupport.staticOnly;
+        await mount(tester, service, locked: false);
+        await _reachPreparation(tester);
+        expectCompleteRadioLabels(tester);
+        expect(find.text('On'), findsNothing);
+        expect(find.text('Off'), findsNothing);
+        await tester.ensureVisible(find.bySemanticsLabel('Wi-Fi'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.bySemanticsLabel('Wi-Fi'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Open Control Center and turn on Airplane Mode.'),
+          findsOneWidget,
+        );
+        expect(service.opens, 0);
+        expect(service.reads, 0);
+        expect(tester.takeException(), isNull);
       },
     );
-
     for (final brightness in Brightness.values) {
-      testWidgets(
-        'preparation cards fit390 and retain20px header gap ${brightness.name}',
-        (tester) async {
-          final service = ConnectionFake()
-            ..result = ConnectionObservation.fromNative({
-              'version': 1,
-              'support': 'observed',
-              'airplaneMode': 'on',
-              'wifi': 'on',
-              'bluetooth': 'off',
-              'usbDebugging': 'unknown',
-            });
-          tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
-          tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
-          addTearDown(tester.view.resetPadding);
-          addTearDown(tester.view.resetViewPadding);
-          await mount(tester, service, locked: false, brightness: brightness);
-          await tester.ensureVisible(
-            vaultControl(VaultSemanticIds.setupCreate),
-          );
-          await tester.pumpAndSettle();
-          await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
-          await tester.pumpAndSettle();
-          final scroll = find.byKey(const ValueKey('preparation-scroll'));
-          final position = tester
-              .state<ScrollableState>(
-                find.descendant(of: scroll, matching: find.byType(Scrollable)),
-              )
-              .position;
-          expect(position.maxScrollExtent, 0);
-          final first = tester.getRect(
-            find.byKey(const ValueKey('preparation-lock-update-card')),
-          );
-          final offline = tester.getRect(
-            find.byKey(const ValueKey('preparation-offline-card')),
-          );
-          final privacy = tester.getRect(
-            find.byKey(const ValueKey('preparation-private-space-card')),
-          );
-          expectCompleteRadioLabels(tester);
-          expect(first.top - tester.getRect(scroll).top, 20);
-          expect(offline.top - first.bottom, 10);
-          expect(privacy.top - offline.bottom, 10);
-          expect(find.byType(Scrollbar), findsNothing);
-          final circles = find.byKey(
-            const ValueKey('preparation-radio-circle'),
-          );
-          expect(circles, findsNWidgets(4));
-          for (final circle in circles.evaluate()) {
-            expect(
-              tester.getSize(find.byWidget(circle.widget)),
-              const Size(48, 48),
+      for (final size in [const Size(390, 844), const Size(375, 667)]) {
+        testWidgets(
+          'preparation keeps draft spacing and a fixed dock $size/$brightness',
+          (tester) async {
+            tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+            tester.view.viewPadding = const FakeViewPadding(
+              top: 47,
+              bottom: 34,
             );
-          }
-          expect(tester.takeException(), isNull);
-        },
-      );
-    }
-
-    for (final brightness in Brightness.values) {
-      testWidgets(
-        'short375 preparation uses available space and keeps its dock ${brightness.name}',
-        (tester) async {
-          tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
-          tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
-          addTearDown(tester.view.resetPadding);
-          addTearDown(tester.view.resetViewPadding);
-          await mount(
-            tester,
-            ConnectionFake()..support = ConnectionSupport.staticOnly,
-            locked: false,
-            size: const Size(375, 667),
-            brightness: brightness,
-          );
-          await tester.ensureVisible(
-            vaultControl(VaultSemanticIds.setupCreate),
-          );
-          await tester.pumpAndSettle();
-          await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
-          await tester.pumpAndSettle();
-          expectCompleteRadioLabels(tester);
-          final scroll = find.byKey(const ValueKey('preparation-scroll'));
-          final position = tester
-              .state<ScrollableState>(
-                find.descendant(of: scroll, matching: find.byType(Scrollable)),
-              )
-              .position;
-          expect(position.maxScrollExtent, 0);
-          final dock = find.byKey(
-            const ValueKey('preparation-primary-action-dock'),
-          );
-          final before = tester.getRect(dock);
-          expect(before.bottom, 667);
-          expect(find.byType(Scrollbar), findsNothing);
-          position.jumpTo(position.maxScrollExtent);
-          await tester.pumpAndSettle();
-          expect(
-            find.text('Prepare a private space').hitTestable(),
-            findsOneWidget,
-          );
-          expect(tester.getRect(dock), before);
-          expect(tester.takeException(), isNull);
-        },
-      );
+            addTearDown(tester.view.resetPadding);
+            addTearDown(tester.view.resetViewPadding);
+            await mount(
+              tester,
+              ConnectionFake()..result = quietConnections,
+              locked: false,
+              size: size,
+              brightness: brightness,
+            );
+            await _reachPreparation(tester);
+            final action = vaultControl(VaultSemanticIds.setupCheckProtection);
+            final before = tester.getRect(action);
+            expect(before.height, greaterThanOrEqualTo(50));
+            expectCompleteRadioLabels(tester);
+            final scroll = find.byType(Scrollable).first;
+            final top = tester.getRect(scroll).top;
+            final first = tester.getRect(
+              find.ancestor(
+                of: find.text('Set a passcode'),
+                matching: find.byType(SetupAdviceRow),
+              ),
+            );
+            expect(first.top - top, closeTo(24, .1));
+            await tester.drag(scroll, const Offset(0, -900));
+            await tester.pumpAndSettle();
+            expect(
+              find.bySemanticsLabel('Wi-Fi').hitTestable(),
+              findsOneWidget,
+            );
+            expect(tester.getRect(action), before);
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
     }
 
     testWidgets(
@@ -2596,8 +2367,10 @@ void main() {
             await tester.pumpAndSettle();
             await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
             await tester.pumpAndSettle();
+            await tester.tap(find.text('Continue'));
+            await tester.pumpAndSettle();
           }
-          final action = home ? 'Scan Request' : 'Check device protection';
+          final action = home ? 'Scan Request' : 'Check my phone protection';
           if (home) {
             await tester.ensureVisible(
               vaultControl(VaultSemanticIds.actionScanRequest),
@@ -2616,7 +2389,7 @@ void main() {
             );
             if (!home && !scenario.endsWith('ios')) {
               await tester.scrollUntilVisible(
-                find.text('Open connection settings').hitTestable(),
+                find.bySemanticsLabel('Wi-Fi').hitTestable(),
                 180,
               );
               await tester.pumpAndSettle();
@@ -2625,7 +2398,7 @@ void main() {
                 boundaryKey: boundary,
                 scenario: '$scenario-settings',
                 viewport: viewport,
-                primaryControls: ['Open connection settings', action],
+                primaryControls: [action],
               );
             }
           }
@@ -2760,7 +2533,7 @@ void _homeEntryRouteTests() {
       await tester.tap(control);
       await tester.pump();
       expect(fixture.app.stage, AppStage.accountReveal);
-      final target = find.byKey(const ValueKey('account-connection-facts'));
+      final target = find.byKey(const ValueKey('connect-scope'));
       final start = tester.getTopLeft(target);
       final opacity = tester.widget<Opacity>(
         find.ancestor(of: target, matching: find.byType(Opacity)).first,

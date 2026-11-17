@@ -43,12 +43,12 @@ void main() {
     ),
   ]) {
     for (final (scenario, label, compactLabel) in const [
-      ('account', 'Slide to show QR', 'Show QR'),
+      ('account', "I'm ready, show my QR code", null),
       ('phrase', 'Slide to view words', 'View words'),
       ('address', 'Close', null),
       ('request', 'Cancel scan', null),
-      ('preparation', 'Check device protection', null),
-      ('protection', 'Create wallet', null),
+      ('preparation', 'Check my phone protection', null),
+      ('protection', 'Create Wallet', null),
       ('removal', 'Slide to remove', 'Remove wallet'),
       ('storage', 'Check again', null),
     ]) {
@@ -99,6 +99,7 @@ void main() {
             await app.openRequestReview();
           case 'preparation':
             await app.begin();
+            app.continueSetupIntroduction();
           case 'protection':
             await app.begin();
             await app.inspectProtection();
@@ -116,8 +117,9 @@ void main() {
         } else {
           await tester.pumpAndSettle();
         }
-        final primary =
-            const {'account', 'phrase', 'removal'}.contains(scenario)
+        final primary = scenario == 'account'
+            ? vaultControl(VaultSemanticIds.accountExportApprove)
+            : const {'phrase', 'removal'}.contains(scenario)
             ? find.byType(SlideToApprove)
             : scenario == 'request'
             ? vaultControl(VaultSemanticIds.requestCancel)
@@ -139,7 +141,17 @@ void main() {
         final before = tester.getRect(primary);
         expect(
           before.height,
-          greaterThanOrEqualTo(scenario == 'request' ? 44 : 56),
+          greaterThanOrEqualTo(
+            scenario == 'request'
+                ? 44
+                : const {
+                    'account',
+                    'preparation',
+                    'protection',
+                  }.contains(scenario)
+                ? 50
+                : 56,
+          ),
         );
         if (scenario != 'request') {
           expect(
@@ -194,7 +206,20 @@ void main() {
         expect(primary.hitTestable(), findsOneWidget);
         if (scenario == 'account' || scenario == 'phrase') {
           expect(find.byType(CheckboxListTile), findsNothing);
-          expect(tester.widget<SlideToApprove>(primary).enabled, isTrue);
+          if (scenario == 'phrase') {
+            expect(tester.widget<SlideToApprove>(primary).enabled, isTrue);
+          } else {
+            expect(
+              tester
+                  .widget<FilledButton>(
+                    vaultControlDescendant<FilledButton>(
+                      VaultSemanticIds.accountExportApprove,
+                    ),
+                  )
+                  .onPressed,
+              isNotNull,
+            );
+          }
           expect(accounts.reveals, isEmpty);
         }
         if (compactLabel != null) {

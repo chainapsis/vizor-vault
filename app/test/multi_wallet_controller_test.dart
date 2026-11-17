@@ -1,3 +1,5 @@
+import 'support/setup_test_steps.dart';
+
 import 'package:vault/data/account_avatar.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/ui/copy/app_messages.dart';
@@ -90,7 +92,7 @@ void main() {
     await settle();
     expect(rig.app.canManageWallet, isFalse);
     await rig.app.addWallet();
-    await rig.app.beginRestore();
+    await restoreThroughPreparation(rig.app);
     expect(rig.recovery.calls, isEmpty);
     expect(rig.app.walletEntryState, WalletEntryState.closed);
     expect(rig.app.stage, isNot(AppStage.welcome));
@@ -183,7 +185,7 @@ void main() {
       expect(rig.app.stage, AppStage.welcome);
       expect(rig.app.walletEntryState, WalletEntryState.opened);
       rig.vault.onEntry = () async => const VaultEntryCancelled();
-      await rig.app.beginRestore();
+      await restoreThroughPreparation(rig.app);
       expect(rig.vault.walletAdditions, 1);
       expect(rig.app.stage, AppStage.storageBlocked);
       expect(rig.vault.authenticatedInspections, 2);
@@ -311,7 +313,7 @@ void main() {
       rig.vault.onBeginAddition = () => transfer.future;
       final starting = rig.app.begin();
       await settle();
-      await rig.app.beginRestore();
+      await restoreThroughPreparation(rig.app);
       await rig.app.begin();
       expect(rig.vault.walletAdditions, 1);
       expect(rig.recovery.calls, isEmpty);
@@ -484,10 +486,14 @@ void main() {
     await rig.app.refreshInventory();
     await rig.app.addWallet();
     rig.vault.onEntry = () async => const VaultEntryCancelled();
-    final restoring = rig.app.beginRestore();
+    final restoring = restoreThroughPreparation(rig.app);
     await settle();
     await settle();
     expect(rig.app.stage, AppStage.protection);
+    await rig.app.goBack();
+    expect(rig.app.stage, AppStage.checklist);
+    await rig.app.goBack();
+    expect(rig.app.setupIntroductionPending, isTrue);
     await rig.app.goBack();
     expect(rig.app.stage, AppStage.welcome);
     await rig.app.goBack();
@@ -519,7 +525,7 @@ void main() {
     await rig.app.addWallet();
     rig.vault.capacityReachedValue = true;
 
-    await rig.app.beginRestore();
+    await restoreThroughPreparation(rig.app);
 
     expect(rig.vault.capacityReads, 1);
     expect(rig.app.stage, AppStage.walletFull);
@@ -535,7 +541,7 @@ void main() {
     expect(rig.vault.capacityReads, 1);
 
     await rig.app.goBack();
-    await rig.app.beginRestore();
+    await restoreThroughPreparation(rig.app);
     expect(rig.vault.capacityReads, 2);
     expect(rig.recovery.calls, hasLength(1));
   });
@@ -724,7 +730,7 @@ void main() {
         };
         return RecoveryOutcome.completed;
       };
-      await rig.app.beginRestore();
+      await restoreThroughPreparation(rig.app);
       expect(rig.app.stage, AppStage.shell);
       expect(rig.app.walletEntryState, WalletEntryState.opened);
       expect(rig.app.accountDisplayName.customLabel, 'Added');
@@ -759,7 +765,7 @@ void main() {
       await rig.app.refreshInventory();
       await rig.app.addWallet();
       rig.recovery.onLaunch = () async => RecoveryOutcome.capacityReached;
-      await rig.app.beginRestore();
+      await restoreThroughPreparation(rig.app);
       expect(rig.app.stage, AppStage.walletFull);
       expect(rig.app.hasLockedVault, isFalse);
       rig.vault.onEntry = () async => const VaultEntryCancelled();

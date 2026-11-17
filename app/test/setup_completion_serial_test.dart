@@ -1,3 +1,5 @@
+import 'support/setup_test_steps.dart';
+
 import 'package:vault/ui/copy/vault_copy.dart';
 
 import 'dart:async';
@@ -71,6 +73,7 @@ void main() {
   Future<void> prepareSetup() async {
     await app.refreshInventory();
     await app.begin();
+    app.continueSetupIntroduction();
     await app.inspectProtection();
     expect(app.selectedProfile, RecoveryProfile.androidStrongBox);
     expect(app.canAttemptRecovery, isTrue);
@@ -85,10 +88,9 @@ void main() {
       return RecoveryOutcome.completed;
     };
     await app.launchRecovery(RecoveryMode.create);
-    expect(
-      AppCopy.optional(app.recoveryMessage),
-      'Vault setup completed. Keep your recovery backup safe.',
-    );
+    expect(app.setupReadyPending, isTrue);
+    expect(app.recoveryMessage, isNull);
+    app.openCompletedVault();
   }
 
   for (final (mode, expectedMessage) in [
@@ -101,7 +103,7 @@ void main() {
           throw const NativeFailure('vault_recovery_screenshot_exposure');
       if (mode == RecoveryMode.restore) {
         await app.refreshInventory();
-        await app.beginRestore();
+        await restoreThroughPreparation(app);
       } else {
         await prepareSetup();
         await app.launchRecovery(mode);
@@ -146,7 +148,7 @@ void main() {
             throw const NativeFailure('vault_storage');
         if (mode == RecoveryMode.restore) {
           await app.refreshInventory();
-          await app.beginRestore();
+          await restoreThroughPreparation(app);
         } else {
           await prepareSetup();
           await app.launchRecovery(mode);
@@ -197,7 +199,7 @@ void main() {
       () async {
         await app.refreshInventory();
         recovery.onLaunch = () async => throw NativeFailure(code);
-        await app.beginRestore();
+        await restoreThroughPreparation(app);
         expect(app.stage, AppStage.welcome);
         expect(app.recoveryMessage, message);
         expect(app.setupCompletionSerial, 0);
@@ -212,7 +214,7 @@ void main() {
       await app.refreshInventory();
       recovery.onLaunch = () async =>
           throw const NativeFailure('vault_recovery_interrupted');
-      await app.beginRestore();
+      await restoreThroughPreparation(app);
       expect(app.stage, AppStage.welcome);
       expect(app.recoveryMessage, AppMessage.recoveryInterrupted);
 
@@ -469,6 +471,9 @@ void main() {
         };
 
         await app.launchRecovery(mode);
+        expect(app.setupReadyPending, isTrue);
+        expect(app.setupCompletionSerial, 0);
+        app.openCompletedVault();
         expect(app.setupCompletionSerial, 1);
         expect(app.stage, AppStage.shell);
 
@@ -497,8 +502,10 @@ void main() {
 
       vault.profile = RecoveryProfile.androidStrongBox.wireId;
       await app.refreshInventory();
+      if (app.setupReadyPending) app.openCompletedVault();
       expect(app.setupCompletionSerial, 1);
       await app.refreshInventory();
+      if (app.setupReadyPending) app.openCompletedVault();
       expect(app.setupCompletionSerial, 1);
     },
   );
@@ -535,14 +542,17 @@ void main() {
         ..profile = RecoveryProfile.androidStrongBox.wireId;
       app.setActive(true);
       await launch;
+      expect(app.setupReadyPending, isTrue);
+      app.openCompletedVault();
       expect(app.setupCompletionSerial, 1);
       await app.refreshInventory();
+      if (app.setupReadyPending) app.openCompletedVault();
       expect(app.setupCompletionSerial, 1);
     },
   );
 
   for (final task in ['account', 'phrase', 'signing', 'address']) {
-    test('$task consumes setup notice only after task admission', () async {
+    test('$task keeps the introduction until a QR is shown', () async {
       await completeSetup();
       expect(app.connectionIntroductionPending, isTrue);
 
@@ -551,7 +561,8 @@ void main() {
           app.openAccountReveal();
           await app.revealAccount();
           expect(account.reveals, isEmpty);
-          expect(AppCopy.optional(app.recoveryMessage), isNotNull);
+          expect(app.connectionIntroductionPending, isTrue);
+          expect(app.recoveryMessage, isNull);
           app.acknowledgeAccount(true);
           await app.revealAccount();
           expect(account.reveals, hasLength(1));
@@ -559,7 +570,8 @@ void main() {
           app.openPhraseView();
           await app.launchPhraseView();
           expect(phrase.launches, isEmpty);
-          expect(AppCopy.optional(app.recoveryMessage), isNotNull);
+          expect(app.connectionIntroductionPending, isTrue);
+          expect(app.recoveryMessage, isNull);
           app.acknowledgePhrase(true);
           await app.launchPhraseView();
           expect(phrase.launches, hasLength(1));
@@ -567,7 +579,8 @@ void main() {
           requestCamera.onPermission = () async => false;
           await app.openRequestReview();
           expect(requests.starts, isEmpty);
-          expect(AppCopy.optional(app.recoveryMessage), isNotNull);
+          expect(app.connectionIntroductionPending, isTrue);
+          expect(app.recoveryMessage, isNull);
           requestCamera.onPermission = () async => true;
           await app.requests.start();
           expect(requests.starts, hasLength(1));
@@ -576,13 +589,15 @@ void main() {
           addressCamera.onPermission = () async => false;
           await app.addresses.start();
           expect(addresses.starts, isEmpty);
-          expect(AppCopy.optional(app.recoveryMessage), isNotNull);
+          expect(app.connectionIntroductionPending, isTrue);
+          expect(app.recoveryMessage, isNull);
           addressCamera.onPermission = () async => true;
           await app.addresses.start();
           expect(addresses.starts, hasLength(1));
       }
 
-      expect(AppCopy.optional(app.recoveryMessage), isNull);
+      expect(app.connectionIntroductionPending, isTrue);
+      expect(app.recoveryMessage, isNull);
       expect(app.setupCompletionSerial, 1);
       if (task == 'phrase') await app.closePhraseView();
     });

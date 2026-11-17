@@ -1,3 +1,5 @@
+import 'support/setup_test_steps.dart';
+
 import 'package:vault/ui/copy/vault_copy.dart';
 
 import 'dart:async';
@@ -185,7 +187,7 @@ void main() {
         native.profile = profile;
         await app.refreshInventory();
 
-        await app.beginRestore();
+        await restoreThroughPreparation(app);
 
         expect(native.probeCalls, 1);
         expect(recovery.calls, [(RecoveryMode.restore, expected)]);
@@ -206,7 +208,7 @@ void main() {
       };
       await app.refreshInventory();
 
-      await app.beginRestore();
+      await restoreThroughPreparation(app);
 
       expect(app.inventory?.state, VaultState.locked);
       expect(app.stage, AppStage.storageBlocked);
@@ -223,7 +225,7 @@ void main() {
       };
       await app.refreshInventory();
 
-      await app.beginRestore();
+      await restoreThroughPreparation(app);
 
       expect(app.stage, AppStage.storageBlocked);
       expect(app.inventory, isNull);
@@ -246,7 +248,7 @@ void main() {
       ..recoveryEligible = false;
     await app.refreshInventory();
 
-    await app.beginRestore();
+    await restoreThroughPreparation(app);
 
     expect(app.stage, AppStage.storageBlocked);
     expect(native.probeCalls, 0);
@@ -260,11 +262,11 @@ void main() {
       native.onProbe = () => probe.future;
       await app.refreshInventory();
 
-      final pending = app.beginRestore();
+      final pending = restoreThroughPreparation(app);
       await Future<void>.delayed(Duration.zero);
       expect(app.stage, AppStage.protection);
       await app.goBack();
-      expect(app.stage, AppStage.welcome);
+      expect(app.stage, AppStage.checklist);
 
       probe.complete({
         'platform': 'android',
@@ -283,7 +285,7 @@ void main() {
       await pending;
 
       expect(recovery.calls, isEmpty);
-      expect(app.stage, AppStage.welcome);
+      expect(app.stage, AppStage.checklist);
     },
   );
 
@@ -294,7 +296,7 @@ void main() {
       native.onProbe = () => probe.future;
       await app.refreshInventory();
 
-      final pending = app.beginRestore();
+      final pending = restoreThroughPreparation(app);
       await Future<void>.delayed(Duration.zero);
       app.setActive(false);
       probe.complete({
@@ -368,7 +370,7 @@ void main() {
           return RecoveryOutcome.completed;
         };
 
-        await app.beginRestore();
+        await restoreThroughPreparation(app);
 
         expect(recovery.calls, [
           (RecoveryMode.restore, RecoveryProfile.androidTee),

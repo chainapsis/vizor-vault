@@ -1,3 +1,5 @@
+import 'support/setup_test_steps.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -288,7 +290,7 @@ Future<void> _setupFailure(
   });
   await app.refreshInventory();
   if (mode == RecoveryMode.restore) {
-    await app.beginRestore();
+    await restoreThroughPreparation(app);
   } else {
     await app.begin();
     await app.inspectProtection();
