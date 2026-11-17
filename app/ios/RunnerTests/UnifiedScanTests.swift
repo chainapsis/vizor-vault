@@ -272,31 +272,21 @@ final class UnifiedScanTests: XCTestCase {
     rig.coordinator.acknowledgeCancelledHidden(close) { _ in }
   }
 
-  func testTypedSingleAndBatchAdoptRealSpendHandleWithoutRoundPreparation() throws {
+  func testTypedSingleAndBatchAreRefusedBeforeSpendAdoption() throws {
     for family in [VAULT_UR_SIGN_REQUEST.rawValue, VAULT_UR_BATCH_REQUEST.rawValue] {
       let rig = Rig(begin: begin())
       rig.requestMessageType = family
-      let selectedHandle = String(repeating: "04", count: 32)
       rig.spendNative = VaultSpendScanResult(
         status: 4, handle: token(4), unique_fragments: 1, expected_fragments: 3)
-      rig.spendSelected = (session: [
-        "version": 1, "id": id, "handle": selectedHandle, "phase": "scanning",
-        "lifetime": ["kind": "untimed"], "stagedFinalCandidate": false,
-        "signingRound": false,
-      ], requestState: "scanning")
       let started = try rig.coordinator.start(id: id, purpose: .any).get()
       let alias = started["handle"] as! String
-      let admission = rig.installCapture(started)
-      XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:a"), .candidate)
-      XCTAssertTrue(rig.fence(admission))
-      var result: Result<[String: Any], IOSVaultFailure>?
-      rig.coordinator.acknowledgeHidden(
-        startedCommand(started, method: "adoptUnifiedScan")) { result = $0 }
-      let selection = try XCTUnwrap(result).get()
-      XCTAssertEqual((selection["session"] as? [String: Any])?["handle"] as? String, selectedHandle)
-      XCTAssertEqual((selection["session"] as? [String: Any])?["signingRound"] as? Bool, false)
-      XCTAssertEqual(rig.spendNativeCalls, 1)
-      XCTAssertEqual(rig.spendAdoptCalls, 1)
+      _ = rig.installCapture(started)
+      XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:a"), .inactive)
+      XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String,
+                     "unsupported_request")
+      XCTAssertEqual(rig.neutralCancels, 1)
+      XCTAssertEqual(rig.spendNativeCalls, 0)
+      XCTAssertEqual(rig.spendAdoptCalls, 0)
       XCTAssertEqual(rig.prepareRoundCalls, 0)
       XCTAssertEqual(rig.roundAdoptCalls, 0)
       retireNewAdmission(rig, response: started)

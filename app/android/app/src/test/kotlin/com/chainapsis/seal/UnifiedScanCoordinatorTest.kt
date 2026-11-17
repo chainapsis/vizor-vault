@@ -277,26 +277,24 @@ class UnifiedScanCoordinatorTest {
         assertTrue(record.acknowledgeHidden(f.id, f.selectedAlias, "address"))
         assertTrue(f.root.isCurrent); assertEquals(0, f.rootReleases)
     }
-    @Test fun onlyTypedSigningRequestsCanBecomeRequestCandidates() {
-        listOf(
-            VaultUrMessageType.SIGN_REQUEST,
-            VaultUrMessageType.ROUND_REQUEST,
-            VaultUrMessageType.BATCH_REQUEST,
-        ).forEach { type ->
+    @Test fun onlyRoundRequestsCanBecomeRequestCandidates() {
+        listOf(VaultUrMessageType.ROUND_REQUEST).forEach { type ->
             val f = Fixture(); f.urMessageType = type.nativeValue; f.start()
             assertTrue(f.frame())
             val adopted = f.adoptNow()
             assertEquals("scanning", adopted["requestState"])
             @Suppress("UNCHECKED_CAST")
             val session = adopted["session"] as Map<String, Any?>
-            assertEquals(type == VaultUrMessageType.ROUND_REQUEST, session["signingRound"])
+            assertEquals(true, session["signingRound"])
             assertArrayEquals("ur:test-request/public".encodeToByteArray(), f.observedInput)
         }
         listOf(
             0,
             VaultUrMessageType.ACCOUNT.nativeValue,
+            VaultUrMessageType.SIGN_REQUEST.nativeValue,
             VaultUrMessageType.SIGN_RESPONSE.nativeValue,
             VaultUrMessageType.ROUND_RESPONSE.nativeValue,
+            VaultUrMessageType.BATCH_REQUEST.nativeValue,
             VaultUrMessageType.BATCH_RESPONSE.nativeValue,
         ).forEach { type ->
             val f = Fixture(); f.urMessageType = type; f.start()
@@ -304,6 +302,9 @@ class UnifiedScanCoordinatorTest {
             assertEquals("error", f.events.single()["phase"])
             @Suppress("UNCHECKED_CAST")
             assertEquals("unsupported_request", (f.events.single()["result"] as Map<String, Any?>)["code"])
+            assertEquals(0, f.adopted)
+            assertEquals(0, f.requestTargetEntries)
+            assertNull(f.observedInput)
             var cancelled: Result<Map<String, Any?>>? = null
             f.cancel { cancelled = it }
             f.stopped()
