@@ -50,18 +50,35 @@ class AccountScreen extends StatelessWidget {
             label: ScreenCopy.closeAccountQr,
             identifier: VaultSemanticIds.actionClose,
           ),
-          action: SetupButton(
-            label: ScreenCopy.readyShowMyQr,
-            identifier: VaultSemanticIds.accountExportApprove,
-            onPressed:
-                !controller.busy &&
-                    controller.hasLockedVault &&
-                    controller.hasViewingContext
-                ? () async {
-                    controller.acknowledgeAccount(true);
-                    await controller.revealAccount();
-                  }
-                : null,
+          action: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (controller.accountMessage case final message?) ...[
+                Semantics(
+                  key: const ValueKey('account-reveal-status'),
+                  liveRegion: true,
+                  child: Text(
+                    AppCopy.message(message),
+                    style: setupBodyStyle(context),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              SetupButton(
+                label: ScreenCopy.readyShowMyQr,
+                identifier: VaultSemanticIds.accountExportApprove,
+                onPressed:
+                    !controller.busy &&
+                        controller.hasLockedVault &&
+                        controller.hasViewingContext
+                    ? () async {
+                        controller.acknowledgeAccount(true);
+                        await controller.revealAccount();
+                      }
+                    : null,
+              ),
+            ],
           ),
           child: _ConnectSteps(controller: controller),
         ),
@@ -228,7 +245,8 @@ class _ConnectSteps extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 30),
+        const VaultCautionCard(text: ScreenCopy.viewingAccessWarning),
+        const SizedBox(height: 24),
         const _ConnectStep(
           title: ScreenCopy.connectStepWalletOne,
           online: true,
@@ -258,19 +276,6 @@ class _ConnectSteps extends StatelessWidget {
             ScreenCopy.importWalletFromVault,
           ],
         ),
-        const SizedBox(height: 16),
-        const VaultCautionCard(text: ScreenCopy.viewingAccessWarning),
-        if (controller.accountMessage case final message?) ...[
-          const SizedBox(height: 12),
-          Semantics(
-            key: const ValueKey('account-reveal-status'),
-            liveRegion: true,
-            child: Text(
-              AppCopy.message(message),
-              style: setupBodyStyle(context),
-            ),
-          ),
-        ],
         VaultIdentifiedSemantics(
           identifier: VaultSemanticIds.reviewDetails,
           child: TextButton(

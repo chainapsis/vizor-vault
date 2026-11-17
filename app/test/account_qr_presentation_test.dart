@@ -149,6 +149,47 @@ void main() {
     await rig.dispose();
   });
 
+  for (final (size, scale) in [
+    (const Size(393, 852), 1.0),
+    (const Size(375, 812), 1.05),
+    (const Size(320, 740), 2.0),
+  ]) {
+    testWidgets(
+      'Connect warning precedes reveal and failure stays next to button $size/$scale',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+        tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpWidget(_host(rig));
+        await tester.pumpAndSettle();
+        final button = vaultControl(VaultSemanticIds.accountExportApprove);
+        if (scale <= 1.05) {
+          final warning = tester.getRect(
+            find.text(ScreenCopy.viewingAccessWarning),
+          );
+          expect(warning.top, greaterThanOrEqualTo(47 + 74));
+          expect(warning.bottom, lessThanOrEqualTo(tester.getRect(button).top));
+        }
+        rig.account.onReveal = () =>
+            Future.error(const NativeFailure('vault_unavailable'));
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(rig.account.reveals, hasLength(1));
+        final failure = find.byKey(const ValueKey('account-reveal-status'));
+        expect(failure.hitTestable(), findsOneWidget);
+        expect(
+          tester.getRect(failure).bottom,
+          lessThanOrEqualTo(tester.getRect(button).top),
+        );
+        expect(tester.getRect(failure).top, greaterThanOrEqualTo(47 + 74));
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
   for (final viewport in <CaptureViewport>[
     captureViewports.firstWhere((v) => v.name == '390-light'),
     (
