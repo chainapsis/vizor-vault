@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Base64
 import android.view.MotionEvent
 import android.view.View
@@ -4481,8 +4482,22 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
                 stage = "Prepare Settings $label open"
                 clickFlutterLabel(label)
+                var foregroundPackage: String? = null
                 await {
-                    uiAutomation.rootInActiveWindow?.packageName?.toString() == "com.android.settings"
+                    val startedAction = startedActions.filter(actions::contains).lastOrNull()
+                    val allowedPackages = if (startedAction in setOf(
+                            Settings.Panel.ACTION_INTERNET_CONNECTIVITY,
+                            Settings.Panel.ACTION_WIFI,
+                        )) {
+                        setOf("com.android.settings", "com.android.systemui")
+                    } else {
+                        setOf("com.android.settings")
+                    }
+                    uiAutomation.rootInActiveWindow?.packageName?.toString()?.let { observed ->
+                        (observed in allowedPackages).also { accepted ->
+                            if (accepted) foregroundPackage = observed
+                        }
+                    } == true
                 }
                 val attempts = startedActions.filter(actions::contains)
                 check(attempts.isNotEmpty() && attempts == attempts.distinct()) { startedActions }
@@ -4524,7 +4539,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 rows.put(
                     JSONObject()
                         .put("target", label)
-                        .put("settingsPackageObserved", true)
+                        .put("foregroundPackage", checkNotNull(foregroundPackage))
                         .put("candidateResolutions", JSONArray(resolutions))
                         .put("startAttempts", JSONArray(attempts))
                         .put("startedAction", startedAction)

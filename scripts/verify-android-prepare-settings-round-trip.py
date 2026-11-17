@@ -49,14 +49,14 @@ def validate_evidence(value: object) -> dict:
     rows = value["rows"]
     if not isinstance(rows, list) or [row.get("target") for row in rows] != list(EXPECTED_ACTIONS):
         raise RuntimeError("Prepare Settings did not execute all four controls in order")
-    row_fields = {"target", "settingsPackageObserved", "candidateResolutions",
+    row_fields = {"target", "foregroundPackage", "candidateResolutions",
                   "startAttempts", "startedAction", "startedResolvedComponent",
                   "fallbackUsed", "freshValue", "manualChecksPreserved", "inventory",
                   "retirementCoverReleased", "events"}
     for row in rows:
         target_name = row["target"]
         actions = EXPECTED_ACTIONS[target_name]
-        if set(row) != row_fields or row["settingsPackageObserved"] is not True or \
+        if set(row) != row_fields or not isinstance(row["foregroundPackage"], str) or \
                 row["freshValue"] != EXPECTED_VALUES[target_name] or \
                 row["manualChecksPreserved"] is not True or row["inventory"] != "EMPTY" or \
                 row["retirementCoverReleased"] is not True:
@@ -82,6 +82,13 @@ def validate_evidence(value: object) -> dict:
         if resolved is None or row["startedResolvedComponent"] != resolved or \
                 row["fallbackUsed"] is not (started_index > 0):
             raise RuntimeError(f"Settings target/fallback selection is not exact for {target_name}")
+        allowed_foreground_packages = {"com.android.settings"}
+        if row["startedAction"] in {
+                "android.settings.panel.action.INTERNET_CONNECTIVITY",
+                "android.settings.panel.action.WIFI"}:
+            allowed_foreground_packages.add("com.android.systemui")
+        if row["foregroundPackage"] not in allowed_foreground_packages:
+            raise RuntimeError(f"Unexpected Settings foreground package for {target_name}")
         events = row["events"]
         required = ["nativeLock:start", "nativeLock:result:true", "lifecycle:ON_RESUME",
                     "prepare:visible", "retirementCover:released"]
