@@ -2700,13 +2700,14 @@ void _homeEntryRouteTests() {
       'vault.home.check_receive_address',
     ]) {
       testWidgets(
-        '$action delays camera only until the actual Home entry finishes',
+        '$action delays camera only until the scan card entry finishes',
         (tester) async {
           final fixture = await mount(tester);
           final control = vaultControl(action);
           await tester.ensureVisible(control);
           await tester.pumpAndSettle();
           await tester.tap(control);
+          await tester.pump();
           await tester.pump();
           expect(fixture.app.stage, AppStage.unifiedScan);
           expect(fixture.service.starts, hasLength(1));
@@ -2715,11 +2716,13 @@ void _homeEntryRouteTests() {
             find.byKey(const ValueKey('scan-entry-camera-placeholder')),
             findsOneWidget,
           );
-          final frame = find.byType(UnifiedScanScreen);
+          final page = tester.getRect(find.byType(UnifiedScanScreen));
+          final frame = find.byKey(const ValueKey('scan-modal-card'));
           final initial = tester.getTopLeft(frame);
           await tester.pump(const Duration(milliseconds: 110));
           expect(tester.getTopLeft(frame).dx, initial.dx);
           expect(tester.getTopLeft(frame).dy, lessThan(initial.dy));
+          expect(tester.getRect(find.byType(UnifiedScanScreen)), page);
           expect(fixture.mounts, isEmpty);
           fixture.app.notifyListeners();
           await tester.pump();
@@ -2813,24 +2816,34 @@ void _homeEntryRouteTests() {
       },
     );
 
-    testWidgets('reduced motion mounts immediately without travel', (
-      tester,
-    ) async {
-      final fixture = await mount(tester, reduced: true);
-      await fixture.app.openUnifiedScan();
-      await tester.pump();
-      expect(fixture.mounts, hasLength(1));
-      expect(
-        find.byKey(const ValueKey('scan-entry-camera-placeholder')),
-        findsNothing,
-      );
-      expect(
-        VaultPageTransition.entryCompleteOf(
-          tester.element(find.byType(UnifiedScanScreen)),
-        ),
-        isTrue,
-      );
-    });
+    testWidgets(
+      'reduced motion fades the card without travel before mounting',
+      (tester) async {
+        final fixture = await mount(tester, reduced: true);
+        await fixture.app.openUnifiedScan();
+        await tester.pump();
+        await tester.pump();
+        final card = find.byKey(const ValueKey('scan-modal-card'));
+        final rectangle = tester.getRect(card);
+        expect(fixture.mounts, isEmpty);
+        expect(
+          find.byKey(const ValueKey('scan-entry-camera-placeholder')),
+          findsOneWidget,
+        );
+        await tester.pump(const Duration(milliseconds: 110));
+        expect(tester.getRect(card), rectangle);
+        expect(fixture.mounts, isEmpty);
+        await tester.pump(const Duration(milliseconds: 110));
+        expect(tester.getRect(card), rectangle);
+        expect(fixture.mounts, hasLength(1));
+        expect(
+          VaultPageTransition.entryCompleteOf(
+            tester.element(find.byType(UnifiedScanScreen)),
+          ),
+          isTrue,
+        );
+      },
+    );
 
     testWidgets(
       'background during entry cannot later mount the cancelled camera',

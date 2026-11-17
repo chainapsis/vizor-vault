@@ -469,6 +469,7 @@ class AppController extends ChangeNotifier {
   bool _dispatch(AppEvent event, {AppRouteStamp? from}) =>
       _state.dispatch(event, from: from ?? _state.stamp);
   final _privateOwner = PrivateOperationOwner();
+  AppRouteStamp? _scanExitPresentationRoute;
 
   PrivateOperationLease? _beginOperation(PrivateOperationKind kind) {
     final lease = _privateOwner.open(kind);
@@ -2791,23 +2792,35 @@ class AppController extends ChangeNotifier {
     await unified.start(purpose: purpose);
   }
 
-  Future<void> closeUnifiedScan() async {
+  Future<void> closeUnifiedScan({Future<void> Function()? afterHidden}) async {
     if (stage != AppStage.unifiedScan) return;
     final route = _state.stamp;
-    final lease = _privateOwner.current;
-    if (lease != null) _privateOwner.close(lease);
-    final epoch = ++_navigationEpoch;
-    final outcome = await unified.closePresentation();
-    if (_privateOwner.owns(lease)) _settleOperation(lease, outcome);
-    if (_disposed || epoch != _navigationEpoch) return;
-    if (outcome == PrivateCloseOutcome.failed) {
-      _setupCleanupFault = true;
-      recoveryMessage = AppMessage.unifiedScanCleanup;
-      _dispatch(AppEvent.storageFault);
-    } else {
-      _dispatch(AppEvent.closeUnifiedScan, from: route);
+    if (afterHidden != null) _scanExitPresentationRoute = route;
+    try {
+      final lease = _privateOwner.current;
+      if (lease != null) _privateOwner.close(lease);
+      final epoch = ++_navigationEpoch;
+      final outcome = await unified.closePresentation();
+      if (_privateOwner.owns(lease)) _settleOperation(lease, outcome);
+      if (_disposed || epoch != _navigationEpoch) return;
+      if (outcome == PrivateCloseOutcome.failed) {
+        _setupCleanupFault = true;
+        recoveryMessage = AppMessage.unifiedScanCleanup;
+        _dispatch(AppEvent.storageFault);
+      } else {
+        // Presentation only: native hidden ACK and lease settlement are done.
+        if (afterHidden != null) {
+          await afterHidden();
+          if (_disposed || epoch != _navigationEpoch) return;
+        }
+        _dispatch(AppEvent.closeUnifiedScan, from: route);
+      }
+      notifyListeners();
+    } finally {
+      if (_scanExitPresentationRoute == route) {
+        _scanExitPresentationRoute = null;
+      }
     }
-    notifyListeners();
   }
 
   Future<void> openRequestReview() async {
@@ -2924,7 +2937,9 @@ class AppController extends ChangeNotifier {
     await _drainInventory();
   }
 
-  Future<void> closeRequestReview() async {
+  Future<void> closeRequestReview({
+    Future<void> Function()? afterHidden,
+  }) async {
     if (stage != AppStage.requestReview) return;
     final route = _state.stamp;
     final lease = _privateOwner.current;
@@ -2938,6 +2953,10 @@ class AppController extends ChangeNotifier {
       recoveryMessage = AppMessage.sharedRequestCleanup;
       _dispatch(AppEvent.storageFault);
     } else {
+      if (afterHidden != null) {
+        await afterHidden();
+        if (_disposed || epoch != _navigationEpoch) return;
+      }
       _dispatch(AppEvent.closeRequest, from: route);
     }
     notifyListeners();
@@ -3848,7 +3867,9 @@ class AppController extends ChangeNotifier {
       } else if (outcome == PrivateCloseOutcome.released &&
           stage == AppStage.unifiedScan) {
         _unifiedScanFailureNotice = unified.terminalFailure;
-        _dispatch(AppEvent.closeUnifiedScan, from: route);
+        if (_scanExitPresentationRoute != route) {
+          _dispatch(AppEvent.closeUnifiedScan, from: route);
+        }
       }
     }
     _blockAfterCleanup();

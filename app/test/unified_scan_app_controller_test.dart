@@ -181,6 +181,77 @@ void main() {
     rigs.clear();
   });
 
+  test(
+    'scan exit retires the native owner before its presentation ends',
+    () async {
+      final rig = _Rig(selectionKind: 'request');
+      rigs.add(rig);
+      await rig.ready();
+      await rig.app.openUnifiedScan();
+      final hidden = Completer<void>();
+      rig.hiddenFrameGate = hidden;
+      final presentation = Completer<void>();
+      var presentationStarted = false;
+      final closing = rig.app.closeUnifiedScan(
+        afterHidden: () {
+          presentationStarted = true;
+          return presentation.future;
+        },
+      );
+      await _flush();
+      expect(rig.unified.cancellations, hasLength(1));
+      expect(presentationStarted, isFalse);
+      hidden.complete();
+      await _flush();
+      try {
+        expect(presentationStarted, isTrue);
+        expect(rig.unified.cancelledHidden, hasLength(1));
+        expect(rig.app.unified.hasOwner, isFalse);
+        expect(rig.app.stage, AppStage.unifiedScan);
+      } finally {
+        presentation.complete();
+        await closing;
+      }
+      expect(rig.app.stage, AppStage.shell);
+    },
+  );
+
+  test('failed native close never waits for scan exit presentation', () async {
+    final rig = _Rig(selectionKind: 'request');
+    rigs.add(rig);
+    await rig.ready();
+    await rig.app.openUnifiedScan();
+    rig.unified.cancelFailure = const NativeFailure('vault_storage');
+    var called = false;
+    await rig.app.closeUnifiedScan(
+      afterHidden: () async {
+        called = true;
+      },
+    );
+    expect(called, isFalse);
+    expect(rig.app.stage, AppStage.storageBlocked);
+  });
+
+  test('late scan presentation exit cannot undo background locking', () async {
+    final rig = _Rig(selectionKind: 'request');
+    rigs.add(rig);
+    await rig.ready();
+    await rig.app.openUnifiedScan();
+    final presentation = Completer<void>();
+    final closing = rig.app.closeUnifiedScan(
+      afterHidden: () => presentation.future,
+    );
+    await _flush();
+    expect(rig.app.stage, AppStage.unifiedScan);
+    expect(rig.app.unified.hasOwner, isFalse);
+    rig.app.onLifecycle(AppLifecycleState.paused);
+    await _flush();
+    presentation.complete();
+    await closing;
+    expect(rig.app.hasViewingContext, isFalse);
+    expect(rig.app.stage, isNot(AppStage.shell));
+  });
+
   for (final retired in [false, true]) {
     test(
       'camera prompt pause retains only a live native selection retired=$retired',

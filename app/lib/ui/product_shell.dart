@@ -36,6 +36,7 @@ import 'home_presentation.dart';
 import 'qr_camera.dart';
 import 'request_phase.dart';
 import 'scan_presentation_commit.dart';
+import 'scan_card_transition.dart';
 import 'shared_request_controller.dart';
 import 'shared_request_screen.dart';
 import 'shared_scan_layout.dart';
@@ -169,6 +170,9 @@ class _ProductShellPage extends StatefulWidget {
 }
 
 class _ProductShellPageState extends State<_ProductShellPage> {
+  final _homeKey = GlobalKey();
+  final _scanCardKey = GlobalKey<ScanCardTransitionState>();
+  bool _closingScan = false;
   late int _seenSetupSerial;
   int _entrySerial = 0;
   bool _showHomeIntroduction = false;
@@ -240,6 +244,11 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }
 
   Future<void> _goBack() async {
+    if (_closingScan) return;
+    if (controller.stage == AppStage.unifiedScan) {
+      await _closeUnifiedScan();
+      return;
+    }
     if (const {
           AppStage.shell,
           AppStage.welcome,
@@ -256,11 +265,41 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           controller.requests.response != null) {
         return;
       }
-      await _requestRequestExit(controller.goBack);
+      await _requestRequestExit(
+        _pageIdentity == 'shared-scan'
+            ? _closeRequestReview
+            : controller.goBack,
+      );
       return;
     }
     await controller.goBack();
   }
+
+  Future<void> _closeUnifiedScan() async {
+    if (_closingScan) return;
+    setState(() => _closingScan = true);
+    try {
+      await controller.closeUnifiedScan(afterHidden: _closeScanCard);
+    } finally {
+      if (mounted) setState(() => _closingScan = false);
+    }
+  }
+
+  Future<void> _closeRequestReview() async {
+    if (_closingScan) return;
+    final scanning = _pageIdentity == 'shared-scan';
+    if (scanning) setState(() => _closingScan = true);
+    try {
+      await controller.closeRequestReview(
+        afterHidden: scanning ? _closeScanCard : null,
+      );
+    } finally {
+      if (mounted && scanning) setState(() => _closingScan = false);
+    }
+  }
+
+  Future<void> _closeScanCard() =>
+      _scanCardKey.currentState?.close() ?? Future<void>.value();
 
   Future<bool> _requestRequestExit(Future<void> Function() directExit) async {
     final fence = controller.requests.remainingRoundExitFence;
@@ -321,7 +360,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         mounted &&
         controller.stage == AppStage.requestReview &&
         controller.requests.acceptsRemainingRoundExitFence(fence)) {
-      await controller.closeRequestReview();
+      await _closeRequestReview();
       return true;
     }
     return false;
@@ -359,7 +398,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   Object get _pageIdentity => switch (controller.stage) {
     AppStage.unifiedScan => 'shared-scan',
     AppStage.requestReview
-        when controller.requests.showsUnifiedScanPresentation =>
+        when _closingScan || controller.requests.showsUnifiedScanPresentation =>
       'shared-scan',
     _ => controller.stage,
   };
@@ -397,7 +436,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               ? SystemUiOverlayStyle.light
               : SystemUiOverlayStyle.dark),
       child: ScanCardBackdrop(
+        transitionKey: _scanCardKey,
         builder: (context) => HomeScreen(
+          key: _homeKey,
           controller: controller,
           connectionState: widget.connectionState,
         ),
@@ -421,18 +462,18 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         child: VaultPageTransition(
           key: ValueKey((controller.walletPresentationEpoch, _entrySerial)),
           identity: _pageIdentity,
+          instant:
+              _pageIdentity == 'shared-scan' ||
+              (controller.stage == AppStage.requestReview &&
+                  controller.requests.phase == RequestPhase.permission),
           retainOutgoing: _ordinaryPage,
           animate: _ordinaryPage && _entrySerial == 0,
           animateFrom:
-              _entrySerial == 0 &&
-                  (controller.stage == AppStage.accountReveal ||
-                      _pageIdentity == 'shared-scan')
+              _entrySerial == 0 && controller.stage == AppStage.accountReveal
               ? AppStage.shell
               : null,
           entryOffset: controller.stage == AppStage.accountReveal
               ? Offset.zero
-              : _pageIdentity == 'shared-scan'
-              ? const Offset(0, 24)
               : null,
           reverse:
               controller.stage == AppStage.shell ||
@@ -489,6 +530,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             AppStage.shell => VaultEntryTransition(
               completionSerial: _entrySerial,
               child: MainShell(
+                homeKey: _homeKey,
                 controller: controller,
                 connectionState: widget.connectionState,
                 firstRun: _showHomeIntroduction,
@@ -499,24 +541,24 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             AppStage.unifiedScan => UnifiedScanScreen(
               controller: controller.unified,
               cameraBuilder: widget.cameraBuilder,
-              onExit: controller.closeUnifiedScan,
+              onExit: _closeUnifiedScan,
               onOpenApplicationSettings: _openUnifiedApplicationSettings,
             ),
             AppStage.requestReview
-                when controller.requests.showsUnifiedScanPresentation =>
+                when _closingScan ||
+                    controller.requests.showsUnifiedScanPresentation =>
               UnifiedScanScreen(
                 controller: controller.unified,
                 selectedController: controller.requests,
                 cameraBuilder: widget.cameraBuilder,
-                onExit: () =>
-                    _requestRequestExit(controller.closeRequestReview),
+                onExit: () => _requestRequestExit(_closeRequestReview),
                 trailing: controller.requests.remainingRoundExitFence == null
                     ? null
                     : VaultCloseButton(
                         label: ScreenCopy.cancelScan,
                         identifier: VaultSemanticIds.actionClose,
                         onPressed: () =>
-                            _requestRequestExit(controller.closeRequestReview),
+                            _requestRequestExit(_closeRequestReview),
                       ),
               ),
             AppStage.requestReview => SharedRequestScreen(
@@ -524,7 +566,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               accountName: controller.accountDisplayName,
               isPassphraseWallet: controller.hasPassphraseWallet,
               cameraBuilder: widget.cameraBuilder,
-              onExit: () => _requestRequestExit(controller.closeRequestReview),
+              onExit: () => _requestRequestExit(_closeRequestReview),
               onResponseDone: controller.completeRequestResponse,
               onOpenVaultSettings: _openRequestVaultSettings,
               onOpenApplicationSettings: _openRequestApplicationSettings,
@@ -1348,7 +1390,9 @@ class MainShell extends StatelessWidget {
     this.connectionState,
     this.firstRun = false,
     this.onDismissIntroduction,
+    this.homeKey,
   });
+  final Key? homeKey;
   final bool firstRun;
   final VoidCallback? onDismissIntroduction;
 
@@ -1364,6 +1408,7 @@ class MainShell extends StatelessWidget {
         children: [
           Scaffold(
             body: HomeScreen(
+              key: homeKey,
               controller: controller,
               connectionState: connectionState,
               firstRun: firstRun,
@@ -1399,7 +1444,7 @@ class MainShell extends StatelessWidget {
   }
 }
 
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
     required this.controller,
@@ -1413,10 +1458,29 @@ class HomeScreen extends StatelessWidget {
   final ConnectionStateController? connectionState;
 
   @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  AppController get controller => widget.controller;
+  ConnectionStateController? get connectionState => widget.connectionState;
+  Widget? _homePaint;
+
+  @override
   Widget build(BuildContext context) {
     final home = ListenableBuilder(
       listenable: Listenable.merge([controller, connectionState]),
       builder: (context, _) {
+        // Reparent the same ordinary Home under the noninteractive scan layer.
+        // A transient scan owner must not dim it, add a busy notice or move its
+        // scroll position. Nothing here retains a private route or camera.
+        if (_homePaint != null &&
+            const {
+              AppStage.unifiedScan,
+              AppStage.requestReview,
+            }.contains(controller.stage)) {
+          return _homePaint!;
+        }
         if (!controller.hasLockedVault) {
           return SafeArea(
             child: VaultPage(
@@ -1445,9 +1509,9 @@ class HomeScreen extends StatelessWidget {
             !controller.busy &&
             !controller.homeAccessUnavailable &&
             controller.hasViewingContext;
-        return HomePresentation(
-          firstRun: firstRun,
-          onDismissIntroduction: onDismissIntroduction,
+        return _homePaint = HomePresentation(
+          firstRun: widget.firstRun,
+          onDismissIntroduction: widget.onDismissIntroduction,
           header: _header(context),
           network: HomeNetworkChip(
             label: signerNetworkState.signerNetworkLabel,

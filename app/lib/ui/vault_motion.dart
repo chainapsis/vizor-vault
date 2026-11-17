@@ -120,6 +120,7 @@ class VaultPageTransition extends StatefulWidget {
     this.reverse = false,
     this.entryOffset,
     this.animateFrom,
+    this.instant = false,
   });
 
   final Object identity;
@@ -128,6 +129,10 @@ class VaultPageTransition extends StatefulWidget {
   final bool animate, reverse;
   final Offset? entryOffset;
   final Object? animateFrom;
+
+  /// A card over the ordinary page owns its own motion; switching either to or
+  /// from that page must not animate a duplicate backdrop or a platform view.
+  final bool instant;
 
   /// A camera may mount after its incoming frame has settled in the foreground.
   static bool entryCompleteOf(BuildContext context) =>
@@ -173,6 +178,11 @@ class _VaultPageTransitionState extends State<VaultPageTransition>
   void didUpdateWidget(covariant VaultPageTransition oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.identity == widget.identity) return;
+    if (oldWidget.instant || widget.instant) {
+      _specificEntry = false;
+      _finish();
+      return;
+    }
     final p = VaultMotion.enter.transform(_animation.value);
     final reusingOutgoing = widget.identity == _outgoingIdentity;
     final previousOutgoingOpacity = _outgoingStart * (1 - p);

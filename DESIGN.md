@@ -216,13 +216,24 @@ completion timing, cancellation and approved status copy remain unchanged.
   pulse maps its thickness to6→8→6 without changing completion timing. Scaled
   text increases the card's content height and scrolls. Permission actions stay
   in the card; the single X keeps its existing cancellation action.
+- Switching to and from the scan presentation is instant. Reparent the same
+  ordinary Home with its scroll position and acknowledged paint; never slide or
+  cross-fade a second Home. Only the scrim and card enter over220ms with the
+  existing page entrance curve; the card rises16points. After native close,
+  hidden acknowledgement and owner drain, the card fades/drops over220ms, then
+  the scrim fades over220ms before the instant Home return. A private outgoing
+  page, camera or raster snapshot is never retained for this exit. Reduced
+  motion keeps these fades without translation. Camera creation waits until
+  the card reaches its final opacity and geometry; the camera is removed before
+  exit motion, never animated or resized with the card. Lifecycle concealment
+  and native cleanup never wait for an animation.
 - A visible40-point icon slot never reduces its hit area: Close is at least44,
   and Flashlight is48, with a30-point glyph. **Flashlight** is its accessible
   name with ordinary toggle semantics and no visible label. It is hidden until
   the current native camera confirms availability, and only actual native torch
   state selects it. Each camera starts off; pause/close requests off before
   capture shutdown. No preference is stored.
-  Native camera creation still waits for page entry;
+  Native camera creation waits for the scan card's entry to settle;
   its existing first-frame cover fades, never the platform view itself.
 - Supplied SVG bytes remain in app/assets/figma/source. Development-only resvg
   renders their filters into lossless1x/2x/3x WebP assets with a checked pixel/hash

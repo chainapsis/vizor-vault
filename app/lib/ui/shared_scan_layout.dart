@@ -11,6 +11,7 @@ import 'balanced_title.dart';
 import 'design_tokens.dart';
 import 'scan_completion_motion.dart';
 import 'scan_progress_bar.dart';
+import 'scan_card_transition.dart';
 import 'vault_icon.dart';
 import 'vault_semantic_ids.dart';
 
@@ -21,8 +22,10 @@ class ScanCardBackdrop extends InheritedWidget {
     super.key,
     required this.builder,
     required super.child,
+    this.transitionKey,
   });
   final WidgetBuilder builder;
+  final GlobalKey<ScanCardTransitionState>? transitionKey;
   @override
   bool updateShouldNotify(ScanCardBackdrop oldWidget) =>
       builder != oldWidget.builder;
@@ -75,92 +78,95 @@ class SharedScanPresentation extends StatelessWidget {
       container: true,
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        body: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (backdrop != null)
-              ExcludeSemantics(
-                child: ExcludeFocus(
-                  child: IgnorePointer(child: backdrop.builder(context)),
-                ),
-              )
-            else
-              ColoredBox(color: Theme.of(context).scaffoldBackgroundColor),
-            const ColoredBox(color: Color(0x33141818)),
-            SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 40, 16, 29),
-                child: LayoutBuilder(
-                  builder: (context, bounds) => Align(
-                    alignment: Alignment.topCenter,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(32),
-                        boxShadow: VaultSheetTokens.shadows,
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(32),
-                        child: permissionRequired
-                            ? _PermissionCard(
-                                title: title,
-                                message: message,
-                                actions: bottomNavigationBar,
-                                maxHeight: bounds.maxHeight,
-                                close: _ScanCloseControl(
-                                  label: ScreenCopy.cancelScan,
-                                  identifier: VaultSemanticIds.requestCancel,
-                                  onPressed: cancelEnabled
-                                      ? () {
-                                          onCancel();
-                                        }
-                                      : null,
-                                  icon: const VaultDraftAsset('icon-cross'),
-                                ),
-                              )
-                            : SharedScanViewport(
-                                maxSide: bounds.maxWidth,
-                                maxHeight: bounds.maxHeight,
-                                camera: camera,
-                                message: message,
-                                contextLabel: contextLabel,
-                                progress: progress,
-                                verifying: verifying,
-                                mutedCorners: mutedCorners,
-                                progressStrokeWidth: progressStrokeWidth,
-                                onProgressComplete: onProgressComplete,
-                                completionVisual: completionVisual,
-                                title: title,
-                                extraActions: bottomNavigationBar,
-                                torchControl: _ScanTorchControl(
-                                  controller: torch,
-                                  enabled: cancelEnabled && !verifying,
-                                ),
-                                closeControl:
-                                    trailing ??
-                                    _ScanCloseControl(
-                                      label: ScreenCopy.cancelScan,
-                                      identifier:
-                                          VaultSemanticIds.requestCancel,
-                                      onPressed: cancelEnabled
-                                          ? () {
-                                              onCancel();
-                                            }
-                                          : null,
-                                      icon: SizedBox.square(
-                                        dimension: 30,
-                                        child: Center(
-                                          child: VaultDraftAsset('icon-cross'),
-                                        ),
+        body: ScanCardTransition(
+          key: backdrop?.transitionKey,
+          animate: backdrop?.transitionKey != null,
+          backdrop: backdrop != null
+              ? ExcludeSemantics(
+                  child: ExcludeFocus(
+                    child: IgnorePointer(child: backdrop.builder(context)),
+                  ),
+                )
+              : ColoredBox(color: Theme.of(context).scaffoldBackgroundColor),
+          card: (context, cameraReady) => SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 40, 16, 29),
+              child: LayoutBuilder(
+                builder: (context, bounds) => Align(
+                  alignment: Alignment.topCenter,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(32),
+                      boxShadow: VaultSheetTokens.shadows,
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(32),
+                      child: permissionRequired
+                          ? _PermissionCard(
+                              title: title,
+                              message: message,
+                              actions: bottomNavigationBar,
+                              maxHeight: bounds.maxHeight,
+                              close: _ScanCloseControl(
+                                label: ScreenCopy.cancelScan,
+                                identifier: VaultSemanticIds.requestCancel,
+                                onPressed: cancelEnabled
+                                    ? () {
+                                        onCancel();
+                                      }
+                                    : null,
+                                icon: const VaultDraftAsset('icon-cross'),
+                              ),
+                            )
+                          : SharedScanViewport(
+                              maxSide: bounds.maxWidth,
+                              maxHeight: bounds.maxHeight,
+                              camera: cameraReady
+                                  ? camera
+                                  : const ColoredBox(
+                                      key: ValueKey(
+                                        'scan-entry-camera-placeholder',
+                                      ),
+                                      color: AppColors.darkGround,
+                                    ),
+                              message: message,
+                              contextLabel: contextLabel,
+                              progress: progress,
+                              verifying: verifying,
+                              mutedCorners: mutedCorners,
+                              progressStrokeWidth: progressStrokeWidth,
+                              onProgressComplete: onProgressComplete,
+                              completionVisual: completionVisual,
+                              title: title,
+                              extraActions: bottomNavigationBar,
+                              torchControl: _ScanTorchControl(
+                                controller: torch,
+                                enabled: cancelEnabled && !verifying,
+                              ),
+                              closeControl:
+                                  trailing ??
+                                  _ScanCloseControl(
+                                    label: ScreenCopy.cancelScan,
+                                    identifier: VaultSemanticIds.requestCancel,
+                                    onPressed: cancelEnabled
+                                        ? () {
+                                            onCancel();
+                                          }
+                                        : null,
+                                    icon: SizedBox.square(
+                                      dimension: 30,
+                                      child: Center(
+                                        child: VaultDraftAsset('icon-cross'),
                                       ),
                                     ),
-                              ),
-                      ),
+                                  ),
+                            ),
                     ),
                   ),
                 ),
               ),
             ),
-          ],
+          ),
         ),
       ),
     );
