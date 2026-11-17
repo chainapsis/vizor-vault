@@ -249,11 +249,14 @@ final class RecordingSharedSpendService implements SharedSpendService {
     'lifetime': _lifetime(remainingMs),
   });
 
-  void emitScanReady(String id, {int remainingMs = 2000}) => _emit(
-    id,
-    'scanReady',
-    {'handle': sharedSpendFixtureHandle, 'lifetime': _lifetime(remainingMs)},
-  );
+  void emitScanReady(
+    String id, {
+    int remainingMs = 2000,
+    String handle = sharedSpendFixtureHandle,
+  }) => _emit(id, 'scanReady', {
+    'handle': handle,
+    'lifetime': _lifetime(remainingMs),
+  });
 
   void emitReview(String id, {int remainingMs = 1500}) {
     final ready = SharedSpendEvent.fromNative({

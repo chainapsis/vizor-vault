@@ -293,7 +293,10 @@ void main() {
     'signingRound': signingRound,
   }, id);
 
-  UnifiedRequestSelection selectedRequest(String id) {
+  UnifiedRequestSelection selectedRequest(
+    String id, {
+    bool signingRound = false,
+  }) {
     final source = UnifiedScanSession.fromReply({
       'version': 1,
       'id': id,
@@ -316,7 +319,7 @@ void main() {
           'phase': 'scanning',
           'lifetime': {'kind': 'timed', 'remainingMs': 120000},
           'stagedFinalCandidate': false,
-          'signingRound': false,
+          'signingRound': signingRound,
         },
         'requestState': 'scanning',
         'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
@@ -351,6 +354,224 @@ void main() {
     } else
       'code': code,
   }, selection) as SelectedScanSnapshot;
+
+  SharedRequestAdoption adoptSelectedRound(
+    SharedRequestController controller,
+    UnifiedRequestSelection selection,
+  ) {
+    final adoption = controller.prepareUnifiedSelection(
+      selection.session,
+      selection.requestState,
+      selection.progress,
+      confirmPresentation: () async {},
+    );
+    controller.commitUnifiedSelection(
+      controller.prepareUnifiedSelectionCommit(
+        adoption,
+        const TimedQrLifetime(Duration(seconds: 120)),
+      ),
+    );
+    return adoption;
+  }
+
+  for (final mailboxFirst in [true, false]) {
+    test('selected signing round coalesces mailbox and stream ready with '
+        '${mailboxFirst ? 'mailbox' : 'stream'} first', () async {
+      final hidden = Completer<void>();
+      final (service, controller) = fixtureController(
+        waitForHiddenFrame: () => hidden.future,
+      );
+      final selection = selectedRequest('5' * 64, signingRound: true);
+      final adoption = adoptSelectedRound(controller, selection);
+
+      if (mailboxFirst) {
+        controller.applyUnifiedSelectedState(
+          adoption,
+          selectedSnapshot(
+            selection,
+            revision: 1,
+            phase: 'scanReady',
+            uniqueFragments: 9,
+          ),
+        );
+        service.emitScanReady(selection.session.id, remainingMs: 110000);
+      } else {
+        service.emitScanReady(selection.session.id, remainingMs: 100000);
+        controller.applyUnifiedSelectedState(
+          adoption,
+          selectedSnapshot(
+            selection,
+            revision: 1,
+            phase: 'scanReady',
+            uniqueFragments: 9,
+            remainingMs: 110000,
+          ),
+        );
+      }
+      await flush();
+
+      expect(controller.phase, RequestPhase.verifying);
+      expect(controller.remainingMs, lessThanOrEqualTo(100000));
+      expect(service.cancellations, isEmpty);
+      expect(service.approvals, isEmpty);
+      hidden.complete();
+      await flush();
+
+      expect(controller.phase, RequestPhase.reviewing);
+      expect(controller.review, isA<SharedRoundReviewReady>());
+      expect(service.roundScanAcknowledgements, [selection.session.id]);
+      expect(service.cancellations, isEmpty);
+      expect(service.approvals, isEmpty);
+    });
+  }
+
+  test('selected signing round ignores progress after ready', () async {
+    final hidden = Completer<void>();
+    final (service, controller) = fixtureController(
+      waitForHiddenFrame: () => hidden.future,
+    );
+    final selection = selectedRequest('6' * 64, signingRound: true);
+    final adoption = adoptSelectedRound(controller, selection);
+    controller.applyUnifiedSelectedState(
+      adoption,
+      selectedSnapshot(
+        selection,
+        revision: 1,
+        phase: 'scanReady',
+        uniqueFragments: 9,
+      ),
+    );
+    service.emitProgress(
+      selection.session.id,
+      uniqueFragments: 8,
+      expectedFragments: 9,
+      remainingMs: 110000,
+    );
+    await flush();
+
+    expect(controller.phase, RequestPhase.verifying);
+    expect(controller.uniqueFragments, 9);
+    expect(service.cancellations, isEmpty);
+    hidden.complete();
+    await flush();
+    expect(controller.phase, RequestPhase.reviewing);
+    expect(service.roundScanAcknowledgements, [selection.session.id]);
+    expect(service.approvals, isEmpty);
+  });
+
+  test(
+    'selected signing round duplicate after review changes nothing',
+    () async {
+      final clock = _Clock();
+      final (service, controller) = fixtureController(now: clock.call);
+      final selection = selectedRequest('7' * 64, signingRound: true);
+      final adoption = adoptSelectedRound(controller, selection);
+      controller.applyUnifiedSelectedState(
+        adoption,
+        selectedSnapshot(
+          selection,
+          revision: 1,
+          phase: 'scanReady',
+          uniqueFragments: 9,
+          remainingMs: 100000,
+        ),
+      );
+      await flush();
+      expect(controller.phase, RequestPhase.reviewing);
+      final review = controller.review;
+      final remaining = controller.remainingMs;
+
+      service.emitScanReady(selection.session.id, remainingMs: 120000);
+      service.emitProgress(
+        selection.session.id,
+        expectedFragments: 9,
+        remainingMs: 120000,
+      );
+      await flush();
+
+      expect(controller.phase, RequestPhase.reviewing);
+      expect(controller.review, same(review));
+      expect(controller.remainingMs, remaining);
+      expect(service.roundScanAcknowledgements, [selection.session.id]);
+      expect(service.cancellations, isEmpty);
+      expect(service.approvals, isEmpty);
+    },
+  );
+
+  for (final afterReview in [false, true]) {
+    test('selected signing round rejects a foreign ready handle '
+        '${afterReview ? 'after review' : 'while scanning'}', () async {
+      final (service, controller) = fixtureController();
+      final selection = selectedRequest('8' * 64, signingRound: true);
+      final adoption = adoptSelectedRound(controller, selection);
+      if (afterReview) {
+        controller.applyUnifiedSelectedState(
+          adoption,
+          selectedSnapshot(
+            selection,
+            revision: 1,
+            phase: 'scanReady',
+            uniqueFragments: 9,
+          ),
+        );
+        await flush();
+        expect(controller.phase, RequestPhase.reviewing);
+      }
+
+      service.emitScanReady(selection.session.id, handle: _foreign);
+      await flush();
+
+      expect(controller.phase, RequestPhase.idle);
+      expect(service.cancellations, [selection.session.id]);
+      expect(service.approvals, isEmpty);
+    });
+  }
+
+  test('selected signing round duplicate stays inert while inactive', () async {
+    final (service, controller) = fixtureController();
+    final selection = selectedRequest('9' * 64, signingRound: true);
+    final adoption = adoptSelectedRound(controller, selection);
+    controller.applyUnifiedSelectedState(
+      adoption,
+      selectedSnapshot(
+        selection,
+        revision: 1,
+        phase: 'scanReady',
+        uniqueFragments: 9,
+      ),
+    );
+    await flush();
+    await controller.acknowledgeRenderedReview(controller.review!);
+    controller.onLifecycle(AppLifecycleState.inactive);
+    service.emitScanReady(selection.session.id);
+    service.emitProgress(selection.session.id, expectedFragments: 9);
+    await flush();
+
+    expect(controller.phase, RequestPhase.reviewing);
+    expect(controller.covered, isTrue);
+    expect(service.roundScanAcknowledgements, [selection.session.id]);
+    expect(service.cancellations, isEmpty);
+    expect(service.approvals, isEmpty);
+    controller.onLifecycle(AppLifecycleState.resumed);
+    await flush();
+    expect(controller.phase, RequestPhase.reviewing);
+  });
+
+  for (final code in ['cancelled', 'expired']) {
+    test('selected signing round $code remains terminal', () async {
+      final (service, controller) = fixtureController();
+      final selection = selectedRequest('a' * 64, signingRound: true);
+      adoptSelectedRound(controller, selection);
+      service.emitError(selection.session.id, code);
+      await flush();
+
+      expect(controller.phase, RequestPhase.idle);
+      expect(controller.hasOwner, isFalse);
+      expect(service.cancellations, [selection.session.id]);
+      expect(service.roundScanAcknowledgements, isEmpty);
+      expect(service.approvals, isEmpty);
+    });
+  }
 
   test(
     'unified request preparation is silent and starts no selected work',
