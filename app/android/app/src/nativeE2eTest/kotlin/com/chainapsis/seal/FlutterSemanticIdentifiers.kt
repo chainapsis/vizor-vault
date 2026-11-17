@@ -8,8 +8,10 @@ internal sealed interface FlutterControlRole {
 internal enum class FlutterControlId(override val value: String) : FlutterControlRole {
     SETUP_CREATE("vault.setup.create"),
     SETUP_RESTORE("vault.setup.restore"),
+    SETUP_HOW_CONTINUE("vault.setup.how_continue"),
     SETUP_CHECK_PROTECTION("vault.setup.check_protection"),
     SETUP_BACK_TO_CHECK("vault.setup.back_to_check"),
+    SETUP_OPEN_VAULT("vault.setup.open_vault"),
     SETTINGS_ENTRY("vault.settings.entry"),
     SETTINGS_NETWORK("vault.settings.network"),
     SETTINGS_NETWORK_MAINNET("vault.settings.network.mainnet"),

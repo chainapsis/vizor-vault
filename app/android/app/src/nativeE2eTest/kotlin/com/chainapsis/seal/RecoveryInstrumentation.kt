@@ -62,7 +62,6 @@ class RecoveryInstrumentation : Instrumentation() {
     )
     private enum class WalkthroughControl(override val value: String) : FlutterControlRole {
         OPEN_SETTINGS("vault.action.open_settings"),
-        CONNECTION_SETTINGS("vault.connection_settings.open"),
     }
     private var flowMotionArguments: Bundle? = null
     private var nativeMotionProfile: String? = null
@@ -93,6 +92,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var signingRoundProfile: String? = null
     private var coldEntryPath = false
     private var restoreEntryPath = false
+    private var prepareSettingsPath = false
     private var passphrasePath = false
     private var passphraseUiOnly = false
     private var diceDraftPath = false
@@ -167,6 +167,7 @@ class RecoveryInstrumentation : Instrumentation() {
         realKeystoreProbe = lane == "real-keystore-probe"
         retirementAuthPath = lane == "retirement-auth"
         restoreEntryPath = lane == "restore-entry"
+        prepareSettingsPath = lane == "prepare-settings-round-trip"
         appFlow = lane == "app" || restoreEntryPath
         cameraPath = lane == "camera"
         sharedSpendPath = lane == "shared-spend"
@@ -347,6 +348,10 @@ class RecoveryInstrumentation : Instrumentation() {
                 destination.writeText(observation.toString(2), Charsets.UTF_8)
                 report.putString("realKeystoreObservation", observation.toString())
                 finish(Activity.RESULT_OK, report)
+                return
+            }
+            if (prepareSettingsPath) {
+                runPrepareSettingsRoundTrip(report)
                 return
             }
             check(!retirementAuthPath) { "The obsolete single-wallet retirement fixture is unavailable." }
@@ -1787,7 +1792,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     await { activity.testAuth.overlay?.isShown == true }
                     allow(activity)
                     awaitFlutterScreenText(FlutterScreenId.RESPONSE, "Show to your wallet app")
-                    clickFlutter(FlutterControlId.RESPONSE_DONE)
+                    completeResponseAfterDone()
                     stage = "signing-fault response acknowledged Home"
                     awaitSharedSpendHome()
                     activity.signingFaultControl.record("firstResponseDisplayedAndClosed")
@@ -2323,7 +2328,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "signing-round authenticated pairing identity"
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutter("Connect a wallet app")
+        awaitFlutter("Connect Vizor Wallet")
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
         check(activity.testAuth.overlay?.isShown != true)
         stage = "signing-round account QR image and hide action"
@@ -2565,7 +2570,7 @@ class RecoveryInstrumentation : Instrumentation() {
             decodedFrames,
         )
         if (completeResponse && fixture.finalRound) {
-            clickFlutter(FlutterControlId.RESPONSE_DONE)
+            completeResponseAfterDone()
             awaitSigningRoundHome(expectedOwners = 0)
             check(flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true)?.isVisibleToUser == true)
             fun retainedResponseCard(node: AccessibilityNodeInfo): Boolean {
@@ -3450,7 +3455,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         visit(root, 0)
         val labels = mapOf(
-            "protection" to "Device protection", "locked" to "Wallet locked",
+            "protection" to "Readiness check result", "locked" to "Wallet locked",
             "trouble" to "Trouble unlocking?", "cleanupUncertain" to "This step could not be closed safely",
             "standby" to "Scan request", "opening" to "Opening your wallet…",
             "storageUnavailable" to "Storage could not be checked",
@@ -3532,6 +3537,10 @@ class RecoveryInstrumentation : Instrumentation() {
                     walkthroughCheckpoint("synthetic_entry_prompt_presented")
                     allow(activity) // Existing prompt, never a real OS-authentication claim.
                 } else {
+                    if (flutterNode(FlutterControlId.SETUP_OPEN_VAULT, action = true) != null) {
+                        awaitFlutter("Vault is ready")
+                        clickFlutter(FlutterControlId.SETUP_OPEN_VAULT)
+                    }
                     if (flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true) return
                     if (normalUnlock && !unlockAttempted &&
                         flutterNode(FlutterControlId.SETTINGS_RECHECK, action = true) != null &&
@@ -3550,8 +3559,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun walkthroughRestorePublic(activity: E2EMainActivity) {
         walkthroughPhase = "public_restore_entry"
-        clickFlutter(FlutterControlId.SETUP_RESTORE)
-        await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+        launchFlutterRestoration(activity)
         enterAndRestore(activity)
         allow(activity)
         walkthroughPublicFixture = true // Only the fixed23 abandon + art path above; no create call.
@@ -3628,7 +3636,7 @@ class RecoveryInstrumentation : Instrumentation() {
             } else {
                 // A fresh, unexhausted draft uses ordinary cancellation. Observe
                 // Flutter publication before instrumentation can close the app.
-                awaitFlutter("Device protection")
+                awaitFlutter("Readiness check result")
                 revealFlutter("Vault setup cancelled.")
                 awaitFlutterActions(FlutterControlId.SETUP_CREATE)
                 check(flutterScreenNode(FlutterScreenId.WELCOME) == null)
@@ -3738,12 +3746,10 @@ class RecoveryInstrumentation : Instrumentation() {
         check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
         awaitFlutterScreen(FlutterScreenId.RESPONSE)
         check(activity.signingRoundRuntimeDiagnostic().getBoolean("responsePresent"))
-        clickFlutter(FlutterControlId.RESPONSE_DONE)
+        completeResponseAfterDone()
         walkthroughAwaitHome(activity)
         walkthroughCheckpoint("response_done_home")
-        check(flutterNode(WalkthroughControl.CONNECTION_SETTINGS, action = true) != null ||
-            flutterNode("Connect Vizor Vault in your wallet app. If this account is already connected, scan a request right away.") != null)
-        check(flutterNode("The response is hidden. Check your wallet app before signing again.") == null)
+        check(flutterNode("The response QR was closed. Check your wallet app before signing this request again.") == null)
         walkthroughSavePublicScreen("done-home-public.png")
     }
 
@@ -4108,7 +4114,7 @@ class RecoveryInstrumentation : Instrumentation() {
         var matrices: JSONObject? = null
         mainNow { matrices = activity.sharedSpendFrameSnapshot() }
         val responseMatrices = matrices ?: error("Missing shared-spend response matrices")
-        clickFlutter(FlutterControlId.RESPONSE_DONE)
+        completeResponseAfterDone()
         awaitSharedSpendHome()
         val closedRuntime = activity.sharedSpendRuntimeDiagnostic()
         check(closedRuntime.getInt("ownerCount") == 0)
@@ -4297,8 +4303,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "cancel clears actual system recovery input"
         awaitFlutter("Import Vault")
-        clickFlutter(FlutterControlId.SETUP_RESTORE)
-        await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+        launchFlutterRestoration(activity)
         lateinit var cancelledInput: EditText
         mainNow {
             cancelledInput = recoveryWordInput(activity.window.decorView)
@@ -4308,7 +4313,7 @@ class RecoveryInstrumentation : Instrumentation() {
         click(activity, R.id.vault_native_recovery_close)
         await { descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
         mainNow { check(cancelledInput.text.isEmpty()) }
-        awaitFlutter("Import Vault")
+        awaitFlutter("Readiness check result")
 
         stage = "background clears accepted and partially typed recovery input"
         clickFlutter(FlutterControlId.SETUP_RESTORE)
@@ -4333,8 +4338,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(!Files.exists(root.resolve("vault/vault.expected")))
 
         stage = "actual welcome restore entry"
-        clickFlutter(FlutterControlId.SETUP_RESTORE)
-        await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+        launchFlutterRestoration(activity)
 
         stage = "system keyboard restore words and protected completion"
         verifyAtomicRestoreWordInput(activity, report)
@@ -4391,14 +4395,214 @@ class RecoveryInstrumentation : Instrumentation() {
         finish(Activity.RESULT_OK, report)
     }
 
+    /**
+     * Public empty-store lifecycle probe for Prepare's four app-owned Settings
+     * shortcuts. No recovery overlay, fixture words, key, or wallet owner is
+     * created. Native still executes its ordinary lifecycle Lock; this actor
+     * only proves the public Prepare frame survives the retirement handshake.
+     */
+    private fun runPrepareSettingsRoundTrip(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+        listOf(
+            "vault/vault.bin", "vault/vault.expected", "key-marker",
+            "multi-wallet/wallets.bin", "multi-wallet/root.bin", "multi-wallet/attempts.bin",
+        ).forEach { Files.deleteIfExists(root.resolve(it)) }
+
+        val activity = startActivitySync(
+            fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+        await { activity.hasWindowFocus() }
+        mainNow { check(activity.inspectNativeInventory().state == VaultInventoryState.EMPTY) }
+
+        stage = "Prepare Settings public entry"
+        awaitFlutter("New Vault")
+        clickFlutter(FlutterControlId.SETUP_CREATE)
+        awaitFlutter("How Vizor Vault works")
+        clickFlutter(FlutterControlId.SETUP_HOW_CONTINUE)
+        awaitFlutter("Prepare Vault Phone")
+        clickFlutterLabel("Update the OS")
+        clickFlutterLabel("Prepare pen & paper")
+        awaitFlutterChecked("Update the OS")
+        awaitFlutterChecked("Prepare pen & paper")
+
+        val lifecycle = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event in setOf(
+                    androidx.lifecycle.Lifecycle.Event.ON_PAUSE,
+                    androidx.lifecycle.Lifecycle.Event.ON_STOP,
+                    androidx.lifecycle.Lifecycle.Event.ON_START,
+                    androidx.lifecycle.Lifecycle.Event.ON_RESUME,
+                )) {
+                lifecycle += "lifecycle:${event.name}"
+            }
+        }
+        val productionLock = mainValue { activity.lifecycleWalletLock }
+        mainNow {
+            activity.lifecycle.addObserver(observer)
+            activity.lifecycleWalletLock = {
+                lifecycle += "nativeLock:start"
+                productionLock().also { lifecycle += "nativeLock:result:$it" }
+            }
+        }
+
+        val cases = listOf(
+            listOf("Cellular", "cellular", "settings put global airplane_mode_on 1", "Off"),
+            listOf("Bluetooth", "bluetooth", "settings put global bluetooth_on 1", "On"),
+            listOf("Wi-Fi", "wifi", "settings put global wifi_on 3", "Off"),
+            listOf("Airplane Mode", "airplane", "settings put global airplane_mode_on 0", "Off"),
+        )
+        val globalKeys = listOf("airplane_mode_on", "bluetooth_on", "wifi_on")
+        val originalGlobals = globalKeys.associateWith(::readPublicGlobal)
+        val startedActions = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val activityMonitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                intent.action?.let(startedActions::add)
+                return null
+            }
+        }
+        addMonitor(activityMonitor)
+        val rows = JSONArray()
+        try {
+            for ((label, target, setting, expected) in cases) {
+                lifecycle.clear()
+                startedActions.clear()
+                val actions = checkNotNull(ConnectionSettings.actions(target))
+                val resolutions = actions.map { action ->
+                    val component = Intent(action).resolveActivity(activity.packageManager)
+                    JSONObject()
+                        .put("action", action)
+                        .put(
+                            "resolvedComponent",
+                            component?.flattenToShortString() ?: JSONObject.NULL,
+                        )
+                }
+                stage = "Prepare Settings $label open"
+                clickFlutterLabel(label)
+                await {
+                    uiAutomation.rootInActiveWindow?.packageName?.toString() == "com.android.settings"
+                }
+                val attempts = startedActions.filter(actions::contains)
+                check(attempts.isNotEmpty() && attempts == attempts.distinct()) { startedActions }
+                val startedAction = attempts.last()
+                val startedIndex = actions.indexOf(startedAction)
+                check(startedIndex >= 0 && !resolutions[startedIndex].isNull("resolvedComponent")) {
+                    resolutions
+                }
+                lifecycle += "settings:visible"
+                executePublicShell(setting)
+                check(uiAutomation.performGlobalAction(
+                    android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
+                ))
+                await {
+                    activity.hasWindowFocus() &&
+                        uiAutomation.rootInActiveWindow?.packageName?.toString() == targetContext.packageName
+                }
+                lifecycle += "app:focused"
+                awaitFlutter("Prepare Vault Phone")
+                lifecycle += "prepare:visible"
+                awaitFlutterChecked("Update the OS")
+                awaitFlutterChecked("Prepare pen & paper")
+                awaitFlutterSemanticValue(label, expected)
+                await {
+                    MainActivity::class.java.getDeclaredField("walletEntryPrivacyCover")
+                        .apply { isAccessible = true }.get(activity) == null
+                }
+                lifecycle += "retirementCover:released"
+                mainNow {
+                    check(activity.inspectNativeInventory().state == VaultInventoryState.EMPTY)
+                    check(!activity.nativeVault.isBusy)
+                }
+                val events = lifecycle.toList()
+                val lock = events.indexOf("nativeLock:start")
+                val resumed = events.indexOf("lifecycle:ON_RESUME")
+                val prepared = events.indexOf("prepare:visible")
+                check(lock >= 0 && resumed > lock && prepared > resumed) { events }
+                check(events.any { it == "nativeLock:result:true" }) { events }
+                rows.put(
+                    JSONObject()
+                        .put("target", label)
+                        .put("settingsPackageObserved", true)
+                        .put("candidateResolutions", JSONArray(resolutions))
+                        .put("startAttempts", JSONArray(attempts))
+                        .put("startedAction", startedAction)
+                        .put("startedResolvedComponent", resolutions[startedIndex].getString("resolvedComponent"))
+                        .put("fallbackUsed", startedIndex > 0)
+                        .put("freshValue", expected)
+                        .put("manualChecksPreserved", true)
+                        .put("inventory", "EMPTY")
+                        .put("retirementCoverReleased", true)
+                        .put("events", JSONArray(events)),
+                )
+            }
+        } finally {
+            removeMonitor(activityMonitor)
+            mainNow {
+                activity.lifecycleWalletLock = productionLock
+                activity.lifecycle.removeObserver(observer)
+            }
+            originalGlobals.forEach(::restorePublicGlobal)
+            check(globalKeys.associateWith(::readPublicGlobal) == originalGlobals) {
+                "Settings probe did not restore the owned emulator's global state"
+            }
+        }
+        report.putString(
+            "prepareSettingsRoundTripEvidence",
+            JSONObject()
+                .put("schema", "seal.android-prepare-settings-round-trip.v1")
+                .put("publicEmptyStoreOnly", true)
+                .put("physicalDeviceUsed", false)
+                .put("privateOwnerExemption", false)
+                .put("walletAdditionExemption", false)
+                .put("globalStateRestored", true)
+                .put("rows", rows)
+                .toString(),
+        )
+        finish(Activity.RESULT_OK, report)
+    }
+
+    private fun executePublicShell(command: String) {
+        check(command in setOf(
+            "settings put global airplane_mode_on 1",
+            "settings put global airplane_mode_on 0",
+            "settings put global bluetooth_on 1",
+            "settings put global wifi_on 3",
+        ))
+        uiAutomation.executeShellCommand(command).use { descriptor ->
+            java.io.FileInputStream(descriptor.fileDescriptor).use { it.readBytes() }
+        }
+    }
+
+    private fun readPublicGlobal(key: String): String {
+        check(key in setOf("airplane_mode_on", "bluetooth_on", "wifi_on"))
+        return uiAutomation.executeShellCommand("settings get global $key").use { descriptor ->
+            java.io.FileInputStream(descriptor.fileDescriptor).bufferedReader().use { it.readText().trim() }
+        }.also { check(it == "null" || it.matches(Regex("-?[0-9]+"))) }
+    }
+
+    private fun restorePublicGlobal(key: String, value: String) {
+        check(key in setOf("airplane_mode_on", "bluetooth_on", "wifi_on"))
+        val command = if (value == "null") {
+            "settings delete global $key"
+        } else {
+            check(value.matches(Regex("-?[0-9]+")))
+            "settings put global $key $value"
+        }
+        uiAutomation.executeShellCommand(command).use { descriptor ->
+            java.io.FileInputStream(descriptor.fileDescriptor).use { it.readBytes() }
+        }
+    }
+
     private fun revealAccountExportHash(activity: E2EMainActivity): String {
         activity.pairingContextExport?.fill(0)
         activity.pairingContextExport = null
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutter("Connect a wallet app")
+        awaitFlutter("Connect Vizor Wallet")
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
         check(activity.testAuth.overlay?.isShown != true)
-        awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Connect a wallet app")
+        awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Vault QR Code")
         val account = checkNotNull(activity.pairingContextExport)
         check(account.isNotEmpty())
         val digest = sha256(account)
@@ -4483,10 +4687,10 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "canonical paired authenticated account display"
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutter("Connect a wallet app")
+        awaitFlutter("Connect Vizor Wallet")
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
         check(activity.testAuth.overlay?.isShown != true)
-        awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Connect a wallet app")
+        awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Vault QR Code")
         val pairing = activity.pairingContextExport?.copyOf()
             ?: error("Missing canonical paired account context")
         val pairingBytes = pairing.size
@@ -4637,7 +4841,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
             }
             val authenticationAfterSign = activity.testAuth.snapshot().toString()
-            clickFlutter(FlutterControlId.RESPONSE_DONE)
+            completeResponseAfterDone()
             awaitSigningRoundHome()
             val retained = activity.signingRoundRuntimeDiagnostic()
             check(retained.getBoolean("ownerPresent"))
@@ -4737,10 +4941,10 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "current paired authenticated account display"
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutter("Connect a wallet app")
+        awaitFlutter("Connect Vizor Wallet")
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
         check(activity.testAuth.overlay?.isShown != true)
-        awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Connect a wallet app")
+        awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Vault QR Code")
         val pairing = activity.pairingContextExport?.copyOf()
             ?: error("Missing current paired account context")
         val pairingSha256 = CurrentPairedSigningContract.sha256(pairing)
@@ -4846,7 +5050,7 @@ class RecoveryInstrumentation : Instrumentation() {
             } finally {
                 mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
             }
-            clickFlutter(FlutterControlId.RESPONSE_DONE)
+            completeResponseAfterDone()
             awaitSharedSpendHome()
             val closed = activity.sharedSpendRuntimeDiagnostic()
             check(closed.getInt("ownerCount") == 0 && !closed.getBoolean("cleanupFault"))
@@ -5082,10 +5286,10 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "native producer authenticated pairing identity"
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutter("Connect a wallet app")
+        awaitFlutter("Connect Vizor Wallet")
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
         check(activity.testAuth.overlay?.isShown != true)
-        awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Connect a wallet app")
+        awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Vault QR Code")
         val expected = targetContext.assets.open(
             "native-vault-producer/$profile/account-export.cbor",
         ).use { it.readBytes() }
@@ -5117,10 +5321,10 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "native corpus authenticated pairing identity"
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutter("Connect a wallet app")
+        awaitFlutter("Connect Vizor Wallet")
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
         check(activity.testAuth.overlay?.isShown != true)
-        awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Connect a wallet app")
+        awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Vault QR Code")
         val expected = targetContext.assets.open(
             "native-producer-roundtrip/$case/account-export.cbor",
         ).use { it.readBytes() }
@@ -5195,10 +5399,10 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "native Immediate authenticated pairing identity"
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutter("Connect a wallet app")
+        awaitFlutter("Connect Vizor Wallet")
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
         check(activity.testAuth.overlay?.isShown != true)
-        awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Connect a wallet app")
+        awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Vault QR Code")
         val root = "native-immediate-producer/$case"
         val expected = targetContext.assets.open("$root/account-export.cbor").use { it.readBytes() }
         val request = targetContext.assets.open("$root/request.cbor").use { it.readBytes() }
@@ -5990,21 +6194,43 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun launchFlutterCreation(activity: E2EMainActivity) {
         stage = "Flutter bootstrap and preparation"
         clickFlutter(FlutterControlId.SETUP_CREATE)
-        // Entering protection starts the probe; the ready page has no retry action.
-        clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
+        continueFlutterPreparation(FlutterControlId.SETUP_CREATE)
         stage = "Flutter creation launch"
         clickFlutter(FlutterControlId.SETUP_CREATE)
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
     }
 
-    private fun launchFlutterRestorationFromPreparation(activity: E2EMainActivity) {
+    private fun launchFlutterRestoration(activity: E2EMainActivity) {
+        stage = "Flutter restoration preparation"
+        clickFlutter(FlutterControlId.SETUP_RESTORE)
+        continueFlutterPreparation(FlutterControlId.SETUP_RESTORE)
         stage = "Flutter restoration launch"
-        clickFlutter(FlutterControlId.ACTION_BACK)
-        awaitFlutter("Prepare this phone")
-        clickFlutter(FlutterControlId.ACTION_BACK)
-        awaitFlutter("Import Vault")
         clickFlutter(FlutterControlId.SETUP_RESTORE)
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+    }
+
+    private fun continueFlutterPreparation(resultAction: FlutterControlId) {
+        awaitFlutter("How Vizor Vault works")
+        clickFlutter(FlutterControlId.SETUP_HOW_CONTINUE)
+        awaitFlutter("Prepare Vault Phone")
+        clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
+        await {
+            flutterNode("Device readiness check") != null ||
+                flutterNode("Readiness check result") != null
+        }
+        awaitFlutter("Readiness check result")
+        awaitFlutterActions(resultAction)
+    }
+
+    private fun launchFlutterRestorationFromPreparation(activity: E2EMainActivity) {
+        stage = "Flutter creation result back to welcome"
+        clickFlutter(FlutterControlId.ACTION_BACK)
+        awaitFlutter("Prepare Vault Phone")
+        clickFlutter(FlutterControlId.ACTION_BACK)
+        awaitFlutter("How Vizor Vault works")
+        clickFlutter(FlutterControlId.ACTION_BACK)
+        awaitFlutter("Import Vault")
+        launchFlutterRestoration(activity)
     }
 
     private fun verifyAppNavigation(activity: E2EMainActivity) {
@@ -6108,10 +6334,10 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.ACTION_BACK)
         awaitLockedHome()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutter("Connect a wallet app")
+        awaitFlutter("Connect Vizor Wallet")
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
         check(activity.testAuth.overlay?.isShown != true)
-        awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Connect a wallet app")
+        awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Vault QR Code")
         val pairing = checkNotNull(activity.pairingContextExport)
         check(pairing.isNotEmpty())
         check(!pairing.containsSubsequence(publicPassphrase.encodeToByteArray()))
@@ -6251,11 +6477,11 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun verifyAccountNavigation(activity: E2EMainActivity, report: Bundle) {
         stage = "Flutter viewing-key acknowledgement and denied authentication"
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutter("Share viewing access")
+        awaitFlutter("Connect Vizor Wallet")
         stage = "Flutter viewing-only account QR display"
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
         check(activity.testAuth.overlay?.isShown != true)
-        awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Connect a wallet app")
+        awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Vault QR Code")
         clickFlutter(FlutterControlId.QR_PAUSE)
         awaitFlutter("Play QR")
         // Only this excluded test target, after restoring the fixed public
@@ -6304,7 +6530,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
         check(activity.testAuth.overlay?.isShown != true)
-        awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Connect a wallet app")
+        awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Vault QR Code")
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
         awaitLockedHome()
         report.putBoolean("flutterAccountFlow", true)
@@ -6438,6 +6664,22 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter(FlutterControlId.HOME_DISMISS_INTRODUCTION)
             await { flutterNode(FlutterControlId.HOME_DISMISS_INTRODUCTION) == null }
         }
+    }
+
+    /**
+     * Current B1 actor: Done returns to Home, where the response reminder is a
+     * blocking sheet until the user closes it. Keep this step separate so the
+     * pending product decision changes one actor without weakening callers'
+     * native owner, cleanup, or terminal-Home assertions.
+     */
+    private fun completeResponseAfterDone() {
+        clickFlutter(FlutterControlId.RESPONSE_DONE)
+        await { flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true }
+        val reminder =
+            "The response QR was closed. Check your wallet app before signing this request again."
+        awaitFlutter(reminder)
+        clickFlutter(FlutterControlId.ACTION_CLOSE)
+        await { flutterNode(reminder) == null }
     }
 
     private fun awaitFlutterScreen(id: FlutterScreenId) {
@@ -7574,7 +7816,7 @@ class RecoveryInstrumentation : Instrumentation() {
             Thread.sleep(50)
         }
         // Only known public UI labels and structural test state enter diagnostics.
-        val visible = listOf("Wallet locked", "Vault storage needs attention", "Device protection", "Check what Vizor can see", "To your wallet app", "Create wallet", "Other options",
+        val visible = listOf("Wallet locked", "Vault storage needs attention", "Readiness check result", "Check what Vizor can see", "To your wallet app", "Create wallet", "Other options",
             "Review payment", "Review transactions", "Review shielding", "Review migration", "Review internal move",
             "Review transfer", "Show response",
             "Delegate voting power", "Continue voting delegation", "Show to your wallet app",
@@ -7669,6 +7911,7 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun awaitSharedSpendHome() {
+        openCompletedVaultIfPresent()
         awaitFlutterScreen(FlutterScreenId.HOME)
         // Introductory guidance is gone; the live account and action roles
         // are the Home witnesses after the explicit introduction dismissal.
@@ -7735,9 +7978,24 @@ class RecoveryInstrumentation : Instrumentation() {
             val activity = currentActivity ?: error("Missing owned app activity")
             activity.lastInventoryState == VaultInventoryState.LOCKED && !activity.nativeVault.isBusy
         }
+        openCompletedVaultIfPresent()
         awaitFlutterScreen(FlutterScreenId.HOME)
         revealFlutter("Scan request")
         selectFixtureNetworkAfterWalletReady()
+    }
+
+    private fun openCompletedVaultIfPresent() {
+        repeat(300) {
+            if (flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true) return
+            if (flutterNode(FlutterControlId.SETUP_OPEN_VAULT, action = true) != null) {
+                awaitFlutter("Vault is ready")
+                clickFlutter(FlutterControlId.SETUP_OPEN_VAULT)
+                await { flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true }
+                return
+            }
+            Thread.sleep(50)
+        }
+        error("Neither Vault is ready nor Home became visible")
     }
 
     private fun verifyPassphraseImeReachability(activity: E2EMainActivity, report: Bundle) {
@@ -8653,6 +8911,44 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun clickFlutter(id: FlutterControlRole) = clickFlutter(listOf(id))
 
+    private fun clickFlutterLabel(label: String) {
+        stage = "Flutter public action: $label"
+        repeat(40) {
+            var node = flutterNode(label)
+            while (node != null) {
+                if (node.isVisibleToUser && node.isEnabled && node.isClickable &&
+                    node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    Thread.sleep(150)
+                    return
+                }
+                node = node.parent
+            }
+            if (!scrollFlutterForward()) swipeFlutter(forward = true)
+            Thread.sleep(150)
+        }
+        error("Flutter public action deadline exceeded: $label")
+    }
+
+    private fun awaitFlutterChecked(label: String) {
+        await {
+            var node = flutterNode(label)
+            while (node != null) {
+                if (node.isCheckable && node.isChecked) return@await true
+                node = node.parent
+            }
+            false
+        }
+    }
+
+    private fun awaitFlutterSemanticValue(label: String, expected: String) {
+        await {
+            flutterNode(label)?.contentDescription?.toString()?.let { description ->
+                description == "$label, $expected" ||
+                    description.lineSequence().any { it == "$label, $expected" }
+            } == true
+        }
+    }
+
     private fun activateFlutterAssistive(id: FlutterControlRole) {
         stage = "Flutter assistive action: ${id.value}"
         val role = flutterNode(id) ?: error("Missing assistive Flutter role")
@@ -8668,7 +8964,7 @@ class RecoveryInstrumentation : Instrumentation() {
     ): String {
         val labels = accessibilityLines(node).map { it.substringBefore(", ") }
         val expected = when (id) {
-            FlutterControlId.ACCOUNT_EXPORT_APPROVE -> Regex("^Slide to show QR$")
+            FlutterControlId.ACCOUNT_EXPORT_APPROVE -> Regex("^I'm ready, show my QR code$")
             FlutterControlId.PHRASE_APPROVE -> Regex("^Slide to view words$")
             FlutterControlId.RETIREMENT_APPROVE -> Regex("^Slide to remove$")
             FlutterControlId.REVIEW_APPROVE -> Regex(

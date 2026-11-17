@@ -149,7 +149,7 @@ class CreationModeInstrumentation : Instrumentation() {
         stage = "create preparation"
         revealFlutter("New Vault")
         clickFlutter(FlutterControlId.SETUP_CREATE)
-        completePreparation()
+        completePreparation(FlutterControlId.SETUP_CREATE)
         clickFlutter(FlutterControlId.SETUP_CREATE)
         awaitOverlay(owned)
 
@@ -190,6 +190,8 @@ class CreationModeInstrumentation : Instrumentation() {
         stage = "restore preparation"
         awaitFlutter("Import Vault")
         clickFlutter(FlutterControlId.SETUP_RESTORE)
+        completePreparation(FlutterControlId.SETUP_RESTORE)
+        clickFlutter(FlutterControlId.SETUP_RESTORE)
         awaitOverlay(owned)
         repeat(23) { enterWord(owned, "abandon") }
         enterWord(owned, "art")
@@ -198,6 +200,7 @@ class CreationModeInstrumentation : Instrumentation() {
         click(owned, R.id.vault_native_wallet_start_none)
         click(owned, R.id.vault_native_recovery_primary)
         enterPIN(owned, setup = true)
+        openCompletedVault(owned)
         awaitLockedHome(owned)
         mainNow {
             check(owned.lastInventoryState == VaultInventoryState.LOCKED)
@@ -207,8 +210,27 @@ class CreationModeInstrumentation : Instrumentation() {
         verifyRotatedAddressOwnership(owned)
     }
 
-    private fun completePreparation() {
+    private fun completePreparation(resultAction: FlutterControlId) {
+        awaitFlutterFromTop("How Vizor Vault works")
+        clickFlutter(FlutterControlId.SETUP_HOW_CONTINUE)
+        awaitFlutterFromTop("Prepare Vault Phone")
         clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
+        awaitFlutterFromTop("Readiness check result")
+        await { flutterNode(resultAction, action = true) != null }
+    }
+
+    private fun openCompletedVault(owned: E2EMainActivity) {
+        stage = "$phase vault ready"
+        await {
+            flutterNode(FlutterControlId.SETUP_OPEN_VAULT, action = true) != null ||
+                flutterScreenNode(FlutterScreenId.HOME) != null
+        }
+        if (flutterNode(FlutterControlId.SETUP_OPEN_VAULT, action = true) != null) {
+            awaitFlutterFromTop("Vault is ready")
+            clickFlutter(FlutterControlId.SETUP_OPEN_VAULT)
+        }
+        await { flutterScreenNode(FlutterScreenId.HOME) != null }
+        mainNow { check(owned.lastInventoryState == VaultInventoryState.LOCKED) }
     }
 
     private fun answerChallenge(owned: E2EMainActivity): List<Int> {
@@ -233,6 +255,7 @@ class CreationModeInstrumentation : Instrumentation() {
         click(owned, R.id.vault_native_recovery_primary)
         enterPIN(owned, setup = true)
         mainNow { owned.clearDirectDiceWords() }
+        openCompletedVault(owned)
         awaitLockedHome(owned)
         mainNow {
             check(owned.lastInventoryState == VaultInventoryState.LOCKED)
@@ -243,9 +266,10 @@ class CreationModeInstrumentation : Instrumentation() {
     private fun captureAccountQr(owned: E2EMainActivity) {
         stage = "$phase account QR"
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutterFromTop("Connect a wallet app")
-        awaitFlutter("Slide to show QR")
+        awaitFlutterFromTop("Connect Vizor Wallet")
+        awaitFlutter("I'm ready, show my QR code")
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
+        awaitFlutterFromTop("Vault QR Code")
         accountQrFrameCount = awaitAccountQrFrameCount()
         val account = checkNotNull(owned.pairingContextExport).copyOf()
         try {
