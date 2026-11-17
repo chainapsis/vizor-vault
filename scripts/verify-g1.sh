@@ -4,6 +4,7 @@ set -euo pipefail
 task_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$task_root"
 
+python3 scripts/test-check-clean-source.py
 cargo fmt --all -- --check
 cargo test --locked -p vault-protocol
 cargo clippy --locked -p vault-protocol --all-targets -- -D warnings
