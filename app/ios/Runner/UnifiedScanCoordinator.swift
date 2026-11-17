@@ -115,10 +115,6 @@ final class IOSUnifiedScanCoordinator {
     VaultNativeToken, IOSUnifiedFrozenFrame,
     @escaping (VaultRoundScanResult?) -> Void
   ) -> Void
-  typealias SpendNative = (
-    VaultNativeToken, IOSUnifiedFrozenFrame,
-    @escaping (VaultSpendScanResult?) -> Void
-  ) -> Void
   typealias AdoptAddress = (
     String, VaultQrLifetimeLeaseResult, IOSQrLifetime,
     IOSVaultStorageGate.Owner, IOSUnifiedFrozenFrame, IOSUnifiedCaptureStop, IOSVaultNetwork,
@@ -127,10 +123,6 @@ final class IOSUnifiedScanCoordinator {
   typealias AdoptRound = (
     String, VaultRoundScanResult, IOSQrLifetime,
     IOSVaultStorageGate.Owner, String, IOSUnifiedCaptureStop?
-  ) -> Result<(session: [String: Any], requestState: String), IOSVaultFailure>
-  typealias AdoptSpend = (
-    String, VaultSpendScanResult, IOSQrLifetime,
-    IOSVaultStorageGate.Owner, IOSUnifiedCaptureStop?
   ) -> Result<(session: [String: Any], requestState: String), IOSVaultFailure>
   typealias CancelSelected = (
     IOSUnifiedScanCommand.Selection, String, String,
@@ -214,7 +206,6 @@ final class IOSUnifiedScanCoordinator {
   private let beginNative: () -> VaultQrLifetimeLeaseResult
   private let adoptAddressNative: AddressNative
   private let adoptRoundNative: RoundNative
-  private let adoptSpendNative: SpendNative
   private let prepareRoundHandle: () -> String?
   private let cancelNeutral: (VaultNativeToken) -> UInt32
   private let classifyAddress: ([UInt8]) -> IOSAddressClassification?
@@ -228,7 +219,6 @@ final class IOSUnifiedScanCoordinator {
   private let releaseCaptureRoot: (IOSCaptureCleanupRecord) -> Bool
   private let adoptAddress: AdoptAddress
   private let adoptRound: AdoptRound
-  private let adoptSpend: AdoptSpend
   private let cancelSelected: CancelSelected
   private let event: ([String: Any]) -> Void
   private let selectedStateChanged: ([String: Any]) -> Void
@@ -245,7 +235,6 @@ final class IOSUnifiedScanCoordinator {
     beginNative: @escaping () -> VaultQrLifetimeLeaseResult,
     adoptAddressNative: @escaping AddressNative,
     adoptRoundNative: @escaping RoundNative,
-    adoptSpendNative: @escaping SpendNative,
     prepareRoundHandle: @escaping () -> String? = { nil },
     cancelNeutral: @escaping (VaultNativeToken) -> UInt32,
     classifyAddress: @escaping ([UInt8]) -> IOSAddressClassification?,
@@ -261,14 +250,12 @@ final class IOSUnifiedScanCoordinator {
     releaseCaptureRoot: @escaping (IOSCaptureCleanupRecord) -> Bool = { _ in false },
     adoptAddress: @escaping AdoptAddress,
     adoptRound: @escaping AdoptRound,
-    adoptSpend: @escaping AdoptSpend,
     cancelSelected: @escaping CancelSelected,
     selectedStateChanged: @escaping ([String: Any]) -> Void,
     event: @escaping ([String: Any]) -> Void
   ) {
     self.now = now; self.storageGate = storageGate; self.beginNative = beginNative
     self.adoptAddressNative = adoptAddressNative; self.adoptRoundNative = adoptRoundNative
-    self.adoptSpendNative = adoptSpendNative; self.adoptSpend = adoptSpend
     self.prepareRoundHandle = prepareRoundHandle
     self.cancelNeutral = cancelNeutral; self.classifyAddress = classifyAddress
     self.classifyRequestType = classifyRequestType
@@ -731,75 +718,6 @@ final class IOSUnifiedScanCoordinator {
         }
       }
     case .request:
-      if current.requestType == VAULT_UR_SIGN_REQUEST.rawValue ||
-         current.requestType == VAULT_UR_BATCH_REQUEST.rawValue {
-        var receivedResult = false
-        adoptSpendNative(current.handle, frame) { result in
-          guard !receivedResult else { return }
-          receivedResult = true
-          var handedOff = false
-          let failSpend: (IOSVaultFailure) -> Void = { failure in
-            if !handedOff, let result, Self.nonzero(result.handle),
-               !Self.released(self.cancelNeutral(result.handle)) {
-              self.hasCleanupFault = true
-              current.storageOwner.block()
-              fail(.storage)
-            } else { fail(failure) }
-          }
-          guard self.operation === current, current.phase == .transferring,
-                let result else {
-            failSpend(self.operation === current ? .storage : .cancelled)
-            return
-          }
-          if result.status != 0 && result.status != 4 {
-            let canonical = !Self.nonzero(result.handle) && result.unique_fragments == 0 &&
-              result.expected_fragments == 0
-            failSpend(canonical ? Self.failure(result.status) : .native)
-            return
-          }
-          let ready = result.status == 0
-          guard let selectedHandle = Self.hex(result.handle),
-                selectedHandle != current.alias,
-                self.bindRequestCapture(selectedHandle, ready: ready, on: current) else {
-            failSpend(.storage)
-            return
-          }
-          let adopt: (IOSUnifiedCaptureStop?) -> Void = { stop in
-            guard self.operation === current, current.phase == .transferring else {
-              failSpend(.cancelled)
-              return
-            }
-            switch self.adoptSpend(
-              current.id, result, current.lifetime, current.storageOwner, stop) {
-            case .failure(let failure): failSpend(failure)
-            case .success(let selected):
-              handedOff = true
-              guard IOSUnifiedScanCommand.identity(selected.session["handle"]) == selectedHandle else {
-                self.cancelSelected(.request, current.id, selectedHandle) { _ in }
-                fail(.storage)
-                return
-              }
-              receive(SelectionSession(
-                selection: .request, selectedHandle: selectedHandle,
-                session: selected.session, requestState: selected.requestState,
-                progress: ["uniqueFragments": result.unique_fragments,
-                           "expectedFragments": result.expected_fragments]))
-            }
-          }
-          if ready {
-            guard let admission = current.sourceAdmission,
-                  self.closeCamera(admission, { stop in
-                    guard let stop else { failSpend(.storage); return }
-                    current.stop = stop
-                    adopt(stop)
-                  }) else {
-              failSpend(.storage)
-              return
-            }
-          } else { adopt(nil) }
-        }
-        return
-      }
       guard current.requestType == VAULT_UR_ROUND_REQUEST.rawValue else {
         fail(.unsupportedRequest)
         return

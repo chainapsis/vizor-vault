@@ -9,7 +9,6 @@ internal interface UnifiedScanNative {
     fun classifyAddress(address: ByteArray): ByteArray
     fun selectedNetwork(): Int
     fun adoptAddress(neutral: ByteArray, address: ByteArray): ByteArray?
-    fun adoptSpend(neutral: ByteArray, fragment: ByteArray): ByteArray?
     fun adoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray?
     fun cancel(neutral: ByteArray): Int
 }
@@ -17,7 +16,6 @@ internal interface UnifiedScanNative {
 internal interface UnifiedScanTarget {
     fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray, stop: UnifiedStoppedTransfer,
         network: Int): Result<Map<String, Any?>>
-    fun spend(id: String, first: UnifiedSpendAdoption, capture: ScanCaptureRecord, activate: Boolean): Result<Map<String, Any?>>
     fun round(id: String, first: UnifiedRoundAdoption, capture: ScanCaptureRecord, activate: Boolean): Result<Map<String, Any?>>
     fun cameraStopped(id: String, handle: String): Boolean
     fun current(id: String, selection: String, handle: String): Boolean
@@ -231,17 +229,6 @@ internal class AndroidUnifiedScanCoordinator(
                         selectedLifetime = round.lifetime
                         progress = mapOf("uniqueFragments" to round.unique, "expectedFragments" to round.expected)
                         try { target.round(active.key.id, round, capture, active.phase == Phase.TRANSFERRING && foreground()).getOrThrow() }
-                        finally { active.selectedHandle = capture.selectedBinding?.handle }
-                    }
-                    VaultUrMessageType.SIGN_REQUEST,
-                    VaultUrMessageType.BATCH_REQUEST -> UnifiedSpendAdoption.consume(
-                        native.adoptSpend(active.token, bytes), active.lifetime,
-                    ).use { spend ->
-                        if (spend.scan.contentEquals(active.token)) fail(VaultFailureCode.STORAGE)
-                        active.selection = selection; ready = spend.complete
-                        selectedLifetime = spend.lifetime
-                        progress = mapOf("uniqueFragments" to spend.unique, "expectedFragments" to spend.expected)
-                        try { target.spend(active.key.id, spend, capture, active.phase == Phase.TRANSFERRING && foreground()).getOrThrow() }
                         finally { active.selectedHandle = capture.selectedBinding?.handle }
                     }
                     else -> fail(VaultFailureCode.UNSUPPORTED_REQUEST)

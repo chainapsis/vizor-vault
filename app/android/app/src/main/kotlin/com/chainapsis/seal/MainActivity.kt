@@ -566,19 +566,10 @@ open class MainActivity : FlutterActivity() {
             override fun classifyAddress(address: ByteArray) = rustAdmission.transition { NativeBridge.classifyAddressCandidate(address) }
             override fun selectedNetwork() = rustAdmission.transition { NativeBridge.signerNetwork() }
             override fun adoptAddress(neutral: ByteArray, address: ByteArray) = rustAdmission.transition { NativeBridge.unifiedScanAdoptAddress(neutral, address) }
-            override fun adoptSpend(neutral: ByteArray, fragment: ByteArray) = rustAdmission.transition { NativeBridge.unifiedScanAdoptSpend(neutral, fragment) }
             override fun adoptRound(neutral: ByteArray, fragment: ByteArray) = rustAdmission.transition { NativeBridge.unifiedScanAdoptRound(neutral, fragment) }
             override fun cancel(neutral: ByteArray) = rustAdmission.transition { NativeBridge.cancelNativeHandle(neutral) }
         },
         object : UnifiedScanTarget {
-            override fun spend(id: String, first: UnifiedSpendAdoption, capture: ScanCaptureRecord,
-                activate: Boolean): Result<Map<String, Any?>> = rustAdmission.transition {
-                sharedSpends.adoptUnifiedSpend(id, first, capture, activate).map { adopted ->
-                    mapOf("version" to 1, "id" to id, "handle" to adopted.handle, "phase" to "scanning",
-                        "lifetime" to (adopted.lifetime.channelValue(SystemClock.elapsedRealtime()) ?: throw VaultFailure(VaultFailureCode.EXPIRED)),
-                        "stagedFinalCandidate" to false, "signingRound" to false)
-                }
-            }
             override fun round(id: String, round: UnifiedRoundAdoption, capture: ScanCaptureRecord,
                 activate: Boolean): Result<Map<String, Any?>> = rustAdmission.transition {
                 sharedSpends.adoptUnifiedRound(id, round, capture, activate).map { adopted ->
@@ -595,22 +586,18 @@ open class MainActivity : FlutterActivity() {
                 }
             }
             override fun current(id: String, selection: String, handle: String) = when (selection) {
-                "request" -> sharedSpends.ownsUnifiedRound(id, handle) || sharedSpends.ownsUnifiedSpend(id, handle)
+                "request" -> sharedSpends.ownsUnifiedRound(id, handle)
                 "address" -> addressScans.owns(id, handle)
                 else -> false
             }
             override fun cameraStopped(id: String, handle: String) = rustAdmission.transition {
-                (sharedSpends.ownsUnifiedRound(id, handle) || sharedSpends.ownsUnifiedSpend(id, handle)) &&
-                    sharedSpends.cameraStopped(handle)
+                sharedSpends.ownsUnifiedRound(id, handle) && sharedSpends.cameraStopped(handle)
             }
             override fun cancel(id: String, selection: String, handle: String?, completion: (Result<Unit>) -> Unit) {
                 if (handle == null || !current(id, selection, handle)) { completion(Result.success(Unit)); return }
-                if (selection == "request" && sharedSpends.ownsUnifiedRound(id, handle)) {
+                if (selection == "request") {
                     sharedSpends.terminateRound(id) { completion(it.map { Unit }) }
-                } else if (selection == "request") {
-                    sharedSpends.cancelUnifiedSpend(id, handle, completion)
-                }
-                else addressScans.cancelAndDrain(id, completion)
+                } else addressScans.cancelAndDrain(id, completion)
             }
             override fun hidden(id: String, selection: String, completion: (Result<Unit>) -> Unit) {
                 if (selection == "request") completion(Result.success(Unit))

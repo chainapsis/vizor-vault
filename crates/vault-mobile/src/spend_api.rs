@@ -182,39 +182,6 @@ impl VaultSpendScanResult {
     }
 }
 
-/// Transfers the exact neutral camera owner into the shared sign/batch
-/// receiver without refreshing its QR lifetime or changing the selected
-/// viewing identity. The caller holds viewing before session, matching the
-/// unified-scan lock order.
-pub(super) fn adopt_unified_locked(
-    viewing: &mut viewing_api::ViewingOwner,
-    owner: &mut SessionOwner,
-    neutral: VaultNativeToken,
-    now: Instant,
-) -> Result<VaultNativeToken, VaultNativeStatus> {
-    unified_scan_api::validate_transfer_locked(viewing, owner, neutral, now)?;
-    let SessionState::UnifiedScan(current) = &owner.state else {
-        unreachable!("validated unified scan owner")
-    };
-    let handle = unified_scan_api::fresh_handle_distinct_from(&[neutral.bytes])?;
-    let opened_at = current.opened_at;
-    let lifetime = current.lifetime;
-    let reassembler = if lifetime.deadline().is_some() {
-        UrReassembler::new_requests()
-    } else {
-        UrReassembler::new_untimed_requests()
-    };
-    let transferred = unified_scan_api::take_transfer_locked(owner, neutral);
-    debug_assert_eq!(transferred.opened_at, opened_at);
-    owner.state = SessionState::SpendScanning(SpendScanningSession {
-        handle,
-        opened_at,
-        lifetime,
-        reassembler,
-    });
-    Ok(VaultNativeToken { bytes: handle })
-}
-
 impl VaultSpendReviewResult {
     fn failure(status: VaultNativeStatus) -> Self {
         Self {

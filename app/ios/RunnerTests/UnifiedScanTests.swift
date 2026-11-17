@@ -44,10 +44,6 @@ final class UnifiedScanTests: XCTestCase {
     var roundAdoptedOwner: IOSVaultStorageGate.Owner?
     var addressNative: ((VaultQrLifetimeLeaseResult?) -> Void)?
     var roundNative: VaultRoundScanResult?
-    var spendNative: VaultSpendScanResult?
-    var spendNativeCalls = 0
-    var spendAdoptCalls = 0
-    var spendSelected: (session: [String: Any], requestState: String)?
     var roundSelected: (session: [String: Any], requestState: String)?
     var prepareRoundCalls = 0
     var roundAdoptCalls = 0
@@ -80,10 +76,6 @@ final class UnifiedScanTests: XCTestCase {
         }
       },
       adoptRoundNative: { _, _, completion in completion(self.roundNative) },
-      adoptSpendNative: { _, _, completion in
-        self.spendNativeCalls += 1
-        completion(self.spendNative)
-      },
       prepareRoundHandle: {
         self.prepareRoundCalls += 1
         return String(repeating: "3", count: 64)
@@ -146,11 +138,6 @@ final class UnifiedScanTests: XCTestCase {
         }
         guard let selected = self.roundSelected else { return .failure(.native) }
         self.roundAdoptedOwner = owner
-        return .success(selected)
-      },
-      adoptSpend: { _, _, _, _, _ in
-        self.spendAdoptCalls += 1
-        guard let selected = self.spendSelected else { return .failure(.native) }
         return .success(selected)
       },
       cancelSelected: { _, _, _, completion in
@@ -276,8 +263,6 @@ final class UnifiedScanTests: XCTestCase {
     for family in [VAULT_UR_SIGN_REQUEST.rawValue, VAULT_UR_BATCH_REQUEST.rawValue] {
       let rig = Rig(begin: begin())
       rig.requestMessageType = family
-      rig.spendNative = VaultSpendScanResult(
-        status: 4, handle: token(4), unique_fragments: 1, expected_fragments: 3)
       let started = try rig.coordinator.start(id: id, purpose: .any).get()
       let alias = started["handle"] as! String
       _ = rig.installCapture(started)
@@ -285,8 +270,6 @@ final class UnifiedScanTests: XCTestCase {
       XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String,
                      "unsupported_request")
       XCTAssertEqual(rig.neutralCancels, 1)
-      XCTAssertEqual(rig.spendNativeCalls, 0)
-      XCTAssertEqual(rig.spendAdoptCalls, 0)
       XCTAssertEqual(rig.prepareRoundCalls, 0)
       XCTAssertEqual(rig.roundAdoptCalls, 0)
       retireNewAdmission(rig, response: started)
@@ -304,8 +287,6 @@ final class UnifiedScanTests: XCTestCase {
       _ = rig.installCapture(started)
       let fragment = family == VAULT_UR_UNKNOWN.rawValue ? "ur:bytes/unsupported" : "fixture-request:a"
       XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: fragment), .inactive)
-      XCTAssertEqual(rig.spendNativeCalls, 0)
-      XCTAssertEqual(rig.spendAdoptCalls, 0)
       XCTAssertEqual(rig.prepareRoundCalls, 0)
       XCTAssertEqual(rig.roundAdoptCalls, 0)
       XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String,
@@ -325,8 +306,6 @@ final class UnifiedScanTests: XCTestCase {
     _ = rig.installCapture(started)
     XCTAssertEqual(rig.coordinator.receive(
       handle: started["handle"] as! String, fragment: "ur:vv-future-request/public"), .inactive)
-    XCTAssertEqual(rig.spendNativeCalls, 0)
-    XCTAssertEqual(rig.spendAdoptCalls, 0)
     XCTAssertEqual(rig.prepareRoundCalls, 0)
     XCTAssertEqual(rig.roundAdoptCalls, 0)
     XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String,
@@ -355,7 +334,6 @@ final class UnifiedScanTests: XCTestCase {
       XCTAssertEqual(result?.failure, failure)
       XCTAssertEqual(rig.prepareRoundCalls, 0)
       XCTAssertEqual(rig.roundAdoptCalls, 0)
-      XCTAssertEqual(rig.spendAdoptCalls, 0)
       XCTAssertFalse(rig.coordinator.ownsSelectedCapture(handle: selected))
       retireNewAdmission(rig, response: started)
       let expectedCode = failure.channelCode.replacingOccurrences(of: "vault_", with: "")
@@ -742,8 +720,6 @@ final class UnifiedScanTests: XCTestCase {
       _ = rig.installCapture(response)
       XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:a"), .inactive)
       XCTAssertEqual(rig.neutralCancels, 1)
-      XCTAssertEqual(rig.spendNativeCalls, 0)
-      XCTAssertEqual(rig.spendAdoptCalls, 0)
       XCTAssertEqual(rig.prepareRoundCalls, 0)
       XCTAssertEqual(rig.roundAdoptCalls, 0)
       XCTAssertNil(rig.adoptedOwner)
@@ -777,7 +753,6 @@ final class UnifiedScanTests: XCTestCase {
     let selected = try enterPassiveAddress(rig, response: response)
     XCTAssertEqual(selected["version"] as? Int, 1)
     XCTAssertNotNil(rig.adoptedOwner)
-    XCTAssertEqual(rig.spendNativeCalls, 0)
     XCTAssertEqual(rig.prepareRoundCalls, 0)
     retireNewAdmission(rig, response: response)
     XCTAssertFalse(rig.gate.hasForeignOwner(nil))
@@ -798,7 +773,6 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertEqual(closed?.failure, .storage)
     XCTAssertTrue(rig.gate.hasCleanupFault)
     XCTAssertEqual(rig.coordinator.start(id: String(repeating: "4", count: 64), purpose: .any).failure, .busy)
-    XCTAssertEqual(rig.spendNativeCalls, 0)
     XCTAssertEqual(rig.prepareRoundCalls, 0)
   }
 
@@ -978,9 +952,7 @@ final class UnifiedScanTests: XCTestCase {
         XCTAssertEqual(Set(result.keys), ["code", "detectedNetwork"])
         XCTAssertEqual(result["code"] as? String, expected)
         XCTAssertTrue(result["detectedNetwork"] is NSNull)
-        XCTAssertEqual(rig.spendNativeCalls, 0)
         XCTAssertEqual(rig.prepareRoundCalls, 0)
-        XCTAssertEqual(rig.spendAdoptCalls, 0)
         XCTAssertEqual(rig.roundAdoptCalls, 0)
         XCTAssertNil(rig.adoptedOwner)
         XCTAssertNil(rig.roundAdoptedOwner)

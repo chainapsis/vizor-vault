@@ -59,7 +59,6 @@ internal object NativeBridge {
     // memory and must never be serialized over a Flutter channel.
     external fun unifiedScanBegin(): ByteArray?
     external fun unifiedScanAdoptAddress(neutral: ByteArray, address: ByteArray): ByteArray?
-    external fun unifiedScanAdoptSpend(neutral: ByteArray, fragment: ByteArray): ByteArray?
     external fun unifiedScanAdoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray?
     external fun roundScanBegin(): ByteArray
     external fun roundScanFrame(scan: ByteArray, fragment: ByteArray): ByteArray

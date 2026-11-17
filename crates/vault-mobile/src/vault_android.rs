@@ -838,38 +838,6 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_unifiedScanAdoptRou
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_unifiedScanAdoptSpend<'local>(
-    env: JNIEnv<'local>,
-    _object: JObject<'local>,
-    neutral: JByteArray<'local>,
-    fragment: JByteArray<'local>,
-) -> jbyteArray {
-    catch_unwind(AssertUnwindSafe(|| {
-        let neutral = match native_token(&env, &neutral) {
-            Ok(value) => value,
-            Err(status) => return spend_scan_packet(&env, VaultSpendScanResult::failure(status)),
-        };
-        let Ok(length) = env.get_array_length(&fragment) else {
-            return ptr::null_mut();
-        };
-        if length <= 0 || length as usize > vault_protocol::MAX_UR_FRAGMENT_BYTES {
-            // SAFETY: Invalid bounds are rejected before the null region is read.
-            return spend_scan_packet(&env, unsafe {
-                vault_unified_scan_adopt_spend(neutral, ptr::null(), length.max(0) as usize)
-            });
-        }
-        let Ok(fragment) = env.convert_byte_array(&fragment).map(Zeroizing::new) else {
-            return ptr::null_mut();
-        };
-        // SAFETY: The bounded zeroizing copy remains immutable through return.
-        spend_scan_packet(&env, unsafe {
-            vault_unified_scan_adopt_spend(neutral, fragment.as_ptr(), fragment.len())
-        })
-    }))
-    .unwrap_or(ptr::null_mut())
-}
-
-#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundScanFrame<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,

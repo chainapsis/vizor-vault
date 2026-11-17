@@ -68,9 +68,7 @@ pub use spend_api::{
     vault_spend_camera_stopped, vault_spend_phase, vault_spend_render_response,
     vault_spend_rollback, vault_spend_scan_begin, vault_spend_scan_frame, vault_spend_status,
 };
-pub use unified_scan_api::{
-    vault_unified_scan_adopt_address, vault_unified_scan_adopt_spend, vault_unified_scan_begin,
-};
+pub use unified_scan_api::{vault_unified_scan_adopt_address, vault_unified_scan_begin};
 pub use vault_api::{
     VaultBackupCheckResult, VaultDiceMutationResult, VaultScanResult, vault_custody_abort,
     vault_custody_begin_independent_batch_review_scan,
@@ -1737,7 +1735,7 @@ mod tests {
     }
 
     #[test]
-    fn oversized_known_frame_is_classified_then_rejected_at_native_intake() {
+    fn oversized_known_frame_retains_its_typed_classification() {
         let _global = crate::global_c_abi_test_guard();
         let header = format!(
             "ur:{}/",
@@ -1748,22 +1746,11 @@ mod tests {
             &[0xff; vault_protocol::MAX_UR_FRAGMENT_BYTES],
         ]
         .concat();
-        // SAFETY: The owned input remains readable throughout each call.
-        unsafe {
-            assert_eq!(
-                super::vault_ur_message_type(frame.as_ptr(), frame.len()),
-                vault_protocol::UrMessageType::SignRequest as u32
-            );
-            assert_eq!(
-                super::vault_unified_scan_adopt_spend(
-                    super::VaultNativeToken { bytes: [0; 32] },
-                    frame.as_ptr(),
-                    frame.len()
-                )
-                .status,
-                super::VaultNativeStatus::ResourceLimit
-            );
-        }
+        // SAFETY: The owned input remains readable throughout this call.
+        assert_eq!(
+            unsafe { super::vault_ur_message_type(frame.as_ptr(), frame.len()) },
+            vault_protocol::UrMessageType::SignRequest as u32
+        );
     }
 
     #[test]
@@ -3036,7 +3023,6 @@ mod tests {
             "vault_unified_scan_begin(",
             "vault_unified_scan_adopt_address(",
             "vault_unified_scan_adopt_round(",
-            "vault_unified_scan_adopt_spend(",
         ] {
             assert!(header.contains(symbol));
         }

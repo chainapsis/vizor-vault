@@ -530,17 +530,6 @@ final class NativeBridge {
         }
       }
     },
-    adoptSpendNative: { [unowned self] token, frame, completion in
-      let ticket = self.rustAdmission.ticket()
-      self.rustQueue.async {
-        let value = self.rustAdmission.dispatch(ticket) {
-          frame.withBytes {
-            vault_unified_scan_adopt_spend(token, $0.baseAddress, $0.count)
-          }
-        } ?? nil
-        DispatchQueue.main.async { completion(value ?? nil) }
-      }
-    },
     prepareRoundHandle: { [unowned self] in
       self.signingRounds.prepareUnifiedHandle()
     },
@@ -605,25 +594,6 @@ final class NativeBridge {
       }
       return .success((selected.session, selected.requestState))
     },
-    adoptSpend: { [unowned self] id, native, lifetime, root, stopped in
-      let adopted = self.sharedSpends.adoptUnified(
-        id: id, result: native, originalLifetime: lifetime,
-        storageOwner: root, stopped: stopped,
-        registerCamera: { handle in
-          self.rustAdmission.transition {
-            self.cameraAdmissions.beginScan(handle, purpose: .requestReview)
-          }
-        },
-        cameraStoppedNative: { token in
-          self.rustAdmission.transition { vault_spend_camera_stopped(token) }
-        })
-      guard case .success(let selected) = adopted else { return adopted }
-      guard self.requestKeepAwake.begin(id: id) else {
-        self.sharedSpends.terminate(id: id) { _ in }
-        return .failure(.busy)
-      }
-      return .success(selected)
-    },
     cancelSelected: { [unowned self] selection, id, handle, completion in
       switch selection {
       case .address:
@@ -632,14 +602,8 @@ final class NativeBridge {
           completion(result.map { _ in () })
         }
       case .request:
-        if self.sharedSpends.owns(id: id, handle: handle) {
-          self.sharedSpends.terminate(id: id) { result in
-            completion(result.map { _ in () })
-          }
-        } else {
-          self.signingRounds.terminate(id: id) { result in
-            completion(result.map { _ in () })
-          }
+        self.signingRounds.terminate(id: id) { result in
+          completion(result.map { _ in () })
         }
       }
     },

@@ -59,12 +59,6 @@ class UnifiedScanCoordinatorTest {
                 adopted++; input = address; observedInput = address.copyOf(); afterNativeAdopt?.invoke()
                 return if (nullAdoption) null else lease(0x33)
             }
-            override fun adoptSpend(neutral: ByteArray, fragment: ByteArray): ByteArray? {
-                adopted++; input = fragment; observedInput = fragment.copyOf(); afterNativeAdopt?.invoke()
-                return if (nullAdoption) null else ByteBuffer.allocate(44)
-                    .putInt(if (ready) 0 else 4).put(ByteArray(32) { 2 })
-                    .putInt(if (ready) 0 else 1).putInt(if (ready) 0 else 3).array()
-            }
             override fun adoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray? {
                 adopted++; input = fragment; observedInput = fragment.copyOf(); afterNativeAdopt?.invoke()
                 return if (nullAdoption) null else ByteBuffer.allocate(56).putInt(if (ready) 0 else 4)
@@ -92,8 +86,6 @@ class UnifiedScanCoordinatorTest {
                     "stagedFinalCandidate" to false, "signingRound" to signingRound,
                     "lifetime" to lifetime.channelValue(scheduler.now()))
             }.onFailure { rejectedSelected++ }
-            override fun spend(id: String, first: UnifiedSpendAdoption, capture: ScanCaptureRecord,
-                activate: Boolean) = request(id, first.unique, first.expected, false, first.lifetime, capture, activate)
             override fun round(id: String, first: UnifiedRoundAdoption, capture: ScanCaptureRecord,
                 activate: Boolean) = request(id, first.unique, first.expected, true, first.lifetime, capture, activate)
             override fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray,

@@ -595,11 +595,6 @@ typedef struct VaultAddressVerificationResult {
 VaultAddressVerificationResult vault_custody_verify_address(VaultNativeToken handle,
     const uint8_t *address, size_t address_len);
 
-/* Adopt the existing neutral capture owner into a single/batch request scan.
- * The SDK locks the actual typed UR family; no synthetic round is created. */
-VaultSpendScanResult vault_unified_scan_adopt_spend(
-    VaultNativeToken neutral, const uint8_t *fragment, size_t len);
-
 #ifdef __cplusplus
 }
 #endif
