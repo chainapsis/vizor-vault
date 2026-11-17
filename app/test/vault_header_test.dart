@@ -12,6 +12,7 @@ void main() {
   for (final (size, scale, brightness) in [
     (const Size(390, 844), 1.0, Brightness.light),
     (const Size(390, 844), 1.0, Brightness.dark),
+    (const Size(375, 812), 1.05, Brightness.light),
     (const Size(320, 740), 2.0, Brightness.light),
     (const Size(320, 740), 2.0, Brightness.dark),
   ]) {
@@ -72,6 +73,20 @@ void main() {
         expect(body.left, closeTo(expectedInset, 0.1));
         expect(title.left, greaterThanOrEqualTo(expectedInset));
         expect(tester.widget<AppBar>(find.byType(AppBar)).centerTitle, isTrue);
+        final header = tester.widget<AppBar>(find.byType(AppBar));
+        final text = tester.widget<Text>(
+          find.byKey(const ValueKey('task-title')),
+        );
+        expect(header.toolbarHeight, greaterThanOrEqualTo(74));
+        expect(text.style?.fontFamily, 'Geist');
+        expect(text.style?.fontSize, 18);
+        expect(text.style?.height, 26 / 18);
+        expect(text.style?.fontWeight, FontWeight.w600);
+        expect(text.style?.letterSpacing, -.24);
+        expect(text.maxLines, 1);
+        expect(text.overflow, TextOverflow.ellipsis);
+        expect(text.data, 'Check receive address');
+        expect(title.center.dx, closeTo(size.width / 2, .1));
         expect(title.right, lessThanOrEqualTo(close.left));
         expect(close.width, greaterThanOrEqualTo(VaultSizing.iconTarget));
         expect(close.height, greaterThanOrEqualTo(VaultSizing.iconTarget));

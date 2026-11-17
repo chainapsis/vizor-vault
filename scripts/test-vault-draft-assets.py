@@ -11,7 +11,8 @@ assets = ROOT / 'app/assets/figma'
 manifest = json.loads((ROOT / 'design/figma-ui/manifest.json').read_text())
 assert manifest['renderer'] == 'resvg-py 0.3.2 0.46.0'
 expected = {'welcome-logo', 'home-dial-ticks', 'home-dial-ring', 'icon-qr',
-            'icon-cog', 'icon-link', 'icon-shield-outline', 'icon-cross', 'icon-flashlight-on'}
+            'icon-cog', 'icon-link', 'icon-shield-outline', 'icon-cross', 'icon-flashlight-on',
+            'icon-chevron-left'}
 assert {Path(e['source']).stem for e in manifest['entries']} == expected
 assert {p.stem for p in (assets / 'source').glob('*.svg')} == expected
 for entry in manifest['entries']:
@@ -27,4 +28,4 @@ for entry in manifest['entries']:
         image = Image.open(image_path).convert('RGBA')
         assert list(image.size) == variant['size']
         assert hashlib.sha256(image.tobytes()).hexdigest() == variant['rgba_sha256']
-print('PASS: 9 original SVG sources and 27 lossless density variants')
+print(f'PASS: {len(expected)} original SVG sources and {len(expected) * 3} lossless density variants')

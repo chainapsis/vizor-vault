@@ -83,6 +83,13 @@ abstract final class VaultType {
   static const brandFamily = 'Young Serif';
   static const uiFamily = 'Geist';
   static const valueFamily = 'Geist Mono';
+  static const topBar = TextStyle(
+    fontFamily: uiFamily,
+    fontSize: 18,
+    fontWeight: FontWeight.w600,
+    height: 26 / 18,
+    letterSpacing: -.24,
+  );
   static const brand = TextStyle(
     fontFamily: brandFamily,
     fontSize: 56,

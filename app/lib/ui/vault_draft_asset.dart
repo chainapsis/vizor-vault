@@ -18,6 +18,7 @@ class VaultDraftAsset extends StatelessWidget {
       'icon-shield-outline' => (20.0, 22.0),
       'icon-cross' => (15.0, 15.0),
       'icon-flashlight-on' => (30.0, 30.0),
+      'icon-chevron-left' => (8.17498, 13.6849),
       _ => throw ArgumentError.value(name, 'name'),
     };
     return Image.asset(

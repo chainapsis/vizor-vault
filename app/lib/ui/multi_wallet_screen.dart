@@ -82,7 +82,7 @@ class WalletFullScreen extends StatelessWidget {
         leading: IconButton(
           tooltip: ShellCopy.back,
           onPressed: onDone,
-          icon: const VaultIcon(VaultGlyph.back),
+          icon: const VaultIcon.headerBack(),
         ),
         title: Text(
           ShellCopy.newWallet,

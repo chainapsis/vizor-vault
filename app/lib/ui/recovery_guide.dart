@@ -62,7 +62,7 @@ class RecoveryGuide extends StatelessWidget {
             child: IconButton(
               tooltip: ScreenCopy.back,
               onPressed: controller.closeRecoveryGuide,
-              icon: const VaultIcon(VaultGlyph.back),
+              icon: const VaultIcon.headerBack(),
             ),
           ),
           title: const Text(ScreenCopy.recovery),

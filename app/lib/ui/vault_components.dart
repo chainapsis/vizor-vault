@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/review.dart' show formatZat;
 import 'app_theme.dart';
-import 'balanced_title.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'vault_status_title.dart';
@@ -18,37 +17,71 @@ AppBar vaultAppBar(
   Widget? leading,
   Widget? trailing,
 }) {
-  final viewportWidth = MediaQuery.sizeOf(context).width;
-  final contentWidth = viewportWidth
-      .clamp(0, VaultSizing.contentWidth)
-      .toDouble();
-  final contentInset = VaultSpacing.pageInset(contentWidth);
-  final contentStart = (viewportWidth - contentWidth) / 2 + contentInset;
-
+  final width = MediaQuery.sizeOf(context).width;
+  final style = VaultType.topBar.copyWith(
+    color: Theme.of(context).colorScheme.onSurface,
+  );
+  final headerTitle = title is Text && title.data != null
+      ? Text(
+          title.data!,
+          key: title.key,
+          style: title.style?.merge(style) ?? style,
+          strutStyle: title.strutStyle,
+          textAlign: TextAlign.center,
+          textDirection: title.textDirection,
+          locale: title.locale,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+          maxLines: 1,
+          textScaler: title.textScaler,
+          semanticsLabel: title.semanticsLabel,
+          semanticsIdentifier: title.semanticsIdentifier,
+          textHeightBehavior: title.textHeightBehavior,
+        )
+      : title;
   return AppBar(
     automaticallyImplyLeading: false,
     centerTitle: true,
-    titleSpacing: leading == null ? contentStart : null,
-    title: DefaultTextStyle.merge(
-      softWrap: true,
-      maxLines: 2,
-      overflow: TextOverflow.visible,
-      child: title is Text && title.data != null
-          ? VaultBalancedHeaderTitle(title)
-          : title,
+    titleSpacing: 0,
+    titleTextStyle: style,
+    title: ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: (width - 136).clamp(0, width)),
+      child: DefaultTextStyle.merge(
+        style: style,
+        softWrap: false,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        child: headerTitle,
+      ),
     ),
-    leading: leading,
+    leadingWidth: 68,
+    leading: leading == null
+        ? null
+        : Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Center(
+              child: SizedBox(
+                width: 44,
+                height: 50,
+                child: OverflowBox(
+                  minWidth: VaultSizing.iconTarget,
+                  maxWidth: VaultSizing.iconTarget,
+                  minHeight: 50,
+                  maxHeight: 50,
+                  child: leading,
+                ),
+              ),
+            ),
+          ),
     actions: trailing != null
         ? [trailing]
         : leading != null
-        ? const [SizedBox(width: kToolbarHeight)]
+        ? const [SizedBox(width: 68)]
         : null,
-    toolbarHeight:
-        56 *
-        (MediaQuery.textScalerOf(context).scale(18) / 18).clamp(
-          1.0,
-          double.infinity,
-        ),
+    toolbarHeight: (MediaQuery.textScalerOf(context).scale(26) + 24).clamp(
+      74.0,
+      double.infinity,
+    ),
   );
 }
 

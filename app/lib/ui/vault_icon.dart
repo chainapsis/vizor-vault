@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'vault_icon_paths.g.dart';
+import 'vault_draft_asset.dart';
 
 export 'vault_icon_paths.g.dart' show VaultGlyph;
 
@@ -12,7 +13,18 @@ class VaultIcon extends StatelessWidget {
     this.size,
     this.color,
     this.semanticLabel,
-  });
+  }) : _headerBack = false;
+
+  /// The approved top-bar export, without changing non-header arrow glyphs.
+  const VaultIcon.headerBack({
+    super.key,
+    this.size,
+    this.color,
+    this.semanticLabel,
+  }) : glyph = VaultGlyph.back,
+       _headerBack = true;
+
+  final bool _headerBack;
 
   final VaultGlyph glyph;
   final double? size;
@@ -41,10 +53,18 @@ class VaultIcon extends StatelessWidget {
         child: SizedBox.square(
           dimension: dimension,
           child: Center(
-            child: CustomPaint(
-              size: Size.square(dimension),
-              painter: _VaultIconPainter(glyph, resolvedColor, mirror),
-            ),
+            child: _headerBack
+                ? Transform.flip(
+                    flipX: Directionality.of(context) == TextDirection.ltr,
+                    child: VaultDraftAsset(
+                      'icon-chevron-left',
+                      color: resolvedColor,
+                    ),
+                  )
+                : CustomPaint(
+                    size: Size.square(dimension),
+                    painter: _VaultIconPainter(glyph, resolvedColor, mirror),
+                  ),
           ),
         ),
       ),

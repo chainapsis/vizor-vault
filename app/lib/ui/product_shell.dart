@@ -708,7 +708,7 @@ class PreparationScreen extends StatelessWidget {
         child: IconButton(
           tooltip: ShellCopy.back,
           onPressed: controller.goBack,
-          icon: const VaultIcon(VaultGlyph.back),
+          icon: const VaultIcon.headerBack(),
         ),
       ),
       title: const Text(ShellCopy.prepareThisPhone),
@@ -1276,7 +1276,7 @@ class ProtectionScreen extends StatelessWidget {
           child: IconButton(
             tooltip: ShellCopy.back,
             onPressed: controller.goBack,
-            icon: const VaultIcon(VaultGlyph.back),
+            icon: const VaultIcon.headerBack(),
           ),
         ),
         title: const Text(ShellCopy.deviceProtection),
@@ -1426,7 +1426,7 @@ class MainShell extends StatelessWidget {
                   onPressed: controller.busy || controller.accountNames.busy
                       ? null
                       : () => controller.selectSection(AppSection.home),
-                  icon: const VaultIcon(VaultGlyph.back),
+                  icon: const VaultIcon.headerBack(),
                 ),
               ),
               title: const Text(ShellCopy.settings),

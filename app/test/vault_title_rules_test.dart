@@ -67,71 +67,66 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('large header balances whole words and keeps close geometry', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(320, 740);
-    tester.view.devicePixelRatio = 1;
-    tester.platformDispatcher.textScaleFactorTestValue = 2;
-    addTearDown(tester.view.reset);
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    var closed = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            appBar: vaultAppBar(
-              context,
-              title: const Text(
-                'Review transactions',
-                key: ValueKey('title'),
-                semanticsIdentifier: 'public-title',
-              ),
-              trailing: VaultCloseButton(
-                onPressed: () => closed++,
-                label: 'Close',
-                identifier: 'public-close',
+  testWidgets(
+    'large header keeps full semantics and close geometry with one-line ellipsis',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 740);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      var closed = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Builder(
+            builder: (context) => Scaffold(
+              appBar: vaultAppBar(
+                context,
+                title: const Text(
+                  'Review transactions',
+                  key: ValueKey('title'),
+                  semanticsIdentifier: 'public-title',
+                ),
+                trailing: VaultCloseButton(
+                  onPressed: () => closed++,
+                  label: 'Close',
+                  identifier: 'public-close',
+                ),
               ),
             ),
           ),
         ),
-      ),
-    );
-    final p = tester.renderObject<RenderParagraph>(
-      find.descendant(
-        of: find.byKey(const ValueKey('title')),
-        matching: find.byType(RichText),
-      ),
-    );
-    final begin = 'Review transactions'.indexOf('transactions');
-    expect(
-      p.getBoxesForSelection(
-        TextSelection(
-          baseOffset: begin,
-          extentOffset: 'Review transactions'.length,
+      );
+      final p = tester.renderObject<RenderParagraph>(
+        find.descendant(
+          of: find.byKey(const ValueKey('title')),
+          matching: find.byType(RichText),
         ),
-      ),
-      hasLength(1),
-    );
-    expect(p.text.style!.fontFamily, VaultType.brandFamily);
-    expect(p.text.style!.fontSize, inInclusiveRange(16, 24));
-    expect(tester.widget<AppBar>(find.byType(AppBar)).toolbarHeight, 112);
-    expect(tester.getSize(vaultControl('public-close')), const Size(44, 44));
-    expect(
-      tester.getCenter(vaultControl('public-close')).dy,
-      tester.getCenter(find.byType(AppBar)).dy,
-    );
-    expect(
-      tester
-          .widget<Text>(find.byKey(const ValueKey('title')))
-          .semanticsIdentifier,
-      'public-title',
-    );
-    await tester.tap(vaultControl('public-close'));
-    expect(closed, 1);
-    expect(tester.takeException(), isNull);
-  });
+      );
+      final title = tester.widget<Text>(find.byKey(const ValueKey('title')));
+      expect(title.data, 'Review transactions');
+      expect(title.maxLines, 1);
+      expect(title.overflow, TextOverflow.ellipsis);
+      expect(p.text.style!.fontFamily, VaultType.uiFamily);
+      expect(p.text.style!.fontSize, 18);
+      expect(tester.widget<AppBar>(find.byType(AppBar)).toolbarHeight, 76);
+      expect(tester.getSize(vaultControl('public-close')), const Size(44, 44));
+      expect(
+        tester.getCenter(vaultControl('public-close')).dy,
+        tester.getCenter(find.byType(AppBar)).dy,
+      );
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('title')))
+            .semanticsIdentifier,
+        'public-title',
+      );
+      await tester.tap(vaultControl('public-close'));
+      expect(closed, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'recovery consent drops header label and preserves close/action',
