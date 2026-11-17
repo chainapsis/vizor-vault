@@ -21,6 +21,7 @@ import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/scroll_affordance.dart';
 import 'package:vault/ui/qr_presentation_surface.dart';
 import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_sheet.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
@@ -185,7 +186,7 @@ void main() {
       ),
     ]) {
       testWidgets(
-        'Connect guide and short QR date follow ${entry.$1?.origin?.name ?? "unknown"} metadata at ${viewport.name}',
+        'Connect preserves viewing details and omits unshared dates for ${entry.$1?.origin?.name ?? "unknown"} metadata at ${viewport.name}',
         (tester) async {
           configureCaptureViewport(tester, viewport, safeArea: true);
           if (viewport.size.width == 375) {
@@ -201,6 +202,13 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text('Share viewing access'), findsNothing);
           expect(
+            find.text("I'm ready, show my QR code").hitTestable(),
+            findsOneWidget,
+          );
+          await tester.ensureVisible(find.text(ScreenCopy.details));
+          await tester.tap(find.text(ScreenCopy.details));
+          await tester.pumpAndSettle();
+          expect(
             find.text(ScreenCopy.viewingAccessCapabilities),
             findsOneWidget,
           );
@@ -213,21 +221,22 @@ void main() {
             find.text(ScreenCopy.viewingAccessCannotSpend),
             findsOneWidget,
           );
-          expect(find.text(ScreenCopy.viewingAccessWarning), findsOneWidget);
-          expect(find.text('Details'), findsNothing);
+          expect(find.text(ScreenCopy.viewingAccessWarning), findsNWidgets(2));
+          expect(find.text('Details'), findsWidgets);
           expect(rig.account.reveals, isEmpty);
-          final scroll = tester
-              .state<ScrollableState>(find.byType(Scrollable).first)
-              .position;
-          expect(scroll.maxScrollExtent, 0);
-          final facts = tester.getRect(
-            find.byKey(const ValueKey('account-connection-facts')),
-          );
-          expect(facts.top - tester.getRect(find.byType(AppBar)).bottom, 20);
+          expect(find.text(ScreenCopy.accountLabel), findsOneWidget);
+          expect(find.text(ScreenCopy.networkLabel), findsOneWidget);
+          await tester.ensureVisible(find.text(ScreenCopy.howToConnect));
           await tester.tap(find.text(ScreenCopy.howToConnect));
           await tester.pumpAndSettle();
           expect(find.text(ScreenCopy.connectChooseVault), findsOneWidget);
-          expect(find.text(ScreenCopy.connectScanQr), findsOneWidget);
+          expect(
+            find.descendant(
+              of: find.byType(VaultFloatingSheet).last,
+              matching: find.text(ScreenCopy.connectScanQr),
+            ),
+            findsOneWidget,
+          );
           expect(find.text(entry.$2), findsOneWidget);
           expect(find.text(ScreenCopy.connectConfirmAccount), findsOneWidget);
           expect(
@@ -236,11 +245,14 @@ void main() {
           );
           expect(rig.account.reveals, isEmpty);
           expect(rig.presentation.begins, isEmpty);
-          await tester.tap(find.byTooltip('Close'));
+          await tester.tap(find.byTooltip('Close').last);
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('Close').last);
           await tester.pumpAndSettle();
           await rig.reveal();
           await _pump(tester);
-          expect(find.text(entry.$3), findsOneWidget);
+          expect(find.byKey(const ValueKey('account-birthdate')), findsNothing);
+          expect(rig.app.accountDisplay!.walletStartHeight, isNull);
           expect(
             find.text(
               'In your wallet app, choose to connect Vizor Vault, then scan this code.',
@@ -251,7 +263,7 @@ void main() {
           final player = tester.widget<QrFramePlayer>(
             find.byType(QrFramePlayer).last,
           );
-          expect(player.maxSide, double.infinity);
+          expect(player.maxSide, 313);
           expect(player.platePadding, 20);
           expect(player.quietZoneInPlate, isTrue);
           final plate = tester.getRect(
@@ -262,24 +274,16 @@ void main() {
               (w) => w is CustomPaint && w.painter is QrMatrixPainter,
             ),
           );
-          expect(plate.size, Size.square(viewport.size.width - 32));
-          expect(matrix.size, Size.square(viewport.size.width - 72));
+          expect(plate.width, closeTo(313, .001));
+          expect(plate.height, closeTo(313, .001));
+          expect(matrix.width, closeTo(273, .001));
+          expect(matrix.height, closeTo(273, .001));
           expect(matrix.left - plate.left, 20);
           final viewportRect = tester.getRect(
             find.byType(ScrollAffordance).first,
           );
-          final groupBottom = tester
-              .getRect(find.byType(QrTimeLeftPill))
-              .bottom;
-          final spareHeight =
-              viewportRect.height - 36 - (groupBottom - plate.top);
-          expect(
-            plate.top,
-            closeTo(
-              viewportRect.top + 20 + (spareHeight > 0 ? spareHeight * .4 : 0),
-              .1,
-            ),
-          );
+          expect(plate.top, closeTo(viewportRect.top + 42, .1));
+          expect(find.text(ScreenCopy.accountQrAccessCaution), findsOneWidget);
           expect(tester.takeException(), isNull);
           await tester.runAsync(rig.app.closeAccountReveal);
           await tester.pumpWidget(const SizedBox.shrink());
@@ -306,12 +310,18 @@ void main() {
       rig.account.onReveal = () => reveal.future;
       rig.presentation.onBegin = (_) => begin.future;
       await tester.pumpWidget(_host(rig));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text(ScreenCopy.details));
+      await tester.tap(find.text(ScreenCopy.details));
+      await tester.pumpAndSettle();
       expect(
         find.textContaining('Tracks public receiving and refund addresses'),
         findsOneWidget,
       );
       expect(rig.app.accountDisplayId, isNull);
       expect(rig.presentation.begins, isEmpty);
+      await tester.tap(find.byTooltip('Close').last);
+      await tester.pumpAndSettle();
       tester.semantics.tap(
         vaultSemanticsControl(VaultSemanticIds.accountExportApprove),
       );
@@ -348,14 +358,11 @@ void main() {
       expect(find.byType(QrFramePlayer), findsOneWidget);
       expect(tester.getRect(find.byType(VaultQrPlate)), preparingRect);
       await tester.scrollUntilVisible(
-        find.textContaining('Wallet start: October 2026 or earlier'),
+        find.text(ScreenCopy.accountQrAccessCaution),
         150,
       );
       await tester.pumpAndSettle();
-      expect(
-        find.textContaining('Wallet start: October 2026 or earlier'),
-        findsOneWidget,
-      );
+      expect(find.text(ScreenCopy.accountQrAccessCaution), findsOneWidget);
       expect(find.text('Done'), findsOneWidget);
       expect(find.byTooltip('Close account QR'), findsOneWidget);
       expect(tester.widget<AppBar>(find.byType(AppBar)).actions, isNotNull);

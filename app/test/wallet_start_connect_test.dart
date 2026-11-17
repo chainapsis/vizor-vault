@@ -151,8 +151,11 @@ void main() {
           boundaryKey: boundary,
           scenario: 'wallet-start-consent-$kind',
           viewport: viewport,
-          primaryControls: const ['Slide to show QR'],
+          primaryControls: const ["I'm ready, show my QR code"],
         );
+        await tester.ensureVisible(find.text(ScreenCopy.details));
+        await tester.tap(find.text(ScreenCopy.details));
+        await tester.pumpAndSettle();
         await tester.ensureVisible(find.text(ScreenCopy.howToConnect));
         await tester.tap(find.text(ScreenCopy.howToConnect));
         await tester.pumpAndSettle();
@@ -208,7 +211,9 @@ void main() {
             primaryControls: const ['Close'],
           );
         }
-        await tester.tap(find.byTooltip('Close'));
+        await tester.tap(find.byTooltip('Close').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Close').last);
         await tester.pumpAndSettle();
         rig.app.acknowledgeAccount(true);
         await rig.app.revealAccount();
@@ -219,22 +224,20 @@ void main() {
         );
         expect(rig.app.accountDisplay!.walletStartHeight, height);
         await tester.pumpAndSettle();
-        final summary = switch (kind) {
-          'created' => 'Wallet start: November 2026 or earlier',
-          'month' => 'Wallet start: May 2022 or earlier',
-          'height' => 'Wallet start: block 419200 or earlier',
-          'none' => 'Wallet start: its original date, not November 2026',
-          _ => ScreenCopy.unknownWalletStartSummary,
+        final month = switch (kind) {
+          'created' => 'November 2026',
+          'month' => 'May 2022',
+          _ => null,
         };
-        expect(find.text(summary), findsOneWidget);
-        if (kind == 'created' || kind == 'month') {
-          expect(
-            find.text(ScreenCopy.sharedWalletStartHeight(height!)),
-            findsOneWidget,
-          );
-        } else {
-          expect(find.textContaining('Shared as block'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('account-birthdate')),
+          month == null ? findsNothing : findsOneWidget,
+        );
+        if (month != null) {
+          expect(find.text(ScreenCopy.birthdateMonth(month)), findsOneWidget);
         }
+        expect(find.text(ScreenCopy.accountQrAccessCaution), findsOneWidget);
+        expect(find.textContaining('Shared as block'), findsNothing);
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,
@@ -266,10 +269,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(
-        find.text('Wallet start: block 419200 or earlier'),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('account-birthdate')), findsNothing);
+      expect(rig.app.accountDisplay!.walletStartHeight, 419200);
       expect(find.textContaining('May 2022'), findsNothing);
       expect(find.textContaining('Shared as block'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -296,10 +297,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(
-        find.text('Wallet start: block 1643200 or earlier'),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('account-birthdate')), findsNothing);
+      expect(rig.app.accountDisplay!.walletStartHeight, 1643200);
       expect(find.textContaining('May 2022'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -319,12 +318,17 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text(ScreenCopy.details));
+    await tester.tap(find.text(ScreenCopy.details));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text(ScreenCopy.howToConnect));
     await tester.tap(find.text(ScreenCopy.howToConnect));
     await tester.pumpAndSettle();
     expect(find.text(ScreenCopy.unknownWalletStart), findsOneWidget);
     expect(find.textContaining('November 2026'), findsNothing);
-    await tester.tap(find.byTooltip('Close'));
+    await tester.tap(find.byTooltip('Close').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Close').last);
     await tester.pumpAndSettle();
     rig.app.acknowledgeAccount(true);
     await rig.app.revealAccount();
@@ -342,7 +346,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text(ScreenCopy.unknownWalletStartSummary), findsOneWidget);
+    expect(find.byKey(const ValueKey('account-birthdate')), findsNothing);
     expect(find.textContaining('November 2026'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });

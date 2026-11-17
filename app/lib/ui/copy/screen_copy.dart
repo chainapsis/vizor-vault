@@ -53,6 +53,10 @@ abstract final class ScreenCopy {
   static const extraSecurityOptions = 'Extra security options';
   static const createWalletAction = 'Create Wallet';
   static const importWalletAction = 'Import Wallet';
+  static const vaultQrCode = 'Vault QR Code';
+  static String birthdateMonth(String month) => 'Birthdate: $month';
+  static const accountQrAccessCaution =
+      'Be careful,\nAnyone who has this QR code can connect to your wallet.';
   static const connectVizorWallet = 'Connect Vizor Wallet';
   static const readyShowMyQr = "I'm ready, show my QR code";
   static const connectStepWalletOne = '1 Vizor Wallet';

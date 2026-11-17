@@ -67,22 +67,31 @@ class AccountScreen extends StatelessWidget {
         ),
       );
     }
-    final scope = Text(
-      '${controller.accountDisplayName.signingLabel} · ${signerNetworkState.signerNetworkLabel}',
-      textAlign: TextAlign.center,
-      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-        color: Theme.of(context).colorScheme.onSurface,
-        fontSize: 15,
-        fontWeight: FontWeight.w500,
+    final scope = Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(text: '${controller.accountDisplayName.signingLabel} · '),
+          TextSpan(
+            text: signerNetworkState.signerNetworkLabel,
+            style: TextStyle(
+              color: kSignerNetwork == 'testnet' ? context.warningMark : null,
+            ),
+          ),
+        ],
       ),
+      textAlign: TextAlign.center,
+      style: setupHeadingStyle(context),
     );
+    final birthdate = controller.hasPassphraseWallet
+        ? null
+        : _birthdateMonth(context, controller.accountStartMetadata);
     return Semantics(
       identifier: VaultSemanticIds.screenAccountQr,
       container: true,
       child: Scaffold(
         appBar: vaultAppBar(
           context,
-          title: const Text(ScreenCopy.connectWalletApp),
+          title: const Text(ScreenCopy.vaultQrCode),
           trailing: VaultCloseButton(
             onPressed: controller.closeAccountReveal,
             label: ScreenCopy.closeAccountQr,
@@ -92,92 +101,94 @@ class AccountScreen extends StatelessWidget {
         body: SafeArea(
           child: VaultPage(
             verticalInset: 0,
-            child: LayoutBuilder(
-              builder: (context, bounds) => ScrollAffordance(
-                builder: (scroll) => SingleChildScrollView(
-                  controller: scroll,
-                  padding: const EdgeInsets.only(top: 20, bottom: 16),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: bounds.maxHeight > 36
-                          ? bounds.maxHeight - 36
-                          : 0,
-                    ),
-                    child: Align(
-                      alignment: VaultQrPlate.groupAlignment,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (displayId != null)
-                            QrPresentationSurface(
-                              boostBrightness: false,
-                              key: ObjectKey(display),
-                              service:
-                                  presentationService ?? _platformPresentation,
-                              id: displayId,
-                              onAvailable: () {
-                                controller.accountPresentationShown(
-                                  displayId,
-                                  display,
-                                );
-                              },
-                              preparing: QrFramePlayer(
-                                key: const ValueKey('account-qr-preparing'),
-                                frames: display.frames,
-                                isClosed: () => display.isClosed,
-                                label: ScreenCopy.accountQr,
-                                preparing: true,
-                                semanticsIdentifierForPosition:
-                                    VaultSemanticIds.qrAccountFrame,
-                                maxSide: double.infinity,
-                                quietZoneInPlate: true,
-                                platePadding: 20,
-                                showControls: display.frameCount > 1,
+            child: ScrollAffordance(
+              builder: (scroll) => SingleChildScrollView(
+                controller: scroll,
+                padding: const EdgeInsets.only(top: 42, bottom: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (displayId != null)
+                      QrPresentationSurface(
+                        boostBrightness: false,
+                        key: ObjectKey(display),
+                        service: presentationService ?? _platformPresentation,
+                        id: displayId,
+                        onAvailable: () {
+                          controller.accountPresentationShown(
+                            displayId,
+                            display,
+                          );
+                        },
+                        preparing: QrFramePlayer(
+                          key: const ValueKey('account-qr-preparing'),
+                          frames: display.frames,
+                          isClosed: () => display.isClosed,
+                          label: ScreenCopy.accountQr,
+                          preparing: true,
+                          semanticsIdentifierForPosition:
+                              VaultSemanticIds.qrAccountFrame,
+                          maxSide: 313,
+                          quietZoneInPlate: true,
+                          platePadding: 20,
+                          showControls: display.frameCount > 1,
+                        ),
+                        onUnavailable: (_) {
+                          if (controller.accountDisplayId == displayId &&
+                              identical(controller.accountDisplay, display)) {
+                            unawaited(
+                              controller.closeAccountReveal(
+                                message: AppMessage.accountQrPresentationFailed,
                               ),
-                              onUnavailable: (_) {
-                                if (controller.accountDisplayId == displayId &&
-                                    identical(
-                                      controller.accountDisplay,
-                                      display,
-                                    )) {
-                                  unawaited(
-                                    controller.closeAccountReveal(
-                                      message: AppMessage
-                                          .accountQrPresentationFailed,
-                                    ),
-                                  );
-                                }
-                              },
-                              child: QrFramePlayer(
-                                frames: display.frames,
-                                isClosed: () => display.isClosed,
-                                label: ScreenCopy.accountQr,
-                                maxSide: double.infinity,
-                                quietZoneInPlate: true,
-                                platePadding: 20,
-                                showControls: display.frameCount > 1,
-                                semanticsIdentifierForPosition:
-                                    VaultSemanticIds.qrAccountFrame,
-                              ),
-                            ),
-                          const SizedBox(height: 18),
-                          scope,
-                          const SizedBox(height: 8),
-                          _WalletStartLine(
-                            metadata: controller.accountStartMetadata,
-                            height: display.walletStartHeight,
-                          ),
-                          if (controller.hasTimedAccountDisplay) ...[
-                            const SizedBox(height: 8),
-                            Center(
-                              child: _AccountQrTimeLeft(controller: controller),
-                            ),
-                          ],
-                        ],
+                            );
+                          }
+                        },
+                        child: QrFramePlayer(
+                          frames: display.frames,
+                          isClosed: () => display.isClosed,
+                          label: ScreenCopy.accountQr,
+                          maxSide: 313,
+                          quietZoneInPlate: true,
+                          platePadding: 20,
+                          showControls: display.frameCount > 1,
+                          semanticsIdentifierForPosition:
+                              VaultSemanticIds.qrAccountFrame,
+                        ),
+                      ),
+                    const SizedBox(height: 62),
+                    scope,
+                    if (birthdate != null) ...[
+                      const SizedBox(height: 9),
+                      Text(
+                        ScreenCopy.birthdateMonth(birthdate),
+                        key: const ValueKey('account-birthdate'),
+                        textAlign: TextAlign.center,
+                        style: setupBodyStyle(
+                          context,
+                          secondary: true,
+                          weight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 49),
+                    Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 252),
+                        child: Text(
+                          ScreenCopy.accountQrAccessCaution,
+                          textAlign: TextAlign.center,
+                          style: setupBodyStyle(
+                            context,
+                            weight: FontWeight.w500,
+                          ).copyWith(color: context.plumForeground),
+                        ),
                       ),
                     ),
-                  ),
+                    if (controller.hasTimedAccountDisplay) ...[
+                      const SizedBox(height: 8),
+                      Center(child: _AccountQrTimeLeft(controller: controller)),
+                    ],
+                  ],
                 ),
               ),
             ),
@@ -185,10 +196,10 @@ class AccountScreen extends StatelessWidget {
         ),
         bottomNavigationBar: VaultActionDock(
           key: const ValueKey('account-primary-action-dock'),
-          child: VaultButton(
+          child: SetupButton(
             onPressed: controller.closeAccountReveal,
             label: ScreenCopy.done,
-            semanticsIdentifier: VaultSemanticIds.accountExportHide,
+            identifier: VaultSemanticIds.accountExportHide,
           ),
         ),
       ),
@@ -722,76 +733,6 @@ class _ConnectionPhoneGroup extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _WalletStartLine extends StatelessWidget {
-  const _WalletStartLine({required this.metadata, required this.height});
-  final VaultSetupMetadata? metadata;
-  final int? height;
-
-  @override
-  Widget build(BuildContext context) {
-    final selectedMonth = _setupMonth(
-      context,
-      metadata,
-      chosen: metadata?.startKind == VaultWalletStartKind.month,
-    );
-    final month = height != null
-        ? selectedMonth
-        : _setupMonth(context, metadata);
-    final summary = height != null
-        ? month != null &&
-                  (metadata?.origin == VaultSetupOrigin.created ||
-                      metadata?.startKind == VaultWalletStartKind.month)
-              ? ScreenCopy.createdWalletStartSummary(month)
-              : ScreenCopy.walletStartHeightSummary(height!)
-        : switch (metadata?.origin) {
-            VaultSetupOrigin.created when month != null =>
-              ScreenCopy.createdWalletStartSummary(month),
-            VaultSetupOrigin.restored when month != null =>
-              ScreenCopy.restoredWalletStartSummary(month),
-            _ => ScreenCopy.unknownWalletStartSummary,
-          };
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            VaultIcon(VaultGlyph.clock, size: 16, color: context.secondaryText),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                summary,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontSize: 14,
-                  height: 20 / 14,
-                  color: context.secondaryText,
-                ),
-              ),
-            ),
-          ],
-        ),
-        if (height != null &&
-            month != null &&
-            (metadata?.origin == VaultSetupOrigin.created ||
-                metadata?.startKind == VaultWalletStartKind.month)) ...[
-          const SizedBox(height: 4),
-          Text(
-            ScreenCopy.sharedWalletStartHeight(height!),
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              fontSize: 14,
-              height: 20 / 14,
-              color: context.secondaryText,
-            ),
-          ),
-        ],
-      ],
     );
   }
 }

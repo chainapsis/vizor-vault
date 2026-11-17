@@ -63,7 +63,7 @@ class SetupPage extends StatelessWidget {
 }
 
 /// The draft changes only the minimum height; the shared action owns semantics.
-class SetupButton extends StatelessWidget {
+class SetupButton extends StatefulWidget {
   const SetupButton({
     super.key,
     required this.label,
@@ -76,19 +76,42 @@ class SetupButton extends StatelessWidget {
   final String? identifier;
   final VaultGlyph? icon;
   @override
-  Widget build(BuildContext context) => FilledButtonTheme(
-    data: FilledButtonThemeData(
-      style: Theme.of(context).filledButtonTheme.style?.copyWith(
-        minimumSize: const WidgetStatePropertyAll(
-          Size.fromHeight(VaultSizing.action),
+  State<SetupButton> createState() => _SetupButtonState();
+}
+
+class _SetupButtonState extends State<SetupButton> {
+  bool _focused = false;
+  @override
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus: false,
+    skipTraversal: true,
+    includeSemantics: false,
+    onFocusChange: (focused) => setState(() => _focused = focused),
+    child: Semantics(
+      key: widget.identifier == null ? null : ValueKey(widget.identifier!),
+      identifier: widget.identifier,
+      container: true,
+      button: true,
+      label: widget.label,
+      enabled: widget.onPressed != null,
+      focusable: widget.onPressed != null,
+      focused: _focused,
+      onTap: widget.onPressed,
+      excludeSemantics: true,
+      child: FilledButtonTheme(
+        data: FilledButtonThemeData(
+          style: Theme.of(context).filledButtonTheme.style?.copyWith(
+            minimumSize: const WidgetStatePropertyAll(
+              Size.fromHeight(VaultSizing.action),
+            ),
+          ),
+        ),
+        child: VaultButton(
+          label: widget.label,
+          onPressed: widget.onPressed,
+          icon: widget.icon,
         ),
       ),
-    ),
-    child: VaultButton(
-      label: label,
-      onPressed: onPressed,
-      semanticsIdentifier: identifier,
-      icon: icon,
     ),
   );
 }

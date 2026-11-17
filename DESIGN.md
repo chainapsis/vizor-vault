@@ -444,7 +444,9 @@ exported wallet icon, offline/online badges and arrows; the blank Vault app icon
 is intentional. Informational reading text uses Geist16/25 and section titles
 Geist18/26. SetupPage keeps the shared top bar and a fixed action dock outside
 its edge-faded scrollable content. SetupButton uses the migrated50-point minimum
-and the existing button semantics; large text grows and scrolls without clipping.
+and one identified semantics owner for label, enabled state, focus and tap; the
+shared button retains pointer/keyboard activation. Large text grows and scrolls
+without clipping.
 These presentation steps do not claim setup authority or change native admission.
 
 Prepare uses three32-point advice marks: screen-lock configuration is observed,
@@ -486,3 +488,13 @@ viewing-access warning remain visible; existing capability/how-to details remain
 reachable under Details. A birth-month instruction is shown only for a known
 month on Mainnet outside hidden context. Height-only and unknown start values
 omit that instruction instead of inventing a month.
+
+
+Vault QR Code keeps actual native QR frames, square modules, a20-point quiet
+zone, unchanged lease/capture/auto-close and rendered-visible/hidden receipts.
+The draft plate caps at313points and shrinks with the viewport; multipart
+controls and the existing timed caption are retained. Real account/network scope
+stays complete. Birthdate shows only a confirmed native-receipt-matching month
+on Mainnet outside hidden context; height-only or unknown values omit the row.
+The approved viewing-access caution remains below the code. Large text scrolls
+above the fixed Done dock, with no QR matrix animation.
