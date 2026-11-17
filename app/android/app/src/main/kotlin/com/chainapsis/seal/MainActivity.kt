@@ -937,9 +937,7 @@ open class MainActivity : FlutterActivity() {
             // onPause has already retired the native owner and capture.
             "terminateSigningOperation" -> true
             "finishSharedSpend" -> round
-            "cancelSigningScan" -> round ||
-                (id != null && handle != null && sharedSpends.ownsUnifiedRound(id, handle)) ||
-                capturedRound
+            "cancelSigningScan" -> true
             else -> false
         }
         if (!selected) return false
@@ -1008,7 +1006,11 @@ open class MainActivity : FlutterActivity() {
             "redisplaySharedSpendResponse" -> if (!exact()) invalid() else sharedSpends.redisplayRound(id).fold(::reply, ::failed)
             "cancelSigningScan" -> {
                 val handle = source?.get("handle") as? String
-                if (!exact("handle") || handle == null || !CameraFramePolicy.isValidHandle(handle)) invalid()
+                if (exact() && !round && !capturedRound) {
+                    finishClosed { result.success(mapOf("version" to 1, "id" to id, "status" to "absent")) }
+                }
+                else if (!exact("handle") || handle == null || !CameraFramePolicy.isValidHandle(handle) ||
+                    (!round && !capturedRound && !sharedSpends.ownsUnifiedRound(id, handle))) invalid()
                 else if (cleanupScope != null && currentCapture?.let { it.source.rootGeneration == cleanupScope.captureRootGeneration &&
                     it.source.id == id && (it.selectedBinding?.handle ?: it.source.handle) != handle } == true &&
                     !sharedSpends.ownsUnifiedRound(id, handle)) {
