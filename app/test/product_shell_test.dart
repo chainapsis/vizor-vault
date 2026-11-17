@@ -6,6 +6,7 @@ import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/copy/app_messages.dart';
 import 'package:vault/ui/copy/app_copy.dart';
 import 'package:vault/ui/copy/model_copy.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
 
 import 'dart:async';
 import 'dart:ui' show SemanticsAction;
@@ -364,7 +365,7 @@ void main() {
     await tester.pumpAndSettle();
     await _reachProtection(tester);
 
-    expect(find.text("This phone can't be a vault yet"), findsOneWidget);
+    expect(find.text(ScreenCopy.phoneCannotBeVault), findsOneWidget);
     expect(controller.capability!.recoveryProfiles, isEmpty);
     expect(find.text('Create Wallet'), findsNothing);
     expect(find.text('New Vault'), findsNothing);

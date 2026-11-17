@@ -44,7 +44,7 @@ abstract final class ScreenCopy {
   static const readinessGood = 'Good';
   static const readinessNotReady = 'Not ready';
   static const phoneCanBeVault = 'This phone can be a vault';
-  static const phoneCannotBeVault = "This phone can't be a vault yet";
+  static const phoneCannotBeVault = 'This phone can’t be a vault yet';
   static const disabled = 'Disabled';
   static const checkInSettings = 'Check in Settings';
   static const deviceProtected = 'Device protected';
