@@ -5899,6 +5899,13 @@ final class AppFlowUITests: XCTestCase {
           screen.isEnabled &&
           resolvedAction(identifier: "vault.account_export.hide", ownerScreen: identifier,
                          requireButton: true) != nil
+        // Both account surfaces identify their entire Scaffold. Their fixed
+        // AppBar title is therefore inside that screen's native frame.
+        let connectHeaderIsInActiveScreen =
+          identifier == "vault.screen.account_export" && expectedText == "Connect Vizor Wallet" &&
+          screen.isEnabled &&
+          resolvedAction(identifier: "vault.account_export.approve", ownerScreen: identifier,
+                         requireButton: true) != nil
         active = windows[0].descendants(matching: .any).matching(
           NSPredicate(format: "label == %@", expectedText)).allElementsBoundByIndex.filter { candidate in
             guard candidate.exists, candidate.isEnabled, candidate.isHittable,
@@ -5907,7 +5914,8 @@ final class AppFlowUITests: XCTestCase {
             let frame = candidate.frame
             return !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
               (frame.maxY <= screen.frame.minY ||
-                ((partialStatusIsInActiveScan || welcomeTitleIsInActiveScreen || accountHeaderIsInActiveScreen) &&
+                ((partialStatusIsInActiveScan || welcomeTitleIsInActiveScreen || accountHeaderIsInActiveScreen ||
+                    connectHeaderIsInActiveScreen) &&
                   screen.frame.contains(frame))) &&
               windows[0].frame.contains(frame) && app.frame.contains(frame)
           }
