@@ -458,3 +458,13 @@ The device-readiness screen displays the existing capability probe with a234-poi
 ring and centered Geist18/26 status; it introduces no scoring, extra probe or
 timeout. Reduced motion keeps a static quarter ring. The result is presented only
 after that same native probe settles.
+
+
+The readiness result has no numeric score. **Device protected** alone decides
+pass/fail from the current capability result; connection rows are advice.
+The half-ring shows the share of four confirmed-fine rows (or a short caution
+segment on failure), with Good/Not ready in the corresponding accessible ink.
+The full observed protection name stacks under its label when necessary; no
+verified value is shrunk or truncated. Check again refreshes both the same
+capability probe and connection observations; existing Details and Other options
+remain reachable. Create Wallet/Import Wallet retain native admission checks.

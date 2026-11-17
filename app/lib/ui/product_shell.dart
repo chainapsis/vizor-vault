@@ -14,6 +14,7 @@ import 'vault_draft_asset.dart';
 import 'how_it_works_screen.dart';
 import 'prepare_screen.dart';
 import 'readiness_check_screen.dart';
+import 'readiness_result_screen.dart';
 export 'prepare_screen.dart' show PreparationScreen;
 
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
@@ -522,6 +523,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             ),
             AppStage.protection => ProtectionScreen(
               controller: controller,
+              connectionState: widget.connectionState,
               setupMode: controller.setupMode,
             ),
             AppStage.accountReveal => AccountScreen(controller: controller),
@@ -706,9 +708,11 @@ class ProtectionScreen extends StatelessWidget {
     super.key,
     required this.controller,
     this.setupMode = RecoveryMode.create,
+    this.connectionState,
   });
   final AppController controller;
   final RecoveryMode setupMode;
+  final ConnectionStateController? connectionState;
 
   Future<void> _otherOptions(BuildContext context) async {
     final mode = await showVaultDetailsSheet<RecoveryMode>(
@@ -764,119 +768,18 @@ class ProtectionScreen extends StatelessWidget {
     if (controller.signer.busy) {
       return ReadinessCheckScreen(onBack: () => unawaited(controller.goBack()));
     }
-    final capability = controller.signer.capability;
-    final available = controller.recoveryProfiles.isNotEmpty;
-    return Scaffold(
-      appBar: vaultAppBar(
-        context,
-        leading: VaultIdentifiedSemantics(
-          identifier: VaultSemanticIds.actionBack,
-          child: IconButton(
-            tooltip: ShellCopy.back,
-            onPressed: controller.goBack,
-            icon: const VaultIcon.headerBack(),
-          ),
-        ),
-        title: const Text(ShellCopy.deviceProtection),
-      ),
-      body: SafeArea(
-        child: VaultPage(
-          child: VaultShortStatusLayout(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Align(
-                  alignment: Alignment.center,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 310),
-                    child: VaultStatusBlock(
-                      iconColor: available
-                          ? Theme.of(context).brightness == Brightness.dark
-                                ? AppColors.availableDark
-                                : AppColors.checkedLight
-                          : null,
-                      icon: available
-                          ? VaultGlyph.shield
-                          : VaultGlyph.phoneLock,
-                      title: capability == null
-                          ? ShellCopy.deviceProtectionNotChecked
-                          : available
-                          ? ShellCopy.thisPhoneCanProtectYourWallet
-                          : ShellCopy.thisPhoneCanTProtectAWalletYet,
-                      // Revised device-protection explanation awaits copy approval.
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                VaultSurface(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      VaultDetailsRow(
-                        label: ShellCopy.details,
-                        semanticsIdentifier:
-                            VaultSemanticIds.setupProtectionDetails,
-                        child: _details(context),
-                      ),
-                      if (available && setupMode == RecoveryMode.create) ...[
-                        const Divider(height: 1),
-                        VaultListRow(
-                          label: ShellCopy.otherOptions,
-                          semanticsIdentifier:
-                              VaultSemanticIds.setupOtherOptions,
-                          onTap: controller.canAttemptRecovery
-                              ? () => _otherOptions(context)
-                              : null,
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                if (controller.recoveryMessage case final message?) ...[
-                  const SizedBox(height: 16),
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(AppCopy.message(message)),
-                  ),
-                  if (message == AppMessage.recoveryScreenshotExposure)
-                    TextButton(
-                      onPressed: controller.canOpenRecoveryGuide
-                          ? controller.reviewRecoveryWordExposure
-                          : null,
-                      child: const Text(ScreenCopy.recoveryWordsMayBeExposed),
-                    ),
-                ],
-              ],
-            ),
-          ),
+    return ReadinessResultScreen(
+      controller: controller,
+      setupMode: setupMode,
+      connectionState: connectionState,
+      onDetails: () => unawaited(
+        showVaultDetailsSheet<void>(
+          context,
+          title: ShellCopy.details,
+          child: _details(context),
         ),
       ),
-      bottomNavigationBar: VaultActionDock(
-        key: const ValueKey('protection-primary-action-dock'),
-        child: VaultButton(
-          label: available
-              ? setupMode == RecoveryMode.create
-                    ? ShellCopy.createWallet
-                    : ShellCopy.restoreWallet
-              : capability == null
-              ? ShellCopy.checkDeviceProtection
-              : ShellCopy.checkProtectionAgain,
-          onPressed: available
-              ? controller.canAttemptRecovery
-                    ? () => controller.launchRecovery(setupMode)
-                    : null
-              : controller.busy
-              ? null
-              : controller.runCapabilityProbe,
-          semanticsIdentifier: available
-              ? setupMode == RecoveryMode.create
-                    ? VaultSemanticIds.setupCreate
-                    : VaultSemanticIds.setupRestore
-              : VaultSemanticIds.setupCheckProtection,
-        ),
-      ),
+      onOtherOptions: () => unawaited(_otherOptions(context)),
     );
   }
 }
