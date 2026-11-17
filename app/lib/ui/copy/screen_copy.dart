@@ -219,7 +219,8 @@ abstract final class ScreenCopy {
   static const howToConnect = 'How to connect';
   static const connectChooseVault =
       'In your wallet app, choose to connect Vizor Vault.';
-  static const connectScanQr = "Tap “I'm ready, show my QR code”, then scan it.";
+  static const connectScanQr =
+      "Tap “I'm ready, show my QR code”, then scan it.";
   static const connectOtherPhone = 'On your other phone · Vizor';
   static const connectThisPhone = 'On this phone · Vizor Vault';
   static const connectCheckWalletStart =
