@@ -476,3 +476,13 @@ route to the already committed setup steps. Open my vault enters Home and shows
 the existing first-wallet introduction when eligible. The exported184-point
 shield-circle composition and two SetupAdviceRow blocks use approved text;
 this screen adds no read, persistence or claim of new custody authority.
+
+
+Connect Vizor Wallet uses the draft's three phone groups. Its primary reveal
+control is a50-point button, with the same selected-wallet/viewing, busy,
+acknowledgement and native lifetime/capture guards as the former slide. Task X
+still closes account disclosure. Actual account/network scope and the existing
+viewing-access warning remain visible; existing capability/how-to details remain
+reachable under Details. A birth-month instruction is shown only for a known
+month on Mainnet outside hidden context. Height-only and unknown start values
+omit that instruction instead of inventing a month.

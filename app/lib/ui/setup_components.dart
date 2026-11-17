@@ -19,17 +19,20 @@ class SetupPage extends StatelessWidget {
     required this.child,
     this.onBack,
     this.action,
+    this.trailing,
   });
   final String title;
   final Widget child;
   final VoidCallback? onBack;
   final Widget? action;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: vaultAppBar(
       context,
       title: Text(title),
+      trailing: trailing,
       leading: onBack == null
           ? null
           : VaultIdentifiedSemantics(

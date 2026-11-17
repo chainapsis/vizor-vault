@@ -17,9 +17,11 @@ import 'vault_components.dart';
 import 'qr_frame_player.dart';
 import 'qr_presentation_surface.dart';
 import 'scroll_affordance.dart';
-import 'reveal_consent.dart';
+import 'setup_components.dart';
+import 'how_it_works_screen.dart' show SetupPhoneIcon;
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
+import 'vault_identified_semantics.dart';
 import 'vault_icon.dart';
 
 class AccountScreen extends StatelessWidget {
@@ -38,37 +40,31 @@ class AccountScreen extends StatelessWidget {
     final display = controller.accountDisplay;
     final displayId = controller.accountDisplayId;
     if (display == null) {
-      return RevealConsent(
-        title: ScreenCopy.connectWalletApp,
-        heading: ScreenCopy.connectWalletApp,
-        body: _AccountConsentBody(controller: controller),
-        warning: ScreenCopy.viewingAccessWarning,
-        scopeLabels: [
-          controller.accountDisplayName.signingLabel,
-          signerNetworkState.signerNetworkLabel,
-        ],
-        cautionLabels: {
-          if (kSignerNetwork == 'testnet')
-            signerNetworkState.signerNetworkLabel,
-        },
-        binding: 'account-reveal',
-        label: ScreenCopy.slideToShowAccountQr,
-        compactLabel: ScreenCopy.showAccountQr,
-        cancelLabel: ScreenCopy.closeAccountQr,
-        enabled:
-            !controller.busy &&
-            controller.hasLockedVault &&
-            controller.hasViewingContext,
-        onApproved: () async {
-          controller.acknowledgeAccount(true);
-          await controller.revealAccount();
-        },
-        onCancel: controller.closeAccountReveal,
-        details: const SizedBox.shrink(),
-        screenSemanticsIdentifier: VaultSemanticIds.screenAccountExport,
-        approvalSemanticsIdentifier: VaultSemanticIds.accountExportApprove,
-        cancelSemanticsIdentifier: VaultSemanticIds.actionClose,
-        detailsSemanticsIdentifier: VaultSemanticIds.reviewDetails,
+      return Semantics(
+        identifier: VaultSemanticIds.screenAccountExport,
+        container: true,
+        child: SetupPage(
+          title: ScreenCopy.connectVizorWallet,
+          trailing: VaultCloseButton(
+            onPressed: controller.closeAccountReveal,
+            label: ScreenCopy.closeAccountQr,
+            identifier: VaultSemanticIds.actionClose,
+          ),
+          action: SetupButton(
+            label: ScreenCopy.readyShowMyQr,
+            identifier: VaultSemanticIds.accountExportApprove,
+            onPressed:
+                !controller.busy &&
+                    controller.hasLockedVault &&
+                    controller.hasViewingContext
+                ? () async {
+                    controller.acknowledgeAccount(true);
+                    await controller.revealAccount();
+                  }
+                : null,
+          ),
+          child: _ConnectSteps(controller: controller),
+        ),
       );
     }
     final scope = Text(
@@ -200,6 +196,155 @@ class AccountScreen extends StatelessWidget {
   }
 }
 
+String? _birthdateMonth(BuildContext context, VaultSetupMetadata? metadata) {
+  if (kSignerNetwork != 'mainnet' || metadata == null) return null;
+  if (metadata.startKind == VaultWalletStartKind.month) {
+    return _setupMonth(context, metadata, chosen: true);
+  }
+  return metadata.origin == VaultSetupOrigin.created
+      ? _setupMonth(context, metadata)
+      : null;
+}
+
+class _ConnectSteps extends StatelessWidget {
+  const _ConnectSteps({required this.controller});
+  final AppController controller;
+  @override
+  Widget build(BuildContext context) {
+    final month = controller.hasPassphraseWallet
+        ? null
+        : _birthdateMonth(context, controller.setupMetadata);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 30),
+        const _ConnectStep(
+          title: ScreenCopy.connectStepWalletOne,
+          online: true,
+          lines: [
+            ScreenCopy.goToImportWallet,
+            ScreenCopy.thenSelectConnectVault,
+          ],
+        ),
+        _ConnectStep(
+          title: ScreenCopy.connectStepVault,
+          online: false,
+          scope:
+              '${controller.accountDisplayName.signingLabel} · ${signerNetworkState.signerNetworkLabel}',
+          lines: const [
+            ScreenCopy.revealConnectQr,
+            ScreenCopy.tapButtonOnThisPhone,
+            ScreenCopy.scanWithVizor,
+            ScreenCopy.pointWalletCamera,
+          ],
+        ),
+        _ConnectStep(
+          title: ScreenCopy.connectStepWalletThree,
+          online: true,
+          last: true,
+          lines: [
+            if (month != null) ScreenCopy.setBirthdate(month),
+            ScreenCopy.importWalletFromVault,
+          ],
+        ),
+        const SizedBox(height: 16),
+        const VaultCautionCard(text: ScreenCopy.viewingAccessWarning),
+        if (controller.accountMessage case final message?) ...[
+          const SizedBox(height: 12),
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              AppCopy.message(message),
+              style: setupBodyStyle(context),
+            ),
+          ),
+        ],
+        VaultIdentifiedSemantics(
+          identifier: VaultSemanticIds.reviewDetails,
+          child: TextButton(
+            onPressed: () => showVaultDetailsSheet<void>(
+              context,
+              title: ScreenCopy.details,
+              child: _AccountConsentBody(controller: controller),
+            ),
+            child: const Text(ScreenCopy.details),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ConnectStep extends StatelessWidget {
+  const _ConnectStep({
+    required this.title,
+    required this.online,
+    required this.lines,
+    this.scope,
+    this.last = false,
+  });
+  final String title;
+  final bool online, last;
+  final List<String> lines;
+  final String? scope;
+  @override
+  Widget build(BuildContext context) => Stack(
+    children: [
+      if (!last)
+        Positioned(
+          left: 18,
+          top: 60,
+          bottom: 16,
+          width: 1.5,
+          child: ColoredBox(color: Theme.of(context).dividerColor),
+        ),
+      Padding(
+        padding: EdgeInsets.only(bottom: last ? 0 : 32),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                SetupPhoneIcon(online: online, size: 40),
+                const SizedBox(width: 8),
+                Expanded(child: Text(title, style: setupHeadingStyle(context))),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.only(left: 48),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (scope != null) ...[
+                    Text(
+                      scope!,
+                      key: const ValueKey('connect-scope'),
+                      style: setupBodyStyle(context, weight: FontWeight.w500),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  for (var i = 0; i < lines.length; i++) ...[
+                    if (i > 0) SizedBox(height: i.isEven ? 20 : 4),
+                    Text(
+                      lines[i],
+                      style: setupBodyStyle(
+                        context,
+                        secondary: i.isOdd && !last,
+                        weight: i.isEven ? FontWeight.w500 : FontWeight.w400,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
 class _AccountQrTimeLeft extends StatefulWidget {
   const _AccountQrTimeLeft({required this.controller});
 
@@ -281,71 +426,68 @@ class _AccountConsentBody extends StatelessWidget {
   final AppController controller;
 
   @override
-  Widget build(BuildContext context) => ScrollAffordance(
-    builder: (scroll) => SingleChildScrollView(
-      controller: scroll,
-      padding: const EdgeInsets.only(top: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          VaultSurface(
-            key: const ValueKey('account-connection-facts'),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 15.5),
-                  child: VaultRequestFactRow(
-                    label: ScreenCopy.accountLabel,
-                    value: controller.accountDisplayName.signingLabel,
-                  ),
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 4),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        VaultSurface(
+          key: const ValueKey('account-connection-facts'),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 15.5),
+                child: VaultRequestFactRow(
+                  label: ScreenCopy.accountLabel,
+                  value: controller.accountDisplayName.signingLabel,
                 ),
-                const Divider(height: 0),
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 15.5),
-                  child: VaultRequestFactRow(
-                    label: ScreenCopy.networkLabel,
-                    value: signerNetworkState.signerNetworkLabel,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          const _ViewingAccessCapabilities(),
-          const SizedBox(height: 12),
-          const VaultCautionCard(text: ScreenCopy.viewingAccessWarning),
-          const SizedBox(height: 12),
-          VaultSurface(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: VaultDetailsRow(
-              label: ScreenCopy.howToConnect,
-              reviewNavigation: true,
-              semanticsIdentifier: VaultSemanticIds.reviewDetails,
-              child: _ConnectionGuide(
-                hintEligible:
-                    kSignerNetwork == 'mainnet' &&
-                    !controller.hasPassphraseWallet,
-                metadata: controller.hasPassphraseWallet
-                    ? null
-                    : controller.setupMetadata,
-                metadataKnown:
-                    controller.hasPassphraseWallet ||
-                    controller.setupMetadataKnown,
               ),
+              const Divider(height: 0),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 15.5),
+                child: VaultRequestFactRow(
+                  label: ScreenCopy.networkLabel,
+                  value: signerNetworkState.signerNetworkLabel,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        const _ViewingAccessCapabilities(),
+        const SizedBox(height: 12),
+        const VaultCautionCard(text: ScreenCopy.viewingAccessWarning),
+        const SizedBox(height: 12),
+        VaultSurface(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: VaultDetailsRow(
+            label: ScreenCopy.howToConnect,
+            reviewNavigation: true,
+            semanticsIdentifier: VaultSemanticIds.reviewDetails,
+            child: _ConnectionGuide(
+              hintEligible:
+                  kSignerNetwork == 'mainnet' &&
+                  !controller.hasPassphraseWallet,
+              metadata: controller.hasPassphraseWallet
+                  ? null
+                  : controller.setupMetadata,
+              metadataKnown:
+                  controller.hasPassphraseWallet ||
+                  controller.setupMetadataKnown,
             ),
           ),
-          if (controller.accountMessage case final message?) ...[
-            const SizedBox(height: 12),
-            Semantics(
-              key: const ValueKey('account-reveal-status'),
-              container: true,
-              liveRegion: true,
-              child: Text(AppCopy.message(message)),
-            ),
-          ],
+        ),
+        if (controller.accountMessage case final message?) ...[
+          const SizedBox(height: 12),
+          Semantics(
+            key: const ValueKey('account-reveal-status'),
+            container: true,
+            liveRegion: true,
+            child: Text(AppCopy.message(message)),
+          ),
         ],
-      ),
+      ],
     ),
   );
 }

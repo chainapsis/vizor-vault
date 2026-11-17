@@ -53,6 +53,20 @@ abstract final class ScreenCopy {
   static const extraSecurityOptions = 'Extra security options';
   static const createWalletAction = 'Create Wallet';
   static const importWalletAction = 'Import Wallet';
+  static const connectVizorWallet = 'Connect Vizor Wallet';
+  static const readyShowMyQr = "I'm ready, show my QR code";
+  static const connectStepWalletOne = '1 Vizor Wallet';
+  static const connectStepVault = '2 Vizor Vault';
+  static const connectStepWalletThree = '3 Vizor Wallet';
+  static const goToImportWallet = 'Go to “Import Wallet”';
+  static const thenSelectConnectVault = 'Then select Connect Vizor Vault.';
+  static const revealConnectQr = 'Reveal connect QR Code';
+  static const tapButtonOnThisPhone = 'Tap the button below on this phone.';
+  static const scanWithVizor = 'Scan with Vizor App';
+  static const pointWalletCamera =
+      "Point Vizor Wallet's camera at this screen.";
+  static String setBirthdate(String month) => 'Set the birth date to $month';
+  static const importWalletFromVault = 'Import Wallet from the Vault';
   static const vaultIsReady = 'Vault is ready';
   static const yourVaultIsReady = 'Your vault is ready';
   static const keepReadyPhoneOffline = 'Keep this phone offline';
@@ -204,7 +218,7 @@ abstract final class ScreenCopy {
   static const howToConnect = 'How to connect';
   static const connectChooseVault =
       'In your wallet app, choose to connect Vizor Vault.';
-  static const connectScanQr = 'Slide to show the QR, then scan it.';
+  static const connectScanQr = tapButtonOnThisPhone;
   static const connectOtherPhone = 'On your other phone · Vizor';
   static const connectThisPhone = 'On this phone · Vizor Vault';
   static const connectCheckWalletStart =
