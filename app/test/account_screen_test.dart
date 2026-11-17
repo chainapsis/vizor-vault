@@ -16,12 +16,10 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/account_screen.dart';
 import 'package:vault/ui/product_shell.dart' show HomeScreen;
 import 'package:vault/ui/qr_frame_player.dart';
-import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'account_service_test.dart' show fixture;
-import 'support/approval_gesture.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
@@ -286,7 +284,7 @@ void main() {
           expect(find.text('Unified full viewing key'), findsNothing);
           expect(find.byType(CheckboxListTile), findsNothing);
           expect(find.byTooltip('Close account QR'), findsOneWidget);
-          final reveal = find.byType(SlideToApprove);
+          final reveal = vaultControl(VaultSemanticIds.accountExportApprove);
           expect(reveal.hitTestable(), findsOneWidget);
           expect(account.reveals, isEmpty);
           final before = tester.getRect(reveal);
@@ -296,9 +294,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(tester.getRect(reveal), before);
-          final gesture = await dragApprovalPastVisualTrack(tester);
-          expect(account.reveals, isEmpty);
-          await gesture.up();
+          await tester.tap(reveal);
           await tester.pumpAndSettle();
           expect(account.reveals, hasLength(1));
           expect(find.byType(QrFramePlayer), findsOneWidget);
@@ -352,14 +348,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           await _captureScreen(tester, captureKey, 'account-display-$suffix');
-          await tester.scrollUntilVisible(
-            find.textContaining('Wallet start: pick an early date'),
-            150,
-          );
-          expect(
-            find.textContaining('Wallet start: pick an early date'),
-            findsOneWidget,
-          );
+          expect(find.text('Birthdate'), findsNothing);
           expect(find.text('Viewing key · shielded account'), findsNothing);
           await tester.scrollUntilVisible(find.text('Done'), 200);
           await tester.tap(

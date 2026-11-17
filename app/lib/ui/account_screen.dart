@@ -263,6 +263,7 @@ class _ConnectSteps extends StatelessWidget {
         if (controller.accountMessage case final message?) ...[
           const SizedBox(height: 12),
           Semantics(
+            key: const ValueKey('account-reveal-status'),
             liveRegion: true,
             child: Text(
               AppCopy.message(message),
