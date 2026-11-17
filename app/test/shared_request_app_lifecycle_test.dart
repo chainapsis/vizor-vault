@@ -160,7 +160,10 @@ void main() {
           expect(rig.app.requests.review, isNull);
           expect(rig.app.requests.canApprove, isFalse);
         }
-        expect(rig.request.acknowledgements, isEmpty);
+        expect(
+          rig.request.channelCalls.map((call) => call.method),
+          isNot(contains('acknowledgeSharedSpendHidden')),
+        );
 
         rig.app.openAccountReveal();
         rig.app.openAddressCheck();
@@ -224,7 +227,10 @@ void main() {
       expect(rig.app.requests.canApprove, isTrue);
       expect(rig.request.terminated, isEmpty);
       expect(rig.request.cancellations, isEmpty);
-      expect(rig.request.acknowledgements, isEmpty);
+      expect(
+        rig.request.channelCalls.map((call) => call.method),
+        isNot(contains('acknowledgeSharedSpendHidden')),
+      );
       expect(rig.request.approvals, isEmpty);
       expect(rig.vault.inspections, 1);
     },
@@ -275,7 +281,10 @@ void main() {
       expect(rig.app.stage, AppStage.requestReview);
       expect(rig.request.terminated, [id]);
       expect(rig.request.cancellations, isEmpty);
-      expect(rig.request.acknowledgements, isEmpty);
+      expect(
+        rig.request.channelCalls.map((call) => call.method),
+        isNot(contains('acknowledgeSharedSpendHidden')),
+      );
 
       hiddenFrame.complete();
       await closing;
@@ -308,7 +317,10 @@ void main() {
       expect(rig.app.hasLockedVault, isFalse);
       expect(rig.request.terminated, [id]);
       expect(rig.request.cancellations, isEmpty);
-      expect(rig.request.acknowledgements, isEmpty);
+      expect(
+        rig.request.channelCalls.map((call) => call.method),
+        isNot(contains('acknowledgeSharedSpendHidden')),
+      );
     },
   );
 
@@ -327,7 +339,10 @@ void main() {
     expect(rig.app.requests.hasOwner, isTrue);
     expect(rig.app.requests.covered, isTrue);
     expect(rig.request.cancellations, isEmpty);
-    expect(rig.request.acknowledgements, isEmpty);
+    expect(
+      rig.request.channelCalls.map((call) => call.method),
+      isNot(contains('acknowledgeSharedSpendHidden')),
+    );
 
     final session = await rig.request.session(id);
     rig.app.onLifecycle(AppLifecycleState.resumed);

@@ -198,12 +198,14 @@ void main() {
                   : rig.request.cancellations,
               [id],
             );
-            expect(
-              purpose == 'address'
-                  ? rig.address.acknowledgements
-                  : rig.request.acknowledgements,
-              purpose == 'address' ? [id] : [],
-            );
+            if (purpose == 'address') {
+              expect(rig.address.acknowledgements, [id]);
+            } else {
+              expect(
+                rig.request.channelCalls.map((call) => call.method),
+                isNot(contains('acknowledgeSharedSpendHidden')),
+              );
+            }
           },
         );
       }

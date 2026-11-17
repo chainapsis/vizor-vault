@@ -143,10 +143,9 @@ final class _Rig {
         'id': operationId,
         'status': 'closed',
       },
-      'acknowledgeSharedSpendHidden' =>
-        failHiddenAck
-            ? throw PlatformException(code: 'failed')
-            : {'version': 1, 'id': operationId, 'status': 'closed'},
+      'acknowledgeSharedSpendHidden' => throw PlatformException(
+        code: 'unimplemented',
+      ),
       _ => throw StateError('Unexpected method ${call.method}'),
     };
   }
@@ -2514,7 +2513,10 @@ void main() {
       expect(controller.remainingMs, 1100);
       expect(controller.canApprove, isTrue);
       expect(controller.hasOwner, isTrue);
-      expect(service.acknowledgements, isEmpty);
+      expect(
+        service.channelCalls.map((call) => call.method),
+        isNot(contains('acknowledgeSharedSpendHidden')),
+      );
 
       clock.advance(const Duration(milliseconds: 100));
       await controller.approve();
@@ -2700,7 +2702,8 @@ void main() {
             ? 'Signing was not approved. Scan a new request when you are ready.'
             : 'This request was not approved. Scan a new request when you are ready.';
         expect(controllerMessageText(controller.message!), expected);
-        final acknowledgements = List.of(service.acknowledgements);
+        final terminations = List.of(service.terminated);
+        final reviewCancellations = List.of(service.cancelledReviews);
         for (final state in [
           AppLifecycleState.inactive,
           AppLifecycleState.paused,
@@ -2715,7 +2718,8 @@ void main() {
           } else {
             expect(service.cancellations, [id]);
           }
-          expect(service.acknowledgements, acknowledgements);
+          expect(service.terminated, terminations);
+          expect(service.cancelledReviews, reviewCancellations);
         }
         expect(controller.canStart, isTrue);
       },
@@ -2735,7 +2739,8 @@ void main() {
       await controller.close();
       expect(controller.hasOwner, isFalse);
       expect(controller.hasUnconfirmedResponse, isTrue);
-      final acknowledgements = List.of(service.acknowledgements);
+      final terminations = List.of(service.terminated);
+      final reviewCancellations = List.of(service.cancelledReviews);
       for (final state in [
         AppLifecycleState.inactive,
         AppLifecycleState.paused,
@@ -2749,7 +2754,8 @@ void main() {
         );
         expect(controller.hasUnconfirmedResponse, isTrue);
         expect(service.terminated, [id]);
-        expect(service.acknowledgements, acknowledgements);
+        expect(service.terminated, terminations);
+        expect(service.cancelledReviews, reviewCancellations);
       }
     },
   );
@@ -2802,7 +2808,10 @@ void main() {
       expect(controller.response, same(response));
       expect(service.terminated, isEmpty);
       expect(service.cancellations, isEmpty);
-      expect(service.acknowledgements, isEmpty);
+      expect(
+        service.channelCalls.map((call) => call.method),
+        isNot(contains('acknowledgeSharedSpendHidden')),
+      );
 
       controller.onLifecycle(AppLifecycleState.resumed);
       await flush();

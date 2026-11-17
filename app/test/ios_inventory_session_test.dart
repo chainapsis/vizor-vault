@@ -481,7 +481,10 @@ void main() {
       expect(app.requests.hasOwner, isFalse);
       expect(request.terminated, request.starts);
       expect(request.cancellations, isEmpty);
-      expect(request.acknowledgements, isEmpty);
+      expect(
+        request.channelCalls.map((call) => call.method),
+        isNot(contains('acknowledgeSharedSpendHidden')),
+      );
       expect(vault.inspections, 1);
       expect(vault.authenticatedInspections, 1);
     },

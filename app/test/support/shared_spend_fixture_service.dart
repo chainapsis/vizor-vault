@@ -65,7 +65,6 @@ final class RecordingSharedSpendService implements SharedSpendService {
   final approvalBindings = <SharedRequestBinding>[];
   final frameRequests = <({String id, String displayId, int index})>[];
   final cancellations = <String>[];
-  final acknowledgements = <({String id, String? displayId})>[];
   final concealedResponses = <({String id, String displayId})>[];
   final cancelledReviews = <({String id, SharedRoundBinding binding})>[];
   final redisplays = <String>[];
@@ -347,11 +346,9 @@ final class RecordingSharedSpendService implements SharedSpendService {
         ),
       },
       'cancelSigningScan' => {'version': 1, 'id': id, 'status': 'revoked'},
-      'acknowledgeSharedSpendHidden' => {
-        'version': 1,
-        'id': id,
-        'status': 'closed',
-      },
+      'acknowledgeSharedSpendHidden' => throw PlatformException(
+        code: 'unimplemented',
+      ),
       'concealSharedSpendResponse' => {
         'version': 1,
         'id': id,

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/shared_spend_service.dart';
@@ -16,6 +17,35 @@ void main() {
   final review = jsonDecode(
     File('test/fixtures/spend_v2_review.json').readAsStringSync(),
   ) as Map<String, dynamic>;
+
+  test(
+    'fixture rejects an actual retired hidden acknowledgement call',
+    () async {
+      final service = RecordingSharedSpendService()..installChannel();
+      try {
+        await expectLater(
+          const MethodChannel('com.chainapsis.seal/native')
+              .invokeMethod<Object?>('acknowledgeSharedSpendHidden', {
+                'version': 1,
+                'id': id,
+              }),
+          throwsA(
+            isA<PlatformException>().having(
+              (error) => error.code,
+              'code',
+              'unimplemented',
+            ),
+          ),
+        );
+        expect(
+          service.channelCalls.single.method,
+          'acknowledgeSharedSpendHidden',
+        );
+      } finally {
+        await service.dispose();
+      }
+    },
+  );
 
   test(
     'round scan cancellation never calls the retired flat hidden ACK',
@@ -35,7 +65,10 @@ void main() {
         final operation = controller.operationId!;
         await controller.close();
         expect(service.cancellations, [operation]);
-        expect(service.acknowledgements, isEmpty);
+        expect(
+          service.channelCalls.map((call) => call.method),
+          isNot(contains('acknowledgeSharedSpendHidden')),
+        );
         expect(hiddenFrames, 1);
         expect(controller.hasOwner, isFalse);
       } finally {
