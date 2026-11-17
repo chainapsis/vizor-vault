@@ -11,6 +11,13 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
+private fun AndroidVaultStore.prepareRoundForTest(lease: ByteArray) =
+    prepareRoundSigning(lease, ByteArray(32) { 0x55 }, {})
+
+internal fun syntheticRoundResponse(): ByteArray = ByteArray(64) { 9 } +
+    ByteBuffer.allocate(8).putInt(AndroidQrLifetime.TIMED_TAG).putInt(60_000).array()
+
+
 private fun ByteBuffer.zeroedDirectBuffer(): Boolean {
     if (!isDirect) return false
     val bytes = ByteArray(capacity())
@@ -324,25 +331,6 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         val state = when (addressVerdict) { 2 -> 2; 4 -> 3; else -> 1 }
         return addressPacketOverride?.copyOf() ?: addressVerificationPacket(address, addressVerdict, state)
     }
-    override fun beginReviewScan(): ByteArray {
-        scans++
-        val handle = ByteArray(32) { scans.toByte() }
-        activeScan = handle.copyOf()
-        val result = scanPacketOverride?.copyOf() ?: ByteBuffer.allocate(44)
-            .putInt(0).put(handle).putInt(scanLifetimeKind).putInt(scanRemainingMs).array()
-        afterScan?.invoke()
-        if (scanThrows) throw VaultFailure(VaultFailureCode.NATIVE)
-        return result.also { secretReferences.add(it) }
-    }
-
-    override fun beginMultipleRecipientReviewScan(): ByteArray {
-        multipleRecipientScans++
-        return beginReviewScan()
-    }
-    override fun beginIndependentBatchReviewScan(): ByteArray {
-        independentBatchScans++
-        return beginReviewScan()
-    }
     override fun cancelHandle(handle: ByteArray): Int {
         cancelledHandles.add(handle.copyOf())
         if (cancelThrows) throw IllegalStateException()
@@ -350,35 +338,6 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         if (activeScan?.contentEquals(handle) != true) return 2
         activeScan = null
         return 0
-    }
-    override fun finish(lease: ByteArray, payload: ByteArray): ByteArray {
-        signatures++
-        afterSigning?.invoke()
-        return packet(signResponseOverride ?: byteArrayOf(0xa1.toByte(), 0x02), signingStatus).also(signPackets::add)
-    }
-    override fun spendReview(handle: ByteArray): ByteArray {
-        spendReviews++
-        if (enforceViewingForReviews && !viewingReady) return packet(byteArrayOf(), 14)
-        return packet(ByteArray(224) { 3 } + "{\"schema_version\":2}".encodeToByteArray())
-    }
-    override fun spendFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
-        spendSignatures++
-        spendBuffersWereDirect = spendBuffersWereDirect && payload.isDirect
-        val bytes = ByteArray(payload.remaining()).also(payload::get)
-        assert(bytes.contentEquals(expected))
-        spendBuffers.add(payload)
-        return packet(
-            spendResponseOverride ?: byteArrayOf(0xa1.toByte(), 0x03),
-            spendSigningStatus,
-        ).also(spendSignPackets::add)
-    }
-    override fun independentBatchReview(handle: ByteArray): ByteArray {
-        independentBatchReviews++
-        return spendReview(handle)
-    }
-    override fun independentBatchFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
-        independentBatchSignatures++
-        return spendFinish(lease, payload)
     }
     var roundFinishes = 0
     var afterRoundFinish: (() -> Unit)? = null
@@ -388,13 +347,14 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     val roundRollbacks = mutableListOf<ByteArray>()
     override fun roundFinish(lease: ByteArray, terminal: ByteArray, payload: ByteBuffer): ByteArray {
         roundFinishes++
+        signatures++
         spendBuffersWereDirect = spendBuffersWereDirect && payload.isDirect
         val bytes = ByteArray(payload.remaining()).also(payload::get)
         assert(bytes.contentEquals(expected))
         bytes.fill(0)
         spendBuffers.add(payload)
-        val result = packet(ByteArray(64) { 9 } + ByteBuffer.allocate(8)
-            .putInt(AndroidQrLifetime.TIMED_TAG).putInt(60_000).array())
+        afterSigning?.invoke()
+        val result = packet(syntheticRoundResponse(), signingStatus)
         roundPackets.add(result)
         afterRoundFinish?.invoke()
         return result
@@ -514,9 +474,9 @@ class VaultStoreTest {
             f.create()
             f.native.validationStatus = status
             val reads = listOf<() -> AndroidVaultStore.Read>(
-                { f.store.prepareSigning(ByteArray(32) { 1 }) },
+                { f.store.prepareRoundForTest(ByteArray(32) { 1 }) },
                 { f.store.preparePhraseReveal(ByteArray(32) { 7 }) },
-                { f.store.prepareSigning(ByteArray(32) { 7 }) },
+                { f.store.prepareRoundForTest(ByteArray(32) { 7 }) },
             )
             for (prepare in reads) {
                 prepare().use { read ->
@@ -540,8 +500,8 @@ class VaultStoreTest {
             f.create()
             f.native.networkStatus = status
             val reads = listOf<() -> AndroidVaultStore.Read>(
-                { f.store.prepareSigning(ByteArray(32) { 1 }) },
-                { f.store.prepareSigning(ByteArray(32) { 7 }) },
+                { f.store.prepareRoundForTest(ByteArray(32) { 1 }) },
+                { f.store.prepareRoundForTest(ByteArray(32) { 7 }) },
             )
             for (prepare in reads) {
                 prepare().use { read ->
@@ -584,7 +544,7 @@ class VaultStoreTest {
         assertEquals(0, native.networkChecks)
         assertArrayEquals(record, blobs.record)
         assertEquals(form, expectations.form)
-        store.prepareSigning(ByteArray(32) { 1 }).use { read ->
+        store.prepareRoundForTest(ByteArray(32) { 1 }).use { read ->
             read.finish(read.cipher, lifetime, ticket).fill(0)
         }
         assertEquals(1, native.signatures)
@@ -621,7 +581,7 @@ class VaultStoreTest {
             val f = fixture()
             f.create()
             f.native.signingStatus = status
-            f.store.prepareSigning(ByteArray(32) { 1 }).use { read ->
+            f.store.prepareRoundForTest(ByteArray(32) { 1 }).use { read ->
                 fails(VaultFailureCode.NETWORK_MISMATCH) { read.finish(read.cipher, f.lifetime, f.ticket) }
             }
             assertEquals(0, f.keys.deleted)
@@ -633,7 +593,7 @@ class VaultStoreTest {
             val f = fixture()
             f.create()
             f.native.signingStatus = status
-            f.store.prepareSigning(ByteArray(32) { 1 }).use { read ->
+            f.store.prepareRoundForTest(ByteArray(32) { 1 }).use { read ->
                 fails(VaultFailureCode.UNAVAILABLE) { read.finish(read.cipher, f.lifetime, f.ticket) }
             }
             assertEquals(1, f.native.signatures)
@@ -648,9 +608,9 @@ class VaultStoreTest {
         f.create()
         val references = f.native.secretReferences.size
         f.expectations.readFailure = VaultFailureCode.NETWORK_MISMATCH
-        fails(VaultFailureCode.NETWORK_MISMATCH) { f.store.prepareSigning(ByteArray(32) { 1 }) }
+        fails(VaultFailureCode.NETWORK_MISMATCH) { f.store.prepareRoundForTest(ByteArray(32) { 1 }) }
         fails(VaultFailureCode.NETWORK_MISMATCH) { f.store.preparePhraseReveal(ByteArray(32) { 7 }) }
-        fails(VaultFailureCode.NETWORK_MISMATCH) { f.store.prepareSigning(ByteArray(32) { 7 }) }
+        fails(VaultFailureCode.NETWORK_MISMATCH) { f.store.prepareRoundForTest(ByteArray(32) { 7 }) }
         fails(VaultFailureCode.NETWORK_MISMATCH) { f.store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
         assertEquals(references, f.native.secretReferences.size)
         // Only creation checked the network; refused reads never decrypted.
@@ -682,17 +642,17 @@ class VaultStoreTest {
         }
         val native = SyntheticVaultNative()
         val testnet = AndroidVaultStore(keys, blobs, native, expectations, AndroidVaultStorageGate().reserveOwner())
-        testnet.prepareSigning(ByteArray(32) { 1 }).use { read -> read.finish(read.cipher, lifetime, ticket).fill(0) }
+        testnet.prepareRoundForTest(ByteArray(32) { 1 }).use { read -> read.finish(read.cipher, lifetime, ticket).fill(0) }
         assertEquals(1, native.signatures)
         val foreign = encryptedRecord(AndroidVaultStorageForm.bound(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET), keys.load().key, native.expected)
         val rejected = AndroidVaultStore(keys, FixedVaultBlobs(foreign), native, expectations, AndroidVaultStorageGate().reserveOwner())
-        rejected.prepareSigning(ByteArray(32) { 1 }).use { read ->
+        rejected.prepareRoundForTest(ByteArray(32) { 1 }).use { read ->
             fails(VaultFailureCode.CUSTODY_CORRUPT) { read.finish(read.cipher, lifetime, ticket) }
         }
         assertEquals(1, native.signatures)
         val same = SyntheticVaultNative()
         AndroidVaultStore(keys, blobs, same, expectations, AndroidVaultStorageGate().reserveOwner())
-            .prepareSigning(ByteArray(32) { 1 }).use { read -> read.finish(read.cipher, lifetime, ticket).fill(0) }
+            .prepareRoundForTest(ByteArray(32) { 1 }).use { read -> read.finish(read.cipher, lifetime, ticket).fill(0) }
         assertEquals(1, same.signatures)
     }
 
@@ -700,11 +660,11 @@ class VaultStoreTest {
         val f = fixture()
         f.create()
         f.native.signingStatus = 1
-        f.store.prepareSigning(ByteArray(32) { 1 }).use { read ->
+        f.store.prepareRoundForTest(ByteArray(32) { 1 }).use { read ->
             fails(VaultFailureCode.NATIVE) { read.finish(read.cipher, f.lifetime, f.ticket) }
         }
         f.native.signingStatus = 1
-        f.store.prepareSigning(ByteArray(32) { 7 }).use { read ->
+        f.store.prepareRoundForTest(ByteArray(32) { 7 }).use { read ->
             fails(VaultFailureCode.NATIVE) { read.finish(read.cipher, f.lifetime, f.ticket) }
         }
         assertEquals(2, f.native.signatures)
@@ -723,7 +683,7 @@ class VaultStoreTest {
             assertNotNull(f.keys.current)
             assertEquals(0, f.keys.deleted)
             fails(VaultFailureCode.ALREADY_EXISTS) { f.store.prepareCreation(AndroidVaultProfile.TEE) }
-            if (!afterWrite) fails(VaultFailureCode.CUSTODY_MISSING) { f.store.prepareSigning(ByteArray(32) { 1 }) }
+            if (!afterWrite) fails(VaultFailureCode.CUSTODY_MISSING) { f.store.prepareRoundForTest(ByteArray(32) { 1 }) }
             assertEquals(0, f.native.signatures)
         }
     }
@@ -734,14 +694,14 @@ class VaultStoreTest {
         val original = f.blobs.read()
         for (code in listOf(VaultFailureCode.CORRUPT, VaultFailureCode.UNAVAILABLE)) {
             f.expectations.readFailure = code
-            fails(if (code == VaultFailureCode.CORRUPT) VaultFailureCode.CUSTODY_CORRUPT else code) { f.store.prepareSigning(ByteArray(32) { 1 }) }
+            fails(if (code == VaultFailureCode.CORRUPT) VaultFailureCode.CUSTODY_CORRUPT else code) { f.store.prepareRoundForTest(ByteArray(32) { 1 }) }
             fails(code) { f.store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
         }
         f.expectations.readFailure = null
         f.expectations.profile = AndroidVaultProfile.TEE
-        fails(VaultFailureCode.CUSTODY_CORRUPT) { f.store.prepareSigning(ByteArray(32) { 1 }) }
+        fails(VaultFailureCode.CUSTODY_CORRUPT) { f.store.prepareRoundForTest(ByteArray(32) { 1 }) }
         f.expectations.profile = AndroidVaultProfile.STRONGBOX
-        f.store.prepareSigning(ByteArray(32) { 1 }).use { read ->
+        f.store.prepareRoundForTest(ByteArray(32) { 1 }).use { read ->
             f.expectations.profile = null
             fails(VaultFailureCode.CUSTODY_CORRUPT) { read.finish(read.cipher, f.lifetime, f.ticket) }
         }
@@ -779,128 +739,18 @@ class VaultStoreTest {
         val record = f.blobs.read()
         assertEquals(VaultEnvelope.BYTES, record.size)
         assertFalse(record.asList().windowed(80).any { it == f.native.expected.asList() })
-        f.store.prepareSigning(ByteArray(32) { 1 }).use { read ->
-            assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x02), read.finish(read.cipher, f.lifetime, f.ticket))
+        f.store.prepareRoundForTest(ByteArray(32) { 1 }).use { read ->
+            assertArrayEquals(syntheticRoundResponse(), read.finish(read.cipher, f.lifetime, f.ticket))
             fails(VaultFailureCode.CANCELLED) { read.finish(read.cipher, f.lifetime, f.ticket) }
         }
         val lease = ByteArray(32) { 9 }
-        f.store.prepareSigning(lease).use { read ->
-            assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x02), read.finish(read.cipher, f.lifetime, f.ticket))
+        f.store.prepareRoundForTest(lease).use { read ->
+            assertArrayEquals(syntheticRoundResponse(), read.finish(read.cipher, f.lifetime, f.ticket))
         }
         assertEquals(2, f.native.signatures)
                                 assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
         assertTrue(lease.all { it == 9.toByte() })
         assertEquals(0, f.keys.deleted)
-    }
-
-    @Test fun sharedSpendUsesPurposeBoundDirectBuffersAndWipesPlaintext() {
-        val f = fixture()
-        f.create()
-        val lease = ByteArray(32) { 8 }
-        f.store.prepareSharedSpendSigning(lease).use { read ->
-            assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x03), read.finish(read.cipher, f.lifetime, f.ticket))
-        }
-        assertEquals(0, f.native.spendReviews)
-        assertEquals(1, f.native.spendSignatures)
-        assertTrue(f.native.spendBuffersWereDirect)
-        assertTrue(f.native.spendBuffers.all { buffer ->
-            val bytes = ByteArray(buffer.capacity())
-            val copy = buffer.duplicate()
-            copy.clear()
-            copy.get(bytes)
-            bytes.all { it == 0.toByte() }
-        })
-        assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
-        assertTrue(lease.all { it == 8.toByte() })
-    }
-
-    @Test fun sharedSpendSigningAcceptsBoundedLargeResponsesAndKeepsLegacyLimit() {
-        val responses = listOf(
-            canonicalSharedSpendResponse(3),
-            canonicalSharedSpendResponse(11),
-            ByteArray(64 * 1024) { ((it % 251) + 1).toByte() },
-        )
-        assertTrue(responses[0].size > 1536)
-        assertTrue(responses[1].size > 1536)
-        for (response in responses) {
-            val f = fixture()
-            f.create()
-            f.native.spendResponseOverride = response
-            val lease = ByteArray(32) { 8 }
-            f.store.prepareSharedSpendSigning(lease).use { read ->
-                val result = read.finish(read.cipher, f.lifetime, f.ticket)
-                assertArrayEquals(response, result)
-                result.fill(0)
-            }
-            assertTrue(f.native.spendSignPackets.single().all { it == 0.toByte() })
-            assertTrue(f.native.spendBuffers.single().let { buffer ->
-                val bytes = ByteArray(buffer.capacity())
-                buffer.duplicate().apply { clear() }.get(bytes)
-                bytes.all { it == 0.toByte() }
-            })
-            assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
-            assertTrue(lease.all { it == 8.toByte() })
-        }
-
-        val legacy = fixture()
-        legacy.create()
-        legacy.native.signResponseOverride = ByteArray(1537) { 7 }
-        legacy.store.prepareSigning(ByteArray(32) { 9 }).use { read ->
-            fails(VaultFailureCode.NATIVE) {
-                read.finish(read.cipher, legacy.lifetime, legacy.ticket)
-            }
-        }
-        assertTrue(legacy.native.signPackets.single().all { it == 0.toByte() })
-    }
-
-    @Test fun sharedSpendSigningRejectsExcessAndNativeErrorsAndWipesOwnedBuffers() {
-        for ((size, status) in listOf((64 * 1024 + 1) to 0, 2048 to 1)) {
-            val f = fixture()
-            f.create()
-            f.native.spendResponseOverride = ByteArray(size) { 5 }
-            f.native.spendSigningStatus = status
-            val lease = ByteArray(32) { 8 }
-            f.store.prepareSharedSpendSigning(lease).use { read ->
-                fails(VaultFailureCode.NATIVE) {
-                    read.finish(read.cipher, f.lifetime, f.ticket)
-                }
-            }
-            assertTrue(f.native.spendSignPackets.single().all { it == 0.toByte() })
-            assertTrue(f.native.spendBuffers.single().let { buffer ->
-                val bytes = ByteArray(buffer.capacity())
-                buffer.duplicate().apply { clear() }.get(bytes)
-                bytes.all { it == 0.toByte() }
-            })
-            assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
-            assertTrue(lease.all { it == 8.toByte() })
-        }
-    }
-
-    @Test fun selectedContextStaleIsUnavailableForEverySigningRoute() {
-        data class Route(
-            val prepare: (Fixture, ByteArray) -> AndroidVaultStore.Read,
-            val makeStale: (SyntheticVaultNative) -> Unit,
-        )
-        val routes = listOf(
-            Route({ f, lease -> f.store.prepareSigning(lease) }, { it.signingStatus = 15 }),
-            Route({ f, lease -> f.store.prepareSharedSpendSigning(lease) }, { it.spendSigningStatus = 15 }),
-            Route({ f, lease -> f.store.prepareIndependentBatchSigning(lease) }, { it.spendSigningStatus = 15 }),
-        )
-        routes.forEach { route ->
-            val f = fixture()
-            f.create()
-            route.makeStale(f.native)
-            val lease = ByteArray(32) { 8 }
-            route.prepare(f, lease).use { read ->
-                fails(VaultFailureCode.UNAVAILABLE) {
-                    read.finish(read.cipher, f.lifetime, f.ticket)
-                }
-            }
-            assertTrue(lease.all { it == 8.toByte() })
-            assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
-            assertTrue(f.native.signPackets.all { packet -> packet.all { it == 0.toByte() } })
-            assertTrue(f.native.spendSignPackets.all { packet -> packet.all { it == 0.toByte() } })
-        }
     }
 
     @Test fun existingRecordOrOrphanKeyBlocksCreationWithoutDeletingAnything() {
@@ -911,7 +761,7 @@ class VaultStoreTest {
         assertArrayEquals(original, f.blobs.read())
         assertEquals(0, f.keys.deleted)
         f.keys.current = null
-        fails(VaultFailureCode.CUSTODY_MISSING) { f.store.prepareSigning(ByteArray(32) { 1 }) }
+        fails(VaultFailureCode.CUSTODY_MISSING) { f.store.prepareRoundForTest(ByteArray(32) { 1 }) }
         fails(VaultFailureCode.ALREADY_EXISTS) { f.store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
         val keyOnly = fixture()
         keyOnly.keys.generate(AndroidVaultProfile.STRONGBOX)
@@ -1799,7 +1649,7 @@ class VaultStoreTest {
             // The actual loaded observation must be rechecked on every use.
             f.keys.current = VaultWrappingKey(f.keys.current!!.key, f.keys.observed)
             fails(VaultFailureCode.CUSTODY_CORRUPT) {
-                f.store.prepareSigning(ByteArray(32) { 1 }).use { read -> read.finish(read.cipher, f.lifetime, f.ticket) }
+                f.store.prepareRoundForTest(ByteArray(32) { 1 }).use { read -> read.finish(read.cipher, f.lifetime, f.ticket) }
             }
             assertEquals(0, f.native.signatures)
             assertEquals(0, f.keys.deleted)
@@ -1813,18 +1663,18 @@ class VaultStoreTest {
         val original = f.blobs.read()
         for (size in listOf(0, VaultEnvelope.BYTES - 1, VaultEnvelope.BYTES + 1)) {
             Files.write(directory.resolve("vault.bin"), ByteArray(size))
-            fails(VaultFailureCode.CUSTODY_CORRUPT) { f.store.prepareSigning(ByteArray(32) { 1 }) }
+            fails(VaultFailureCode.CUSTODY_CORRUPT) { f.store.prepareRoundForTest(ByteArray(32) { 1 }) }
         }
         for (index in listOf(0, 8, 9, 10)) {
             val malformed = original.copyOf().also { it[index] = 99 }
             Files.write(directory.resolve("vault.bin"), malformed)
-            fails(VaultFailureCode.CUSTODY_CORRUPT) { f.store.prepareSigning(ByteArray(32) { 1 }) }
+            fails(VaultFailureCode.CUSTODY_CORRUPT) { f.store.prepareRoundForTest(ByteArray(32) { 1 }) }
         }
         Files.delete(directory.resolve("vault.bin"))
         val outside = temporary.newFile().toPath()
         Files.write(outside, original)
         Files.createSymbolicLink(directory.resolve("vault.bin"), outside)
-        fails(VaultFailureCode.CUSTODY_CORRUPT) { f.store.prepareSigning(ByteArray(32) { 1 }) }
+        fails(VaultFailureCode.CUSTODY_CORRUPT) { f.store.prepareRoundForTest(ByteArray(32) { 1 }) }
         assertEquals(0, f.keys.deleted)
     }
 
@@ -1835,7 +1685,7 @@ class VaultStoreTest {
         assertTrue(f.blobs.contains())
         assertEquals(0, f.keys.deleted)
         fails(VaultFailureCode.ALREADY_EXISTS) { f.store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
-        fails(VaultFailureCode.CUSTODY_MISSING) { f.store.prepareSigning(ByteArray(32) { 1 }) }
+        fails(VaultFailureCode.CUSTODY_MISSING) { f.store.prepareRoundForTest(ByteArray(32) { 1 }) }
         assertNull(f.expectations.profile)
         assertEquals(0, f.native.signatures)
     }
@@ -2002,12 +1852,12 @@ class VaultStoreTest {
     @Test fun cancelledReadCannotExportAndWrongCipherCannotBeReused() {
         val f = fixture()
         f.create()
-        val cancelled = f.store.prepareSigning(ByteArray(32) { 1 })
+        val cancelled = f.store.prepareRoundForTest(ByteArray(32) { 1 })
         f.lifetime.background()
         fails(VaultFailureCode.CANCELLED) { cancelled.finish(cancelled.cipher, f.lifetime, f.ticket) }
         f.lifetime.resume()
         f.ticket = f.lifetime.reserve()
-        val wrong = f.store.prepareSigning(ByteArray(32) { 1 })
+        val wrong = f.store.prepareRoundForTest(ByteArray(32) { 1 })
         fails(VaultFailureCode.DENIED) { wrong.finish(null, f.lifetime, f.ticket) }
         fails(VaultFailureCode.CANCELLED) { wrong.finish(wrong.cipher, f.lifetime, f.ticket) }
         assertEquals(0, f.native.signatures)

@@ -876,23 +876,6 @@ internal class AndroidMultiWalletStore(
             }
         }
 
-    override fun prepareSigning(operation: ByteArray, begin: () -> ByteArray) =
-        selectedAuthorizedRead(1, operation, begin) { payload, lease ->
-            nativePayload(native.finish(checkNotNull(lease), payload))
-        }
-
-    override fun prepareSharedSpendSigning(lease: ByteArray) =
-        selectedAuthorizedRead(2, lease) { payload, _ -> direct(payload) { nativePayload(native.spendFinish(lease, it)) } }
-
-    override fun prepareIndependentBatchSigning(lease: ByteArray) = selectedAuthorizedRead(2, lease) { payload, _ ->
-        direct(payload) { nativePayload(native.independentBatchFinish(lease, it)) }
-    }
-
-    override fun prepareFrozenIndependentBatchSigning(operation: ByteArray, begin: () -> ByteArray) =
-        selectedAuthorizedRead(2, operation, begin) { payload, lease ->
-            direct(payload) { nativePayload(native.independentBatchFinish(checkNotNull(lease), it)) }
-        }
-
     override fun prepareRoundSigning(
         lease: ByteArray,
         terminal: ByteArray,

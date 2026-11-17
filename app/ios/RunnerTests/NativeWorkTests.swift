@@ -54,68 +54,6 @@ final class NativeWorkTests: XCTestCase {
     do { try body(); XCTFail("Unexpected admission") }
     catch { XCTAssertEqual(error as? IOSVaultFailure, expected) }
   }
-  func testGenericSerializationIncludesPublicReplyAndRetainsSessionRoot() {
-    onMain {
-      let gate = IOSVaultStorageGate(), work = IOSGenericNativeWork(gate: gate)
-      let call = try work.reserve(), handle = String(repeating: "a", count: 64)
-      fails(.busy) { _ = try work.reserve() }
-      fails(.busy) { _ = try gate.reserveRemoval() }
-      work.finish(call, outcome: .retain(handle)) {
-        fails(.busy) { _ = try work.reserve() }
-        fails(.busy) { _ = try gate.reserveRemoval() }
-      }
-      XCTAssertTrue(work.hasOwner); XCTAssertFalse(work.hasPendingCall)
-      let next = try work.reserve()
-      XCTAssertEqual(next.priorHandle, handle)
-      work.finish(next, outcome: .release) { fails(.busy) { _ = try gate.reserveRemoval() } }
-      let removal = try gate.reserveRemoval(); removal.close()
-    }
-  }
-  func testGenericInterruptedCallRetainsAcceptedWorkUntilMainFinalization() {
-    onMain {
-      let gate = IOSVaultStorageGate(), work = IOSGenericNativeWork(gate: gate)
-      let call = try work.reserve()
-      work.interrupt(verified: true)
-      XCTAssertFalse(call.isCurrent)
-      fails(.busy) { _ = try gate.reserveRemoval() }
-      work.finish(call, outcome: .retain(String(repeating: "a", count: 64))) {}
-      XCTAssertFalse(work.hasOwner)
-      let removal = try gate.reserveRemoval(); removal.close()
-    }
-  }
-  func testGenericUnknownCleanupBlocksBeforeTerminalReply() {
-    onMain {
-      let gate = IOSVaultStorageGate(), work = IOSGenericNativeWork(gate: gate)
-      let call = try work.reserve()
-      work.interrupt(verified: false)
-      XCTAssertTrue(gate.hasCleanupFault)
-      work.finish(call, outcome: .release) {
-        fails(.storage) { _ = try call.owner.acquireUse() }
-        fails(.storage) { _ = try gate.reserveRemoval() }
-      }
-      fails(.storage) { _ = try work.reserve() }
-    }
-  }
-  func testGenericLifecycleReentryDuringReplyCannotRetainResetSession() {
-    onMain {
-      let gate = IOSVaultStorageGate(), work = IOSGenericNativeWork(gate: gate)
-      let call = try work.reserve()
-      work.finish(call, outcome: .retain(String(repeating: "a", count: 64))) { work.interrupt(verified: true) }
-      XCTAssertFalse(work.hasOwner)
-      let removal = try gate.reserveRemoval(); removal.close()
-    }
-  }
-  func testGenericDuplicateFinishCannotReleaseOwnerInsideOriginalReply() {
-    onMain {
-      let gate = IOSVaultStorageGate(), work = IOSGenericNativeWork(gate: gate)
-      let call = try work.reserve()
-      work.finish(call, outcome: .release) {
-        work.finish(call, outcome: .release) { XCTFail("Duplicate terminal reply") }
-        fails(.busy) { _ = try gate.reserveRemoval() }
-      }
-      let removal = try gate.reserveRemoval(); removal.close()
-    }
-  }
   func testPermissionBackgroundRepliesOnceButKeepsExclusionUntilOsCallback() {
     onMain {
       let gate = IOSVaultStorageGate(), permission = IOSCameraPermissionOwner(gate: gate)

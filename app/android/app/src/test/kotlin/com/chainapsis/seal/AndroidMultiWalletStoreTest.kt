@@ -1040,61 +1040,46 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
-    @Test fun signingCannotBypassTheSelectedWalletPasscodePath() {
+    @Test fun roundSigningCannotBypassTheSelectedWalletPasscodePath() {
         val fixture = fixture()
         fixture.installRootAndDocument()
-        val prepared = fixture.store.prepareSigning(ByteArray(32) { 0x41 }) { ByteArray(32) { 0x51 } }
+        val prepared = fixture.store.prepareRoundSigning(
+            ByteArray(32) { 0x41 }, ByteArray(32) { 0x51 },
+        ) {}
         val lifetime = activeLifetime()
         val ticket = lifetime.reserve()
-
-        expect(VaultFailureCode.INVALID_INPUT) {
-            prepared.finish(null, lifetime, ticket)
-        }
-
+        expect(VaultFailureCode.INVALID_INPUT) { prepared.finish(null, lifetime, ticket) }
         assertEquals(0, fixture.wallet.selectedAuthorizationReservations)
+        assertEquals(0, fixture.native.roundFinishes)
         prepared.close()
         fixture.close()
     }
 
-    @Test fun wrongWalletPasscodeIsChargedAndCannotAuthorizeSigning() {
+    @Test fun wrongWalletPasscodeIsChargedAndCannotAuthorizeRoundSigning() {
         val fixture = fixture()
         fixture.installRootAndDocument()
         val operation = ByteArray(32) { 0x42 }
-        var begins = 0
-        val prepared = fixture.store.prepareSigning(operation) {
-            begins++
-            ByteArray(32) { 0x52 }
-        }
+        val prepared = fixture.store.prepareRoundSigning(operation, ByteArray(32) { 0x52 }) {}
         val lifetime = activeLifetime()
         val ticket = lifetime.reserve()
-
         expect(VaultFailureCode.PASSCODE_MISMATCH) {
             prepared.finishWithPasscode(byteArrayOf(57, 57, 57, 57, 57, 57), lifetime, ticket)
         }
         assertEquals(1, fixture.wallet.selectedAuthorizationReservations)
         assertEquals(0, fixture.wallet.authorizedSelectedReads)
-        assertEquals(0, begins)
-        fixture.wallet.call(
-            5,
-            ByteArray(0),
-            checkNotNull(fixture.files.document()),
-            ByteArray(0),
-            ByteArray(0),
-            byteArrayOf(1) + operation,
-            ByteArray(0),
-            ByteArray(0),
-            ByteArray(0),
-        ).use { unauthorized ->
+        assertEquals(0, fixture.native.roundFinishes)
+        fixture.wallet.call(5, ByteArray(0), checkNotNull(fixture.files.document()),
+            ByteArray(0), ByteArray(0), byteArrayOf(3) + operation, ByteArray(0),
+            ByteArray(0), ByteArray(0)).use { unauthorized ->
             assertEquals(6, unauthorized.outcome)
             assertTrue(unauthorized.extra.isEmpty())
         }
-
         val response = prepared.finishWithPasscode(PIN.copyOf(), lifetime, ticket)
-        assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x02), response)
+        assertArrayEquals(syntheticRoundResponse(), response)
         assertEquals(2, fixture.wallet.selectedAuthorizationReservations)
         assertEquals(1, fixture.wallet.authorizedSelectedReads)
-        assertEquals(1, begins)
-        assertArrayEquals(byteArrayOf(1) + operation, fixture.wallet.lastSelectedIntent)
+        assertEquals(1, fixture.native.roundFinishes)
+        assertArrayEquals(byteArrayOf(3) + operation, fixture.wallet.lastSelectedIntent)
         response.fill(0)
         lifetime.cancel(ticket)
         prepared.close()
@@ -1105,15 +1090,10 @@ class AndroidMultiWalletStoreTest {
         val fixture = fixture()
         fixture.installRootAndDocument()
         val operation = ByteArray(32) { 0x43 }
-        listOf(
-            fixture.store.prepareSigning(operation) { ByteArray(32) { 0x53 } },
-            fixture.store.prepareFrozenIndependentBatchSigning(operation) { ByteArray(32) { 0x54 } },
-            fixture.store.prepareSharedSpendSigning(operation),
-            fixture.store.prepareRoundSigning(
-                operation,
-                ByteArray(32) { 0x55 },
-            ) {},
-        ).forEach(AutoCloseable::close)
+        fixture.store.prepareRoundSigning(
+            operation,
+            ByteArray(32) { 0x55 },
+        ) {}.close()
 
         assertEquals(0, fixture.wallet.selectedAuthorizationReservations)
         assertEquals(0, fixture.wallet.authorizedSelectedReads)

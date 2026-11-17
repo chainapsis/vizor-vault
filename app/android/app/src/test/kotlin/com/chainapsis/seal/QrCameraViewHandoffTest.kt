@@ -286,7 +286,6 @@ class QrCameraViewHandoffTest {
         val mutations: List<(PreviewFixture) -> Unit> = listOf(
             { it.activityField("isForeground", false) },
             { it.activityField("recoveryStarting", true) },
-            { it.activityField("reviewPrivacyId", "44".repeat(32)) },
             { it.activityField("unifiedPrivacyId", "44".repeat(32)) },
             { it.activityField("addressPrivacyId", "44".repeat(32)) },
             { it.activityField("reviewPrivacyCover", View(it.activity)) },

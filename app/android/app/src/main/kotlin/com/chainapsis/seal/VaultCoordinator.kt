@@ -67,10 +67,7 @@ internal class SystemVaultScheduler : VaultScheduler {
 }
 
 internal interface VaultNativeSessions {
-    fun begin(binding: ByteArray): ByteArray
-    fun beginIndependentBatch(binding: ByteArray): ByteArray
     fun beginPhrase(): ByteArray
-    fun renderResponse(lease: ByteArray, response: ByteArray): ByteArray
     fun renderAccount(account: ByteArray): ByteArray =
         NativeBridge.vaultRenderAccount(account)
     fun beginAccountExport(kind: Int, intent: ByteArray): ByteArray
@@ -89,8 +86,6 @@ internal interface VaultNativeSessions {
     fun beginPassphraseClose(): ByteArray = ByteBuffer.allocate(36).putInt(15).array()
     fun commitPassphraseClose(token: ByteArray): Int = throw VaultFailure(VaultFailureCode.NATIVE)
     fun passphraseStatus(): ByteArray = ByteBuffer.allocate(8).putInt(14).putInt(0).array()
-    fun status(lease: ByteArray): Int
-    fun abortSigning(lease: ByteArray, reason: Int): Int
     fun abortDraft(token: ByteArray): Int
     fun cancelHandle(handle: ByteArray): Int
     fun reset(): Boolean
@@ -119,16 +114,6 @@ internal class VaultBeginRejection(status: Int) : Exception("native_begin_reject
 
 private object DirectVaultNativeSessions : VaultNativeSessions {
     override fun beginPhrase() = consumeNativeBeginPacket(NativeBridge.beginPhraseReveal())
-    override fun begin(binding: ByteArray): ByteArray {
-        if (binding.size != 128) throw VaultBeginRejection(1)
-        return consumeNativeBeginPacket(NativeBridge.beginNativeOperation(binding))
-    }
-    override fun beginIndependentBatch(binding: ByteArray): ByteArray {
-        if (binding.size != 96) throw VaultBeginRejection(1)
-        return consumeNativeBeginPacket(NativeBridge.beginIndependentBatchOperation(binding))
-    }
-    override fun status(lease: ByteArray) = NativeBridge.nativeOperationStatus(lease)
-    override fun renderResponse(lease: ByteArray, response: ByteArray) = NativeBridge.renderNativeResponse(lease, response)
     override fun renderAccount(account: ByteArray) =
         NativeBridge.vaultRenderAccount(account)
     override fun beginAccountExport(kind: Int, intent: ByteArray) =
@@ -148,7 +133,6 @@ private object DirectVaultNativeSessions : VaultNativeSessions {
     override fun beginPassphraseClose() = NativeBridge.passphraseCloseBegin()
     override fun commitPassphraseClose(token: ByteArray) = NativeBridge.passphraseCloseCommit(token)
     override fun passphraseStatus() = NativeBridge.passphraseStatus()
-    override fun abortSigning(lease: ByteArray, reason: Int) = NativeBridge.abortNativeOperation(lease, reason)
     override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
     override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
     override fun reset() = NativeBridge.resetOwner()
@@ -403,12 +387,6 @@ internal class AndroidVaultCoordinator(
     private val sessions: VaultNativeSessions,
     private val owner: () -> AndroidVaultStorageGate.Owner,
     private val onCustodyAdmission: () -> Unit,
-    private val sharedSpendLeaseStatus: (SharedSpendProfile, ByteArray) -> Int = { profile, lease ->
-        DirectSharedSpendNative.status(profile, lease)
-    },
-    private val sharedSpendLeaseAbort: (SharedSpendProfile, ByteArray) -> Int = { profile, lease ->
-        DirectSharedSpendNative.abort(profile, lease)
-    },
     private val nativeAccess: VaultNativeAccess = DirectVaultNativeAccess,
     private val walletAuthorizationCancel: (ByteArray) -> Boolean = WalletNative::cancel,
     private val passcodePresenter: WalletPasscodePresenter = MissingWalletPasscodePresenter,
@@ -450,22 +428,8 @@ internal class AndroidVaultCoordinator(
             val token: ByteArray,
             val admissionTicket: Long,
         ) : Intent
-        class SharedSpendSign(val id: String, val profile: SharedSpendProfile, val lease: ByteArray) : Intent
         class RoundSign(val id: String, val lease: ByteArray, val requestRetire: ByteArray, val terminal: ByteArray) : Intent {
             val published = AtomicBoolean(false)
-        }
-        class Sign(
-            val binding: ByteArray,
-            val independentBatch: Boolean,
-        ) : Intent {
-            val lease = AtomicReference<ByteArray?>()
-            fun installLease(value: ByteArray): ByteArray {
-                if (value.size != 32 || value.all { it == 0.toByte() } || !lease.compareAndSet(null, value)) {
-                    value.fill(0)
-                    throw VaultFailure(VaultFailureCode.NATIVE)
-                }
-                return value
-            }
         }
         class PhraseReveal(val id: String, val handle: ByteArray, val conceal: (VaultFailure) -> Unit) : Intent
         class PassphraseOpen(
@@ -478,11 +442,6 @@ internal class AndroidVaultCoordinator(
                 is Wallet -> {passcode.fill(0);authorization.fill(0)}
                 is Presentation -> { name.fill(0); session.fill(0) }
                 is NetworkEntry -> token.fill(0)
-                is Sign -> {
-                    binding.fill(0)
-                    lease.getAndSet(null)?.fill(0)
-                }
-                is SharedSpendSign -> lease.fill(0)
                 is RoundSign -> { lease.fill(0); requestRetire.fill(0); terminal.fill(0) }
                 is PhraseReveal -> handle.fill(0)
                 is AccountExport -> token.fill(0)
@@ -641,67 +600,6 @@ internal class AndroidVaultCoordinator(
         if (current == null) {
             completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
         } else retire(current, null, completion)
-    }
-
-    fun beginReviewScan(completion: (Result<AndroidQrLifetimeLease?>) -> Unit) {
-        scheduler.requireMain()
-        beginKeylessReviewScan(nativeAccess::beginReviewScan, completion)
-    }
-
-    /// Native product admission only. No Flutter channel calls this method.
-    fun beginMultipleRecipientReviewScan(completion: (Result<AndroidQrLifetimeLease?>) -> Unit) {
-        scheduler.requireMain()
-        beginKeylessReviewScan(nativeAccess::beginMultipleRecipientReviewScan, completion)
-    }
-
-    fun beginIndependentBatchReviewScan(completion: (Result<AndroidQrLifetimeLease?>) -> Unit) {
-        scheduler.requireMain()
-        beginKeylessReviewScan(nativeAccess::beginIndependentBatchReviewScan, completion)
-    }
-
-    override fun review(
-        profile: SharedSpendProfile,
-        handle: ByteArray,
-        deadline: Long,
-        completion: (Result<ByteArray>) -> Unit,
-    ) {
-        scheduler.requireMain()
-        if (handle.size != 32 || handle.all { it == 0.toByte() }) {
-            completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
-            return
-        }
-        val ownedHandle = handle.copyOf()
-        startKeyless(deadline, 300_000, {
-            val packet = when (profile) {
-                SharedSpendProfile.SHARED_SPEND -> nativeAccess.spendReview(ownedHandle)
-                SharedSpendProfile.INDEPENDENT_BATCH -> nativeAccess.independentBatchReview(ownedHandle)
-                SharedSpendProfile.LINKED_TEX_V1,
-                SharedSpendProfile.TRANSPARENT_OPERATION_V1 ->
-                    throw VaultFailure(VaultFailureCode.UNSUPPORTED_REQUEST)
-            }
-            consumeNativeProductPacket(packet, 128 * 1024 + 224)
-        }, { ownedHandle.fill(0) }, completion)
-    }
-
-    override fun finish(
-        id: String,
-        profile: SharedSpendProfile,
-        lease: ByteArray,
-        deadline: Long,
-        completion: (Result<ByteArray>) -> Unit,
-    ) {
-        scheduler.requireMain()
-        if (lease.size != 32 || lease.all { it == 0.toByte() }) {
-            completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
-            return
-        }
-        if (!id.matches(Regex("^[0-9a-f]{64}$"))) {
-            completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
-            return
-        }
-        start(Intent.SharedSpendSign(id, profile, lease.copyOf()), { result ->
-            completion(result.mapCatching { it ?: throw VaultFailure(VaultFailureCode.NATIVE) })
-        }, deadline = deadline)
     }
 
     override fun finishRound(
@@ -1390,93 +1288,6 @@ internal class AndroidVaultCoordinator(
         }
     }
 
-    fun finishSigning(binding: ByteArray, deadline: Long, completion: (Result<Unit>) -> Unit) =
-        finishSigning(binding, deadline, false, completion)
-
-    fun finishIndependentBatch(binding: ByteArray, deadline: Long,
-        completion: (Result<Unit>) -> Unit) =
-        finishSigning(binding, deadline, true, completion)
-
-    private fun finishSigning(binding: ByteArray, deadline: Long, independentBatch: Boolean,
-        completion: (Result<Unit>) -> Unit) {
-        scheduler.requireMain()
-        if (cleanupFault) { completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return }
-        if (isBusy) { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
-        if (binding.size != if (independentBatch) 96 else 128) {
-            completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE))); return
-        }
-        val now = scheduler.now()
-        if (deadline <= now || deadline - now > 120_000) {
-            completion(Result.failure(VaultFailure(VaultFailureCode.EXPIRED))); return
-        }
-        var reservation: Reservation? = null
-        val intent = try {
-            admission.transition {
-                reservation = reserve(deadline)
-                onCustodyAdmission()
-                lifetime.requireActive(reservation!!.ticket)
-                Intent.Sign(binding.copyOf(), independentBatch)
-            }
-        } catch (failure: Exception) {
-            reservation?.let { lifetime.cancel(it.ticket); closeReservation(it) }
-            completion(Result.failure(when {
-                cleanupFault -> VaultFailure(VaultFailureCode.STORAGE)
-                failure is VaultBeginRejection -> VaultFailure(failure.code)
-                else -> stableFailure(failure)
-            }))
-            return
-        }
-        start(intent, { completion(it.map { Unit }) }, reservation)
-    }
-
-    // The coordinator alone owns raw CBOR. Neither the caller nor Flutter can
-    // supply response bytes or a lease, or borrow the moved source allocation.
-    fun renderSigningResponse(completion: (Result<ByteArray?>) -> Unit) {
-        scheduler.requireMain()
-        val current = operation
-        val intent = current?.intent as? Intent.Sign
-        if (current == null || intent == null || current.phase != Phase.RESPONDED || current.response == null) {
-            completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return
-        }
-        current.completion = completion
-        activeFailure(current.ticket)?.let { retire(current, it); return }
-        val raw = current.response!!
-        current.response = null
-        current.phase = Phase.RENDERING
-        val lease = intent.lease.get() ?: run {
-            retire(current, VaultFailure(VaultFailureCode.STORAGE))
-            return
-        }
-        try {
-            scheduler.worker {
-                val result = try {
-                    runCatching {
-                        lifetime.requireActive(current.ticket)
-                        consumeNativeDisplayPacket(sessions.renderResponse(lease, raw))
-                    }
-                } finally { raw.fill(0) }
-                scheduler.main {
-                    if (operation !== current || current.phase != Phase.RENDERING) {
-                        result.getOrNull()?.fill(0); return@main
-                    }
-                    val failure = activeFailure(current.ticket) ?: result.exceptionOrNull()?.let(::stableFailure)
-                    if (failure != null) {
-                        result.getOrNull()?.fill(0)
-                        retire(current, failure); return@main
-                    }
-                    current.phase = Phase.DISPLAY_READY
-                    current.response = result.getOrThrow()
-                    val callback = current.completion
-                    current.completion = null
-                    if (runCatching { callback?.invoke(result) }.isFailure) retire(current, VaultFailure(VaultFailureCode.NATIVE))
-                }
-            }
-        } catch (failure: Exception) {
-            raw.fill(0)
-            retire(current, stableFailure(failure))
-        }
-    }
-
     private fun renderAccount(completion: (Result<ByteArray?>) -> Unit) {
         scheduler.requireMain()
         val current = operation
@@ -1715,38 +1526,8 @@ internal class AndroidVaultCoordinator(
                     is Intent.Presentation -> store.preparePresentation(intent.name,intent.avatar,intent.session)
                     is Intent.Wallet -> store.prepareWalletAction(intent.kind,intent.passcode,intent.authorization)
                     is Intent.NetworkEntry -> store.prepareNetworkEntry(intent.token)
-                    is Intent.Sign -> {
-                        val operation = intent.binding.copyOfRange(0, 32)
-                        try {
-                            val begin = {
-                                admission.transition {
-                                    lifetime.requireActive(current.ticket)
-                                    val lease = try {
-                                        if (intent.independentBatch) sessions.beginIndependentBatch(intent.binding)
-                                        else sessions.begin(intent.binding)
-                                    } catch (failure: Exception) {
-                                        if (failure is VaultBeginRejection) throw VaultFailure(failure.code)
-                                        cleanupFault = true
-                                        throw VaultFailure(VaultFailureCode.STORAGE)
-                                    }
-                                    intent.installLease(lease)
-                                }
-                            }
-                            if (intent.independentBatch) store.prepareFrozenIndependentBatchSigning(operation, begin)
-                            else store.prepareSigning(operation, begin)
-                        } finally {
-                            operation.fill(0)
-                        }
-                    }
                     is Intent.RoundSign -> store.prepareRoundSigning(intent.lease, intent.terminal) {
                         intent.published.set(true)
-                    }
-                    is Intent.SharedSpendSign -> when (intent.profile) {
-                        SharedSpendProfile.SHARED_SPEND -> store.prepareSharedSpendSigning(intent.lease)
-                        SharedSpendProfile.INDEPENDENT_BATCH -> store.prepareIndependentBatchSigning(intent.lease)
-                        SharedSpendProfile.LINKED_TEX_V1,
-                        SharedSpendProfile.TRANSPARENT_OPERATION_V1 ->
-                            throw VaultFailure(VaultFailureCode.UNSUPPORTED_REQUEST)
                     }
                     is Intent.AccountExport -> error("Account disclosure cannot read protected custody")
                     is Intent.PhraseReveal -> store.preparePhraseReveal(intent.handle)
@@ -1771,8 +1552,7 @@ internal class AndroidVaultCoordinator(
     }
 
     private fun authenticate(current: Operation) {
-        if (current.intent is Intent.Sign || current.intent is Intent.SharedSpendSign ||
-            current.intent is Intent.RoundSign || current.intent is Intent.PhraseReveal) {
+        if (current.intent is Intent.RoundSign || current.intent is Intent.PhraseReveal) {
             requestSelectedPasscode(current)
             return
         }
@@ -1831,8 +1611,7 @@ internal class AndroidVaultCoordinator(
                 val failure = completed.exceptionOrNull()
                 if (failure != null) {
                     val stable = stableFailure(failure)
-                    val signingIntent = current.intent is Intent.Sign ||
-                        current.intent is Intent.SharedSpendSign || current.intent is Intent.RoundSign
+                    val signingIntent = current.intent is Intent.RoundSign
                     val preserveFrozenReview = stable.code == VaultFailureCode.CANCELLED &&
                         activeFailure(current.ticket) == null && signingIntent
                     retire(current, stable, preserveNative = preserveFrozenReview)
@@ -1940,12 +1719,7 @@ internal class AndroidVaultCoordinator(
                     if (cleanupFault) { retire(current, VaultFailure(VaultFailureCode.STORAGE)); return }
                     val callback = current.completion
                     current.completion = null
-                    if (current.intent is Intent.Sign) {
-                        if (runCatching { callback?.invoke(Result.success(null)) }.isFailure) {
-                            retire(current, VaultFailure(VaultFailureCode.NATIVE))
-                        }
-
-                    } else callback?.invoke(result)
+                    callback?.invoke(result)
                 } else {
                     complete(current, result)
                 }
@@ -2230,40 +2004,16 @@ internal class AndroidVaultCoordinator(
         if (intent is Intent.PassphraseOpen) {
             return@transition false
         }
-        if (intent is Intent.Sign) {
-            val lease = intent.lease.get()
-            if (lease == null) {
-                val handle = intent.binding.copyOfRange(0, 32)
-                return@transition try {
-                    sessions.cancelHandle(handle) in setOf(0, 2, 5)
-                } catch (_: Exception) {
-                    false
-                } finally {
-                    handle.fill(0)
-                }
-            }
-            // This nonzero lease came from a verified successful begin. An
-            // exact abort's InvalidLease proves this old lease is already absent
-            // and preserves any replacement; an unknown status is not proof.
-            return@transition runCatching { sessions.abortSigning(lease, reason) in setOf(0, 5, 6) }.getOrDefault(false)
-        }
         if (intent is Intent.RoundSign) {
             return@transition runCatching {
                 if (intent.published.get()) nativeAccess.roundTerminate(intent.terminal) in setOf(0, 2, 5)
                 else nativeAccess.roundConceal(intent.requestRetire) in setOf(0, 2, 5)
             }.getOrDefault(false)
         }
-        if (intent is Intent.SharedSpendSign) {
-            return@transition runCatching {
-                sharedSpendLeaseAbort(intent.profile, intent.lease) in setOf(0, 2, 5, 6)
-            }.getOrDefault(false)
-        }
         // Expired means the native owner has already removed its state. Other
         // nonzero statuses are not proof of cleanup, including a consumed draft.
         val released = runCatching {
             val status = when (intent) {
-                is Intent.Sign -> error("Signing uses exact cleanup")
-                is Intent.SharedSpendSign -> error("Shared signing uses exact cleanup")
                 is Intent.RoundSign -> error("Round signing uses exact cleanup")
                 is Intent.PhraseReveal -> error("Phrase viewing uses exact cleanup")
                 is Intent.Create -> {
@@ -2282,8 +2032,7 @@ internal class AndroidVaultCoordinator(
     }
 
     private fun protectedCustodyFault(intent: Intent, code: VaultFailureCode): Boolean {
-        val freshRead = intent is Intent.Sign || intent is Intent.SharedSpendSign || intent is Intent.RoundSign ||
-            intent is Intent.PhraseReveal ||
+        val freshRead = intent is Intent.RoundSign || intent is Intent.PhraseReveal ||
             intent is Intent.PassphraseOpen
         return freshRead && code in setOf(
             VaultFailureCode.CUSTODY_MISSING,

@@ -30,31 +30,6 @@ internal object NativeBridge {
         else -> throw VaultFailure(VaultFailureCode.NATIVE)
     }
 
-    // Direct native custody entry points. Never dispatch these over a channel.
-    external fun beginNativeOperation(binding: ByteArray): ByteArray
-    external fun beginIndependentBatchOperation(binding: ByteArray): ByteArray
-    external fun nativeOperationStatus(lease: ByteArray): Int
-    external fun rollbackNativeOperation(lease: ByteArray): ByteArray
-    external fun abortNativeOperation(lease: ByteArray, reason: Int): Int
-    external fun finishNativeOperation(lease: ByteArray, authenticated: ByteArray): ByteArray
-    external fun renderNativeResponse(lease: ByteArray, response: ByteArray): ByteArray
-    // Schema-2 shared-spend custody. Protected bytes cross JNI only in a
-    // direct native buffer and are never returned to Dart or serialized.
-    external fun spendScanBegin(): ByteArray
-    external fun spendScanFrame(handle: ByteArray, fragment: ByteArray): ByteArray
-    external fun spendCameraStopped(handle: ByteArray): Int
-    external fun spendPhase(token: ByteArray): ByteArray
-    external fun spendRequestProfile(token: ByteArray): Int
-    external fun vaultSpendReview(handle: ByteArray): ByteArray
-    external fun vaultIndependentBatchReview(handle: ByteArray): ByteArray
-    external fun spendBegin(binding: ByteArray): ByteArray
-    external fun spendBeginIndependentBatch(binding: ByteArray): ByteArray
-    external fun vaultSpendFinish(lease: ByteArray, authenticated: ByteBuffer): ByteArray
-    external fun vaultIndependentBatchFinish(lease: ByteArray, authenticated: ByteBuffer): ByteArray
-    external fun spendRenderResponse(lease: ByteArray, response: ByteArray): ByteArray
-    external fun spendStatus(lease: ByteArray): Int
-    external fun spendRollback(lease: ByteArray): ByteArray
-    external fun spendAbort(lease: ByteArray): Int
     // Closed signing-round custody. All capabilities remain in Kotlin/native
     // memory and must never be serialized over a Flutter channel.
     external fun unifiedScanBegin(): ByteArray?
@@ -104,9 +79,6 @@ internal object NativeBridge {
     external fun vaultExportFinish(token: ByteArray): ByteArray
     external fun vaultExportCancel(token: ByteArray): Int
     external fun vaultRenderAccount(account: ByteArray): ByteArray
-    external fun vaultBeginReviewScan(): ByteArray
-    external fun vaultBeginMultipleRecipientReviewScan(): ByteArray
-    external fun vaultBeginIndependentBatchReviewScan(): ByteArray
     external fun beginPhraseReveal(): ByteArray
     // Fixed status + 48 secret bytes, native-only; the caller must clear it.
     external fun revealVaultPhrase(handle: ByteArray, authenticated: ByteArray): ByteArray

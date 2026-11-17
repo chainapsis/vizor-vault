@@ -61,7 +61,6 @@
 		7D5345414C00000100000009 /* RecoverySubmission.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000009 /* RecoverySubmission.swift */; };
 		7D5345414C0000010000000A /* RecoveryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000000A /* RecoveryViewController.swift */; };
 		7D5345414C0000010000000B /* CameraAdmission.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000000B /* CameraAdmission.swift */; };
-		7D5345414C0000010000000C /* VaultReviewScan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000000C /* VaultReviewScan.swift */; };
 		7D5345414C00000100000020 /* VaultAddressVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000020 /* VaultAddressVerification.swift */; };
 		2C5CB1987BB4702DCAD33DB5 /* IOSAppE2E.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86B51BC9965DFE35BBBAE3CF /* IOSAppE2E.swift */; };
 		A84C11F010174A2B8C2A0001 /* IOSSigningFaultE2E.swift in Sources */ = {isa = PBXBuildFile; fileRef = A84C11F010174A2B8C2A0002 /* IOSSigningFaultE2E.swift */; };
@@ -181,7 +180,6 @@
 		7D5345414C00000200000009 /* RecoverySubmission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoverySubmission.swift; sourceTree = "<group>"; };
 		7D5345414C0000020000000A /* RecoveryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryViewController.swift; sourceTree = "<group>"; };
 		7D5345414C0000020000000B /* CameraAdmission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraAdmission.swift; sourceTree = "<group>"; };
-		7D5345414C0000020000000C /* VaultReviewScan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultReviewScan.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000020 /* VaultAddressVerification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultAddressVerification.swift; sourceTree = "<group>"; };
 		01FFDF511171A56F4325DDBC /* review.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = review.json; path = "../../../fixtures/native-vault/review.json"; sourceTree = "<group>"; };
 		296FE114B6694136E308B737 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
@@ -349,7 +347,6 @@
 				7D5041535300000200000060 /* VaultPassphrase.swift */,
 				7D5041535300000200000061 /* PassphraseViewController.swift */,
 				7D5345414C00000200000023 /* VaultPhrase.swift */,
-				7D5345414C0000020000000C /* VaultReviewScan.swift */,
 				7D5345414C00000200000020 /* VaultAddressVerification.swift */,
 				7D5345414C0000020000000B /* CameraAdmission.swift */,
 				7D5345414C0000020000000A /* RecoveryViewController.swift */,
@@ -658,7 +655,6 @@
 				7D5041535300000100000060 /* VaultPassphrase.swift in Sources */,
 				7D5041535300000100000061 /* PassphraseViewController.swift in Sources */,
 				7D5345414C00000100000023 /* VaultPhrase.swift in Sources */,
-				7D5345414C0000010000000C /* VaultReviewScan.swift in Sources */,
 				7D5345414C00000100000020 /* VaultAddressVerification.swift in Sources */,
 				7D5345414C0000010000000B /* CameraAdmission.swift in Sources */,
 				7D5345414C0000010000000A /* RecoveryViewController.swift in Sources */,

@@ -499,17 +499,9 @@ internal interface VaultNativeAccess {
     fun completeRestore(token: ByteArray): ByteArray
     fun validate(payload: ByteArray): Int
     fun networkStatus(payload: ByteArray): Int
-    fun beginReviewScan(): ByteArray
-    fun beginMultipleRecipientReviewScan(): ByteArray
-    fun beginIndependentBatchReviewScan(): ByteArray
     fun classifyAddressCandidate(address: ByteArray): ByteArray
     fun verifyAddress(handle: ByteArray, address: ByteArray): ByteArray
     fun revealPhrase(handle: ByteArray, payload: ByteArray): ByteArray
-    fun spendReview(handle: ByteArray): ByteArray
-    fun spendFinish(lease: ByteArray, payload: ByteBuffer): ByteArray
-    fun independentBatchReview(handle: ByteArray): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
-    fun independentBatchFinish(lease: ByteArray, payload: ByteBuffer): ByteArray =
-        throw VaultFailure(VaultFailureCode.NATIVE)
     fun roundFinish(lease: ByteArray, terminal: ByteArray, payload: ByteBuffer): ByteArray =
         throw VaultFailure(VaultFailureCode.NATIVE)
     fun roundConceal(requestRetire: ByteArray): Int = throw VaultFailure(VaultFailureCode.NATIVE)
@@ -525,7 +517,6 @@ internal interface VaultNativeAccess {
     fun passphrasePrepare(token: ByteArray, payload: ByteBuffer): Int =
         throw VaultFailure(VaultFailureCode.NATIVE)
     fun cancelHandle(handle: ByteArray): Int
-    fun finish(lease: ByteArray, payload: ByteArray): ByteArray
 }
 
 internal object DirectVaultNativeAccess : VaultNativeAccess {
@@ -533,17 +524,9 @@ internal object DirectVaultNativeAccess : VaultNativeAccess {
     override fun completeRestore(token: ByteArray) = NativeBridge.vaultCompleteRestore(token)
     override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
     override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
-    override fun beginReviewScan() = NativeBridge.vaultBeginReviewScan()
-    override fun beginMultipleRecipientReviewScan() = NativeBridge.vaultBeginMultipleRecipientReviewScan()
-    override fun beginIndependentBatchReviewScan() = NativeBridge.vaultBeginIndependentBatchReviewScan()
     override fun classifyAddressCandidate(address: ByteArray) = NativeBridge.classifyAddressCandidate(address)
     override fun verifyAddress(handle: ByteArray, address: ByteArray) = NativeBridge.verifyVaultAddress(handle, address)
     override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
-    override fun spendReview(handle: ByteArray) = NativeBridge.vaultSpendReview(handle)
-    override fun spendFinish(lease: ByteArray, payload: ByteBuffer) = NativeBridge.vaultSpendFinish(lease, payload)
-    override fun independentBatchReview(handle: ByteArray) = NativeBridge.vaultIndependentBatchReview(handle)
-    override fun independentBatchFinish(lease: ByteArray, payload: ByteBuffer) =
-        NativeBridge.vaultIndependentBatchFinish(lease, payload)
     override fun roundFinish(lease: ByteArray, terminal: ByteArray, payload: ByteBuffer) = NativeBridge.vaultRoundFinish(lease, terminal, payload)
     override fun roundConceal(requestRetire: ByteArray) = NativeBridge.roundConcealRequest(requestRetire)
     override fun roundTerminate(terminal: ByteArray) = NativeBridge.roundTerminalCancel(terminal)
@@ -559,7 +542,6 @@ internal object DirectVaultNativeAccess : VaultNativeAccess {
     override fun passphrasePrepare(token: ByteArray, payload: ByteBuffer) =
         NativeBridge.passphrasePrepare(token, payload)
     override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
-    override fun finish(lease: ByteArray, payload: ByteArray) = NativeBridge.finishNativeOperation(lease, payload)
 }
 
 /** Reconcile only evidence owned by one exact durable creation transaction. */
@@ -796,11 +778,8 @@ internal class AndroidVaultStore(
     }
 
     internal enum class ReadPurpose {
-        SHARED_SPEND_SIGN,
-        INDEPENDENT_BATCH_SIGN,
         SIGNING_ROUND_SIGN,
         NETWORK_ENTRY,
-        SIGN,
         PHRASE_REVEAL,
         PASSPHRASE_OPEN,
     }
@@ -809,21 +788,6 @@ internal class AndroidVaultStore(
     fun preparePhraseReveal(handle: ByteArray): Read {
         if (handle.size != 32 || handle.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
         return prepareRead(ReadPurpose.PHRASE_REVEAL, phraseHandle = handle)
-    }
-
-    fun prepareSigning(lease: ByteArray): Read {
-        if (lease.size != 32) throw VaultFailure(VaultFailureCode.NATIVE)
-        return prepareRead(ReadPurpose.SIGN, lease)
-    }
-
-    fun prepareSharedSpendSigning(lease: ByteArray): Read {
-        if (lease.size != 32 || lease.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
-        return prepareRead(ReadPurpose.SHARED_SPEND_SIGN, lease)
-    }
-
-    fun prepareIndependentBatchSigning(lease: ByteArray): Read {
-        if (lease.size != 32 || lease.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
-        return prepareRead(ReadPurpose.INDEPENDENT_BATCH_SIGN, lease)
     }
 
     fun prepareRoundSigning(lease: ByteArray, terminal: ByteArray, onPublished: () -> Unit): Read {
@@ -930,25 +894,6 @@ internal class AndroidVaultStore(
                     }
                     lifetime.requireActive(ticket)
                     val result = when (purpose) {
-                        ReadPurpose.SIGN -> nativePayload(
-                            native.finish(lease!!, payload),
-                            maximumSize = 1536,
-                            viewingStaleIsUnavailable = true,
-                        )
-                        ReadPurpose.SHARED_SPEND_SIGN -> directSpendPayload(payload) {
-                            nativePayload(
-                                native.spendFinish(lease!!, it),
-                                maximumSize = MAX_SHARED_SPEND_RESPONSE_BYTES,
-                                viewingStaleIsUnavailable = true,
-                            )
-                        }
-                        ReadPurpose.INDEPENDENT_BATCH_SIGN -> directSpendPayload(payload) {
-                            nativePayload(
-                                native.independentBatchFinish(lease!!, it),
-                                maximumSize = MAX_SHARED_SPEND_RESPONSE_BYTES,
-                                viewingStaleIsUnavailable = true,
-                            )
-                        }
                         ReadPurpose.SIGNING_ROUND_SIGN -> directSpendPayload(payload) {
                             val packet = native.roundFinish(lease!!, roundTerminal!!, it)
                             // Publish before checking the post-call lifetime: cleanup must

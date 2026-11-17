@@ -15,6 +15,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
+private fun AndroidVaultStore.prepareRoundForTest(lease: ByteArray) =
+    prepareRoundSigning(lease, ByteArray(32) { 0x55 }, {})
+
+
 // A public synthetic JCA ordering probe, not an Android Keystore substitute.
 // Only the exact prepared Cipher can authorize its SPI; real AES/GCM still
 // verifies that moving AAD leaves the encrypted storage format unchanged.
@@ -193,8 +197,8 @@ class VaultCipherAuthenticationTest {
                 assertEquals(0, f.keys.deleted)
             }
         }
-        f.store.prepareSigning(ByteArray(32) { 1 }).use { read ->
-            assertArrayEquals(byteArrayOf(0xa1.toByte(), 2), read.finish(read.cipher, f.lifetime, f.ticket))
+        f.store.prepareRoundForTest(ByteArray(32) { 1 }).use { read ->
+            assertArrayEquals(syntheticRoundResponse(), read.finish(read.cipher, f.lifetime, f.ticket))
         }
         assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
     }
@@ -202,11 +206,11 @@ class VaultCipherAuthenticationTest {
     @Test fun readAuthenticatesBeforeAadAndFinalWithoutReinitializingCipher() {
         val f = Fixture().also { it.create() }
         withGate { gate ->
-            f.store.prepareSigning(ByteArray(32) { 1 }).use { read ->
+            f.store.prepareRoundForTest(ByteArray(32) { 1 }).use { read ->
                 assertEquals(listOf("init"), gate.events)
                 gate.bind(read.cipher)
                 gate.authenticate(read.cipher)
-                assertArrayEquals(byteArrayOf(0xa1.toByte(), 2), read.finish(read.cipher, f.lifetime, f.ticket))
+                assertArrayEquals(syntheticRoundResponse(), read.finish(read.cipher, f.lifetime, f.ticket))
                 assertEquals(listOf("init", "authenticate", "aad", "final"), gate.events)
                 fails(VaultFailureCode.CANCELLED) { read.finish(read.cipher, f.lifetime, f.ticket) }
                 assertEquals(listOf("init", "authenticate", "aad", "final"), gate.events)
@@ -241,7 +245,7 @@ class VaultCipherAuthenticationTest {
         for (wrongCipher in listOf(false, true)) {
             val f = Fixture().also { it.create() }
             withGate { gate ->
-                f.store.prepareSigning(ByteArray(32) { 1 }).use { read ->
+                f.store.prepareRoundForTest(ByteArray(32) { 1 }).use { read ->
                     gate.bind(read.cipher)
                     gate.authenticate(read.cipher)
                     val substituted = if (wrongCipher) Cipher.getInstance("AES/GCM/NoPadding", "SunJCE") else null
@@ -278,7 +282,7 @@ class VaultCipherAuthenticationTest {
         for (expired in listOf(true, false)) {
             val f = Fixture().also { it.create() }
             withGate { gate ->
-                f.store.prepareSigning(ByteArray(32) { 1 }).use { read ->
+                f.store.prepareRoundForTest(ByteArray(32) { 1 }).use { read ->
                     gate.bind(read.cipher)
                     gate.authenticate(read.cipher)
                     if (expired) f.now = 101 else f.lifetime.pause()
@@ -317,7 +321,7 @@ class VaultCipherAuthenticationTest {
         val f = Fixture().also { it.create() }
         val original = f.blobs.read()
         withGate { gate ->
-            f.store.prepareSigning(ByteArray(32) { 1 }).use { read ->
+            f.store.prepareRoundForTest(ByteArray(32) { 1 }).use { read ->
                 gate.bind(read.cipher)
                 gate.authenticate(read.cipher)
                 gate.rejectAuthenticatedAad = true
@@ -366,7 +370,7 @@ class VaultCipherAuthenticationTest {
         }
         val reading = Fixture().also { it.create() }
         withGate { gate ->
-            reading.store.prepareSigning(ByteArray(32) { 1 }).use { read ->
+            reading.store.prepareRoundForTest(ByteArray(32) { 1 }).use { read ->
                 gate.bind(read.cipher)
                 gate.authenticate(read.cipher)
                 gate.afterAad = { reading.now = 101 }
@@ -392,7 +396,7 @@ class VaultCipherAuthenticationTest {
         val original = reading.blobs.read()
         reading.keys.beforeLoad = { throw ProviderException("Synthetic key loading rejection") }
         withGate { gate ->
-            val failure = fails(VaultFailureCode.UNAVAILABLE) { reading.store.prepareSigning(ByteArray(32) { 1 }) }
+            val failure = fails(VaultFailureCode.UNAVAILABLE) { reading.store.prepareRoundForTest(ByteArray(32) { 1 }) }
             assertEquals("android-decrypt-init", failure.diagnostic?.wire()?.get("phase"))
             assertEquals(0, reading.native.signatures)
             assertEquals(0, reading.keys.deleted)
@@ -422,7 +426,7 @@ class VaultCipherAuthenticationTest {
 
         val reading = Fixture().also { it.create() }
         withGate { gate ->
-            reading.store.prepareSigning(ByteArray(32) { 1 }).use { read ->
+            reading.store.prepareRoundForTest(ByteArray(32) { 1 }).use { read ->
                 gate.bind(read.cipher)
                 gate.authenticate(read.cipher)
                 gate.rejectFinal = true

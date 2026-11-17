@@ -136,8 +136,6 @@ internal class RoundProtectedFake(private val native: RoundNativeFake) : SharedS
     var pendingCancellation: ((Result<Unit>) -> Unit)? = null
     var failure: VaultFailureCode? = null
     var lastDeadline: Long? = null
-    override fun review(profile: SharedSpendProfile, handle: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) = error("review must be keyless")
-    override fun finish(id: String, profile: SharedSpendProfile, lease: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) = error("round uses exact round intent")
     override fun finishRound(id: String, lease: ByteArray, requestRetire: ByteArray, terminal: ByteArray,
         deadline: Long, completion: (Result<ByteArray>) -> Unit) {
         reads++

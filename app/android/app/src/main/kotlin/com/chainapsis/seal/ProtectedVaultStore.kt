@@ -47,16 +47,6 @@ internal interface VaultProtectedCreation : AutoCloseable {
 internal interface VaultProtectedStore {
     fun prepareCreation(profile: AndroidVaultProfile, passcode: ByteArray): VaultProtectedCreation
     fun preparePhraseReveal(handle: ByteArray): VaultProtectedRead
-    fun prepareSigning(
-        operation: ByteArray,
-        begin: () -> ByteArray,
-    ): VaultProtectedRead
-    fun prepareSharedSpendSigning(lease: ByteArray): VaultProtectedRead
-    fun prepareIndependentBatchSigning(lease: ByteArray): VaultProtectedRead
-    fun prepareFrozenIndependentBatchSigning(
-        operation: ByteArray,
-        begin: () -> ByteArray,
-    ): VaultProtectedRead
     fun prepareRoundSigning(
         lease: ByteArray,
         terminal: ByteArray,

@@ -56,7 +56,7 @@ class MainActivityUnifiedClosureTest {
                 selected = UnifiedRoundAdoption.consume(packet, lifetime, scheduler.now()).use {
                     adapter.adoptInitial(id, it, record, true).getOrThrow().handle
                 }
-                val shared = AndroidSharedSpendCoordinator(scheduler, DirectSharedSpendNative, RoundProtectedFake(native), { true },
+                val shared = AndroidSharedSpendCoordinator(scheduler, RoundProtectedFake(native), { true },
                     { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) }, { cameras.clearHandle(it)?.invoke() }, {})
                 AndroidSharedSpendCoordinator::class.java.getDeclaredField("rounds").apply { isAccessible = true }.set(shared, adapter)
                 field("sharedSpends\$delegate", lazyOf(shared))

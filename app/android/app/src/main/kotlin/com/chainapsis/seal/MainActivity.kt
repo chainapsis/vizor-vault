@@ -218,7 +218,7 @@ open class MainActivity : FlutterActivity() {
         if (isForeground) idlePreferences.noteUserActivity()
     }
 
-    private enum class ScopeKind { WALLET, NETWORK, RECOVERY, PHRASE, PASSPHRASE, ACCOUNT, REVIEW, SHARED_SPEND, ADDRESS, UNIFIED, GENERIC }
+    private enum class ScopeKind { WALLET, NETWORK, RECOVERY, PHRASE, PASSPHRASE, ACCOUNT, SHARED_SPEND, ADDRESS, UNIFIED, GENERIC }
     private class NativeScope(var kind: ScopeKind, var id: String, val owner: AndroidVaultStorageGate.Owner,
         val captureRootGeneration: Long) {
         var committed = false
@@ -291,7 +291,7 @@ open class MainActivity : FlutterActivity() {
             },
             rustAdmission,
             { isForeground && !custodyFault && !custodyBusy && nativeScope == null &&
-                !cameraAdmissions.hasOwner && responseDisplayId == null && sharedDisplayId == null &&
+                !cameraAdmissions.hasOwner && sharedDisplayId == null &&
                 qrPreferenceRequestId == null },
             state = oneTimeVerificationProcessState,
             nativeSet = NativeBridge::oneTimeAddressVerificationPolicySet,
@@ -522,19 +522,6 @@ open class MainActivity : FlutterActivity() {
         { nativeScope?.owner ?: throw VaultFailure(VaultFailureCode.BUSY) },
         { cameraAdmissions.invalidate()?.invoke() },
     ) }
-    private val reviewScans by lazy { AndroidVaultReviewScan(
-        nativeVault, SystemVaultScheduler(), { isForeground }, { cameraAdmissions.hasOwner },
-        { handle -> rustAdmission.transition { cameraAdmissions.beginScan(handle, CameraPurpose.REQUEST_REVIEW) } },
-        { handle -> rustAdmission.transition { cameraAdmissions.clearHandle(handle)?.invoke() } },
-        { handle -> rustAdmission.transition { NativeBridge.cancelNativeHandle(handle) } },
-        { id ->
-            qrPresentation.revoke(id)
-            if (responseDisplayId == id) responseDisplayId = null
-            reviewPrivacyId = id
-            coverReviewDisplay()
-            accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "reviewScan", "id" to id))
-        },
-    ) }
     private val addressScans by lazy { AndroidVaultAddressScan(
         nativeVault, SystemVaultScheduler(), { isForeground }, { cameraAdmissions.hasOwner },
         { rustAdmission.transition { NativeBridge.beginAddressScan() } },
@@ -550,7 +537,7 @@ open class MainActivity : FlutterActivity() {
         NativeBridge::signerNetwork,
     ) }
     private val sharedSpends: AndroidSharedSpendCoordinator by lazy { AndroidSharedSpendCoordinator(
-        SystemVaultScheduler(), DirectSharedSpendNative, nativeVault, { isForeground },
+        SystemVaultScheduler(), nativeVault, { isForeground },
         { handle -> rustAdmission.transition { cameraAdmissions.beginScan(handle, CameraPurpose.SHARED_SPEND) } },
         { handle -> rustAdmission.transition { cameraAdmissions.clearHandle(handle)?.invoke() } },
         { value -> deliverSharedSpendEvent(value) },
@@ -719,19 +706,17 @@ open class MainActivity : FlutterActivity() {
     private var recoveryBack: AutoCloseable? = null
     private var accountRevealId: String? = null
     private var accountDisplayId: String? = null
-    private var responseDisplayId: String? = null
     private var sharedDisplayId: String? = null
     private var accountChannel: MethodChannel? = null
     private val accountHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var accountExpiry: Runnable? = null
     private var accountPrivacyCover: android.view.View? = null
-    private var reviewPrivacyId: String? = null
     private var addressPrivacyId: String? = null
     private var unifiedPrivacyId: String? = null
     private var reviewPrivacyCover: android.view.View? = null
-    private val custodyFault get() = currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || nativeVault.hasCleanupFault || reviewScans.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
+    private val custodyFault get() = currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || nativeVault.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
     private val custodyUnavailable get() = walletFlow != null || walletLockDraining.get() || AndroidWalletLockAdmission.process.isDraining() || AndroidVaultStorageGate.process.hasForeignOwner(nativeScope?.owner) || AndroidVaultStorageGate.process.removalPending || AndroidVaultStorageGate.process.hasCleanupFault || nativeVault.isBusy || recoveryStarting || recoveryOverlay != null || phraseStarting || phraseOverlay != null || passphraseOverlay != null || accountRevealId != null || accountDisplayId != null || recoveryFault || phraseFault || nativeVault.hasCleanupFault
-    private val custodyBusy get() = frozenPreview.hasOwner || custodyUnavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || reviewPrivacyId != null ||
+    private val custodyBusy get() = frozenPreview.hasOwner || custodyUnavailable || sharedSpends.hasOwner || sharedSpends.hasCleanupFault ||
         addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || unifiedScans.hasOwner || unifiedPrivacyId != null
     internal open fun recoveryCustodyFault(): Boolean = custodyFault
     internal open fun recoveryCustodyBusy(): Boolean = custodyBusy
@@ -750,7 +735,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun switchNetwork(target: VaultNetwork, expectedSession: ByteArray, result: MethodChannel.Result) {
-        if (!isForeground || custodyBusy || nativeScope != null || cameraAdmissions.hasOwner || responseDisplayId != null) {
+        if (!isForeground || custodyBusy || nativeScope != null || cameraAdmissions.hasOwner) {
             expectedSession.fill(0)
             result.error(if (isForeground) "vault_busy" else "vault_inactive", "Finish the current step before switching networks.", null)
             return
@@ -838,16 +823,15 @@ open class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun startOwnedScan(kind: ScopeKind, id: String, result: MethodChannel.Result,
-        responseProfile: String? = null,
-        occupied: () -> Boolean, begin: ((Result<Pair<String, AndroidQrLifetime>>) -> Unit) -> Unit) {
-        val scope = try { reserveScope(kind, id) }
+    private fun startAddressScanOwned(id: String, result: MethodChannel.Result) {
+        val scope = try { reserveScope(ScopeKind.ADDRESS, id) }
             catch (error: Exception) {
                 result.error("vault_${AndroidVaultStore.failureCode(error).name.lowercase(java.util.Locale.ROOT)}", "Scan is unavailable now.", null)
                 return
             }
         scope.committed = true
-        try { begin { outcome ->
+        try { addressScans.start(id) { scan ->
+            val outcome = scan.map { value -> value.handle to value.lifetime }
             fun deliver() = outcome.fold(
                 { accepted ->
                     val lifetime = accepted.second.channelValue(SystemClock.elapsedRealtime())
@@ -855,34 +839,28 @@ open class MainActivity : FlutterActivity() {
                     else result.success(buildMap {
                         put("version", 1); put("id", id); put("handle", accepted.first)
                         put("lifetime", lifetime)
-                        responseProfile?.let { put("profile", it) }
                     })
                 },
                 { error -> result.error("vault_${((error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT)}", "Scan did not complete.", null) },
             )
-            if (!occupied()) finishScope(scope, !custodyFault, ::deliver)
+            if (!addressScans.hasOwner) finishScope(scope, !custodyFault, ::deliver)
             else if (runCatching(::deliver).isFailure) {
                 // No start response reached Flutter, so no scan camera/review
                 // was admitted there. Close exact native state before releasing.
                 fun closed(cleanup: Result<Boolean>) {
-                    if (cleanup.isSuccess) clearScanPrivacy(kind, id)
+                    if (cleanup.isSuccess) clearScanPrivacy(ScopeKind.ADDRESS, id)
                     finishScope(scope, cleanup.isSuccess && !custodyFault)
                 }
                 val unpublished = outcome.isFailure || outcome.getOrNull()?.let { accepted ->
-                    if (kind == ScopeKind.REVIEW) reviewScans.allowsCamera(accepted.first) else addressScans.allowsCamera(accepted.first)
+                    addressScans.allowsCamera(accepted.first)
                 } == true
                 if (!unpublished) {
-                    if (kind == ScopeKind.REVIEW) reviewScans.cancel(id) else addressScans.cancel(id)
-                    finishScope(scope, false)
-                    return@begin
-                }
-                if (kind == ScopeKind.REVIEW) {
-                    reviewScans.cancel(id)
-                    reviewScans.acknowledgeHidden(id, ::closed)
-                } else {
                     addressScans.cancel(id)
-                    addressScans.acknowledgeHidden(id, ::closed)
+                    finishScope(scope, false)
+                    return@start
                 }
+                addressScans.cancel(id)
+                addressScans.acknowledgeHidden(id, ::closed)
             }
         } } catch (_: Throwable) {
             finishScope(scope, false) { result.error("vault_storage", "Scan ownership was not confirmed.", null) }
@@ -890,27 +868,15 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun clearScanPrivacy(kind: ScopeKind, id: String) {
-        if (kind == ScopeKind.REVIEW && reviewPrivacyId == id) reviewPrivacyId = null
         if (kind == ScopeKind.ADDRESS && addressPrivacyId == id) addressPrivacyId = null
-        if (reviewPrivacyId == null && addressPrivacyId == null && unifiedPrivacyId == null) {
+        if (addressPrivacyId == null && unifiedPrivacyId == null) {
             reviewPrivacyCover?.let { (it.parent as? ViewGroup)?.removeView(it) }
             reviewPrivacyCover = null
         }
     }
 
-    internal fun startReviewScan(
-        id: String,
-        result: MethodChannel.Result,
-        profile: VaultReviewProfile = VaultReviewProfile.ORDINARY,
-    ) = startOwnedScan(
-        ScopeKind.REVIEW,
-        id,
-        result,
-        profile.takeIf { it != VaultReviewProfile.ORDINARY }?.wireName,
-        { reviewScans.hasOwner },
-    ) { completion -> reviewScans.start(id, profile) { completion(it.map { value -> value.handle to value.lifetime }) } }
     internal fun startAddressScan(id: String, result: MethodChannel.Result) =
-        startOwnedScan(ScopeKind.ADDRESS, id, result, null, { addressScans.hasOwner }) { completion -> addressScans.start(id) { completion(it.map { value -> value.handle to value.lifetime }) } }
+        startAddressScanOwned(id, result)
 
     internal fun startSharedSpend(id: String, result: MethodChannel.Result) {
         val retained = nativeScope?.takeIf { it.kind == ScopeKind.SHARED_SPEND && it.id == id && sharedSpends.ownsRound(id) }
@@ -1084,7 +1050,7 @@ open class MainActivity : FlutterActivity() {
 
     private fun clearUnifiedPrivacy(id: String) {
         if (unifiedPrivacyId == id) unifiedPrivacyId = null
-        if (unifiedPrivacyId == null && addressPrivacyId == null && reviewPrivacyId == null) {
+        if (unifiedPrivacyId == null && addressPrivacyId == null) {
             reviewPrivacyCover?.let { (it.parent as? ViewGroup)?.removeView(it) }
             reviewPrivacyCover = null
         }
@@ -1633,8 +1599,7 @@ open class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (ConnectionSettings.handle(this, call, result)) return@setMethodCallHandler
                 if (!qrPreferencePolicyReady && call.method in setOf(
-                        "startUnifiedScan", "startSigningScan", "startVaultReviewScan", "startVaultMultipleRecipientReviewScan",
-                        "startVaultIndependentTransactionBatchReviewScan", "startVaultAddressScan", "revealAccount", "nativeCall")) {
+                        "startUnifiedScan", "startSigningScan", "startVaultAddressScan", "revealAccount", "nativeCall")) {
                     result.error("qr_preference_unavailable", "Check the QR setting before trying again.", null)
                     return@setMethodCallHandler
                 }
@@ -1671,7 +1636,7 @@ open class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 if (handleScanPresentationCall(call, result)) return@setMethodCallHandler
-                if (frozenPreview.hasOwner && call.method in setOf("finishSharedSpend", "approveVaultReview", "approveVaultIndependentTransactionBatchReview")) {
+                if (frozenPreview.hasOwner && call.method == "finishSharedSpend") {
                     result.error("vault_busy", "Finish the current step first.", null)
                     return@setMethodCallHandler
                 }
@@ -1686,7 +1651,6 @@ open class MainActivity : FlutterActivity() {
                             { status ->
                                 if (status == VaultRetirementOutcome.REMOVED) {
                                     qrPresentation.revokeAll()
-                                    responseDisplayId = null
                                     accountDisplayId = null
                                     // Removal clears one encrypted slot; global settings and root stay.
                                 }
@@ -1726,90 +1690,6 @@ open class MainActivity : FlutterActivity() {
                             { failure -> result.error("vault_${((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT)}", "Address verification did not complete.", null) },
                         ) }
                     }
-                    "startVaultReviewScan" -> {
-                        val id = VaultReviewScanRequest.parse(call.arguments)
-                        when {
-                            id == null -> result.error("invalid_argument", "Invalid review scan.", null)
-                            !isForeground -> result.error("vault_inactive", "Review scan is unavailable now.", null)
-                            custodyFault -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-                            custodyBusy || cameraAdmissions.hasOwner -> result.error("vault_busy", "Review scan is unavailable now.", null)
-                            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ->
-                                result.error("vault_camera_permission", "Camera permission is required.", null)
-                            else -> startReviewScan(id, result)
-                        }
-                    }
-                    "startSigningScan" -> {
-                        val id = VaultReviewScanRequest.parse(call.arguments)
-                        when {
-                            id == null -> result.error("invalid_argument", "Invalid signing scan.", null)
-                            !isForeground -> result.success(sharedSpendError(id, "inactive"))
-                            custodyFault -> result.success(sharedSpendError(id, "storage"))
-                            custodyBusy || cameraAdmissions.hasOwner -> result.success(sharedSpendError(id, "busy"))
-                            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ->
-                                result.success(sharedSpendError(id, "camera_permission"))
-                            else -> startSharedSpend(id, result)
-                        }
-                    }
-                    "finishSharedSpend" -> {
-                        val source = call.arguments as? Map<*, *>
-                        val id = source?.takeIf { it.keys == setOf("version", "id", "binding") }
-                            ?.let { VaultReviewScanRequest.parse(mapOf("version" to it["version"], "id" to it["id"])) }
-                        val binding = source?.get("binding") as? Map<*, *>
-                        if (id == null || binding == null) result.error("invalid_argument", "Invalid signing approval.", null)
-                        else sharedSpends.finish(id, binding) { completed -> completed.fold(
-                            { response ->
-                                publishQrWithLifetime(
-                                    response.lifetime, SystemClock::elapsedRealtime,
-                                    retire = { completion -> sharedSpends.acknowledgeHidden(id, response.displayId) { completion(it.map { Unit }) } },
-                                    publish = { lifetime ->
-                                        sharedDisplayId = response.displayId
-                                        result.success(mapOf(
-                                            "version" to 1, "id" to id, "phase" to "response",
-                                            "displayId" to response.displayId, "frameCount" to response.frameCount,
-                                            "lifetime" to lifetime,
-                                        ))
-                                    },
-                                    failed = { code ->
-                                        val deliver = { result.success(sharedSpendError(id, code.name.lowercase(java.util.Locale.ROOT))) }
-                                        if (sharedSpends.hasOwner) deliver()
-                                        else finishScope(ScopeKind.SHARED_SPEND, id, !sharedSpends.hasCleanupFault && code != VaultFailureCode.STORAGE, deliver)
-                                    },
-                                )
-                            },
-                            { failure ->
-                                val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
-                                result.success(mapOf(
-                                    "version" to 1, "kind" to "sharedSpend", "id" to id,
-                                    "phase" to "error", "result" to mapOf("code" to code.name.lowercase(java.util.Locale.ROOT)),
-                                ))
-                            },
-                        ) }
-                    }
-                    "acknowledgeSigningScanHidden" -> {
-                        val source = call.arguments as? Map<*, *>
-                        val id = source?.takeIf {
-                            it.keys == setOf("version", "id") || it.keys == setOf("version", "id", "handle")
-                        }?.let { VaultReviewScanRequest.parse(mapOf("version" to it["version"], "id" to it["id"])) }
-                        val rawHandle = source?.get("handle")
-                        val handle = rawHandle as? String
-                        if (id == null || (rawHandle != null && (handle == null ||
-                                !CameraFramePolicy.isValidHandle(handle) || !sharedSpends.ownsUnifiedSpend(id, handle)))) {
-                            result.error("invalid_argument", "Invalid hidden acknowledgement.", null)
-                        }
-                        else if (!sharedSpends.acknowledgeCaptureHidden(id) { reviewed -> reviewed.fold(
-                            result::success,
-                            { failure ->
-                                val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
-                                result.error(vaultChannelCode(code),
-                                    vaultChannelMessage(code, "The signing request did not complete."), null)
-                            },
-                        ) }) {
-                            result.success(mapOf(
-                                "version" to 1, "kind" to "sharedSpend", "id" to id,
-                                "phase" to "error", "result" to mapOf("code" to "cancelled"),
-                            ))
-                        }
-                    }
                     "sharedSpendResponseFrame" -> {
                         val source = call.arguments as? Map<*, *>
                         val id = source?.takeIf { it.keys == setOf("version", "id", "displayId", "index") }
@@ -1835,164 +1715,7 @@ open class MainActivity : FlutterActivity() {
                             }) { reply -> deliverRoundResponseFrame(id, displayId, reply, result) }
                             return@setMethodCallHandler
                         }
-                        val frame = if (id != null && displayId != null && index != null &&
-                            CameraFramePolicy.isValidHandle(displayId)) sharedSpends.frame(id, displayId, index) else null
-                        if (frame == null) result.error("invalid_argument", "Invalid response frame.", null)
-                        else result.success(mapOf(
-                            "version" to 1, "id" to id, "displayId" to displayId,
-                            "index" to frame.index, "count" to frame.count,
-                            "size" to frame.size, "modules" to frame.modules,
-                        ))
-                    }
-                    "cancelSigningScan" -> {
-                        val source = call.arguments as? Map<*, *>
-                        val id = source?.takeIf {
-                            it.keys == setOf("version", "id") || it.keys == setOf("version", "id", "handle")
-                        }?.let { VaultReviewScanRequest.parse(mapOf("version" to it["version"], "id" to it["id"])) }
-                        val rawHandle = source?.get("handle")
-                        val handle = rawHandle as? String
-                        if (id == null || (rawHandle != null && (handle == null ||
-                                !CameraFramePolicy.isValidHandle(handle) || !sharedSpends.ownsUnifiedSpend(id, handle)))) {
-                            result.error("invalid_argument", "Invalid signing cancellation.", null)
-                        }
-                        else {
-                            val ownedDisplay = sharedSpends.displayId(id)
-                            val cancelled = sharedSpends.cancel(id)
-                            if (cancelled && ownedDisplay != null && sharedDisplayId == ownedDisplay) {
-                                qrPresentation.revoke(ownedDisplay)
-                                sharedDisplayId = null
-                            }
-                            result.success(mapOf("version" to 1, "id" to id, "status" to if (cancelled) "revoked" else "absent"))
-                        }
-                    }
-                    "acknowledgeSharedSpendHidden" -> {
-                        val source = call.arguments as? Map<*, *>
-                        val id = source?.takeIf { it.keys == setOf("version", "id", "displayId") }
-                            ?.let { VaultReviewScanRequest.parse(mapOf("version" to it["version"], "id" to it["id"])) }
-                        val rawDisplay = source?.get("displayId")
-                        val displayId = rawDisplay as? String
-                        val validDisplay = rawDisplay == null ||
-                            (displayId != null && CameraFramePolicy.isValidHandle(displayId))
-                        if (id == null || !validDisplay) result.error("invalid_argument", "Invalid signing closure.", null)
-                        else if (!sharedSpends.matchesDisplay(id, displayId)) result.success(
-                            mapOf("version" to 1, "id" to id, "status" to "absent")
-                        )
-                        else {
-                            val accepted = sharedSpends.acknowledgeHidden(id, displayId) { cleanup ->
-                                if (cleanup.isFailure) finishScope(ScopeKind.SHARED_SPEND, id, false) {
-                                    result.error("vault_storage", "Signing closure was not confirmed.", null)
-                                } else finishScope(ScopeKind.SHARED_SPEND, id, true) {
-                                    result.success(mapOf("version" to 1, "id" to id, "status" to if (cleanup.getOrThrow()) "closed" else "absent"))
-                                }
-                            }
-                            check(accepted)
-                            if (accepted && displayId != null && sharedDisplayId == displayId) {
-                                qrPresentation.revoke(displayId)
-                                sharedDisplayId = null
-                            }
-                        }
-                    }
-                    "startVaultMultipleRecipientReviewScan" -> {
-                        val id = VaultReviewScanRequest.parse(call.arguments)
-                        when {
-                            id == null -> result.error("invalid_argument", "Invalid multiple-recipient review scan.", null)
-                            !isForeground -> result.error("vault_inactive", "Review scan is unavailable now.", null)
-                            custodyFault -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-                            custodyBusy || cameraAdmissions.hasOwner -> result.error("vault_busy", "Review scan is unavailable now.", null)
-                            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ->
-                                result.error("vault_camera_permission", "Camera permission is required.", null)
-                            else -> startReviewScan(id, result, VaultReviewProfile.MULTIPLE_RECIPIENT_V1)
-                        }
-                    }
-                    "startVaultIndependentTransactionBatchReviewScan" -> {
-                        val id = VaultReviewScanRequest.parse(call.arguments)
-                        when {
-                            id == null -> result.error("invalid_argument", "Invalid independent batch review scan.", null)
-                            !isForeground -> result.error("vault_inactive", "Review scan is unavailable now.", null)
-                            custodyFault -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-                            custodyBusy || cameraAdmissions.hasOwner -> result.error("vault_busy", "Review scan is unavailable now.", null)
-                            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ->
-                                result.error("vault_camera_permission", "Camera permission is required.", null)
-                            else -> startReviewScan(id, result, VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1)
-                        }
-                    }
-                    "approveVaultReview" -> {
-                        val approval = reviewScans.parseTransactionApproval(call.arguments)
-                        if (approval == null) result.error("invalid_argument", "Invalid review approval.", null)
-                        else reviewScans.approve(approval) { completion ->
-                            completion.fold({ display ->
-                                val lifetime = reviewScans.responseLifetime(approval.id)?.channelValue(SystemClock.elapsedRealtime())
-                                if (lifetime == null) {
-                                    reviewScans.cancel(approval.id)
-                                    result.error("vault_expired", "Signed response is unavailable. Scan a new request.", null)
-                                } else {
-                                    responseDisplayId = approval.id
-                                    result.success(mapOf("version" to 1, "id" to approval.id, "display" to display, "lifetime" to lifetime))
-                                }
-                            }, { failure ->
-                                val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
-                                result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Signing did not complete. Scan a new request.", null)
-                            })
-                        }
-                    }
-                    "approveVaultIndependentTransactionBatchReview" -> {
-                        val approval = VaultReviewApproval.parse(
-                            call.arguments,
-                            VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1,
-                        )
-                        if (approval == null) result.error("invalid_argument", "Invalid batch review approval.", null)
-                        else reviewScans.approve(approval) { completion ->
-                            completion.fold({ display ->
-                                val lifetime = reviewScans.responseLifetime(approval.id)?.channelValue(SystemClock.elapsedRealtime())
-                                if (lifetime == null) {
-                                    reviewScans.cancel(approval.id)
-                                    result.error("vault_expired", "Signed response is unavailable. Scan a new request.", null)
-                                } else {
-                                    responseDisplayId = approval.id
-                                    result.success(mapOf("version" to 1, "id" to approval.id, "display" to display, "lifetime" to lifetime))
-                                }
-                            }, { failure ->
-                                val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
-                                result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Signing did not complete. Scan a new request.", null)
-                            })
-                        }
-                    }
-                    "cancelVaultReviewScan" -> {
-                        val id = VaultReviewScanRequest.parse(call.arguments)
-                        if (id == null) result.error("invalid_argument", "Invalid review cancellation.", null)
-                        else {
-                            qrPresentation.revoke(id)
-                            if (responseDisplayId == id) responseDisplayId = null
-                            result.success(mapOf("version" to 1, "status" to if (reviewScans.cancel(id)) "revoked" else "absent"))
-                        }
-                    }
-                    "acknowledgeVaultReviewScanHidden" -> {
-                        val id = VaultReviewScanRequest.parse(call.arguments)
-                        if (id == null) result.error("invalid_argument", "Invalid hidden acknowledgement.", null)
-                        else {
-                            qrPresentation.revoke(id)
-                            if (responseDisplayId == id) responseDisplayId = null
-                            reviewScans.acknowledgeHidden(id) { cleanup ->
-                            if (cleanup.isFailure) {
-                                val code = (cleanup.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.STORAGE
-                                finishScope(ScopeKind.REVIEW, id, false) {
-                                    result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Private review closure was not confirmed.", null)
-                                }
-                            }
-                            else {
-                                if (reviewPrivacyId == id) {
-                                    reviewPrivacyId = null
-                                    if (addressPrivacyId == null) {
-                                        reviewPrivacyCover?.let { (it.parent as? ViewGroup)?.removeView(it) }
-                                        reviewPrivacyCover = null
-                                    }
-                                }
-                                finishScope(ScopeKind.REVIEW, id, true) {
-                                    result.success(mapOf("version" to 1, "status" to if (cleanup.getOrThrow()) "closed" else "absent"))
-                                }
-                            }
-                            }
-                        }
+                        result.error("invalid_argument", "Invalid response frame.", null)
                     }
                     "revealAccount" -> {
                         val id = AccountReveal.parse(call.arguments)
@@ -2188,7 +1911,7 @@ open class MainActivity : FlutterActivity() {
                             request == null -> result.error("invalid_argument", "Invalid QR presentation request.", null)
                             !isForeground -> result.error("vault_inactive", "QR presentation is unavailable now.", null)
                             !qrPresentation.begin(request.first, request.second, accountDisplayId) { id ->
-                                id == accountDisplayId || id == responseDisplayId || id == sharedDisplayId
+                                id == accountDisplayId || id == sharedDisplayId
                             } -> result.error("vault_unavailable", "QR presentation has no current native owner.", null)
                             else -> result.success(mapOf("version" to 1, "id" to request.first, "status" to "active"))
                         }
@@ -2522,8 +2245,7 @@ open class MainActivity : FlutterActivity() {
             walletFlow?.close()
         }
         qrPresentation.revokeAll()
-        val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || passphraseOverlay != null || phraseStarting || phraseFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
-        reviewScans.interrupt()
+        val ownedReview = sharedSpends.hasOwner || sharedSpends.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || passphraseOverlay != null || phraseStarting || phraseFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
         interruptScanOwners()
         accountDisplayId?.let { id ->
             coverAccountDisplay()
@@ -2548,8 +2270,7 @@ open class MainActivity : FlutterActivity() {
             walletFlow?.close()
         }
         qrPresentation.revokeAll()
-        val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || passphraseOverlay != null || phraseStarting || phraseFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
-        reviewScans.interrupt()
+        val ownedReview = sharedSpends.hasOwner || sharedSpends.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || passphraseOverlay != null || phraseStarting || phraseFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
         interruptScanOwners()
         if (accountDisplayId != null) coverAccountDisplay()
         recoveryOverlay?.interrupt()
@@ -2596,7 +2317,6 @@ open class MainActivity : FlutterActivity() {
         if (!isChangingConfigurations) pendingSetupInterruption = null
         phraseOverlay?.interrupt()
         passphraseOverlay?.close()
-        reviewScans.interrupt()
         interruptScanOwners()
         nativeVault.stop()
         cameraPermission.destroy()
@@ -2653,7 +2373,7 @@ open class MainActivity : FlutterActivity() {
                     (qrPreferenceRequestId != null && qrPreferenceRequestId != id) ||
                     cameraAdmissions.hasOwner || nativeVault.isBusy || recoveryOverlay != null ||
                     phraseOverlay != null || passphraseOverlay != null || accountDisplayId != null ||
-                    sharedDisplayId != null || responseDisplayId != null) {
+                    sharedDisplayId != null) {
                     result.error("qr_preference_unavailable", "The QR setting is unavailable now.", null)
                 } else {
                     qrPreferenceRequestId = id
@@ -2823,8 +2543,8 @@ open class MainActivity : FlutterActivity() {
         if (currentCapture !== record || record.source.admission !== physical || physical.viewId != viewId ||
             scope.captureRootGeneration != record.source.rootGeneration || scope.id != record.source.id || !scope.owner.isCurrent ||
             cameraAdmissions.recordFor(physical) !== record || !isForeground || custodyUnavailable ||
-            reviewScans.hasCleanupFault || sharedSpends.hasCleanupFault || unifiedScans.hasCleanupFault || addressScans.hasCleanupFault ||
-            reviewPrivacyId != null || unifiedPrivacyId != null || addressPrivacyId != null ||
+            sharedSpends.hasCleanupFault || unifiedScans.hasCleanupFault || addressScans.hasCleanupFault ||
+            unifiedPrivacyId != null || addressPrivacyId != null ||
             reviewPrivacyCover != null || accountPrivacyCover != null || walletEntryPrivacyCover != null) return null
         val consumer = cameraAdmissions.currentConsumer(physical) ?: return null
         if (consumer.token != physical.token || consumer.viewId != viewId || consumer.generation != physical.generation) return null
@@ -2854,7 +2574,6 @@ open class MainActivity : FlutterActivity() {
             CameraPurpose.UNIFIED -> unifiedScans.cameraFailure(admission.handle, reason)
             CameraPurpose.SHARED_SPEND -> sharedSpends.cancelHandle(admission.handle)
             CameraPurpose.RECEIVE_ADDRESS -> addressScans.cancelHandle(admission.handle)
-            CameraPurpose.REQUEST_REVIEW -> reviewScans.cancelHandle(admission.handle)
         }
     }
 
@@ -2936,7 +2655,6 @@ open class MainActivity : FlutterActivity() {
         CameraPurpose.UNIFIED -> unifiedScans.cameraLifetime(admission.handle)
         CameraPurpose.SHARED_SPEND -> sharedSpends.cameraLifetime(admission.handle)
         CameraPurpose.RECEIVE_ADDRESS -> addressScans.cameraLifetime(admission.handle)
-        CameraPurpose.REQUEST_REVIEW -> reviewScans.cameraLifetime(admission.handle)
     }
 
     internal fun acceptUnifiedCamera(admission: CameraAdmission, bytes: ByteArray): Boolean = rustAdmission.transition {
@@ -2960,15 +2678,14 @@ open class MainActivity : FlutterActivity() {
             sharedSpends.rejectResourceLimit(admission.handle)
 
     private fun cameraAllowed(handle: String): Boolean =
-        isForeground && !custodyUnavailable && !reviewScans.hasCleanupFault && !sharedSpends.hasCleanupFault && reviewPrivacyId == null &&
+        isForeground && !custodyUnavailable && !sharedSpends.hasCleanupFault &&
             !unifiedScans.hasCleanupFault && unifiedPrivacyId == null && (!unifiedScans.hasOwner || unifiedScans.allowsCamera(handle)) &&
             !addressScans.hasCleanupFault && addressPrivacyId == null &&
-            (!reviewScans.hasOwner || reviewScans.allowsCamera(handle)) &&
             (!sharedSpends.hasOwner || sharedSpends.allowsCamera(handle)) &&
             (!addressScans.hasOwner || addressScans.allowsCamera(handle))
 
     internal fun dispatchCameraFrame(admission: CameraAdmission, payload: ByteArray): ByteArray? {
-        if (admission.purpose !in setOf(CameraPurpose.REQUEST_REVIEW, CameraPurpose.SHARED_SPEND) ||
+        if (admission.purpose != CameraPurpose.SHARED_SPEND ||
             payload.size > MAX_NATIVE_BYTES || !isCameraActive(admission)) return null
         if (admission.purpose == CameraPurpose.SHARED_SPEND) {
             val progress = rustAdmission.transition {
@@ -2989,35 +2706,7 @@ open class MainActivity : FlutterActivity() {
                     .toString().encodeToByteArray() },
             )
         }
-        val owner = nativeScope?.owner ?: return null
-        val use = runCatching { owner.acquireUse() }.getOrNull() ?: return null
-        val ticket = rustAdmission.ticket()
-        val response = try {
-            use.use { rustAdmission.dispatch(ticket) {
-                if (!isCameraActive(admission)) return@dispatch null
-                NativeBridge.call(payload).takeIf { it.size <= MAX_CAMERA_RESULT_BYTES }
-                    ?: CAMERA_NATIVE_ERROR
-            } }
-        } catch (_: Throwable) { CAMERA_NATIVE_ERROR }
-        return response?.takeIf { rustAdmission.isCurrent(ticket) && isCameraActive(admission) }
-    }
-
-    internal fun completeCamera(admission: CameraAdmission, response: ByteArray): Boolean = rustAdmission.transition {
-        if (admission.purpose != CameraPurpose.REQUEST_REVIEW || !isForeground || !cameraAdmissions.isActive(admission)) false
-        else if (reviewScans.hasOwner) {
-            val value = response.takeIf { it.size <= MAX_CAMERA_RESULT_BYTES }?.decodeJsonOrNull()
-            val fields = value?.keys()?.asSequence()?.associateWith { key ->
-                val item = value.get(key)
-                if (key == "review" && item is JSONObject) item.keys().asSequence().associateWith { item.get(it) } else item
-            }
-            val profile = reviewScans.profileForHandle(admission.handle)
-            val binding = if (profile == null) null else fields?.let {
-                VaultReviewBinding.fromCompleted(it, admission.handle, profile)
-            }
-            if (binding == null) { reviewScans.cancelHandle(admission.handle); false }
-            else reviewScans.completeReview(admission.handle, binding) { cameraAdmissions.completeIntake(admission) }
-        }
-        else cameraAllowed(admission.handle) && cameraAdmissions.completeIntake(admission)
+        return null
     }
 
     internal fun acceptAddressCamera(admission: CameraAdmission, text: String): Boolean = rustAdmission.transition {
@@ -3051,7 +2740,6 @@ open class MainActivity : FlutterActivity() {
 
     internal fun cancelCamera(admission: CameraAdmission) {
         if (!isCameraActive(admission)) return
-        if (reviewScans.ownsHandle(admission.handle)) { reviewScans.cancelHandle(admission.handle); return }
         if (sharedSpends.cancelHandle(admission.handle)) return
         if (addressScans.ownsHandle(admission.handle)) { addressScans.cancelHandle(admission.handle); return }
         runCatching {
@@ -3069,7 +2757,6 @@ open class MainActivity : FlutterActivity() {
     internal fun releaseCamera(admission: CameraAdmission) {
         if (cameraAdmissions.release(admission)) {
             frozenPreview.cameraDisposed(admission)
-            if (reviewScans.ownsHandle(admission.handle)) reviewScans.cancelHandle(admission.handle)
             if (admission.purpose == CameraPurpose.SHARED_SPEND) sharedSpends.cancelHandle(admission.handle)
             if (addressScans.ownsHandle(admission.handle)) addressScans.cancelHandle(admission.handle)
         }
@@ -3080,10 +2767,6 @@ open class MainActivity : FlutterActivity() {
         val responseJson = response.decodeJsonOrNull() ?: return
         if (!responseJson.optBoolean("ok", false)) return
         when (requestJson.optString("op")) {
-            "scanbegin" -> {
-                val handle = responseJson.optString("handle")
-                cameraAdmissions.beginScan(handle, CameraPurpose.REQUEST_REVIEW)
-            }
             "cancel" -> {
                 val handle = requestJson.optString("handle")
                 cameraAdmissions.clearHandle(handle)?.invoke()

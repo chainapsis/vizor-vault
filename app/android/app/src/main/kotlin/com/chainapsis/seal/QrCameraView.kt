@@ -455,7 +455,6 @@ internal class QrCameraView(
             parsed.optString("status") == "preflightComplete" &&
                 localAdmission.purpose == CameraPurpose.SHARED_SPEND ->
                 deliverSharedPreflight(localAdmission, response)
-            parsed.optJSONObject("review") != null -> deliverFinal(localAdmission, response)
             else -> fatal("camera_native")
         }
     }
@@ -464,8 +463,6 @@ internal class QrCameraView(
         postFrame(CameraDeliveryKind.NATIVE_ERROR, admission, bytes = response)
     private fun deliverProgress(admission: CameraAdmission, response: ByteArray) =
         postFrame(CameraDeliveryKind.PROGRESS, admission, bytes = response)
-    private fun deliverFinal(admission: CameraAdmission, response: ByteArray) =
-        postFrame(CameraDeliveryKind.FINAL, admission, bytes = response)
     private fun deliverSharedPreflight(admission: CameraAdmission, response: ByteArray) =
         postFrame(CameraDeliveryKind.PREFLIGHT, admission, bytes = response)
 
@@ -500,13 +497,6 @@ internal class QrCameraView(
                 }
             }
             CameraDeliveryKind.PROGRESS -> emitResult(delivery.bytes!!)
-            CameraDeliveryKind.FINAL -> {
-                if (!activity.completeCamera(admission, delivery.bytes!!)) { analyzing.set(false); return }
-                val bytes = delivery.takeBytes() ?: return
-                captureRecord?.close { outcome ->
-                    try { if (outcome.isSuccess) emitResult(bytes) } finally { bytes.fill(0) }
-                }
-            }
             CameraDeliveryKind.NATIVE_ERROR -> { activity.cancelCamera(admission); closeLocalCamera(); emitResult(delivery.bytes!!) }
             CameraDeliveryKind.PREFLIGHT -> {
                 if (!activity.acceptSharedSpendPreflight(admission)) { analyzing.set(false); return }
@@ -714,7 +704,7 @@ private class CaptureOpenedObserver(actor: QrCameraView) : Observer<CameraState>
     }
 }
 
-internal enum class CameraDeliveryKind { UNIFIED, UNSUPPORTED, ADDRESS, PROGRESS, FINAL, NATIVE_ERROR, PREFLIGHT, FATAL }
+internal enum class CameraDeliveryKind { UNIFIED, UNSUPPORTED, ADDRESS, PROGRESS, NATIVE_ERROR, PREFLIGHT, FATAL }
 internal class CameraDelivery(val kind: CameraDeliveryKind, val admission: CameraAdmission,
     var bytes: ByteArray? = null, val text: String? = null, val error: String? = null) {
     fun takeBytes(): ByteArray? = bytes.also { bytes = null }

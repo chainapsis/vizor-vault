@@ -916,6 +916,34 @@ internal class AndroidSigningRoundAdapter(
 }
 
 /** Closed public schema; private openings stay inside the Rust owner. */
+private fun validateShieldedInputAddressSource(input: Map<*, *>): Boolean =
+    input["address_source"] in setOf("standard", "one_time", "refund") &&
+        (input["address_source"] == "standard" ||
+            (input["pool"] == "ironwood" && input["authorization"] == "required"))
+
+private fun validateOpaqueZeroOutputs(value: Any?): Boolean {
+    val outputs = value as? List<*> ?: return false
+    if (outputs.size > 2) return false
+    var previousPool = -1
+    for (raw in outputs) {
+        val item = raw as? Map<*, *> ?: return false
+        if (item.keys != setOf("pool", "count")) return false
+        val pool = when (item["pool"]) {
+            "orchard" -> 0
+            "ironwood" -> 1
+            else -> return false
+        }
+        val count = when (val count = item["count"]) {
+            is Int -> count.toLong()
+            is Long -> count
+            else -> return false
+        }
+        if (pool <= previousPool || count !in 1..0xffff_ffffL) return false
+        previousPool = pool
+    }
+    return true
+}
+
 internal fun validSigningRoundReview(
     root: Map<String, Any?>,
     expectedBinding: String,

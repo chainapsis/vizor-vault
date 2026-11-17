@@ -1,6 +1,6 @@
 package com.chainapsis.seal
 
-internal enum class CameraPurpose { REQUEST_REVIEW, RECEIVE_ADDRESS, SHARED_SPEND, UNIFIED }
+internal enum class CameraPurpose { RECEIVE_ADDRESS, SHARED_SPEND, UNIFIED }
 
 internal data class CameraAdmission(
     val token: Long,
@@ -30,7 +30,7 @@ internal class CameraAdmissionRegistry {
     private var generation = 0L
     private var nextToken = 1L
     private var scanHandle: String? = null
-    private var purpose = CameraPurpose.REQUEST_REVIEW
+    private var purpose = CameraPurpose.UNIFIED
     private var entry: Entry? = null
 
     val hasOwner: Boolean get() = synchronized(lock) { scanHandle != null || entry != null }
