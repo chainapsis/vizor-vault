@@ -336,6 +336,13 @@ cargo run --locked --offline -p vault-test-host \
   <workspace-source> <fresh-destination>
 ```
 
+The current pass no longer invokes the retired flat mobile DTO exporter or
+publishes `fixtures/native-vault/native-review.json`, `response-display.cbor`
+or `response-display.json`. `derived-wire-fixture-extension.json` explicitly
+lists those retired DTO files; frozen historical copies and publication pins
+remain unchanged. Current round app fixtures are produced by
+`package_signing_round_app_e2e` in the same coordinated pass.
+
 The destination must not exist. `protocol-v1-manifest.json` records schema
 `vizor.vault-protocol-fixtures.v1`, the SDK namespace, all seven typed UR
 names, every emitted family, and the byte length and SHA-256 digest of every

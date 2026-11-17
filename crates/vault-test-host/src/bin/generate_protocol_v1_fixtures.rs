@@ -112,7 +112,7 @@ fn main() -> Result<()> {
             &stage.join("fixtures/companion-account/vectors.json"),
         )?;
         stage_runtime_inputs(&source_root, &stage)?;
-        stage_derived_wire_fixtures(&source_root, &stage)?;
+        stage_derived_wire_fixtures(&stage)?;
         write_root_manifest(&stage)?;
         publish_without_replacement(&stage, &destination)
     })();
@@ -251,7 +251,7 @@ fn extend_binding_vectors(source: &Path, base: &Path, stage: &Path) -> Result<()
         );
     }
     let repaired_negative_paths = public_wire_inputs::stage_ordinary_negative_vectors(stage)?;
-    stage_derived_wire_fixtures(source, stage)?;
+    stage_derived_wire_fixtures(stage)?;
     fs::write(
         stage.join("binding-vector-extension.json"),
         serde_json::to_vec_pretty(&json!({
@@ -270,7 +270,7 @@ fn extend_binding_vectors(source: &Path, base: &Path, stage: &Path) -> Result<()
 
 /// Publish the live readers' derived copies from the same frozen producer data.
 /// This must not build another PCZT, proof or signature.
-fn stage_derived_wire_fixtures(source: &Path, stage: &Path) -> Result<()> {
+fn stage_derived_wire_fixtures(stage: &Path) -> Result<()> {
     let source_parts = stage.join("runtime-inputs/source-part-boundary");
     let mut copied = Vec::new();
     for name in [
@@ -304,34 +304,7 @@ fn stage_derived_wire_fixtures(source: &Path, stage: &Path) -> Result<()> {
         )?,
     )?;
     copied.push(format!("{NATIVE_VAULT}/receive-addresses.json"));
-    let status = Command::new("cargo")
-        .current_dir(source)
-        .env("VAULT_DERIVED_FIXTURE_ROOT", stage)
-        .args([
-            "test",
-            "--locked",
-            "--offline",
-            "-p",
-            "vault-mobile",
-            "--lib",
-            "derived_wire_fixtures::export_native_vault_derived_fixtures",
-            "--",
-            "--exact",
-            "--ignored",
-            "--test-threads=1",
-        ])
-        .stdin(Stdio::null())
-        .status()
-        .context("run native derived fixture DTO producer")?;
-    ensure!(status.success(), "native derived fixture producer failed");
     let mut files = Vec::new();
-    for name in [
-        "native-review.json",
-        "response-display.cbor",
-        "response-display.json",
-    ] {
-        copied.push(format!("{NATIVE_VAULT}/{name}"));
-    }
     for relative in copied {
         let bytes = fs::read(stage.join(&relative))?;
         files.push(json!({"path":relative,"bytes":bytes.len(),"sha256":hex::encode(Sha256::digest(bytes))}));
@@ -342,7 +315,7 @@ fn stage_derived_wire_fixtures(source: &Path, stage: &Path) -> Result<()> {
             "syntheticOnly":true,"newPcztProofOrSignatureProduced":false,
             "sourcePartProducer":"runtime-inputs/source-part-boundary",
             "nativeRequestQrProducer":"runtime-inputs/request-qr/frames.json",
-            "nativeDtoProducer":"derived_wire_fixtures::export_native_vault_derived_fixtures",
+            "retiredNativeDtoFiles":["native-review.json","response-display.cbor","response-display.json"],
             "files":files,
         }))?,
     )?;
@@ -723,4 +696,74 @@ fn absolute(path: PathBuf) -> Result<PathBuf> {
 fn existing_absolute(path: PathBuf) -> Result<PathBuf> {
     let path = absolute(path)?;
     fs::canonicalize(&path).with_context(|| format!("resolve {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn derived_publication_does_not_require_a_retired_native_dto_exporter() {
+        let stage = tempfile::tempdir().unwrap();
+        let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for name in [
+            "at-source-limit/frames.json",
+            "expected-review-oracle.json",
+            "manifest.json",
+            "over-source-limit/frames.json",
+            "recovery-request/frames.json",
+            "request.cbor",
+        ] {
+            let destination = stage
+                .path()
+                .join("runtime-inputs/source-part-boundary")
+                .join(name);
+            fs::create_dir_all(destination.parent().unwrap()).unwrap();
+            fs::copy(
+                workspace.join("fixtures/source-part-boundary").join(name),
+                destination,
+            )
+            .unwrap();
+        }
+        let native = stage.path().join(NATIVE_VAULT);
+        fs::create_dir_all(&native).unwrap();
+        for name in ["account-export.cbor", "review.json"] {
+            fs::copy(workspace.join(NATIVE_VAULT).join(name), native.join(name)).unwrap();
+        }
+        fs::create_dir_all(stage.path().join("runtime-inputs/request-qr")).unwrap();
+        fs::copy(
+            workspace.join(NATIVE_VAULT).join("request-frames.json"),
+            stage.path().join("runtime-inputs/request-qr/frames.json"),
+        )
+        .unwrap();
+        stage_derived_wire_fixtures(stage.path()).unwrap();
+        let extension: serde_json::Value = serde_json::from_slice(
+            &fs::read(stage.path().join("derived-wire-fixture-extension.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(extension.get("nativeDtoProducer").is_none());
+        assert_eq!(
+            extension["retiredNativeDtoFiles"],
+            json!([
+                "native-review.json",
+                "response-display.cbor",
+                "response-display.json",
+            ])
+        );
+        let files = extension["files"].as_array().unwrap();
+        assert_eq!(files.len(), 8);
+        for entry in files {
+            let path = entry["path"].as_str().unwrap();
+            let bytes = fs::read(stage.path().join(path)).unwrap();
+            assert_eq!(entry["bytes"], bytes.len());
+            assert_eq!(entry["sha256"], hex::encode(Sha256::digest(bytes)));
+        }
+        for name in [
+            "native-review.json",
+            "response-display.cbor",
+            "response-display.json",
+        ] {
+            assert!(!native.join(name).exists());
+        }
+    }
 }

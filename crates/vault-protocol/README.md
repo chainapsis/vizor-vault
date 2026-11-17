@@ -23,5 +23,7 @@ bounded vendor-header helper; they have no numeric wire-version fallback.
 
 Public fixtures are generated through the host-only coordinated
 `generate_protocol_v1_fixtures` entrypoint. Production builds exclude host fixture
-constructors and test authorization. Native bridge/MethodChannel versions and
+constructors and test authorization. The current pass omits the three retired
+flat mobile DTO outputs; frozen historical fixture bytes remain unchanged.
+Native bridge/MethodChannel versions and
 consensus transaction versions are separate from this QR contract.
