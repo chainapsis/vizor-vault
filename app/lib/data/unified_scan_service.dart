@@ -21,6 +21,7 @@ const _stableUnifiedFailureCodes = {
   'resource_limit',
   'unsupported_address',
   'consensus_branch_expiry',
+  'unsupported_qr',
   'unsupported_request',
   'unsupported_version',
   'round_continuation_unavailable',

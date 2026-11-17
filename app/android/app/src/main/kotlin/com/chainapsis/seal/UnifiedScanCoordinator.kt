@@ -122,8 +122,15 @@ internal class AndroidUnifiedScanCoordinator(
             live(current)
             if (bytes.size > CameraFramePolicy.MAX_FRAGMENT_BYTES) { retire(current, VaultFailureCode.RESOURCE_LIMIT); return true }
             val ascii = bytes.size >= 4 && bytes.all { it.toInt() in 0..127 }
-            val ur = ascii && bytes.toString(Charsets.US_ASCII).startsWith("ur:")
+            val text = if (ascii) bytes.toString(Charsets.US_ASCII) else null
+            val ur = text?.startsWith("ur:") == true
             val messageType = if (ur) VaultUrMessageType.fromNative(native.messageType(bytes)) else null
+            val header = text?.substringBefore('/')?.lowercase(Locale.ROOT)
+            if (header == "ur:vv-sign-request" || header == "ur:vv-batch-request" ||
+                messageType == VaultUrMessageType.SIGN_REQUEST || messageType == VaultUrMessageType.BATCH_REQUEST) {
+                retire(current, VaultFailureCode.UNSUPPORTED_REQUEST, terminalCode = "unsupported_qr")
+                return true
+            }
             if (messageType == VaultUrMessageType.UNSUPPORTED_PROTOCOL) {
                 retire(current, VaultFailureCode.UNSUPPORTED_VERSION)
                 return true
@@ -326,7 +333,7 @@ internal class AndroidUnifiedScanCoordinator(
     fun unsupported(handle: String) { operation?.takeIf { it.key.handle == handle && it.phase == Phase.SCANNING }?.let { guidance(it, "unsupported_qr" to null) } }
     fun unpublished(id: String) { operation?.takeIf { it.key.id == id }?.let { it.unpublished = true; retire(it, VaultFailureCode.CANCELLED) } }
 
-    private fun retire(current: Operation, reason: VaultFailureCode) {
+    private fun retire(current: Operation, reason: VaultFailureCode, terminalCode: String? = null) {
         if (operation !== current) return
         if (reason == VaultFailureCode.STORAGE) fault = true
         if (current.phase != Phase.CLOSING) {
@@ -334,7 +341,7 @@ internal class AndroidUnifiedScanCoordinator(
             runCatching { endKeepAwake(current.key.id) }.onFailure { fault = true }
             if (!current.transferRunning) { current.frame?.fill(0); current.frame = null }
             runCatching { revoke(current.key.id) }.onFailure { fault = true }
-            if (reason != VaultFailureCode.CANCELLED) runCatching { emit(current, "error", mapOf("code" to reason.name.lowercase(Locale.ROOT))) }
+            if (reason != VaultFailureCode.CANCELLED) runCatching { emit(current, "error", mapOf("code" to (terminalCode ?: reason.name.lowercase(Locale.ROOT)))) }
         }
         current.capture = current.capture ?: captureForSource(current.key.id, current.key.handle, current.key.generation)
         current.capture?.let { capture ->

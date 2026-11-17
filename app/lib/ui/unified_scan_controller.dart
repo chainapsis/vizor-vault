@@ -165,6 +165,7 @@ final class UnifiedScanController extends ChangeNotifier {
     'resource_limit',
     'unsupported_address',
     'consensus_branch_expiry',
+    'unsupported_qr',
     'unsupported_request',
     'unsupported_version',
     'one_time_address_verification_disabled',
@@ -1050,6 +1051,7 @@ final class UnifiedScanController extends ChangeNotifier {
     'round_continuation_unavailable' => const ControllerMessage(
       ControllerMessageCode.roundContinuationUnavailable,
     ),
+    'unsupported_qr' => unsupportedMessage,
     'unsupported_request' => const ControllerMessage(
       ControllerMessageCode.unsupportedRequest,
     ),

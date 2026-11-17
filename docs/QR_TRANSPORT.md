@@ -6,7 +6,8 @@ The vault signing route connects native request ownership, immutable review from
 
 The application admits only `vv-round-request` for signing. `vv-sign-request`
 and `vv-batch-request` are retired outer intake kinds: both platforms refuse
-these typed URs with the existing unsupported-request guidance before native
+these typed URs, in every ASCII letter case, with the existing
+`unifiedScanUnsupported` guidance (`unsupported_qr`) before native
 adoption, review, protected retrieval or signing. They have no alternate JSON,
 legacy scan, shared-spend owner or C/JNI signing entry point in the app.
 
