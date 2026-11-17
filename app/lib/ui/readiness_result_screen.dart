@@ -178,8 +178,10 @@ class ReadinessResultScreen extends StatelessWidget {
               attention: !available,
             ),
             const SizedBox(height: 40),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 if (available)
                   TextButton(

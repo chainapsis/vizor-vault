@@ -90,6 +90,39 @@ void main() {
       );
     }
   }
+  testWidgets(
+    'large text keeps readiness actions and status within the viewport',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 740);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final rig = RetirementRig()..empty();
+      addTearDown(rig.dispose);
+      await rig.app.refreshInventory();
+      await rig.app.begin();
+      rig.app.continueSetupIntroduction();
+      await rig.app.inspectProtection();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ReadinessResultScreen(
+            controller: rig.app,
+            setupMode: RecoveryMode.create,
+            onDetails: () {},
+            onOtherOptions: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('See details'));
+      await tester.pumpAndSettle();
+      expect(find.text('See details').hitTestable(), findsOneWidget);
+      expect(find.text('Check again').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets('a complete iOS profile stacks without shrinking or truncation', (
     tester,
   ) async {
