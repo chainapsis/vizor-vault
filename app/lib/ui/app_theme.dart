@@ -12,7 +12,6 @@ abstract final class AppColors {
   static const offlineAirplaneFill = Color(0xFFFD7E35);
   static const lightPrimary = Color(0xFF2E3232);
   static const connectionPhoneOutline = Color(0xFFA9ABAB);
-  static const qrTrack = Color(0xFFD5D6D6);
   static const recipientShieldedDark = Color(0xFFCF92A8);
   static const cautionInkDark = Color(0xFFE6C48F);
   static const cautionInkLight = Color(0xFF6B4A1F);
@@ -26,20 +25,7 @@ abstract final class AppColors {
   static const availableDark = Color(0xFF83D9AC);
   static const destructiveTrack = Color(0xFFF6ECF9);
   static const cameraBusyShade = Color(0xB3000000);
-  static const cameraSpinnerTrack = Color(0x66FFFFFF);
   static const sheetOutline = Color(0x26FFFFFF);
-  static const homeDialGroundGlow = Color(0xFF262B2B);
-  static const homeDialMajorTick = Color(0xFF8E9292);
-  static const homeDialOutline = Color(0xFF3A3F3F);
-  static const homeDialKnobGlow = Color(0xFF6A6F6F);
-  static const homeHeaderShade = Color(0xB3141818);
-  static const welcomeGround = Color(0xFF030303);
-  static const welcomeClearGround = Color(0x00030303);
-  static const welcomeScrim = Color(0xD9030303);
-  static const welcomeCaption = Color(0xFFE0E0E0);
-  static const welcomeRestoreOutline = Color(0x73EDE3CC);
-  static const welcomePrimary = Color(0xFFEDE3CC);
-  static const welcomePrimaryInk = Color(0xFF1E1A16);
 
   static const accent = Color(0xFFA83861);
   static const darkSeal = Color(0xFFD9718F);
@@ -321,7 +307,6 @@ extension AppThemeContext on BuildContext {
   Color get secondaryText => Theme.of(this).brightness == Brightness.dark
       ? AppColors.darkSecondary
       : AppColors.lightSecondary;
-  Color get insignificantZero => AppColors.lightControlOutline;
   Color get positiveMark => Theme.of(this).colorScheme.tertiary;
 
   /// Positive reading text on the selected theme's ground and card surfaces.

@@ -19,7 +19,6 @@ abstract final class VaultSizing {
   static const iconTarget = 48.0;
   static const icon = 24.0;
   static const contentWidth = 680.0;
-  static const compactWidth = 360.0;
 }
 
 abstract final class VaultToggleSizing {
