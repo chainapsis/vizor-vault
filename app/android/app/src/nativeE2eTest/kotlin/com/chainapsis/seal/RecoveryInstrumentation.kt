@@ -6556,6 +6556,27 @@ class RecoveryInstrumentation : Instrumentation() {
         return visit(root)
     }
 
+    private fun flutterOnOffNode(label: String): AccessibilityNodeInfo? {
+        val root = uiAutomation.rootInActiveWindow ?: return null
+        check(root.packageName?.toString() == targetContext.packageName) {
+            "Unexpected accessibility owner for on/off oracle: ${root.packageName}"
+        }
+        val descriptions = setOf(
+            "$label, On",
+            "On, $label",
+            "$label, Off",
+            "Off, $label",
+        )
+        fun visit(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            if (node.contentDescription?.toString() in descriptions) return node
+            repeat(node.childCount) {
+                node.getChild(it)?.let { child -> visit(child)?.let { found -> return found } }
+            }
+            return null
+        }
+        return visit(root)
+    }
+
     private fun flutterNode(id: FlutterControlRole, action: Boolean = false): AccessibilityNodeInfo? {
         val root = uiAutomation.rootInActiveWindow ?: return null
         check(root.packageName?.toString() == targetContext.packageName) {
@@ -8914,7 +8935,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun clickFlutterLabel(label: String) {
         stage = "Flutter public action: $label"
         repeat(40) {
-            var node = flutterNode(label)
+            var node = flutterNode(label) ?: flutterOnOffNode(label)
             while (node != null) {
                 if (node.isVisibleToUser && node.isEnabled && node.isClickable &&
                     node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
@@ -8942,9 +8963,9 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun awaitFlutterSemanticValue(label: String, expected: String) {
         await {
-            flutterNode(label)?.contentDescription?.toString()?.let { description ->
+            flutterOnOffNode(label)?.contentDescription?.toString()?.let { description ->
                 description == "$label, $expected" ||
-                    description.lineSequence().any { it == "$label, $expected" }
+                    description == "$expected, $label"
             } == true
         }
     }
