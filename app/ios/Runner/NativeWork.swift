@@ -1,5 +1,55 @@
 import Foundation
 
+/// The retained reset command owns exclusion through its worker and terminal
+/// reply. It cannot retain a scan handle or dispatch any retired flat command.
+final class IOSNativeResetWork {
+  final class Call {
+    let owner: IOSVaultStorageGate.Owner
+    let use: IOSVaultStorageGate.Use
+    fileprivate var interruption: Bool?
+    fileprivate var finishing = false
+    fileprivate init(owner: IOSVaultStorageGate.Owner, use: IOSVaultStorageGate.Use) {
+      self.owner = owner; self.use = use
+    }
+    var isCurrent: Bool { interruption == nil && !finishing && use.isCurrent }
+    var verifiedInterruption: Bool? { interruption }
+  }
+  private let gate: IOSVaultStorageGate
+  private var call: Call?
+  init(gate: IOSVaultStorageGate) { self.gate = gate }
+  deinit { call?.owner.abandon() }
+  var hasOwner: Bool { call != nil }
+
+  func reserve() throws -> Call {
+    precondition(Thread.isMainThread)
+    guard call == nil else { throw IOSVaultFailure.busy }
+    let owner = try gate.reserveOwner()
+    do {
+      let value = Call(owner: owner, use: try owner.acquireUse())
+      call = value
+      return value
+    } catch { owner.close(); throw error }
+  }
+
+  func interrupt(verified: Bool) {
+    precondition(Thread.isMainThread)
+    guard let call else { return }
+    if !verified { call.use.block() }
+    call.interruption = verified
+  }
+
+  func finish(_ value: Call, verified: Bool, reply: () -> Void) {
+    precondition(Thread.isMainThread)
+    guard call === value, !value.finishing else { return }
+    value.finishing = true
+    if !(value.interruption ?? verified) { value.use.block() }
+    reply()
+    // A lifecycle callback can reenter during the terminal reply.
+    if value.interruption == false { value.use.block() }
+    value.use.close(); value.owner.close(); call = nil
+  }
+}
+
 final class IOSCameraPermissionOwner {
   private final class Request {
     let owner: IOSVaultStorageGate.Owner

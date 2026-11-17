@@ -256,6 +256,7 @@ final class NativeBridge {
   private var multiWalletForegroundResumePending = false
   private var multiWalletCleanupFault = false
   private var storageGate: IOSVaultStorageGate { vault.storageGate }
+  private lazy var nativeReset = IOSNativeResetWork(gate: storageGate)
   private lazy var cameraPermission = IOSCameraPermissionOwner(gate: storageGate)
   private let recoveryAdmission = IOSRecoveryAdmission()
   private var recoveryPresenter: IOSRecoveryViewController?
@@ -1708,6 +1709,7 @@ final class NativeBridge {
     // Close the admission gate before waiting on the Rust queue. Native work
     // already queued for the old generation will be rejected before dispatch.
     lifecycleGate.didBecomeInactive()
+    interruptNativeReset()
     multiWalletForegroundResumePending = false
     let qrRevoked = qrPresentation?.revokeAll() == true
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
@@ -3110,6 +3112,39 @@ final class NativeBridge {
           }
         }
       }
+    case "nativeCall":
+      guard let payload = call.arguments as? FlutterStandardTypedData,
+            payload.data.count <= Self.maximumPayloadBytes,
+            let command = try? JSONSerialization.jsonObject(with: payload.data) as? [String: Any],
+            Set(command.keys) == ["op"], command["op"] as? String == "reset" else {
+        result(FlutterStandardTypedData(bytes: Data(#"{"ok":false,"error":"invalid_json"}"#.utf8)))
+        return
+      }
+      guard let ticket = lifecycleGate.ticketIfActive() else {
+        result(Self.inactiveFlutterError()); return
+      }
+      guard !storageGate.hasCleanupFault else {
+        result(Self.flutterError(code: "native_failure", message: "Native work is unavailable now.")); return
+      }
+      guard !nativeReset.hasOwner, !hasPrivatePresentation, !cameraAdmissions.hasOwner,
+            !cameraPermission.isPending, !storageGate.removalPending else {
+        result(Self.flutterError(code: "session_pending", message: "A native custody operation is pending.")); return
+      }
+      if custodyUnavailable {
+        recoveryPresenter?.close()
+        vault.cancel { cleanup in
+          guard self.lifecycleGate.isCurrent(ticket) else { result(Self.inactiveFlutterError()); return }
+          guard case .success = cleanup, !self.recoveryAdmission.hasFault,
+                !self.phraseAdmission.hasFault, !self.passphraseAdmission.hasFault else {
+            result(Self.flutterError(code: "native_failure", message: "Native custody cleanup could not be confirmed."))
+            return
+          }
+          result(FlutterStandardTypedData(bytes: Data(#"{"ok":true}"#.utf8)))
+        }
+        return
+      }
+      dispatchNativeReset(payload.data, ticket: ticket, result: result)
+
     case "probeCapabilities":
       guard call.arguments == nil || call.arguments is NSNull else {
         result(Self.flutterError(
@@ -3325,6 +3360,83 @@ final class NativeBridge {
       DispatchQueue.main.async {
         if case .failure(.storage) = outcome { use.block() }
         use.close(); owner.close(); completion(outcome)
+      }
+    }
+  }
+
+  private func resetNativeCommand() -> Bool {
+    #if DEBUG
+    if let testGenericReset { return testGenericReset() }
+    #endif
+    return IOSNativeOwner.reset()
+  }
+
+  private func interruptNativeReset() {
+    guard nativeReset.hasOwner else { return }
+    let verified = rustAdmission.transition { resetNativeCommand() }
+    nativeReset.interrupt(verified: verified)
+    if !verified { recoveryAdmission.latchFault() }
+  }
+
+  private func cleanupNativeReset(_ call: IOSNativeResetWork.Call) -> Bool {
+    if let verified = call.verifiedInterruption { return verified }
+    let verified = rustAdmission.transition { resetNativeCommand() }
+    nativeReset.interrupt(verified: verified)
+    if !verified { recoveryAdmission.latchFault() }
+    return verified
+  }
+
+  private func dispatchNativeReset(_ input: Data, ticket: IOSLifecycleGate.Ticket,
+                                   result: @escaping FlutterResult) {
+    let call: IOSNativeResetWork.Call
+    do { call = try nativeReset.reserve() }
+    catch {
+      result(Self.flutterError(code: storageGate.hasCleanupFault ? "native_failure" : "session_pending",
+        message: "A native operation is pending.")); return
+    }
+    let admissionTicket = rustAdmission.ticket()
+    rustQueue.async {
+      #if DEBUG
+      self.testBeforeGenericDispatch?()
+      #endif
+      var response: Data? = self.rustAdmission.dispatch(admissionTicket) {
+        guard call.use.isCurrent, self.lifecycleGate.isCurrent(ticket) else { return nil }
+        let output = input.withUnsafeBytes { bytes in
+          vault_mobile_call(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+        }
+        defer { vault_mobile_free(output) }
+        guard output.len > 0, output.len <= Self.maximumPayloadBytes,
+              let pointer = output.data else { return nil }
+        return Data(bytes: pointer, count: output.len)
+      } ?? nil
+      #if DEBUG
+      if let transform = self.testGenericResult { response = transform(response) }
+      #endif
+      let delivered = response
+      DispatchQueue.main.async {
+        guard call.isCurrent, self.lifecycleGate.isCurrent(ticket),
+              self.rustAdmission.isCurrent(admissionTicket) else {
+          let verified = self.cleanupNativeReset(call)
+          self.nativeReset.finish(call, verified: verified) {
+            result(verified ? Self.inactiveFlutterError() : Self.flutterError(
+              code: "native_failure", message: "Native cleanup was not confirmed."))
+          }
+          return
+        }
+        guard let delivered,
+              let value = try? JSONSerialization.jsonObject(with: delivered) as? [String: Any],
+              Set(value.keys) == ["ok"],
+              let ok = value["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(),
+              ok.boolValue else {
+          let verified = self.cleanupNativeReset(call)
+          self.nativeReset.finish(call, verified: verified) {
+            result(Self.flutterError(code: "native_failure", message: "Native output was not confirmed."))
+          }
+          return
+        }
+        self.nativeReset.finish(call, verified: true) {
+          result(FlutterStandardTypedData(bytes: delivered))
+        }
       }
     }
   }
