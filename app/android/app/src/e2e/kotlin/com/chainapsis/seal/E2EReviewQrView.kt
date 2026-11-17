@@ -745,8 +745,16 @@ internal class E2EReviewQrView(
             return
         }
         // No flat review payload is a valid camera completion after retirement.
+        check(!parsed.has("review")) { "Retired flat camera response reached the E2E adapter" }
+        // A current round still needs every selected-tail fragment before its
+        // preflightComplete reply above. Keep that progress pump independent
+        // of the removed flat final-review response path.
+        check(consumer.purpose == CameraPurpose.SHARED_SPEND &&
+            index < sourceFrames.lastIndex && parsed.getString("status") in setOf("incomplete", "duplicate"))
+        recordResponse(response, false)
         response.fill(0)
-        error("Retired flat camera response reached the E2E adapter")
+        if (admission.purpose == CameraPurpose.UNIFIED) submit(index + 1)
+        else emitProgressThenContinue(parsed.toString().encodeToByteArray(), index + 1)
     }
 
     private fun emitProgressThenContinue(response: ByteArray, next: Int) {
