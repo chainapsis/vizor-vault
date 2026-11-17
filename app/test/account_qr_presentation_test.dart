@@ -327,7 +327,7 @@ void main() {
       ),
     ]) {
       testWidgets(
-        'Connect preserves viewing details and omits unshared dates for ${entry.$1?.origin?.name ?? "unknown"} metadata at ${viewport.name}',
+        'Connect preserves viewing details and QR wallet-start guidance for ${entry.$1?.origin?.name ?? "unknown"} metadata at ${viewport.name}',
         (tester) async {
           configureCaptureViewport(tester, viewport, safeArea: true);
           if (viewport.size.width == 375) {
@@ -394,6 +394,11 @@ void main() {
           await _pump(tester);
           expect(find.byKey(const ValueKey('account-birthdate')), findsNothing);
           expect(rig.app.accountDisplay!.walletStartHeight, isNull);
+          expect(
+            find.byKey(const ValueKey('account-wallet-start')),
+            findsOneWidget,
+          );
+          expect(find.text(entry.$3), findsOneWidget);
           expect(
             find.text(
               'In your wallet app, choose to connect Vizor Vault, then scan this code.',

@@ -5521,31 +5521,55 @@ final class AppFlowUITests: XCTestCase {
       1
     )
 
-    let walletStart = app.staticTexts.matching(
-      NSPredicate(format: "label BEGINSWITH %@", "Wallet start:")).firstMatch
     let sharedHeight = app.staticTexts.matching(
       NSPredicate(format: "label BEGINSWITH %@", "Shared as block ")).firstMatch
     let birthdate = element("Birthdate: \(walletStartConfirmedCaptureMonth)")
+    let walletStartHeight = element("Wallet start: block 419200 or earlier")
+    let walletStartRestored = element(
+      "Wallet start: its original date, not \(walletStartCaptureSetupMonth)"
+    )
+    let walletStartUnknown = element("Wallet start: pick an early date")
+    let summary: XCUIElement
     switch systemKeychainWalletStartChoice {
     case "month":
+      summary = birthdate
       for _ in 0..<12 where !(birthdate.exists && birthdate.isHittable) {
         app.swipeUp(velocity: .slow)
       }
       XCTAssertTrue(birthdate.exists && birthdate.isHittable)
-    case "height", "none":
+      XCTAssertFalse(walletStartHeight.exists)
+      XCTAssertFalse(walletStartRestored.exists)
+      XCTAssertFalse(walletStartUnknown.exists)
+    case "height":
+      summary = walletStartHeight
+      for _ in 0..<12 where !(walletStartHeight.exists && walletStartHeight.isHittable) {
+        app.swipeUp(velocity: .slow)
+      }
       XCTAssertFalse(birthdate.exists)
+      XCTAssertTrue(walletStartHeight.exists && walletStartHeight.isHittable)
+      XCTAssertFalse(walletStartRestored.exists)
+      XCTAssertFalse(walletStartUnknown.exists)
+    case "none":
+      summary = walletStartRestored
+      for _ in 0..<12 where !(walletStartRestored.exists && walletStartRestored.isHittable) {
+        app.swipeUp(velocity: .slow)
+      }
+      XCTAssertFalse(birthdate.exists)
+      XCTAssertFalse(walletStartHeight.exists)
+      XCTAssertTrue(walletStartRestored.exists && walletStartRestored.isHittable)
+      XCTAssertFalse(walletStartUnknown.exists)
     default:
       XCTFail("Unsupported wallet-start capture choice: \(systemKeychainWalletStartChoice)")
+      return
     }
-    XCTAssertFalse(walletStart.exists)
     XCTAssertFalse(sharedHeight.exists)
     recordDesignScreen("\(prefix)-connect-account-wallet-start.png")
 
-    let birthdateSummary: Any = birthdate.exists ? birthdate.label : NSNull()
+    let actualSummary: Any = summary.exists ? summary.label : NSNull()
     let receipt = try! JSONSerialization.data(withJSONObject: [
       "schema": "seal.ios-wallet-start-connect-ui.v1",
       "choice": systemKeychainWalletStartChoice,
-      "walletStartSummary": birthdateSummary,
+      "walletStartSummary": actualSummary,
       "sharedResolvedHeight": NSNull(),
       "setupMetadataCommand": 19,
       "accountDisplayProtocolVersion": 2,

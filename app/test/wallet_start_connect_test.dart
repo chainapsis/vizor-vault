@@ -235,6 +235,21 @@ void main() {
         );
         if (month != null) {
           expect(find.text(ScreenCopy.birthdateMonth(month)), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('account-wallet-start')),
+            findsNothing,
+          );
+        } else {
+          final summary = switch (kind) {
+            'height' => ScreenCopy.walletStartHeightSummary(height!),
+            'none' => ScreenCopy.restoredWalletStartSummary('November 2026'),
+            _ => ScreenCopy.unknownWalletStartSummary,
+          };
+          expect(
+            find.byKey(const ValueKey('account-wallet-start')),
+            findsOneWidget,
+          );
+          expect(find.text(summary), findsOneWidget);
         }
         expect(find.text(ScreenCopy.accountQrAccessCaution), findsOneWidget);
         expect(find.textContaining('Shared as block'), findsNothing);
@@ -271,6 +286,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('account-birthdate')), findsNothing);
       expect(rig.app.accountDisplay!.walletStartHeight, 419200);
+      expect(
+        find.text(ScreenCopy.walletStartHeightSummary(419200)),
+        findsOneWidget,
+      );
       expect(find.textContaining('May 2022'), findsNothing);
       expect(find.textContaining('Shared as block'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -299,6 +318,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('account-birthdate')), findsNothing);
       expect(rig.app.accountDisplay!.walletStartHeight, 1643200);
+      expect(
+        find.text(ScreenCopy.walletStartHeightSummary(1643200)),
+        findsOneWidget,
+      );
       expect(find.textContaining('May 2022'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -347,6 +370,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('account-birthdate')), findsNothing);
+    expect(find.text(ScreenCopy.unknownWalletStartSummary), findsOneWidget);
     expect(find.textContaining('November 2026'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });

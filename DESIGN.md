@@ -506,7 +506,10 @@ zone, unchanged lease/capture/auto-close and rendered-visible/hidden receipts.
 The draft plate caps at313points and shrinks with the viewport; multipart
 controls are retained. The existing timed caption sits8points directly below the QR/control card, before account scope and caution text. Real account/network scope
 stays complete. Birthdate shows only a confirmed native-receipt-matching month
-on Mainnet outside hidden context; height-only or unknown values omit the row.
+on Mainnet outside hidden context. Otherwise the same slot shows the existing
+wallet-start summary: its verified native height, original-date advice or
+unknown-start advice, preserving Testnet and hidden-wallet context rules.
+Never borrow an unverified preview or a base-wallet month for hidden context.
 The approved viewing-access caution remains below the code. Large text scrolls
 above the fixed Done dock, with no QR matrix animation.
 
