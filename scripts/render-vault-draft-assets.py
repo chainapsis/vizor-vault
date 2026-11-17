@@ -51,8 +51,20 @@ def main():
                 file=str(destination.relative_to(ASSETS)), sha256=sha(destination.read_bytes()),
                 rgba_sha256=sha(image.tobytes())))
         entries.append(entry)
+    bitmaps = []
+    for source in sorted((ROOT / 'design/figma-ui/source').glob('*.png')):
+        image = Image.open(source).convert('RGBA')
+        destination = ASSETS / (source.stem + '.webp')
+        image.save(destination, 'WEBP', lossless=True, exact=True)
+        decoded = Image.open(destination).convert('RGBA')
+        if decoded.size != image.size or decoded.tobytes() != image.tobytes():
+            raise SystemExit(f'Lossless conversion changed pixels: {destination}')
+        bitmaps.append(dict(source=str(source.relative_to(ROOT)),
+            source_sha256=sha(source.read_bytes()), file=destination.name,
+            size=list(image.size), sha256=sha(destination.read_bytes()),
+            rgba_sha256=sha(image.tobytes())))
     (ROOT / 'design/figma-ui/manifest.json').write_text(json.dumps(dict(renderer='resvg-py '+version,
-        entries=entries), indent=2) + '\n')
+        entries=entries, bitmaps=bitmaps), indent=2) + '\n')
     print(f'Rendered {len(entries)} unchanged SVG sources at 1x, 2x and 3x; lossless pixels verified.')
 
 

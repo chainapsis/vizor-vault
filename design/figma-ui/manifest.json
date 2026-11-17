@@ -78,6 +78,158 @@
       ]
     },
     {
+      "source": "how-arrow-down.svg",
+      "source_sha256": "baea07b794ae5edf2b59d63e3d9ff23a9f36727d1b49998d6024e9f3e759b40b",
+      "width": 34.0,
+      "height": 14.7279,
+      "variants": [
+        {
+          "scale": 1,
+          "size": [
+            34,
+            15
+          ],
+          "file": "how-arrow-down.webp",
+          "sha256": "5d39b445c620fe510a4921d354392e275e393fcac4a2b454d9e50c37c1dab166",
+          "rgba_sha256": "a44a5853afb393fc4fadfa8156cd208f228afeb10cf44e23bcce6c9e5a11c7f0"
+        },
+        {
+          "scale": 2,
+          "size": [
+            68,
+            30
+          ],
+          "file": "2.0x/how-arrow-down.webp",
+          "sha256": "6c3a20f4bfb6f04ef65eb8e8598126f2dd8ee75797a77e5fea9e0d14a699655c",
+          "rgba_sha256": "18f50dbd6763cae1f01a0cfa5368ad0f54b695f3ee0a1e3ff0dbe94b2d36abff"
+        },
+        {
+          "scale": 3,
+          "size": [
+            102,
+            45
+          ],
+          "file": "3.0x/how-arrow-down.webp",
+          "sha256": "fff1603e28537393285221b4a476f83d5145ae91dbdc01cd04339b2f8349e272",
+          "rgba_sha256": "117c141ee6e2408a916e267c2ea82383e6c2de0f837efe43bf9d21322660ddec"
+        }
+      ]
+    },
+    {
+      "source": "how-arrow-up.svg",
+      "source_sha256": "8256b6466855c0868341d359e06d152079223afc86c9ca86870a96f76d6d2f1f",
+      "width": 34.0,
+      "height": 14.7279,
+      "variants": [
+        {
+          "scale": 1,
+          "size": [
+            34,
+            15
+          ],
+          "file": "how-arrow-up.webp",
+          "sha256": "5d39b445c620fe510a4921d354392e275e393fcac4a2b454d9e50c37c1dab166",
+          "rgba_sha256": "a44a5853afb393fc4fadfa8156cd208f228afeb10cf44e23bcce6c9e5a11c7f0"
+        },
+        {
+          "scale": 2,
+          "size": [
+            68,
+            30
+          ],
+          "file": "2.0x/how-arrow-up.webp",
+          "sha256": "6c3a20f4bfb6f04ef65eb8e8598126f2dd8ee75797a77e5fea9e0d14a699655c",
+          "rgba_sha256": "18f50dbd6763cae1f01a0cfa5368ad0f54b695f3ee0a1e3ff0dbe94b2d36abff"
+        },
+        {
+          "scale": 3,
+          "size": [
+            102,
+            45
+          ],
+          "file": "3.0x/how-arrow-up.webp",
+          "sha256": "fff1603e28537393285221b4a476f83d5145ae91dbdc01cd04339b2f8349e272",
+          "rgba_sha256": "117c141ee6e2408a916e267c2ea82383e6c2de0f837efe43bf9d21322660ddec"
+        }
+      ]
+    },
+    {
+      "source": "how-offline-badge.svg",
+      "source_sha256": "f38dc438e866bd270bb45a7a92d4bfc780311d0e9cb394e826cede01e3347d6c",
+      "width": 34.0,
+      "height": 34.0,
+      "variants": [
+        {
+          "scale": 1,
+          "size": [
+            34,
+            34
+          ],
+          "file": "how-offline-badge.webp",
+          "sha256": "145087ef2f6e5e8992616010e5e9862c6ff74fce7a30a3dc6e78edc2f39d65c6",
+          "rgba_sha256": "46cc73772f6d2d2c6221c02ec0597ff23740904f37637555da46ad37cb556a38"
+        },
+        {
+          "scale": 2,
+          "size": [
+            68,
+            68
+          ],
+          "file": "2.0x/how-offline-badge.webp",
+          "sha256": "f15d5cc0e8672c454ecd4ba9b11e968d455f9ce4e66fb238b68a6b306da625f7",
+          "rgba_sha256": "92bc582ce97e38ffb8d6c27926ebe05e5033b6423ec2f98e4c377e834a27e9f0"
+        },
+        {
+          "scale": 3,
+          "size": [
+            102,
+            102
+          ],
+          "file": "3.0x/how-offline-badge.webp",
+          "sha256": "e297cd69a048b9a6389bf65ffb4822f11051625a7b2f138d4f36c2145341cc7c",
+          "rgba_sha256": "eb07af5b65f14dbcec7644f592a6511f956596f26e8ab16c0af7f56a29d550c9"
+        }
+      ]
+    },
+    {
+      "source": "how-online-badge.svg",
+      "source_sha256": "4830dae612557fab5cb1ff8d228432db2431056aa8796680ecaa6b572da30dd9",
+      "width": 34.0,
+      "height": 34.0,
+      "variants": [
+        {
+          "scale": 1,
+          "size": [
+            34,
+            34
+          ],
+          "file": "how-online-badge.webp",
+          "sha256": "ba3c29897fb945880b334ff46c084b6e9d5c95ca1bd4d5bdfa25dc8d66409029",
+          "rgba_sha256": "865ebab20f728b842672b40faddba8d8f1b7f89c857b277b2136afc4a2778f78"
+        },
+        {
+          "scale": 2,
+          "size": [
+            68,
+            68
+          ],
+          "file": "2.0x/how-online-badge.webp",
+          "sha256": "a91e09992c93a99b778e04d2e8a1fa0eb2ce93534e6e19a778b56c5578feebdc",
+          "rgba_sha256": "6d8b98e4108148103e15e2c5b85e56b8c212a1b5babe16de220c96ea1cb7b0de"
+        },
+        {
+          "scale": 3,
+          "size": [
+            102,
+            102
+          ],
+          "file": "3.0x/how-online-badge.webp",
+          "sha256": "84325e396880558e05b37dd5a04dd5ccb794f4f38e7812d9aaad90e3778494cf",
+          "rgba_sha256": "abaac5bd0a625648b9780ef07b54ec8b58c85e2f3a15291eafefb271fa2825b8"
+        }
+      ]
+    },
+    {
       "source": "icon-chevron-left.svg",
       "source_sha256": "3810f4b2dc254b9f5e5b87ecd7b6b2e67b14b3831ca9cec9403bb4821d6d99e9",
       "width": 8.17498,
@@ -380,6 +532,19 @@
           "rgba_sha256": "38e67b1958af9405e1a5ef8daaf52a474d0b86ce9e60b2517c0fc500a87ffcf3"
         }
       ]
+    }
+  ],
+  "bitmaps": [
+    {
+      "source": "design/figma-ui/source/how-wallet-icon.png",
+      "source_sha256": "b393b6a93725f433c58740e309781d6917d761353b54ddea0158e0f76a67e1a4",
+      "file": "how-wallet-icon.webp",
+      "size": [
+        1024,
+        1024
+      ],
+      "sha256": "3a9b47f12acaf41be85e0c6a28fa9d78b5e71a0a334876cfe17458e91606c5fe",
+      "rgba_sha256": "2c0d7f8e0443ac730a5e41538fa81f84ce64137fc45e7c5ffc8f03c5cec31d33"
     }
   ]
 }

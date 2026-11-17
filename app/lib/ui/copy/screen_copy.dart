@@ -19,6 +19,21 @@ abstract final class ScreenCopy {
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address verification';
   static const settingOff = 'Off';
+  static const howVaultWorks = 'How Vizor Vault works';
+  static const vaultPhone = 'Phone 1: Vizor Vault';
+  static const vaultPhoneDescription = 'Holds your keys offline, on this phone';
+  static const holdsSeedPhrase = 'Holds your Seed Phrase offline';
+  static const noBalanceAccess = 'No access to balance';
+  static const noTransactionAccess = 'No access to transactions';
+  static const offlineSigningQr = 'Offline signing QR Codes';
+  static const onlyBetweenPhones =
+      'The only thing that passes between the two phones.';
+  static const walletPhone = 'Phone 2: Vizor Wallet';
+  static const walletPhoneDescription = 'Stays online, view-only access';
+  static const balanceAccess = 'Access to balance';
+  static const transactionAccess = 'Access to transactions';
+  static const addressAccess = 'Access to addresses';
+  static const cannotSpend = 'Can’t spend';
   static String get amountUnit => reviewAmountUnit;
   static String amountWithUnit(String amount) => '$amount $amountUnit';
   static String approvingAmount(String action, String amount) =>

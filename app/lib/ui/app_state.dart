@@ -116,7 +116,7 @@ final class AppState {
       AppEvent.inspectProtection when _stage == AppStage.checklist =>
         AppStage.protection,
       AppEvent.restoreEntry when _stage == AppStage.welcome =>
-        AppStage.protection,
+        AppStage.checklist,
       AppEvent.cancelRestore || AppEvent.setupCancelled
           when _stage == AppStage.protection =>
         AppStage.welcome,

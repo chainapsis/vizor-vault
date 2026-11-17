@@ -434,3 +434,15 @@ attempt boundary; opening/closing without submission costs no attempt. Other
 wallet PINs never switch the active wallet while approving an action. Settings
 Protected by and its explanation remain held for copy approval. No substitute
 value, hidden OS-auth path or compatibility shim is part of this design.
+
+
+### Setup introduction
+
+Create and Import both show **How Vizor Vault works**, then Prepare, before the
+existing protection check and native recovery entry. The introduction uses the
+exported wallet icon, offline/online badges and arrows; the blank Vault app icon
+is intentional. Informational reading text uses Geist16/25 and section titles
+Geist18/26. SetupPage keeps the shared top bar and a fixed action dock outside
+its edge-faded scrollable content. SetupButton uses the migrated50-point minimum
+and the existing button semantics; large text grows and scrolls without clipping.
+These presentation steps do not claim setup authority or change native admission.

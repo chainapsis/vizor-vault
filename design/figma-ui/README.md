@@ -2,6 +2,11 @@
 
 Source: approved Vault Setup file `jhozt3bbbVYms9MkpGJgoI`, Welcome
 `9127:34456`, Home `9131:37264`, first-run `9146:141271`, scan `9135:42248`.
+The setup introduction (`9127:34817`) adds the exported online/offline badges,
+exchange arrows and the Vizor wallet icon. The unchanged original bitmap is
+kept under `design/figma-ui/source`, outside the runtime asset bundle; only its
+verified lossless WebP is shipped. The shared bar uses the supplied cropped
+chevron, mirrored as the source frame does inside its24-point glyph slot.
 The provided exports are preserved byte for byte in `app/assets/figma/source`.
 They are artwork, not screenshots of a screen or replacements for interactive UI.
 The app's own account avatars remain dynamic; no sample profile/camera picture

@@ -11,6 +11,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'vault_draft_asset.dart';
+import 'how_it_works_screen.dart';
 
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
@@ -396,6 +397,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }
 
   Object get _pageIdentity => switch (controller.stage) {
+    AppStage.checklist => (
+      AppStage.checklist,
+      controller.setupIntroductionPending,
+    ),
     AppStage.unifiedScan => 'shared-scan',
     AppStage.requestReview
         when _closingScan || controller.requests.showsUnifiedScanPresentation =>
@@ -505,6 +510,11 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                     : null,
               ),
             ),
+            AppStage.checklist when controller.setupIntroductionPending =>
+              HowItWorksScreen(
+                onBack: () => unawaited(controller.goBack()),
+                onContinue: controller.continueSetupIntroduction,
+              ),
             AppStage.checklist => PreparationScreen(
               controller: controller,
               connectionState: widget.connectionState,

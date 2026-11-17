@@ -1,0 +1,109 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'action_dock.dart';
+import 'app_theme.dart';
+import 'copy/screen_copy.dart';
+import 'design_tokens.dart';
+import 'scroll_affordance.dart';
+import 'task_components.dart';
+import 'vault_components.dart';
+import 'vault_identified_semantics.dart';
+import 'vault_icon.dart';
+import 'vault_semantic_ids.dart';
+
+/// The migrated task shell keeps its action outside the scrolling content.
+class SetupPage extends StatelessWidget {
+  const SetupPage({
+    super.key,
+    required this.title,
+    required this.child,
+    this.onBack,
+    this.action,
+  });
+  final String title;
+  final Widget child;
+  final VoidCallback? onBack;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: vaultAppBar(
+      context,
+      title: Text(title),
+      leading: onBack == null
+          ? null
+          : VaultIdentifiedSemantics(
+              identifier: VaultSemanticIds.actionBack,
+              child: IconButton(
+                tooltip: ScreenCopy.back,
+                onPressed: onBack,
+                icon: const VaultIcon.headerBack(),
+              ),
+            ),
+    ),
+    body: SafeArea(
+      child: VaultPage(
+        verticalInset: 0,
+        child: ScrollAffordance(
+          builder: (scroll) => SingleChildScrollView(
+            controller: scroll,
+            padding: const EdgeInsets.only(top: 24, bottom: 24),
+            child: child,
+          ),
+        ),
+      ),
+    ),
+    bottomNavigationBar: action == null
+        ? null
+        : VaultActionDock(child: action!),
+  );
+}
+
+/// The draft changes only the minimum height; the shared action owns semantics.
+class SetupButton extends StatelessWidget {
+  const SetupButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.identifier,
+    this.icon,
+  });
+  final String label;
+  final VoidCallback? onPressed;
+  final String? identifier;
+  final VaultGlyph? icon;
+  @override
+  Widget build(BuildContext context) => FilledButtonTheme(
+    data: FilledButtonThemeData(
+      style: Theme.of(context).filledButtonTheme.style?.copyWith(
+        minimumSize: const WidgetStatePropertyAll(
+          Size.fromHeight(VaultSizing.action),
+        ),
+      ),
+    ),
+    child: VaultButton(
+      label: label,
+      onPressed: onPressed,
+      semanticsIdentifier: identifier,
+      icon: icon,
+    ),
+  );
+}
+
+TextStyle setupBodyStyle(
+  BuildContext context, {
+  bool secondary = false,
+  FontWeight weight = FontWeight.w400,
+}) => TextStyle(
+  fontFamily: VaultType.uiFamily,
+  fontSize: 16,
+  height: 25 / 16,
+  letterSpacing: -.21,
+  fontWeight: weight,
+  color: secondary
+      ? context.secondaryText
+      : Theme.of(context).colorScheme.onSurface,
+);
+
+TextStyle setupHeadingStyle(BuildContext context) =>
+    VaultType.topBar.copyWith(color: Theme.of(context).colorScheme.onSurface);

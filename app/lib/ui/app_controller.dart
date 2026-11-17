@@ -429,6 +429,8 @@ class AppController extends ChangeNotifier {
       _additionTransferInFlight ||
       _walletEntryState == WalletEntryState.adding;
   RecoveryMode setupMode = RecoveryMode.create;
+  bool _setupIntroductionPending = false;
+  bool get setupIntroductionPending => _setupIntroductionPending;
   bool _capacityBusy = false;
   int _capacityEpoch = 0;
   bool _restartAfterBackground = false;
@@ -3579,6 +3581,7 @@ class AppController extends ChangeNotifier {
     final available = await _checkSetupCapacity();
     if (!available || !await _beginSetupAddition()) return;
     if (_dispatch(AppEvent.beginSetup)) {
+      _setupIntroductionPending = true;
       recoveryMessage = null;
     }
     _setupAdditionRouteReady();
@@ -3601,21 +3604,22 @@ class AppController extends ChangeNotifier {
     final intent = ++_navigationEpoch;
     _restoreEntryIntent = intent;
     _restoreEntryRoute = true;
+    _setupIntroductionPending = true;
     _dispatch(AppEvent.restoreEntry);
     _setupAdditionRouteReady();
     notifyListeners();
+  }
 
-    await signer.probe();
-    if (!_isLiveRestoreEntry(intent)) return;
-
-    final profile = _preferredSetupProfile;
-    selectedProfile = profile;
-    notifyListeners();
-    if (profile == null) {
-      _restoreEntryIntent = null;
+  void continueSetupIntroduction() {
+    if (_disposed ||
+        !_active ||
+        busy ||
+        stage != AppStage.checklist ||
+        !_setupIntroductionPending) {
       return;
     }
-    await _launchRecovery(RecoveryMode.restore, restoreEntryIntent: intent);
+    _setupIntroductionPending = false;
+    notifyListeners();
   }
 
   Future<bool> _checkSetupCapacity() async {
@@ -3770,14 +3774,6 @@ class AppController extends ChangeNotifier {
       await closeWalletFull();
       return;
     }
-    if (stage == AppStage.protection && _restoreEntryRoute) {
-      _cancelRestoreEntry();
-      _restoreEntryRoute = false;
-      selectedProfile = null;
-      _dispatch(AppEvent.cancelRestore);
-      notifyListeners();
-      return;
-    }
     if (stage == AppStage.retirement) {
       await closeRetirement();
       return;
@@ -3823,7 +3819,13 @@ class AppController extends ChangeNotifier {
       case AppStage.welcome:
         return;
       case AppStage.checklist:
-        _dispatch(AppEvent.backToWelcome);
+        if (_setupIntroductionPending) {
+          _setupIntroductionPending = false;
+          _cancelRestoreEntry();
+          _dispatch(AppEvent.backToWelcome);
+        } else {
+          _setupIntroductionPending = true;
+        }
       case AppStage.protection:
         _dispatch(AppEvent.backToChecklist);
       case AppStage.shell:
