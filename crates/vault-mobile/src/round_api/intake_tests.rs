@@ -405,6 +405,15 @@ fn release_pause(pause: &'static OnceLock<(Mutex<SigningPauseState>, std::sync::
     wake.notify_all();
 }
 
+fn assert_reset_pending() {
+    let response = crate::reset_bytes(br#"{"op":"reset"}"#);
+    let response: serde_json::Value = serde_json::from_slice(&response).unwrap();
+    assert_eq!(
+        response,
+        serde_json::json!({"ok": false, "error": "session_pending"})
+    );
+}
+
 #[test]
 fn wrong_network_request_reports_its_cause_and_drains_before_a_fresh_scan() {
     let _guard = crate::lock_process_owner_for_test();
@@ -732,6 +741,7 @@ fn closed_intake_requires_camera_stop_and_hidden_ack_before_review() {
         scan_status(begun.scan).unwrap().phase,
         RoundScanPhase::AwaitingCameraStop
     );
+    assert_reset_pending();
     assert!(matches!(
         acknowledge_hidden(RoundHiddenHandle(begun.scan.0)),
         Err(VaultNativeStatus::Pending)
@@ -741,6 +751,7 @@ fn closed_intake_requires_camera_stop_and_hidden_ack_before_review() {
         scan_status(begun.scan).unwrap().phase,
         RoundScanPhase::AwaitingHiddenAcknowledgement
     );
+    assert_reset_pending();
     let round = reviewed(acknowledge_hidden(hidden).unwrap());
     let snapshot = review(round.review()).unwrap();
     assert_eq!(snapshot.fee_zat(), 20_000);
@@ -787,6 +798,7 @@ fn cancellation_waits_for_the_real_receive_payload_to_drop() {
     });
     wait_for_pause(&INTAKE_RECEIVE_PAUSE);
     assert_eq!(scan_status(scan).unwrap().phase, RoundScanPhase::Receiving);
+    assert_reset_pending();
     assert_eq!(cancel_intake(scan), Err(VaultNativeStatus::Pending));
     release_pause(&INTAKE_RECEIVE_PAUSE);
     let (result, violations) = receiving.join().unwrap();
@@ -957,6 +969,7 @@ fn typed_resource_failure_retires_only_the_linked_intake() {
 fn generic_reset_cannot_cross_the_intake_owner() {
     let _guard = crate::lock_process_owner_for_test();
     let (_selection, _request, begun) = begin_base();
+    assert_reset_pending();
     assert_eq!(cancel_intake(begun.scan), Ok(()));
 }
 
@@ -1077,6 +1090,7 @@ fn expiry_retires_decoded_and_counted_preparing_boundaries() {
         scan_status(preparing.scan).unwrap().phase,
         RoundScanPhase::Preparing
     );
+    assert_reset_pending();
     {
         let mut owner = crate::OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &mut owner.state else {
@@ -1123,6 +1137,7 @@ fn expiry_retires_receiving_and_hidden_acknowledgement_boundaries() {
     });
     wait_for_pause(&INTAKE_RECEIVE_PAUSE);
     assert_eq!(scan_status(scan).unwrap().phase, RoundScanPhase::Receiving);
+    assert_reset_pending();
     {
         let mut owner = crate::OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &mut owner.state else {
@@ -1196,6 +1211,7 @@ fn cancellation_during_prepare_waits_for_private_preparation_payloads() {
         scan_status(begun.scan).unwrap().phase,
         RoundScanPhase::Preparing
     );
+    assert_reset_pending();
     assert_eq!(cancel_intake(begun.scan), Err(VaultNativeStatus::Pending));
     release_pause(&PREPARE_FINAL_FENCE_PAUSE);
     let (result, violations) = preparing.join().unwrap();
