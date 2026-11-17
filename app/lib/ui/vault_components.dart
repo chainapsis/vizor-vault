@@ -58,18 +58,12 @@ AppBar vaultAppBar(
     leading: leading == null
         ? null
         : Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Center(
               child: SizedBox(
-                width: 44,
+                width: VaultSizing.iconTarget,
                 height: 50,
-                child: OverflowBox(
-                  minWidth: VaultSizing.iconTarget,
-                  maxWidth: VaultSizing.iconTarget,
-                  minHeight: 50,
-                  maxHeight: 50,
-                  child: leading,
-                ),
+                child: leading,
               ),
             ),
           ),

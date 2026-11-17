@@ -7,6 +7,7 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/design_tokens.dart';
 import 'package:vault/ui/vault_components.dart';
+import 'package:vault/ui/vault_icon.dart';
 import 'package:vault/ui/vault_status_title.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/retirement_screen.dart';
@@ -127,6 +128,38 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('header Back receives taps across its full 48-point target', (
+    tester,
+  ) async {
+    var backs = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Builder(
+          builder: (context) => Scaffold(
+            appBar: vaultAppBar(
+              context,
+              title: const Text('Prepare'),
+              leading: IconButton(
+                tooltip: 'Back',
+                onPressed: () => backs++,
+                icon: const VaultIcon.headerBack(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final back = find.byTooltip('Back');
+    final rect = tester.getRect(back);
+    expect(rect.size.width, VaultSizing.iconTarget);
+    await tester.tapAt(Offset(rect.left + 1, rect.center.dy));
+    expect(backs, 1);
+    await tester.tapAt(Offset(rect.right - 1, rect.center.dy));
+    expect(backs, 2);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'recovery consent drops header label and preserves close/action',
