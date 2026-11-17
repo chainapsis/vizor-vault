@@ -90,11 +90,36 @@ def validate_evidence(value: object) -> dict:
         if row["foregroundPackage"] not in allowed_foreground_packages:
             raise RuntimeError(f"Unexpected Settings foreground package for {target_name}")
         events = row["events"]
-        required = ["nativeLock:start", "nativeLock:result:true", "lifecycle:ON_RESUME",
-                    "prepare:visible", "retirementCover:released"]
-        positions = [events.index(event) for event in required] if isinstance(events, list) and \
-            all(events.count(event) == 1 for event in required) else []
-        if len(positions) != len(required) or positions != sorted(positions):
+        if not isinstance(events, list) or any(not isinstance(event, str) for event in events):
+            raise RuntimeError(f"Prepare lifecycle evidence is incomplete for {target_name}")
+        if events.count("prepare:visible") != 1 or events.count("retirementCover:released") != 1:
+            raise RuntimeError(f"Prepare return observations are not unique for {target_name}")
+        lock_results = []
+        index = 0
+        while index < len(events):
+            event = events[index]
+            if event == "nativeLock:start":
+                if index + 1 >= len(events) or events[index + 1] != "nativeLock:result:true":
+                    raise RuntimeError(f"Prepare lifecycle lock was not completed for {target_name}")
+                lock_results.append(index + 1)
+                index += 2
+                continue
+            if event.startswith("nativeLock:"):
+                raise RuntimeError(f"Unexpected Prepare lifecycle lock event for {target_name}")
+            index += 1
+        if not lock_results:
+            raise RuntimeError(f"Prepare lifecycle lock was not observed for {target_name}")
+        last_lock_result = lock_results[-1]
+        resume = next((index for index in range(last_lock_result + 1, len(events))
+                       if events[index] == "lifecycle:ON_RESUME"), -1)
+        prepare = next((index for index in range(resume + 1, len(events))
+                        if events[index] == "prepare:visible"), -1) if resume >= 0 else -1
+        cover = next((index for index in range(prepare + 1, len(events))
+                      if events[index] == "retirementCover:released"), -1) if prepare >= 0 else -1
+        paused_before_resume = resume >= 0 and any(
+            events[index] == "lifecycle:ON_PAUSE" for index in range(resume)
+        )
+        if not paused_before_resume or prepare < 0 or cover < 0:
             raise RuntimeError(f"Prepare lifecycle evidence is incomplete for {target_name}")
     return value
 
