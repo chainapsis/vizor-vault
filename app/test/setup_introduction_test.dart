@@ -28,9 +28,13 @@ void main() {
       await rig.app.goBack();
       expect(rig.app.stage, AppStage.checklist);
       expect(rig.app.setupIntroductionPending, isFalse);
+      await rig.app.goBack();
+      expect(rig.app.setupIntroductionPending, isTrue);
+      await rig.app.goBack();
+      expect(rig.app.stage, AppStage.welcome);
       pending.complete(await CustodyObservationNative().probe());
       await checking;
-      expect(rig.app.stage, AppStage.checklist);
+      expect(rig.app.stage, AppStage.welcome);
       expect(rig.recovery.calls, isEmpty);
     },
   );
