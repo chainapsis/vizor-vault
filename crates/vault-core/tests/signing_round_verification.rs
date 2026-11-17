@@ -1182,8 +1182,9 @@ type LockedPackage = (String, String, Option<String>, Option<String>);
 
 // Cargo-generated lock syntax only. Dependency edges may gain optional native packages;
 // every captured package identity/version/source/checksum must still be present.
-fn locked_packages(lock: &str) -> BTreeSet<LockedPackage> {
-    lock.split("[[package]]")
+fn locked_packages(lock: &str) -> Option<BTreeSet<LockedPackage>> {
+    let packages = lock
+        .split("[[package]]")
         .skip(1)
         .map(|section| {
             let field = |name: &str| {
@@ -1200,11 +1201,17 @@ fn locked_packages(lock: &str) -> BTreeSet<LockedPackage> {
                 field("checksum"),
             )
         })
-        .collect()
+        .collect::<Vec<_>>();
+    let unique = packages.iter().cloned().collect::<BTreeSet<_>>();
+    (unique.len() == packages.len()).then_some(unique)
 }
 
 fn capture_lock_is_subset(captured: &str, current: &str) -> bool {
-    locked_packages(captured).is_subset(&locked_packages(current))
+    let (Some(captured), Some(current)) = (locked_packages(captured), locked_packages(current))
+    else {
+        return false;
+    };
+    captured.is_subset(&current)
 }
 
 #[test]
@@ -1225,7 +1232,8 @@ fn capture_lock_allows_additions_but_rejects_package_drift() {
 
 #[derive(Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct DependencyVersion {
+struct DependencyPackage {
+    name: String,
     version: String,
     checksum: String,
     source: String,
@@ -1234,15 +1242,21 @@ struct DependencyVersion {
 #[derive(Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DependencyTransition {
-    name: String,
-    old: DependencyVersion,
-    new: DependencyVersion,
+    old: DependencyPackage,
+    new: DependencyPackage,
 }
 
-impl DependencyVersion {
-    fn tuple(&self, name: &str) -> LockedPackage {
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DependencyTransitions {
+    schema: String,
+    transitions: Vec<DependencyTransition>,
+}
+
+impl DependencyPackage {
+    fn tuple(&self) -> LockedPackage {
         (
-            name.to_owned(),
+            self.name.clone(),
             self.version.clone(),
             Some(self.source.clone()),
             Some(self.checksum.clone()),
@@ -1250,34 +1264,68 @@ impl DependencyVersion {
     }
 }
 
-fn dependency_transition() -> DependencyTransition {
-    serde_json::from_str(include_str!("signing-round-dependency-transition.json"))
-        .expect("one closed, committed dependency transition")
+fn dependency_transitions() -> DependencyTransitions {
+    let transitions: DependencyTransitions =
+        serde_json::from_str(include_str!("signing-round-dependency-transition.json"))
+            .expect("closed, committed dependency transitions");
+    assert_eq!(
+        transitions.schema,
+        "vizor-signing-round-dependency-transitions-v1"
+    );
+    transitions
 }
 
 fn capture_lock_matches_transition(
     captured: &str,
     current: &str,
-    transition: &DependencyTransition,
+    transitions: &[DependencyTransition],
 ) -> bool {
-    let mut captured = locked_packages(captured);
-    let current = locked_packages(current);
-    let old = transition.old.tuple(&transition.name);
-    let new = transition.new.tuple(&transition.name);
-    // The committed record is the sole exception. No retained version/source of
-    // that package may disguise an incomplete or different replacement.
-    if old == new
-        || !captured.remove(&old)
-        || captured.iter().any(|package| package.0 == transition.name)
-        || !current.contains(&new)
-        || current
-            .iter()
-            .filter(|package| package.0 == transition.name)
-            .count()
-            != 1
-    {
+    let (Some(mut captured), Some(current)) = (locked_packages(captured), locked_packages(current))
+    else {
+        return false;
+    };
+    if transitions.is_empty() {
         return false;
     }
+
+    let mut old_tuples = BTreeSet::new();
+    let mut new_tuples = BTreeSet::new();
+    let mut old_names = BTreeSet::new();
+    let mut new_names = BTreeSet::new();
+    for transition in transitions {
+        let old = transition.old.tuple();
+        let new = transition.new.tuple();
+        if old == new
+            || !old_tuples.insert(old.clone())
+            || !new_tuples.insert(new.clone())
+            || !old_names.insert(transition.old.name.clone())
+            || !new_names.insert(transition.new.name.clone())
+            || !captured.remove(&old)
+            || !current.contains(&new)
+        {
+            return false;
+        }
+    }
+
+    // Every transitioned family is closed: current may contain exactly the
+    // committed replacement tuple for that name, and no retained or extra
+    // version/source/checksum. This also makes a renamed old family disappear.
+    for name in old_names.union(&new_names) {
+        let expected = new_tuples
+            .iter()
+            .filter(|package| package.0 == *name)
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        let actual = current
+            .iter()
+            .filter(|package| package.0 == *name)
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        if actual != expected {
+            return false;
+        }
+    }
+
     captured.is_subset(&current)
 }
 
@@ -1299,84 +1347,273 @@ fn transition_test_lock(packages: &[LockedPackage]) -> String {
 
 #[test]
 fn capture_transition_admits_only_the_committed_replacement() {
-    let transition = dependency_transition();
-    let old = transition.old.tuple(&transition.name);
-    let new = transition.new.tuple(&transition.name);
-    let captured = transition_test_lock(&[old]);
-    let current = transition_test_lock(&[new]);
+    let transitions = dependency_transitions().transitions;
+    let old = transitions
+        .iter()
+        .map(|transition| transition.old.tuple())
+        .collect::<Vec<_>>();
+    let new = transitions
+        .iter()
+        .map(|transition| transition.new.tuple())
+        .collect::<Vec<_>>();
+    let captured = transition_test_lock(&old);
+    let current = transition_test_lock(&new);
     assert!(capture_lock_matches_transition(
         &captured,
         &current,
-        &transition
+        &transitions
     ));
     let addition =
         format!("{current}\n[[package]]\nname = \"new-native-package\"\nversion = \"1.0.0\"\n");
     assert!(capture_lock_matches_transition(
         &captured,
         &addition,
-        &transition
+        &transitions
+    ));
+}
+
+#[test]
+fn capture_transition_supports_a_renamed_package_record() {
+    let transition = DependencyTransition {
+        old: DependencyPackage {
+            name: String::from("zcash_script"),
+            version: String::from("0.6.0"),
+            checksum: String::from(
+                "10106859d08a2a4119af8a0fa8db72afe35647768b562f94b7a2124adad41275",
+            ),
+            source: String::from("registry+https://github.com/rust-lang/crates.io-index"),
+        },
+        new: DependencyPackage {
+            name: String::from("zakura-zcash-script"),
+            version: String::from("0.0.1"),
+            checksum: String::from(
+                "d6e8e9ee2f42d0925d6c95337746d698b0ecc9cf21c8e1e69587bda65cfc80f5",
+            ),
+            source: String::from("registry+https://github.com/rust-lang/crates.io-index"),
+        },
+    };
+    let old = transition.old.tuple();
+    let new = transition.new.tuple();
+    assert!(capture_lock_matches_transition(
+        &transition_test_lock(&[old]),
+        &transition_test_lock(&[new]),
+        &[transition],
     ));
 }
 
 #[test]
 fn capture_transition_rejects_an_absent_replacement_or_retained_old_tuple() {
-    let transition = dependency_transition();
-    let old = transition.old.tuple(&transition.name);
-    let new = transition.new.tuple(&transition.name);
-    let captured = transition_test_lock(std::slice::from_ref(&old));
-    for current in [
-        transition_test_lock(&[]),
-        transition_test_lock(std::slice::from_ref(&old)),
-        transition_test_lock(&[old, new]),
-    ] {
-        assert!(!capture_lock_matches_transition(
-            &captured,
-            &current,
-            &transition
-        ));
+    let transitions = dependency_transitions().transitions;
+    let old = transitions
+        .iter()
+        .map(|transition| transition.old.tuple())
+        .collect::<Vec<_>>();
+    let new = transitions
+        .iter()
+        .map(|transition| transition.new.tuple())
+        .collect::<Vec<_>>();
+    let captured = transition_test_lock(&old);
+    for (index, old_package) in old.iter().enumerate() {
+        let mut missing_new = new.clone();
+        missing_new.remove(index);
+        let mut retained_old = new.clone();
+        retained_old.push(old_package.clone());
+        for current in [
+            transition_test_lock(&missing_new),
+            transition_test_lock(&retained_old),
+        ] {
+            assert!(!capture_lock_matches_transition(
+                &captured,
+                &current,
+                &transitions
+            ));
+        }
     }
+    assert!(!capture_lock_matches_transition(
+        &captured,
+        &transition_test_lock(&old),
+        &transitions
+    ));
 }
 
 #[test]
 fn capture_transition_rejects_every_unrecorded_tuple_field_difference() {
-    let transition = dependency_transition();
-    let old = transition.old.tuple(&transition.name);
-    let new = transition.new.tuple(&transition.name);
-    for change in 0..4 {
-        let mut changed = new.clone();
-        match change {
-            0 => changed.0.push_str("-changed"),
-            1 => changed.1.push_str("-changed"),
-            2 => changed.2 = Some(String::from("registry+other")),
-            3 => changed.3 = Some(String::from("different-checksum")),
-            _ => unreachable!(),
+    let transitions = dependency_transitions().transitions;
+    for transition in &transitions {
+        let old = transition.old.tuple();
+        let new = transition.new.tuple();
+        for change in 0..4 {
+            let mut changed = new.clone();
+            match change {
+                0 => changed.0.push_str("-changed"),
+                1 => changed.1.push_str("-changed"),
+                2 => changed.2 = Some(String::from("registry+other")),
+                3 => changed.3 = Some(String::from("different-checksum")),
+                _ => unreachable!(),
+            }
+            assert!(!capture_lock_matches_transition(
+                &transition_test_lock(std::slice::from_ref(&old)),
+                &transition_test_lock(&[changed]),
+                std::slice::from_ref(transition)
+            ));
+            let mut changed = old.clone();
+            match change {
+                0 => changed.0.push_str("-changed"),
+                1 => changed.1.push_str("-changed"),
+                2 => changed.2 = Some(String::from("registry+other")),
+                3 => changed.3 = Some(String::from("different-checksum")),
+                _ => unreachable!(),
+            }
+            assert!(!capture_lock_matches_transition(
+                &transition_test_lock(&[changed]),
+                &transition_test_lock(std::slice::from_ref(&new)),
+                std::slice::from_ref(transition)
+            ));
         }
+    }
+}
+
+#[test]
+fn capture_transition_rejects_duplicate_lock_and_transition_records() {
+    let transitions = dependency_transitions().transitions;
+    let transition = &transitions[0];
+    let old = transition.old.tuple();
+    let new = transition.new.tuple();
+    assert!(!capture_lock_matches_transition(
+        &transition_test_lock(&[old.clone(), old.clone()]),
+        &transition_test_lock(std::slice::from_ref(&new)),
+        std::slice::from_ref(transition),
+    ));
+    assert!(!capture_lock_matches_transition(
+        &transition_test_lock(std::slice::from_ref(&old)),
+        &transition_test_lock(&[new.clone(), new]),
+        std::slice::from_ref(transition),
+    ));
+    let captured = transition_test_lock(
+        &transitions
+            .iter()
+            .map(|transition| transition.old.tuple())
+            .collect::<Vec<_>>(),
+    );
+    let current = transition_test_lock(
+        &transitions
+            .iter()
+            .map(|transition| transition.new.tuple())
+            .collect::<Vec<_>>(),
+    );
+    for transition in &transitions {
+        let mut duplicate = transitions.clone();
+        duplicate.push(transition.clone());
         assert!(!capture_lock_matches_transition(
-            &transition_test_lock(std::slice::from_ref(&old)),
-            &transition_test_lock(&[changed]),
-            &transition
-        ));
-        let mut changed = old.clone();
-        match change {
-            0 => changed.0.push_str("-changed"),
-            1 => changed.1.push_str("-changed"),
-            2 => changed.2 = Some(String::from("registry+other")),
-            3 => changed.3 = Some(String::from("different-checksum")),
-            _ => unreachable!(),
-        }
-        assert!(!capture_lock_matches_transition(
-            &transition_test_lock(&[changed]),
-            &transition_test_lock(std::slice::from_ref(&new)),
-            &transition
+            &captured, &current, &duplicate
         ));
     }
 }
 
 #[test]
+fn capture_transition_rejects_changed_missing_and_extra_transition_records() {
+    let transitions = dependency_transitions().transitions;
+    let old = transitions
+        .iter()
+        .map(|transition| transition.old.tuple())
+        .collect::<Vec<_>>();
+    let new = transitions
+        .iter()
+        .map(|transition| transition.new.tuple())
+        .collect::<Vec<_>>();
+    let captured = transition_test_lock(&old);
+    let current = transition_test_lock(&new);
+
+    for index in 0..transitions.len() {
+        let mut missing = transitions.clone();
+        missing.remove(index);
+        assert!(!capture_lock_matches_transition(
+            &captured, &current, &missing
+        ));
+
+        let mut changed = transitions.clone();
+        changed[index].new.checksum.push_str("-changed");
+        assert!(!capture_lock_matches_transition(
+            &captured, &current, &changed,
+        ));
+    }
+    let extra = DependencyTransition {
+        old: DependencyPackage {
+            name: String::from("unrecorded-old"),
+            version: String::from("1.0.0"),
+            source: String::from("registry+test"),
+            checksum: String::from("old"),
+        },
+        new: DependencyPackage {
+            name: String::from("unrecorded-new"),
+            version: String::from("2.0.0"),
+            source: String::from("registry+test"),
+            checksum: String::from("new"),
+        },
+    };
+    let mut extra_record = transitions;
+    extra_record.push(extra);
+    assert!(!capture_lock_matches_transition(
+        &captured,
+        &current,
+        &extra_record,
+    ));
+}
+
+#[test]
+fn capture_transition_rejects_extra_versions_sources_and_unbound_records() {
+    let transitions = dependency_transitions().transitions;
+    let old = transitions
+        .iter()
+        .map(|transition| transition.old.tuple())
+        .collect::<Vec<_>>();
+    let new = transitions
+        .iter()
+        .map(|transition| transition.new.tuple())
+        .collect::<Vec<_>>();
+    let captured = transition_test_lock(&old);
+    for transition in &transitions {
+        for package in [transition.old.tuple(), transition.new.tuple()] {
+            for field in 0..3 {
+                let mut extra = package.clone();
+                match field {
+                    0 => extra.1.push_str("-changed"),
+                    1 => extra.2 = Some(String::from("registry+other")),
+                    2 => extra.3 = Some(String::from("different-checksum")),
+                    _ => unreachable!(),
+                }
+                let mut current = new.clone();
+                current.push(extra);
+                assert!(!capture_lock_matches_transition(
+                    &captured,
+                    &transition_test_lock(&current),
+                    &transitions
+                ));
+            }
+        }
+    }
+    let transition = transitions[0].clone();
+    assert!(!capture_lock_matches_transition(
+        &transition_test_lock(&[]),
+        &transition_test_lock(std::slice::from_ref(&transition.new.tuple())),
+        std::slice::from_ref(&transition)
+    ));
+    let no_change = DependencyTransition {
+        new: transition.old.clone(),
+        ..transition
+    };
+    assert!(!capture_lock_matches_transition(
+        &captured,
+        &captured,
+        &[no_change]
+    ));
+}
+
+#[test]
 fn capture_transition_rejects_missing_or_drifted_unrelated_packages() {
-    let transition = dependency_transition();
-    let old = transition.old.tuple(&transition.name);
-    let new = transition.new.tuple(&transition.name);
+    let transition = dependency_transitions().transitions[0].clone();
+    let old = transition.old.tuple();
+    let new = transition.new.tuple();
     let other = (
         String::from("other"),
         String::from("1.0.0"),
@@ -1387,7 +1624,7 @@ fn capture_transition_rejects_missing_or_drifted_unrelated_packages() {
     assert!(!capture_lock_matches_transition(
         &captured,
         &transition_test_lock(std::slice::from_ref(&new)),
-        &transition
+        std::slice::from_ref(&transition)
     ));
     for field in 0..3 {
         let mut changed = other.clone();
@@ -1400,54 +1637,23 @@ fn capture_transition_rejects_missing_or_drifted_unrelated_packages() {
         assert!(!capture_lock_matches_transition(
             &captured,
             &transition_test_lock(&[new.clone(), changed]),
-            &transition
+            std::slice::from_ref(&transition)
         ));
     }
 }
 
 #[test]
-fn capture_transition_rejects_extra_versions_sources_and_unbound_records() {
-    let transition = dependency_transition();
-    let old = transition.old.tuple(&transition.name);
-    let new = transition.new.tuple(&transition.name);
-    let captured = transition_test_lock(std::slice::from_ref(&old));
-    for field in 0..3 {
-        let mut extra = old.clone();
-        match field {
-            0 => extra.1.push_str("-changed"),
-            1 => extra.2 = Some(String::from("registry+other")),
-            2 => extra.3 = Some(String::from("different-checksum")),
-            _ => unreachable!(),
-        }
-        assert!(!capture_lock_matches_transition(
-            &captured,
-            &transition_test_lock(&[new.clone(), extra]),
-            &transition
-        ));
-    }
-    assert!(!capture_lock_matches_transition(
-        &transition_test_lock(&[]),
-        &transition_test_lock(std::slice::from_ref(&new)),
-        &transition
-    ));
-    let mut no_change = transition.clone();
-    no_change.new = transition.old.clone();
-    assert!(!capture_lock_matches_transition(
-        &captured, &captured, &no_change
-    ));
-}
-
-#[test]
-fn capture_transition_record_has_one_closed_shape() {
+fn capture_transition_record_has_one_closed_table_shape() {
     let record = include_str!("signing-round-dependency-transition.json");
     let value: Value = serde_json::from_str(record).unwrap();
-    assert!(serde_json::from_value::<DependencyTransition>(value.clone()).is_ok());
+    let table = serde_json::from_value::<DependencyTransitions>(value.clone()).unwrap();
+    assert_eq!(table.transitions.len(), 31);
     assert!(
-        serde_json::from_value::<DependencyTransition>(Value::Array(vec![value.clone()])).is_err()
+        serde_json::from_value::<DependencyTransitions>(Value::Array(vec![value.clone()])).is_err()
     );
     let mut extra = value;
     extra["additionalTransition"] = Value::Bool(true);
-    assert!(serde_json::from_value::<DependencyTransition>(extra).is_err());
+    assert!(serde_json::from_value::<DependencyTransitions>(extra).is_err());
 }
 
 fn verify_inventory() {
@@ -1504,7 +1710,7 @@ fn verify_inventory() {
             ))
             .unwrap(),
             &String::from_utf8(read(workspace.join("Cargo.lock"))).unwrap(),
-            &dependency_transition(),
+            &dependency_transitions().transitions,
         ),
         "captured package drift outside the exact committed replacement"
     );

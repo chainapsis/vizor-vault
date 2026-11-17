@@ -46,20 +46,27 @@ exchange remain separate acceptance gates.
 The signing-round corpus, its capture lock, provenance, SHA256SUMS and protocol
 publication pin remain historical evidence and must not be rewritten for a
 current dependency update. The J3 lock check requires every captured package's
-name/version/source/checksum in the current lock, except the single exact old-to-new
-record in
+name/version/source/checksum in the current lock, except the closed table of
+reviewed exact old-to-new tuple replacements in
 [`signing-round-dependency-transition.json`](../crates/vault-core/tests/signing-round-dependency-transition.json).
-The replacement must exist exactly once; the old tuple, extra versions/sources,
-and every unrecorded omission or field drift fail validation. Adding unrelated
-packages does not waive the captured subset check.
+Each side records its own name, version, source and checksum so that a reviewed
+package rename is explicit. Every captured old tuple must match exactly once,
+every replacement must exist exactly once, and transitioned package families
+are closed: retained old tuples, absent replacements, duplicate records, extra
+versions or sources, and every unrecorded tuple or unrelated-package drift fail
+validation. Adding unrelated packages does not waive the captured subset check.
 
-This record is an explicit reviewed dependency transition, not a passing-test
-receipt. Every mandatory G1 core test invocation (`verify-g1.sh`) and G2 host
-invocation (`verify-g2.sh host`) actually executes the corpus integrity and
-cryptographic replay tests in `signing_round_verification`. Static attestations,
-prior results or a current-whole-lock hash cannot substitute for that execution.
-Change the transition gate and the dependency pin in separate commits. Any
-further transition requires its own source review and explicit gate update.
+This table is an explicit reviewed dependency transition, not a passing-test
+receipt. Land the transition gate before the dependency pin in a separate
+commit. Between those commits, the real inventory test is expected to reject
+the stale old dependency family; exercise the table with focused synthetic
+positive and negative locks instead of adding a fallback that accepts both
+families. After the dependency commit, every mandatory G1 core test invocation
+(`verify-g1.sh`) and G2 host invocation (`verify-g2.sh host`) actually executes
+the unchanged corpus integrity and cryptographic replay tests in
+`signing_round_verification`. Static attestations, prior results or a
+current-whole-lock hash cannot substitute for that execution. Any further
+transition requires its own source review and explicit gate update.
 
 After a zeroize dependency transition, also run the owned-memory erasure test
 with optimization enabled:
