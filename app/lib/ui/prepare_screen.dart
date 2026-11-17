@@ -104,6 +104,7 @@ class _PreparationScreenState extends State<PreparationScreen>
         _OfflineAdvice(
           state: widget.connectionState,
           openSettings: widget.controller.openPreparationSettings,
+          enabled: !widget.controller.busy,
         ),
       ],
     ),
@@ -111,8 +112,13 @@ class _PreparationScreenState extends State<PreparationScreen>
 }
 
 class _OfflineAdvice extends StatelessWidget {
-  const _OfflineAdvice({required this.state, required this.openSettings});
+  const _OfflineAdvice({
+    required this.state,
+    required this.openSettings,
+    required this.enabled,
+  });
   final ConnectionStateController? state;
+  final bool enabled;
   final Future<void> Function(Future<bool> Function()) openSettings;
   void _open(BuildContext context, ConnectionSettingsTarget target) {
     if (state?.service.support == ConnectionSupport.observed) {
@@ -201,7 +207,7 @@ class _OfflineAdvice extends StatelessWidget {
                         glyph: glyph,
                         label: label,
                         value: value,
-                        onTap: () => _open(context, target),
+                        onTap: enabled ? () => _open(context, target) : null,
                       ),
                     ),
                 ],
@@ -237,7 +243,7 @@ class _ConnectionControl extends StatelessWidget {
   final VaultGlyph glyph;
   final String label;
   final ConnectionSetting value;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   @override
   Widget build(BuildContext context) {
     final status = switch (value) {
@@ -252,35 +258,39 @@ class _ConnectionControl extends StatelessWidget {
       label: label,
       value: status,
       button: true,
+      enabled: onTap != null,
       excludeSemantics: true,
       onTap: onTap,
-      child: Column(
-        children: [
-          Material(
-            color: airplaneOn
-                ? AppColors.offlineAirplaneFill
-                : AppColors.cameraTrack,
-            shape: const CircleBorder(),
-            child: InkWell(
-              onTap: onTap,
-              customBorder: const CircleBorder(),
-              child: SizedBox.square(
-                dimension: 50,
-                child: VaultIcon(glyph, size: 30, color: AppColors.lightBase),
+      child: Opacity(
+        opacity: onTap == null ? .38 : 1,
+        child: Column(
+          children: [
+            Material(
+              color: airplaneOn
+                  ? AppColors.offlineAirplaneFill
+                  : AppColors.cameraTrack,
+              shape: const CircleBorder(),
+              child: InkWell(
+                onTap: onTap,
+                customBorder: const CircleBorder(),
+                child: SizedBox.square(
+                  dimension: 50,
+                  child: VaultIcon(glyph, size: 30, color: AppColors.lightBase),
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 8),
-          if (status != null)
-            Text(
-              status,
-              style: setupBodyStyle(context).copyWith(
-                color: value == ConnectionSetting.on
-                    ? AppColors.cautionInkDark
-                    : AppColors.darkBody,
+            const SizedBox(height: 8),
+            if (status != null)
+              Text(
+                status,
+                style: setupBodyStyle(context).copyWith(
+                  color: value == ConnectionSetting.on
+                      ? AppColors.cautionInkDark
+                      : AppColors.darkBody,
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

@@ -425,7 +425,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }.contains(controller.stage);
 
   bool get _allowsIosEdgeBack =>
-      !controller.busy &&
+      (!controller.busy || controller.canLeavePublicProbe) &&
       !controller.accountNames.busy &&
       switch (controller.stage) {
         AppStage.checklist ||
@@ -504,8 +504,12 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                 onBack: controller.hasWalletAdditionRoute
                     ? () => unawaited(controller.goBack())
                     : null,
-                onCreate: () => _begin(RecoveryMode.create),
-                onRestore: () => _begin(RecoveryMode.restore),
+                onCreate: controller.busy
+                    ? null
+                    : () => _begin(RecoveryMode.create),
+                onRestore: controller.busy
+                    ? null
+                    : () => _begin(RecoveryMode.restore),
                 notice: controller.hasWalletAdditionRoute
                     ? null
                     : AppCopy.optional(
@@ -523,7 +527,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             AppStage.checklist when controller.setupIntroductionPending =>
               HowItWorksScreen(
                 onBack: () => unawaited(controller.goBack()),
-                onContinue: controller.continueSetupIntroduction,
+                onContinue: controller.busy
+                    ? null
+                    : controller.continueSetupIntroduction,
               ),
             AppStage.checklist => PreparationScreen(
               controller: controller,

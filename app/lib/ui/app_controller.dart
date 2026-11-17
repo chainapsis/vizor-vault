@@ -893,8 +893,6 @@ class AppController extends ChangeNotifier {
       _privateOwner.isKind(PrivateOperationKind.account) &&
       _privateOwner.current!.phase == PrivateOperationPhase.closing;
   var _navigationEpoch = 0;
-  int? _restoreEntryIntent;
-  bool _restoreEntryRoute = false;
   var _privateRouteEpoch = 0;
   var _inventoryEpoch = 0;
   var _completedInventorySerial = 0;
@@ -1323,28 +1321,11 @@ class AppController extends ChangeNotifier {
     return signer.capability?.preferredRecoveryProfile;
   }
 
-  bool _isLiveRestoreRoute(int routeEpoch) =>
-      _navigationEpoch == routeEpoch &&
-      stage == AppStage.protection &&
-      _restoreEntryRoute &&
-      _canEnterRestore;
-
-  bool _isLiveRestoreEntry(int intent) =>
-      _restoreEntryIntent == intent && _isLiveRestoreRoute(intent);
-
-  void _cancelRestoreEntry() {
-    if (_restoreEntryIntent == null && !_restoreEntryRoute) return;
-    _restoreEntryIntent = null;
-    _restoreEntryRoute = false;
-    ++_navigationEpoch;
-  }
-
   void setActive(bool active) {
     if (_disposed) return;
     _active = active;
     if (!active) {
       ++_capacityEpoch;
-      _cancelRestoreEntry();
       ++_walletContextEpoch;
       if (!_inventoryAuthenticating) {
         final flight = _inventoryFlight;
@@ -2321,38 +2302,14 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> launchRecovery(RecoveryMode mode) => _launchRecovery(
-    mode,
-    restoreRouteEpoch: mode == RecoveryMode.restore && _restoreEntryRoute
-        ? _navigationEpoch
-        : null,
-  );
-
-  Future<void> _launchRecovery(
-    RecoveryMode mode, {
-    int? restoreEntryIntent,
-    int? restoreRouteEpoch,
-  }) async {
+  Future<void> launchRecovery(RecoveryMode mode) async {
     if (!canAttemptRecovery) return;
     final profile = selectedProfile!;
-    final guardedRestoreEpoch = restoreEntryIntent ?? restoreRouteEpoch;
-    if (guardedRestoreEpoch != null) {
-      if (!(restoreEntryIntent == null
-              ? _isLiveRestoreRoute(guardedRestoreEpoch)
-              : _isLiveRestoreEntry(restoreEntryIntent)) ||
-          selectedProfile != profile ||
-          !recoveryProfiles.contains(profile)) {
-        return;
-      }
-      _restoreEntryIntent = null;
-      _restoreEntryRoute = false;
-    }
     final lease = _beginOperation(PrivateOperationKind.recovery);
     if (lease == null) return;
     _newPrivateRoute();
     final firstWalletSetup = !hasWalletAdditionRoute;
     final attemptEpoch = _navigationEpoch;
-    final returnsToWelcomeOnCancel = guardedRestoreEpoch != null;
     _invalidateAccountName();
 
     recoveryMessage = null;
@@ -2438,7 +2395,7 @@ class AppController extends ChangeNotifier {
       }
       if (!_disposed) {
         final sameAttempt = attemptEpoch == _navigationEpoch;
-        if (((returnsToWelcomeOnCancel &&
+        if (((mode == RecoveryMode.restore &&
                     (outcome == RecoveryOutcome.cancelled ||
                         presentationFailure != null)) ||
                 outcome == RecoveryOutcome.cancelledAfterBackupExhaustion) &&
@@ -2447,12 +2404,13 @@ class AppController extends ChangeNotifier {
               custodyFault == null &&
               _inventoryFailure == null &&
               _canSetUpObservedStore) {
-            selectedProfile = null;
-            if (outcome == RecoveryOutcome.cancelled ||
-                outcome == RecoveryOutcome.cancelledAfterBackupExhaustion) {
+            if (outcome == RecoveryOutcome.cancelledAfterBackupExhaustion) {
+              selectedProfile = null;
               recoveryMessage = null;
+              _dispatch(AppEvent.setupCancelled);
             }
-            _dispatch(AppEvent.setupCancelled);
+            // A cancelled Import keeps its readiness result. Cleanup must still
+            // prove that setup is permitted before that screen is safe.
           } else {
             _dispatch(AppEvent.storageFault);
           }
@@ -3727,8 +3685,6 @@ class AppController extends ChangeNotifier {
 
   Future<void> begin() async {
     if (busy || stage != AppStage.welcome) return;
-    _cancelRestoreEntry();
-    _restoreEntryRoute = false;
     retirementMessage = null;
     setupMode = RecoveryMode.create;
     final available = await _checkSetupCapacity();
@@ -3754,9 +3710,7 @@ class AppController extends ChangeNotifier {
         !await _beginSetupAddition()) {
       return;
     }
-    final intent = ++_navigationEpoch;
-    _restoreEntryIntent = intent;
-    _restoreEntryRoute = true;
+    ++_navigationEpoch;
     _setupIntroductionPending = true;
     _dispatch(AppEvent.restoreEntry);
     _setupAdditionRouteReady();
@@ -3917,6 +3871,12 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  bool get canLeavePublicProbe =>
+      signer.busy &&
+      _active &&
+      _privateOwner.isIdle &&
+      (stage == AppStage.protection || stage == AppStage.checklist);
+
   Future<void> goBack() async {
     _preparationSettingsVisit = null;
     if (stage == AppStage.welcome &&
@@ -3978,12 +3938,7 @@ class AppController extends ChangeNotifier {
     }
     // A pending public probe cannot trap Prepare/How-to navigation. Native
     // recovery still owns a private lease and keeps the ordinary busy guard.
-    final publicProbe =
-        signer.busy &&
-        _active &&
-        _privateOwner.isIdle &&
-        (stage == AppStage.protection || stage == AppStage.checklist);
-    if (busy && !publicProbe) return;
+    if (busy && !canLeavePublicProbe) return;
     switch (stage) {
       case AppStage.loading:
       case AppStage.walletRemoved:
@@ -3996,7 +3951,6 @@ class AppController extends ChangeNotifier {
       case AppStage.checklist:
         if (_setupIntroductionPending) {
           _setupIntroductionPending = false;
-          _cancelRestoreEntry();
           _dispatch(AppEvent.backToWelcome);
         } else {
           _setupIntroductionPending = true;
@@ -4090,7 +4044,6 @@ class AppController extends ChangeNotifier {
     _disposed = true;
     _pendingRetirementFrame?.acknowledgeFrame(rendered: false);
     _pendingRetirementFrame = null;
-    _restoreEntryIntent = null;
     ++_passphraseEpoch;
     ++_walletContextEpoch;
     final passphraseId = _passphraseId;

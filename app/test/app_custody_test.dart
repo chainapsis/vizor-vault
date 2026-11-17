@@ -181,7 +181,7 @@ void main() {
     ('ios', RecoveryProfile.iosKeychain.wireId, RecoveryProfile.iosKeychain),
   ]) {
     test(
-      'restore entry probes once and directly launches safe $platform custody',
+      'restore entry probes once and returns cancellation to safe $platform readiness',
       () async {
         native.platform = platform.startsWith('android') ? 'android' : platform;
         native.profile = profile;
@@ -191,8 +191,8 @@ void main() {
 
         expect(native.probeCalls, 1);
         expect(recovery.calls, [(RecoveryMode.restore, expected)]);
-        expect(app.stage, AppStage.welcome);
-        expect(AppCopy.optional(app.recoveryMessage), isNull);
+        expect(app.stage, AppStage.protection);
+        expect(AppCopy.optional(app.recoveryMessage), contains('cancelled'));
       },
     );
   }

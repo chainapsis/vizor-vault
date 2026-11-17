@@ -11,7 +11,8 @@ class HowItWorksScreen extends StatelessWidget {
     required this.onBack,
     required this.onContinue,
   });
-  final VoidCallback onBack, onContinue;
+  final VoidCallback onBack;
+  final VoidCallback? onContinue;
 
   @override
   Widget build(BuildContext context) => SetupPage(

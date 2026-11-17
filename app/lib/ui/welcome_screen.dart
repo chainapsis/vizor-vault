@@ -23,7 +23,7 @@ class WelcomeScreen extends StatelessWidget {
     this.onReviewExposure,
     super.key,
   });
-  final VoidCallback onCreate, onRestore;
+  final VoidCallback? onCreate, onRestore;
   final String? notice;
   final VoidCallback? onReviewExposure, onBack;
   static const _heading = TextStyle(
@@ -282,7 +282,7 @@ class _WelcomeAction extends StatelessWidget {
     required this.primary,
   });
   final String label, identifier;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
   final bool primary;
   @override
   Widget build(BuildContext context) => Semantics(
@@ -290,50 +290,55 @@ class _WelcomeAction extends StatelessWidget {
     identifier: identifier,
     label: label,
     button: true,
-    enabled: true,
+    enabled: onPressed != null,
     onTap: onPressed,
     excludeSemantics: true,
-    child: SizedBox(
-      width: 240,
-      child: Material(
-        color: Colors.transparent,
-        child: Ink(
-          decoration: BoxDecoration(
-            color: primary ? null : const Color(0x1FF7F7F7),
-            gradient: primary
-                ? const LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Color(0xFF9CA1AE), Color(0xFF3C3C43)],
-                  )
-                : null,
-            border: primary ? Border.all(color: Colors.white, width: 2) : null,
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: InkWell(
-            onTap: onPressed,
-            excludeFromSemantics: true,
-            borderRadius: BorderRadius.circular(999),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: primary ? 46 : 50),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
-                ),
-                child: Center(
-                  child: Text(
-                    label,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontFamily: 'Geist',
-                      fontSize: 16,
-                      height: 17 / 16,
-                      fontWeight: FontWeight.w500,
-                      letterSpacing: -.04,
-                      color: primary
-                          ? const Color(0xFFE5E6E9)
-                          : const Color(0xFFF7F7F7),
+    child: Opacity(
+      opacity: onPressed == null ? .38 : 1,
+      child: SizedBox(
+        width: 240,
+        child: Material(
+          color: Colors.transparent,
+          child: Ink(
+            decoration: BoxDecoration(
+              color: primary ? null : const Color(0x1FF7F7F7),
+              gradient: primary
+                  ? const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0xFF9CA1AE), Color(0xFF3C3C43)],
+                    )
+                  : null,
+              border: primary
+                  ? Border.all(color: Colors.white, width: 2)
+                  : null,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: InkWell(
+              onTap: onPressed,
+              excludeFromSemantics: true,
+              borderRadius: BorderRadius.circular(999),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: primary ? 46 : 50),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  child: Center(
+                    child: Text(
+                      label,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontFamily: 'Geist',
+                        fontSize: 16,
+                        height: 17 / 16,
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: -.04,
+                        color: primary
+                            ? const Color(0xFFE5E6E9)
+                            : const Color(0xFFF7F7F7),
+                      ),
                     ),
                   ),
                 ),
