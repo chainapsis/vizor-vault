@@ -56,17 +56,21 @@ class ConnectionSettingsTest {
             Settings.ACTION_WIRELESS_SETTINGS, Settings.ACTION_SETTINGS), ConnectionSettings.actions("wifi"))
     }
 
-    @Test fun jsonAdmissionRejectsRemovedCommandsAndRetainsOnlyTheFourCurrentCommands() {
+    @Test fun jsonAdmissionRejectsRetiredCommandsAndRetainsOnlyExactReset() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
         val call = MainActivity::class.java.getDeclaredMethod("nativeCall", ByteArray::class.java)
             .apply { isAccessible = true }
-        for (op in listOf("open", "scanbegin", "displayaccount")) {
+        for (op in listOf("open", "scanbegin", "displayaccount", "cancel", "scanframe", "review")) {
             val result = call.invoke(activity, "{\"op\":\"$op\"}".encodeToByteArray()) as ByteArray
+            assertEquals("{\"ok\":false,\"error\":\"invalid_input\"}", result.decodeToString())
+        }
+        for (payload in listOf("{\"op\":\"reset\",\"extra\":true}", "{\"op\":1}", "{}")) {
+            val result = call.invoke(activity, payload.encodeToByteArray()) as ByteArray
             assertEquals("{\"ok\":false,\"error\":\"invalid_input\"}", result.decodeToString())
         }
         // An unstarted host has no foreground admission. Reaching that refusal
         // proves the command was admitted without starting a Flutter engine or JNI.
-        for (op in listOf("cancel", "scanframe", "review", "reset")) {
+        for (op in listOf("reset")) {
             val result = call.invoke(activity, "{\"op\":\"$op\"}".encodeToByteArray()) as ByteArray
             assertEquals("{\"ok\":false,\"error\":\"session_inactive\"}", result.decodeToString())
         }

@@ -1601,7 +1601,7 @@ open class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (ConnectionSettings.handle(this, call, result)) return@setMethodCallHandler
                 if (!qrPreferencePolicyReady && call.method in setOf(
-                        "startUnifiedScan", "startSigningScan", "startVaultAddressScan", "revealAccount", "nativeCall")) {
+                        "startUnifiedScan", "startSigningScan", "startVaultAddressScan", "revealAccount")) {
                     result.error("qr_preference_unavailable", "Check the QR setting before trying again.", null)
                     return@setMethodCallHandler
                 }
@@ -1612,7 +1612,7 @@ open class MainActivity : FlutterActivity() {
                 }
                 if (handleOneTimeVerificationCall(call, result)) return@setMethodCallHandler
                 if (!oneTimeVerification.bootstrap() &&
-                    (call.method.startsWith("start") || call.method in setOf("revealAccount", "nativeCall"))) {
+                    (call.method.startsWith("start") || call.method == "revealAccount")) {
                     result.error("vault_busy", "Finish the current step before trying again.", null)
                     return@setMethodCallHandler
                 }
@@ -2414,12 +2414,11 @@ open class MainActivity : FlutterActivity() {
         if (payload == null || payload.size > MAX_NATIVE_BYTES) return INVALID_INPUT
         val command = payload.decodeJsonOrNull() ?: return INVALID_INPUT
         val op = command.optString("op")
-        if (op !in setOf("scanframe", "review", "cancel", "reset")) return INVALID_INPUT
+        if (command.length() != 1 || command.opt("op") !is String || op != "reset") return INVALID_INPUT
         if (!isForeground) return SESSION_INACTIVE
         if (custodyFault) return NATIVE_UNAVAILABLE
         if (custodyBusy || nativeScope?.kind?.let { it != ScopeKind.GENERIC } == true) return SESSION_PENDING
         val existing = nativeScope
-        if (existing == null && op !in setOf("open", "scanbegin", "reset", "displayaccount")) return SESSION_INACTIVE
         val scope = existing ?: try { reserveScope(ScopeKind.GENERIC, java.util.UUID.randomUUID().toString()) }
             catch (_: Exception) { return SESSION_PENDING }
         return try {
@@ -2428,12 +2427,11 @@ open class MainActivity : FlutterActivity() {
                     if (!isForeground || nativeScope !== scope || !scope.owner.isCurrent) return@dispatch SESSION_INACTIVE
                     scope.committed = true
                     val response = NativeBridge.call(payload).takeIf { it.size <= MAX_NATIVE_BYTES } ?: INTERNAL_ERROR
-                    observeNativeCall(payload, response)
                     val ok = response.decodeJsonOrNull()?.optBoolean("ok", false) == true
-                    // Cancellation releases only an accepted exact-handle operation.
-                    // A malformed or stale cancel keeps this root until reset.
-                    if (ok && op in setOf("reset", "cancel")) finishScope(scope, true)
-                    else if (existing == null && (op == "displayaccount" || !ok)) {
+                    if (ok) {
+                        cameraAdmissions.invalidate()?.invoke()
+                        finishScope(scope, true)
+                    } else if (existing == null) {
                         val reset = NativeBridge.resetOwner()
                         finishScope(scope, reset)
                     }
@@ -2744,15 +2742,6 @@ open class MainActivity : FlutterActivity() {
         if (!isCameraActive(admission)) return
         if (sharedSpends.cancelHandle(admission.handle)) return
         if (addressScans.ownsHandle(admission.handle)) { addressScans.cancelHandle(admission.handle); return }
-        runCatching {
-            rustAdmission.dispatch(rustAdmission.ticket()) { NativeBridge.call(
-                JSONObject()
-                    .put("op", "cancel")
-                    .put("handle", admission.handle)
-                    .toString()
-                    .toByteArray(Charsets.UTF_8),
-            ) }
-        }
         cameraAdmissions.clearHandle(admission.handle)?.invoke()
     }
 
@@ -2761,19 +2750,6 @@ open class MainActivity : FlutterActivity() {
             frozenPreview.cameraDisposed(admission)
             if (admission.purpose == CameraPurpose.SHARED_SPEND) sharedSpends.cancelHandle(admission.handle)
             if (addressScans.ownsHandle(admission.handle)) addressScans.cancelHandle(admission.handle)
-        }
-    }
-
-    private fun observeNativeCall(payload: ByteArray, response: ByteArray) {
-        val requestJson = payload.decodeJsonOrNull() ?: return
-        val responseJson = response.decodeJsonOrNull() ?: return
-        if (!responseJson.optBoolean("ok", false)) return
-        when (requestJson.optString("op")) {
-            "cancel" -> {
-                val handle = requestJson.optString("handle")
-                cameraAdmissions.clearHandle(handle)?.invoke()
-            }
-            "reset", "open" -> cameraAdmissions.invalidate()?.invoke()
         }
     }
 
