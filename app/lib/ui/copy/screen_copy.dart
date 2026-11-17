@@ -19,6 +19,27 @@ abstract final class ScreenCopy {
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address verification';
   static const settingOff = 'Off';
+  static const prepareVaultPhone = 'Prepare Vault Phone';
+  static const setPhonePasscode = 'Set a passcode';
+  static const setScreenLockAdvice =
+      'Set a screen lock for this phone before you create a wallet.';
+  static const updatePhoneOs = 'Update the OS';
+  static const updatePhoneOsAdvice =
+      'Check the latest system update for your system.';
+  static const preparePaper = 'Prepare pen & paper';
+  static const preparePaperAdvice =
+      'Vault won’t let you copy a seed phrase, so you will need to write this down.';
+  static const setPhoneOffline = 'Set this phone offline';
+  static const phoneOfflineAdvice =
+      'This phone must stay offline for a proper security, so your Keys stay safe.';
+  static const checkMyPhoneProtection = 'Check my phone protection';
+  static const openControlCenterAdvice =
+      'Open Control Center and turn on Airplane Mode.';
+  static const settingOn = 'On';
+  static const cellular = 'Cellular';
+  static const bluetooth = 'Bluetooth';
+  static const wifi = 'Wi-Fi';
+  static const airplaneMode = 'Airplane Mode';
   static const howVaultWorks = 'How Vizor Vault works';
   static const vaultPhone = 'Phone 1: Vizor Vault';
   static const vaultPhoneDescription = 'Holds your keys offline, on this phone';

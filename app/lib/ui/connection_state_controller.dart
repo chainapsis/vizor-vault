@@ -45,7 +45,18 @@ final class ConnectionStateController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> openSettings() async {
+  Future<void> refresh() async {
+    if (_disposed ||
+        !_foreground ||
+        service.support != ConnectionSupport.observed) {
+      return;
+    }
+    await _read(++_generation);
+  }
+
+  Future<void> openSettings({
+    ConnectionSettingsTarget target = ConnectionSettingsTarget.connections,
+  }) async {
     if (_disposed ||
         !_foreground ||
         _openingSettings ||
@@ -56,7 +67,7 @@ final class ConnectionStateController extends ChangeNotifier {
     _settingsFailure = null;
     final generation = _generation;
     try {
-      await service.openSettings();
+      await service.openSettings(target: target);
     } catch (_) {
       if (!_disposed && _foreground && generation == _generation) {
         _settingsFailure = const ControllerMessage(

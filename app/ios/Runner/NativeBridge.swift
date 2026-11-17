@@ -1,8 +1,29 @@
 import AVFoundation
 import Flutter
 import Foundation
+import LocalAuthentication
 import Security
 import UIKit
+
+/// Configuration advice only. No credential prompt or custody grant is created.
+enum IOSScreenLockAdvice {
+  static func response(available: Bool, error: NSError?) -> [String: Any] {
+    let state: String
+    if available { state = "set" }
+    else if error?.domain == LAError.errorDomain && error?.code == LAError.passcodeNotSet.rawValue {
+      state = "notSet"
+    } else { state = "unknown" }
+    return ["version": 1, "state": state]
+  }
+
+  static func read() -> [String: Any] {
+    let context = LAContext()
+    defer { context.invalidate() }
+    var error: NSError?
+    let available = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
+    return response(available: available, error: error)
+  }
+}
 
 /// UI-only launcher. It accepts no caller URL, package, permission or custody command.
 enum IOSApplicationSettingsLauncher {
@@ -2136,6 +2157,11 @@ final class NativeBridge {
     }
     if handleSelectedWalletAvatar(call, result: result) { return }
     switch call.method {
+    case "readScreenLockAdvice":
+      guard IOSPresentationRequest.read(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid connection settings request.")); return
+      }
+      result(IOSScreenLockAdvice.read())
     case let method where Self.handlesAppAppearanceMethod(method):
       guard let command = IOSAppAppearanceCommand.parse(method: call.method, arguments: call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid appearance setting.")); return

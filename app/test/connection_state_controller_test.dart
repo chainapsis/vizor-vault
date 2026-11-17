@@ -49,9 +49,8 @@ void main() {
         'readConnectionSettings',
         'openConnectionSettings',
       ]);
-      for (final call in calls) {
-        expect(call.arguments, {'version': 1});
-      }
+      expect(calls[0].arguments, {'version': 1});
+      expect(calls[1].arguments, {'version': 1, 'target': 'connections'});
     },
   );
 

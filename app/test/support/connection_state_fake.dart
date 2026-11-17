@@ -16,6 +16,7 @@ class ConnectionFake implements ConnectionStateService {
   Future<void> Function()? onOpen;
   int reads = 0;
   int opens = 0;
+  final targets = <ConnectionSettingsTarget>[];
   @override
   Future<ConnectionObservation> read() async {
     reads++;
@@ -23,8 +24,11 @@ class ConnectionFake implements ConnectionStateService {
   }
 
   @override
-  Future<void> openSettings() async {
+  Future<void> openSettings({
+    ConnectionSettingsTarget target = ConnectionSettingsTarget.connections,
+  }) async {
     opens++;
+    targets.add(target);
     await onOpen?.call();
   }
 }

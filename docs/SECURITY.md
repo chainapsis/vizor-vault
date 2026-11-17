@@ -11,6 +11,13 @@ single-record OS-authentication policies below. No wallet action requests OS
 credential UI through BiometricPrompt, CryptoObject or a device-passcode
 Keychain ACL. iOS Keychain queries use a fresh, never-evaluated LAContext with
 `interactionNotAllowed = true` solely to prohibit credential UI.
+Prepare has a separate, advisory-only screen-lock configuration check:
+Android `KeyguardManager.isDeviceSecure` and iOS
+`LAContext.canEvaluatePolicy(.deviceOwnerAuthentication)` (never `evaluatePolicy`).
+Only `passcodeNotSet` means not set on iOS; other unavailable results stay unknown.
+This public check is not custody authentication, key protection or setup admission.
+Connection advice uses existing Android settings only; there is no new network or
+Bluetooth permission and no iOS network monitor or radio reader.
 The Android Root64 envelope remains hardware-backed StrongBox/TEE but requires
 no user authentication. iOS uses nonsynchronizing
 `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, with no requirement that the user

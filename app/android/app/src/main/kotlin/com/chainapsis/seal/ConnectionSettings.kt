@@ -1,6 +1,8 @@
 package com.chainapsis.seal
 
 import android.app.Activity
+import android.app.KeyguardManager
+import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import io.flutter.plugin.common.MethodCall
@@ -27,15 +29,24 @@ internal object ConnectionSettings {
     }
 
     fun handle(activity: Activity, call: MethodCall, result: MethodChannel.Result): Boolean {
-        if (call.method !in setOf("readConnectionSettings", "openConnectionSettings")) return false
+        if (call.method !in setOf("readConnectionSettings", "openConnectionSettings", "readScreenLockAdvice")) return false
         val request = call.arguments as? Map<*, *>
-        if (request?.keys != setOf("version") || request["version"] !is Int || request["version"] != 1) {
+        val opening = call.method == "openConnectionSettings"
+        val target = if (opening) request?.get("target") as? String else null
+        val actions = if (opening) actions(target) else null
+        val keys = if (opening) setOf("version", "target") else setOf("version")
+        if (request?.keys != keys || request["version"] !is Int || request["version"] != 1 ||
+            (opening && actions == null)) {
             result.error("invalid_argument", "Invalid connection settings request.", null)
             return true
         }
-        if (call.method == "readConnectionSettings") {
+        if (call.method == "readScreenLockAdvice") {
+            result.success(screenLockAdvice {
+                (activity.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isDeviceSecure
+            })
+        } else if (call.method == "readConnectionSettings") {
             result.success(read { key -> Settings.Global.getInt(activity.contentResolver, key) })
-        } else if (open(activity)) {
+        } else if (open(activity, actions!!)) {
             result.success(null)
         } else {
             result.error("connection_settings_unavailable", "Connection settings could not be opened.", null)
@@ -43,8 +54,26 @@ internal object ConnectionSettings {
         return true
     }
 
-    private fun open(activity: Activity): Boolean {
-        for (action in listOf(Settings.ACTION_WIRELESS_SETTINGS, Settings.ACTION_SETTINGS)) {
+    // Permission-free configuration only; this never requests credential UI.
+    internal fun screenLockAdvice(read: () -> Boolean): Map<String, Any> = mapOf(
+        "version" to 1,
+        "state" to try { if (read()) "set" else "notSet" } catch (_: Exception) { "unknown" },
+    )
+
+    internal fun actions(target: String?): List<String>? {
+        val first = when (target) {
+            "connections" -> emptyList()
+            "airplane" -> listOf(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
+            "wifi" -> listOf(Settings.Panel.ACTION_WIFI, Settings.ACTION_WIFI_SETTINGS)
+            "bluetooth" -> listOf(Settings.ACTION_BLUETOOTH_SETTINGS)
+            "cellular" -> listOf(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+            else -> return null
+        }
+        return first + listOf(Settings.ACTION_WIRELESS_SETTINGS, Settings.ACTION_SETTINGS)
+    }
+
+    private fun open(activity: Activity, actions: List<String>): Boolean {
+        for (action in actions) {
             val intent = Intent(action)
             try {
                 if (intent.resolveActivity(activity.packageManager) == null) continue

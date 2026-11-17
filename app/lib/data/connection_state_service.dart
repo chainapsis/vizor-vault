@@ -6,6 +6,14 @@ enum ConnectionSupport { observed, staticOnly }
 
 enum ConnectionSetting { on, off, unknown }
 
+enum ConnectionSettingsTarget {
+  connections,
+  airplane,
+  wifi,
+  bluetooth,
+  cellular,
+}
+
 enum UsbDebuggingSetting { on, unknown }
 
 enum ConnectionWarningCause {
@@ -36,6 +44,11 @@ final class ConnectionObservation {
   final ConnectionSetting wifi;
   final ConnectionSetting bluetooth;
   final UsbDebuggingSetting usbDebugging;
+
+  // No mobile-data API or network permission: only airplane-on proves this off.
+  ConnectionSetting get cellular => airplaneMode == ConnectionSetting.on
+      ? ConnectionSetting.off
+      : ConnectionSetting.unknown;
 
   factory ConnectionObservation.fromNative(Object? value) {
     const keys = {
@@ -91,7 +104,9 @@ final class ConnectionObservation {
 abstract interface class ConnectionStateService {
   ConnectionSupport get support;
   Future<ConnectionObservation> read();
-  Future<void> openSettings();
+  Future<void> openSettings({
+    ConnectionSettingsTarget target = ConnectionSettingsTarget.connections,
+  });
 }
 
 final class PlatformConnectionStateService implements ConnectionStateService {
@@ -118,13 +133,15 @@ final class PlatformConnectionStateService implements ConnectionStateService {
   }
 
   @override
-  Future<void> openSettings() async {
+  Future<void> openSettings({
+    ConnectionSettingsTarget target = ConnectionSettingsTarget.connections,
+  }) async {
     if (support != ConnectionSupport.observed) {
       throw const NativeFailure('connection_settings_unavailable');
     }
     final result = await PlatformNativeService.channel.invokeMethod<Object?>(
       'openConnectionSettings',
-      const {'version': 1},
+      {'version': 1, 'target': target.name},
     );
     if (result != null) {
       throw const NativeFailure('invalid_connection_observation');

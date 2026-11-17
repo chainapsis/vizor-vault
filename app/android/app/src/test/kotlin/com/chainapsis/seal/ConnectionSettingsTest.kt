@@ -20,6 +20,42 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [31, 36])
 class ConnectionSettingsTest {
+    @Test fun screenLockAdviceIsNeverAnAuthenticationOrCapabilityResult() {
+        assertEquals(mapOf("version" to 1, "state" to "set"), ConnectionSettings.screenLockAdvice { true })
+        assertEquals(mapOf("version" to 1, "state" to "notSet"), ConnectionSettings.screenLockAdvice { false })
+        assertEquals(mapOf("version" to 1, "state" to "unknown"), ConnectionSettings.screenLockAdvice { throw SecurityException() })
+    }
+
+    @Test fun everyRadioOpensOnlyItsPublicSettingsPanelWithNoDataOrExtras() {
+        val first = mapOf(
+            "airplane" to Settings.ACTION_AIRPLANE_MODE_SETTINGS,
+            "wifi" to Settings.Panel.ACTION_WIFI,
+            "bluetooth" to Settings.ACTION_BLUETOOTH_SETTINGS,
+            "cellular" to Settings.Panel.ACTION_INTERNET_CONNECTIVITY,
+        )
+        for ((target, action) in first) {
+            val controller = Robolectric.buildActivity(Activity::class.java).setup()
+            try {
+                val activity = controller.get()
+                resolve(activity, action)
+                val reply = Reply()
+                assertTrue(ConnectionSettings.handle(activity,
+                    MethodCall("openConnectionSettings", mapOf("version" to 1, "target" to target)), reply))
+                assertEquals(1, reply.successes)
+                val intent = shadowOf(activity).nextStartedActivity
+                assertEquals(action, intent.action)
+                assertNull(intent.data)
+                assertNull(intent.extras)
+                assertNull(shadowOf(activity).nextStartedActivity)
+            } finally { controller.pause().stop().destroy() }
+        }
+        for (target in listOf(null, "", "mobile", Settings.ACTION_WIFI_SETTINGS, "https://example.com")) {
+            assertNull(ConnectionSettings.actions(target))
+        }
+        assertEquals(listOf(Settings.Panel.ACTION_WIFI, Settings.ACTION_WIFI_SETTINGS,
+            Settings.ACTION_WIRELESS_SETTINGS, Settings.ACTION_SETTINGS), ConnectionSettings.actions("wifi"))
+    }
+
     @Test fun jsonAdmissionRejectsRemovedCommandsAndRetainsOnlyTheFourCurrentCommands() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
         val call = MainActivity::class.java.getDeclaredMethod("nativeCall", ByteArray::class.java)
@@ -205,7 +241,7 @@ class ConnectionSettingsTest {
     }
 
     private fun open(activity: Activity): Reply = Reply().also {
-        assertTrue(ConnectionSettings.handle(activity, MethodCall("openConnectionSettings", mapOf("version" to 1)), it))
+        assertTrue(ConnectionSettings.handle(activity, MethodCall("openConnectionSettings", mapOf("version" to 1, "target" to "connections")), it))
     }
 
     private class Reply : MethodChannel.Result {

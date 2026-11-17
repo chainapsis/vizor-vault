@@ -1,10 +1,24 @@
 import Flutter
+import LocalAuthentication
 import Security
 import UIKit
 import XCTest
 @testable import Runner
 
 class RunnerTests: XCTestCase {
+  func testScreenLockAdviceIsConfigurationOnlyAndUnknownOnOtherFailures() {
+    XCTAssertEqual(IOSScreenLockAdvice.response(available: true, error: nil)["state"] as? String, "set")
+    let absent = NSError(domain: LAError.errorDomain, code: LAError.passcodeNotSet.rawValue)
+    XCTAssertEqual(IOSScreenLockAdvice.response(available: false, error: absent)["state"] as? String, "notSet")
+    for error in [nil, NSError(domain: LAError.errorDomain, code: LAError.biometryNotAvailable.rawValue),
+                  NSError(domain: "other", code: LAError.passcodeNotSet.rawValue)] {
+      let reply = IOSScreenLockAdvice.response(available: false, error: error)
+      XCTAssertEqual(reply["state"] as? String, "unknown")
+      XCTAssertEqual(reply["version"] as? Int, 1)
+      XCTAssertEqual(Set(reply.keys), ["version", "state"])
+    }
+  }
+
   func testQrFrameValidationAcceptsOnlyBoundedAsciiAndLowercaseHandle() {
     XCTAssertTrue(IOSQrFrameValidator.isValidHandle(String(repeating: "a", count: 64)))
     XCTAssertFalse(IOSQrFrameValidator.isValidHandle(String(repeating: "A", count: 64)))

@@ -446,3 +446,10 @@ Geist18/26. SetupPage keeps the shared top bar and a fixed action dock outside
 its edge-faded scrollable content. SetupButton uses the migrated50-point minimum
 and the existing button semantics; large text grows and scrolls without clipping.
 These presentation steps do not claim setup authority or change native admission.
+
+Prepare uses three32-point advice marks: screen-lock configuration is observed,
+while OS-update and paper checks are local tap acknowledgements only. Its dark
+offline card has tappable50-point radio controls. Only observed On/Off states
+are named; unknown radios have no state label. Android derives Cellular Off
+only from airplane mode On. iPhone retains unknown state and shows the approved
+Control Center instruction. These checks never gate key protection or setup.
