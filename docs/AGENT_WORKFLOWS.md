@@ -47,14 +47,21 @@ The signing-round corpus, its capture lock, provenance, SHA256SUMS and protocol
 publication pin remain historical evidence and must not be rewritten for a
 current dependency update. The J3 lock check requires every captured package's
 name/version/source/checksum in the current lock, except the closed table of
-reviewed exact old-to-new tuple replacements in
+reviewed exact old-to-new tuple replacements and exact retirements in
 [`signing-round-dependency-transition.json`](../crates/vault-core/tests/signing-round-dependency-transition.json).
 Each side records its own name, version, source and checksum so that a reviewed
 package rename is explicit. Every captured old tuple must match exactly once,
 every replacement must exist exactly once, and transitioned package families
-are closed: retained old tuples, absent replacements, duplicate records, extra
-versions or sources, and every unrecorded tuple or unrelated-package drift fail
-validation. Adding unrelated packages does not waive the captured subset check.
+are closed. Each retirement records its full `old` tuple and a required
+`retained` array. The thirteen empty arrays require the entire family to be
+absent. The four shared-name retirements (hashbrown, hex-conservative, indexmap,
+itertools) require the old tuple absent and the current same-name tuple set
+equal to the five recorded pre-existing tuples. Each retained tuple must also
+exist in the capture, with its exact source and checksum. A missing, added or
+changed retained tuple, duplicate, replacement/retirement name collision, null
+wildcard, absent replacement, retained old tuple, or unrelated captured-package
+drift fails validation. Adding unrelated packages does not waive the captured
+subset check.
 
 This table is an explicit reviewed dependency transition, not a passing-test
 receipt. Land the transition gate before the dependency pin in a separate
