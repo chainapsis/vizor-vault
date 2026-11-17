@@ -1433,24 +1433,34 @@ class _SettingsProtectionDetails extends StatelessWidget {
               ShellCopy.cellularNFCAndUSBConnectionsAreNotFullyCheckedConfirm,
             ),
             const SizedBox(height: 8),
-            TextButton(
-              onPressed: connections?.openSettings,
-              child: const Text(ShellCopy.openConnectionSettings),
+            MergeSemantics(
+              child: VaultIdentifiedSemantics(
+                identifier: VaultSemanticIds.settingsProtectionOpenSettings,
+                child: TextButton(
+                  onPressed: connections?.openSettings,
+                  child: const Text(ShellCopy.openConnectionSettings),
+                ),
+              ),
             ),
             if (connections?.settingsFailure case final failure?)
               Text(controllerMessageText(failure)),
           ] else
             const Text(ScreenCopy.openControlCenterAdvice),
-          TextButton(
-            onPressed: controller.busy
-                ? null
-                : () async {
-                    await Future.wait([
-                      controller.runCapabilityProbe(),
-                      if (connections != null) connections!.refresh(),
-                    ]);
-                  },
-            child: const Text(ShellCopy.checkProtectionAgain),
+          MergeSemantics(
+            child: VaultIdentifiedSemantics(
+              identifier: VaultSemanticIds.settingsProtectionRecheck,
+              child: TextButton(
+                onPressed: controller.busy
+                    ? null
+                    : () async {
+                        await Future.wait([
+                          controller.runCapabilityProbe(),
+                          if (connections != null) connections!.refresh(),
+                        ]);
+                      },
+                child: const Text(ShellCopy.checkProtectionAgain),
+              ),
+            ),
           ),
         ],
       );
@@ -2078,20 +2088,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ]),
               _group(context, ShellCopy.protection, [
-                // The revised protection label/explanation awaits copy approval.
-                VaultListRow(
-                  label: ShellCopy.protectionDetails,
-                  showChevron: true,
-                  onTap: controller.busy
-                      ? null
-                      : () => showVaultDetailsSheet<void>(
-                          context,
-                          title: ShellCopy.protectionDetails,
-                          child: _SettingsProtectionDetails(
-                            controller: controller,
-                            connections: widget.connectionState,
+                MergeSemantics(
+                  child: VaultListRow(
+                    label: ShellCopy.protectionDetails,
+                    semanticsIdentifier:
+                        VaultSemanticIds.settingsProtectionDetails,
+                    showChevron: true,
+                    onTap: controller.busy
+                        ? null
+                        : () => showVaultDetailsSheet<void>(
+                            context,
+                            title: ShellCopy.protectionDetails,
+                            child: _SettingsProtectionDetails(
+                              controller: controller,
+                              connections: widget.connectionState,
+                            ),
                           ),
-                        ),
+                  ),
                 ),
                 if (visuals.hasVault) ...[
                   // The uncertain-change result copy is awaiting approval.
