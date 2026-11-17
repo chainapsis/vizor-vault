@@ -94,7 +94,7 @@ final class _SharedRequestOperation {
   Future<void>? presentationConfirmation;
   bool presentationPending = false;
   bool get selectedPresentation => selectedScanHandle != null;
-  bool selectedCompletionStarted = false;
+  String? completingScanHandle;
   bool canonicalRound = false;
   bool terminalCleanup = false;
   SharedRoundBinding? roundBinding;
@@ -919,6 +919,8 @@ final class SharedRequestController extends ChangeNotifier {
       current.stagedFinalCandidate = session.stagedFinalCandidate;
       _observeLifetime(current, session.lifetime);
       current.session = session;
+      current.completingScanHandle = null;
+      current.scanHiddenAcknowledgementStarted = false;
       // Progress belongs to the physical scan session, not the retained
       // logical owner. A successor scan can replay the existing response or
       // advertise a different fragment count, so it starts from zero even
@@ -1007,10 +1009,10 @@ final class SharedRequestController extends ChangeNotifier {
       return;
     }
 
-    if (current.selectedCompletionStarted &&
+    if (current.completingScanHandle != null &&
         (event is SharedSpendScanProgress || event is SharedSpendScanReady)) {
       if (event is SharedSpendScanReady &&
-          event.handle != current.selectedScanHandle) {
+          event.handle != current.completingScanHandle) {
         unawaited(_rejectCurrentEvent());
       }
       return;
@@ -1100,10 +1102,8 @@ final class SharedRequestController extends ChangeNotifier {
     _SharedRequestOperation current, {
     required String handle,
   }) async {
-    if (current.selectedPresentation) {
-      if (current.selectedCompletionStarted) return;
-      current.selectedCompletionStarted = true;
-    }
+    if (current.completingScanHandle != null) return;
+    current.completingScanHandle = handle;
     final generation = _generation;
     final operationId = current.id;
     try {
