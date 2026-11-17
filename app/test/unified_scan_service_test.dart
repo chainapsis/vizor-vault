@@ -492,6 +492,7 @@ void main() {
     expect((error as UnifiedScanError).failure.code, 'expired');
 
     for (final code in [
+      'unsupported_qr',
       'unsupported_request',
       'unsupported_version',
       'round_continuation_unavailable',
@@ -673,6 +674,7 @@ void main() {
         'signing_failed',
         'unsupported_address',
         'consensus_branch_expiry',
+        'unsupported_qr',
         'unsupported_request',
         'unsupported_version',
         'one_time_address_verification_disabled',

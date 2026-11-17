@@ -269,6 +269,33 @@ class UnifiedScanCoordinatorTest {
         assertTrue(record.acknowledgeHidden(f.id, f.selectedAlias, "address"))
         assertTrue(f.root.isCurrent); assertEquals(0, f.rootReleases)
     }
+    @Test fun retiredRequestHeadersUseUnsupportedQrForEveryAsciiCaseAndPurpose() {
+        for ((kind, type) in listOf("vv-sign-request" to VaultUrMessageType.SIGN_REQUEST,
+                                   "vv-batch-request" to VaultUrMessageType.BATCH_REQUEST)) {
+            val header = "ur:$kind"
+            val variants = (listOf(header, header.uppercase(java.util.Locale.ROOT)) +
+                header.indices.filter { header[it].isLetter() }.map { index ->
+                    header.replaceRange(index, index + 1, header[index].uppercaseChar().toString())
+                }).distinct()
+            for (purpose in UnifiedScanPurpose.entries) for (variant in variants) {
+                val f = Fixture()
+                f.urMessageType = if (variant == header) type.nativeValue else 0
+                f.start(purpose)
+                assertTrue(f.frame("$variant/PuBlIc"))
+                assertEquals("error", f.events.single()["phase"])
+                assertEquals("unsupported_qr", (f.events.single()["result"] as Map<*, *>)["code"])
+                assertEquals(0, f.adopted)
+                assertEquals(0, f.requestTargetEntries)
+                assertNull(f.observedInput)
+                f.cancel { assertTrue(it.isSuccess) }
+                f.stopped()
+                f.hidden { assertTrue(it.isSuccess) }
+                assertFalse(f.coordinator.hasOwner)
+                assertEquals(1, f.nativeCancelled)
+            }
+        }
+    }
+
     @Test fun onlyRoundRequestsCanBecomeRequestCandidates() {
         listOf(VaultUrMessageType.ROUND_REQUEST).forEach { type ->
             val f = Fixture(); f.urMessageType = type.nativeValue; f.start()
@@ -293,7 +320,11 @@ class UnifiedScanCoordinatorTest {
             assertTrue(f.frame())
             assertEquals("error", f.events.single()["phase"])
             @Suppress("UNCHECKED_CAST")
-            assertEquals("unsupported_request", (f.events.single()["result"] as Map<String, Any?>)["code"])
+            assertEquals(
+                if (type == VaultUrMessageType.SIGN_REQUEST.nativeValue || type == VaultUrMessageType.BATCH_REQUEST.nativeValue)
+                    "unsupported_qr" else "unsupported_request",
+                (f.events.single()["result"] as Map<String, Any?>)["code"],
+            )
             assertEquals(0, f.adopted)
             assertEquals(0, f.requestTargetEntries)
             assertNull(f.observedInput)
@@ -339,7 +370,7 @@ class UnifiedScanCoordinatorTest {
             assertTrue(bytes.all { it == 0.toByte() })
             assertEquals("error", f.events.single()["phase"])
             assertEquals(
-                if (type == VaultUrMessageType.ROUND_REQUEST) "scan_purpose_request_not_allowed" else "unsupported_request",
+                if (type == VaultUrMessageType.ROUND_REQUEST) "scan_purpose_request_not_allowed" else "unsupported_qr",
                 (f.events.single()["result"] as Map<*, *>)["code"],
             )
             assertEquals(0, f.adopted); assertEquals(0, f.requestTargetEntries)

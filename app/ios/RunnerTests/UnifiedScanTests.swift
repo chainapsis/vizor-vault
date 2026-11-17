@@ -259,6 +259,34 @@ final class UnifiedScanTests: XCTestCase {
     rig.coordinator.acknowledgeCancelledHidden(close) { _ in }
   }
 
+  func testRetiredRequestHeadersUseUnsupportedQrForEveryAsciiCaseAndPurpose() throws {
+    for kind in ["vv-sign-request", "vv-batch-request"] {
+      let header = "ur:" + kind
+      let variants = Set([header, header.uppercased()] + header.indices.compactMap { index in
+        guard header[index].isLetter else { return nil }
+        var value = header
+        value.replaceSubrange(index...index, with: String(header[index]).uppercased())
+        return value
+      })
+      for purpose in [IOSUnifiedScanCommand.Purpose.any, .address] {
+        for variant in variants.sorted() {
+          let rig = Rig(begin: begin())
+          let started = try rig.coordinator.start(id: id, purpose: purpose).get()
+          let alias = try XCTUnwrap(started["handle"] as? String)
+          _ = rig.installCapture(started)
+          XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: variant + "/PuBlIc"), .inactive)
+          XCTAssertEqual(rig.events.last?["phase"] as? String, "error", variant)
+          XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String,
+                         "unsupported_qr", variant)
+          XCTAssertEqual(rig.neutralCancels, 1)
+          XCTAssertEqual(rig.prepareRoundCalls, 0)
+          XCTAssertEqual(rig.roundAdoptCalls, 0)
+          retireNewAdmission(rig, response: started)
+        }
+      }
+    }
+  }
+
   func testTypedSingleAndBatchAreRefusedBeforeSpendAdoption() throws {
     for family in [VAULT_UR_SIGN_REQUEST.rawValue, VAULT_UR_BATCH_REQUEST.rawValue] {
       let rig = Rig(begin: begin())
@@ -268,7 +296,7 @@ final class UnifiedScanTests: XCTestCase {
       _ = rig.installCapture(started)
       XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:a"), .inactive)
       XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String,
-                     "unsupported_request")
+                     "unsupported_qr")
       XCTAssertEqual(rig.neutralCancels, 1)
       XCTAssertEqual(rig.prepareRoundCalls, 0)
       XCTAssertEqual(rig.roundAdoptCalls, 0)
@@ -729,7 +757,7 @@ final class UnifiedScanTests: XCTestCase {
       XCTAssertEqual(rig.events.last?["phase"] as? String, "error")
       XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String,
         family == VAULT_UR_ROUND_REQUEST.rawValue
-          ? "scan_purpose_request_not_allowed" : "unsupported_request")
+          ? "scan_purpose_request_not_allowed" : "unsupported_qr")
       XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:late"), .inactive)
       XCTAssertEqual(rig.neutralCancels, 1)
       XCTAssertEqual(rig.events.count, 1)
