@@ -348,7 +348,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           await _captureScreen(tester, captureKey, 'account-display-$suffix');
-          expect(find.text('Birthdate'), findsNothing);
+          expect(find.byKey(const ValueKey('account-birthdate')), findsNothing);
           expect(find.text('Viewing key · shielded account'), findsNothing);
           await tester.scrollUntilVisible(find.text('Done'), 200);
           await tester.tap(

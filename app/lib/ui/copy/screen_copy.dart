@@ -200,11 +200,8 @@ abstract final class ScreenCopy {
       'Account\u00a0$number';
 
   // Account connection.
-  static const connectWalletApp = 'Connect a wallet app';
   static const viewingAccessWarning =
       'Anyone who copies this QR keeps the same viewing access, even after you hide it.';
-  static const slideToShowAccountQr = 'Slide to show QR';
-  static const showAccountQr = 'Show QR';
   static const closeAccountQr = 'Close account QR';
   static const accountQr = 'Account QR';
   static const hideAccountQr = 'Hide account QR';

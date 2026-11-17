@@ -663,19 +663,17 @@ class HomeActionTile extends StatelessWidget {
   }
 }
 
-/// The entire vector dial is one scan/check action; its caption is decorative.
+/// The entire vector dial is one scan action; its caption is decorative.
 class HomeDialButton extends StatefulWidget {
   const HomeDialButton({
     super.key,
     required this.label,
     required this.identifier,
     required this.onTap,
-    this.checkWallet = false,
     this.loading = false,
   });
   final String label, identifier;
   final VoidCallback? onTap;
-  final bool checkWallet;
 
   /// Shows progress in place of the center mark and keeps the dial undimmed.
   final bool loading;
@@ -710,7 +708,7 @@ class _HomeDialButtonState extends State<HomeDialButton> {
             identifier: widget.identifier,
             button: true,
             enabled: enabled,
-            label: widget.checkWallet ? widget.label : ScreenCopy.scanRequest,
+            label: ScreenCopy.scanRequest,
             onTap: widget.onTap,
             excludeSemantics: true,
             child: SizedBox.square(
@@ -746,14 +744,8 @@ class _HomeDialButtonState extends State<HomeDialButton> {
                                     child: VaultDraftAsset('home-dial-ticks'),
                                   ),
                                   VaultDraftAsset('home-dial-ring'),
-                                  if (!widget.loading && !widget.checkWallet)
+                                  if (!widget.loading)
                                     VaultDraftAsset('icon-qr'),
-                                  if (widget.checkWallet && !widget.loading)
-                                    const VaultIcon(
-                                      VaultGlyph.lock,
-                                      size: 40,
-                                      color: Colors.white,
-                                    ),
                                 ],
                               ),
                             ),

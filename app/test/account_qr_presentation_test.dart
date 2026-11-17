@@ -217,6 +217,27 @@ void main() {
     await rig.app.closeAccountReveal();
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets('Connect details and its how-to row do not share an identifier', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_host(rig));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text(ScreenCopy.details));
+    await tester.tap(find.text(ScreenCopy.details));
+    await tester.pumpAndSettle();
+    final details = find.byWidgetPredicate(
+      (w) =>
+          w is Semantics &&
+          w.properties.identifier == VaultSemanticIds.reviewDetails,
+      skipOffstage: false,
+    );
+    expect(details, findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier(VaultSemanticIds.accountExportHowToConnect),
+      findsOneWidget,
+    );
+  });
+
   testWidgets(
     'How to connect names the reveal button and explicitly says to scan it',
     (tester) async {
@@ -582,10 +603,7 @@ void main() {
       final pill = find.byKey(const ValueKey('qr-time-left'));
       expect(scope, findsOneWidget);
       expect(find.text('Closes in 2:00'), findsOneWidget);
-      expect(
-        tester.getRect(pill).top,
-        greaterThan(tester.getRect(scope).bottom),
-      );
+      expect(tester.getRect(pill).top, lessThan(tester.getRect(scope).top));
       var data = tester.getSemantics(pill).getSemanticsData();
       expect(data.value, 'Closes in 2:00');
       expect(data.flagsCollection.isLiveRegion, isFalse);

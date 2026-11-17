@@ -85,8 +85,6 @@ abstract final class ShellCopy {
   static const finishTheCurrentAction = 'Finish the current action';
   static const connectYourWalletApp = 'Connect your wallet app';
   static const readyToSign = 'Ready to sign';
-  static const finishTheCurrentActionOnThisPhoneBeforeScanningOr =
-      'Finish the current action on this phone before scanning or changing settings.';
   static const connectVizorVaultInYourWalletAppIfThisAccount =
       'Connect Vizor Vault in your wallet app. If this account is already connected, scan a request right away.';
   static const chooseToConnectVizorVaultInYourWalletAppThen =

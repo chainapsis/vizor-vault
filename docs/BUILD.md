@@ -142,7 +142,9 @@ xcrun devicectl device install app --device <DEVICE_ID> build/ios/iphoneos/Runne
 
 1. On the Vault phone, open Vault, unlock with the device passcode, and create
    or restore a wallet.
-2. In Vault, tap **Connect a wallet app** and slide to show the account QR.
+2. In Vault, tap **Connect a wallet app**, then tap
+   **I'm ready, show my QR code** to show the account QR. This reveal does not
+   request a wallet PIN or OS authentication.
 3. In Companion, add the wallet by scanning that account QR. On desktop:
    **Accounts → Add account → Import Account → Connect Vizor Vault**.
 4. In Companion, create a send. It shows a request QR.

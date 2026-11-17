@@ -481,7 +481,7 @@ class _AccountConsentBody extends StatelessWidget {
           child: VaultDetailsRow(
             label: ScreenCopy.howToConnect,
             reviewNavigation: true,
-            semanticsIdentifier: VaultSemanticIds.reviewDetails,
+            semanticsIdentifier: VaultSemanticIds.accountExportHowToConnect,
             child: _ConnectionGuide(
               hintEligible:
                   kSignerNetwork == 'mainnet' &&
