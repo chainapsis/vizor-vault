@@ -471,7 +471,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         child: VaultPageTransition(
           key: ValueKey((controller.walletPresentationEpoch, _entrySerial)),
           identity: _pageIdentity,
+          // Ready follows the opened-store proof: the old setup page must
+          // already be gone when the native cover is released.
           instant:
+              controller.setupReadyPending ||
               _pageIdentity == 'shared-scan' ||
               (controller.stage == AppStage.requestReview &&
                   controller.requests.phase == RequestPhase.permission),

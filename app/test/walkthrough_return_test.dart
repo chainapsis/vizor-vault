@@ -43,6 +43,7 @@ void main() {
     expect(find.byType(WelcomeScreen), findsOneWidget);
     // Restore/setup can launch a native modal before the next Flutter frame.
     await app.begin();
+    app.continueSetupIntroduction();
     await app.inspectProtection();
     recovery.onLaunch = () async {
       vault
@@ -56,6 +57,13 @@ void main() {
     expect(find.byType(WelcomeScreen, skipOffstage: false), findsNothing);
     expect(find.text('Continue', skipOffstage: false), findsNothing);
     await tester.pumpAndSettle();
+    expect(find.text('Vault is ready'), findsOneWidget);
+    expect(find.byType(HomeScreen), findsNothing);
+    await tester.ensureVisible(find.text('Open my vault'));
+    await tester.tap(find.text('Open my vault'));
+    await tester.pumpAndSettle();
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(find.byType(WelcomeScreen, skipOffstage: false), findsNothing);
   });
 
   testWidgets('Settings keeps its scroll offset across the phrase route', (
