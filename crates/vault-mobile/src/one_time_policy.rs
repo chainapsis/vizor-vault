@@ -2,8 +2,6 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use vault_core::spend_v2::{AddressSourceV2, SpendReviewV2};
-
 use crate::native_api::VaultNativeStatus;
 
 static POLICY: AtomicU64 = AtomicU64::new(2);
@@ -25,15 +23,6 @@ impl Claim {
             return Err(VaultNativeStatus::OneTimeAddressVerificationDisabled);
         }
         Ok(Self(required.then_some(epoch)))
-    }
-
-    pub(crate) fn for_review(review: &SpendReviewV2) -> Result<Self, VaultNativeStatus> {
-        Self::capture(
-            review
-                .inputs
-                .iter()
-                .any(|input| input.address_source != AddressSourceV2::Standard),
-        )
     }
 
     pub(crate) fn check(self) -> Result<(), VaultNativeStatus> {

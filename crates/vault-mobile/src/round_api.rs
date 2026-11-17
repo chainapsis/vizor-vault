@@ -7639,29 +7639,6 @@ mod tests {
     }
 
     #[test]
-    fn reset_cannot_destroy_live_round_owner() {
-        let _guard = crate::lock_process_owner_for_test();
-        let _selection = install_base_selection();
-        let fixture = retained_round_fixture(RetainedRoundCase::MaximumNoChange);
-        let begun = prepare_round_zero(
-            fixture.request,
-            SpendPolicyV2::provisional(crate::selected_network()),
-            limits(),
-        )
-        .unwrap();
-        let mut owner = crate::OWNER.get().unwrap().lock().unwrap();
-        assert_eq!(
-            owner
-                .dispatch(&Command::Reset {}, Instant::now())
-                .unwrap_err()
-                .code(),
-            StableError::SessionPending.code()
-        );
-        drop(owner);
-        terminal_cancel(begun.terminal_cancel()).unwrap();
-    }
-
-    #[test]
     fn final_helper_remains_a_real_round_zero_request() {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let child = fixture.request.children()[0].request().clone();
@@ -7858,111 +7835,6 @@ mod tests {
                 assert_fresh_neutral_admission();
             }
         }
-    }
-
-    fn scan_one_time_policy_message(message: vault_protocol::Message) -> VaultNativeToken {
-        let scan = crate::vault_spend_scan_begin();
-        assert_eq!(scan.status, VaultNativeStatus::Ok);
-        let mut status = VaultNativeStatus::Pending;
-        for fragment in vault_protocol::encode_ur_fragments(&message).unwrap() {
-            // SAFETY: Each public fragment remains readable for this synchronous call.
-            status = unsafe {
-                crate::vault_spend_scan_frame(scan.handle, fragment.as_ptr(), fragment.len()).status
-            };
-        }
-        assert_eq!(status, VaultNativeStatus::Ok);
-        assert_eq!(
-            crate::vault_spend_camera_stopped(scan.handle),
-            VaultNativeStatus::Ok
-        );
-        scan.handle
-    }
-
-    #[test]
-    fn one_time_policy_off_rejects_standalone_and_stale_direct_before_review() {
-        let _guard = crate::lock_process_owner_for_test();
-        let _selection = install_one_time_testnet_selection();
-        for bytes in [
-            include_bytes!("../test-fixtures/one-time-mixed-request.cbor").as_slice(),
-            include_bytes!("../test-fixtures/one-time-mixed-request.receive.cbor").as_slice(),
-            include_bytes!("../test-fixtures/one-time-mixed-request.refund.cbor").as_slice(),
-        ] {
-            let vault_protocol::Message::SigningRequest(child) =
-                vault_protocol::Message::decode_for_ur_type(
-                    vault_protocol::UrMessageType::SignRequest.as_str(),
-                    bytes,
-                )
-                .unwrap()
-            else {
-                panic!("public child")
-            };
-            let scan = scan_one_time_policy_message(vault_protocol::Message::SigningRequest(child));
-            assert_eq!(
-                crate::vault_custody_spend_review(scan).status,
-                VaultNativeStatus::OneTimeAddressVerificationDisabled
-            );
-            assert!(matches!(
-                OWNER.get().unwrap().lock().unwrap().state,
-                SessionState::Idle
-            ));
-        }
-        let standard = retained_round_fixture(RetainedRoundCase::Ordinary);
-        let begun = prepare_round_zero(
-            standard.request,
-            SpendPolicyV2::provisional(crate::selected_network()),
-            limits(),
-        )
-        .unwrap();
-        assert!(review(begun.review()).is_ok());
-        terminal_cancel(begun.terminal_cancel()).unwrap();
-    }
-
-    #[test]
-    fn one_time_standalone_on_control_reaches_native_signing() {
-        let _guard = crate::lock_process_owner_for_test();
-        let selection = install_one_time_testnet_selection();
-        assert_eq!(
-            crate::vault_one_time_address_verification_policy_set(1),
-            VaultNativeStatus::Ok
-        );
-        let message = vault_protocol::Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::SignRequest.as_str(),
-            include_bytes!("../test-fixtures/one-time-mixed-request.cbor"),
-        )
-        .unwrap();
-        let scan = scan_one_time_policy_message(message);
-        let reviewed = crate::vault_custody_spend_review(scan);
-        assert_eq!(reviewed.status, VaultNativeStatus::Ok);
-        let approved = crate::vault_spend_begin(reviewed.binding);
-        assert_eq!(approved.status, VaultNativeStatus::Ok);
-        // SAFETY: Release the owned review once; the public protected payload remains readable.
-        unsafe { crate::vault_mobile_free(reviewed.review_json) };
-        let finished = unsafe {
-            crate::vault_custody_spend_finish(
-                approved.lease,
-                selection.payload.as_ptr(),
-                selection.payload.len(),
-            )
-        };
-        assert_eq!(finished.status, VaultNativeStatus::Ok);
-        let vault_protocol::Message::SigningResponse(response) =
-            vault_protocol::Message::decode_for_ur_type(
-                vault_protocol::UrMessageType::SignResponse.as_str(),
-                unsafe {
-                    std::slice::from_raw_parts(finished.response.data, finished.response.len)
-                },
-            )
-            .unwrap()
-        else {
-            panic!("actual standalone response")
-        };
-        assert_eq!(response.signatures.len(), 3);
-        // SAFETY: This is the single release of this owned native response.
-        unsafe { crate::vault_mobile_free(finished.response) };
-        assert_eq!(
-            crate::vault_spend_abort(approved.lease),
-            VaultNativeStatus::Ok
-        );
     }
 
     #[test]
@@ -10560,6 +10432,23 @@ mod tests {
             worker.join().unwrap().err(),
             Some(VaultNativeStatus::Expired)
         );
+        terminal_cancel(begun.terminal_cancel()).unwrap();
+    }
+    #[test]
+    fn reset_cannot_destroy_live_round_owner() {
+        let _guard = crate::lock_process_owner_for_test();
+        let _selection = install_base_selection();
+        let fixture = retained_round_fixture(RetainedRoundCase::MaximumNoChange);
+        let begun = prepare_round_zero(
+            fixture.request,
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
+        let reply: serde_json::Value =
+            serde_json::from_slice(&crate::reset_bytes(br#"{"op":"reset"}"#)).unwrap();
+        assert_eq!(reply["error"], "session_pending");
+        assert!(review(begun.review()).is_ok());
         terminal_cancel(begun.terminal_cancel()).unwrap();
     }
 }

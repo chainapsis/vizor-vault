@@ -264,7 +264,6 @@ mod tests {
         let _payload = install_viewing();
         let neutral = vault_unified_scan_begin();
         assert_eq!(neutral.status, VaultNativeStatus::Ok);
-        assert_eq!(crate::vault_request_profile(neutral.lease), 0);
         assert_ne!(neutral.lease.bytes, [0; HANDLE_BYTES]);
         assert_eq!(
             crate::vault_address_scan_begin().status,

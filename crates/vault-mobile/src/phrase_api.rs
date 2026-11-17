@@ -447,32 +447,6 @@ mod tests {
     }
 
     #[test]
-    fn phrase_and_request_owners_are_mutually_exclusive() {
-        let now = Instant::now();
-        let mut owner = SessionOwner::default();
-        let phrase = owner.phrase_begin(now).unwrap();
-        let account = hex::encode(&crate::tests::selected_vault_wires().0);
-        assert!(matches!(
-            owner.scan_public_fixture(&account, now),
-            Err(StableError::SessionPending)
-        ));
-        assert_eq!(
-            owner.phrase_begin(now).err(),
-            Some(VaultNativeStatus::Pending)
-        );
-        assert!(owner.review(&hex::encode(phrase.bytes), now).is_err());
-        owner.cancel_handle(phrase.bytes, now).unwrap();
-        owner.scan_public_fixture(&account, now).unwrap();
-        let request = owner.active_handle().unwrap();
-        assert_eq!(
-            owner.phrase_begin(now).err(),
-            Some(VaultNativeStatus::Pending)
-        );
-        assert!(owner.phrase_claim(phrase, now).is_err());
-        assert_eq!(owner.active_handle(), Some(request));
-    }
-
-    #[test]
     fn failed_delivery_retires_only_successful_exact_ownership() {
         let handle = VaultNativeToken { bytes: [7; 32] };
         for success in [false, true] {

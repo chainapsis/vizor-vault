@@ -823,7 +823,7 @@ mod tests {
     }
 
     #[test]
-    fn address_owner_cannot_be_reviewed_or_replaced_by_generic_request_scan() {
+    fn address_owner_cannot_be_replaced_by_another_address_scan() {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let token = owner
@@ -832,17 +832,6 @@ mod tests {
                 qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT).unwrap(),
             )
             .unwrap();
-        let account = hex::encode(include_bytes!(
-            "../../../fixtures/native-vault/account-export.cbor"
-        ));
-        assert!(matches!(
-            owner.scan_public_fixture(&account, now),
-            Err(StableError::SessionPending)
-        ));
-        assert!(matches!(
-            owner.review(&hex::encode(token.bytes), now),
-            Err(StableError::InvalidHandle)
-        ));
         assert_eq!(
             owner
                 .address_begin(

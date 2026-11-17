@@ -3,8 +3,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde::Serialize;
-
 use crate::native_api::{VaultNativeStatus, VaultNativeToken};
 
 pub(crate) const QR_LIFETIME_TIMED: u32 = 1;
@@ -119,15 +117,6 @@ impl QrLifetime {
         }
     }
 
-    pub(crate) fn as_json(self) -> QrLifetimeJson {
-        match self {
-            Self::Timed { .. } => QrLifetimeJson::Timed {
-                remaining_ms: self.remaining_ms(),
-            },
-            Self::Untimed { .. } => QrLifetimeJson::Untimed,
-        }
-    }
-
     pub(crate) fn bounded_action_deadline(
         self,
         duration: Duration,
@@ -136,18 +125,6 @@ impl QrLifetime {
             .checked_add(duration)
             .ok_or(VaultNativeStatus::Internal)?;
         Ok(self.deadline().map_or(action, |parent| parent.min(action)))
-    }
-
-    pub(crate) fn fresh_phase(self, duration: Duration) -> Result<Self, VaultNativeStatus> {
-        match self {
-            Self::Timed { revision, .. } => Ok(Self::Timed {
-                deadline: Instant::now()
-                    .checked_add(duration)
-                    .ok_or(VaultNativeStatus::Internal)?,
-                revision,
-            }),
-            Self::Untimed { revision } => Ok(Self::Untimed { revision }),
-        }
     }
 
     #[cfg(test)]
@@ -165,16 +142,6 @@ impl QrLifetime {
             revision: 1,
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub(crate) enum QrLifetimeJson {
-    Timed {
-        #[serde(rename = "remainingMs")]
-        remaining_ms: u32,
-    },
-    Untimed,
 }
 
 #[repr(C)]
@@ -262,23 +229,6 @@ pub(crate) fn reset_for_test() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn json_contract_uses_camel_case_for_timed_remaining_duration() {
-        assert_eq!(
-            serde_json::to_value(QrLifetimeJson::Timed { remaining_ms: 1234 }).unwrap(),
-            json!({"kind": "timed", "remainingMs": 1234}),
-        );
-    }
-
-    #[test]
-    fn json_contract_keeps_untimed_lifetime_minimal() {
-        assert_eq!(
-            serde_json::to_value(QrLifetimeJson::Untimed).unwrap(),
-            json!({"kind": "untimed"}),
-        );
-    }
 
     #[test]
     fn policy_is_revisioned_only_on_change_and_captures_per_exchange() {
@@ -311,20 +261,9 @@ mod tests {
     }
 
     #[test]
-    fn phase_transitions_preserve_policy_and_revision() {
+    fn permissive_union_preserves_the_longer_captured_lifetime() {
         let now = Instant::now();
         let parent_deadline = now + Duration::from_secs(30);
-        let fresh = QrLifetime::timed_for_test(parent_deadline)
-            .fresh_phase(Duration::from_secs(120))
-            .unwrap();
-        assert!(fresh.deadline().unwrap() >= now + Duration::from_secs(119));
-        assert!(fresh.deadline().unwrap() <= now + Duration::from_secs(121));
-
-        let untimed_fresh = QrLifetime::Untimed { revision: 7 }
-            .fresh_phase(Duration::from_secs(1))
-            .unwrap();
-        assert_eq!(untimed_fresh, QrLifetime::Untimed { revision: 7 });
-
         let later = QrLifetime::Timed {
             deadline: now + Duration::from_secs(60),
             revision: 9,

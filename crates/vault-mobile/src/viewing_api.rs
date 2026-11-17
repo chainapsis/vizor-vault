@@ -266,6 +266,7 @@ impl SelectedAuthorizationClaim {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn matches_identity(&self, identity: &VaultProcessViewingIdentity) -> bool {
         match self {
             Self::Base {
@@ -274,7 +275,6 @@ impl SelectedAuthorizationClaim {
             | Self::Passphrase {
                 identity: selected, ..
             } => selected.matches(identity),
-            #[cfg(test)]
             Self::LegacyTest => true,
         }
     }
@@ -613,35 +613,6 @@ pub(super) fn publish_selected_disclosure<T>(
     Ok(publish(&mut session, current))
 }
 
-/// The only nested lock order is ViewingOwner then SessionOwner. Validation
-/// and signing happen outside this short fence.
-pub(super) fn with_publication_fence<T>(
-    generation: u64,
-    f: impl FnOnce(&mut SessionOwner, bool) -> T,
-) -> Result<T, VaultNativeStatus> {
-    let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
-    with_publication_fence_for(session, generation, f)
-}
-
-pub(super) fn with_publication_fence_for<T>(
-    session: &Mutex<SessionOwner>,
-    generation: u64,
-    f: impl FnOnce(&mut SessionOwner, bool) -> T,
-) -> Result<T, VaultNativeStatus> {
-    crate::ensure_custody_healthy()?;
-    let viewing = healthy_lock()?;
-    let current = (selected_identity(&viewing).is_some()
-        && viewing.generation == generation
-        && viewing.accepted_round.is_none()
-        && viewing.closing_round.is_none())
-        || cfg!(test) && generation == 0;
-    let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
-    Ok(f(&mut session, current))
-}
-
-/// Address verification is read-only and carries no signing authority. It
-/// retains the selected-generation fence without inheriting the active
-/// logical signing owner's admission exclusion.
 pub(super) fn with_address_publication_fence<T>(
     generation: u64,
     f: impl FnOnce(&mut SessionOwner, bool) -> T,
@@ -657,9 +628,27 @@ pub(super) fn with_address_publication_fence<T>(
     Ok(f(&mut session, current))
 }
 
-/// Cooperative address-work check. It follows the sole permitted nested lock
-/// order and verifies both selected viewing context and the exact Verifying
-/// handle without holding either mutex during derivation.
+#[cfg(test)]
+fn with_publication_fence<T>(
+    generation: u64,
+    f: impl FnOnce(&mut SessionOwner, bool) -> T,
+) -> Result<T, VaultNativeStatus> {
+    crate::ensure_custody_healthy()?;
+    let viewing = healthy_lock()?;
+    let current = (selected_identity(&viewing).is_some()
+        && viewing.generation == generation
+        && viewing.accepted_round.is_none()
+        && viewing.closing_round.is_none())
+        || generation == 0;
+    let mut session = OWNER
+        .get_or_init(|| Mutex::new(SessionOwner::default()))
+        .lock()
+        .map_err(|_| VaultNativeStatus::Internal)?;
+    Ok(f(&mut session, current))
+}
+
+/// The only nested lock order is ViewingOwner then SessionOwner. Validation
+/// and signing happen outside this short fence.
 pub(super) fn address_compute_is_current(
     snapshot: &ViewingSnapshot,
     handle: VaultNativeToken,
@@ -687,63 +676,12 @@ pub(super) fn address_compute_is_current(
     )
 }
 
-/// Acquires the exact selected authorization and moves the matching request
-/// phase while holding the one permitted `ViewingOwner -> SessionOwner` lock
-/// order. The returned claim keeps a hidden passphrase alive until its caller
-/// has completed the final publication attempt.
-pub(super) fn take_selected_authorization<T>(
-    generation: u64,
-    take: impl FnOnce(&mut SessionOwner) -> T,
-) -> Result<(SelectedAuthorizationClaim, T), VaultNativeStatus> {
-    let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
-    take_selected_authorization_for(session, generation, take)
-}
-
-pub(super) fn take_selected_authorization_for<T>(
-    session: &Mutex<SessionOwner>,
-    generation: u64,
-    take: impl FnOnce(&mut SessionOwner) -> T,
-) -> Result<(SelectedAuthorizationClaim, T), VaultNativeStatus> {
-    crate::ensure_custody_healthy()?;
-    let viewing = healthy_lock()?;
-    if viewing.accepted_round.is_some() || viewing.closing_round.is_some() {
-        return Err(VaultNativeStatus::Pending);
-    }
-    let claim = selected_authorization_claim(&viewing, generation)?;
-    let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
-    let value = take(&mut session);
-    Ok((claim, value))
-}
-
-/// Checks the exact selected generation, full identity, and hidden
-/// authorization before crypto begins. Signing still happens outside locks;
-/// the publication fence repeats the same check afterwards.
 pub(super) fn selected_authorization_is_current(
     claim: &SelectedAuthorizationClaim,
 ) -> Result<bool, VaultNativeStatus> {
     crate::ensure_custody_healthy()?;
     let owner = healthy_lock()?;
     Ok(claim.is_current(&owner))
-}
-
-pub(super) fn publish_selected_authorization<T>(
-    claim: &SelectedAuthorizationClaim,
-    publish: impl FnOnce(&mut SessionOwner, bool) -> T,
-) -> Result<T, VaultNativeStatus> {
-    let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
-    publish_selected_authorization_for(session, claim, publish)
-}
-
-pub(super) fn publish_selected_authorization_for<T>(
-    session: &Mutex<SessionOwner>,
-    claim: &SelectedAuthorizationClaim,
-    publish: impl FnOnce(&mut SessionOwner, bool) -> T,
-) -> Result<T, VaultNativeStatus> {
-    crate::ensure_custody_healthy()?;
-    let viewing = healthy_lock()?;
-    let current = claim.is_current(&viewing);
-    let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
-    Ok(publish(&mut session, current))
 }
 
 fn stage_base_identity(
@@ -1414,15 +1352,7 @@ pub extern "C" fn vault_passphrase_context_close_commit(
             return Err(VaultNativeStatus::ViewingStale);
         }
         let expected = closing.round_closing;
-        let scan_pending = OWNER
-            .get_or_init(|| Mutex::new(SessionOwner::default()))
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?
-            .scan_worker
-            .strong_count()
-            != 0;
         if closing.has_claims()
-            || scan_pending
             || owner.round_worker_claims != 0
             || !round_api::finish_lifecycle_retirement(&mut owner, expected)
         {
@@ -1520,15 +1450,7 @@ fn invalidate_viewing(switch_epoch: Option<u64>) -> VaultNativeStatus {
         #[cfg(test)]
         round_api::pause_before_lifecycle_final_fence_for_test();
         let mut owner = healthy_lock()?;
-        let scan_pending = OWNER
-            .get_or_init(|| Mutex::new(SessionOwner::default()))
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?
-            .scan_worker
-            .strong_count()
-            != 0;
         let pending = detached_round_payload
-            || scan_pending
             || if switch_epoch.is_some() {
                 // This exact switch may contain its own new-wallet ACK material;
                 // only other workers belong to the outgoing drain.
@@ -1692,25 +1614,11 @@ mod tests {
             vault_api::assert_draft_empty_for_test();
             assert!(crate::ensure_custody_healthy().is_err());
             assert_eq!(
-                crate::vault_spend_scan_begin().status,
+                crate::vault_phrase_reveal_begin().status,
                 VaultNativeStatus::Internal
             );
             assert_eq!(
-                crate::vault_custody_begin_review_scan().status,
-                VaultNativeStatus::Internal
-            );
-            assert_eq!(
-                crate::vault_native_begin(crate::VaultNativeBinding {
-                    handle: draft,
-                    request_digest: [0; 32],
-                    review_hash: [0; 32],
-                    effect_hash: [0; 32]
-                })
-                .status,
-                VaultNativeStatus::Internal
-            );
-            assert_eq!(
-                crate::vault_native_status(draft),
+                crate::vault_native_cancel_handle(draft),
                 VaultNativeStatus::Internal
             );
         }
@@ -1811,7 +1719,7 @@ mod tests {
     }
 
     #[test]
-    fn poisoned_spend_abort_erases_attached_hidden_identity_and_draft() {
+    fn poisoned_common_cancel_erases_attached_hidden_identity_and_draft() {
         let _global = crate::global_c_abi_test_guard();
         let payload = payload();
         crate::install_viewing_for_test(&payload);
@@ -1829,7 +1737,10 @@ mod tests {
             )
         };
         let token = vault_api::poison_with_draft_for_test();
-        assert_eq!(crate::vault_spend_abort(token), VaultNativeStatus::Internal);
+        assert_eq!(
+            crate::vault_native_cancel_handle(token),
+            VaultNativeStatus::Internal
+        );
         assert_eq!(identity.strong_count(), 0);
         assert_eq!(authorization.strong_count(), 0);
         vault_api::assert_draft_empty_for_test();

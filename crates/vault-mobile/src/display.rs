@@ -2,20 +2,12 @@
 
 #[cfg(test)]
 use crate::decode_hex;
-use crate::{
-    SigningProfile, StableError,
-    native_api::{NativeDisplayBinding, ResponseAuthority},
-    selected_network, serialize_json,
-};
+use crate::{StableError, selected_network, serialize_json};
 use qrcode::{Color, EcLevel, QrCode};
 use serde::Serialize;
-use vault_core::{
-    signing_account::SigningAccountContext,
-    spend_v2::{ReviewPoolV2, SignatureLocationV2},
-};
+use vault_core::signing_account::SigningAccountContext;
 use vault_protocol::{
-    ActionSignature, Message, NetworkId, PoolId, SigningResponse, UrFragmentEncoder, UrMessageType,
-    signing_round::SigningRoundResponse,
+    Message, NetworkId, UrFragmentEncoder, UrMessageType, signing_round::SigningRoundResponse,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -31,11 +23,9 @@ const FRAGMENT_BYTES: usize = 256;
 const MAX_FRAMES: usize = 6;
 const SPEND_RESPONSE_FRAGMENT_BYTES: usize = 400;
 const MAX_ACCOUNT_FRAMES: usize = 1;
-pub(super) const MAX_SPEND_RESPONSE_FRAMES: usize = 12;
 pub(super) const MAX_SIGNING_ROUND_RESPONSE_FRAMES: usize = 32;
 const MAX_SIDE: usize = 117;
 pub(super) const MAX_DISPLAY_BYTES: usize = 96 * 1024;
-pub(super) const MAX_SPEND_DISPLAY_BYTES: usize = 192 * 1024;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,34 +41,6 @@ struct AccountDisplay {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SigningResponseDisplay {
-    ok: bool,
-    kind: &'static str,
-    protocol_version: u8,
-    request_id: String,
-    account_commitment: String,
-    request_digest: String,
-    review_hash: String,
-    effect_hash: String,
-    frames: Vec<QrFrame>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct IndependentBatchResponseDisplay {
-    ok: bool,
-    kind: &'static str,
-    protocol_version: u8,
-    profile: &'static str,
-    batch_id: String,
-    account_commitment: String,
-    batch_digest: String,
-    review_hash: String,
-    item_count: usize,
-    frames: Vec<QrFrame>,
-}
-
-#[derive(Serialize)]
 struct QrFrame {
     size: usize,
     modules: String,
@@ -195,54 +157,6 @@ fn account_qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableError> {
     qr_frames_from_encoder(encoder, MAX_ACCOUNT_FRAMES)
 }
 
-fn spend_response_qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableError> {
-    qr_frames_with(
-        message,
-        SPEND_RESPONSE_FRAGMENT_BYTES,
-        MAX_SPEND_RESPONSE_FRAMES,
-    )
-}
-
-/// Projects the exact canonical response geometry before authentication. Each
-/// signature is a fixed 64-byte field, so zero-filled values preserve the
-/// encoded length without creating signing authority.
-pub(super) fn spend_response_fragment_count(
-    binding: &crate::VaultSpendBinding,
-    required: &[SignatureLocationV2],
-) -> Result<usize, StableError> {
-    let mut signatures = Vec::new();
-    signatures
-        .try_reserve_exact(required.len())
-        .map_err(|_| StableError::TransportLimit)?;
-    for location in required {
-        let pool = match location.pool {
-            ReviewPoolV2::Transparent => PoolId::Transparent,
-            ReviewPoolV2::Orchard => PoolId::Orchard,
-            ReviewPoolV2::Ironwood => PoolId::Ironwood,
-            ReviewPoolV2::Sapling => return Err(StableError::UnsupportedAddress),
-        };
-        signatures.push(ActionSignature {
-            pool,
-            action_index: location.action_index,
-            signature: [0; 64],
-        });
-    }
-    let response = SigningResponse::new(
-        vault_protocol::RequestId::new(binding.request_id),
-        vault_protocol::AccountCommitment::new(binding.account_commitment),
-        vault_protocol::RequestDigest::new(binding.request_digest),
-        vault_protocol::ReviewHash::new(binding.review_hash),
-        signatures,
-    )
-    .map_err(|_| StableError::TransportLimit)?;
-    UrFragmentEncoder::new(
-        &Message::SigningResponse(response),
-        SPEND_RESPONSE_FRAGMENT_BYTES,
-    )
-    .map(|encoder| encoder.fragment_count())
-    .map_err(|_| StableError::TransportLimit)
-}
-
 fn signing_round_encoder(
     response: &SigningRoundResponse,
 ) -> Result<UrFragmentEncoder, StableError> {
@@ -302,7 +216,7 @@ pub(crate) fn signing_round_response_geometry(
     }
     drop(encoder);
     // Diagnostic sum only. Round presentation retains one derived frame at a
-    // time, unlike eager response families governed by MAX_SPEND_DISPLAY_BYTES.
+    // time, unlike eager response families.
     Ok(SigningRoundResponseGeometry {
         canonical_bytes,
         fragment_count,
@@ -365,6 +279,7 @@ pub(crate) fn signing_round_response_frame(
     Err(StableError::TransportLimit)
 }
 
+#[cfg(test)]
 fn qr_frames_with(
     message: &Message,
     fragment_bytes: usize,
@@ -405,141 +320,6 @@ fn qr_frames_from_encoder(
             })
         })
         .collect()
-}
-
-pub(super) fn signing_response_display(
-    bytes: &[u8],
-    binding: &NativeDisplayBinding,
-    authority: ResponseAuthority,
-) -> Result<Vec<u8>, StableError> {
-    let ur_type = match binding {
-        NativeDisplayBinding::Ordinary(_) => UrMessageType::SignResponse,
-        NativeDisplayBinding::IndependentBatch(_) => UrMessageType::BatchResponse,
-    };
-    let message = Message::decode_for_ur_type(ur_type.as_str(), bytes)
-        .map_err(|_| StableError::InvalidInput)?;
-    if let (
-        NativeDisplayBinding::IndependentBatch(binding),
-        Message::IndependentBatchResponse(response),
-        SigningProfile::IndependentTransactionBatchV1,
-    ) = (binding, &message, authority.profile)
-    {
-        if response.batch_digest.as_bytes() != &binding.batch_digest
-            || response.items.len() != authority.action_count as usize
-            || !(2..=4).contains(&response.items.len())
-            || response
-                .items
-                .iter()
-                .enumerate()
-                .any(|(index, item)| item.index != index as u32)
-            || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidInput)?).as_slice()
-                != bytes
-        {
-            return Err(StableError::InvalidInput);
-        }
-        return bounded_output_with_limit(
-            &IndependentBatchResponseDisplay {
-                ok: true,
-                kind: "independentBatchResponse",
-                protocol_version: NATIVE_DISPLAY_SCHEMA_VERSION,
-                profile: "independent_transaction_batch_v1",
-                batch_id: hex::encode(response.batch_id.0),
-                account_commitment: hex::encode(response.account_commitment.0),
-                batch_digest: hex::encode(response.batch_digest.0),
-                review_hash: hex::encode(binding.review_hash),
-                item_count: response.items.len(),
-                frames: spend_response_qr_frames(&message)?,
-            },
-            MAX_SPEND_DISPLAY_BYTES,
-        );
-    }
-    let NativeDisplayBinding::Ordinary(binding) = binding else {
-        return Err(StableError::InvalidInput);
-    };
-    let Message::SigningResponse(response) = &message else {
-        return Err(StableError::InvalidInput);
-    };
-    let signature_matches_profile = response.signatures.len() == 1
-        && response.signatures[0].pool == PoolId::Ironwood
-        && match authority.profile {
-            SigningProfile::Ordinary => response.signatures[0].action_index <= 1,
-            SigningProfile::MultipleRecipientV1 => {
-                (3..=5).contains(&authority.action_count)
-                    && response.signatures[0].action_index < authority.action_count
-            }
-            SigningProfile::IndependentTransactionBatchV1 => false,
-        };
-    if response.request_digest.as_bytes() != &binding.request_digest
-        || response.review_hash.as_bytes() != &binding.review_hash
-        || !signature_matches_profile
-        || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidInput)?).as_slice()
-            != bytes
-    {
-        return Err(StableError::InvalidInput);
-    }
-    let display = SigningResponseDisplay {
-        ok: true,
-        kind: "signingResponse",
-        protocol_version: NATIVE_DISPLAY_SCHEMA_VERSION,
-        request_id: hex::encode(response.request_id.0),
-        account_commitment: hex::encode(response.account_commitment.0),
-        request_digest: hex::encode(response.request_digest.0),
-        review_hash: hex::encode(response.review_hash.0),
-        effect_hash: hex::encode(binding.effect_hash),
-        frames: spend_response_qr_frames(&message)?,
-    };
-    bounded_output(&display)
-}
-
-pub(super) fn spend_response_display(
-    bytes: &[u8],
-    binding: &crate::VaultSpendBinding,
-    required: &[SignatureLocationV2],
-) -> Result<Vec<u8>, StableError> {
-    let message = Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), bytes)
-        .map_err(|_| StableError::InvalidInput)?;
-    let Message::SigningResponse(response) = &message else {
-        return Err(StableError::InvalidInput);
-    };
-    let request_id = response.request_id.as_bytes();
-    let account_commitment = response.account_commitment.as_bytes();
-    let request_digest = response.request_digest.as_bytes();
-    let review_hash = response.review_hash.as_bytes();
-    let signatures = response.signatures.as_slice();
-    let exact_signatures = signatures.len() == required.len()
-        && signatures.iter().zip(required).all(|(actual, expected)| {
-            let pool = match expected.pool {
-                ReviewPoolV2::Transparent => PoolId::Transparent,
-                ReviewPoolV2::Orchard => PoolId::Orchard,
-                ReviewPoolV2::Ironwood => PoolId::Ironwood,
-                ReviewPoolV2::Sapling => return false,
-            };
-            actual.pool == pool && actual.action_index == expected.action_index
-        });
-    if request_id != &binding.request_id
-        || request_digest != &binding.request_digest
-        || account_commitment != &binding.account_commitment
-        || review_hash != &binding.review_hash
-        || !exact_signatures
-        || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidInput)?).as_slice()
-            != bytes
-    {
-        return Err(StableError::InvalidInput);
-    }
-    bounded_output_with_limit(
-        &SigningResponseDisplay {
-            ok: true,
-            kind: "signingResponse",
-            protocol_version: NATIVE_DISPLAY_SCHEMA_VERSION,
-            request_id: hex::encode(request_id),
-            account_commitment: hex::encode(account_commitment),
-            request_digest: hex::encode(request_digest),
-            review_hash: hex::encode(review_hash),
-            effect_hash: hex::encode(binding.effect_hash),
-            frames: spend_response_qr_frames(&message)?,
-        },
-        MAX_SPEND_DISPLAY_BYTES,
-    )
 }
 
 fn bounded_output(display: &impl Serialize) -> Result<Vec<u8>, StableError> {
