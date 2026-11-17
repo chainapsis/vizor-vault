@@ -5,6 +5,11 @@ Its seven typed UR families use the `vv` namespace and deterministic CBOR maps.
 Message bodies, logical manifests and semantic hash preimages carry no format
 version element. Software versions are not transmitted in QR data.
 
+The current Vault application admits `vv-round-request` only. It refuses the
+outer `vv-sign-request` and `vv-batch-request` kinds before review or protected
+retrieval. Their SDK codecs remain for frozen vectors and historical verifiers;
+codec availability is not application admission.
+
 Signing-round responses retain their operation, network, account, manifest,
 round, review and accepted-prefix bindings. Their children are ordered signature
 arrays; consumers must compare the request member count and their independently

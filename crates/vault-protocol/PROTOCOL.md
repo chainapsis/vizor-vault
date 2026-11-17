@@ -11,6 +11,12 @@ starting and ending with a letter or digit. The current UR types are:
 - `vv-round-request` / `vv-round-response`
 - `vv-batch-request` / `vv-batch-response`
 
+The families above describe the SDK codecs and retained frozen evidence. The
+current Vault application accepts only `vv-round-request` for signing intake.
+It recognizes `vv-sign-request` and `vv-batch-request` only to refuse them before
+review or protected retrieval. Their schemas, codecs and response vectors remain
+for historical verification; they do not authorize a live flat intake path.
+
 `ur:bytes`, numeric message kinds, account pairing envelopes, linked-TEX
 messages, transparent-operation messages, and independent-spend-bundle wire
 messages are not v1 compatibility formats.
@@ -47,9 +53,9 @@ receive attempts, and 512 KiB cumulative UR text. Round requests allow 180,
 1024, 512, 2048, and 2 MiB respectively. One receive session admits exactly
 one UR type and one message.
 
-Vault response emission uses 400-byte fragment payloads. Sign and batch
-responses are at most 12 fragments; round responses are at most 32. Projection
-must succeed before review.
+Current Vault round response emission uses 400-byte fragment payloads and at
+most 32 fragments. Historical SDK sign and batch response geometry retains the
+12-fragment bound. Projection must succeed before review.
 
 ## Message schemas
 

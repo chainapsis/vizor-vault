@@ -1,5 +1,11 @@
 # Core transaction contract
 
+Current application signing intake is `vv-round-request` only. The outer flat
+`vv-sign-request` and `vv-batch-request` kinds are refused before review,
+protected retrieval or signing. The transaction profiles below remain available
+as round children; inner `SigningRequest` validation and frozen SDK evidence
+are not retired.
+
 Status: adopted product requirements. The shared validator and protected mobile
 single-transaction path are implemented; Companion integration and physical
 acceptance remain separate work. Existing reference profiles retain their
