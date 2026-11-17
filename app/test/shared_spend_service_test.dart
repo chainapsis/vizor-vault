@@ -428,30 +428,33 @@ void main() {
     },
   );
 
-  test('request and signing-round progress keep distinct fragment limits', () {
-    Object event(int expected) => _event('scanProgress', {
-      'uniqueFragments': 1,
-      'expectedFragments': expected,
-      'lifetime': {'kind': 'timed', 'remainingMs': 1},
-    });
+  test(
+    'all round progress uses the current fragment limits without a flat mode',
+    () {
+      Object event(int expected) => _event('scanProgress', {
+        'uniqueFragments': 1,
+        'expectedFragments': expected,
+        'lifetime': {'kind': 'timed', 'remainingMs': 1},
+      });
 
-    expect(
-      SharedSpendEvent.fromNative(event(128)),
-      isA<SharedSpendScanProgress>(),
-    );
-    expect(
-      () => SharedSpendEvent.fromNative(event(129)),
-      _failure('invalid_shared_spend_event'),
-    );
-    expect(
-      SharedSpendEvent.fromNative(event(180), signingRound: true),
-      isA<SharedSpendScanProgress>(),
-    );
-    expect(
-      () => SharedSpendEvent.fromNative(event(181), signingRound: true),
-      _failure('invalid_shared_spend_event'),
-    );
-  });
+      expect(
+        SharedSpendEvent.fromNative(event(128)),
+        isA<SharedSpendScanProgress>(),
+      );
+      expect(
+        SharedSpendEvent.fromNative(event(129)),
+        isA<SharedSpendScanProgress>(),
+      );
+      expect(
+        SharedSpendEvent.fromNative(event(180)),
+        isA<SharedSpendScanProgress>(),
+      );
+      expect(
+        () => SharedSpendEvent.fromNative(event(181)),
+        _failure('invalid_shared_spend_event'),
+      );
+    },
+  );
 
   test('rejects unknown event shapes and exposes only stable error codes', () {
     final revoked = SharedSpendEvent.fromNative(

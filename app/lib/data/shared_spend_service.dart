@@ -176,10 +176,7 @@ sealed class SharedSpendEvent {
   const SharedSpendEvent(this.id);
   final String id;
 
-  static SharedSpendEvent fromNative(
-    Object? value, {
-    bool signingRound = false,
-  }) {
+  static SharedSpendEvent fromNative(Object? value) {
     try {
       final envelope = _exactMap(value, const {
         'version',
@@ -196,7 +193,7 @@ sealed class SharedSpendEvent {
       final id = _hex64(envelope['id']);
       final result = envelope['result'];
       return switch (envelope['phase']) {
-        'scanProgress' => _scanProgress(id, result, signingRound: signingRound),
+        'scanProgress' => _scanProgress(id, result),
         'scanReady' => _scanReady(id, result),
         'revoked' => _revoked(id, result),
         'error' => _error(id, result),
@@ -234,8 +231,9 @@ final class SharedSpendScanReady extends SharedSpendEvent {
   final QrLifetime lifetime;
 }
 
-sealed class SharedReviewReady extends SharedSpendEvent {
-  const SharedReviewReady(super.id);
+sealed class SharedReviewReady {
+  const SharedReviewReady(this.id);
+  final String id;
 
   SharedRequestBinding get binding;
   QrLifetime get lifetime;
@@ -312,7 +310,7 @@ abstract interface class SharedSpendService {
   Stream<SharedSpendEvent> get events;
   Future<SharedSpendScanSession> start(String id);
   void prepareAdoptedSession(SharedSpendScanSession session);
-  Future<SharedRoundScanOutcome?> acknowledgeRoundScanHidden(
+  Future<SharedRoundScanOutcome> acknowledgeRoundScanHidden(
     String id,
     String handle,
   );
@@ -342,12 +340,8 @@ final class PlatformSharedSpendService implements SharedSpendService {
   String? _roundScanId;
 
   @override
-  Stream<SharedSpendEvent> get events => _privacy.sharedSpendEvents.map(
-    (value) => SharedSpendEvent.fromNative(
-      value,
-      signingRound: value is Map && value['id'] == _roundScanId,
-    ),
-  );
+  Stream<SharedSpendEvent> get events =>
+      _privacy.sharedSpendEvents.map(SharedSpendEvent.fromNative);
 
   @override
   Future<SharedSpendScanSession> start(String id) async {
@@ -381,7 +375,7 @@ final class PlatformSharedSpendService implements SharedSpendService {
         'invalid_shared_spend_session',
       ),
     );
-    _roundScanId = session.signingRound ? id : null;
+    _roundScanId = id;
     return session;
   }
 
@@ -392,7 +386,7 @@ final class PlatformSharedSpendService implements SharedSpendService {
     if (session.stagedFinalCandidate || !session.signingRound) {
       throw const NativeFailure('invalid_shared_spend_session');
     }
-    _roundScanId = session.signingRound ? session.id : null;
+    _roundScanId = session.id;
   }
 
   @override
@@ -681,11 +675,7 @@ final class PlatformSharedSpendService implements SharedSpendService {
   }
 }
 
-SharedSpendScanProgress _scanProgress(
-  String id,
-  Object? value, {
-  required bool signingRound,
-}) {
+SharedSpendScanProgress _scanProgress(String id, Object? value) {
   final result = _exactMap(value, const {
     'uniqueFragments',
     'expectedFragments',
@@ -695,10 +685,10 @@ SharedSpendScanProgress _scanProgress(
   final expected = result['expectedFragments'];
   if (unique is! int ||
       unique < 1 ||
-      unique > (signingRound ? 512 : 256) ||
+      unique > 512 ||
       expected is! int ||
       expected < 1 ||
-      expected > (signingRound ? 180 : 128)) {
+      expected > 180) {
     throw const FormatException();
   }
   return SharedSpendScanProgress._(

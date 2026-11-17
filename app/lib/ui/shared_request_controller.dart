@@ -1041,8 +1041,6 @@ final class SharedRequestController extends ChangeNotifier {
         _acceptProgress(current, event);
       case SharedSpendScanReady():
         unawaited(_acceptScanReady(current, event));
-      case SharedReviewReady():
-        _acceptReview(current, event);
       case SharedSpendRevoked():
       case SharedSpendError():
         break;
@@ -1133,7 +1131,6 @@ final class SharedRequestController extends ChangeNotifier {
       final outcomeLifetime = switch (outcome) {
         SharedRoundReviewed(:final ready) => ready.lifetime,
         SharedRoundReplay(:final response) => response.lifetime,
-        null => null,
       };
       final outcomeDeadline = switch (outcomeLifetime) {
         TimedQrLifetime(:final remaining) => _now() + remaining,
@@ -1159,7 +1156,6 @@ final class SharedRequestController extends ChangeNotifier {
           phase != RequestPhase.verifying) {
         return;
       }
-      if (outcome == null) return;
       if (outcomeDeadline != null && _now() >= outcomeDeadline) {
         await close(message: expiredMessage);
         return;
@@ -1226,14 +1222,12 @@ final class SharedRequestController extends ChangeNotifier {
 
   void _acceptReview(
     _SharedRequestOperation current,
-    SharedReviewReady event, {
+    SharedRoundReviewReady event, {
     Duration? deadline,
   }) {
     _observeLifetime(current, event.lifetime);
     if (phase != RequestPhase.verifying ||
         !current.scanHiddenAcknowledgementStarted ||
-        (event is! SharedRoundReviewReady &&
-            current.session?.handle != event.binding.handle) ||
         event.network != _expectedNetwork) {
       unawaited(
         close(
@@ -1251,10 +1245,8 @@ final class SharedRequestController extends ChangeNotifier {
     _retainedResponseLifetime = null;
     _retainedResponseTimer?.cancel();
     _review = event;
-    if (event is SharedRoundReviewReady) {
-      current.roundBinding = event.binding;
-      current.responseIsVoting = event.review.isVoting;
-    }
+    current.roundBinding = event.binding;
+    current.responseIsVoting = event.review.isVoting;
     current.session = null;
     phase = RequestPhase.reviewing;
     _setPhaseBudget(event.lifetime, visibleCountdown: true, deadline: deadline);

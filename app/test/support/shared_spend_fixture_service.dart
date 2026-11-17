@@ -111,7 +111,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
   }
 
   @override
-  Future<SharedRoundScanOutcome?> acknowledgeRoundScanHidden(
+  Future<SharedRoundScanOutcome> acknowledgeRoundScanHidden(
     String id,
     String handle,
   ) async {
@@ -290,7 +290,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
         'id': id,
         'phase': phase,
         'result': result,
-      }, signingRound: canonicalRound),
+      }),
     );
   }
 

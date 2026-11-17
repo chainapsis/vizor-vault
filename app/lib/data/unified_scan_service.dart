@@ -315,8 +315,8 @@ sealed class UnifiedScanSelection {
           state,
           UnifiedScanProgress.fromNative(
             map['progress'],
-            maximumUniqueFragments: selected.signingRound ? 512 : 256,
-            maximumExpectedFragments: selected.signingRound ? 180 : 128,
+            maximumUniqueFragments: 512,
+            maximumExpectedFragments: 180,
           ),
         );
       case 'address':
@@ -474,10 +474,8 @@ sealed class SelectedScanState {
           consumed,
           progress: UnifiedScanProgress.fromNative(
             map['progress'],
-            maximumUniqueFragments: selection.session.signingRound ? 512 : 256,
-            maximumExpectedFragments: selection.session.signingRound
-                ? 180
-                : 128,
+            maximumUniqueFragments: 512,
+            maximumExpectedFragments: 180,
           ),
           lifetime: lifetime,
         );

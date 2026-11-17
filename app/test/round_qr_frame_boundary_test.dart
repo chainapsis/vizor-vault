@@ -339,7 +339,7 @@ void main() {
   });
 
   test(
-    'progress uses round limits only for the locally admitted scan',
+    'round event decoding uses one bounded codec independently of registration',
     () async {
       final platform = PlatformSharedSpendService();
       final received = <SharedSpendEvent>[];
@@ -370,20 +370,18 @@ void main() {
             (_) {},
           );
       await emit(id);
-      expect(errors, hasLength(1));
       await platform.start(id);
       await emit(id);
-      expect(received.single, isA<SharedSpendScanProgress>());
       await emit(other);
-      expect(errors, hasLength(2));
       await platform.cancel(id);
       await emit(id);
-      expect(errors, hasLength(3));
-      expect(received, hasLength(1));
+      expect(errors, isEmpty);
+      expect(received, everyElement(isA<SharedSpendScanProgress>()));
+      expect(received.map((event) => event.id), [id, id, other, id]);
     },
   );
 
-  test('generic and round progress enforce their separate upper bounds', () {
+  test('round progress enforces both current upper bounds', () {
     Object event(int unique, int expected) => {
       'version': 1,
       'kind': 'sharedSpend',
@@ -395,25 +393,20 @@ void main() {
         'lifetime': {'kind': 'timed', 'remainingMs': 1000},
       },
     };
-    for (final round in [false, true]) {
-      final unique = round ? 512 : 256;
-      final expected = round ? 180 : 128;
+    const unique = 512;
+    const expected = 180;
+    expect(
+      SharedSpendEvent.fromNative(event(unique, expected)),
+      isA<SharedSpendScanProgress>(),
+    );
+    for (final invalid in [
+      event(unique + 1, expected),
+      event(unique, expected + 1),
+    ]) {
       expect(
-        SharedSpendEvent.fromNative(
-          event(unique, expected),
-          signingRound: round,
-        ),
-        isA<SharedSpendScanProgress>(),
+        () => SharedSpendEvent.fromNative(invalid),
+        throwsA(isA<NativeFailure>()),
       );
-      for (final invalid in [
-        event(unique + 1, expected),
-        event(unique, expected + 1),
-      ]) {
-        expect(
-          () => SharedSpendEvent.fromNative(invalid, signingRound: round),
-          throwsA(isA<NativeFailure>()),
-        );
-      }
     }
   });
   test(

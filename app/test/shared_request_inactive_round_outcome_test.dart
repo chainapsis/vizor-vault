@@ -16,7 +16,7 @@ final class _AllowedCamera implements CameraService {
 
 final class _HeldReply {
   _HeldReply(this.outcome);
-  final SharedRoundScanOutcome? outcome;
+  final SharedRoundScanOutcome outcome;
   final release = Completer<void>();
 }
 
@@ -27,7 +27,7 @@ final class _HeldRoundService implements SharedSpendService {
   final replies = <_HeldReply>[];
 
   @override
-  Future<SharedRoundScanOutcome?> acknowledgeRoundScanHidden(
+  Future<SharedRoundScanOutcome> acknowledgeRoundScanHidden(
     String id,
     String handle,
   ) async {
@@ -71,12 +71,6 @@ final class _HeldRoundService implements SharedSpendService {
       native.cancelReview(id, binding);
   @override
   Future<void> terminate(String id) => native.terminate(id);
-
-  // Before retirement, main also uses this shared method for round cleanup.
-  // Forward it there so this regression can travel without the retirement.
-  Future<void> acknowledgeHidden(String id, {String? displayId}) async {
-    await (native as dynamic).acknowledgeHidden(id, displayId: displayId);
-  }
 }
 
 Future<void> _flush() async {
