@@ -399,8 +399,29 @@ class MultiWalletInstrumentation : Instrumentation() {
                 var settled = false
                 onMain { settled = !activity.nativeVault.isBusy && !activity.recoveryCustodyBusy() &&
                     !AndroidVaultStorageGate.process.hasForeignOwner(null) }
-                settled && NativeBridge.viewingStatus() == 0 && flutterNode("vault.settings.entry") != null
+                settled && NativeBridge.viewingStatus() == 0 &&
+                    (flutterNode("vault.home.dismiss_introduction") != null ||
+                        flutterNode("vault.settings.entry") != null)
             }
+            if (flutterNode("vault.home.dismiss_introduction") != null) {
+                check(flutterNode("vault.settings.entry") == null)
+                clickFlutter("vault.home.dismiss_introduction")
+            }
+            awaitCondition("h1-home-introduction-dismissed") {
+                flutterNode("vault.home.dismiss_introduction") == null &&
+                    flutterNode("vault.settings.entry") != null
+            }
+            var settled = false
+            onMain { settled = !activity.nativeVault.isBusy && !activity.recoveryCustodyBusy() &&
+                !AndroidVaultStorageGate.process.hasForeignOwner(null) }
+            check(settled && NativeBridge.viewingStatus() == 0)
+        }
+        fun openCompletedVault() {
+            awaitCondition("h1-vault-ready") {
+                flutterNode("vault.setup.open_vault") != null
+            }
+            clickFlutter("vault.setup.open_vault")
+            openedHome()
         }
         fun ordinarySetup(create: Boolean) {
             awaitCondition("h1-empty-welcome-before-setup") {
@@ -408,21 +429,16 @@ class MultiWalletInstrumentation : Instrumentation() {
             }
             val entry = if (create) "vault.setup.create" else "vault.setup.restore"
             clickFlutter(entry)
-            // Wait for Welcome to leave before reusing the same setup action ID.
-            awaitCondition("h1-welcome-left") { flutterNode("vault.screen.welcome") == null ||
-                descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
-            // Restore may enter directly; creation visits Prepare and readiness.
-            awaitCondition("h1-ordinary-setup-route") {
-                flutterNode("vault.setup.check_protection") != null || flutterNode(entry) != null ||
-                    descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay }
+            awaitCondition("h1-how-continue") {
+                flutterNode("vault.setup.how_continue") != null
             }
-            if (flutterNode("vault.setup.check_protection") != null) {
-                clickFlutter("vault.setup.check_protection")
-                awaitCondition("h1-protection-result-ready") { flutterNode(entry)?.isEnabled == true }
-                clickFlutter(entry)
-            } else if (flutterNode(entry) != null) {
-                clickFlutter(entry)
+            clickFlutter("vault.setup.how_continue")
+            awaitCondition("h1-prepare-check-protection") {
+                flutterNode("vault.setup.check_protection") != null
             }
+            clickFlutter("vault.setup.check_protection")
+            awaitCondition("h1-readiness-result-ready") { flutterNode(entry)?.isEnabled == true }
+            clickFlutter(entry)
             awaitCondition("h1-ordinary-native-recovery") {
                 descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay && it.isShown }
             }
@@ -479,7 +495,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                     primary()
                 }
                 enterSetAndConfirmPasscode(activity)
-                openedHome()
+                openCompletedVault()
                 activity.clearDirectDiceWords()
             } else if (coldPIN) {
                 step = "h1-cold-unlock"
