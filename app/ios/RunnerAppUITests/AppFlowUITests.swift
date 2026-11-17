@@ -6152,22 +6152,30 @@ final class AppFlowUITests: XCTestCase {
 
   private func tap(identifier: String) {
     var scrolled = false
+    func readyAction() -> XCUIElement? {
+      if !scrolled { return uniqueAction(identifier: identifier) }
+      let role = element(identifier: identifier)
+      guard role.exists else { return nil }
+      let frame = role.frame
+      guard !frame.isEmpty, !frame.isNull, !frame.isInfinite,
+            app.frame.intersects(frame) else { return nil }
+      // A swipe can leave Flutter's native AX peers at successive subpixel
+      // positions. Let it settle instead of restarting the bounce on nil.
+      guard waitForStableAction(identifier: identifier) else { return nil }
+      return uniqueAction(identifier: identifier)
+    }
     for _ in 0..<16 {
-      if let value = uniqueAction(identifier: identifier) {
-        if !scrolled || waitForStableAction(identifier: identifier) {
-          (uniqueAction(identifier: identifier) ?? value).tap()
-          return
-        }
+      if let value = readyAction() {
+        value.tap()
+        return
       }
       app.swipeUp()
       scrolled = true
     }
     for _ in 0..<16 {
-      if let value = uniqueAction(identifier: identifier) {
-        if waitForStableAction(identifier: identifier) {
-          (uniqueAction(identifier: identifier) ?? value).tap()
-          return
-        }
+      if let value = readyAction() {
+        value.tap()
+        return
       }
       app.swipeDown()
     }
@@ -6265,7 +6273,13 @@ final class AppFlowUITests: XCTestCase {
     var unchanged = 0
     var samples: [String] = []
     while Date() < deadline {
-      guard let current = uniqueAction(identifier: identifier) else { return false }
+      guard let current = uniqueAction(identifier: identifier) else {
+        previous = nil
+        unchanged = 0
+        samples.append("unavailable")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        continue
+      }
       let frame = current.frame
       samples.append("type=\(current.elementType.rawValue) " +
         [frame.origin.x, frame.origin.y, frame.width, frame.height]
