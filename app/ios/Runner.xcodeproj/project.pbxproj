@@ -64,7 +64,6 @@
 		7D5345414C00000100000020 /* VaultAddressVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000020 /* VaultAddressVerification.swift */; };
 		2C5CB1987BB4702DCAD33DB5 /* IOSAppE2E.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86B51BC9965DFE35BBBAE3CF /* IOSAppE2E.swift */; };
 		A84C11F010174A2B8C2A0001 /* IOSSigningFaultE2E.swift in Sources */ = {isa = PBXBuildFile; fileRef = A84C11F010174A2B8C2A0002 /* IOSSigningFaultE2E.swift */; };
-		5E42D5E3A99244338E654370 /* IOSNativeProducerE2E.swift in Sources */ = {isa = PBXBuildFile; fileRef = F36230187BBC4712880A4187 /* IOSNativeProducerE2E.swift */; };
 		B5E8A0D95F5A4D1D8D602A3D /* IOSCurrentSharedPairingE2E.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0938C3F9644F4C6CB38D71D8 /* IOSCurrentSharedPairingE2E.swift */; };
 		3119BCDBB3BD3C60EBF7D6DE /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 296FE114B6694136E308B737 /* Foundation.framework */; };
 		88BD74AF2A7A04B158B9E05E /* AppFlowUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B68C8B7E6A55D4154AF9DE94 /* AppFlowUITests.swift */; };
@@ -186,7 +185,6 @@
 		43BBF3AD228E5AA87021AF11 /* RunnerAppUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		86B51BC9965DFE35BBBAE3CF /* IOSAppE2E.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IOSAppE2E.swift; sourceTree = "<group>"; };
 		A84C11F010174A2B8C2A0002 /* IOSSigningFaultE2E.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IOSSigningFaultE2E.swift; sourceTree = "<group>"; };
-		F36230187BBC4712880A4187 /* IOSNativeProducerE2E.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IOSNativeProducerE2E.swift; sourceTree = "<group>"; };
 		0938C3F9644F4C6CB38D71D8 /* IOSCurrentSharedPairingE2E.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IOSCurrentSharedPairingE2E.swift; sourceTree = "<group>"; };
 		B68C8B7E6A55D4154AF9DE94 /* AppFlowUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppFlowUITests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000023 /* VaultPhrase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultPhrase.swift; sourceTree = "<group>"; };
@@ -261,7 +259,6 @@
 			children = (
 				86B51BC9965DFE35BBBAE3CF /* IOSAppE2E.swift */,
 				A84C11F010174A2B8C2A0002 /* IOSSigningFaultE2E.swift */,
-				F36230187BBC4712880A4187 /* IOSNativeProducerE2E.swift */,
 				0938C3F9644F4C6CB38D71D8 /* IOSCurrentSharedPairingE2E.swift */,
 			);
 			name = AppE2E;
@@ -662,7 +659,6 @@
 				7D5345414C00000100000007 /* RecoverySession.swift in Sources */,
 				2C5CB1987BB4702DCAD33DB5 /* IOSAppE2E.swift in Sources */,
 				A84C11F010174A2B8C2A0001 /* IOSSigningFaultE2E.swift in Sources */,
-				5E42D5E3A99244338E654370 /* IOSNativeProducerE2E.swift in Sources */,
 				B5E8A0D95F5A4D1D8D602A3D /* IOSCurrentSharedPairingE2E.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

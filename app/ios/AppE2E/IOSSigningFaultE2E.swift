@@ -449,61 +449,11 @@ enum IOSSigningFaultE2E {
     writeEvidence()
   }
 
-  static func reviewed(_ result: VaultSpendReviewResult) {
-    guard isEnabled else { return }
-    reviewNativeCalls += 1
-    if result.status == 0 { reviewNativeSuccesses += 1; record("reviewNativeSuccess") }
-    else { record("reviewNativeFailure") }
-  }
+
 
   static func beganSpend() { if isEnabled { record("signStage") } }
 
-  static func finishSpend(
-    lease: VaultNativeToken, protected: UnsafeBufferPointer<UInt8>,
-    call: () -> VaultNativeFinishResult
-  ) -> VaultNativeFinishResult {
-    guard let selected else { return call() }
-    signNativeCalls += 1
-    let result = call()
-    if result.status == 0 { signNativeSuccesses += 1; record("signNativeSuccess") }
-    else { record("signNativeFailure") }
 
-    if selected == "consumed_lease_replay" {
-      signNativeCalls += 1
-      let replay = vault_custody_spend_finish(lease, protected.baseAddress, protected.count)
-      replayStatus = replay.status; replayResponseBytes = replay.response.len
-      if replay.status == 0 { signNativeSuccesses += 1 } else { record("signNativeFailure") }
-      vault_mobile_free(replay.response)
-      record("consumedLeaseReplayed")
-    }
-
-    if selected == "background_held_sign_completion" || selected == "expired_held_sign_completion" {
-      let phase = vault_spend_phase(lease)
-      heldPhase = phase.phase; heldNativeRemainingMs = phase.remaining_ms
-      if selected == "expired_held_sign_completion" {
-        configuredDeadlineMs = Int(phase.remaining_ms)
-      }
-      finishResponsesHeld += 1
-      record("finishResponseHeld")
-      DispatchQueue.main.sync { captureRuntime("held") }
-      CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-        CFNotificationName("com.chainapsis.seal.signing-fault.\(runId).\(nonce).held" as CFString),
-        nil, nil, true)
-      let heldAt = DispatchTime.now()
-      condition.lock()
-      let deadline = Date().addingTimeInterval(
-        selected == "expired_held_sign_completion" ? 140 : 12)
-      while !releaseRequested && condition.wait(until: deadline) {}
-      let released = releaseRequested
-      condition.unlock()
-      precondition(released, "Signing-fault UI test did not release held native response")
-      heldElapsedMs = Int((DispatchTime.now().uptimeNanoseconds - heldAt.uptimeNanoseconds) / 1_000_000)
-      releasedAfterDeadline = selected == "expired_held_sign_completion"
-        && heldElapsedMs! >= Int(phase.remaining_ms)
-      finishResponsesReleased += 1; record("finishResponseReleased")
-    }
-    return result
-  }
 
   static func corruptResponseForRender(_ response: UnsafeBufferPointer<UInt8>) {
     guard selected == "response_render_rejected", let base = response.baseAddress, response.count > 0 else { return }

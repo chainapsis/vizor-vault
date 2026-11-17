@@ -3498,25 +3498,26 @@ enum IOSAppE2E {
   static func makeBridge() -> NativeBridge {
     precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
     precondition(ProcessInfo.processInfo.arguments.contains("--seal-app-e2e"))
+    let retiredFlatActors: Set<String> = [
+      "--seal-native-producer-profile", "--seal-current-shared-pairing",
+      "--seal-two-app-e2e", "--seal-shared-route-e2e",
+      "--seal-independent-batch-e2e", "--seal-multiple-recipient-e2e",
+    ]
+    precondition(retiredFlatActors.isDisjoint(with: ProcessInfo.processInfo.arguments),
+      "Retired flat actors are not current round acceptance evidence")
     precondition(IOSVaultNetwork.selected == .mainnet, "A cold process must start Mainnet")
     IOSPhraseLifecycleE2E.install()
     if IOSCreationModeE2E.enabled { IOSCreationModeE2E.validateLaunch() }
     if IOSDiceCreationE2E.enabled { IOSDiceCreationE2E.validateLaunch() }
     if IOSSigningRoundE2E.enabled { IOSSigningRoundE2E.validateLaunch() }
     IOSSystemKeychainE2E.validateLaunch()
-    precondition([IOSCurrentSharedPairingE2E.isEnabled, IOSCanonicalPairedE2E.isEnabled,
-                  IOSNativeProducerE2E.isEnabled, IOSSigningRoundE2E.enabled]
+    precondition([IOSCanonicalPairedE2E.isEnabled,
+                  IOSSigningRoundE2E.enabled]
       .filter { $0 }.count <= 1)
     if IOSCanonicalPairedE2E.isEnabled {
       IOSCanonicalPairedE2E.configure(
         protectedReads: { keychain.reads },
         authenticationEvents: { authenticationEvents.count })
-    } else if IOSCurrentSharedPairingE2E.isEnabled {
-      IOSCurrentSharedPairingE2E.awaitRuntimeVerification(
-        protectedReads: { keychain.reads }, nativeCreations: { keychain.creations })
-    } else if IOSNativeProducerE2E.isEnabled {
-      IOSNativeProducerE2E.awaitRuntimeVerification(
-        protectedReads: { keychain.reads }, nativeCreations: { keychain.creations })
     }
     precondition(!iosPresentationE2EEnabled || iosPresentationE2EFresh != iosPresentationE2EResuming)
     precondition([
@@ -3585,10 +3586,6 @@ enum IOSAppE2E {
     byteBoundary?.reset()
     if IOSCanonicalPairedE2E.isEnabled {
       IOSCanonicalPairedE2E.prepare()
-    } else if IOSCurrentSharedPairingE2E.isEnabled {
-      IOSCurrentSharedPairingE2E.prepare()
-    } else if IOSNativeProducerE2E.isEnabled {
-      IOSNativeProducerE2E.prepare()
     }
     if iosPresentationE2EEnabled {
       preparePresentationEvidence()
@@ -3780,14 +3777,8 @@ enum IOSAppE2E {
 
   static func begin(_ handle: String) -> Int {
     if IOSCanonicalPairedE2E.isEnabled { return -1 }
-    if IOSCurrentSharedPairingE2E.isEnabled {
-      IOSCurrentSharedPairingE2E.recordScanStarted(handle: handle)
-      return -1
-    }
-    if IOSNativeProducerE2E.isEnabled {
-      IOSNativeProducerE2E.recordScanStarted(handle: handle)
-      return -1
-    }
+
+
     if let intakeBudget { return intakeBudget.begin(handle: handle) }
     if let byteBoundary { return byteBoundary.begin(handle: handle) }
     precondition(Thread.isMainThread && captures.count < 4)
@@ -4167,14 +4158,6 @@ enum IOSAppE2E {
   }
 
   static func recordSharedSpendEvent(_ event: [String: Any]) {
-    if IOSCurrentSharedPairingE2E.isEnabled {
-      IOSCurrentSharedPairingE2E.recordSharedSpendEvent(event)
-      return
-    }
-    if IOSNativeProducerE2E.isEnabled {
-      IOSNativeProducerE2E.recordSharedSpendEvent(event)
-      return
-    }
     if let sourcePartBoundary {
       sourcePartBoundary.recordEvent(event)
       writeEvidence()
@@ -4245,29 +4228,8 @@ enum IOSAppE2E {
     writeEvidence()
   }
 
-  static func recordOrdinaryViewingScanResult(_ result: VaultSpendScanResult) {
-    guard ordinaryViewingE2E else { return }
-    precondition(Thread.isMainThread && ordinaryViewingScanResults.count < 128)
-    ordinaryViewingScanResults.append([
-      "status": Int(result.status),
-      "handle": IOSSharedSpendBinding.hex(result.handle),
-      "uniqueFragments": Int(result.unique_fragments),
-      "expectedFragments": Int(result.expected_fragments),
-      "phaseStatus": Int(vault_spend_phase(result.handle).status),
-      "profile": Int(vault_request_profile(result.handle)),
-    ])
-    writeEvidence()
-  }
 
   static func recordSharedSpendCameraStop(handle: String, wasRunning: Bool, confirmed: Bool) {
-    if IOSCurrentSharedPairingE2E.isEnabled {
-      IOSCurrentSharedPairingE2E.recordCameraStop(handle: handle, wasRunning: wasRunning, confirmed: confirmed)
-      return
-    }
-    if IOSNativeProducerE2E.isEnabled {
-      IOSNativeProducerE2E.recordCameraStop(handle: handle, wasRunning: wasRunning, confirmed: confirmed)
-      return
-    }
     sourcePartBoundary?.recordCameraStop(handle: handle, confirmed: confirmed)
     intakeBudget?.recordCameraStop(handle: handle, confirmed: confirmed)
     byteBoundary?.recordCameraStop(handle: handle, confirmed: confirmed)
@@ -4279,12 +4241,6 @@ enum IOSAppE2E {
   }
 
   static func beginAuthentication() -> Int {
-    if IOSCurrentSharedPairingE2E.isEnabled {
-      return IOSCurrentSharedPairingE2E.beginAuthentication()
-    }
-    if IOSNativeProducerE2E.isEnabled {
-      return IOSNativeProducerE2E.beginAuthentication()
-    }
     precondition(Thread.isMainThread)
     authenticationSequence += 1
     let sequence = authenticationSequence
@@ -4295,14 +4251,6 @@ enum IOSAppE2E {
   }
 
   static func recordAuthentication(sequence: Int, source: String, accepted: Bool) {
-    if IOSCurrentSharedPairingE2E.isEnabled {
-      IOSCurrentSharedPairingE2E.recordAuthentication(sequence: sequence, source: source, accepted: accepted)
-      return
-    }
-    if IOSNativeProducerE2E.isEnabled {
-      IOSNativeProducerE2E.recordAuthentication(sequence: sequence, source: source, accepted: accepted)
-      return
-    }
     let append = {
       precondition(authenticationEvents.count < 24)
       authenticationEvents.append([
@@ -4316,11 +4264,7 @@ enum IOSAppE2E {
     if Thread.isMainThread { append() } else { DispatchQueue.main.async(execute: append) }
   }
 
-  static func flushEvidence() {
-    if IOSCurrentSharedPairingE2E.isEnabled { IOSCurrentSharedPairingE2E.flush() }
-    else if IOSNativeProducerE2E.isEnabled { IOSNativeProducerE2E.flush() }
-    else { writeEvidence() }
-  }
+  static func flushEvidence() { writeEvidence() }
 
   private static let passphraseCapturePhases = [
     "restored", "mismatch", "denied", "opened", "account", "firstReview",
@@ -4448,14 +4392,6 @@ enum IOSAppE2E {
   }
 
   static func record(_ data: Data, index: Int) {
-    if IOSCurrentSharedPairingE2E.isEnabled {
-      IOSCurrentSharedPairingE2E.recordCameraResponse(data)
-      return
-    }
-    if IOSNativeProducerE2E.isEnabled {
-      IOSNativeProducerE2E.recordCameraResponse(data)
-      return
-    }
     precondition(Thread.isMainThread && data.count <= 128 * 1024)
     let response = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
     if let intakeBudget {
@@ -4499,29 +4435,8 @@ enum IOSAppE2E {
     }
   }
 
-  static func recordPassphraseNativeReview(_ result: VaultSpendReviewResult) {
-    guard passphraseE2E else { return }
-    let status = result.status
-    let bytes = result.review_json.len
-    let hasBinding = withUnsafeBytes(of: result.binding.handle) { $0.contains { $0 != 0 } }
-    DispatchQueue.main.sync {
-      precondition(passphraseNativeReviews.count < 2)
-      passphraseNativeReviews.append([
-        "status": status, "reviewJsonBytes": bytes, "bindingPresent": hasBinding,
-      ])
-      writeEvidence()
-    }
-  }
 
   static func recordSigningResponse(_ response: UnsafeBufferPointer<UInt8>) {
-    if IOSCurrentSharedPairingE2E.isEnabled {
-      IOSCurrentSharedPairingE2E.recordCanonicalResponse(response)
-      return
-    }
-    if IOSNativeProducerE2E.isEnabled {
-      IOSNativeProducerE2E.recordCanonicalResponse(response)
-      return
-    }
     precondition(!Thread.isMainThread && (1...1536).contains(response.count))
     // This public-fixture response is evidence from the real C signer. The
     // production coordinator still exclusively owns and clears its raw buffer.
@@ -4582,28 +4497,6 @@ enum IOSAppE2E {
     }
   }
 
-  static func recordSharedSpendRender(
-    before: VaultSpendPhaseResult, result: VaultNativeDisplayResult, after: VaultSpendPhaseResult
-  ) {
-    if IOSCurrentSharedPairingE2E.isEnabled {
-      IOSCurrentSharedPairingE2E.recordSpendRender(before: before, result: result, after: after)
-      return
-    }
-    if IOSNativeProducerE2E.isEnabled {
-      IOSNativeProducerE2E.recordSpendRender(before: before, result: result, after: after)
-      return
-    }
-    precondition(!Thread.isMainThread)
-    let event: [String: Any] = [
-      "beforeStatus": before.status, "beforePhase": before.phase,
-      "renderStatus": result.status, "displayBytes": result.display.len,
-      "afterStatus": after.status, "afterPhase": after.phase,
-    ]
-    DispatchQueue.main.async {
-      sharedSpendRenderEvents.append(event)
-      writeEvidence()
-    }
-  }
 
   private static func markTwoAppResponseVisible() {
     guard let twoApp, twoApp.state == "native_response", twoApp.nativeResponseSha256 != nil else {
@@ -4714,10 +4607,7 @@ enum IOSAppE2E {
   }
 
   private static func writeEvidence() {
-    if IOSNativeProducerE2E.isEnabled {
-      IOSNativeProducerE2E.flush()
-      return
-    }
+
     precondition(Thread.isMainThread)
     if IOSR3RecoveryRelay.enabled {
       writeAtomicJSON(IOSR3RecoveryRelay.evidence, to: evidence)
@@ -4860,75 +4750,14 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     IOSAppE2E.recordColdViewingNative(action: "cancel", status: status)
     return status
   }
-  func begin(_ binding: VaultNativeBinding) -> VaultNativeLeaseResult {
-    IOSAppE2E.recordSourcePartNativeAction(approval: true)
-    return vault_native_begin(binding)
-  }
-  func beginIndependentBatch(_ binding: VaultNativeBatchBinding) -> VaultNativeLeaseResult {
-    IOSAppE2E.recordSourcePartNativeAction(approval: true)
-    return vault_native_begin_independent_batch(binding)
-  }
-  func finish(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult {
-    IOSAppE2E.recordViewingRouteNativeCall(signing: true)
-    IOSAppE2E.recordSourcePartNativeAction(approval: false)
-    let result = vault_native_finish(lease, protected.baseAddress, protected.count)
-    IOSAppE2E.recordSourcePartNativeResponse(present: result.response.data != nil || result.response.len != 0)
-    return result
-  }
-  func renderResponse(_ lease: VaultNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult {
-    IOSAppE2E.recordSigningResponse(response)
-    return vault_native_render_response(lease, response.baseAddress, response.count)
-  }
-  func renderSpend(_ lease: VaultNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult {
-    let before = vault_spend_phase(lease)
-    IOSSigningFaultE2E.corruptResponseForRender(response)
-    let result = vault_spend_render_response(lease, response.baseAddress, response.count)
-    IOSAppE2E.recordSharedSpendRender(before: before, result: result, after: vault_spend_phase(lease))
-    IOSAppE2E.recordSigningResponse(response)
-    return result
-  }
-  func reviewSpend(_ handle: VaultNativeToken) -> VaultSpendReviewResult {
-    let result = vault_custody_spend_review(handle)
-    IOSAppE2E.recordPassphraseNativeReview(result)
-    IOSAppE2E.recordViewingRouteNativeCall(signing: false)
-    IOSSigningFaultE2E.reviewed(result)
-    IOSCurrentSharedPairingE2E.recordSpendReview(result)
-    IOSNativeProducerE2E.recordSpendReview(result)
-    return result
-  }
-  func reviewIndependentBatch(_ handle: VaultNativeToken) -> VaultIndependentBatchReviewResult {
-    IOSAppE2E.recordViewingRouteNativeCall(signing: false)
-    return vault_custody_independent_batch_review(handle)
-  }
 
-  func beginSpend(_ binding: VaultSpendBinding) -> VaultNativeLeaseResult {
-    IOSSigningFaultE2E.beganSpend()
-    IOSAppE2E.recordSourcePartNativeAction(approval: true)
-    let result = vault_spend_begin(binding)
-    IOSCurrentSharedPairingE2E.recordSpendBegin(result)
-    IOSNativeProducerE2E.recordSpendBegin(result)
-    return result
-  }
-  func finishSpend(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult {
-    IOSAppE2E.recordViewingRouteNativeCall(signing: true)
-    let result = IOSSigningFaultE2E.finishSpend(lease: lease, protected: protected) {
-      IOSAppE2E.recordSourcePartNativeAction(approval: false)
-      let result = vault_custody_spend_finish(lease, protected.baseAddress, protected.count)
-      IOSAppE2E.recordSourcePartNativeResponse(present: result.response.data != nil || result.response.len != 0)
-      return result
-    }
-    IOSCurrentSharedPairingE2E.recordSpendFinish(lease: lease, result: result)
-    IOSNativeProducerE2E.recordSpendFinish(lease: lease, result: result)
-    return result
-  }
+
   func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> VaultQrLifetimeLeaseResult {
     vault_custody_export_begin(kind.rawValue, intent.baseAddress, intent.count)
   }
   func finishAccountExport(_ lease: VaultNativeToken) -> VaultNativeFinishResult {
     let result = vault_custody_export_finish(lease)
     IOSCanonicalPairedE2E.recordPairingExport(result)
-    IOSCurrentSharedPairingE2E.recordPairingExport(result)
-    IOSNativeProducerE2E.recordPairingExport(result)
     return result
   }
   func cancelAccountExport(_ lease: VaultNativeToken) -> UInt32 {
@@ -4937,22 +4766,10 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   func renderAccount(_ pairing: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult {
     let result = vault_custody_render_account(pairing.baseAddress, pairing.count)
     IOSCanonicalPairedE2E.recordPairingRender(result)
-    IOSCurrentSharedPairingE2E.recordPairingRender(result)
-    IOSNativeProducerE2E.recordPairingRender(result)
     return result
   }
-  func phaseSpend(_ token: VaultNativeToken) -> VaultSpendPhaseResult { vault_spend_phase(token) }
-  func statusSpend(_ lease: VaultNativeToken) -> UInt32 { vault_spend_status(lease) }
-  func abortSpend(_ lease: VaultNativeToken) -> UInt32 {
-    guard IOSNativeProducerE2E.isEnabled || IOSCurrentSharedPairingE2E.isEnabled else {
-      return vault_spend_abort(lease)
-    }
-    let before = vault_spend_phase(lease)
-    let status = vault_spend_abort(lease)
-    IOSCurrentSharedPairingE2E.recordSpendAbort(before: before, status: status, after: vault_spend_phase(lease))
-    IOSNativeProducerE2E.recordSpendAbort(before: before, status: status, after: vault_spend_phase(lease))
-    return status
-  }
+
+
   func reviewRound(_ review: VaultNativeToken) -> VaultRoundReviewResult {
     let result = vault_custody_round_review(review)
     IOSCanonicalPairedE2E.recordReview(result)
@@ -5001,20 +4818,12 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     return result
   }
   func beginPhrase() -> VaultPhraseBeginResult { vault_phrase_reveal_begin() }
-  func beginReviewScan(_ profile: IOSVaultReviewProfile) -> VaultScanResult {
-    switch profile {
-    case .ordinary: return vault_custody_begin_review_scan()
-    case .multipleRecipientV1:
-      return vault_custody_begin_multiple_recipient_review_scan()
-    case .independentTransactionBatchV1:
-      return vault_custody_begin_independent_batch_review_scan()
-    }
-  }
+
   func revealPhrase(_ handle: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
     vault_custody_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
   }
   func abortDraft(_ token: VaultNativeToken) -> UInt32 { vault_custody_abort(token) }
-  func abortSigning(_ lease: VaultNativeToken) -> UInt32 { vault_native_abort(lease, 1) }
+
   func cancelHandle(_ handle: VaultNativeToken) -> UInt32 { vault_native_cancel_handle(handle) }
   func reset() -> Bool { IOSNativeOwner.reset() }
 }
@@ -5525,6 +5334,8 @@ private final class IOSAppE2EAuthentication {
     condition.unlock()
     IOSAppE2E.recordAuthentication(sequence: sequence, source: source, accepted: accepted)
   }
+
+
 }
 
 /// A deterministic physical-session stand-in for the excluded simulator app.
@@ -5828,7 +5639,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       } else if let intakeInput {
         frames = intakeInput.frames
       } else if !ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e")
-          && !IOSCurrentSharedPairingE2E.isEnabled && !IOSCanonicalPairedE2E.isEnabled {
+          && !IOSCanonicalPairedE2E.isEnabled {
         let fixture: String
         let subdirectory: String
         if IOSAppE2E.usesPassphraseSigningFixture {
@@ -5841,9 +5652,6 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
         } else if let sharedRouteCase = IOSAppE2E.sharedRouteCase {
           fixture = "request-frames"
           subdirectory = "seal-app-e2e/transparent-operations/\(sharedRouteCase)"
-        } else if let producerFixture = IOSNativeProducerE2E.requestFramesResource {
-          fixture = producerFixture.name
-          subdirectory = producerFixture.subdirectory
         } else if ProcessInfo.processInfo.arguments.contains("--seal-independent-batch-e2e") {
           fixture = "independent-batch-request-frames"
           subdirectory = "seal-app-e2e"
@@ -6003,14 +5811,6 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
         switch outcome {
         case .success(let frames): self.frames = frames; self.submit(0)
         case .failure: self.surface.text = "Canonical paired request rejected. No frame was submitted."
-        }
-      }
-    } else if IOSCurrentSharedPairingE2E.isEnabled {
-      IOSCurrentSharedPairingE2E.loadRequest { [weak self] outcome in
-        guard let self, !self.closed else { return }
-        switch outcome {
-        case .success(let frames): self.frames = frames; self.submit(0)
-        case .failure: self.surface.text = "Dynamic current request rejected. No frame was submitted."
         }
       }
     } else if let retiredAdmission = self.retiredAdmission,
