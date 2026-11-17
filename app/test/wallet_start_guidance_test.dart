@@ -32,6 +32,15 @@ void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('com.chainapsis.seal/native');
   setUpAll(loadCaptureFonts);
+  Future<void> openHowTo(WidgetTester tester) async {
+    await tester.ensureVisible(find.text(ScreenCopy.details));
+    await tester.tap(find.text(ScreenCopy.details));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text(ScreenCopy.howToConnect));
+    await tester.tap(find.text(ScreenCopy.howToConnect));
+    await tester.pumpAndSettle();
+  }
+
   var epoch = 10;
   Future<void> network(int value) async {
     binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (_) async {
@@ -88,9 +97,7 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          await tester.ensureVisible(find.text(ScreenCopy.howToConnect));
-          await tester.tap(find.text(ScreenCopy.howToConnect));
-          await tester.pumpAndSettle();
+          await openHowTo(tester);
           final hintAllowed = mode == 'mainnet';
           expect(
             find.text(ScreenCopy.connectCheckWalletStart),
@@ -130,7 +137,9 @@ void main() {
             hintAllowed ? findsOneWidget : findsNothing,
           );
           if (mode == 'hidden') {
-            await tester.tap(find.byTooltip('Close'));
+            await tester.tap(find.byTooltip('Close').last);
+            await tester.pumpAndSettle();
+            await tester.tap(find.byTooltip('Close').last);
             await tester.pumpAndSettle();
             // A late base-context read must not leak its known month into the
             // hidden guide. This exercises metadata suppression separately
@@ -152,9 +161,7 @@ void main() {
               ),
             );
             await tester.pumpAndSettle();
-            await tester.ensureVisible(find.text(ScreenCopy.howToConnect));
-            await tester.tap(find.text(ScreenCopy.howToConnect));
-            await tester.pumpAndSettle();
+            await openHowTo(tester);
             expect(find.text(ScreenCopy.unknownWalletStart), findsOneWidget);
             expect(find.text(ScreenCopy.connectCheckWalletStart), findsNothing);
             expect(find.textContaining('November 2026'), findsNothing);
