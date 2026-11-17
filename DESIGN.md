@@ -498,3 +498,5 @@ stays complete. Birthdate shows only a confirmed native-receipt-matching month
 on Mainnet outside hidden context; height-only or unknown values omit the row.
 The approved viewing-access caution remains below the code. Large text scrolls
 above the fixed Done dock, with no QR matrix animation.
+
+The setup phone illustrations retain their exported app-icon grounds (wallet `#B90A4A`, Vault `#3A3A3A`) in either appearance. Exchange arrows point in opposite directions and sit below the offline phone icon. These artwork fills are not text roles.

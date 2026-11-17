@@ -25,7 +25,7 @@ class HowItWorksScreen extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 12),
+        const SizedBox(height: 43),
         _PhoneDescription(
           online: false,
           title: ScreenCopy.vaultPhone,
@@ -36,7 +36,7 @@ class HowItWorksScreen extends StatelessWidget {
             (ScreenCopy.noTransactionAccess, true),
           ],
         ),
-        const _ExchangeArrows(),
+        const SizedBox(height: 12),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -118,11 +118,14 @@ class SetupPhoneIcon extends StatelessWidget {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(size * .289),
               child: online
-                  ? Image.asset(
-                      'assets/figma/how-wallet-icon.webp',
-                      fit: BoxFit.cover,
+                  ? ColoredBox(
+                      color: AppColors.walletAppIconFill,
+                      child: Image.asset(
+                        'assets/figma/how-wallet-icon.webp',
+                        fit: BoxFit.cover,
+                      ),
                     )
-                  : const ColoredBox(color: AppColors.lightPrimary),
+                  : const ColoredBox(color: AppColors.vaultAppIconFill),
             ),
           ),
           if (badge)
@@ -158,7 +161,16 @@ class _PhoneDescription extends StatelessWidget {
     children: [
       SizedBox(
         width: 84,
-        child: Center(child: SetupPhoneIcon(online: online, badge: true)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SetupPhoneIcon(online: online, badge: true),
+            if (!online) ...[
+              const SizedBox(height: 36),
+              const _ExchangeArrows(),
+            ],
+          ],
+        ),
       ),
       const SizedBox(width: 16),
       Expanded(
@@ -208,14 +220,11 @@ class _ExchangeArrows extends StatelessWidget {
                   color: context.secondaryText,
                 ),
               ),
-              Transform.flip(
-                flipY: true,
-                child: RotatedBox(
-                  quarterTurns: -1,
-                  child: VaultDraftAsset(
-                    'how-arrow-up',
-                    color: context.secondaryText,
-                  ),
+              RotatedBox(
+                quarterTurns: -1,
+                child: VaultDraftAsset(
+                  'how-arrow-up',
+                  color: context.secondaryText,
                 ),
               ),
             ],
