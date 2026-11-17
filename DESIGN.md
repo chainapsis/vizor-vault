@@ -511,3 +511,5 @@ The approved viewing-access caution remains below the code. Large text scrolls
 above the fixed Done dock, with no QR matrix animation.
 
 The setup phone illustrations retain their exported app-icon grounds (wallet `#B90A4A`, Vault `#3A3A3A`) in either appearance. Exchange arrows point in opposite directions and sit below the offline phone icon. These artwork fills are not text roles.
+
+Prepare's app-opened Android Settings visit preserves only the public first-wallet page and manual advice checks while the verified store is empty, with no private owner or addition ticket. Native full Lock and retirement still run; its rendered public successor is acknowledged through the existing frame barrier. The visit ends on return and native retirement-frame acknowledgement. Failed opens, Back, detached/route replacement and private work do not retain the visit. Added-wallet visits keep the existing retirement to the keypad and require starting addition again. Connection and screen-lock advice re-read on resume.

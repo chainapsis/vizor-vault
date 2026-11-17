@@ -156,6 +156,14 @@ enum AppSection { home, settings }
 
 enum WalletEntryState { closed, opened, adding }
 
+/// Retains public preparation paint, never a wallet or native setup grant.
+final class _PreparationSettingsVisit {
+  _PreparationSettingsVisit(this.route);
+  final AppRouteStamp route;
+  bool returned = false;
+  bool retirementFrameAcknowledged = false;
+}
+
 enum _InventoryReadOutcome { completed, deferred, stale }
 
 enum _InventoryReason {
@@ -347,6 +355,13 @@ class AppController extends ChangeNotifier {
               _pendingRetirementFrame?.acknowledgeFrame(rendered: false);
               _pendingRetirementFrame = event;
               _lastNativeWalletRetirement = event.epoch;
+              if (!event.forAddition && _preservesPreparationSettings) {
+                // Android still performs full native Lock. This empty-store
+                // public page is its safe rendered successor, not wallet paint.
+                _preparationSettingsVisit!.retirementFrameAcknowledged = false;
+                notifyListeners();
+                return;
+              }
               if (event.forAddition) {
                 if (!_additionTransferInFlight &&
                     _walletEntryState != WalletEntryState.adding) {
@@ -416,6 +431,10 @@ class AppController extends ChangeNotifier {
     }
     _pendingRetirementFrame = null;
     pending.acknowledgeFrame(rendered: true);
+    if (_preservesPreparationSettings) {
+      _preparationSettingsVisit!.retirementFrameAcknowledged = true;
+      _finishPreparationSettingsVisit();
+    }
   }
 
   int _walletEntryEpoch = 0;
@@ -434,6 +453,44 @@ class AppController extends ChangeNotifier {
   bool get setupIntroductionPending => _setupIntroductionPending;
   bool _setupReadyPending = false;
   bool get setupReadyPending => _setupReadyPending;
+  _PreparationSettingsVisit? _preparationSettingsVisit;
+  bool get _preservesPreparationSettings =>
+      _preparationSettingsVisit?.route == _state.stamp &&
+      stage == AppStage.checklist &&
+      !_setupIntroductionPending &&
+      inventory?.state == VaultState.empty &&
+      _privateOwner.isIdle &&
+      !hasWalletAdditionRoute &&
+      !_setupCleanupFault;
+
+  void _finishPreparationSettingsVisit() {
+    final visit = _preparationSettingsVisit;
+    if (visit != null && visit.returned && visit.retirementFrameAcknowledged) {
+      _preparationSettingsVisit = null;
+    }
+  }
+
+  Future<void> openPreparationSettings(Future<bool> Function() open) async {
+    if (_disposed || !_active || busy || stage != AppStage.checklist) return;
+    final visit =
+        !busy &&
+            inventory?.state == VaultState.empty &&
+            _privateOwner.isIdle &&
+            !hasWalletAdditionRoute &&
+            !_setupIntroductionPending
+        ? _PreparationSettingsVisit(_state.stamp)
+        : null;
+    _preparationSettingsVisit = visit;
+    var opened = false;
+    try {
+      opened = await open();
+    } finally {
+      if (!opened && identical(_preparationSettingsVisit, visit)) {
+        _preparationSettingsVisit = null;
+      }
+    }
+  }
+
   bool _capacityBusy = false;
   int _capacityEpoch = 0;
   bool _restartAfterBackground = false;
@@ -1403,6 +1460,7 @@ class AppController extends ChangeNotifier {
   /// Drops display caches and publication epochs, without editing stored metadata
   /// or abandoning native owners that still have to drain.
   void _retireWalletPresentation({bool forAddition = false}) {
+    _preparationSettingsVisit = null;
     _setupReadyPending = false;
     _additionWelcome = false;
     if (!forAddition) {
@@ -2686,6 +2744,9 @@ class AppController extends ChangeNotifier {
   }
 
   void onLifecycle(AppLifecycleState state) {
+    if (state == AppLifecycleState.detached) {
+      _preparationSettingsVisit = null;
+    }
     final cameraPermissionCover = _cameraPermissionOwnsPresentation;
     qrAutoClose.onLifecycle(state);
     unified.onLifecycle(state, preservePermissionPrompt: cameraPermissionCover);
@@ -2705,7 +2766,8 @@ class AppController extends ChangeNotifier {
       final nativeModalCover =
           (cameraPermissionCover || _nativeModalOwnsPresentation) &&
           state != AppLifecycleState.detached;
-      final actualBackground = !nativeModalCover;
+      final actualBackground =
+          !nativeModalCover && !_preservesPreparationSettings;
       if (!actualBackground) {
         _retainHomePresentationForForegroundRefresh(
           endsPassphraseContext: false,
@@ -2734,6 +2796,10 @@ class AppController extends ChangeNotifier {
       }
     }
     setActive(state == AppLifecycleState.resumed);
+    if (state == AppLifecycleState.resumed && _preservesPreparationSettings) {
+      _preparationSettingsVisit!.returned = true;
+      _finishPreparationSettingsVisit();
+    }
     if ((const {
           AppLifecycleState.hidden,
           AppLifecycleState.paused,
@@ -3842,6 +3908,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> goBack() async {
+    _preparationSettingsVisit = null;
     if (stage == AppStage.welcome &&
         _additionWelcome &&
         _capacityBusy &&

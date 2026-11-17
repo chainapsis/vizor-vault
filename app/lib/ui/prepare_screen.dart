@@ -101,18 +101,27 @@ class _PreparationScreenState extends State<PreparationScreen>
           onTap: () => setState(() => _paper = !_paper),
         ),
         const SizedBox(height: 28),
-        _OfflineAdvice(state: widget.connectionState),
+        _OfflineAdvice(
+          state: widget.connectionState,
+          openSettings: widget.controller.openPreparationSettings,
+        ),
       ],
     ),
   );
 }
 
 class _OfflineAdvice extends StatelessWidget {
-  const _OfflineAdvice({required this.state});
+  const _OfflineAdvice({required this.state, required this.openSettings});
   final ConnectionStateController? state;
+  final Future<void> Function(Future<bool> Function()) openSettings;
   void _open(BuildContext context, ConnectionSettingsTarget target) {
     if (state?.service.support == ConnectionSupport.observed) {
-      unawaited(state!.openSettings(target: target));
+      unawaited(
+        openSettings(() async {
+          await state!.openSettings(target: target);
+          return state!.settingsFailure == null;
+        }),
+      );
     } else {
       unawaited(
         showVaultDetailsSheet<void>(
