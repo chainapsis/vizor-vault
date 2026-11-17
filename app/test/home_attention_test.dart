@@ -55,6 +55,7 @@ void main() {
       await rig.app.refreshInventory();
       rig.app.recoveryMessage = AppMessage.phraseInterrupted;
       final old = rig.app.pendingHomeAttention!;
+      rig.app.recoveryMessage = null;
       rig.app.recoveryMessage = AppMessage.phraseInterrupted;
       final next = rig.app.pendingHomeAttention!;
       expect(next.occurrence, isNot(same(old.occurrence)));

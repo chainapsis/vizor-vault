@@ -741,6 +741,7 @@ class AppController extends ChangeNotifier {
   Object? _acknowledgedResponseAttention;
   AppMessage? get recoveryMessage => _recoveryMessage;
   set recoveryMessage(AppMessage? value) {
+    if (value == _recoveryMessage) return;
     _recoveryMessage = value;
     _recoveryMessageOccurrence = Object();
   }
@@ -1050,6 +1051,14 @@ class AppController extends ChangeNotifier {
   // existing selected-wallet route. No wallet count crosses the native bridge.
   bool get setupCompletedFirstWallet => _setupCompletedFirstWallet;
   bool _setupCompletedFirstWallet = false;
+  bool _homeIntroductionPending = false;
+  bool get homeIntroductionPending => _homeIntroductionPending;
+  void acknowledgeHomeIntroduction() {
+    if (!_homeIntroductionPending) return;
+    _homeIntroductionPending = false;
+    notifyListeners();
+  }
+
   bool get _privateWork =>
       _inventoryAuthenticating ||
       !_privateOwner.isIdle ||
@@ -1898,6 +1907,7 @@ class AppController extends ChangeNotifier {
           settledInventory?.profile == _expectedCreatedProfile!.wireId) {
         _expectedCreatedProfile = null;
         _setupReadyPending = true;
+        _homeIntroductionPending = _setupCompletedFirstWallet;
         connectionIntroductionPending = true;
         section = AppSection.home;
         _dispatch(AppEvent.inventoryReady);

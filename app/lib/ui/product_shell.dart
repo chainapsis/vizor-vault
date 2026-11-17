@@ -190,6 +190,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   void initState() {
     super.initState();
     _seenSetupSerial = controller.setupCompletionSerial;
+    _showHomeIntroduction = controller.homeIntroductionPending;
     controller.addListener(_observeSetup);
   }
 
@@ -200,7 +201,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       oldWidget.controller.removeListener(_observeSetup);
       _seenSetupSerial = controller.setupCompletionSerial;
       _entrySerial = 0;
-      _showHomeIntroduction = false;
+      _showHomeIntroduction = controller.homeIntroductionPending;
       controller.addListener(_observeSetup);
     }
   }
@@ -556,8 +557,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                 controller: controller,
                 connectionState: widget.connectionState,
                 firstRun: _showHomeIntroduction,
-                onDismissIntroduction: () =>
-                    setState(() => _showHomeIntroduction = false),
+                onDismissIntroduction: () {
+                  controller.acknowledgeHomeIntroduction();
+                  setState(() => _showHomeIntroduction = false);
+                },
               ),
             ),
             AppStage.unifiedScan => UnifiedScanScreen(
@@ -871,6 +874,11 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
+class _HomeAttentionRoutes {
+  ModalRoute<dynamic>? attention;
+  ModalRoute<dynamic>? support;
+}
+
 class _HomeScreenState extends State<HomeScreen> {
   AppController get controller => widget.controller;
   ConnectionStateController? get connectionState => widget.connectionState;
@@ -878,8 +886,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _attentionScheduled = false;
   bool _attentionShowing = false;
   int _attentionGeneration = 0;
-  ModalRoute<dynamic>? _attentionRoute;
-  ModalRoute<dynamic>? _supportRoute;
+  _HomeAttentionRoutes? _attentionRoutes;
 
   @override
   void initState() {
@@ -908,9 +915,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _retireAttention() {
     ++_attentionGeneration;
-    final routes = [_supportRoute, _attentionRoute];
+    final presentation = _attentionRoutes;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      for (final route in routes) {
+      // The push can precede the sheet builder. Resolve only this retired
+      // presentation's routes after that builder, never a successor's routes.
+      for (final route in [presentation?.support, presentation?.attention]) {
         final navigator = route?.navigator;
         if (route != null && route.isActive && navigator?.mounted == true) {
           navigator!.removeRoute(route);
@@ -926,12 +935,16 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  Future<void> _showAttentionSupport(BuildContext context, String code) async {
+  Future<void> _showAttentionSupport(
+    BuildContext context,
+    String code,
+    _HomeAttentionRoutes routes,
+  ) async {
     try {
       await showVaultSheet<void>(
         context,
         builder: (context, onClose) {
-          _supportRoute = ModalRoute.of(context);
+          routes.support = ModalRoute.of(context);
           return VaultSheetContents(
             title: ShellCopy.detailsForSupport,
             onClose: onClose,
@@ -940,7 +953,7 @@ class _HomeScreenState extends State<HomeScreen> {
         },
       );
     } finally {
-      _supportRoute = null;
+      routes.support = null;
     }
   }
 
@@ -975,13 +988,15 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _showAttention(HomeAttention attention) async {
     final epoch = controller.walletPresentationEpoch;
     final generation = _attentionGeneration;
+    final routes = _HomeAttentionRoutes();
+    _attentionRoutes = routes;
     setState(() => _attentionShowing = true);
     var exposure = false;
     try {
       await showVaultSheet<void>(
         context,
         builder: (sheetContext, onClose) {
-          _attentionRoute = ModalRoute.of(sheetContext);
+          routes.attention = ModalRoute.of(sheetContext);
           return VaultSheetContents(
             title: null,
             onClose: onClose,
@@ -1016,7 +1031,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     _HomeGuidanceAction(
                       label: ShellCopy.detailsForSupport,
                       identifier: VaultSemanticIds.reviewSupportDetails,
-                      onTap: () => _showAttentionSupport(sheetContext, code),
+                      onTap: () =>
+                          _showAttentionSupport(sheetContext, code, routes),
                     ),
                   ],
                   if (attention.appMessage ==
@@ -1047,12 +1063,16 @@ class _HomeScreenState extends State<HomeScreen> {
           controller.section != AppSection.home) {
         return;
       }
-      controller.acknowledgeHomeAttention(attention);
       if (exposure) {
         controller.openRecoveryGuide(topic: RecoveryTopic.phraseExposure);
+        if (controller.stage != AppStage.recoveryGuide ||
+            controller.recoveryTopic != RecoveryTopic.phraseExposure) {
+          return;
+        }
       }
+      controller.acknowledgeHomeAttention(attention);
     } finally {
-      _attentionRoute = null;
+      if (identical(_attentionRoutes, routes)) _attentionRoutes = null;
       if (mounted) setState(() => _attentionShowing = false);
     }
   }
@@ -1105,7 +1125,12 @@ class _HomeScreenState extends State<HomeScreen> {
             !controller.homeAccessUnavailable &&
             controller.hasViewingContext;
         return _homePaint = HomePresentation(
-          firstRun: widget.firstRun && attention == null && !_attentionShowing,
+          firstRun:
+              widget.firstRun &&
+              attention == null &&
+              !_attentionShowing &&
+              !controller.homeAccessUnavailable &&
+              !controller.busy,
           onDismissIntroduction: widget.onDismissIntroduction,
           header: _header(context),
           network: HomeNetworkChip(
