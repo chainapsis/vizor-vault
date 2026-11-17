@@ -376,12 +376,12 @@ void main() {
   }
 
   Future<(RecordingSharedSpendService, SharedRequestController, String)>
-  startSuccessorOfSelectedRound() async {
+  startSuccessorOfSelectedRound({int roundCount = 2}) async {
     final (service, controller) = fixtureController();
     final selection = selectedRequest('6' * 64);
     final id = selection.session.id;
     service.roundReviewOverride = service.defaultRoundReview(id)
-      ..['roundCount'] = 2
+      ..['roundCount'] = roundCount
       ..['final_round'] = false;
     final adoption = adoptSelectedRound(controller, selection);
     controller.applyUnifiedSelectedState(
@@ -444,6 +444,88 @@ void main() {
     expect(service.cancellations, isEmpty);
     expect(service.approvals, hasLength(1));
   });
+
+  test(
+    'selected zero then inactive successor one then two keep exact new handles',
+    () async {
+      final (service, controller, id) = await startSuccessorOfSelectedRound(
+        roundCount: 3,
+      );
+      Map<String, dynamic> atRound(int index) {
+        final value = service.defaultRoundReview(id)
+          ..['round_index'] = index
+          ..['roundCount'] = 3
+          ..['first_ordinal'] = index
+          ..['end_ordinal'] = index + 1
+          ..['expected_prefix_digest'] = (index == 1 ? '56' : '57') * 32
+          ..['projected_prefix_digest'] = (index == 1 ? '57' : '58') * 32
+          ..['final_round'] = index == 2;
+        ((value['content'] as Map)['members'] as List)
+                .single['global_ordinal'] =
+            index;
+        return value;
+      }
+
+      service.roundReviewOverride = atRound(1);
+      final acknowledgement = Completer<void>();
+      service.onScanAcknowledge = (_) => acknowledgement.future;
+      service.emitScanReady(id, handle: _foreign);
+      await flush();
+      expect(controller.phase, RequestPhase.verifying);
+      controller.onLifecycle(AppLifecycleState.inactive);
+      acknowledgement.complete();
+      await flush();
+      expect(controller.phase, RequestPhase.verifying);
+      expect(controller.review, isNull);
+      expect(service.approvals, hasLength(1));
+      service.emitScanReady(id, handle: _foreign);
+      await flush();
+      expect(service.roundScanAcknowledgements, [id, id]);
+      controller.onLifecycle(AppLifecycleState.resumed);
+      await flush();
+      expect(controller.phase, RequestPhase.reviewing);
+      expect(
+        (controller.review as SharedRoundReviewReady).review.roundIndex,
+        1,
+      );
+      await controller.acknowledgeRenderedReview(controller.review!);
+      await controller.approve();
+      await controller.hideResponse(completedNormally: true);
+      expect(service.approvals, hasLength(2));
+
+      final third = 'c' * 64;
+      service.onScanAcknowledge = null;
+      service.roundReviewOverride = atRound(2);
+      service.onStart = (startedId) async =>
+          SharedSpendScanSession.fromUnifiedReply({
+            'version': 1,
+            'id': startedId,
+            'handle': third,
+            'phase': 'scanning',
+            'lifetime': {'kind': 'timed', 'remainingMs': 100000},
+            'stagedFinalCandidate': false,
+            'signingRound': true,
+          }, startedId);
+      await controller.start();
+      expect(controller.scanHandle, third);
+      service.emitScanReady(id, handle: third);
+      await flush();
+      expect(controller.phase, RequestPhase.reviewing);
+      expect(
+        (controller.review as SharedRoundReviewReady).review.roundIndex,
+        2,
+      );
+      expect(service.roundScanAcknowledgements, [id, id, id]);
+      expect(
+        service.channelCalls
+            .where((call) => call.method == 'acknowledgeSigningScanHidden')
+            .map((call) => (call.arguments as Map)['handle']),
+        [_handle, _foreign, third],
+      );
+      expect(service.approvals, hasLength(2));
+      expect(service.cancellations, isEmpty);
+    },
+  );
 
   test('selected round successor rejects the old scan ready handle', () async {
     final (service, controller, id) = await startSuccessorOfSelectedRound();
