@@ -1948,6 +1948,50 @@ final class VaultTests: XCTestCase {
   private func genericCall(_ messenger: NativeBridgeTestMessenger, _ command: [String: Any]) -> Any? {
     bridgeCall(messenger, "nativeCall", FlutterStandardTypedData(bytes: try! JSONSerialization.data(withJSONObject: command)))
   }
+
+  func testRetirementChannelRefusesLiveTypedReviewWithoutClearingIt() throws {
+    let (store, keychain, directory) = try actualMultiWalletStore()
+    defer {
+      try? store.lockUntilSettled()
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let rootBefore = keychain.syntheticRecord().map { Data(SHA256.hash(data: $0)) }
+    let filesBefore = try FileManager.default.contentsOfDirectory(at: directory,
+      includingPropertiesForKeys: [.isRegularFileKey]).sorted { $0.path < $1.path }
+      .filter { try $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true }
+      .map { ($0.lastPathComponent, Data(SHA256.hash(data: try Data(contentsOf: $0)))) }
+    XCTAssertNotNil(rootBefore)
+    XCTAssertFalse(filesBefore.isEmpty)
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testCameraAuthorized: { true }, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+    let id = String(repeating: "c", count: 64)
+    let started = try XCTUnwrap(bridgeCall(messenger, "startSigningScan",
+      ["version": 1, "id": id]) as? [String: Any])
+    XCTAssertEqual(started["id"] as? String, id)
+    XCTAssertEqual(started["signingRound"] as? Bool, true)
+    let handle = try XCTUnwrap(started["handle"] as? String)
+    let refused = try XCTUnwrap(bridgeCall(messenger, "launchVaultRetirement",
+      ["version": 1, "id": String(repeating: "d", count: 64)]) as? FlutterError)
+    XCTAssertEqual(refused.code, "vault_busy")
+    let closed = try XCTUnwrap(bridgeCall(messenger, "cancelSigningScan",
+      ["version": 1, "id": id, "handle": handle]) as? [String: Any])
+    XCTAssertEqual(closed["id"] as? String, id)
+    XCTAssertEqual(closed["status"] as? String, "revoked")
+    XCTAssertFalse(coordinator.hasCleanupFault)
+    XCTAssertTrue(rootBefore == keychain.syntheticRecord().map { Data(SHA256.hash(data: $0)) },
+      "A refused removal must preserve the stored root")
+    let filesAfter = try FileManager.default.contentsOfDirectory(at: directory,
+      includingPropertiesForKeys: [.isRegularFileKey]).sorted { $0.path < $1.path }
+      .filter { try $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true }
+      .map { ($0.lastPathComponent, Data(SHA256.hash(data: try Data(contentsOf: $0)))) }
+    XCTAssertTrue(filesBefore.elementsEqual(filesAfter, by: { $0.0 == $1.0 && $0.1 == $1.1 }),
+      "A refused removal must preserve every stored document")
+  }
   private func genericValue(_ reply: Any?) -> [String: Any]? {
     guard let typed = reply as? FlutterStandardTypedData else { return nil }
     return try? JSONSerialization.jsonObject(with: typed.data) as? [String: Any]

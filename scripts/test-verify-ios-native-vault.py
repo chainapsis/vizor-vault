@@ -71,14 +71,63 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
             "--network", "testnet", "result.xcresult",
         ]).network, "testnet")
 
-    def test_required_restore_captures_are_emitted_by_the_current_restore_test(self):
-        source = (MODULE.ROOT / "app/ios/RunnerTests/VaultTests.swift").read_text()
-        selector = MODULE.RECOVERY_TEST.split("/")[1].removesuffix("()")
-        body = source.split(f"func {selector}(", 1)[1].split("\n  func ", 1)[0]
-        self.assertEqual(MODULE.RECOVERY_CAPTURE_STAGES, ("restore",))
-        for stage in MODULE.RECOVERY_CAPTURE_STAGES:
-            self.assertIn(f'"native-recovery-{stage}.png"', body)
-        self.assertIn('"native-recovery-signing-response.cbor"', body)
+    @staticmethod
+    def inventory():
+        cases = {name: {"nodeType": "Test Case", "nodeIdentifier": name, "result": "Passed"}
+                 for name in MODULE.REQUIRED_TESTS}
+        for suite, minimum in MODULE.MINIMUM_SUITE_PASSES.items():
+            count = sum(name.startswith(suite + "/") for name in cases)
+            for index in range(max(0, minimum - count)):
+                name = f"{suite}/testPublicInventoryFiller{index}()"
+                cases[name] = {"nodeType": "Test Case", "nodeIdentifier": name, "result": "Passed"}
+        summary = {"result": "Passed", "failedTests": 0, "expectedFailures": 0,
+                   "skippedTests": 0, "passedTests": len(cases),
+                   "devicesAndConfigurations": [{"device": {"platform": "iOS Simulator"}}]}
+        return summary, {"testNodes": list(cases.values())}
+
+    def test_complete_current_inventory_passes(self):
+        summary, tree = self.inventory()
+        counts = MODULE.verify_test_inventory(summary, tree)
+        self.assertGreaterEqual(sum(counts.values()), 673)
+
+    def test_partial_suite_cannot_pass_even_when_every_critical_selector_passes(self):
+        summary, tree = self.inventory()
+        suite = "OneTimeAddressVerificationPreferenceTests"
+        tree["testNodes"] = [row for row in tree["testNodes"] if not row["nodeIdentifier"].startswith(suite + "/")]
+        summary["passedTests"] = len(tree["testNodes"])
+        with self.assertRaisesRegex(AssertionError, "partial native suite"):
+            MODULE.verify_test_inventory(summary, tree)
+
+    def test_missing_required_round_and_recovery_cases_fail_closed(self):
+        for name in [MODULE.SIGNING_TESTS[0], MODULE.RECOVERY_TESTS[0], MODULE.ADDRESS_TESTS[0],
+                     "VaultTests/testRetirementChannelRefusesLiveTypedReviewWithoutClearingIt()"]:
+            summary, tree = self.inventory()
+            tree["testNodes"] = [row for row in tree["testNodes"] if row["nodeIdentifier"] != name]
+            summary["passedTests"] -= 1
+            with self.subTest(name=name), self.assertRaisesRegex(AssertionError, "required native test"):
+                MODULE.verify_test_inventory(summary, tree)
+
+    def test_duplicate_failed_or_mismatched_count_cannot_pass(self):
+        summary, tree = self.inventory()
+        duplicate = {"testNodes": tree["testNodes"] + [tree["testNodes"][0]]}
+        with self.assertRaises(AssertionError):
+            MODULE.verify_test_inventory(summary, duplicate)
+        for value in [True, 0, summary["passedTests"] + 1]:
+            with self.subTest(value=value), self.assertRaises(AssertionError):
+                MODULE.verify_test_inventory({**summary, "passedTests": value}, tree)
+        for status in ["Failed", "Expected Failure", "Unknown"]:
+            summary, tree = self.inventory(); tree["testNodes"][0]["result"] = status
+            with self.subTest(status=status), self.assertRaises(AssertionError):
+                MODULE.verify_test_inventory(summary, tree)
+
+    def test_tree_accepts_only_the_exact_capture_catalog_skip(self):
+        summary, tree = self.inventory()
+        summary["skippedTests"] = 1
+        tree["testNodes"].append({"nodeType": "Test Case", "nodeIdentifier": MODULE.CAPTURE_ONLY_TEST, "result": "Skipped"})
+        MODULE.verify_test_inventory(summary, tree)
+        tree["testNodes"][-1]["nodeIdentifier"] = "RecoveryTests/testRequiredRecovery()"
+        with self.assertRaises(AssertionError):
+            MODULE.verify_test_inventory(summary, tree)
 
     def test_pairing_selector_exists_and_emits_the_required_evidence(self):
         script = SCRIPT.with_name("verify-ios-pairing-qr.swift").read_text()
@@ -89,98 +138,60 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
         body = source.split(f"func {selector[1]}(", 1)[1].split("\n  func ", 1)[0]
         self.assertIn('"native-pairing-qr-evidence.json"', body)
 
-    def test_missing_required_restore_capture_fails_closed(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            def export(*args, **kwargs):
-                destination = Path(args[0][-1])
-                destination.mkdir()
-                (destination / "manifest.json").write_text(json.dumps([]))
-
-            with mock.patch.object(MODULE.subprocess, "run", side_effect=export):
-                with self.assertRaises(AssertionError):
-                    MODULE.attachment(Path(temporary), MODULE.RECOVERY_TEST,
-                                      "*native-recovery-restore*", 16 * 1024 * 1024)
-
-    def test_missing_capture_cannot_publish_partial_pass_reports(self):
-        summary = {
-            "result": "Passed", "failedTests": 0, "expectedFailures": 0,
-            "skippedTests": 0, "passedTests": 450,
-            "devicesAndConfigurations": [{"device": {"platform": "iOS Simulator"}}],
-        }
-
-        def result(command, **kwargs):
-            if "--test-id" not in command:
-                return json.dumps(summary)
-            identifier = command[command.index("--test-id") + 1]
-            return json.dumps({"testIdentifier": identifier, "testResult": "Passed",
-                               "testRuns": [{"result": "Passed"}]})
-
-        def attachment(bundle, test, pattern, maximum):
-            if pattern == "*native-recovery-restore*":
-                raise AssertionError("required restore capture is missing")
-            return b"synthetic response"
-
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            (root / "artifacts/ios-native-recovery").mkdir(parents=True)
-            args = SimpleNamespace(network="mainnet", xcresult=root)
-            with mock.patch.object(MODULE, "ROOT", root), \
-                 mock.patch.object(MODULE, "parse_arguments", return_value=args), \
-                 mock.patch.object(MODULE.subprocess, "check_output", side_effect=result), \
-                 mock.patch.object(MODULE, "attachment", side_effect=attachment), \
-                 mock.patch.object(MODULE, "verify_response") as verify:
-                with self.assertRaisesRegex(AssertionError, "required restore capture"):
-                    MODULE.main()
-            self.assertEqual(verify.call_count, 3)
-            self.assertEqual(list((root / "artifacts").rglob("*.json")), [])
-
     def test_every_required_selector_exists_in_the_current_test_sources(self):
-        groups = [
-            [MODULE.TEST, MODULE.RECOVERY_TEST], MODULE.SELECTED_PIN_TESTS, MODULE.SIGNING_TESTS,
-            MODULE.SCAN_TESTS, MODULE.ADDRESS_TESTS, MODULE.PHRASE_TESTS,
-            MODULE.STORAGE_TESTS, MODULE.GATE_TESTS, MODULE.CUSTODY_GATE_TESTS,
-            MODULE.NATIVE_WORK_TESTS, MODULE.RETIREMENT_FLOW_TESTS,
-        ]
-        sources = {
-            name: (MODULE.ROOT / "app" / "ios" / "RunnerTests" / f"{name}.swift").read_text()
-            for name in ["VaultTests", "RunnerTests", "VaultStorageGateTests", "NativeWorkTests", "MultiWalletTests"]
-        }
-        for identifier in [item for group in groups for item in group]:
+        aliases = {"ScanPreviewPresentationTests": "UnifiedScanTests", "QrCameraTeardownTests": "VaultTests"}
+        for identifier in MODULE.REQUIRED_TESTS:
             suite, selector = identifier.removesuffix("()").split("/", 1)
-            self.assertRegex(sources[suite], rf"\bfunc\s+{re.escape(selector)}\s*\(", identifier)
+            path = MODULE.ROOT / "app/ios/RunnerTests" / (aliases.get(suite, suite) + ".swift")
+            self.assertIsNotNone(re.search(rf"\bfunc\s+{re.escape(selector)}\s*\(", path.read_text()), identifier)
+        self.assertIn("VaultTests/testRetiredFlatBridgeCommandsCannotAcquireAResetOwner()", MODULE.REQUIRED_TESTS)
+        self.assertIn("SharedSpendTests/testSigningRoundCancellationRetainsFrozenReviewForFreshRetry()", MODULE.REQUIRED_TESTS)
+        self.assertNotIn("VaultTests/testActualNativeSigningRetainsResponseUntilExplicitDiscard()", MODULE.REQUIRED_TESTS)
 
-    def test_missing_current_phrase_selector_fails_before_pass_reports(self):
-        required = "VaultTests/testPhraseActionDeadlineDoesNotExpireTransferredDisplay()"
-        summary = {
-            "result": "Passed", "failedTests": 0, "expectedFailures": 0,
-            "skippedTests": 0, "passedTests": 573,
-            "devicesAndConfigurations": [{"device": {"platform": "iOS Simulator"}}],
-        }
-
+    def _run_main(self, root, summary, tree, *, bad_run=False, changed=False):
+        source = {"commit": "public-commit", "tree": "public-tree", "dirty": ""}
         def result(command, **kwargs):
-            if "--test-id" not in command:
-                return json.dumps(summary)
+            if "summary" in command: return json.dumps(summary)
+            if "tests" in command: return json.dumps(tree)
             identifier = command[command.index("--test-id") + 1]
-            if identifier == required:
-                raise subprocess.CalledProcessError(1, command)
-            return json.dumps({"testIdentifier": identifier, "testResult": "Passed",
-                               "testRuns": [{"result": "Passed"}]})
+            runs = [{"result": "Passed"}]
+            if bad_run: runs += [{"result": "Failed"}]
+            return json.dumps({"testIdentifier": identifier, "testResult": "Passed", "testRuns": runs})
+        with mock.patch.object(MODULE, "ROOT", root), \
+             mock.patch.object(MODULE, "parse_arguments", return_value=SimpleNamespace(network="mainnet", xcresult=root)), \
+             mock.patch.object(MODULE, "source_identity", side_effect=[source, {**source, "tree": "changed"} if changed else source]), \
+             mock.patch.object(MODULE.subprocess, "check_output", side_effect=result):
+            MODULE.main()
 
+    def test_missing_native_case_cannot_publish_partial_pass_reports(self):
+        summary, tree = self.inventory()
+        tree["testNodes"] = tree["testNodes"][1:]; summary["passedTests"] -= 1
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            bundle = root / "existing.xcresult"
-            bundle.mkdir()
-            args = SimpleNamespace(network="mainnet", xcresult=bundle)
-            with mock.patch.object(MODULE, "ROOT", root), \
-                 mock.patch.object(MODULE, "parse_arguments", return_value=args), \
-                 mock.patch.object(MODULE.subprocess, "check_output", side_effect=result), \
-                 mock.patch.object(MODULE, "attachment") as attachment, \
-                 mock.patch.object(MODULE, "verify_response") as verify:
-                with self.assertRaises(subprocess.CalledProcessError):
-                    MODULE.main()
-            attachment.assert_not_called()
-            verify.assert_not_called()
-            self.assertEqual(list((root / "artifacts").rglob("*.json")), [])
+            with self.assertRaises(AssertionError): self._run_main(root, summary, tree)
+            self.assertEqual(list(root.rglob("*.json")), [])
+
+    def test_failed_prior_run_and_source_drift_cannot_publish_reports(self):
+        for bad_run, changed in [(True, False), (False, True)]:
+            summary, tree = self.inventory()
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                with self.subTest(bad_run=bad_run, changed=changed), self.assertRaises(AssertionError):
+                    self._run_main(root, summary, tree, bad_run=bad_run, changed=changed)
+                self.assertEqual(list(root.rglob("*.json")), [])
+
+    def test_current_reports_do_not_claim_retired_flat_response_or_capture_evidence(self):
+        summary, tree = self.inventory()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with mock.patch.object(MODULE, "attachment") as attachment, mock.patch.object(MODULE, "verify_response") as response:
+                self._run_main(root, summary, tree)
+            attachment.assert_not_called(); response.assert_not_called()
+            reports = list(root.rglob("*.json")); self.assertEqual(len(reports), 3)
+            for path in reports:
+                report = json.loads(path.read_text())
+                self.assertEqual(report["original_pczt_verification"], "separate mandatory signing-UI gate, eight exact executions")
+                self.assertNotIn("response_sha256", report)
 
     def test_response_verification_checks_fixture_integrity_then_selected_network(self):
         response = b"canonical response from XCTest"

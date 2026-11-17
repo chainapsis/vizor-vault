@@ -144,6 +144,16 @@ runtime gate or candidate acceptance run. A separately authorized, bounded
 platform-only read-only diagnostic stays within its assigned platform and does
 not require an unrelated build on the other platform.
 
+The current round-only iOS native evaluator requires every retained critical
+selector and full per-suite test-count floors; a partial `RunnerTests` run
+cannot satisfy it. Removed flat-intake tests and their raw flat-response
+attachments are no longer current native requirements. Independent
+original-PCZT signature verification remains mandatory in all eight signing-UI
+executions below. Native reports separate lifecycle/PIN/storage and parser
+coverage from that cryptographic whole-app evidence. Recovery uses the current
+native controls plus the separate actual-store kept journeys; no generated-word
+capture is required by the gate.
+
 ### Actual-store last-wallet removal regression
 
 Keep the canonical empty-inventory regression at both levels. Android
