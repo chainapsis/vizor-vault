@@ -1290,10 +1290,7 @@ class E2EMainActivity : MainActivity() {
             isAccessible = true
         }.get(this) as Lazy<*>
         val coordinator = delegate.value as AndroidSharedSpendCoordinator
-        val operation = coordinator.javaClass.getDeclaredField("operation").apply { isAccessible = true }
-            .get(coordinator)
-        val phase = operation?.javaClass?.getDeclaredField("phase")?.apply { isAccessible = true }
-            ?.get(operation)?.toString()
+        val phase = signingRoundRuntimeDiagnostic().getString("ownerPhase")
         val authentication = testAuth.snapshot()
         var presented = 0
         var resolved = 0
@@ -1308,7 +1305,7 @@ class E2EMainActivity : MainActivity() {
         return org.json.JSONObject()
             .put("schema", "seal.android-shared-spend-failure-runtime.v1")
             .put("ownerCount", if (coordinator.hasOwner) 1 else 0)
-            .put("ownerPhase", phase ?: "none")
+            .put("ownerPhase", phase)
             .put("cleanupFault", coordinator.hasCleanupFault)
             .put("authenticationEvents", authentication.length())
             .put("authenticationPresented", presented)
