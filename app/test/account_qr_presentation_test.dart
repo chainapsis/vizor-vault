@@ -217,6 +217,25 @@ void main() {
     await rig.app.closeAccountReveal();
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets(
+    'How to connect names the reveal button and explicitly says to scan it',
+    (tester) async {
+      await tester.pumpWidget(_host(rig));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text(ScreenCopy.details));
+      await tester.tap(find.text(ScreenCopy.details));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text(ScreenCopy.howToConnect));
+      await tester.tap(find.text(ScreenCopy.howToConnect));
+      await tester.pumpAndSettle();
+      expect(
+        find.text("Tap “I'm ready, show my QR code”, then scan it."),
+        findsOneWidget,
+      );
+      expect(rig.account.reveals, isEmpty);
+    },
+  );
+
   for (final viewport in <CaptureViewport>[
     captureViewports.firstWhere((v) => v.name == '390-light'),
     (
