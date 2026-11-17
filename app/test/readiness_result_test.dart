@@ -4,7 +4,9 @@ import 'package:vault/data/connection_state_service.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/connection_state_controller.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/readiness_result_screen.dart';
+import 'package:vault/ui/vault_icon.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/connection_state_fake.dart';
@@ -59,8 +61,8 @@ void main() {
           expect(
             find.text(
               available
-                  ? 'This phone can be a vault'
-                  : "This phone can't be a vault yet",
+                  ? ScreenCopy.phoneCanBeVault
+                  : ScreenCopy.phoneCannotBeVault,
             ),
             findsOneWidget,
           );
@@ -123,6 +125,49 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('unavailable gauge keeps caution label below its arc', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 740);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final native = CustodyObservationNative()..status = 'unsupported';
+    final rig = RetirementRig(native: native)..empty();
+    addTearDown(rig.dispose);
+    await rig.app.refreshInventory();
+    await rig.app.begin();
+    rig.app.continueSetupIntroduction();
+    await rig.app.inspectProtection();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ReadinessResultScreen(
+          controller: rig.app,
+          setupMode: RecoveryMode.create,
+          onDetails: () {},
+          onOtherOptions: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final gauge = find.byWidgetPredicate(
+      (widget) => widget is CustomPaint && widget.painter is ReadinessGauge,
+    );
+    final status = find.text('Not ready');
+    expect(
+      tester.getTopLeft(status).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(gauge).dy),
+    );
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is VaultIcon && widget.glyph == VaultGlyph.warning,
+      ),
+      findsNWidgets(2),
+    );
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('a complete iOS profile stacks without shrinking or truncation', (
     tester,
   ) async {

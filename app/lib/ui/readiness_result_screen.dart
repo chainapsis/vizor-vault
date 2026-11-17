@@ -91,13 +91,11 @@ class ReadinessResultScreen extends StatelessWidget {
             Center(
               child: SizedBox(
                 width: 176,
-                height: 100,
-                child: Stack(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      right: 0,
+                    SizedBox(
+                      width: 176,
                       height: 88,
                       child: CustomPaint(
                         painter: ReadinessGauge(
@@ -109,21 +107,32 @@ class ReadinessResultScreen extends StatelessWidget {
                         ),
                       ),
                     ),
-                    Positioned(
-                      bottom: 4,
-                      left: 0,
-                      right: 0,
-                      child: Text(
-                        available
-                            ? ScreenCopy.readinessGood
-                            : ScreenCopy.readinessNotReady,
-                        textAlign: TextAlign.center,
-                        style: setupHeadingStyle(context).copyWith(
-                          color: available
-                              ? context.positiveText
-                              : context.warningMark,
+                    const SizedBox(height: 4),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (!available) ...[
+                          VaultIcon(
+                            VaultGlyph.warning,
+                            size: 16,
+                            color: context.warningMark,
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        Flexible(
+                          child: Text(
+                            available
+                                ? ScreenCopy.readinessGood
+                                : ScreenCopy.readinessNotReady,
+                            textAlign: TextAlign.center,
+                            style: setupHeadingStyle(context).copyWith(
+                              color: available
+                                  ? context.positiveText
+                                  : context.warningMark,
+                            ),
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                   ],
                 ),
