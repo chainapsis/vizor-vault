@@ -40,6 +40,10 @@ abstract final class ScreenCopy {
   static const bluetooth = 'Bluetooth';
   static const wifi = 'Wi-Fi';
   static const airplaneMode = 'Airplane Mode';
+  static const deviceReadinessCheck = 'Device readiness check';
+  static const checkingYourDevice = 'Checking your device';
+  static const checkingPhoneProtection =
+      'Checking how this phone can protect your keys';
   static const howVaultWorks = 'How Vizor Vault works';
   static const vaultPhone = 'Phone 1: Vizor Vault';
   static const vaultPhoneDescription = 'Holds your keys offline, on this phone';

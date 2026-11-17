@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import 'vault_draft_asset.dart';
 import 'how_it_works_screen.dart';
 import 'prepare_screen.dart';
+import 'readiness_check_screen.dart';
 export 'prepare_screen.dart' show PreparationScreen;
 
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
@@ -760,6 +761,9 @@ class ProtectionScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (controller.signer.busy) {
+      return ReadinessCheckScreen(onBack: () => unawaited(controller.goBack()));
+    }
     final capability = controller.signer.capability;
     final available = controller.recoveryProfiles.isNotEmpty;
     return Scaffold(

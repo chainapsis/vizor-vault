@@ -453,3 +453,8 @@ offline card has tappable50-point radio controls. Only observed On/Off states
 are named; unknown radios have no state label. Android derives Cellular Off
 only from airplane mode On. iPhone retains unknown state and shows the approved
 Control Center instruction. These checks never gate key protection or setup.
+
+The device-readiness screen displays the existing capability probe with a234-point
+ring and centered Geist18/26 status; it introduces no scoring, extra probe or
+timeout. Reduced motion keeps a static quarter ring. The result is presented only
+after that same native probe settles.
