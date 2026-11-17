@@ -130,7 +130,7 @@ internal class AndroidUnifiedScanCoordinator(
                 retire(current, VaultFailureCode.UNSUPPORTED_VERSION)
                 return true
             }
-            val request = messageType?.isSigningRequest == true
+            val request = messageType == VaultUrMessageType.ROUND_REQUEST
             if (request && current.purpose == UnifiedScanPurpose.ADDRESS) {
                 retire(current, VaultFailureCode.SCAN_PURPOSE_REQUEST_NOT_ALLOWED)
                 return true

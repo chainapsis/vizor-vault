@@ -752,7 +752,8 @@ final class UnifiedScanTests: XCTestCase {
       XCTAssertEqual(rig.events.last?["version"] as? Int, 1)
       XCTAssertEqual(rig.events.last?["phase"] as? String, "error")
       XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String,
-        "scan_purpose_request_not_allowed")
+        family == VAULT_UR_ROUND_REQUEST.rawValue
+          ? "scan_purpose_request_not_allowed" : "unsupported_request")
       XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:late"), .inactive)
       XCTAssertEqual(rig.neutralCancels, 1)
       XCTAssertEqual(rig.events.count, 1)

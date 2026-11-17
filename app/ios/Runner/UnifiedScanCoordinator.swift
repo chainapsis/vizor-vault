@@ -533,8 +533,7 @@ final class IOSUnifiedScanCoordinator {
       retireNeutral(current, failure: .unsupportedVersion)
       return .inactive
     }
-    let requestTypes = [VAULT_UR_SIGN_REQUEST.rawValue, VAULT_UR_ROUND_REQUEST.rawValue,
-                        VAULT_UR_BATCH_REQUEST.rawValue]
+    let requestTypes = [VAULT_UR_ROUND_REQUEST.rawValue]
     let isRequest = boundedAscii && requestTypes.contains(messageType) && fragment == fragment.lowercased()
     if isRequest && current.purpose == .address {
       retireNeutral(current, failure: .unsupportedRequest,

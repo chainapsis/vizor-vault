@@ -346,7 +346,10 @@ class UnifiedScanCoordinatorTest {
             assertTrue(f.coordinator.frame(oldAdmission, bytes))
             assertTrue(bytes.all { it == 0.toByte() })
             assertEquals("error", f.events.single()["phase"])
-            assertEquals("scan_purpose_request_not_allowed", (f.events.single()["result"] as Map<*, *>)["code"])
+            assertEquals(
+                if (type == VaultUrMessageType.ROUND_REQUEST) "scan_purpose_request_not_allowed" else "unsupported_request",
+                (f.events.single()["result"] as Map<*, *>)["code"],
+            )
             assertEquals(0, f.adopted); assertEquals(0, f.requestTargetEntries)
             assertFalse(f.targetOwned); assertTrue(f.coordinator.hasOwner)
             assertFalse(f.coordinator.hasCleanupFault)
@@ -377,6 +380,7 @@ class UnifiedScanCoordinatorTest {
             val stale = "ur:test-request/stale".encodeToByteArray()
             assertFalse(f.coordinator.frame(oldAdmission, stale))
             assertTrue(stale.all { it == 0.toByte() })
+            f.urMessageType = VaultUrMessageType.ROUND_REQUEST.nativeValue
             assertTrue(f.frame()); f.adoptNow()
             assertEquals(1, f.adopted); assertEquals(1, f.requestTargetEntries)
             assertTrue(f.targetOwned)
