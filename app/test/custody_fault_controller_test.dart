@@ -165,7 +165,6 @@ void main() {
             }
             await pending;
             await settle();
-            if (purpose != 'address') await rig.app.requests.close();
             await rig.assertBlocked(fault);
             expect(
               purpose == 'address'
