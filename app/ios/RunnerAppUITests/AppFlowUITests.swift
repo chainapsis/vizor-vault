@@ -206,7 +206,7 @@ final class AppFlowUITests: XCTestCase {
       // Cancelling a fresh, unexhausted draft is ordinary setup cancellation.
       // Only closing the exhausted draft itself returns silently to Welcome.
       wait("Readiness check result")
-      wait("This phone can protect your wallet")
+      wait("This phone can be a vault")
       wait("Vault setup cancelled.")
       let create = uniqueAction(identifier: "vault.setup.create")
       XCTAssertEqual(create?.label, "Create Wallet")
@@ -4526,7 +4526,7 @@ final class AppFlowUITests: XCTestCase {
     runSetupReadinessCheck(expectedAction: "Create Wallet")
     if isGroup1FlowMotionCapture {
       if isGroup1AfterCapture {
-        wait("This phone can protect your wallet")
+        wait("This phone can be a vault")
         flowMotionCaptureCheckpoint("protection-assessed")
       } else {
         wait("Readiness check result")
@@ -4842,7 +4842,7 @@ final class AppFlowUITests: XCTestCase {
     openSetupPreparation(entryIdentifier: "vault.setup.create")
     flowMotionEvent("addition-prepare-ready")
     runSetupReadinessCheck(expectedAction: "Create Wallet")
-    wait("This phone can protect your wallet")
+    wait("This phone can be a vault")
     flowMotionEvent("addition-native-create-start")
     tap(identifier: "vault.setup.create")
     wait("Write down your recovery words")
