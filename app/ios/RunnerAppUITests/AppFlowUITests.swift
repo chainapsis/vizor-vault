@@ -5492,6 +5492,8 @@ final class AppFlowUITests: XCTestCase {
     recordDesignScreen("\(prefix)-connect-consent.png")
 
     tap(identifier: "vault.review.details")
+    wait(identifier: "vault.review.details")
+    tap(identifier: "vault.account_export.how_to_connect")
     let expectedGuide: String
     switch systemKeychainWalletStartChoice {
     case "none":
@@ -5506,6 +5508,8 @@ final class AppFlowUITests: XCTestCase {
     recordDesignScreen("\(prefix)-connect-wallet-start-guide-top.png")
     reveal(expectedGuide)
     recordDesignScreen("\(prefix)-connect-wallet-start-guide.png")
+    tap(identifier: "vault.action.close")
+    wait(identifier: "vault.review.details")
     tap(identifier: "vault.action.close")
     wait(identifier: "vault.screen.account_export")
     wait("Connect Vizor Wallet")
