@@ -190,6 +190,33 @@ void main() {
       },
     );
   }
+  testWidgets('timed account QR places time-left directly after its plate', (
+    tester,
+  ) async {
+    configureCaptureViewport(tester, (
+      name: '375-105-light',
+      size: const Size(375, 812),
+      textScale: 1.05,
+      brightness: Brightness.light,
+    ), safeArea: true);
+    await rig.reveal();
+    await tester.pumpWidget(_host(rig));
+    await tester.pump(const Duration(milliseconds: 300));
+    final plate = tester.getRect(find.byType(QrFramePlayer).last);
+    final time = tester.getRect(find.byType(QrTimeLeftPill));
+    expect(time.top - plate.bottom, inInclusiveRange(8, 24));
+    expect(
+      time.bottom,
+      lessThanOrEqualTo(
+        tester
+            .getRect(find.byKey(const ValueKey('account-primary-action-dock')))
+            .top,
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    await rig.app.closeAccountReveal();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   for (final viewport in <CaptureViewport>[
     captureViewports.firstWhere((v) => v.name == '390-light'),
     (

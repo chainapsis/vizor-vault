@@ -172,6 +172,10 @@ class AccountScreen extends StatelessWidget {
                               VaultSemanticIds.qrAccountFrame,
                         ),
                       ),
+                    if (controller.hasTimedAccountDisplay) ...[
+                      const SizedBox(height: 8),
+                      Center(child: _AccountQrTimeLeft(controller: controller)),
+                    ],
                     const SizedBox(height: 62),
                     scope,
                     if (birthdate != null) ...[
@@ -201,10 +205,6 @@ class AccountScreen extends StatelessWidget {
                         ),
                       ),
                     ),
-                    if (controller.hasTimedAccountDisplay) ...[
-                      const SizedBox(height: 8),
-                      Center(child: _AccountQrTimeLeft(controller: controller)),
-                    ],
                   ],
                 ),
               ),
