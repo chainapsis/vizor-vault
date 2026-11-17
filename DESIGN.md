@@ -468,3 +468,11 @@ The full observed protection name stacks under its label when necessary; no
 verified value is shrunk or truncated. Check again refreshes both the same
 capability probe and connection observations; existing Details and Other options
 remain reachable. Create Wallet/Import Wallet retain native admission checks.
+
+
+After the existing native setup and opened-inventory proof, **Vault is ready**
+replaces the former Home setup-completed notice. It has no Back action and no
+route to the already committed setup steps. Open my vault enters Home and shows
+the existing first-wallet introduction when eligible. The exported184-point
+shield-circle composition and two SetupAdviceRow blocks use approved text;
+this screen adds no read, persistence or claim of new custody authority.

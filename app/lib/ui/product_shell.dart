@@ -15,6 +15,7 @@ import 'how_it_works_screen.dart';
 import 'prepare_screen.dart';
 import 'readiness_check_screen.dart';
 import 'readiness_result_screen.dart';
+import 'vault_ready_screen.dart';
 export 'prepare_screen.dart' show PreparationScreen;
 
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
@@ -399,6 +400,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }
 
   Object get _pageIdentity => switch (controller.stage) {
+    AppStage.shell when controller.setupReadyPending => 'setup-ready',
     AppStage.checklist => (
       AppStage.checklist,
       controller.setupIntroductionPending,
@@ -540,6 +542,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             AppStage.walletFull => WalletFullScreen(
               onDone: () => unawaited(controller.closeWalletFull()),
             ),
+            AppStage.shell when controller.setupReadyPending =>
+              VaultReadyScreen(onOpen: controller.openCompletedVault),
             AppStage.shell => VaultEntryTransition(
               completionSerial: _entrySerial,
               child: MainShell(

@@ -53,6 +53,15 @@ abstract final class ScreenCopy {
   static const extraSecurityOptions = 'Extra security options';
   static const createWalletAction = 'Create Wallet';
   static const importWalletAction = 'Import Wallet';
+  static const vaultIsReady = 'Vault is ready';
+  static const yourVaultIsReady = 'Your vault is ready';
+  static const keepReadyPhoneOffline = 'Keep this phone offline';
+  static const keepReadyPhoneOfflineAdvice =
+      'Leave airplane mode on. Vault never needs a connection.';
+  static const phoneHoldsSeedphrase = 'This phone holds the Seedphrase';
+  static const phoneHoldsSeedphraseAdvice =
+      'Your keys stay on this phone. Keep your written backup somewhere safe.';
+  static const openMyVault = 'Open my vault';
   static const deviceReadinessCheck = 'Device readiness check';
   static const checkingYourDevice = 'Checking your device';
   static const checkingPhoneProtection =

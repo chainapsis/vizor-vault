@@ -431,6 +431,8 @@ class AppController extends ChangeNotifier {
   RecoveryMode setupMode = RecoveryMode.create;
   bool _setupIntroductionPending = false;
   bool get setupIntroductionPending => _setupIntroductionPending;
+  bool _setupReadyPending = false;
+  bool get setupReadyPending => _setupReadyPending;
   bool _capacityBusy = false;
   int _capacityEpoch = 0;
   bool _restartAfterBackground = false;
@@ -1327,6 +1329,7 @@ class AppController extends ChangeNotifier {
   /// Drops display caches and publication epochs, without editing stored metadata
   /// or abandoning native owners that still have to drain.
   void _retireWalletPresentation({bool forAddition = false}) {
+    _setupReadyPending = false;
     _additionWelcome = false;
     if (!forAddition) {
       ++_additionIntentEpoch;
@@ -1762,11 +1765,11 @@ class AppController extends ChangeNotifier {
           settledInventory?.state == VaultState.locked &&
           settledInventory?.profile == _expectedCreatedProfile!.wireId) {
         _expectedCreatedProfile = null;
-        ++_setupCompletionSerial;
+        _setupReadyPending = true;
         connectionIntroductionPending = true;
         section = AppSection.home;
         _dispatch(AppEvent.inventoryReady);
-        recoveryMessage = _setupCompletedMessage;
+        recoveryMessage = null;
       } else {
         _dispatch(AppEvent.storageFault);
         recoveryMessage = _inventoryRequiresAuthentication
@@ -3619,6 +3622,20 @@ class AppController extends ChangeNotifier {
       return;
     }
     _setupIntroductionPending = false;
+    notifyListeners();
+  }
+
+  void openCompletedVault() {
+    if (_disposed ||
+        !_active ||
+        busy ||
+        stage != AppStage.shell ||
+        !_setupReadyPending ||
+        !hasLockedVault) {
+      return;
+    }
+    _setupReadyPending = false;
+    ++_setupCompletionSerial;
     notifyListeners();
   }
 

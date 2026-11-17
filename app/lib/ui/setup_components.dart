@@ -107,3 +107,76 @@ TextStyle setupBodyStyle(
 
 TextStyle setupHeadingStyle(BuildContext context) =>
     VaultType.topBar.copyWith(color: Theme.of(context).colorScheme.onSurface);
+
+class SetupAdviceRow extends StatelessWidget {
+  const SetupAdviceRow({
+    super.key,
+    required this.title,
+    required this.description,
+    required this.checked,
+    this.onTap,
+  });
+  final String title, description;
+  final bool? checked;
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) {
+    final child = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ExcludeSemantics(
+            child: Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: checked == true
+                    ? context.positiveText
+                    : context.raisedSurface,
+              ),
+              child: checked == true
+                  ? VaultIcon(
+                      VaultGlyph.check,
+                      size: 18,
+                      color: Theme.of(context).scaffoldBackgroundColor,
+                    )
+                  : null,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  child: Text(title, style: setupHeadingStyle(context)),
+                ),
+                Text(
+                  description,
+                  style: setupBodyStyle(context, secondary: true),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+    return Semantics(
+      checked: checked,
+      button: onTap == null ? null : true,
+      child: onTap == null
+          ? child
+          : Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: onTap,
+                borderRadius: BorderRadius.circular(16),
+                child: child,
+              ),
+            ),
+    );
+  }
+}

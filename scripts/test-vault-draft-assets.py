@@ -13,7 +13,8 @@ assert manifest['renderer'] == 'resvg-py 0.3.2 0.46.0'
 expected = {'welcome-logo', 'home-dial-ticks', 'home-dial-ring', 'icon-qr',
             'icon-cog', 'icon-link', 'icon-shield-outline', 'icon-cross', 'icon-flashlight-on',
             'icon-chevron-left', 'how-online-badge', 'how-offline-badge',
-            'how-arrow-down', 'how-arrow-up'}
+            'how-arrow-down', 'how-arrow-up', 'ready-outer-circle',
+            'ready-inner-circle', 'ready-shield'}
 assert {Path(e['source']).stem for e in manifest['entries']} == expected
 assert {p.stem for p in (assets / 'source').glob('*.svg')} == expected
 for entry in manifest['entries']:

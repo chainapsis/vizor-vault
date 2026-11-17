@@ -21,6 +21,9 @@ class VaultDraftAsset extends StatelessWidget {
       'icon-chevron-left' => (8.17498, 13.6849),
       'how-online-badge' || 'how-offline-badge' => (34.0, 34.0),
       'how-arrow-down' || 'how-arrow-up' => (34.0, 14.7279),
+      'ready-outer-circle' => (184.0, 184.0),
+      'ready-inner-circle' => (86.0432, 86.0432),
+      'ready-shield' => (25.1964, 29.1235),
       _ => throw ArgumentError.value(name, 'name'),
     };
     return Image.asset(
