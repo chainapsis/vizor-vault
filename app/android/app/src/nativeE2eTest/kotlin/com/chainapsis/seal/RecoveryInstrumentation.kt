@@ -8996,7 +8996,12 @@ class RecoveryInstrumentation : Instrumentation() {
         id: FlutterControlRole,
         node: AccessibilityNodeInfo,
     ): String {
-        val labels = accessibilityLines(node).map { it.substringBefore(", ") }
+        val lines = accessibilityLines(node)
+        val labels = if (id == FlutterControlId.ACCOUNT_EXPORT_APPROVE) {
+            lines
+        } else {
+            lines.map { it.substringBefore(", ") }
+        }
         val expected = when (id) {
             FlutterControlId.ACCOUNT_EXPORT_APPROVE -> Regex("^I'm ready, show my QR code$")
             FlutterControlId.PHRASE_APPROVE -> Regex("^Slide to view words$")
