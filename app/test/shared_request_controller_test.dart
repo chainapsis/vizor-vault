@@ -522,7 +522,14 @@ void main() {
       await flush();
 
       expect(controller.phase, RequestPhase.idle);
-      expect(service.cancellations, [selection.session.id]);
+      if (afterReview) {
+        expect(service.cancelledReviews, hasLength(1));
+        expect(service.cancelledReviews.single.id, selection.session.id);
+        expect(service.cancellations, isEmpty);
+      } else {
+        expect(service.cancellations, [selection.session.id]);
+        expect(service.cancelledReviews, isEmpty);
+      }
       expect(service.approvals, isEmpty);
     });
   }

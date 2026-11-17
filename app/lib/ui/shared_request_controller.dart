@@ -73,9 +73,10 @@ const _responseFailureCodes = {
 final class _SharedRequestOperation {
   bool unconfirmedAttentionIssued = false;
 
-  _SharedRequestOperation(this.id);
+  _SharedRequestOperation(this.id, {this.selectedScanHandle});
 
   String id;
+  final String? selectedScanHandle;
   final cleanupStarted = Completer<void>();
   SharedSpendScanSession? session;
   QrLifetime? capturedLifetime;
@@ -92,7 +93,8 @@ final class _SharedRequestOperation {
   Future<void> Function()? confirmPresentation;
   Future<void>? presentationConfirmation;
   bool presentationPending = false;
-  bool selectedPresentation = false;
+  bool get selectedPresentation => selectedScanHandle != null;
+  bool selectedCompletionStarted = false;
   bool canonicalRound = false;
   bool terminalCleanup = false;
   SharedRoundBinding? roundBinding;
@@ -516,11 +518,11 @@ final class SharedRequestController extends ChangeNotifier {
       throw const NativeFailure('invalid_shared_spend_session');
     }
     ++_generation;
-    final current = _SharedRequestOperation(session.id)
-      ..session = session
-      ..presentationPending = true
-      ..selectedPresentation = true
-      ..confirmPresentation = confirmPresentation;
+    final current =
+        _SharedRequestOperation(session.id, selectedScanHandle: session.handle)
+          ..session = session
+          ..presentationPending = true
+          ..confirmPresentation = confirmPresentation;
     _service.prepareAdoptedSession(session);
     _observeLifetime(current, session.lifetime);
     _operation = current;
@@ -1005,6 +1007,15 @@ final class SharedRequestController extends ChangeNotifier {
       return;
     }
 
+    if (current.selectedCompletionStarted &&
+        (event is SharedSpendScanProgress || event is SharedSpendScanReady)) {
+      if (event is SharedSpendScanReady &&
+          event.handle != current.selectedScanHandle) {
+        unawaited(_rejectCurrentEvent());
+      }
+      return;
+    }
+
     if (!_active) {
       // Native camera ownership is retained while the privacy cover is up.
       // Coalesce scan progress, and retain the first state-transition event
@@ -1089,6 +1100,10 @@ final class SharedRequestController extends ChangeNotifier {
     _SharedRequestOperation current, {
     required String handle,
   }) async {
+    if (current.selectedPresentation) {
+      if (current.selectedCompletionStarted) return;
+      current.selectedCompletionStarted = true;
+    }
     final generation = _generation;
     final operationId = current.id;
     try {
