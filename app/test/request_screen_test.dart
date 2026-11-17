@@ -1,4 +1,3 @@
-
 import 'package:vault/ui/shared_scan_layout.dart';
 
 import 'dart:async';
