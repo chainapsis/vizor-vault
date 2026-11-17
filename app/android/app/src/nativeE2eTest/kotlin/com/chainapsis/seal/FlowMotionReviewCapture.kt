@@ -180,7 +180,16 @@ internal class FlowMotionReviewCapture(private val test: Instrumentation, privat
         }
         Thread.sleep(130)
     }
-    private fun home() = waitRole("vault.action.scan_request")
+    private fun home() {
+        waitFor("Home or its introduction") {
+            has("vault.home.dismiss_introduction") || has("vault.action.scan_request")
+        }
+        if(has("vault.home.dismiss_introduction")) {
+            check(!has("vault.action.scan_request"))
+            tap("vault.home.dismiss_introduction")
+        }
+        waitRole("vault.action.scan_request")
+    }
     private fun settings() {
         tap("vault.settings.entry")
         Thread.sleep(260)
@@ -232,11 +241,11 @@ internal class FlowMotionReviewCapture(private val test: Instrumentation, privat
             (bounds.right-28*scale)/scale,bounds.exactCenterY()/scale)
     }
     private fun create(value: String = pin, second: Boolean = false) {
-        transition("welcome-prepare", { tap("vault.setup.create") }, { waitFor("prepare create or protection") { has("vault.setup.check_protection") || has("vault.setup.create") } })
-        if(has("vault.setup.check_protection")) {
-            transition("prepare-protection", { tap("vault.setup.check_protection") }, { waitFor("protection create or check") { has("vault.setup.check_protection") || has("vault.setup.create") } })
-            if(has("vault.setup.check_protection")) transition("check-protection", { tap("vault.setup.check_protection") }, { waitRole("vault.setup.create") })
-        }
+        transition("welcome-how", { tap("vault.setup.create") }, { waitRole("vault.setup.how_continue") })
+        transition("how-prepare", { tap("vault.setup.how_continue") }, { waitRole("vault.setup.check_protection") })
+        transition("prepare-readiness", { tap("vault.setup.check_protection") }, {
+            waitFor("enabled readiness create") { node("vault.setup.create")?.isEnabled == true }
+        })
         transition("create-words", { tap("vault.setup.create") }, { waitNative("Write down your recovery words") })
         Thread.sleep(650)
         transition("words-confirm", { nativeTap(R.id.vault_native_recovery_primary) }, { waitNative("Enter word 1") })
@@ -254,7 +263,8 @@ internal class FlowMotionReviewCapture(private val test: Instrumentation, privat
         transition("confirm-backup", { nativeTap(R.id.vault_native_recovery_primary) }, { waitNative("Backup confirmed") })
         transition("backup-set-pin", { nativeTap(R.id.vault_native_recovery_primary) }, { waitNative("Set a passcode") })
         transition("set-confirm-pin", { enterPIN(value) }, { waitNative("Enter it again") })
-        transition("confirm-home", { enterPIN(value) }, { home() })
+        transition("confirm-ready", { enterPIN(value) }, { waitRole("vault.setup.open_vault") })
+        transition("ready-home", { tap("vault.setup.open_vault") }, { home() })
         Thread.sleep(1400)
     }
     private fun lockToPIN() {
@@ -349,7 +359,8 @@ internal class FlowMotionReviewCapture(private val test: Instrumentation, privat
                     transition("review-sign-pin", { slide("vault.review.approve") }, { waitNative("Enter this wallet’s passcode") })
                     transition("sign-response", { enterPIN() }, { waitRole("vault.response.done") })
                     Thread.sleep(1800)
-                    transition("response-home", { tap("vault.response.done") }, { home() })
+                    transition("response-reminder", { tap("vault.response.done") }, { waitRole("vault.action.close") })
+                    transition("reminder-home", { tap("vault.action.close") }, { home() })
                 }
             }
         } catch (error: Throwable) {
