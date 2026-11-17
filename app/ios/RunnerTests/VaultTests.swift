@@ -1953,6 +1953,30 @@ final class VaultTests: XCTestCase {
     return try? JSONSerialization.jsonObject(with: typed.data) as? [String: Any]
   }
 
+  func testRetiredFlatBridgeCommandsCannotAcquireAResetOwner() {
+    let gate = IOSVaultStorageGate(), admission = IOSRustAdmission()
+    let keys = SyntheticVaultKeychain()
+    let coordinator = IOSVaultCoordinator(testKeychain: keys,
+      testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: gate)
+    var nativeCalls = 0
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testBeforeGenericDispatch: { nativeCalls += 1 })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+    for command: [String: Any] in [
+      ["op": "open"], ["op": "scanbegin"], ["op": "scanframe"],
+      ["op": "review"], ["op": "cancel"], ["op": "displayaccount"],
+      ["op": "reset", "handle": String(repeating: "a", count: 64)],
+    ] {
+      let reply = genericValue(genericCall(messenger, command))
+      XCTAssertEqual(reply?["ok"] as? Bool, false)
+      XCTAssertEqual(reply?["error"] as? String, "invalid_json")
+      XCTAssertFalse(gate.hasForeignOwner(nil))
+    }
+    XCTAssertEqual(nativeCalls, 0)
+    XCTAssertTrue(keys.readPolicies.isEmpty)
+  }
+
   func testPrivateHiddenAckWaitersRetainExclusionUntilReplyReturns() throws {
     for purpose in ["Review", "Address"] {
       let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
