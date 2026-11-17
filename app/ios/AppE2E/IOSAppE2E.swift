@@ -3686,6 +3686,9 @@ enum IOSAppE2E {
       sessions: IOSAppE2ESessions(), testMultiWallet: multiWallet)
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
       testCapabilities: {
+        // Keep the app-owned readiness check observable to the UI actor before
+        // this excluded adapter publishes its synthetic capability result.
+        Thread.sleep(forTimeInterval: 0.25)
         if IOSSystemKeychainE2E.enabled {
           return ["platform": "ios", "status": "available", "physicalValidation": false,
                   "details": ["Actual Simulator Security.framework Keychain and product PIN custody."],
