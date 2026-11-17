@@ -483,8 +483,8 @@ remain reachable. Create Wallet/Import Wallet retain native admission checks.
 
 
 After the existing native setup and opened-inventory proof, **Vault is ready**
-replaces the former Home setup-completed notice. It has no Back action and no
-route to the already committed setup steps. Open my vault enters Home and shows
+replaces the former Home setup-completed notice. By user decision, it has no
+Back action and no route to the already committed setup steps. Open my vault enters Home and shows
 the existing first-wallet introduction when eligible. The exported184-point
 shield-circle composition and two SetupAdviceRow blocks use approved text;
 Open my vault uses the shared button with its chevron after the label. This
