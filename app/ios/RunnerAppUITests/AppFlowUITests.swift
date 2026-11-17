@@ -6214,8 +6214,32 @@ final class AppFlowUITests: XCTestCase {
     }
     let anchor = NativeButtonPeerPolicy.Facts(frame: role.frame, exists: role.exists,
       enabled: role.isEnabled, hittable: role.isHittable, isButton: false)
-    if let index = NativeButtonPeerPolicy.index(role: anchor, owner: bounds,
-                                               viewport: app.frame, peers: facts) {
+    let viewport = app.frame
+    let peerIndex = NativeButtonPeerPolicy.index(role: anchor, owner: bounds,
+                                                 viewport: viewport, peers: facts)
+    if identifier == "vault.review.details", peerIndex == nil {
+      // This public Connect action trace contains geometry and flags only.
+      // Keep the exact policy inputs so a failed actor cannot hide the cause.
+      func frameValues(_ frame: CGRect) -> [String] {
+        [frame.minX, frame.minY, frame.width, frame.height].map { String(format: "%.17g", Double($0)) }
+      }
+      func factsValues(_ value: NativeButtonPeerPolicy.Facts) -> [String: Any] {
+        ["frame": frameValues(value.frame), "exists": value.exists,
+         "enabled": value.enabled, "hittable": value.hittable,
+         "isButton": value.isButton]
+      }
+      let diagnostic: [String: Any] = [
+        "identifier": identifier,
+        "role": factsValues(anchor), "owner": frameValues(bounds),
+        "viewport": frameValues(viewport), "peers": facts.map(factsValues),
+        "matchingFrameCount": facts.filter { $0.exists && $0.isButton && $0.frame == anchor.frame }.count,
+      ]
+      if let bytes = try? JSONSerialization.data(withJSONObject: diagnostic, options: [.sortedKeys]),
+         let value = String(data: bytes, encoding: .utf8) {
+        print("PUBLIC_CONNECT_ACTION_FACTS " + value)
+      }
+    }
+    if let index = peerIndex {
       return buttons[index]
     }
     // Label-bearing Ink roles already own their action. Empty identifier-only
