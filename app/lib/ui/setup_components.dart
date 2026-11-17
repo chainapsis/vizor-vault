@@ -70,11 +70,13 @@ class SetupButton extends StatefulWidget {
     required this.onPressed,
     this.identifier,
     this.icon,
+    this.iconAlignment = IconAlignment.start,
   });
   final String label;
   final VoidCallback? onPressed;
   final String? identifier;
   final VaultGlyph? icon;
+  final IconAlignment iconAlignment;
   @override
   State<SetupButton> createState() => _SetupButtonState();
 }
@@ -110,6 +112,7 @@ class _SetupButtonState extends State<SetupButton> {
           label: widget.label,
           onPressed: widget.onPressed,
           icon: widget.icon,
+          iconAlignment: widget.iconAlignment,
         ),
       ),
     ),

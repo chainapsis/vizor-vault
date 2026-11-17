@@ -71,6 +71,7 @@ class VaultReadyScreen extends StatelessWidget {
               identifier: 'vault.setup.open_vault',
               onPressed: onOpen,
               icon: VaultGlyph.chevronRight,
+              iconAlignment: IconAlignment.end,
             ),
           ),
         ),

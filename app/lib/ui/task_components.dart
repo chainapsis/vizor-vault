@@ -22,6 +22,7 @@ class VaultButton extends StatelessWidget {
     required this.onPressed,
     this.kind = VaultButtonKind.primary,
     this.icon,
+    this.iconAlignment = IconAlignment.start,
     this.semanticsIdentifier,
     this.loading = false,
   });
@@ -29,6 +30,7 @@ class VaultButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final VaultButtonKind kind;
   final VaultGlyph? icon;
+  final IconAlignment iconAlignment;
   final String? semanticsIdentifier;
   final bool loading;
 
@@ -36,11 +38,15 @@ class VaultButton extends StatelessWidget {
     mainAxisSize: MainAxisSize.min,
     mainAxisAlignment: MainAxisAlignment.center,
     children: [
-      if (icon case final icon?) ...[
-        VaultIcon(icon, size: 18),
+      if (iconAlignment == IconAlignment.start && icon != null) ...[
+        VaultIcon(icon!, size: 18),
         const SizedBox(width: VaultSpacing.xs),
       ],
       Flexible(child: Text(label, textAlign: TextAlign.center)),
+      if (iconAlignment == IconAlignment.end && icon != null) ...[
+        const SizedBox(width: VaultSpacing.xs),
+        VaultIcon(icon!, size: 18),
+      ],
     ],
   );
 

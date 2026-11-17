@@ -477,7 +477,8 @@ replaces the former Home setup-completed notice. It has no Back action and no
 route to the already committed setup steps. Open my vault enters Home and shows
 the existing first-wallet introduction when eligible. The exported184-point
 shield-circle composition and two SetupAdviceRow blocks use approved text;
-this screen adds no read, persistence or claim of new custody authority.
+Open my vault uses the shared button with its chevron after the label. This
+screen adds no read, persistence or claim of new custody authority.
 
 
 Connect Vizor Wallet uses the draft's three phone groups. Its primary reveal
