@@ -7,6 +7,7 @@ import 'package:vault/data/screen_lock_advice_service.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/connection_state_controller.dart';
 import 'package:vault/ui/prepare_screen.dart';
+import 'package:vault/ui/vault_icon.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/connection_state_fake.dart';
@@ -161,6 +162,14 @@ void main() {
           ConnectionSettingsTarget.wifi,
           ConnectionSettingsTarget.airplane,
         ]);
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is VaultIcon && widget.glyph == VaultGlyph.warning,
+          ),
+          findsOneWidget,
+          reason: 'Airplane Mode On is a caution value.',
+        );
         expect(rig.recovery.calls, isEmpty);
         expect(tester.takeException(), isNull);
       },

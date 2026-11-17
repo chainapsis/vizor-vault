@@ -281,13 +281,26 @@ class _ConnectionControl extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             if (status != null)
-              Text(
-                status,
-                style: setupBodyStyle(context).copyWith(
-                  color: value == ConnectionSetting.on
-                      ? AppColors.cautionInkDark
-                      : AppColors.darkBody,
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (value == ConnectionSetting.on) ...[
+                    const VaultIcon(
+                      VaultGlyph.warning,
+                      size: 14,
+                      color: AppColors.cautionInkDark,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Text(
+                    status,
+                    style: setupBodyStyle(context).copyWith(
+                      color: value == ConnectionSetting.on
+                          ? AppColors.cautionInkDark
+                          : AppColors.darkBody,
+                    ),
+                  ),
+                ],
               ),
           ],
         ),

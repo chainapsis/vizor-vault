@@ -473,7 +473,7 @@ after that same native probe settles.
 
 
 The readiness result has no numeric score. **Device protected** alone decides
-pass/fail from the current capability result; connection rows are advice.
+pass/fail from the current capability result; connection rows are advice. Not ready and an On value on Prepare include the warning glyph in their caution ink; color alone is not their status.
 The half-ring shows the share of four confirmed-fine rows (or a short caution
 segment on failure), with Good/Not ready in the corresponding accessible ink. The status label follows below the arc rather than overlapping its caps, and may grow with text.
 The full observed protection name stacks under its label when necessary; no
