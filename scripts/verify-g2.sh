@@ -18,6 +18,8 @@ if [[ "$lane" == signing-ui || "$lane" == all ]]; then
 fi
 
 if [[ "$lane" == host || "$lane" == all ]]; then
+  python3 scripts/test-verify-ios-native-vault.py
+  python3 scripts/test-mobile-abi-harness.py
   python3 scripts/test-verify-signing-ui-gate.py
   python3 scripts/test-native-build-rustc.py
   python3 scripts/test-verify-android-creation-mode.py

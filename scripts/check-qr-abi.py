@@ -6,7 +6,6 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
-import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,91 +82,118 @@ def select_public_testnet_fixture(library):
             ctypes.memset(payload, 0, len(payload))
 
 
+def native_lifetime(value, *, timed):
+    if timed:
+        assert value.lifetime_kind == 1 and 0 < value.remaining_ms <= 120000
+    else:
+        assert value.lifetime_kind == 2 and value.remaining_ms == 0
+
+
+def check_round_frame(value):
+    # Exact round_abi.rs / vault_mobile.h values, not UI phase ordinals.
+    assert (value.status == 4 and value.frame_state in (1, 2)) or (
+        value.status == 0 and value.frame_state == 3)
+
+
 def main():
     source = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "artifacts/qr-fixture/frames.json"
     frames = json.loads(source.read_text())["frames"]
-    assert 1 < len(frames) <= 128
-    assert all(isinstance(frame, str) and len(frame.encode()) <= 4096 for frame in frames)
+    assert 1 < len(frames) <= 180
+    assert all(isinstance(frame, str) and frame.startswith("ur:vv-round-request/")
+               and len(frame.encode("ascii")) <= 4096 for frame in frames)
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
-    library = ctypes.CDLL(str(ROOT / "target/debug" / ("libvault_mobile" + suffix)))
-    library.vault_mobile_call.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
-    library.vault_mobile_call.restype = mobile_abi.Buffer
+    library_path = ROOT / "target/debug" / ("libvault_mobile" + suffix)
+    library = ctypes.CDLL(str(library_path))
+    pointer = ctypes.POINTER(ctypes.c_uint8)
     library.vault_mobile_free.argtypes = [mobile_abi.Buffer]
     library.vault_mobile_free.restype = None
     library.vault_qr_lifetime_policy_set.argtypes = [ctypes.c_uint32]
     library.vault_qr_lifetime_policy_set.restype = mobile_abi.QrLifetimePolicyResult
-
-    def call(command):
-        encoded = json.dumps(command, separators=(",", ":")).encode()
-        assert len(encoded) <= mobile_abi.CAP
-        payload = (ctypes.c_uint8 * len(encoded)).from_buffer_copy(encoded)
-        result = library.vault_mobile_call(payload, len(encoded))
-        try:
-            assert result.data and 0 < result.len <= 128 * 1024
-            return json.loads(ctypes.string_at(result.data, result.len))
-        finally:
-            library.vault_mobile_free(result)
-
-    fixture = ROOT / "fixtures/ordinary-send"
-    account = (fixture / "account-export.cbor").read_bytes().hex()
-    manifest = json.loads((fixture / "manifest.json").read_text())
-    review = json.loads((fixture / "review.json").read_text())
-    cases = []
-    assert call({"op": "reset"}) == {"ok": True}
-    assert call({"op": "scanbegin", "account": account}) == {"ok": False, "error": "wrong_network"}
+    functions = {
+        "vault_custody_round_scan_begin": ([], mobile_abi.RoundScanResult),
+        "vault_round_scan_frame": ([mobile_abi.Token, pointer, ctypes.c_size_t], mobile_abi.RoundScanResult),
+        "vault_round_camera_stopped": ([mobile_abi.Token], mobile_abi.RoundHiddenResult),
+        "vault_round_acknowledge_hidden": ([mobile_abi.Token], mobile_abi.RoundHiddenAckResult),
+        "vault_custody_round_review": ([mobile_abi.Token], mobile_abi.RoundReviewResult),
+        "vault_round_cancel_intake": ([mobile_abi.Token], ctypes.c_uint32),
+        "vault_round_terminal_cancel": ([mobile_abi.Token], ctypes.c_uint32),
+    }
+    for name, (arguments, result) in functions.items():
+        function = getattr(library, name); function.argtypes, function.restype = arguments, result
+    def feed(scan, fragment):
+        raw = fragment.encode("ascii")
+        argument = (ctypes.c_uint8 * len(raw)).from_buffer_copy(raw)
+        return library.vault_round_scan_frame(scan, argument, len(argument))
+    frozen = json.loads((ROOT / "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-review.json").read_text())
     select_public_testnet_fixture(library)
+    cases, baseline = [], None
+    active_scan = terminal = None
     try:
-        # Prototype JSON scans are transport/review checks, not custody signing.
-        for order, sequence in (("ordered", frames), ("reversed", list(reversed(frames)))):
-            begun = call({"op": "scanbegin", "account": account})
-            assert begun["ok"] and begun["status"] == "scanning"
-            check_lifetime(begun["lifetime"], timed=False)
-            handle = begun["handle"]
-            assert re.fullmatch("[0-9a-f]{64}", handle)
-            assert call({"op": "scanbegin", "account": account})["error"] == "session_pending"
-            assert call({"op": "scanframe", "handle": "0" * 64, "fragment": sequence[0]})["error"] == "invalid_handle"
-            for index, fragment in enumerate(sequence):
-                result = call({"op": "scanframe", "handle": handle, "fragment": fragment})
-                assert result["ok"] and result["handle"] == handle
-                if index == 0:
-                    duplicate = call({"op": "scanframe", "handle": handle, "fragment": fragment})
-                    assert duplicate["status"] == "duplicate"
-                    assert duplicate["uniqueFragments"] == result["uniqueFragments"]
-            assert result["review"] == review
-            check_lifetime(result["lifetime"], timed=False)
-            for native, frozen in (("reviewHash", "review_hash"), ("requestDigest", "request_digest"), ("effectHash", "effect_hash")):
-                assert result[native] == manifest[frozen]
-            assert call({"op": "review", "handle": handle}) == result
-            assert call({"op": "scanframe", "handle": handle, "fragment": sequence[0]})["ok"] is False
-            assert call({"op": "review", "handle": handle}) == result
-            assert call({"op": "cancel", "handle": handle}) == {"ok": True}
-            assert call({"op": "scanframe", "handle": handle, "fragment": sequence[0]})["error"] == "invalid_handle"
+        for order, timed in (("normal", False), ("reversed", False), ("duplicates", False), ("captured-timed", True)):
+            assert library.vault_qr_lifetime_policy_set(1 if timed else 2).status == 0
+            begun = library.vault_custody_round_scan_begin()
+            assert begun.status == 0
+            active_scan = begun.scan
+            native_lifetime(begun, timed=timed)
+            assert library.vault_custody_round_scan_begin().status == 4
+            if timed:
+                assert library.vault_qr_lifetime_policy_set(2).status == 0
+            sequence = list(reversed(frames)) if order == "reversed" else list(frames)
+            if order == "duplicates": sequence.insert(1, sequence[0])
+            for fragment in sequence:
+                result = feed(begun.scan, fragment)
+                check_round_frame(result)
+                native_lifetime(result, timed=timed)
+                assert 0 < result.unique_fragments <= result.expected_fragments <= 180
+            assert result.status == 0 and result.frame_state == 3
+            stopped = library.vault_round_camera_stopped(begun.scan)
+            assert stopped.status == 0
+            native_lifetime(stopped, timed=timed)
+            admitted = library.vault_round_acknowledge_hidden(stopped.hidden)
+            assert admitted.status == 0 and admitted.outcome == 1
+            terminal = admitted.terminal_cancel
+            native_lifetime(admitted, timed=timed)
+            reviewed = library.vault_custody_round_review(admitted.review)
+            assert reviewed.status == 0
+            native_lifetime(reviewed, timed=timed)
+            try:
+                value = json.loads(ctypes.string_at(reviewed.review_json.data, reviewed.review_json.len))
+            finally:
+                library.vault_mobile_free(reviewed.review_json)
+            assert value["profile"] == "signing_round_v1"
+            assert value["review_binding"] == bytes(reviewed.review_binding).hex() == frozen["aggregateReviewBinding"]
+            content = value["content"]
+            assert content["fee_zat"] == frozen["feeZat"]
+            assert content["total_leaving_zat"] == frozen["totalLeavingZat"]
+            assert [{"ordinal": m["global_ordinal"], "reviewHash": m["review"]["review_hash"]}
+                    for m in content["members"]] == frozen["memberReviewHashes"]
+            assert [m["review"]["effect_hash"] for m in content["members"]] == [m["effectHash"] for m in frozen["members"]]
+            assert [m["review"]["shielded_sighash"] for m in content["members"]] == [m["shieldedSighash"] for m in frozen["members"]]
+            if baseline is None: baseline = value
+            else: assert value == baseline
+            assert library.vault_round_terminal_cancel(admitted.terminal_cancel) == 0
+            active_scan = terminal = None
+            assert feed(begun.scan, sequence[0]).status == 2
             cases.append(order)
-        handle = call({"op": "scanbegin", "account": account})["handle"]
-        assert call({"op": "scanframe", "handle": handle, "fragment": "not a UR"})["ok"] is False
-        assert call({"op": "scanframe", "handle": handle, "fragment": frames[0]})["error"] == "invalid_handle"
-        cases.append("malformed-frame-invalidates")
-        assert library.vault_qr_lifetime_policy_set(1).status == 0
-        timed = call({"op": "scanbegin", "account": account})
-        assert timed["ok"] and timed["status"] == "scanning"
-        check_lifetime(timed["lifetime"], timed=True)
-        handle = timed["handle"]
-        assert library.vault_qr_lifetime_policy_set(2).status == 0
-        for fragment in frames:
-            result = call({"op": "scanframe", "handle": handle, "fragment": fragment})
-            assert result["ok"]
-            check_lifetime(result["lifetime"], timed=True)
-        assert result["review"] == review
-        assert call({"op": "cancel", "handle": handle}) == {"ok": True}
-        cases.append("captured-timed-lifetime-camel-case")
+        malformed = library.vault_custody_round_scan_begin()
+        assert malformed.status == 0
+        active_scan = malformed.scan
+        assert feed(malformed.scan, "not a UR").status not in (0, 4)
+        assert library.vault_round_cancel_intake(malformed.scan) in (0, 2)
+        active_scan = None
+        assert feed(malformed.scan, frames[0]).status == 2
+        cases.append("malformed-frame-exact-retirement")
     finally:
-        assert call({"op": "reset"}) == {"ok": True}
+        if terminal is not None:
+            assert library.vault_round_terminal_cancel(terminal) in (0, 2)
+        elif active_scan is not None:
+            assert library.vault_round_cancel_intake(active_scan) in (0, 2)
         assert library.vault_qr_lifetime_policy_set(2).status == 0
     record = {"result": "passed", "frame_count": len(frames), "cases": cases,
-              "librarySha256": hashlib.sha256(Path(library._name).read_bytes()).hexdigest(),
-              "scope": "synthetic host frames -> real native reassembly -> frozen immutable review and hashes; no camera/device/signing"}
+              "librarySha256": hashlib.sha256(library_path.read_bytes()).hexdigest(),
+              "scope": "public host raster frames -> actual round C ABI -> frozen binding/member hashes and fee facts; no physical camera or signing"}
     (ROOT / "artifacts/qr-abi.json").write_text(json.dumps(record, indent=2) + "\n")
-    print("QR native ABI: exact frozen review/bindings, duplicates, order, cancellation and stale frames passed.")
+    print("QR round ABI: frozen facts/bindings, order, duplicates, captured lifetime and exact retirement passed.")
 
 
 if __name__ == "__main__":

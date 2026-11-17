@@ -32,6 +32,19 @@ pub fn write_fixture(destination: &Path) -> Result<()> {
     )
 }
 
+/// Render the frozen current round request without regenerating its PCZTs.
+pub fn write_signing_round_fixture(destination: &Path) -> Result<()> {
+    write_message(
+        destination,
+        include_bytes!(
+            "../../vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+        ),
+        IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES,
+        UrMessageType::RoundRequest,
+        "SigningRoundRequest",
+    )
+}
+
 pub fn write_account_fixture(destination: &Path) -> Result<()> {
     write_message(
         destination,
@@ -934,6 +947,35 @@ mod tests {
         "shielded_sighash",
         "transaction_version",
     ];
+
+    #[test]
+    fn signing_round_qr_fixture_preserves_the_frozen_request() {
+        let directory = tempfile::tempdir().unwrap();
+        write_signing_round_fixture(directory.path()).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_slice(&fs::read(directory.path().join("frames.json")).unwrap())
+                .unwrap();
+        assert_eq!(value["message"], "SigningRoundRequest");
+        assert_eq!(value["maxFragmentDataBytes"], 200);
+        let mut decoder = UrReassembler::new_for(UrMessageType::RoundRequest);
+        let mut complete = None;
+        for (index, frame) in value["frames"].as_array().unwrap().iter().enumerate() {
+            let fragment = frame.as_str().unwrap();
+            assert!(fragment.starts_with("ur:vv-round-request/"));
+            if let ReceiveStatus::Complete(message) = decoder
+                .receive(fragment, Duration::from_millis(index as u64))
+                .unwrap()
+            {
+                complete = Some(message);
+            }
+        }
+        assert_eq!(
+            complete.unwrap().encode().unwrap(),
+            include_bytes!(
+                "../../vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+            )
+        );
+    }
 
     #[test]
     fn companion_account_vectors_reproduce_both_public_accounts() {

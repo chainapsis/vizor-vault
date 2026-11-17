@@ -4,6 +4,7 @@
 import ctypes
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 
 
@@ -15,6 +16,13 @@ SPEC.loader.exec_module(QR)
 
 
 class QrLifetimeContractTests(unittest.TestCase):
+    def test_round_frame_contract_keeps_duplicate_distinct_from_ready(self):
+        for status, state in [(4, 1), (4, 2), (0, 3)]:
+            QR.check_round_frame(SimpleNamespace(status=status, frame_state=state))
+        for status, state in [(0, 2), (0, 1), (4, 3), (0, 0), (0, 4), (1, 3)]:
+            with self.subTest(status=status, state=state), self.assertRaises(AssertionError):
+                QR.check_round_frame(SimpleNamespace(status=status, frame_state=state))
+
     def test_explicit_untimed_value_has_no_countdown(self):
         QR.check_lifetime({"kind": "untimed"}, timed=False)
         for value in ({}, {"kind": "untimed", "remainingMs": 0}, {"kind": "timed"}):
@@ -54,31 +62,39 @@ class AccountExportContractTests(unittest.TestCase):
 
     def test_native_metadata_preserves_every_current_identity_field(self):
         fields, _ = QR.mobile_abi.decode_account_export(self.current)
-        self.assertEqual(set(fields), set(range(1, 7)))
-        exported = QR.mobile_abi.native_metadata_export(self.current)
-        actual, _ = QR.mobile_abi.decode_account_export(exported)
-        self.assertEqual(actual, {**fields, 20: [0, 1, 0]})
+        self.assertEqual(set(fields), set(range(2, 7)))
+        self.assertEqual(fields[3], 0)
+        self.assertEqual(len(fields[4]), 32)
+        self.assertEqual(len(fields[6]), 32)
+        self.assertNotIn(1, fields)
+        self.assertNotIn(20, fields)
 
     def test_arrays_cannot_enter_the_current_account_contract(self):
         _, offsets = QR.mobile_abi.decode_account_export(self.current)
-        old_array = b"\x88\x01\x01" + b"".join(
-            self.current[start:end] for start, end in offsets[1:5]
-        ) + b"\x03" + self.current[offsets[5][0]:offsets[5][1]]
-        self.assertEqual(old_array[0], 0x88)
+        old_array = b"\x85" + b"".join(
+            self.current[start:end] for start, end in offsets
+        )
+        self.assertEqual(old_array[0], 0x85)
         with self.assertRaises(AssertionError):
             QR.mobile_abi.decode_account_export(old_array)
 
     def test_required_identity_and_canonical_map_fail_closed(self):
         _, offsets = QR.mobile_abi.decode_account_export(self.current)
+        def byte_at(position, replacement):
+            value = self.current[:position] + bytes([replacement]) + self.current[position + 1:]
+            self.assertNotEqual(value, self.current)
+            return value
         for value in (
             self.current[:-1],
             self.current + b"\x00",
-            b"\xb8\x06" + self.current[1:],
-            self.current[:2] + b"\x02" + self.current[3:],
-            self.current[:3] + b"\x01" + self.current[4:],
-            self.current[:4] + b"\x03" + self.current[5:],
-            self.current[:6] + b"\x01" + self.current[7:],
-            b"\xa5" + self.current[1:offsets[-1][0] - 1],
+            b"\xb8\x05" + self.current[1:],
+            byte_at(1, 1),
+            byte_at(offsets[0][0], 3),
+            byte_at(offsets[1][0], 1),
+            byte_at(offsets[2][0], 0),
+            byte_at(offsets[1][0] - 1, 2),
+            byte_at(offsets[4][0] - 1, 20),
+            b"\xa4" + self.current[offsets[0][1]:],
         ):
             with self.subTest(value=value[:8].hex()), self.assertRaises(AssertionError):
                 QR.mobile_abi.decode_account_export(value)

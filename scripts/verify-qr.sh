@@ -15,7 +15,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   cargo test --locked -p vault-protocol
   cargo test --locked -p vault-test-host
   cargo clippy --locked -p vault-test-host --all-targets -- -D warnings
-  cargo run --locked -p vault-test-host -- qr-fixture
+  cargo run --locked -p vault-test-host -- round-qr-fixture
   xcrun swift scripts/decode-qr-raster.swift artifacts/qr-fixture
   python3 scripts/check-qr-abi.py artifacts/qr-fixture/decoded-frames.json
   python3 scripts/inspect-dependency-pins.py
