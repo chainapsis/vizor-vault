@@ -1130,6 +1130,26 @@ final class SharedRequestController extends ChangeNotifier {
         current.id,
         handle,
       );
+      final outcomeLifetime = switch (outcome) {
+        SharedRoundReviewed(:final ready) => ready.lifetime,
+        SharedRoundReplay(:final response) => response.lifetime,
+        null => null,
+      };
+      final outcomeDeadline = switch (outcomeLifetime) {
+        TimedQrLifetime(:final remaining) => _now() + remaining,
+        _ => null,
+      };
+      // The RPC can finish under the privacy cover. Keep this exact result
+      // until resume; closing, replacement or expiry still revokes its owner.
+      while (!_disposed &&
+          identical(_operation, current) &&
+          _generation == generation &&
+          current.id == operationId &&
+          current.cleanup == null &&
+          phase == RequestPhase.verifying &&
+          !_active) {
+        await (_resume ??= Completer<void>()).future;
+      }
       if (_disposed ||
           !identical(_operation, current) ||
           _generation != generation ||
@@ -1140,6 +1160,10 @@ final class SharedRequestController extends ChangeNotifier {
         return;
       }
       if (outcome == null) return;
+      if (outcomeDeadline != null && _now() >= outcomeDeadline) {
+        await close(message: expiredMessage);
+        return;
+      }
       switch (outcome) {
         case SharedRoundReviewed(:final ready, :final replaced):
           if (replaced) {
@@ -1157,7 +1181,7 @@ final class SharedRequestController extends ChangeNotifier {
           current.stagedFinalCandidate = false;
           current.canonicalRound = true;
           current.id = ready.id;
-          _acceptReview(current, ready);
+          _acceptReview(current, ready, deadline: outcomeDeadline);
         case SharedRoundReplay(:final response):
           if (current.stagedFinalCandidate) {
             final retained = _retainedResponseLifetime;
@@ -1182,6 +1206,7 @@ final class SharedRequestController extends ChangeNotifier {
             generation: generation,
             operationId: response.id,
             review: retainedReview,
+            deadline: outcomeDeadline,
           );
       }
     } catch (failure) {
@@ -1199,7 +1224,11 @@ final class SharedRequestController extends ChangeNotifier {
     }
   }
 
-  void _acceptReview(_SharedRequestOperation current, SharedReviewReady event) {
+  void _acceptReview(
+    _SharedRequestOperation current,
+    SharedReviewReady event, {
+    Duration? deadline,
+  }) {
     _observeLifetime(current, event.lifetime);
     if (phase != RequestPhase.verifying ||
         !current.scanHiddenAcknowledgementStarted ||
@@ -1228,7 +1257,7 @@ final class SharedRequestController extends ChangeNotifier {
     }
     current.session = null;
     phase = RequestPhase.reviewing;
-    _setPhaseBudget(event.lifetime, visibleCountdown: true);
+    _setPhaseBudget(event.lifetime, visibleCountdown: true, deadline: deadline);
     _notify();
   }
 
@@ -1244,6 +1273,7 @@ final class SharedRequestController extends ChangeNotifier {
     required int generation,
     required String operationId,
     SharedReviewReady? review,
+    Duration? deadline,
   }) {
     if (!_matchesResponseAuthority(
           current,
@@ -1274,7 +1304,11 @@ final class SharedRequestController extends ChangeNotifier {
       response: pending,
     );
     phase = RequestPhase.responded;
-    _setPhaseBudget(pending.lifetime, visibleCountdown: true);
+    _setPhaseBudget(
+      pending.lifetime,
+      visibleCountdown: true,
+      deadline: deadline,
+    );
     _retainedResponseDeadline = _deadline;
     _retainedResponseLifetime = pending.lifetime;
     _notify();
@@ -1903,12 +1937,17 @@ final class SharedRequestController extends ChangeNotifier {
     operation.capturedLifetime ??= lifetime;
   }
 
-  void _setPhaseBudget(QrLifetime lifetime, {bool visibleCountdown = false}) {
+  void _setPhaseBudget(
+    QrLifetime lifetime, {
+    bool visibleCountdown = false,
+    Duration? deadline,
+  }) {
     _clearBudget();
     _budgetLifetime = lifetime;
     if (lifetime case TimedQrLifetime(:final remaining)) {
-      _deadline = _now() + remaining;
-      _armBudget(remaining.inMilliseconds, visibleCountdown: visibleCountdown);
+      _deadline = deadline ?? _now() + remaining;
+      final left = (_deadline! - _now()).inMilliseconds;
+      _armBudget(left < 0 ? 0 : left, visibleCountdown: visibleCountdown);
     }
   }
 
