@@ -2715,7 +2715,11 @@ class AppController extends ChangeNotifier {
   }
 
   void onLifecycle(AppLifecycleState state) {
-    if (state == AppLifecycleState.detached) {
+    if (state == AppLifecycleState.detached ||
+        (state != AppLifecycleState.resumed &&
+            _preparationSettingsVisit?.returned == true)) {
+      // A Settings panel need not publish a retirement event. A later departure
+      // is a new lifecycle episode, never an extension of that public visit.
       _preparationSettingsVisit = null;
     }
     final cameraPermissionCover = _cameraPermissionOwnsPresentation;

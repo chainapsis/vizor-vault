@@ -160,6 +160,27 @@ void main() {
       expect(rig.recovery.calls, isEmpty);
     },
   );
+  testWidgets(
+    'a panel without a retirement event cannot retain a later background',
+    (tester) async {
+      final rig = RetirementRig()..empty();
+      addTearDown(rig.dispose);
+      await rig.app.refreshInventory();
+      await rig.app.begin();
+      rig.app.continueSetupIntroduction();
+      await rig.app.openPreparationSettings(() async {
+        rig.app.onLifecycle(AppLifecycleState.inactive);
+        return true;
+      });
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      expect(rig.app.stage, AppStage.checklist);
+      rig.app.onLifecycle(AppLifecycleState.hidden);
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.welcome);
+    },
+  );
   testWidgets('a failed Settings open cannot exempt a later background', (
     tester,
   ) async {
