@@ -4559,8 +4559,19 @@ class RecoveryInstrumentation : Instrumentation() {
                 activity.lifecycle.removeObserver(observer)
             }
             originalGlobals.forEach(::restorePublicGlobal)
-            check(globalKeys.associateWith(::readPublicGlobal) == originalGlobals) {
-                "Settings probe did not restore the owned emulator's global state"
+            // Settings observers can finish restoring a radio after the shell
+            // command returns. Keep exact equality, with bounded off-main polling.
+            val restoreDeadline = android.os.SystemClock.elapsedRealtime() + 5_000L
+            var restoredGlobals = globalKeys.associateWith(::readPublicGlobal)
+            while (restoredGlobals != originalGlobals &&
+                android.os.SystemClock.elapsedRealtime() < restoreDeadline
+            ) {
+                Thread.sleep(50)
+                restoredGlobals = globalKeys.associateWith(::readPublicGlobal)
+            }
+            check(restoredGlobals == originalGlobals) {
+                "Settings probe did not restore the owned emulator's global state: " +
+                    "expected=$originalGlobals actual=$restoredGlobals"
             }
         }
         report.putString(
