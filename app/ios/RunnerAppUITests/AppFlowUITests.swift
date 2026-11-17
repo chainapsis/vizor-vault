@@ -2120,7 +2120,6 @@ final class AppFlowUITests: XCTestCase {
   /// Isolate the current B1 answer: final Done returns to Home with a blocking
   /// reminder sheet, and the actor closes that sheet as a distinct step.
   private func dismissAfterDoneReminder() {
-    wait(identifier: "vault.screen.home")
     let message = element(
       "The response QR was closed. Check your wallet app before signing this request again."
     )

@@ -12,6 +12,7 @@ import 'support/retirement_fakes.dart';
 import 'support/unified_scan_fakes.dart';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/connection_state_service.dart';
 import 'package:vault/ui/app_controller.dart';
@@ -228,6 +229,49 @@ void main() {
       expect(find.byType(BottomSheet), findsNothing);
     },
   );
+  testWidgets('Home is absent from modal semantics until the notice closes', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      final rig = RetirementRig();
+      addTearDown(rig.dispose);
+      await rig.app.refreshInventory();
+      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      await mount(tester, rig);
+      Set<String> identifiers() {
+        final result = <String>{};
+        void visit(SemanticsNode node) {
+          final id = node.getSemanticsData().identifier;
+          if (id.isNotEmpty) result.add(id);
+          node.visitChildren((child) {
+            visit(child);
+            return true;
+          });
+        }
+
+        visit(
+          tester
+              .binding
+              .renderViews
+              .single
+              .owner!
+              .semanticsOwner!
+              .rootSemanticsNode!,
+        );
+        return result;
+      }
+
+      expect(identifiers(), contains(VaultSemanticIds.actionClose));
+      expect(identifiers(), isNot(contains(VaultSemanticIds.screenHome)));
+      await tester.tap(find.byTooltip('Close').last);
+      await tester.pumpAndSettle();
+      expect(identifiers(), contains(VaultSemanticIds.screenHome));
+      expect(identifiers(), contains(VaultSemanticIds.actionScanRequest));
+    } finally {
+      semantics.dispose();
+    }
+  });
   testWidgets(
     'Home event uses a one-time sheet and survives ordinary rebuilds until closed',
     (tester) async {

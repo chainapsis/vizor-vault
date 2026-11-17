@@ -6688,14 +6688,12 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     /**
-     * Current B1 actor: Done returns to Home, where the response reminder is a
-     * blocking sheet until the user closes it. Keep this step separate so the
-     * pending product decision changes one actor without weakening callers'
-     * native owner, cleanup, or terminal-Home assertions.
+     * Current B1 actor: Done opens the response reminder modal, whose semantics
+     * expose only its close action. Callers verify terminal Home after this
+     * helper without weakening native owner or cleanup assertions.
      */
     private fun completeResponseAfterDone() {
         clickFlutter(FlutterControlId.RESPONSE_DONE)
-        await { flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true }
         val reminder =
             "The response QR was closed. Check your wallet app before signing this request again."
         awaitFlutter(reminder)
