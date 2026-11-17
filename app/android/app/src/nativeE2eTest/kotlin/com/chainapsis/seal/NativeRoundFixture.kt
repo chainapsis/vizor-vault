@@ -48,8 +48,11 @@ internal class NativeRoundFixture private constructor(
                     val packet = try { NativeBridge.roundScanFrame(scan, fragment) }
                         finally { fragment.fill(0) }
                     try {
-                        check(packet.size == 56 && ByteBuffer.wrap(packet).int == 0)
-                        check(ByteBuffer.wrap(packet).getInt(52) == if (index == frames.length() - 1) 3 else 1)
+                        val complete = index == frames.length() - 1
+                        check(packet.size == 56 && ByteBuffer.wrap(packet).int == if (complete) 0 else 4) {
+                            "Round frame $index status/length differs from the JNI progress contract"
+                        }
+                        check(ByteBuffer.wrap(packet).getInt(52) == if (complete) 3 else 1)
                     } finally { packet.fill(0) }
                 }
                 val stopped = NativeBridge.roundCameraStopped(scan)
