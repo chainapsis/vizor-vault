@@ -304,7 +304,10 @@ void main() {
         );
         expect(app.pendingHomeAttention, isNull);
         expect(service.cancellations, isEmpty);
-        expect(service.acknowledgements, isEmpty);
+        expect(
+          service.channelCalls.map((call) => call.method),
+          isNot(contains('acknowledgeSharedSpendHidden')),
+        );
         expect(service.terminated, [firstId]);
         expect(service.concealedResponses, [
           (id: firstId, displayId: sharedSpendFixtureDisplayId),

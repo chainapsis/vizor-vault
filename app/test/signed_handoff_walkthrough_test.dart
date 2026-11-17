@@ -208,7 +208,10 @@ void main() {
           findsOneWidget,
         );
         expect(service.cancellations, isEmpty);
-        expect(service.acknowledgements, isEmpty);
+        expect(
+          service.channelCalls.map((call) => call.method),
+          isNot(contains('acknowledgeSharedSpendHidden')),
+        );
         expect(service.terminated, [firstId]);
         expect(service.concealedResponses, [
           (id: firstId, displayId: sharedSpendFixtureDisplayId),
@@ -331,7 +334,10 @@ void main() {
       expect(find.text('Review payment'), findsNothing);
       expect(service.terminated, [scanningId]);
       expect(service.cancellations, isEmpty);
-      expect(service.acknowledgements, isEmpty);
+      expect(
+        service.channelCalls.map((call) => call.method),
+        isNot(contains('acknowledgeSharedSpendHidden')),
+      );
 
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await _pumpUntilRequestRouteCloses(tester);
@@ -377,7 +383,10 @@ void main() {
       expect(find.text('Account 0'), findsOneWidget);
       expect(find.text('Show response again'), findsNothing);
       expect(service.cancellations, isEmpty);
-      expect(service.acknowledgements, isEmpty);
+      expect(
+        service.channelCalls.map((call) => call.method),
+        isNot(contains('acknowledgeSharedSpendHidden')),
+      );
       expect(
         calls.where((call) => call.method == 'endQrPresentation'),
         hasLength(2),
