@@ -496,7 +496,7 @@ control is a50-point button, with the same selected-wallet/viewing, busy,
 acknowledgement and native lifetime/capture guards as the former slide. Task X
 still closes account disclosure. Actual account/network scope and the existing
 viewing-access warning remain visible; existing capability/how-to details remain
-reachable under Details. Connect puts the complete existing viewing-access warning before its phone steps, readable above the reveal button without scrolling at ordinary text. Reveal failure feedback is next to the fixed button; larger text and the remaining steps can scroll. A birth-month instruction is shown only for a known
+reachable under Details. The Details identifier belongs to its single labelled, actionable button semantics; How to connect has a distinct row identifier. Connect puts the complete existing viewing-access warning before its phone steps, readable above the reveal button without scrolling at ordinary text. Reveal failure feedback is next to the fixed button; larger text and the remaining steps can scroll. A birth-month instruction is shown only for a known
 month on Mainnet outside hidden context. Height-only and unknown start values
 omit that instruction instead of inventing a month.
 

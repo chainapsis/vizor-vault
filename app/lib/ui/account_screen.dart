@@ -276,15 +276,17 @@ class _ConnectSteps extends StatelessWidget {
             ScreenCopy.importWalletFromVault,
           ],
         ),
-        VaultIdentifiedSemantics(
-          identifier: VaultSemanticIds.reviewDetails,
-          child: TextButton(
-            onPressed: () => showVaultDetailsSheet<void>(
-              context,
-              title: ScreenCopy.details,
-              child: _AccountConsentBody(controller: controller),
+        MergeSemantics(
+          child: VaultIdentifiedSemantics(
+            identifier: VaultSemanticIds.reviewDetails,
+            child: TextButton(
+              onPressed: () => showVaultDetailsSheet<void>(
+                context,
+                title: ScreenCopy.details,
+                child: _AccountConsentBody(controller: controller),
+              ),
+              child: const Text(ScreenCopy.details),
             ),
-            child: const Text(ScreenCopy.details),
           ),
         ),
       ],

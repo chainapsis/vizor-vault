@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/semantics.dart';
 import 'package:vault/data/account_service.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
@@ -217,6 +218,38 @@ void main() {
     await rig.app.closeAccountReveal();
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets('Connect Details identifier owns one labelled button action', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(_host(rig));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text(ScreenCopy.details));
+      await tester.pumpAndSettle();
+      final node = tester.getSemantics(
+        find.bySemanticsIdentifier(VaultSemanticIds.reviewDetails),
+      );
+      final data = node.getSemanticsData();
+      expect(data.identifier, VaultSemanticIds.reviewDetails);
+      expect(data.label, ScreenCopy.details);
+      expect(data.flagsCollection.isButton, isTrue);
+      expect(data.hasAction(SemanticsAction.tap), isTrue);
+      tester.binding.renderViews.single.owner!.semanticsOwner!.performAction(
+        node.id,
+        SemanticsAction.tap,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier(VaultSemanticIds.accountExportHowToConnect),
+        findsOneWidget,
+      );
+    } finally {
+      semantics.dispose();
+    }
+  });
+
   testWidgets('Connect details and its how-to row do not share an identifier', (
     tester,
   ) async {
