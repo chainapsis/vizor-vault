@@ -1,25 +1,36 @@
 #!/usr/bin/env python3
 """Exercise native-only recovery viewing using the public confirmed vault."""
 
+import argparse
 import ctypes
 import hashlib
 import json
+import os
 from pathlib import Path
 import runpy
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TYPES = runpy.run_path(str(ROOT / "scripts/check-mobile-abi.py"))
-Token, Binding, Buffer, FinishResult, LeaseResult, PhraseBeginResult, QrLifetimeLeaseResult, ScanResult, ViewingInstallResult = (
-    TYPES[name] for name in ("Token", "Binding", "Buffer", "FinishResult", "LeaseResult",
-                             "PhraseBeginResult", "QrLifetimeLeaseResult", "ScanResult", "ViewingInstallResult"))
+Token, Buffer, FinishResult, LeaseResult, PhraseBeginResult, QrLifetimeLeaseResult, RoundScanResult, ViewingInstallResult = (
+    TYPES[name] for name in ("Token", "Buffer", "FinishResult", "LeaseResult",
+                             "PhraseBeginResult", "QrLifetimeLeaseResult", "RoundScanResult", "ViewingInstallResult"))
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--library", type=Path)
+    parser.add_argument("--target-dir", type=Path)
+    args = parser.parse_args()
+    if args.library is not None and args.target_dir is not None:
+        parser.error("use either --library or --target-dir")
     report = ROOT / "artifacts/mobile-phrase-abi.json"
     report.unlink(missing_ok=True)
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
-    library = ctypes.CDLL(str(ROOT / "target/debug" / ("libvault_mobile" + suffix)))
+    target = args.target_dir or Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+    if not target.is_absolute():
+        target = ROOT / target
+    library = ctypes.CDLL(str(args.library or target / "debug" / ("libvault_mobile" + suffix)))
     pointer = ctypes.POINTER(ctypes.c_uint8)
     functions = {
         "vault_mobile_call": ([pointer, ctypes.c_size_t], Buffer),
@@ -27,13 +38,14 @@ def main():
         "vault_phrase_reveal_begin": ([], PhraseBeginResult),
         "vault_custody_reveal_phrase": ([Token, pointer, ctypes.c_size_t, pointer, ctypes.c_size_t], ctypes.c_uint32),
         "vault_native_cancel_handle": ([Token], ctypes.c_uint32),
-        "vault_native_begin": ([Binding], LeaseResult),
+        "vault_round_approve": ([Token, pointer, ctypes.c_size_t], QrLifetimeLeaseResult),
+        "vault_round_cancel_intake": ([Token], ctypes.c_uint32),
         "vault_address_scan_begin": ([], QrLifetimeLeaseResult),
         "vault_signer_network": ([], ctypes.c_uint32),
         "vault_custody_create": ([], LeaseResult),
         "vault_custody_restore": ([pointer, ctypes.c_size_t], LeaseResult),
         "vault_custody_complete_restore": ([Token], FinishResult),
-        "vault_custody_begin_review_scan": ([], ScanResult),
+        "vault_custody_round_scan_begin": ([], RoundScanResult),
         "vault_viewing_install_begin": ([], ViewingInstallResult),
         "vault_custody_viewing_install_prepare": ([Token, pointer, ctypes.c_size_t], ctypes.c_uint32),
         "vault_viewing_install_commit": ([Token], ctypes.c_uint32),
@@ -113,12 +125,12 @@ def main():
         assert library.vault_custody_create().status == 4
         assert library.vault_custody_restore(words, len(words)).status == 4
         assert library.vault_address_scan_begin().status == 4
-        binding = Binding()
-        binding.handle = handle
-        assert library.vault_native_begin(binding).status == 2
+        observed = array(bytes(32))
+        denied = library.vault_round_approve(handle, observed, len(observed))
+        assert denied.status == 2 and not any(denied.lease.bytes)
         account = (ROOT / "fixtures/native-vault-v2/mainnet/mainnet-account-export.cbor").read_bytes().hex()
-        request = library.vault_custody_begin_review_scan()
-        assert request.status == 4 and not any(request.handle.bytes)
+        request = library.vault_custody_round_scan_begin()
+        assert request.status == 4 and not any(request.scan.bytes)
         assert call({"op": "scanbegin", "account": account}) == {"ok": False, "error": "invalid_json"}
         pending()
         for operation in ("phrase", "words", "revealphrase", "reveal", "seed", "recover"):
@@ -164,10 +176,10 @@ def main():
         assert address.status == 0
         pending()
         assert library.vault_native_cancel_handle(address.lease) == 0
-        request = library.vault_custody_begin_review_scan()
-        assert request.status == 0 and any(request.handle.bytes)
+        request = library.vault_custody_round_scan_begin()
+        assert request.status == 0 and any(request.scan.bytes)
         pending()
-        assert library.vault_native_cancel_handle(request.handle) == 0
+        assert library.vault_round_cancel_intake(request.scan) == 0
     finally:
         if payload is not None:
             erase(payload)

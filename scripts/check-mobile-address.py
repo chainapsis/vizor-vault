@@ -11,8 +11,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TYPES = runpy.run_path(str(ROOT / "scripts/check-mobile-abi.py"))
-Token, Binding, QrLifetimeLeaseResult = (
-    TYPES[name] for name in ("Token", "Binding", "QrLifetimeLeaseResult"))
+Token, QrLifetimeLeaseResult = (
+    TYPES[name] for name in ("Token", "QrLifetimeLeaseResult"))
 Buffer, FinishResult, LeaseResult = (TYPES[name] for name in ("Buffer", "FinishResult", "LeaseResult"))
 ViewingInstallResult = TYPES["ViewingInstallResult"]
 NetworkStateResult = TYPES["NetworkStateResult"]
@@ -71,7 +71,7 @@ def main():
         "vault_network_switch_prepare": ([Token, pointer, ctypes.c_size_t], ctypes.c_uint32),
         "vault_network_switch_commit": ([Token], ctypes.c_uint32),
         "vault_native_cancel_handle": ([Token], ctypes.c_uint32),
-        "vault_native_begin": ([Binding], LeaseResult),
+        "vault_round_approve": ([Token, pointer, ctypes.c_size_t], QrLifetimeLeaseResult),
         "vault_signer_network": ([], ctypes.c_uint32),
         "vault_custody_create": ([], LeaseResult),
         "vault_custody_restore": ([pointer, ctypes.c_size_t], LeaseResult),
@@ -212,9 +212,9 @@ def main():
                     classified.address_kind, classified.receiver_mask) == (0, 1, 2, 1, 1)
             ctypes.memset(source, 0, len(source))
             # An address handle must never acquire spending authority.
-            binding = Binding()
-            binding.handle = handle
-            assert library.vault_native_begin(binding).status == 2
+            observed = bytes_array(bytes(32))
+            denied = library.vault_round_approve(handle, observed, len(observed))
+            assert denied.status == 2 and not any(denied.lease.bytes)
             assert library.vault_custody_create().status == 4
             result = verify(handle, encoded)
             state = {"external": 1, "internal": 2, "not_owned": 3}[expected[case["name"]]]

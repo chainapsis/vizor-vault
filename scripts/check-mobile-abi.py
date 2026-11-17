@@ -6,8 +6,8 @@ import ctypes
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
+from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -73,18 +73,8 @@ class Token(ctypes.Structure):
     _fields_ = [("bytes", ctypes.c_uint8 * 32)]
 
 
-class Binding(ctypes.Structure):
-    _fields_ = [("handle", Token), ("request_digest", ctypes.c_uint8 * 32),
-                ("review_hash", ctypes.c_uint8 * 32), ("effect_hash", ctypes.c_uint8 * 32)]
-
-
 class LeaseResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("lease", Token)]
-
-
-class ScanResult(ctypes.Structure):
-    _fields_ = [("status", ctypes.c_uint32), ("handle", Token),
-                ("lifetime_kind", ctypes.c_uint32), ("remaining_ms", ctypes.c_uint32)]
 
 
 class QrLifetimeLeaseResult(ctypes.Structure):
@@ -99,6 +89,40 @@ class RoundScanResult(ctypes.Structure):
                 ("lifetime_kind", ctypes.c_uint32),
                 ("remaining_ms", ctypes.c_uint32),
                 ("frame_state", ctypes.c_uint32)]
+
+
+class RoundHiddenResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("hidden", Token),
+                ("lifetime_kind", ctypes.c_uint32), ("remaining_ms", ctypes.c_uint32)]
+
+
+class RoundResponseHandle(ctypes.Structure):
+    _fields_ = [("display", Token), ("acknowledgement", Token)]
+
+
+class RoundHiddenAckResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("outcome", ctypes.c_uint32),
+                ("review", Token), ("request_retire", Token), ("terminal_cancel", Token),
+                ("response", RoundResponseHandle), ("lifetime_kind", ctypes.c_uint32),
+                ("remaining_ms", ctypes.c_uint32)]
+
+
+class RoundReviewResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("review", Token),
+                ("review_binding", ctypes.c_uint8 * 32), ("review_json", Buffer),
+                ("lifetime_kind", ctypes.c_uint32), ("remaining_ms", ctypes.c_uint32)]
+
+
+class RoundResponseResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("response", RoundResponseHandle),
+                ("lifetime_kind", ctypes.c_uint32), ("remaining_ms", ctypes.c_uint32)]
+
+
+class RoundFrameResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("modules", Buffer),
+                ("index", ctypes.c_uint32), ("frame_count", ctypes.c_uint32),
+                ("side", ctypes.c_uint32), ("lifetime_kind", ctypes.c_uint32),
+                ("remaining_ms", ctypes.c_uint32)]
 
 
 class PhraseBeginResult(ctypes.Structure):
@@ -137,6 +161,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--library", type=Path)
     parser.add_argument("--target-dir", type=Path)
+    parser.add_argument("--round-fixtures", type=Path, required=True)
     args = parser.parse_args()
     if args.library is not None and args.target_dir is not None:
         parser.error("use either --library or --target-dir")
@@ -151,6 +176,12 @@ def main():
         target_dir = ROOT / target_dir
     library_path = args.library or target_dir / "debug" / ("libvault_mobile" + suffix)
     library = ctypes.CDLL(str(library_path))
+    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
+    public_symbols = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
+    assert public_symbols
+    for symbol in sorted(public_symbols):
+        assert hasattr(library, symbol), f"declared native ABI missing: {symbol}"
     library.vault_mobile_call.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
     library.vault_mobile_call.restype = Buffer
     library.vault_mobile_free.argtypes = [Buffer]
@@ -171,21 +202,8 @@ def main():
     assert (invalid_policy.status, invalid_policy.lifetime_kind, invalid_policy.revision) == (1, 0, 0)
     policy = library.vault_qr_lifetime_policy_set(2)
     assert (policy.status, policy.lifetime_kind, policy.revision) == (0, 2, 3)
-    library.vault_native_begin.argtypes = [Binding]
-    library.vault_native_begin.restype = LeaseResult
-    library.vault_native_status.argtypes = [Token]
-    library.vault_native_status.restype = ctypes.c_uint32
     library.vault_native_cancel_handle.argtypes = [Token]
     library.vault_native_cancel_handle.restype = ctypes.c_uint32
-    library.vault_native_abort.argtypes = [Token, ctypes.c_uint32]
-    library.vault_native_abort.restype = ctypes.c_uint32
-    library.vault_native_finish.argtypes = [Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
-    library.vault_native_finish.restype = FinishResult
-    library.vault_native_render_response.argtypes = [Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
-    library.vault_native_render_response.restype = DisplayResult
-    assert ctypes.sizeof(DisplayResult) == ctypes.sizeof(FinishResult) + 8
-    assert DisplayResult.display.offset == FinishResult.response.offset
-    assert DisplayResult.lifetime_kind.offset == ctypes.sizeof(FinishResult)
     for name in ("vault_custody_dictionary",):
         getattr(library, name).argtypes = []
         getattr(library, name).restype = FinishResult
@@ -268,10 +286,36 @@ def main():
     assert NetworkSwitchResult.requires_read.offset == 36
     library.vault_address_scan_begin.argtypes = []
     library.vault_address_scan_begin.restype = QrLifetimeLeaseResult
-    library.vault_custody_begin_review_scan.argtypes = []
-    library.vault_custody_begin_review_scan.restype = ScanResult
-    assert ctypes.sizeof(ScanResult) == 44
-    assert ScanResult.lifetime_kind.offset == 36
+    pointer = ctypes.POINTER(ctypes.c_uint8)
+    round_functions = {
+        "vault_custody_round_scan_begin": ([], RoundScanResult),
+        "vault_round_scan_frame": ([Token, pointer, ctypes.c_size_t], RoundScanResult),
+        "vault_round_camera_stopped": ([Token], RoundHiddenResult),
+        "vault_round_acknowledge_hidden": ([Token], RoundHiddenAckResult),
+        "vault_round_cancel_intake": ([Token], ctypes.c_uint32),
+        "vault_custody_round_review": ([Token], RoundReviewResult),
+        "vault_round_approve": ([Token, pointer, ctypes.c_size_t], QrLifetimeLeaseResult),
+        "vault_custody_round_finish": ([Token, pointer, ctypes.c_size_t], RoundResponseResult),
+        "vault_round_redisplay": ([RoundResponseHandle], DisplayResult),
+        "vault_round_response_frame": ([RoundResponseHandle, ctypes.c_uint32], RoundFrameResult),
+        "vault_round_terminal_cancel": ([Token], ctypes.c_uint32),
+    }
+    for name, (arguments, result) in round_functions.items():
+        function = getattr(library, name)
+        function.argtypes, function.restype = arguments, result
+    for retired in ("vault_native_begin", "vault_native_finish", "vault_spend_scan_begin",
+                    "vault_custody_begin_review_scan", "vault_unified_scan_adopt_spend"):
+        assert not hasattr(library, retired), retired
+    frames = json.loads((args.round_fixtures / "base-ordinary-ironwood/rounds/000-request-frames.json").read_text())["frames"]
+    assert 1 < len(frames) <= 180
+
+    def feed_round(scan):
+        result = None
+        for frame in frames:
+            source = (ctypes.c_uint8 * len(frame)).from_buffer_copy(frame.encode("ascii"))
+            result = library.vault_round_scan_frame(scan, source, len(source))
+        assert result is not None
+        return result
 
     def take(result):
         try:
@@ -310,26 +354,6 @@ def main():
             return json.loads(ctypes.string_at(response.data, response.len))
         finally:
             library.vault_mobile_free(response)
-
-    def native_review():
-        begun = library.vault_custody_begin_review_scan()
-        assert begun.status == 0 and bytes(begun.handle.bytes) != bytes(32)
-        opened = None
-        frames = json.loads((fixture / "request-frames.json").read_text())["frames"]
-        for fragment in frames:
-            opened = call({
-                "op": "scanframe",
-                "handle": bytes(begun.handle.bytes).hex(),
-                "fragment": fragment,
-            })
-        assert opened is not None
-        assert opened["ok"] is True
-        assert opened["handle"] == bytes(begun.handle.bytes).hex()
-        array = ctypes.c_uint8 * 32
-        return Binding(Token(array.from_buffer_copy(bytes.fromhex(opened["handle"]))),
-                       array.from_buffer_copy(bytes.fromhex(opened["requestDigest"])),
-                       array.from_buffer_copy(bytes.fromhex(opened["reviewHash"])),
-                       array.from_buffer_copy(bytes.fromhex(opened["effectHash"])))
 
     fixture = ROOT / "fixtures/native-vault"
     command = {"op": "open", "account": (fixture / "account-export.cbor").read_bytes().hex(),
@@ -430,20 +454,13 @@ def main():
     initial_network = library.vault_network_state()
     assert (initial_network.status, initial_network.network) == (0, 1)
     # Untrusted Testnet QR bytes cannot change the installed Mainnet selection.
-    wrong_network_scan = library.vault_custody_begin_review_scan()
-    assert wrong_network_scan.status == 0 and any(wrong_network_scan.handle.bytes)
-    for fragment in json.loads((fixture / "request-frames.json").read_text())["frames"]:
-        wrong_network = call({"op": "scanframe",
-                              "handle": bytes(wrong_network_scan.handle.bytes).hex(),
-                              "fragment": fragment})
-    assert wrong_network == {"ok": False, "error": "wrong_network"}
+    wrong_network_scan = library.vault_custody_round_scan_begin()
+    assert wrong_network_scan.status == 0 and any(wrong_network_scan.scan.bytes)
+    assert feed_round(wrong_network_scan.scan).status == 11
     after_rejection = library.vault_network_state()
     assert (after_rejection.status, after_rejection.network, after_rejection.epoch) == (
         initial_network.status, initial_network.network, initial_network.epoch,
     )
-    assert call({"op": "review", "handle": bytes(wrong_network_scan.handle.bytes).hex()}) == {
-        "ok": False, "error": "invalid_handle",
-    }
     generation = (ctypes.c_uint8 * 32).from_buffer_copy(bytes([1]) * 32)
     assert library.vault_network_bind_current(generation, 32) == 0
     switch = library.vault_network_switch_begin(2, generation, 32)
@@ -470,53 +487,9 @@ def main():
     assert rejected_round.frame_state == 0
     assert library.vault_native_cancel_handle(neutral.lease) == 0
 
-    # The removed public-account prototype had no custody authority. Compare
-    # the same exact review/hash contract using the confirmed native fixture.
-    manifest = json.loads((fixture / "manifest.json").read_text())
-    assert call({"op": "reset"}) == {"ok": True}
-    assert call({"op": "reset", "unexpected": True}) == {
-        "ok": False, "error": "invalid_json",
-    }
-    try:
-        reviewed = native_review()
-        opened = call({"op": "review", "handle": bytes(reviewed.handle.bytes).hex()})
-        assert opened["ok"] is True
-        assert re.fullmatch("[0-9a-f]{64}", opened["handle"])
-        frozen_review = json.loads((fixture / "review.json").read_text())
-        assert "fee_above_standard" not in frozen_review
-        assert opened["review"] == {**frozen_review, "fee_above_standard": False}
-        for native, frozen in (
-            ("reviewHash", "review_hash"),
-            ("requestDigest", "request_digest"),
-            ("effectHash", "effect_hash"),
-        ):
-            assert opened[native] == manifest[frozen]
-        assert call({"op": "review", "handle": opened["handle"]}) == opened
-        pending_scan = library.vault_custody_begin_review_scan()
-        assert pending_scan.status == 4 and not any(pending_scan.handle.bytes)
-        for removed in removed_commands:
-            assert call(removed) == {"ok": False, "error": "invalid_json"}
-            assert call({"op": "review", "handle": opened["handle"]}) == opened
-        for operation in ("sign", "authorize", "seed", "recover"):
-            assert call({"op": operation}) == {"ok": False, "error": "invalid_json"}
-        assert call({"op": "cancel", "handle": opened["handle"]}) == {"ok": True}
-        assert call({"op": "review", "handle": opened["handle"]}) == {
-            "ok": False, "error": "invalid_handle",
-        }
-        # A real reviewed request still cannot authorize after its installed
-        # viewing generation is replaced, even by the same confirmed vault.
-        stale_binding = native_review()
-        replacement_view = library.vault_viewing_install_begin()
-        assert replacement_view.status == 0 and any(replacement_view.install.bytes)
-        assert prepare_viewing(replacement_view.install, payload) == 0
-        assert library.vault_viewing_install_commit(replacement_view.install) == 0
-        rejected = library.vault_native_begin(stale_binding)
-        assert rejected.status == 15 and not any(rejected.lease.bytes)
-        assert call({"op": "review", "handle": bytes(stale_binding.handle.bytes).hex()}) == {
-            "ok": False, "error": "invalid_handle",
-        }
-    finally:
-        assert call({"op": "reset"}) == {"ok": True}
+    assert call({"op": "reset", "unexpected": True}) == {"ok": False, "error": "invalid_json"}
+    for operation in ("review", "scanframe", "cancel", "sign", "authorize", "seed", "recover"):
+        assert call({"op": operation}) == {"ok": False, "error": "invalid_json"}
 
     def export_once():
         reserved = secret_call(library.vault_custody_export_begin, export_intent, 1)
@@ -564,22 +537,22 @@ def main():
     assert library.vault_custody_abort(newer) == 0
 
     assert library.vault_viewing_status() == 14
-    unavailable = library.vault_custody_begin_review_scan()
-    assert unavailable.status == 14 and bytes(unavailable.handle.bytes) == bytes(32)
+    unavailable = library.vault_custody_round_scan_begin()
+    assert unavailable.status == 14 and bytes(unavailable.scan.bytes) == bytes(32)
 
     staged = library.vault_viewing_install_begin()
     assert staged.status == 0 and bytes(staged.install.bytes) != bytes(32)
     assert library.vault_viewing_status() == 4
     # A staged or prepared viewing install is a pending selection mutation;
     # unlike the initial absent view above, request admission must stay pending.
-    unavailable = library.vault_custody_begin_review_scan()
-    assert unavailable.status == 4 and bytes(unavailable.handle.bytes) == bytes(32)
+    unavailable = library.vault_custody_round_scan_begin()
+    assert unavailable.status == 4 and bytes(unavailable.scan.bytes) == bytes(32)
     assert library.vault_custody_viewing_install_prepare(staged.install, None, 80) == 1
     assert prepare_viewing(staged.install, payload[:79]) == 1
     assert prepare_viewing(staged.install, payload) == 0
     assert library.vault_viewing_status() == 4
-    unavailable = library.vault_custody_begin_review_scan()
-    assert unavailable.status == 4 and bytes(unavailable.handle.bytes) == bytes(32)
+    unavailable = library.vault_custody_round_scan_begin()
+    assert unavailable.status == 4 and bytes(unavailable.scan.bytes) == bytes(32)
     assert library.vault_viewing_install_commit(staged.install) == 0
     assert library.vault_viewing_status() == 0
     assert library.vault_viewing_install_commit(staged.install) == 15
@@ -598,8 +571,8 @@ def main():
     assert library.vault_viewing_invalidate() == 0
     assert library.vault_viewing_install_commit(invalidated.install) == 15
     assert library.vault_viewing_status() == 14
-    unavailable = library.vault_custody_begin_review_scan()
-    assert unavailable.status == 14 and bytes(unavailable.handle.bytes) == bytes(32)
+    unavailable = library.vault_custody_round_scan_begin()
+    assert unavailable.status == 14 and bytes(unavailable.scan.bytes) == bytes(32)
 
     replacement = library.vault_viewing_install_begin()
     assert replacement.status == 0
@@ -607,148 +580,86 @@ def main():
     assert library.vault_viewing_install_commit(replacement.install) == 0
     assert library.vault_viewing_status() == 0
 
-    draft = library.vault_custody_create().lease
-    rejected = library.vault_custody_begin_review_scan()
-    assert rejected.status == 4 and bytes(rejected.handle.bytes) == bytes(32)
-    assert library.vault_custody_abort(draft) == 0
-    first = library.vault_custody_begin_review_scan()
-    assert first.status == 0 and bytes(first.handle.bytes) != bytes(32)
-    assert library.vault_native_status(first.handle) == 6
-    invalid_lease = secret_call(library.vault_native_finish, payload, first.handle)
-    assert take(invalid_lease) == (6, b"")
-    rejected = library.vault_custody_begin_review_scan()
-    assert rejected.status == 4 and bytes(rejected.handle.bytes) == bytes(32)
+    first = library.vault_custody_round_scan_begin()
+    assert first.status == 0 and any(first.scan.bytes)
+    rejected = library.vault_custody_round_scan_begin()
+    assert rejected.status == 4 and not any(rejected.scan.bytes)
     assert library.vault_custody_create().status == 4
-    pending_scan = library.vault_custody_begin_review_scan()
-    assert pending_scan.status == 4 and not any(pending_scan.handle.bytes)
-    assert library.vault_native_cancel_handle(first.handle) == 0
-    second = library.vault_custody_begin_review_scan()
-    assert second.status == 0 and bytes(second.handle.bytes) != bytes(first.handle.bytes)
-    assert library.vault_native_cancel_handle(first.handle) == 2
-    assert library.vault_native_cancel_handle(second.handle) == 0
-    assert call({"op": "vaultreviewscan"}) == {"ok": False, "error": "invalid_json"}
+    assert call({"op": "reset"}) == {"ok": False, "error": "session_pending"}
+    assert library.vault_round_cancel_intake(first.scan) == 0
+    second = library.vault_custody_round_scan_begin()
+    assert second.status == 0 and bytes(second.scan.bytes) != bytes(first.scan.bytes)
+    assert library.vault_round_cancel_intake(first.scan) == 2
+    assert library.vault_round_cancel_intake(second.scan) == 0
 
-    def native_begin():
-        binding = native_review()
-        result = library.vault_native_begin(binding)
-        assert result.status == 0 and bytes(result.lease.bytes) != bytes(32)
-        return binding, result.lease
-
-    def finish(lease, wrong_account=False, length=80, null=False):
-        # Public synthetic fixture only; never accept production material here.
-        allocation = max(length, 80)
-        authenticated = (ctypes.c_uint8 * allocation)()
-        source = wrong_account_payload if wrong_account else payload
-        ctypes.memmove(authenticated, source, len(source))
+    def review_round():
+        scan = library.vault_custody_round_scan_begin()
+        assert scan.status == 0
+        ready = feed_round(scan.scan)
+        assert ready.status == 0 and ready.frame_state == 3
+        stopped = library.vault_round_camera_stopped(scan.scan)
+        assert stopped.status == 0
+        acknowledged = library.vault_round_acknowledge_hidden(stopped.hidden)
+        assert acknowledged.status == 0 and acknowledged.outcome == 1
+        review = library.vault_custody_round_review(acknowledged.review)
         try:
-            result = library.vault_native_finish(lease, None if null else authenticated, length)
-            try:
-                if result.status == 0:
-                    assert result.response.data and 0 < result.response.len <= CAP
-                    return result.status, ctypes.string_at(result.response.data, result.response.len)
-                assert not result.response.data and result.response.len == 0
-                return result.status, b""
-            finally:
-                library.vault_mobile_free(result.response)
+            assert review.status == 0 and review.review_json.data and 0 < review.review_json.len <= CAP
+            value = json.loads(ctypes.string_at(review.review_json.data, review.review_json.len))
+            binding = bytes(review.review_binding)
+            assert value["review_binding"] == binding.hex()
+            assert value["profile"] == "signing_round_v1"
         finally:
-            ctypes.memset(authenticated, 0, ctypes.sizeof(authenticated))
+            library.vault_mobile_free(review.review_json)
+        return acknowledged, binding
 
-    def render(lease, response, null=False):
-        source = (ctypes.c_uint8 * len(response)).from_buffer_copy(response)
-        result = library.vault_native_render_response(lease, None if null else source, len(response))
-        try:
-            if result.status == 0:
-                assert result.display.data and 0 < result.display.len <= 96 * 1024
-                return result.status, ctypes.string_at(result.display.data, result.display.len)
-            assert not result.display.data and result.display.len == 0
-            return result.status, b""
-        finally:
-            library.vault_mobile_free(result.display)
-            ctypes.memset(source, 0, ctypes.sizeof(source))
-
+    # The same native round ABI used on both platforms replaces the retired
+    # flat owner. Original-PCZT signature verification is also exercised by the
+    # round ABI Rust tests and the mandatory native signing-UI lane.
+    active, binding = review_round()
     try:
-        binding = native_review()
-        wrong = Binding.from_buffer_copy(binding)
-        wrong.handle.bytes[0] ^= 1
-        rejected = library.vault_native_begin(wrong)
-        assert rejected.status == 2 and bytes(rejected.lease.bytes) == bytes(32)
-        assert call({"op": "review", "handle": bytes(binding.handle.bytes).hex()})["ok"] is True
-        assert call({"op": "reset"}) == {"ok": True}
-        for field in ("request_digest", "review_hash", "effect_hash"):
-            binding = native_review()
-            getattr(binding, field)[0] ^= 1
-            rejected = library.vault_native_begin(binding)
-            assert rejected.status == 3 and bytes(rejected.lease.bytes) == bytes(32)
-            assert call({"op": "review", "handle": bytes(binding.handle.bytes).hex()})["ok"] is False
-
-        binding, lease = native_begin()
-        assert library.vault_native_status(lease) == 0
-        assert library.vault_native_begin(binding).status == 4
-        wrong = Token.from_buffer_copy(lease)
-        wrong.bytes[0] ^= 1
-        assert library.vault_native_status(wrong) == 6
-        assert library.vault_native_abort(wrong, 1) == 6
-        assert finish(wrong) == (6, b"")
-        assert library.vault_native_status(lease) == 0
-        for reason in (0, 4, 0xffffffff):
-            assert library.vault_native_abort(lease, reason) == 1
-            assert library.vault_native_status(lease) == 0
-        assert library.vault_native_abort(lease, 1) == 0
-        for reason in (2, 3):
-            _, lease = native_begin()
-            assert library.vault_native_abort(lease, reason) == 0
-            assert finish(lease) == (6, b"")
-
-        for length, null in ((32, False), (64, False), (79, False), (81, False), (80, True), (0, True)):
-            _, lease = native_begin()
-            assert finish(lease, length=length, null=null) == (1, b"")
-            assert library.vault_native_status(lease) == 6
-        _, lease = native_begin()
-        assert finish(lease, wrong_account=True) == (3, b"")
-        assert finish(lease) == (6, b"")
-
-        binding, lease = native_begin()
-        status, response = finish(lease)
-        assert status == 0
-        response_path = ROOT / "artifacts/mobile-response.cbor"
-        response_path.parent.mkdir(exist_ok=True)
-        response_path.write_bytes(response)
-        assert finish(lease) == (6, b"")
-        assert library.vault_native_begin(binding).status == 2
-        wrong = Token.from_buffer_copy(lease)
-        wrong.bytes[0] ^= 1
-        assert library.vault_native_abort(wrong, 1) == 6
-        pending_scan = library.vault_custody_begin_review_scan()
-        assert pending_scan.status == 4 and not any(pending_scan.handle.bytes)
-        assert render(lease, b"", null=True) == (1, b"")
-        assert render(lease, response, null=True) == (1, b"")
-        assert render(lease, bytes(70 * 1024 + 1)) == (10, b"")
-        assert render(wrong, response) == (6, b"")
-        changed = bytes([response[0] ^ 1]) + response[1:]
-        assert render(lease, changed) == (3, b"")
-        rendered_status, display = render(lease, response)
-        assert rendered_status == 0
-        value = json.loads(display)
-        assert set(value) == {"ok", "kind", "protocolVersion", "requestId", "accountCommitment", "requestDigest", "reviewHash", "effectHash", "frames"}
-        assert value["ok"] is True and value["kind"] == "signingResponse" and value["protocolVersion"] == 1
-        assert value["requestDigest"] == bytes(binding.request_digest).hex()
-        assert value["reviewHash"] == bytes(binding.review_hash).hex()
-        assert value["effectHash"] == bytes(binding.effect_hash).hex()
-        (ROOT / "artifacts/mobile-response-display.json").write_bytes(display)
-        assert render(lease, response) == (6, b"")
-        pending_scan = library.vault_custody_begin_review_scan()
-        assert pending_scan.status == 4 and not any(pending_scan.handle.bytes)
-        assert library.vault_native_abort(lease, 1) == 0
-        _, newer = native_begin()
-        assert library.vault_native_abort(lease, 1) == 6
-        assert finish(lease) == (6, b"")
-        assert library.vault_native_status(newer) == 0
+        wrong = bytearray(binding)
+        wrong[0] ^= 1
+        denied = secret_call(library.vault_round_approve, wrong, active.review)
+        assert denied.status == 3 and not any(denied.lease.bytes)
+        approved = secret_call(library.vault_round_approve, binding, active.review)
+        assert approved.status == 0 and any(approved.lease.bytes)
+        assert library.vault_custody_round_scan_begin().status == 4
+        wrong_lease = Token.from_buffer_copy(approved.lease)
+        wrong_lease.bytes[0] ^= 1
+        assert secret_call(library.vault_custody_round_finish, payload, wrong_lease).status == 6
+        for length in (0, 79, 81):
+            source = (ctypes.c_uint8 * max(80, length)).from_buffer_copy(payload + bytes(max(0, length - 80)))
+            try:
+                assert library.vault_custody_round_finish(approved.lease, source, length).status == 1
+            finally:
+                ctypes.memset(source, 0, len(source))
+        finished = secret_call(library.vault_custody_round_finish, payload, approved.lease)
+        assert finished.status == 0
+        assert secret_call(library.vault_custody_round_finish, payload, approved.lease).status == 6
+        displayed = library.vault_round_redisplay(finished.response)
+        try:
+            assert displayed.status == 0 and displayed.display.data and 0 < displayed.display.len <= CAP
+            metadata = json.loads(ctypes.string_at(displayed.display.data, displayed.display.len))
+            count = metadata["frameCount"]
+            assert 1 <= count <= 32 and metadata["maxSide"] <= 117
+            assert "frames" not in metadata
+        finally:
+            library.vault_mobile_free(displayed.display)
+        for index in range(count):
+            frame = library.vault_round_response_frame(finished.response, index)
+            try:
+                assert frame.status == 0 and frame.index == index and frame.frame_count == count
+                assert 21 <= frame.side <= 117 and frame.side % 4 == 1
+                assert frame.modules.data and frame.modules.len == frame.side ** 2
+                assert set(ctypes.string_at(frame.modules.data, frame.modules.len)) <= {48, 49}
+            finally:
+                library.vault_mobile_free(frame.modules)
+        rejected = library.vault_round_response_frame(finished.response, count)
+        assert rejected.status == 1 and not rejected.modules.data and rejected.modules.len == 0
     finally:
-        assert call({"op":"reset"}) == {"ok":True}
-        assert library.vault_viewing_invalidate() == 0
-        assert library.vault_viewing_status() == 14
-        unavailable = library.vault_custody_begin_review_scan()
-        assert unavailable.status == 14 and bytes(unavailable.handle.bytes) == bytes(32)
+        assert library.vault_round_terminal_cancel(active.terminal_cancel) == 0
+    assert library.vault_viewing_invalidate() == 0
+    assert library.vault_viewing_status() == 14
 
     destination = ROOT / "artifacts/mobile-abi.json"
     destination.parent.mkdir(exist_ok=True)
@@ -757,27 +668,16 @@ def main():
         "librarySha256": hashlib.sha256(Path(library._name).read_bytes()).hexdigest(),
         "networkSetup": {"cold": "mainnet", "selected": "testnet", "requiresRead": 1,
                          "epochBefore": initial_network.epoch, "epochAfter": selected_network.epoch},
-        "scope": "actual host C ABI, native BIP39 vault and one-use signing with public synthetic bytes; no OS authentication, app E2E or device execution",
-        "checks": ["exact frozen native review and three hashes", "64-hex opaque handle",
-                   "immutable repeat review", "duplicate exclusion", "forbidden operations",
-                   "cancel and stale rejection", "bounded response, explicit free",
-                   "fixed native layouts and exact bindings", "terminal denied/unavailable access",
-                   "invalid plaintext pointer/length rejection", "wrong account rejection",
-                   "real canonical response once", "stale lease preserves newer operation",
-                   "24-word checksum/range/length", "draft exclusion and stable challenge",
-                   "bounded backup check, correct third and one-use save",
-                   "exhaustion and stale checks preserve replacement", "canonical real account export",
-                   "payload metadata/entropy/account corruption", "raw seed rejected",
-                   "exact completed-response hash/lease and original deadline",
-                   "one-use bounded QR display, explicit free and retained response owner",
-                   "null/oversized/substituted response rejection without owner reset",
-                   "process viewing unavailable and staged-not-ready rejection",
-                   "prepare plaintext cleared before commit", "cancelled install stale commit",
-                   "viewing invalidation/generation and replacement-owner preservation",
-                   "payload-free vault review scan with no signing authority",
-                   "removed JSON admission rejected without changing the live owner"],
+        "scope": "actual host C ABI, public BIP39 vault, canonical signing-round intake/approval/finish/frames; no OS storage or device execution",
+        "checks": ["retired flat exports absent and JSON commands rejected", "shared reset preserves live round",
+                   "selected network and exact epoch", "24-word checksum/range/length",
+                   "draft exclusion and stable challenge", "bounded backup checks and exhausted draft retirement",
+                   "canonical exact account export", "corrupt protected payload rejected",
+                   "viewing install staged/cancelled/stale boundary", "round foreign/stale intake exclusion",
+                   "camera stop then hidden ACK before review", "round exact binding and one-use finish",
+                   "bounded response metadata and native mutable frames with paired free"],
     }, indent=2) + "\n")
-    print("Mobile C ABI: frozen review, vault-derived scan handles, BIP39 vault and direct native one-use signing passed.")
+    print("Mobile C ABI: BIP39 custody, viewing/network boundaries and canonical round signing passed.")
 
 
 if __name__ == "__main__":

@@ -36,12 +36,18 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   cargo test --locked -p vault-core --features native-vault
   cargo clippy --locked -p vault-mobile --all-targets -- -D warnings
   cargo build --locked -p vault-mobile --target-dir "$task_root/target"
-  python3 scripts/check-mobile-abi.py
-  python3 scripts/check-mobile-address.py
-  python3 scripts/check-mobile-phrase.py
+  mkdir -p "$task_root/artifacts"
+  abi_fixture_run="$(mktemp -d "$task_root/artifacts/mobile-round-abi.XXXXXX")"
+  cargo run --locked -p vault-test-host --bin package_signing_round_app_e2e -- "$abi_fixture_run/fixtures"
+  python3 scripts/check-mobile-abi.py --target-dir "$task_root/target" --round-fixtures "$abi_fixture_run/fixtures"
+  python3 scripts/check-mobile-address.py --target-dir "$task_root/target"
+  python3 scripts/check-mobile-phrase.py --target-dir "$task_root/target"
   python3 scripts/check-mobile-boundary.py
   python3 scripts/check-signer-boundary.py
-  cargo run --locked -p vault-test-host -- verify-vault-response artifacts/mobile-response.cbor
+  # The flat response owner is retired. Preserve original-PCZT verification of
+  # the frozen canonical round response, alongside the live round C ABI above
+  # and the separately required native signing-UI gate.
+  cargo test --locked -p vault-test-host --bin verify_signing_round_app_response
   (
     cd app
     fvm flutter pub get --enforce-lockfile
