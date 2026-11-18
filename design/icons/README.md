@@ -37,3 +37,12 @@ generator merges these into the Dart enum/path table and leaves the shared
 47 iOS/Android templates unchanged. These approved UI additions have no native
 call sites and do not add native resources or runtime dependencies. Duplicate
 shared and Dart-only names are rejected.
+
+
+The 17 Settings-only exports in `dart-only/source/settings_*.svg` come from the
+approved Vizor Wallet icon set. The prefix preserves the shared native glyphs
+with similar names. Their original source bytes are retained; the generator
+normalizes 16-unit and non-square viewBoxes into the 24-unit Dart paint grid
+using proportional xMidYMid centering. Native templates remain unchanged.
+Run `python scripts/test-generate-vault-icons.py` in the converter environment
+to verify square, non-square and offset coordinate normalization.

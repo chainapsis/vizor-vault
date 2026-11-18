@@ -8,6 +8,7 @@ consume the checked-in filled paths, never this tool or an SVG parser.
 from copy import deepcopy
 from pathlib import Path
 import json
+import math
 import re
 import xml.etree.ElementTree as ET
 
@@ -38,8 +39,24 @@ def combine(shapes):
 
 def flatten(source):
     root = ET.fromstring(source.read_bytes())
-    if root.get("viewBox") != "0 0 24 24":
+    view_box = [float(part) for part in root.get("viewBox", "").split()]
+    if (len(view_box) != 4 or not all(math.isfinite(value) for value in view_box)
+            or view_box[2] <= 0 or view_box[3] <= 0):
         raise ValueError(f"Unexpected icon grid: {source}")
+    x, y, width, height = view_box
+    if view_box != [0, 0, 24, 24]:
+        # Preserve the supplied SVG's default xMidYMid meet geometry. Wallet
+        # Settings exports include a 16-unit globe and a non-square brand mark.
+        scale = min(24 / width, 24 / height)
+        group = ET.Element(f"{{{NS}}}g", {
+            "transform": (f"translate({(24 - width * scale) / 2 - x * scale},"
+                          f"{(24 - height * scale) / 2 - y * scale}) scale({scale})"),
+        })
+        for element in list(root):
+            if element.tag != f"{{{NS}}}defs":
+                root.remove(element)
+                group.append(element)
+        root.append(group)
     masks = {node.get("id"): node for node in root.findall(f".//{{{NS}}}mask")}
     layers = []
     for element in root:
