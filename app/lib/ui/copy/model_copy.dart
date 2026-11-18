@@ -14,12 +14,17 @@ import '../../data/review_memo.dart';
 import '../../data/signer_network.dart';
 import '../../data/vault_service.dart';
 import '../vault_problem.dart';
+import 'screen_copy.dart';
 
 /// User-visible copy derived from typed Dart models.
 ///
 /// Models retain validation, wire values, and diagnostic codes. This catalog
 /// turns their typed presentation state into text at the UI boundary.
 abstract final class ModelCopy {
+  // DRAFT: supplied for review on 2026-11-19; user copy approval is pending.
+  static const passcodeScreenCaptureActive =
+      "The passcode pad didn't open because screen recording or mirroring is active. Turn it off, then try again.";
+
   static String accountAvatarLabel(AccountAvatar avatar) =>
       'Profile ${avatar.id}';
   static String appAppearanceLabel(AppAppearance appearance) =>
@@ -112,6 +117,8 @@ abstract final class ModelCopy {
     VaultProblem problem,
   ) => switch (problem.kind) {
     VaultProblemKind.networkMismatch => 'Signing network mismatch',
+    VaultProblemKind.unavailable when problem.isPasscodeCaptureRefusal =>
+      ScreenCopy.enterWalletPasscode,
     VaultProblemKind.unavailable => 'Storage could not be checked',
     VaultProblemKind.missing => 'Protected storage is missing',
     VaultProblemKind.corrupt => "Your wallet data didn't pass its check",
@@ -128,6 +135,8 @@ abstract final class ModelCopy {
     VaultProblem problem,
   ) => switch (problem.kind) {
     VaultProblemKind.networkMismatch => 'The selected network could not be verified. Close and reopen the app, then choose your network in Settings.',
+    VaultProblemKind.unavailable when problem.isPasscodeCaptureRefusal =>
+      passcodeScreenCaptureActive,
     VaultProblemKind.unavailable when problem.requiresRestart =>
       'Close this app completely, then reopen it to check your wallet.',
     VaultProblemKind.unavailable =>

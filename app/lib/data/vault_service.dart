@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 
 import 'native_outcome.dart';
 import 'native_service.dart';
+import 'native_support_diagnostic.dart';
 import 'privacy_events.dart';
 import 'signer_network.dart';
 
@@ -252,6 +253,14 @@ class PlatformVaultService implements VaultService {
     } on NativeFailure {
       rethrow;
     } on PlatformException catch (error) {
+      // This is a PIN presentation refusal, not an inventory/storage outcome.
+      // Keep it scoped to explicit entry; passive observation stays unchanged.
+      if (error.code == 'vault_screen_capture_active') {
+        throw NativeFailure(
+          error.code,
+          diagnostic: NativeSupportDiagnostic.tryParse(error.details),
+        );
+      }
       throw NativeFailureInfo.fromPlatform(error, NativeOperation.inventory);
     } catch (_) {
       throw const NativeFailure('invalid_vault_entry_result');

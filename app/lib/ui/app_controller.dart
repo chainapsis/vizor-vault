@@ -134,7 +134,8 @@ final class _EntryInspectionFailure {
 
   static String _supportCode(String code) =>
       NativeFailureInfo(NativeFailure(code)).terminal ||
-          code == 'vault_inventory_unavailable'
+          code == 'vault_inventory_unavailable' ||
+          code == 'vault_screen_capture_active'
       ? code
       : 'vault_inventory_unavailable';
 

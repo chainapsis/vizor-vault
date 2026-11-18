@@ -2984,6 +2984,49 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertTrue(controller.view.subviews.last?.accessibilityElementsHidden == true)
   }
 
+  func testInitialCaptureRefusalNeverAttemptsWalletAndKeepsChannelCode() {
+    let refused = expectation(description: "initial capture refusal is delivered once")
+    onMain {
+      var attempts = 0
+      var callbacks = 0
+      var presented: IOSWalletPINViewController?
+      let flow = IOSWalletPINAttemptFlow(
+        purpose: .unlock,
+        worker: DispatchQueue(label: "test.capture-refusal.no-wallet-work"),
+        presenter: { controller in
+          presented = controller
+          controller.loadViewIfNeeded()
+          #if targetEnvironment(simulator)
+          let screen = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first?.screen ?? UIScreen.main
+          print("PIN_CAPTURE_OBSERVATION simulator=1 captured=\(screen.isCaptured) appActive=\(UIApplication.shared.applicationState == .active)")
+          #endif
+          controller.testDisplaySafety = { false }
+          controller.viewDidAppear(false)
+        },
+        attempt: { _, _ in
+          attempts += 1
+          XCTFail("A refused pad must never attempt to unlock or use wallet material")
+          throw IOSVaultFailure.storage
+        })
+      flow.start { result in
+        callbacks += 1
+        guard case .failure(let failure) = result else {
+          XCTFail("Capture must refuse the initial pad"); return
+        }
+        XCTAssertEqual(failure, .screenCaptureActive)
+        XCTAssertEqual(failure.channelCode, "vault_screen_capture_active")
+        refused.fulfill()
+      }
+      presented?.testCaptureTraitChanged()
+      presented?.interrupt()
+      XCTAssertEqual(attempts, 0)
+      XCTAssertEqual(callbacks, 1)
+      XCTAssertTrue(presented?.view.subviews.last?.accessibilityElementsHidden == true)
+    }
+    wait(for: [refused], timeout: 1)
+  }
+
   func testPINOwnsStatusBarOverDarkPresenterAndTracksAppearance() {
     let done = expectation(description: "PIN status bar follows its own background")
     onMain {

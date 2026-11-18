@@ -63,6 +63,11 @@ class VaultProblem {
   final RetirementDiagnostic? retirementDiagnostic;
   final CustodyFault? custodyFault;
 
+  bool get isPasscodeCaptureRefusal =>
+      kind == VaultProblemKind.unavailable &&
+      inspectionCode == null &&
+      entryInspectionCode == 'vault_screen_capture_active';
+
   bool get requiresRestart =>
       kind == VaultProblemKind.unavailable &&
       (inspectionCode == VaultInspectionCode.channelStorage ||
