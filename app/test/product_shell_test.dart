@@ -1163,11 +1163,11 @@ void main() {
     await tester.scrollUntilVisible(find.text('View recovery words'), 180);
     expect(find.text('View recovery words'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Version'), 180);
-    expect(find.text('About'), findsNothing);
+    expect(find.text('About'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Settings recovery rows drop leading icons at large text', (
+  testWidgets('Settings recovery rows retain decorative icons at large text', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(320, 740);
@@ -1202,10 +1202,19 @@ void main() {
       VaultSemanticIds.phraseEntry,
     );
     expect(
-      find.descendant(of: row, matching: findVaultIcon(VaultGlyph.key)),
-      findsNothing,
+      find.descendant(of: row, matching: findVaultIcon(VaultGlyph.settingsKey)),
+      findsOneWidget,
     );
-    expect(tester.getSize(row).height, greaterThanOrEqualTo(48));
+    expect(tester.getSize(row).height, greaterThanOrEqualTo(52));
+    expect(
+      tester.getSize(
+        find.descendant(
+          of: row,
+          matching: findVaultIcon(VaultGlyph.settingsKey),
+        ),
+      ),
+      const Size.square(20),
+    );
     final titleRect = tester.getRect(title);
     final chevron = tester.getRect(
       find.descendant(

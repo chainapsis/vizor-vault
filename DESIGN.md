@@ -106,6 +106,49 @@ acknowledges it. Native private surfaces and the opaque privacy cover inherit
 the selected app colors without recreating a private operation. OS credential
 prompts and keyboards remain OS-owned surfaces.
 
+### Settings cards and rows
+
+Settings follows the approved FG-11 pattern, based on the Vizor Wallet mobile
+Settings frame `4494:65997` in Figma file `HJxo289BJD7R6tz0OoGSQu`. Its existing
+row order, actions, enablement and semantic identifiers remain unchanged.
+Account, Appearance, Protection, Wallets, Experimental and About each occupy one
+card, with destructive removal last in its own unheaded card. Every status
+sentence and retry action stays inside its corresponding card. Network failure
+Details for support remains a secondary action without a leading icon.
+
+Cards use the themed ground surface, the existing subtle draft-surface shadow,
+no stroke, 24-point corners, and padding of 18 top, 20 sides and 8 bottom.
+There are 16 points between cards and at the screen sides. The section heading
+is Geist Medium 15/20 in secondary ink and remains a screen-reader heading.
+Rows have a minimum height of 52, growing for text; leading glyphs are 20 with a
+12-point gap. Labels and values are Geist Medium 16/22 in primary ink. Values
+stack left below the label whenever their measured text cannot fit beside it;
+no value is truncated. Decorative 20-point chevrons use muted icon ink. A row
+without a trailing control or chevron reserves no trailing slot. Remove this
+wallet retains the existing destructive plum foreground for its icon and label.
+
+Switch descriptions use secondary ink at the migrated reading size of 16/22.
+At ordinary text the switch target aligns with the top of its label. Above
+150% text the existing full-width-label pattern places the switch below the
+text at the trailing edge, avoiding mid-word labels in a narrow card. The whole
+row remains one semantic toggle; switch target dimensions, value semantics and
+native write/read rules do not change.
+
+The exact wallet SVG exports are compiled through the Dart-only glyph pipeline,
+using a `settings` glyph prefix to preserve the existing shared native artwork:
+Name → scroll; Profile image → user; Network → globe; Theme → theme;
+Protection details → shield_keyhole; Change passcode → lock; Lock wallet →
+log_out; Close QR screens automatically → time; View recovery words → key;
+Open/Close passphrase wallet → incognito; Add another wallet → add_new;
+One-time address verification → eye_closed; Version → vizor; Supported network
+upgrade → sync; Remove this wallet → trash; Check setting again → renew.
+The trailing export is chevron_forward. All leading glyphs are decorative and
+excluded from semantics. Export viewBoxes are normalized with proportional
+centering, without editing their source silhouettes or changing native assets.
+
+The Vault QR Code wallet-start fallback line uses the same 16/22 reading size.
+Its existing month/height/unknown and hidden/Testnet visibility rules remain.
+
 ## Layout and dimensions
 
 **Minimum heights, not fixed heights.** A row, label or button that holds text takes a minimum height, never a fixed one, so larger text grows the control instead of clipping.
@@ -118,7 +161,7 @@ Use spacing4,8,12,16,24,32,48 and64. The reconstructed Vizor task pages use16-po
 
 Floating sheets share the mobile Vizor modal:16-point side margins and a 16-point outer gap from the screen bottom, with the home indicator contained in that gap; when the keyboard is visible, add only its view inset; a card surface with32-point corners, the approved three-layer shadow and subtle white inner edge, and a#14181850% scrim. No drag handle is shown. The floating sheet sizes to its content, capped at screen height minus the original Navigator viewport top safe inset and 72 points (a 47-point top inset gives a 119-point minimum top position), and remains constrained by the available keyboard-safe area. Content insets are32top,24bottom and20sides. The Geist18/26Semibold title reserves40points for the32-point X (20-point glyph), pinned15.5points from the top and20from the right. The X remains fixed while the title and content can scroll together, including when large text and a keyboard leave too little room for a fixed title. A16-point gap precedes the scrolling body; detail groups stay flat without nested cards. Actions sit24points after the content, with56-point primary buttons. The local account-name field uses the approved12-point filled input with a visible focus border; the accessible field name remains available when its visual label sits above it. Name and profile-image editors use the top X for Cancel and keep Save and its pending-dismissal fence; the avatar grid has no duplicate preview. Sheet entry is200ms and exit160ms; reduced motion disables that animation. Dismissal does not grant approval: closing the remaining-request prompt keeps signing, and only its explicit cancel action cancels the remaining requests.
 
-Every screen respects native safe areas. Settings is one screen entered from Home's gear; Welcome has no Settings entry or hidden alternative. Settings includes the Testnet switch for the same wallet. The switch is disabled until a wallet is ready; setup initializes Mainnet only. First Testnet entry uses one device-credential prompt, cached switches use none. Every cold process starts Mainnet. Settings groups follow Account, Appearance, Protection, recovery actions, Experimental and version information, with destructive removal last. Spacing separates unheaded recovery actions without repeating their labels. Edit the account name in the shared bottom sheet. The normal Settings profile row shows its image and chevron without a visible avatar name; keep the acknowledged selection accessible and retain actual failure text. Name and profile-image choices are drafts until Save; Cancel or Back keeps the committed value. The name field uses Account 0 as its placeholder; clearing the draft and saving restores the default without a separate reset button. A committed custom alias appears alone; Account 0 is the fallback when no alias exists. The fifteen bundled profile images share the base wallet across networks; a passphrase wallet uses the default image with selection unavailable. Home and Settings show the acknowledged image, and QR payloads contain no profile metadata. Address checking, account disclosure and removal use the same display name as Home and signing review, using Account 0 for a passphrase wallet without borrowing the base-wallet alias. Recovery-word consent uses its centered warning composition; existing native word ownership and disclosure rules remain unchanged. Migrated Welcome follows the dark Figma lockup/headline composition, retaining status messages above its actions without covering them. Account QR Details uses the common card row with its existing content. Migrated Home shows the actual avatar/name and Settings action in the dark card, its SVG-authored dial as the only **Scan request** target, two action tiles and the selected network line. Home events use the shared one-time floating sheet with their existing priority, strings and actions; no notice section remains between the card and tiles. Access unavailable replaces the dial inside the card. No empty-state or signing-history claim is added. The first-run overlay waits until all pending attention sheets have been acknowledged. A dock reserves body space instead of covering it. Sensitive decisions use one X and a slide, without a consent checkbox. Keep the current controller admission conditions. Screen-lock approval retains the frozen review and replaces the slider with Confirm with your screen lock and the operation-specific approving line; no new credential page is introduced. Preserve the normal-text control footprint. At large text, keep the dock anchored and allow only the height needed for the complete system-scaled pending label, without shrinking or clipping it. At large text, the body may scroll while the action remains reachable. Never shrink body/control text or verified values, clip values or cover native input with the keyboard. Display headings follow the explicit whole-word fitting exception below.
+Every screen respects native safe areas. Settings is one screen entered from Home's gear; Welcome has no Settings entry or hidden alternative. Settings includes the Testnet switch for the same wallet. The switch is disabled until a wallet is ready; setup initializes Mainnet only. First Testnet entry uses one device-credential prompt, cached switches use none. Every cold process starts Mainnet. Settings groups follow Account, Appearance, Protection, Wallets, Experimental and About, with destructive removal last. The titled card pattern and row roles are specified above. Edit the account name in the shared bottom sheet. The normal Settings profile row shows its image and chevron without a visible avatar name; keep the acknowledged selection accessible and retain actual failure text. Name and profile-image choices are drafts until Save; Cancel or Back keeps the committed value. The name field uses Account 0 as its placeholder; clearing the draft and saving restores the default without a separate reset button. A committed custom alias appears alone; Account 0 is the fallback when no alias exists. The fifteen bundled profile images share the base wallet across networks; a passphrase wallet uses the default image with selection unavailable. Home and Settings show the acknowledged image, and QR payloads contain no profile metadata. Address checking, account disclosure and removal use the same display name as Home and signing review, using Account 0 for a passphrase wallet without borrowing the base-wallet alias. Recovery-word consent uses its centered warning composition; existing native word ownership and disclosure rules remain unchanged. Migrated Welcome follows the dark Figma lockup/headline composition, retaining status messages above its actions without covering them. Account QR Details uses the common card row with its existing content. Migrated Home shows the actual avatar/name and Settings action in the dark card, its SVG-authored dial as the only **Scan request** target, two action tiles and the selected network line. Home events use the shared one-time floating sheet with their existing priority, strings and actions; no notice section remains between the card and tiles. Access unavailable replaces the dial inside the card. No empty-state or signing-history claim is added. The first-run overlay waits until all pending attention sheets have been acknowledged. A dock reserves body space instead of covering it. Sensitive decisions use one X and a slide, without a consent checkbox. Keep the current controller admission conditions. Screen-lock approval retains the frozen review and replaces the slider with Confirm with your screen lock and the operation-specific approving line; no new credential page is introduced. Preserve the normal-text control footprint. At large text, keep the dock anchored and allow only the height needed for the complete system-scaled pending label, without shrinking or clipping it. At large text, the body may scroll while the action remains reachable. Never shrink body/control text or verified values, clip values or cover native input with the keyboard. Display headings follow the explicit whole-word fitting exception below.
 
 Protection details is one floating sheet, with no nested device-protection step.
 It shows the current capability report, dedicated-phone and OS-update advice,

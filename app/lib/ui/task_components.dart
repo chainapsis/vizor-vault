@@ -550,6 +550,7 @@ class VaultListRow extends StatelessWidget {
     this.trailing,
     this.semanticsIdentifier,
     this.reviewNavigation = false,
+    this.settingsStyle = false,
   });
   final String label;
   final String? value;
@@ -563,6 +564,7 @@ class VaultListRow extends StatelessWidget {
   final Widget? trailing;
   final String? semanticsIdentifier;
   final bool reviewNavigation;
+  final bool settingsStyle;
 
   /// Retains the action marker while a temporary input fence disables the row.
   final bool? showChevron;
@@ -582,28 +584,32 @@ class VaultListRow extends StatelessWidget {
     builder: (context, inset) => VaultRowPress(
       onTap: onTap,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: VaultSizing.iconTarget),
+        constraints: BoxConstraints(
+          minHeight: settingsStyle ? 52 : VaultSizing.iconTarget,
+        ),
         child: Padding(
           padding: EdgeInsets.symmetric(
             horizontal: inset,
-            vertical: VaultSpacing.sm,
+            vertical: settingsStyle ? 8 : VaultSpacing.sm,
           ),
           child: LayoutBuilder(
             builder: (context, bounds) {
-              final stacked = VaultFactRow.stacks(context, bounds.maxWidth);
               final hasChevron = showChevron ?? (onTap != null);
               final reservesTrailingSlot = trailing != null || hasChevron;
+              final stacked = settingsStyle
+                  ? _settingsValueStacks(context, bounds.maxWidth, hasChevron)
+                  : VaultFactRow.stacks(context, bounds.maxWidth);
               final labelText = Text(
                 label,
                 style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                   color: destructive
                       ? context.plumForeground
-                      : onTap == null && showChevron == false
+                      : !settingsStyle && onTap == null && showChevron == false
                       ? context.secondaryText
                       : Theme.of(context).colorScheme.onSurface,
                   fontSize: reviewNavigation ? 15 : 16,
                   height: reviewNavigation ? 21 / 15 : 22 / 16,
-                  fontWeight: reviewNavigation
+                  fontWeight: reviewNavigation || settingsStyle
                       ? FontWeight.w500
                       : FontWeight.w400,
                 ),
@@ -614,8 +620,12 @@ class VaultListRow extends StatelessWidget {
                   if (leading case final leading?) ...[
                     IconTheme(
                       data: IconThemeData(
-                        size: 18,
-                        color: context.secondaryText,
+                        size: settingsStyle ? 20 : 18,
+                        color: settingsStyle
+                            ? destructive
+                                  ? context.plumForeground
+                                  : Theme.of(context).colorScheme.onSurface
+                            : context.secondaryText,
                       ),
                       child: leading,
                     ),
@@ -644,7 +654,9 @@ class VaultListRow extends StatelessWidget {
                     const SizedBox(width: VaultSpacing.sm),
                     ConstrainedBox(
                       constraints: BoxConstraints(
-                        maxWidth: bounds.maxWidth / 2,
+                        maxWidth: settingsStyle
+                            ? bounds.maxWidth
+                            : bounds.maxWidth / 2,
                       ),
                       child: _value(context, style: _valueStyle(context)),
                     ),
@@ -656,8 +668,17 @@ class VaultListRow extends StatelessWidget {
                   if (reservesTrailingSlot) ...[
                     const SizedBox(width: VaultSpacing.xs),
                     SizedBox(
-                      width: 16,
-                      child: hasChevron ? const _VaultChevron() : null,
+                      width: settingsStyle ? 20 : 16,
+                      child: hasChevron
+                          ? settingsStyle
+                                ? VaultIcon(
+                                    VaultGlyph.settingsChevronForward,
+                                    key: const ValueKey('vault-chevron'),
+                                    size: 20,
+                                    color: context.mutedIcon,
+                                  )
+                                : const _VaultChevron()
+                          : null,
                     ),
                   ],
                 ],
@@ -671,11 +692,39 @@ class VaultListRow extends StatelessWidget {
 
   TextStyle? _valueStyle(BuildContext context) =>
       Theme.of(context).textTheme.bodyMedium?.copyWith(
-        color: context.secondaryText,
-        fontSize: 15,
-        height: 22 / 15,
-        fontWeight: FontWeight.w400,
+        color: settingsStyle
+            ? Theme.of(context).colorScheme.onSurface
+            : context.secondaryText,
+        fontSize: settingsStyle ? 16 : 15,
+        height: settingsStyle ? 22 / 16 : 22 / 15,
+        fontWeight: settingsStyle ? FontWeight.w500 : FontWeight.w400,
       );
+
+  bool _settingsValueStacks(BuildContext context, double width, bool chevron) {
+    if (value == null) return false;
+    double textWidth(String text, TextStyle? style) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        locale: Localizations.maybeLocaleOf(context),
+      )..layout();
+      final result = painter.width;
+      painter.dispose();
+      return result;
+    }
+
+    final labelStyle = Theme.of(context).textTheme.bodyLarge
+        ?.copyWith(fontSize: 16, height: 22 / 16, fontWeight: FontWeight.w500);
+    final occupied =
+        (leading == null ? 0 : 32) +
+        (trailing == null ? 0 : 48) +
+        (chevron ? 28 : 0);
+    return textWidth(label, labelStyle) +
+            12 +
+            textWidth(value!, _valueStyle(context)) >
+        width - occupied;
+  }
 
   Widget _value(
     BuildContext context, {

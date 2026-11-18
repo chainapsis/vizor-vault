@@ -98,7 +98,7 @@ void main() {
         expect(find.text('Recovery backup'), findsNothing);
         expect(find.text('Protected by'), findsNothing);
         await tester.scrollUntilVisible(find.text('Version'), 140);
-        expect(find.text('About'), findsNothing);
+        expect(find.text('About'), findsOneWidget);
         await tester.tap(
           find.bySemanticsIdentifier(VaultSemanticIds.actionBack),
         );

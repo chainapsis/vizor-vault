@@ -152,6 +152,8 @@ abstract final class ShellCopy {
   static const networkSwitch = 'Network switch';
   static const protection = 'Protection';
   static const experimental = 'Experimental';
+  static const wallets = 'Wallets';
+  static const about = 'About';
   static const oneTimeAddressVerification = 'One-time address verification';
   static const oneTimeAddressVerificationDescription =
       'When off, this phone refuses one-time address requests.';

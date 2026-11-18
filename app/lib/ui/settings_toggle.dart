@@ -159,42 +159,138 @@ class VaultToggleTile extends StatelessWidget {
     this.subtitle,
     required this.value,
     required this.onChanged,
+    this.leading,
+    this.settingsStyle = false,
   });
 
   final Widget title;
   final Widget? subtitle;
+  final Widget? leading;
+  final bool settingsStyle;
   final bool value;
   final ValueChanged<bool>? onChanged;
 
   @override
-  Widget build(BuildContext context) => MergeSemantics(
-    child: VaultListPressSurface(
-      builder: (context, inset) => VaultRowPress(
-        onTap: onChanged == null ? null : () => onChanged!(!value),
-        excludeFromSemantics: true,
-        child: ListTile(
-          contentPadding: EdgeInsets.symmetric(horizontal: inset),
-          shape: inset == 0
-              ? null
-              : RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          enabled: onChanged != null,
-          internalAddSemanticForOnTap: false,
-          title: title,
-          subtitle: subtitle,
-          titleTextStyle: Theme.of(context).textTheme.bodyLarge?.copyWith(
-            color: Theme.of(context).colorScheme.onSurface,
-            fontSize: 16,
-            height: 22 / 16,
-            fontWeight: FontWeight.w400,
+  Widget build(BuildContext context) {
+    if (settingsStyle && MediaQuery.textScalerOf(context).scale(16) > 24) {
+      // Keep full words readable when the scaled label and 48-point switch
+      // target cannot share a line. The entire tile remains one control.
+      return MergeSemantics(
+        child: VaultListPressSurface(
+          builder: (context, inset) => VaultRowPress(
+            onTap: onChanged == null ? null : () => onChanged!(!value),
+            excludeFromSemantics: true,
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: inset, vertical: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (leading != null) ...[
+                        ExcludeSemantics(
+                          child: IconTheme(
+                            data: IconThemeData(
+                              size: 20,
+                              color: Theme.of(context).colorScheme.onSurface,
+                            ),
+                            child: leading!,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                      ],
+                      Expanded(
+                        child: DefaultTextStyle.merge(
+                          style: TextStyle(
+                            fontSize: 16,
+                            height: 22 / 16,
+                            fontWeight: FontWeight.w500,
+                            color: Theme.of(context).colorScheme.onSurface,
+                          ),
+                          child: title,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (subtitle != null)
+                    Padding(
+                      padding: EdgeInsetsDirectional.only(
+                        start: leading == null ? 0 : 32,
+                        top: 8,
+                      ),
+                      child: DefaultTextStyle.merge(
+                        style: TextStyle(
+                          fontSize: 16,
+                          height: 22 / 16,
+                          color: context.secondaryText,
+                        ),
+                        child: subtitle!,
+                      ),
+                    ),
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: ExcludeFocus(
+                      child: VaultToggle(value: value, onChanged: onChanged),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-          subtitleTextStyle: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: context.secondaryText),
-          onTap: null,
-          trailing: ExcludeFocus(
-            child: VaultToggle(value: value, onChanged: onChanged),
+        ),
+      );
+    }
+    return MergeSemantics(
+      child: VaultListPressSurface(
+        builder: (context, inset) => VaultRowPress(
+          onTap: onChanged == null ? null : () => onChanged!(!value),
+          excludeFromSemantics: true,
+          child: ListTile(
+            minTileHeight: settingsStyle ? 52 : null,
+            minLeadingWidth: settingsStyle ? 20 : null,
+            horizontalTitleGap: settingsStyle ? 12 : null,
+            isThreeLine: false,
+            titleAlignment: settingsStyle ? ListTileTitleAlignment.top : null,
+            leading: leading == null
+                ? null
+                : ExcludeSemantics(
+                    child: IconTheme(
+                      data: IconThemeData(
+                        size: 20,
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
+                      child: leading!,
+                    ),
+                  ),
+            contentPadding: EdgeInsets.symmetric(horizontal: inset),
+            shape: inset == 0
+                ? null
+                : RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+            enabled: onChanged != null,
+            internalAddSemanticForOnTap: false,
+            title: title,
+            subtitle: subtitle,
+            titleTextStyle: Theme.of(context).textTheme.bodyLarge?.copyWith(
+              color: Theme.of(context).colorScheme.onSurface,
+              fontSize: 16,
+              height: 22 / 16,
+              fontWeight: settingsStyle ? FontWeight.w500 : FontWeight.w400,
+            ),
+            subtitleTextStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: context.secondaryText,
+              fontSize: settingsStyle ? 16 : null,
+              height: settingsStyle ? 22 / 16 : null,
+            ),
+            onTap: null,
+            trailing: ExcludeFocus(
+              child: VaultToggle(value: value, onChanged: onChanged),
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

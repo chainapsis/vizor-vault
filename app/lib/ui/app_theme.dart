@@ -307,6 +307,9 @@ extension AppThemeContext on BuildContext {
   Color get secondaryText => Theme.of(this).brightness == Brightness.dark
       ? AppColors.darkSecondary
       : AppColors.lightSecondary;
+  Color get mutedIcon => Theme.of(this).brightness == Brightness.dark
+      ? AppColors.darkControlOutline
+      : AppColors.lightControlOutline;
   Color get positiveMark => Theme.of(this).colorScheme.tertiary;
 
   /// Positive reading text on the selected theme's ground and card surfaces.

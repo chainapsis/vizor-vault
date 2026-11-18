@@ -152,18 +152,20 @@ class VaultSurface extends StatelessWidget {
     required this.child,
     this.color,
     this.padding = const EdgeInsets.all(VaultSpacing.lg),
+    this.radius = VaultRadii.surface,
     super.key,
   });
   final Widget child;
   final Color? color;
   final EdgeInsetsGeometry padding;
+  final double radius;
 
   @override
   Widget build(BuildContext context) => VaultSheetScope.contains(context)
       ? child
       : Material(
           color: color ?? Theme.of(context).colorScheme.surface,
-          borderRadius: BorderRadius.circular(VaultRadii.surface),
+          borderRadius: BorderRadius.circular(radius),
           child: Builder(
             builder: (cardContext) => VaultCardPressScope(
               cardContext: cardContext,

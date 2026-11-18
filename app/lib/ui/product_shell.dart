@@ -1573,10 +1573,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
         identifier: VaultSemanticIds.settingsOneTimeAddressVerification,
         child: VaultToggleTile(
           key: const ValueKey('one-time-address-verification-switch'),
+          settingsStyle: true,
+          leading: const VaultIcon(VaultGlyph.settingsEyeClosed),
           title: const Text(ShellCopy.oneTimeAddressVerification),
           subtitle: Text(
             ShellCopy.oneTimeAddressVerificationDescription,
-            style: Theme.of(context).textTheme.bodySmall,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              fontSize: 16,
+              height: 22 / 16,
+              color: context.secondaryText,
+            ),
           ),
           value: controller.oneTimeAddressVerification.enabled,
           // An unread value is drawn as off; a tap would write, not check.
@@ -1688,10 +1694,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
         identifier: VaultSemanticIds.settingsQrAutoClose,
         child: VaultToggleTile(
           key: const ValueKey('qr-auto-close-switch'),
+          settingsStyle: true,
+          leading: const VaultIcon(VaultGlyph.settingsTime),
           title: const Text(title),
           subtitle: Text(
             description,
-            style: Theme.of(context).textTheme.bodySmall,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              fontSize: 16,
+              height: 22 / 16,
+              color: context.secondaryText,
+            ),
           ),
           value: value,
           onChanged: onChanged,
@@ -1717,9 +1729,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(title),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      VaultIcon(
+                        VaultGlyph.settingsTime,
+                        size: 20,
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          title,
+                          style: Theme.of(context).textTheme.bodyLarge
+                              ?.copyWith(
+                                fontSize: 16,
+                                height: 22 / 16,
+                                fontWeight: FontWeight.w500,
+                                color: Theme.of(context).colorScheme.onSurface,
+                              ),
+                        ),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 8),
-                  const Text(description),
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(start: 32),
+                    child: Text(
+                      description,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontSize: 16,
+                        height: 22 / 16,
+                        color: context.secondaryText,
+                      ),
+                    ),
+                  ),
                   Align(
                     alignment: Alignment.centerRight,
                     child: VaultToggle(value: value, onChanged: onChanged),
@@ -1797,7 +1841,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     List<Widget> rows, {
     Widget? titleTrailing,
   }) => Padding(
-    padding: const EdgeInsets.only(bottom: 20),
+    padding: const EdgeInsets.only(bottom: 16),
     child: Theme(
       data: Theme.of(context).copyWith(
         textTheme: Theme.of(context).textTheme.copyWith(
@@ -1805,44 +1849,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ?.copyWith(fontSize: 16, height: 22 / 16),
         ),
       ),
-      child: VaultSurface(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (title != null) ...[
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: titleTrailing == null
-                    ? Semantics(
-                        header: true,
-                        child: Text(
-                          title,
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: context.secondaryText),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(24),
+          boxShadow: VaultDraftSurface.shadows,
+        ),
+        child: VaultSurface(
+          radius: 24,
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (title != null) ...[
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        title,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontSize: 15,
+                          height: 20 / 15,
+                          fontWeight: FontWeight.w500,
+                          color: context.secondaryText,
                         ),
-                      )
-                    : Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Semantics(
-                            header: true,
-                            child: Text(
-                              title,
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: context.secondaryText),
-                            ),
-                          ),
-                          titleTrailing,
-                        ],
                       ),
-              ),
-              const SizedBox(height: 4),
+                    ),
+                    ?titleTrailing,
+                  ],
+                ),
+                const SizedBox(height: 6),
+              ],
+              ...rows,
             ],
-            ...rows,
-          ],
+          ),
         ),
       ),
     ),
@@ -1975,6 +2018,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ShellCopy.account,
                 [
                   VaultListRow(
+                    settingsStyle: true,
+                    leading: const VaultIcon(VaultGlyph.settingsScroll),
                     label: ShellCopy.name,
                     semanticsIdentifier: VaultSemanticIds.settingsName,
                     value: visuals.name,
@@ -1990,6 +2035,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   VaultListRow(
                     key: const ValueKey('account-avatar-setting'),
+                    settingsStyle: true,
+                    leading: const VaultIcon(VaultGlyph.settingsUser),
                     label: ShellCopy.profileImage,
                     semanticsIdentifier: VaultSemanticIds.settingsProfileImage,
                     valueLayoutReferences: avatarVisuals.avatarImageOnly
@@ -2015,6 +2062,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   VaultListRow(
                     key: const ValueKey('network-row'),
+                    settingsStyle: true,
+                    leading: const VaultIcon(VaultGlyph.settingsGlobe),
                     label: ShellCopy.network,
                     semanticsIdentifier: VaultSemanticIds.settingsNetwork,
                     value: kSignerNetwork == 'testnet'
@@ -2075,6 +2124,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               if (AppAppearanceScope.maybeOf(context) case final appearance?)
                 _group(context, ShellCopy.appearance, [
                   VaultListRow(
+                    settingsStyle: true,
+                    leading: const VaultIcon(VaultGlyph.settingsTheme),
                     label: ShellCopy.theme,
                     semanticsIdentifier: VaultSemanticIds.settingsTheme,
                     value: appearance.label,
@@ -2090,6 +2141,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _group(context, ShellCopy.protection, [
                 MergeSemantics(
                   child: VaultListRow(
+                    settingsStyle: true,
+                    leading: const VaultIcon(VaultGlyph.settingsShieldKeyhole),
                     label: ShellCopy.protectionDetails,
                     semanticsIdentifier:
                         VaultSemanticIds.settingsProtectionDetails,
@@ -2110,12 +2163,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   // The uncertain-change result copy is awaiting approval.
                   // Keep this dependent entry unavailable until it is resolved.
                   const VaultListRow(
+                    settingsStyle: true,
+                    leading: VaultIcon(VaultGlyph.settingsLock),
                     label: ShellCopy.changePasscode,
                     showChevron: false,
                     semanticsIdentifier:
                         VaultSemanticIds.settingsChangePasscode,
                   ),
                   VaultListRow(
+                    settingsStyle: true,
+                    leading: const VaultIcon(VaultGlyph.settingsLogOut),
                     label: ShellCopy.lockWallet,
                     semanticsIdentifier: VaultSemanticIds.settingsLockWallet,
                     showChevron: false,
@@ -2132,6 +2189,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 if (controller.qrAutoClose.retryRequired)
                   VaultListRow(
+                    settingsStyle: true,
+                    leading: const VaultIcon(VaultGlyph.settingsRenew),
                     label: ShellCopy.checkSettingAgain,
                     semanticsIdentifier: VaultSemanticIds.settingsRecheck,
                     onTap: controller.busy
@@ -2140,8 +2199,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
               ]),
               if (visuals.hasVault) ...[
-                _group(context, null, [
+                _group(context, ShellCopy.wallets, [
                   VaultListRow(
+                    settingsStyle: true,
+                    leading: const VaultIcon(VaultGlyph.settingsKey),
                     label: ShellCopy.viewRecoveryWords,
                     semanticsIdentifier: VaultSemanticIds.phraseEntry,
                     showChevron: visuals.wordsAction,
@@ -2152,6 +2213,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         : null,
                   ),
                   VaultListRow(
+                    settingsStyle: true,
+                    leading: const VaultIcon(VaultGlyph.settingsIncognito),
                     label: visuals.passphraseSelected
                         ? ShellCopy.closePassphraseWallet
                         : ShellCopy.openAPassphraseWallet,
@@ -2170,6 +2233,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         : null,
                   ),
                   VaultListRow(
+                    settingsStyle: true,
+                    leading: const VaultIcon(VaultGlyph.settingsAddNew),
                     label: ShellCopy.addAnotherWallet,
                     semanticsIdentifier: VaultSemanticIds.settingsAddWallet,
                     showChevron: controller.canManageWallet,
@@ -2177,12 +2242,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ? () => unawaited(controller.addWallet())
                         : null,
                   ),
+                  if (controller.passphraseMessage case final message?)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: Text(AppCopy.message(message)),
+                    ),
                 ]),
-                if (controller.passphraseMessage case final message?)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: Text(AppCopy.message(message)),
-                  ),
               ],
               _group(context, ShellCopy.experimental, [
                 _oneTimeAddressVerificationSetting(context),
@@ -2199,6 +2264,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     key: const ValueKey(
                       'one-time-address-verification-recheck',
                     ),
+                    settingsStyle: true,
+                    leading: const VaultIcon(VaultGlyph.settingsRenew),
                     label: ShellCopy.checkSettingAgain,
                     onTap: controller.busy
                         ? null
@@ -2207,18 +2274,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                   ),
               ]),
-              _group(context, null, [
+              _group(context, ShellCopy.about, [
                 FutureBuilder<AppVersionMetadata?>(
                   future: _version,
                   builder: (context, snapshot) => Column(
                     children: [
                       VaultListRow(
+                        settingsStyle: true,
+                        leading: const VaultIcon(VaultGlyph.settingsVizor),
                         label: ShellCopy.version,
                         value: snapshot.connectionState == ConnectionState.done
                             ? snapshot.data?.label ?? ShellCopy.unavailable
                             : ShellCopy.loading,
                       ),
                       VaultListRow(
+                        settingsStyle: true,
+                        leading: const VaultIcon(VaultGlyph.settingsSync),
                         label: ScreenCopy.supportedNetworkUpgrade,
                         value: snapshot.connectionState == ConnectionState.done
                             ? snapshot.data?.supportedNetworkUpgrade ??
@@ -2232,6 +2303,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               if (visuals.retirementVisible)
                 _group(context, null, [
                   VaultListRow(
+                    settingsStyle: true,
+                    leading: const VaultIcon(VaultGlyph.settingsTrash),
                     label: ShellCopy.removeThisWallet,
                     semanticsIdentifier: VaultSemanticIds.retirementEntry,
                     destructive: true,
