@@ -794,8 +794,8 @@ class _WalletStartLine extends StatelessWidget {
                 summary,
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontSize: 14,
-                  height: 20 / 14,
+                  fontSize: 16,
+                  height: 22 / 16,
                   color: context.secondaryText,
                 ),
               ),
@@ -811,8 +811,8 @@ class _WalletStartLine extends StatelessWidget {
             ScreenCopy.sharedWalletStartHeight(height!),
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              fontSize: 14,
-              height: 20 / 14,
+              fontSize: 16,
+              height: 22 / 16,
               color: context.secondaryText,
             ),
           ),

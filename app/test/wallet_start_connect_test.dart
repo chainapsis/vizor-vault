@@ -250,6 +250,9 @@ void main() {
             findsOneWidget,
           );
           expect(find.text(summary), findsOneWidget);
+          final startLine = tester.widget<Text>(find.text(summary));
+          expect(startLine.style!.fontSize, 16);
+          expect(startLine.style!.height, 22 / 16);
         }
         expect(find.text(ScreenCopy.accountQrAccessCaution), findsOneWidget);
         expect(find.textContaining('Shared as block'), findsNothing);
@@ -260,6 +263,19 @@ void main() {
           viewport: viewport,
           primaryControls: const ['Done'],
         );
+        if (month == null && viewport.textScale > 1) {
+          await tester.ensureVisible(
+            find.byKey(const ValueKey('account-wallet-start')),
+          );
+          await tester.pumpAndSettle();
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'wallet-start-qr-line-$kind',
+            viewport: viewport,
+            primaryControls: const ['Done'],
+          );
+        }
         await tester.pumpWidget(const SizedBox.shrink());
       });
     }
