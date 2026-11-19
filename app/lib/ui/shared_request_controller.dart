@@ -1385,6 +1385,16 @@ final class SharedRequestController extends ChangeNotifier {
         Error.throwWithStackTrace(failure, stackTrace);
       }
       final pending = (outcome as _FinishCompleted).response;
+      final replyDeadline = switch (pending.lifetime) {
+        TimedQrLifetime(:final remaining) => _now() + remaining,
+        _ => null,
+      };
+      final responseDeadline =
+          replyDeadline != null &&
+              reviewDeadline != null &&
+              reviewDeadline < replyDeadline
+          ? reviewDeadline
+          : replyDeadline;
       if (current.cleanup != null) {
         _markUnconfirmedResponse(current);
         return;
@@ -1411,11 +1421,19 @@ final class SharedRequestController extends ChangeNotifier {
           )) {
         throw const NativeFailure('invalid_shared_spend_response');
       }
+      if (responseDeadline != null && _now() >= responseDeadline) {
+        // The native review has already become a response. Retire that owner
+        // directly without publishing a display or cancelling the old review.
+        current.roundBinding = null;
+        await close(message: expiredMessage);
+        return;
+      }
       _publishResponse(
         current,
         pending,
         generation: generation,
         operationId: operationId,
+        deadline: responseDeadline,
       );
     } catch (failure) {
       _recordProtectedReadReturn(current, failure: failure);
@@ -1634,11 +1652,13 @@ final class SharedRequestController extends ChangeNotifier {
     }
     _signedResponseExpired =
         !terminal &&
-        phase == RequestPhase.responded &&
-        _response != null &&
-        _budgetLifetime is TimedQrLifetime &&
-        remainingMs == 0 &&
-        message == expiredMessage;
+        message == expiredMessage &&
+        ((phase == RequestPhase.responded &&
+                _response != null &&
+                _budgetLifetime is TimedQrLifetime &&
+                remainingMs == 0) ||
+            (phase == RequestPhase.authorizing &&
+                current?.finishResult?.lifetime is TimedQrLifetime));
     if (phase == RequestPhase.responded ||
         _response != null ||
         current?.finishResult != null) {
