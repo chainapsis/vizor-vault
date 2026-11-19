@@ -78,7 +78,7 @@ class SpendReviewDetails extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(label, style: Theme.of(context).textTheme.labelMedium),
+        Text(label, style: Theme.of(context).textTheme.titleMedium),
         VaultChunkedValue(
           value.map((b) => b.toRadixString(16).padLeft(2, '0')).join(),
         ),
@@ -338,8 +338,8 @@ class _SingleSendLowerDetails extends StatelessWidget {
                 ScreenCopy.hashesAndMemoBytes,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: Theme.of(context).colorScheme.onSurface,
-                  fontSize: 15,
-                  height: 22 / 15,
+                  fontSize: 16,
+                  height: 22 / 16,
                   fontWeight: FontWeight.w500,
                 ),
               ),
@@ -449,8 +449,8 @@ class _SingleSendRow extends StatelessWidget {
           color: strong
               ? Theme.of(context).colorScheme.onSurface
               : context.secondaryText,
-          fontSize: 15,
-          height: 22 / 15,
+          fontSize: 16,
+          height: 22 / 16,
           fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
         ),
       );
@@ -498,8 +498,8 @@ class _SingleSendPoolLabel extends StatelessWidget {
       label,
       style: Theme.of(context).textTheme.bodySmall?.copyWith(
         color: context.secondaryText,
-        fontSize: 13,
-        height: 18 / 13,
+        fontSize: 16,
+        height: 18 / 16,
       ),
     ),
   );
@@ -516,8 +516,8 @@ class _SingleSendNote extends StatelessWidget {
       text,
       style: Theme.of(context).textTheme.bodySmall?.copyWith(
         color: context.secondaryText,
-        fontSize: 13,
-        height: 19 / 13,
+        fontSize: 16,
+        height: 19 / 16,
       ),
     ),
   );
@@ -655,8 +655,8 @@ class _SingleSendOutputRow extends StatelessWidget {
               pool,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: context.secondaryText,
-                fontSize: 13,
-                height: 19 / 13,
+                fontSize: 16,
+                height: 19 / 16,
               ),
             ),
           ),
@@ -667,8 +667,8 @@ class _SingleSendOutputRow extends StatelessWidget {
             output.ownershipNote!,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: context.secondaryText,
-              fontSize: 13,
-              height: 19 / 13,
+              fontSize: 16,
+              height: 19 / 16,
             ),
           ),
         if (output.address case final address?
@@ -698,8 +698,8 @@ class _SingleSendOutputRow extends StatelessWidget {
               textAlign: TextAlign.start,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                 color: context.secondaryText,
-                fontSize: 15,
-                height: 22 / 15,
+                fontSize: 16,
+                height: 22 / 16,
               ),
             ),
           ),
@@ -726,8 +726,8 @@ class _OpaqueZeroOutputBlock extends StatelessWidget {
             ScreenCopy.zeroValueShieldedOutput,
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
               color: Theme.of(context).colorScheme.onSurface,
-              fontSize: 15,
-              height: 21 / 15,
+              fontSize: 16,
+              height: 21 / 16,
               fontWeight: FontWeight.w500,
             ),
           ),
@@ -736,8 +736,8 @@ class _OpaqueZeroOutputBlock extends StatelessWidget {
             ScreenCopy.opaqueZeroOutputDetail,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: context.secondaryText,
-              fontSize: 13,
-              height: 19 / 13,
+              fontSize: 16,
+              height: 19 / 16,
             ),
           ),
           const SizedBox(height: 6),
@@ -945,8 +945,8 @@ class SpendReviewSummary extends StatelessWidget {
           textAlign: TextAlign.end,
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
             color: Theme.of(context).colorScheme.onSurface,
-            fontSize: 15,
-            height: 22 / 15,
+            fontSize: 16,
+            height: 22 / 16,
           ),
         ),
       );
@@ -1081,8 +1081,8 @@ class SpendRecipientSummary extends StatelessWidget {
                     title,
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       color: Theme.of(context).colorScheme.onSurface,
-                      fontSize: 15,
-                      height: 20 / 15,
+                      fontSize: 16,
+                      height: 20 / 16,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
@@ -1091,7 +1091,7 @@ class SpendRecipientSummary extends StatelessWidget {
                     Text(
                       body,
                       style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(fontSize: 13, height: 19 / 13),
+                          ?.copyWith(fontSize: 16, height: 19 / 16),
                     ),
                   ],
                 ],
@@ -1121,8 +1121,8 @@ class SpendRecipientSummary extends StatelessWidget {
             textAlign: TextAlign.start,
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
               color: context.secondaryText,
-              fontSize: 15,
-              height: 22 / 15,
+              fontSize: 16,
+              height: 22 / 16,
             ),
           ),
         ),

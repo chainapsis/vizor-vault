@@ -21,6 +21,11 @@ AppBar vaultAppBar(
   final style = VaultType.topBar.copyWith(
     color: Theme.of(context).colorScheme.onSurface,
   );
+  final titleWidth = (width - 136).clamp(0.0, width);
+  final scaler = title is Text
+      ? title.textScaler ?? MediaQuery.textScalerOf(context)
+      : MediaQuery.textScalerOf(context);
+  final titleHeight = scaler.scale(26);
   final headerTitle = title is Text && title.data != null
       ? Text(
           title.data!,
@@ -30,29 +35,38 @@ AppBar vaultAppBar(
           textAlign: TextAlign.center,
           textDirection: title.textDirection,
           locale: title.locale,
-          softWrap: false,
-          overflow: TextOverflow.ellipsis,
-          maxLines: 1,
+          softWrap: true,
+          overflow: TextOverflow.visible,
           textScaler: title.textScaler,
           semanticsLabel: title.semanticsLabel,
           semanticsIdentifier: title.semanticsIdentifier,
           textHeightBehavior: title.textHeightBehavior,
         )
       : title;
+  var contentHeight = titleHeight;
+  if (headerTitle is Text && headerTitle.data != null && titleWidth > 0) {
+    final measuredStyle = MediaQuery.boldTextOf(context)
+        ? headerTitle.style?.merge(const TextStyle(fontWeight: FontWeight.bold))
+        : headerTitle.style;
+    final painter = TextPainter(
+      text: TextSpan(text: headerTitle.data, style: measuredStyle),
+      textDirection: headerTitle.textDirection ?? Directionality.of(context),
+      textScaler: scaler,
+      textHeightBehavior: headerTitle.textHeightBehavior,
+      strutStyle: headerTitle.strutStyle,
+      locale: headerTitle.locale ?? Localizations.maybeLocaleOf(context),
+    )..layout(maxWidth: titleWidth);
+    contentHeight = painter.height;
+    painter.dispose();
+  }
   return AppBar(
     automaticallyImplyLeading: false,
     centerTitle: true,
     titleSpacing: 0,
     titleTextStyle: style,
     title: ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: (width - 136).clamp(0, width)),
-      child: DefaultTextStyle.merge(
-        style: style,
-        softWrap: false,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        child: headerTitle,
-      ),
+      constraints: BoxConstraints(maxWidth: titleWidth),
+      child: DefaultTextStyle.merge(style: style, child: headerTitle),
     ),
     leadingWidth: 68,
     leading: leading == null
@@ -72,10 +86,7 @@ AppBar vaultAppBar(
         : leading != null
         ? const [SizedBox(width: 68)]
         : null,
-    toolbarHeight: (MediaQuery.textScalerOf(context).scale(26) + 24).clamp(
-      74.0,
-      double.infinity,
-    ),
+    toolbarHeight: (contentHeight + 24).clamp(74.0, double.infinity),
   );
 }
 
@@ -163,13 +174,19 @@ class VaultSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) => VaultSheetScope.contains(context)
       ? child
-      : Material(
-          color: color ?? Theme.of(context).colorScheme.surface,
-          borderRadius: BorderRadius.circular(radius),
-          child: Builder(
-            builder: (cardContext) => VaultCardPressScope(
-              cardContext: cardContext,
-              child: Padding(padding: padding, child: child),
+      : DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(radius),
+            boxShadow: VaultDraftSurface.shadows,
+          ),
+          child: Material(
+            color: color ?? Theme.of(context).colorScheme.surface,
+            borderRadius: BorderRadius.circular(radius),
+            child: Builder(
+              builder: (cardContext) => VaultCardPressScope(
+                cardContext: cardContext,
+                child: Padding(padding: padding, child: child),
+              ),
             ),
           ),
         );
@@ -361,8 +378,8 @@ class VaultFactRow extends StatelessWidget {
                 valueStyle ??
                 Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: context.secondaryText,
-                  fontSize: 15,
-                  height: 22 / 15,
+                  fontSize: 16,
+                  height: 22 / 16,
                 ),
           );
       final row = MergeSemantics(
@@ -418,12 +435,10 @@ class VaultRequestFactRow extends StatelessWidget {
       final stacked = VaultFactRow.stacks(context, bounds.maxWidth);
       final labelWidget = Text(
         _keepAccountOrdinalTogether(label),
-        maxLines: 1,
-        softWrap: false,
         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
           color: context.secondaryText,
-          fontSize: 15,
-          height: 21 / 15,
+          fontSize: 16,
+          height: 21 / 16,
           fontWeight: FontWeight.w400,
         ),
       );
@@ -432,8 +447,8 @@ class VaultRequestFactRow extends StatelessWidget {
         textAlign: stacked ? TextAlign.start : TextAlign.end,
         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
           color: Theme.of(context).colorScheme.onSurface,
-          fontSize: 15,
-          height: 21 / 15,
+          fontSize: 16,
+          height: 21 / 16,
           fontWeight: valueFontWeight,
         ),
       );
@@ -450,7 +465,7 @@ class VaultRequestFactRow extends StatelessWidget {
             : Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  labelWidget,
+                  Flexible(child: labelWidget),
                   const SizedBox(width: VaultSpacing.md),
                   Expanded(child: valueWidget),
                 ],
@@ -507,8 +522,8 @@ class VaultCautionCard extends StatelessWidget {
                   text,
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: foreground,
-                    fontSize: 15,
-                    height: 21 / 15,
+                    fontSize: 16,
+                    height: 21 / 16,
                     fontWeight: FontWeight.w500,
                   ),
                 ),

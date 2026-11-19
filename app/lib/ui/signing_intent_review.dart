@@ -278,8 +278,8 @@ class SigningIntentReview extends StatelessWidget {
                                 uniformDenomination: true,
                                 eyebrowStyle: text.bodySmall?.copyWith(
                                   color: context.secondaryText,
-                                  fontSize: 14,
-                                  height: 20 / 14,
+                                  fontSize: 16,
+                                  height: 20 / 16,
                                 ),
                               ),
                             const SizedBox(height: 2),
@@ -305,12 +305,10 @@ class SigningIntentReview extends StatelessWidget {
                                         ],
                                       ),
                                       key: const ValueKey('intent-from-alias'),
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
                                       style: text.bodySmall?.copyWith(
                                         color: context.secondaryText,
-                                        fontSize: 14,
-                                        height: 20 / 14,
+                                        fontSize: 16,
+                                        height: 20 / 16,
                                       ),
                                     ),
                                     if ((round?.network ??
@@ -321,8 +319,8 @@ class SigningIntentReview extends StatelessWidget {
                                         ' · ${ScreenCopy.zcashTestnet}',
                                         style: text.bodySmall?.copyWith(
                                           color: context.secondaryText,
-                                          fontSize: 14,
-                                          height: 20 / 14,
+                                          fontSize: 16,
+                                          height: 20 / 16,
                                         ),
                                       ),
                                   ],
@@ -339,7 +337,7 @@ class SigningIntentReview extends StatelessWidget {
                                 ScreenCopy.transactionCount(
                                   batch?.items.length ?? round!.members.length,
                                 ),
-                                style: text.bodySmall,
+                                style: text.bodyLarge,
                               ),
                           ],
                         ),
@@ -384,8 +382,8 @@ class SigningIntentReview extends StatelessWidget {
                   ScreenCopy.toRecipientCount(recipients.length),
                   style: text.bodyMedium?.copyWith(
                     color: heading,
-                    fontSize: 15,
-                    height: 21 / 15,
+                    fontSize: 16,
+                    height: 21 / 16,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
@@ -468,8 +466,8 @@ class SigningIntentReview extends StatelessWidget {
                               : ScreenCopy.intentTo(recipient.type),
                           style: text.bodySmall?.copyWith(
                             color: context.secondaryText,
-                            fontSize: 13,
-                            height: 18 / 13,
+                            fontSize: 16,
+                            height: 18 / 16,
                           ),
                         ),
                       ),
@@ -491,7 +489,7 @@ class SigningIntentReview extends StatelessWidget {
                       if (recipient.owned)
                         Text(
                           ScreenCopy.verifiedThisAccount,
-                          style: text.bodySmall,
+                          style: text.bodyLarge,
                         ),
                     ],
                   ),
@@ -520,8 +518,8 @@ class SigningIntentReview extends StatelessWidget {
                       ScreenCopy.noFundsSent,
                       style: text.bodyMedium?.copyWith(
                         color: heading,
-                        fontSize: 15,
-                        height: 21 / 15,
+                        fontSize: 16,
+                        height: 21 / 16,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
@@ -539,8 +537,8 @@ class SigningIntentReview extends StatelessWidget {
               privacy,
               style: text.bodySmall?.copyWith(
                 color: context.secondaryText,
-                fontSize: 13,
-                height: 18 / 13,
+                fontSize: 16,
+                height: 18 / 16,
               ),
             ),
           ),
@@ -608,7 +606,7 @@ class SigningIntentReview extends StatelessWidget {
           const SizedBox(height: 12),
           Text(
             ScreenCopy.snapshotAndRoundProvenance,
-            style: text.bodySmall?.copyWith(color: context.secondaryText),
+            style: text.bodyLarge?.copyWith(color: context.secondaryText),
           ),
         ],
         const SizedBox(height: 16),
@@ -829,7 +827,7 @@ class IntentSummaryRow extends StatelessWidget {
             label: label,
             summaryRow: true,
             style: DefaultTextStyle.of(context).style
-                .copyWith(fontSize: 15, height: 22 / 15),
+                .copyWith(fontSize: 16, height: 22 / 16),
             shortContent: row,
           )
         : row;

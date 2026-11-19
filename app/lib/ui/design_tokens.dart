@@ -154,3 +154,11 @@ abstract final class VaultMotion {
         View.of(context).platformDispatcher.accessibilityFeatures.reduceMotion;
   }
 }
+
+abstract final class VaultDraftSurface {
+  static const shadows = [
+    BoxShadow(color: Color(0x0D141818), blurRadius: 1),
+    BoxShadow(color: Color(0x0D141818), offset: Offset(0, 2), blurRadius: 4),
+    BoxShadow(color: Color(0x0D141818), offset: Offset(0, 1), blurRadius: 2),
+  ];
+}

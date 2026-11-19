@@ -445,17 +445,17 @@ void main() {
     final detailsValue = tester.widget<Text>(find.text('Secure chip'));
     expect(account.style!.fontSize, 16);
     expect(account.style!.color, AppColors.lightHeading);
-    expect(accountValue.style!.fontSize, 15);
+    expect(accountValue.style!.fontSize, 16);
     expect(accountValue.style!.fontWeight, FontWeight.w400);
     expect(accountValue.style!.color, AppColors.lightSecondary);
     expect(details.style!.fontSize, 16);
     expect(details.style!.fontWeight, FontWeight.w400);
     expect(details.style!.color, AppColors.lightHeading);
-    expect(detailsValue.style!.fontSize, 15);
+    expect(detailsValue.style!.fontSize, 16);
     expect(detailsValue.style!.color, AppColors.lightSecondary);
     final transaction = tester.widget<Text>(find.text('Transaction details'));
-    expect(transaction.style!.fontSize, 15);
-    expect(transaction.style!.height, 21 / 15);
+    expect(transaction.style!.fontSize, 16);
+    expect(transaction.style!.height, 22 / 16);
     expect(transaction.style!.fontWeight, FontWeight.w500);
     expect(
       tester.getSize(find.byKey(const ValueKey('vault-chevron')).first),
@@ -512,8 +512,8 @@ void main() {
         dark ? const Color(0xFFE6C48F) : const Color(0xFF6B4A1F),
       );
       final caution = tester.widget<Text>(find.text('Keep this offline.'));
-      expect(caution.style!.fontSize, 15);
-      expect(caution.style!.height, 21 / 15);
+      expect(caution.style!.fontSize, 16);
+      expect(caution.style!.height, 21 / 16);
       expect(caution.style!.fontWeight, FontWeight.w500);
       expect(
         caution.style!.color,
@@ -523,15 +523,15 @@ void main() {
       final valueFinder = find.text('Account\u00a00');
       final label = tester.widget<Text>(labelFinder);
       final value = tester.widget<Text>(valueFinder);
-      expect(label.maxLines, 1);
-      expect(label.softWrap, isFalse);
-      expect(label.style!.fontSize, 15);
+      expect(label.maxLines, isNull);
+      expect(label.softWrap, isNot(isFalse));
+      expect(label.style!.fontSize, 16);
       expect(label.style!.fontWeight, FontWeight.w400);
       expect(
         label.style!.color,
         dark ? AppColors.darkSecondary : AppColors.lightSecondary,
       );
-      expect(value.style!.fontSize, 15);
+      expect(value.style!.fontSize, 16);
       expect(value.style!.fontWeight, FontWeight.w500);
       expect(
         value.style!.color,

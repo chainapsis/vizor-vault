@@ -607,8 +607,8 @@ class VaultListRow extends StatelessWidget {
                       : !settingsStyle && onTap == null && showChevron == false
                       ? context.secondaryText
                       : Theme.of(context).colorScheme.onSurface,
-                  fontSize: reviewNavigation ? 15 : 16,
-                  height: reviewNavigation ? 21 / 15 : 22 / 16,
+                  fontSize: 16,
+                  height: 22 / 16,
                   fontWeight: reviewNavigation || settingsStyle
                       ? FontWeight.w500
                       : FontWeight.w400,
@@ -695,8 +695,8 @@ class VaultListRow extends StatelessWidget {
         color: settingsStyle
             ? Theme.of(context).colorScheme.onSurface
             : context.secondaryText,
-        fontSize: settingsStyle ? 16 : 15,
-        height: settingsStyle ? 22 / 16 : 22 / 15,
+        fontSize: 16,
+        height: 22 / 16,
         fontWeight: settingsStyle ? FontWeight.w500 : FontWeight.w400,
       );
 

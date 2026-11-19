@@ -213,7 +213,7 @@ class _VotingRoundReviewBody extends StatelessWidget {
         child: Text(
           ScreenCopy.snapshotFromWallet,
           style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(fontSize: 13, height: 19 / 13),
+              ?.copyWith(fontSize: 16, height: 19 / 16),
         ),
       ),
       ReviewSheetSection(
@@ -319,8 +319,8 @@ Widget _sheetText(String label, String value) => ReviewSheetSummaryRow(
       textAlign: TextAlign.end,
       style: TextStyle(
         color: Theme.of(context).colorScheme.onSurface,
-        fontSize: 15,
-        height: 22 / 15,
+        fontSize: 16,
+        height: 22 / 16,
       ),
     ),
   ),

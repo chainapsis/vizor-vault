@@ -1628,8 +1628,8 @@ void main() {
           );
           for (final item in [position, linked]) {
             final style = tester.widget<Text>(item).style!;
-            expect(style.fontSize, 14);
-            expect(style.height, 21 / 14);
+            expect(style.fontSize, 16);
+            expect(style.height, 21 / 16);
             expect(style.color, tester.element(item).secondaryText);
           }
           expect(find.text(ScreenCopy.zcashTestnet), findsNothing);
@@ -3366,7 +3366,7 @@ void main() {
       (technicalSection, ScreenCopy.technicalDetails),
     ]) {
       final style = sectionHeading(section, label).style!;
-      expect(style.fontSize, 13);
+      expect(style.fontSize, 16);
       expect(style.fontWeight, FontWeight.w600);
       expect(style.letterSpacing, .2);
       expect(style.color, AppColors.lightHeading);
@@ -3378,7 +3378,7 @@ void main() {
         matching: find.text(ScreenCopy.networkFee),
       ),
     );
-    expect(feeLabel.style!.fontSize, 15);
+    expect(feeLabel.style!.fontSize, 16);
     expect(feeLabel.style!.fontWeight, FontWeight.w400);
     expect(feeLabel.style!.color, AppColors.lightSecondary);
     final feeValue = tester.widget<VaultAmountText>(
@@ -3400,7 +3400,7 @@ void main() {
     final netLabel = tester.widget<Text>(
       find.descendant(of: netRow, matching: find.text(ScreenCopy.net)),
     );
-    expect(netLabel.style!.fontSize, 15);
+    expect(netLabel.style!.fontSize, 16);
     expect(netLabel.style!.fontWeight, FontWeight.w500);
     expect(netLabel.style!.color, AppColors.lightHeading);
     expect(tester.getSize(netRow).height, greaterThanOrEqualTo(48));
@@ -3420,8 +3420,8 @@ void main() {
       lessThan(tester.getTopLeft(chainNote).dy),
     );
     final chainNoteStyle = tester.widget<Text>(chainNote).style!;
-    expect(chainNoteStyle.fontSize, 13);
-    expect(chainNoteStyle.height, 19 / 13);
+    expect(chainNoteStyle.fontSize, 16);
+    expect(chainNoteStyle.height, 19 / 16);
     expect(chainNoteStyle.color, AppColors.lightSecondary);
 
     Finder dividedRows(Finder section) => find.descendant(

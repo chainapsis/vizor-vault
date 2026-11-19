@@ -44,7 +44,7 @@ class NetworkFeeWarning extends StatelessWidget {
           Expanded(
             child: Text(
               ScreenCopy.feeAboveStandardWarning,
-              style: Theme.of(context).textTheme.bodySmall,
+              style: Theme.of(context).textTheme.bodyLarge,
             ),
           ),
         ],
@@ -76,7 +76,7 @@ class ChangeIndexUnusualWarning extends StatelessWidget {
           Expanded(
             child: Text(
               ScreenCopy.changeIndexUnusualWarning,
-              style: Theme.of(context).textTheme.bodySmall
+              style: Theme.of(context).textTheme.bodyLarge
                   ?.copyWith(color: context.secondaryText),
             ),
           ),
@@ -334,9 +334,7 @@ class ReviewRoute extends StatelessWidget {
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: context.groupedSurface,
-              border: Border.all(
-                color: public ? color : Theme.of(context).dividerColor,
-              ),
+              boxShadow: VaultDraftSurface.shadows,
             ),
             child: VaultIcon(icon, size: 18, color: color),
           );
@@ -606,12 +604,12 @@ class ReviewValueBar extends StatelessWidget {
                     Expanded(
                       child: Text(
                         s.label,
-                        style: Theme.of(context).textTheme.bodySmall,
+                        style: Theme.of(context).textTheme.bodyLarge,
                       ),
                     ),
                   ],
                 ),
-                labelStyle: Theme.of(context).textTheme.bodySmall,
+                labelStyle: Theme.of(context).textTheme.bodyLarge,
                 valueChild: VaultAmountText(s.amount, style: VaultType.value),
               ),
             ),
@@ -664,7 +662,7 @@ class ReviewResultBox extends StatelessWidget {
         ),
         if (message case final message?) ...[
           const SizedBox(height: 4),
-          Text(message, style: Theme.of(context).textTheme.bodySmall),
+          Text(message, style: Theme.of(context).textTheme.bodyLarge),
         ],
       ],
     ),

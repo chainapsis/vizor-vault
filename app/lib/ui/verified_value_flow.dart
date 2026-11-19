@@ -551,8 +551,8 @@ class VerifiedRecipient extends StatelessWidget {
                         ?output.poolLabel,
                       ].join(' · '),
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontSize: 14,
-                        height: 20 / 14,
+                        fontSize: 16,
+                        height: 20 / 16,
                         color: context.secondaryText,
                       ),
                     ),
@@ -616,7 +616,7 @@ class VerifiedRecipient extends StatelessWidget {
               ),
             if (output.ownershipNote case final note?) ...[
               const SizedBox(height: 6),
-              Text(note, style: Theme.of(context).textTheme.bodySmall),
+              Text(note, style: Theme.of(context).textTheme.bodyLarge),
             ],
             if (output.memo case final memo?) ...[
               const Padding(
@@ -626,13 +626,13 @@ class VerifiedRecipient extends StatelessWidget {
               reviewMemoDisclosure(
                 text: memo.displayText,
                 style: Theme.of(context).textTheme.bodyMedium!
-                    .copyWith(fontSize: 15, height: 22 / 15),
+                    .copyWith(fontSize: 16, height: 22 / 16),
                 shortContent: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
                       ScreenCopy.memo,
-                      style: Theme.of(context).textTheme.bodySmall,
+                      style: Theme.of(context).textTheme.bodyLarge,
                     ),
                     const SizedBox(height: 2),
                     Semantics(
@@ -643,7 +643,7 @@ class VerifiedRecipient extends StatelessWidget {
                         semanticsLabel: memo.displayText,
                         textDirection: TextDirection.ltr,
                         style: Theme.of(context).textTheme.bodyMedium
-                            ?.copyWith(fontSize: 15),
+                            ?.copyWith(fontSize: 16, height: 22 / 16),
                       ),
                     ),
                   ],
@@ -675,7 +675,7 @@ class VerifiedRecipient extends StatelessWidget {
               count == 1
                   ? ScreenCopy.toRecipient
                   : ScreenCopy.recipientOf(index + 1, count),
-              style: Theme.of(context).textTheme.labelMedium,
+              style: Theme.of(context).textTheme.titleMedium,
             ),
           ),
           if (showAmountAndPool)

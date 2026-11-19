@@ -642,8 +642,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                   ?.copyWith(
                                                     color:
                                                         context.secondaryText,
-                                                    fontSize: 14,
-                                                    height: 21 / 14,
+                                                    fontSize: 16,
+                                                    height: 21 / 16,
                                                   ),
                                             ),
                                             const SizedBox(height: 8),
@@ -760,8 +760,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                         ?.copyWith(
                                                           color: context
                                                               .secondaryText,
-                                                          fontSize: 14,
-                                                          height: 21 / 14,
+                                                          fontSize: 16,
+                                                          height: 21 / 16,
                                                         ),
                                                   ),
                                                 if (roundReview?.isPayment ==
@@ -777,8 +777,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                         ?.copyWith(
                                                           color: context
                                                               .secondaryText,
-                                                          fontSize: 14,
-                                                          height: 21 / 14,
+                                                          fontSize: 16,
+                                                          height: 21 / 16,
                                                         ),
                                                   ),
                                               ],

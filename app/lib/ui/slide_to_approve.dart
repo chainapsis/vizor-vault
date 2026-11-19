@@ -643,7 +643,7 @@ class ReviewApprovalDock extends StatelessWidget {
             Text(
               progressDescription!,
               textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodySmall
+              style: Theme.of(context).textTheme.bodyLarge
                   ?.copyWith(color: context.secondaryText),
             ),
           ],
@@ -748,8 +748,8 @@ String _approvalVisibleLabel(
   String? compactLabel,
 ) => label;
 
-/// Fits the complete caption to two lines without splitting numeric tokens.
-/// Caption-only font fitting retains the selected scaler; inline boxes scale once.
+/// Keeps numeric tokens together when they fit. The pill grows for wrapped
+/// captions at the selected text scale.
 ({TextSpan span, List<PlaceholderDimensions> dimensions}) _approvalCaption(
   BuildContext context,
   double width,
@@ -764,91 +764,80 @@ String _approvalVisibleLabel(
   }
   final scaler = MediaQuery.textScalerOf(context);
   final direction = Directionality.of(context);
-  ({TextSpan span, List<PlaceholderDimensions> dimensions, double widestNumber})
-  make(double fontSize) {
-    final style = base.copyWith(fontSize: fontSize);
-    final factor = scaler.scale(fontSize) / fontSize;
-    final spans = <InlineSpan>[];
-    final dimensions = <PlaceholderDimensions>[];
-    var widestNumber = 0.0;
-    var start = 0;
-    for (final match in _approvalNumber.allMatches(label)) {
-      spans.add(TextSpan(text: label.substring(start, match.start)));
-      final value = match.group(0)!;
-      final measure = TextPainter(
-        text: TextSpan(text: value, style: style),
-        textDirection: direction,
-        textScaler: TextScaler.noScaling,
-      )..layout();
-      final size = measure.size;
-      final baseline = measure.computeDistanceToActualBaseline(
-        TextBaseline.alphabetic,
-      );
-      measure.dispose();
-      widestNumber = math.max(widestNumber, size.width * factor);
-      dimensions.add(
-        PlaceholderDimensions(
-          size: size * factor,
-          alignment: PlaceholderAlignment.baseline,
-          baseline: TextBaseline.alphabetic,
-          baselineOffset: baseline * factor,
-        ),
-      );
-      spans.add(
-        WidgetSpan(
-          alignment: PlaceholderAlignment.baseline,
-          baseline: TextBaseline.alphabetic,
-          child: SizedBox(
-            width: size.width,
-            height: size.height,
-            child: Text(
-              value,
-              style: style,
-              softWrap: false,
-              maxLines: 1,
-              overflow: TextOverflow.visible,
-              textScaler: TextScaler.noScaling,
-            ),
+  final style = base;
+  final fontSize = style.fontSize!;
+  final factor = scaler.scale(fontSize) / fontSize;
+  final spans = <InlineSpan>[];
+  final dimensions = <PlaceholderDimensions>[];
+  (Size, double) measureNumber(String value) {
+    final measure = TextPainter(
+      text: TextSpan(text: value, style: style),
+      textDirection: direction,
+      textScaler: TextScaler.noScaling,
+    )..layout();
+    final size = measure.size;
+    final baseline = measure.computeDistanceToActualBaseline(
+      TextBaseline.alphabetic,
+    );
+    measure.dispose();
+    return (size, baseline);
+  }
+
+  void addNumber(String value, Size size, double baseline) {
+    dimensions.add(
+      PlaceholderDimensions(
+        size: size * factor,
+        alignment: PlaceholderAlignment.baseline,
+        baseline: TextBaseline.alphabetic,
+        baselineOffset: baseline * factor,
+      ),
+    );
+    spans.add(
+      WidgetSpan(
+        alignment: PlaceholderAlignment.baseline,
+        baseline: TextBaseline.alphabetic,
+        child: SizedBox(
+          width: size.width,
+          height: size.height,
+          child: Text(
+            value,
+            style: style,
+            softWrap: false,
+            maxLines: 1,
+            overflow: TextOverflow.visible,
+            textScaler: TextScaler.noScaling,
           ),
         ),
-      );
-      start = match.end;
-    }
-    spans.add(TextSpan(text: label.substring(start)));
-    return (
-      span: TextSpan(style: style, children: spans),
-      dimensions: dimensions,
-      widestNumber: widestNumber,
+      ),
     );
   }
 
-  bool fits(double size) {
-    final caption = make(size);
-    if (caption.widestNumber > width) return false;
-    final painter = TextPainter(
-      text: caption.span,
-      textDirection: direction,
-      textScaler: scaler,
-    )..setPlaceholderDimensions(caption.dimensions);
-    painter.layout(maxWidth: width);
-    final fits = painter.computeLineMetrics().length <= 2;
-    painter.dispose();
-    return fits;
-  }
-
-  var size = base.fontSize!;
-  if (width.isFinite && width > 0 && !fits(size)) {
-    var low = 6.0, high = size;
-    for (var step = 0; step < 16; step++) {
-      final middle = (low + high) / 2;
-      if (fits(middle)) {
-        low = middle;
-      } else {
-        high = middle;
+  var start = 0;
+  for (final match in _approvalNumber.allMatches(label)) {
+    spans.add(TextSpan(text: label.substring(start, match.start)));
+    final value = match.group(0)!;
+    final (size, baseline) = measureNumber(value);
+    if (size.width * factor <= width) {
+      addNumber(value, size, baseline);
+    } else {
+      final decimal = value.indexOf('.') + 1;
+      final runs = decimal == 0
+          ? [value]
+          : [value.substring(0, decimal), value.substring(decimal)];
+      for (final run in runs) {
+        final (runSize, runBaseline) = measureNumber(run);
+        if (runSize.width * factor <= width) {
+          addNumber(run, runSize, runBaseline);
+        } else {
+          spans.add(TextSpan(text: run));
+        }
       }
     }
-    size = low;
+    start = match.end;
   }
-  final caption = make(size);
-  return (span: caption.span, dimensions: caption.dimensions);
+  spans.add(TextSpan(text: label.substring(start)));
+  return (
+    span: TextSpan(style: style, children: spans),
+    dimensions: dimensions,
+  );
 }

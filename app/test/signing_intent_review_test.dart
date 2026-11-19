@@ -476,7 +476,7 @@ void main() {
         final from = tester.widget<Text>(
           find.byKey(const ValueKey('intent-from-alias')),
         );
-        expect(from.maxLines, 2);
+        expect(from.maxLines, isNull);
         expect(from.textSpan!.toPlainText(), 'From ${alias.customLabel}');
         expect(
           tester
@@ -930,8 +930,8 @@ void main() {
               .colorScheme
               .onSurface;
           expect(text.style!.color, heading);
-          expect(text.style!.fontSize, 15);
-          expect(text.style!.height, 21 / 15);
+          expect(text.style!.fontSize, 16);
+          expect(text.style!.height, 21 / 16);
           expect(text.style!.fontWeight, FontWeight.w500);
           expect(tester.getSemantics(notice).label, ScreenCopy.noFundsSent);
           final card = find
@@ -959,8 +959,8 @@ void main() {
           final navigationText = tester.widget<Text>(
             find.text(ScreenCopy.delegationDetails),
           );
-          expect(navigationText.style!.fontSize, 15);
-          expect(navigationText.style!.height, 21 / 15);
+          expect(navigationText.style!.fontSize, 16);
+          expect(navigationText.style!.height, 22 / 16);
           expect(navigationText.style!.fontWeight, FontWeight.w500);
           expect(row.reviewNavigation, isTrue);
           expect(row.leading, isA<VaultIcon>());
@@ -1015,7 +1015,7 @@ void main() {
             find.descendant(of: source, matching: network),
             findsOneWidget,
           );
-          expect(tester.widget<Text>(from).maxLines, 2);
+          expect(tester.widget<Text>(from).maxLines, isNull);
           if (passphrase) {
             expect(find.text(AppCopy.passphraseWallet), findsOneWidget);
           }

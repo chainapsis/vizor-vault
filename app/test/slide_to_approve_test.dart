@@ -778,7 +778,7 @@ void main() {
       reason:
           'paragraph=${paragraph.size} track=${tester.getSize(find.byKey(const ValueKey('slide-to-approve-control')))}',
     );
-    expect(paragraph.text.style!.fontSize, inInclusiveRange(12, 16));
+    expect(paragraph.text.style!.fontSize, 16);
     expect(paragraph.size.height, lessThanOrEqualTo(84));
     final knob = tester.getRect(
       find.byKey(const ValueKey('slide-to-approve-knob')),
@@ -814,7 +814,7 @@ void main() {
     semantics.dispose();
   });
   testWidgets(
-    'precise caption stays complete on two lines and admits the real drag once',
+    'precise caption grows without shrinking and admits the real drag once',
     (tester) async {
       configureCaptureViewport(
         tester,
@@ -856,13 +856,8 @@ void main() {
       final paragraph = tester.renderObject<RenderParagraph>(
         find.descendant(of: label, matching: find.byType(RichText)).first,
       );
-      final twoLines = TextPainter(
-        text: TextSpan(text: 'M\nM', style: paragraph.text.style),
-        textDirection: TextDirection.ltr,
-        textScaler: paragraph.textScaler,
-      )..layout();
-      expect(paragraph.size.height, lessThanOrEqualTo(twoLines.height + .1));
-      twoLines.dispose();
+      expect(paragraph.text.style!.fontSize, 16);
+      expect(paragraph.didExceedMaxLines, isFalse);
       expect(paragraph.textScaler.scale(16), 32);
       final track = tester.getRect(
         find.byKey(const ValueKey('slide-to-approve-control')),

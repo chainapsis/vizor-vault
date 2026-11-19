@@ -177,14 +177,14 @@ class _BatchDetailFactRow extends StatelessWidget {
         label: label,
         labelStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
           color: context.secondaryText,
-          fontSize: 15,
-          height: 22 / 15,
+          fontSize: 16,
+          height: 22 / 16,
         ),
         value: value,
         valueStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
           color: Theme.of(context).colorScheme.onSurface,
-          fontSize: 15,
-          height: 22 / 15,
+          fontSize: 16,
+          height: 22 / 16,
         ),
         valueChild: amountZat == null
             ? null
