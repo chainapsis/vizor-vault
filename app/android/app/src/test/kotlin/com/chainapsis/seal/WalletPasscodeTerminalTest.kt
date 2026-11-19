@@ -32,6 +32,11 @@ class WalletPasscodeTerminalTest {
         if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) }
         else emptyList()
 
+    private fun prompt(overlay: WalletPasscodeOverlay) =
+        descendants(overlay).filterIsInstance<NativeVizorText>().single {
+            it.isShown && it.lineBoxSp == 40f
+        }
+
     private fun submit(overlay: WalletPasscodeOverlay) {
         for (digit in 1..6) {
             descendants(overlay).filterIsInstance<Button>()
@@ -66,12 +71,12 @@ class WalletPasscodeTerminalTest {
             val step = (32 * activity.resources.displayMetrics.density + .5f).toInt()
             val x = (dots.width + step * 5) / 2
             val y = dots.height / 2
-            assertEquals(NativeVizorStyle(activity).heading, bitmap.getPixel(x, y))
+            assertEquals(NativeVizorStyle(activity).crimson, bitmap.getPixel(x, y))
             paint(root)
             paint(root)
             val pending = Bitmap.createBitmap(dots.width, dots.height, Bitmap.Config.ARGB_8888)
             dots.draw(Canvas(pending))
-            assertEquals(NativeVizorStyle(activity).heading, pending.getPixel(x, y))
+            assertEquals(NativeVizorStyle(activity).crimson, pending.getPixel(x, y))
             checkNotNull(reply).invoke(Result.failure(VaultFailure(VaultFailureCode.PASSCODE_MISMATCH)))
             shadowOf(Looper.getMainLooper()).idle()
             val cleared = Bitmap.createBitmap(dots.width, dots.height, Bitmap.Config.ARGB_8888)
@@ -132,7 +137,7 @@ class WalletPasscodeTerminalTest {
             assertEquals(0, attempts)
             assertEquals(root, overlay.parent)
             assertEquals(window, overlay.windowToken)
-            val title = descendants(overlay).filterIsInstance<NativeVizorTitle>().single()
+            val title = prompt(overlay)
             assertEquals(activity.getString(R.string.native_wallet_set), title.text.toString().replace("\n", " "))
             paint(root)
             assertEquals(activity.getString(R.string.native_wallet_confirm), title.text.toString().replace("\n", " "))
@@ -209,7 +214,7 @@ class WalletPasscodeTerminalTest {
             assertEquals(android.view.HapticFeedbackConstants.REJECT,
                 shadowOf(overlay).lastHapticFeedbackPerformed())
             assertEquals(activity.getString(R.string.native_wallet_set),
-                descendants(overlay).filterIsInstance<NativeVizorTitle>().single().text.toString().replace("\n", " "))
+                prompt(overlay).text.toString().replace("\n", " "))
         } finally {
             overlay.close()
             shadowOf(Looper.getMainLooper()).idle()
@@ -236,7 +241,7 @@ class WalletPasscodeTerminalTest {
             paint(root)
             paint(root)
             assertEquals(activity.getString(R.string.native_wallet_set),
-                descendants(overlay).filterIsInstance<NativeVizorTitle>().single().text.toString().replace("\n", " "))
+                prompt(overlay).text.toString().replace("\n", " "))
         } finally {
             overlay.close()
             shadowOf(Looper.getMainLooper()).idle()
@@ -285,7 +290,7 @@ class WalletPasscodeTerminalTest {
             assertEquals(1, attempts)
             assertEquals(root, overlay.parent)
             assertEquals(activity.getString(R.string.native_wallet_set),
-                descendants(overlay).filterIsInstance<NativeVizorTitle>().single().text.toString().replace("\n", " "))
+                prompt(overlay).text.toString().replace("\n", " "))
             // A fresh Set/Confirm pair, not the abandoned first candidate.
             submit(overlay)
             submit(overlay)
