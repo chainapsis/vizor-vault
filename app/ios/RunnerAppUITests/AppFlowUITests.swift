@@ -2146,7 +2146,7 @@ final class AppFlowUITests: XCTestCase {
     } else {
       switch identifier {
       case "vault.review.approve": copy = currentSharedSigningAction()
-      case "vault.phrase.approve": copy = "Slide to view words"
+      case "vault.phrase.approve": copy = "Slide to view Seed Phrase"
       case "vault.retirement.approve": copy = "Slide to remove"
       default:
         XCTFail("Unknown approval identifier: \(identifier)")
@@ -3845,7 +3845,7 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.phrase.entry")
     dragRevealSlidePastTrack(
       identifier: "vault.phrase.approve",
-      expectedLabel: "Slide to view words"
+      expectedLabel: "Slide to view Seed Phrase"
     )
     authenticate("Deny")
     wait("Phrase viewing cancelled.")
@@ -3927,11 +3927,11 @@ final class AppFlowUITests: XCTestCase {
     reveal(identifier: "vault.native.phrase.done"); XCTAssertEqual(element(identifier: "vault.native.phrase.done").label, "Done viewing")
     XCTAssertTrue(element(identifier: "vault.native.phrase.done").isHittable && element(identifier: "vault.native.phrase.done").isEnabled)
     tap(identifier: "vault.native.phrase.done")
-    wait("Recovery words hidden.")
+    wait("Seed Phrase hidden.")
     XCTAssertFalse(element("Seed Phrase").exists)
     recordDesignScreen("vault-recovery-hidden.png")
     tap(identifier: "vault.phrase.close")
-    reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View recovery words")
+    reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View Seed Phrase")
     tap(identifier: "vault.action.back")
     assertPublicHomeAfterEntry()
 
@@ -3990,9 +3990,9 @@ final class AppFlowUITests: XCTestCase {
     authenticate("Allow")
     waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Seed Phrase")
     tap(identifier: "vault.native.phrase.close")
-    wait("Recovery words hidden.")
+    wait("Seed Phrase hidden.")
     tap(identifier: "vault.phrase.close")
-    wait(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View recovery words")
+    wait(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View Seed Phrase")
     XCTAssertTrue(element(identifier: "vault.phrase.entry").isHittable)
     tap(identifier: "vault.action.back")
     waitForLockedHome()
@@ -4080,7 +4080,7 @@ final class AppFlowUITests: XCTestCase {
     var exposed = 0
     for position in 1...24 {
       let cell = element(identifier: "vault.native.recovery.word.\(position)")
-      XCTAssertEqual(cell.label, "Recovery word \(position)")
+      XCTAssertEqual(cell.label, "Word \(position)")
       if (cell.value as? String) == (position == 24 ? "art" : "abandon") { exposed += 1 }
     }
     XCTAssertTrue(exposed == 24, "This is the existing iOS VoiceOver word-reading baseline, not an isolation guarantee")
@@ -4420,11 +4420,11 @@ final class AppFlowUITests: XCTestCase {
     let screenshot = XCTAttachment(screenshot: app.screenshot())
     screenshot.name = "app-phrase-view.png"; screenshot.lifetime = .keepAlways; add(screenshot)
     tap(identifier: "vault.native.phrase.done")
-    wait("Recovery words hidden.")
+    wait("Seed Phrase hidden.")
     XCTAssertFalse(element("Seed Phrase").exists)
     slideToApprove(identifier: "vault.phrase.approve"); authenticate("Allow")
     waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Seed Phrase"); tap(identifier: "vault.native.phrase.close")
-    wait("Recovery words hidden.")
+    wait("Seed Phrase hidden.")
     slideToApprove(identifier: "vault.phrase.approve"); authenticate("Allow")
     waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Seed Phrase")
     XCUIDevice.shared.press(.home)
@@ -4436,7 +4436,7 @@ final class AppFlowUITests: XCTestCase {
       "cases": ["denied", "allWords", "hide", "background"], "wordCounts": pageCounts], options: [.sortedKeys])
     let record = XCTAttachment(data: phraseCases, uniformTypeIdentifier: "public.json")
     record.name = "app-phrase-cases.json"; record.lifetime = .keepAlways; add(record)
-    tap(identifier: "vault.phrase.close"); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View recovery words")
+    tap(identifier: "vault.phrase.close"); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View Seed Phrase")
     openRemoval()
     reveal(identifier: "vault.native.retirement.confirm"); XCTAssertEqual(element(identifier: "vault.native.retirement.confirm").label, "Remove wallet")
     XCTAssertFalse(element(identifier: "vault.native.retirement.confirm").isEnabled)
@@ -4444,7 +4444,7 @@ final class AppFlowUITests: XCTestCase {
     removalScreenshot.name = "app-retirement-confirm.png"; removalScreenshot.lifetime = .keepAlways; add(removalScreenshot)
     tap(identifier: "vault.native.retirement.keep")
     wait("Removal cancelled. Your wallet has not been removed by this attempt.")
-    tap(identifier: "vault.native.retirement.keep"); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View recovery words")
+    tap(identifier: "vault.native.retirement.keep"); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View Seed Phrase")
     openRemoval()
     tap(identifier: "vault.native.retirement.acknowledge")
     XCTAssertTrue(element(identifier: "vault.native.retirement.confirm").isEnabled)
@@ -4452,7 +4452,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
     app.activate()
     wait("Removal cancelled. Your wallet has not been removed by this attempt.")
-    tap(identifier: "vault.native.retirement.keep"); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View recovery words")
+    tap(identifier: "vault.native.retirement.keep"); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View Seed Phrase")
     tap(identifier: "vault.phrase.entry"); slideToApprove(identifier: "vault.phrase.approve")
     authenticate("Return corrupt fixture")
     wait("Your wallet data didn't pass its check")
@@ -4480,7 +4480,7 @@ final class AppFlowUITests: XCTestCase {
     removeFixture()
     XCTAssertFalse(element("Your wallet data didn't pass its check").exists)
     restoreFixture()
-    openSettings(); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View recovery words")
+    openSettings(); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View Seed Phrase")
     removeFixture()
     XCTAssertFalse(element("Your wallet data didn't pass its check").exists)
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
@@ -5311,7 +5311,7 @@ final class AppFlowUITests: XCTestCase {
       tap(identifier: "vault.native.recovery.keep_current")
       wait("Check your 24 words")
       let unchanged = app.descendants(matching: .any)
-        .matching(NSPredicate(format: "label == %@", "Recovery word 2")).firstMatch
+        .matching(NSPredicate(format: "label == %@", "Word 2")).firstMatch
       XCTAssertTrue(unchanged.exists)
       XCTAssertEqual(unchanged.value as? String, "abandon")
       if stopAfterEditReturn {
@@ -5616,7 +5616,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func readNativeWordGrid(
-    labelPrefix: String = "Recovery word",
+    labelPrefix: String = "Word",
     identifierNamespace: String = "vault.native.recovery.word",
     expectedPublic: Bool = false
   ) -> [String] {

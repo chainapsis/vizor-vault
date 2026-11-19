@@ -125,7 +125,7 @@ void main() {
       app.acknowledgePhrase(true);
       await app.launchPhraseView();
       expect(phrase.launches.single, matches(RegExp(r'^[a-f0-9]{64}$')));
-      expect(AppCopy.optional(app.phraseMessage), 'Recovery words hidden.');
+      expect(AppCopy.optional(app.phraseMessage), 'Seed Phrase hidden.');
       expect(app.phraseAcknowledged, isFalse);
       expect(app.stage, AppStage.shell);
       await app.launchPhraseView();
@@ -206,7 +206,7 @@ void main() {
 
       expect(
         AppCopy.optional(app.phraseMessage),
-        'Recovery word viewing cancelled.',
+        'Seed Phrase viewing cancelled.',
       );
       expect(phrase.cancellations, isEmpty);
       expect(app.stage, AppStage.storageBlocked);

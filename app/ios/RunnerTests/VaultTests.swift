@@ -5093,14 +5093,14 @@ final class VaultTests: XCTestCase {
       controller.testCaptureChanged()
       XCTAssertTrue(controller.testShieldVisible)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
-        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Recovery word ") != true })
+        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Word ") != true })
     }
     resume.signal()
     wait(for: [rendered], timeout: 8)
     onMain {
       XCTAssertTrue(controller.testShieldVisible)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
-        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Recovery word ") != true })
+        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Word ") != true })
       capture = .safe
       controller.testCaptureChanged()
     }
@@ -5112,7 +5112,7 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(announcements, [IOSNativeCopy.phraseVoiceOverWarning])
       XCTAssertFalse(controller.testShieldVisible)
       XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
-        .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true }.count, 24)
+        .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true }.count, 24)
       controller.close()
     }
     wait(for: [done], timeout: 8)
@@ -5178,7 +5178,7 @@ final class VaultTests: XCTestCase {
       controller.testCaptureChanged()
       XCTAssertTrue(controller.testShieldVisible)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
-        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Recovery word ") != true })
+        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Word ") != true })
     }
     wait(for: [done], timeout: 8)
     wait(for: [neverFocused], timeout: 0.2)
@@ -5230,7 +5230,7 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(controller.testShieldVisible)
       XCTAssertTrue(coordinator.isBusy)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
-        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Recovery word ") != true })
+        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Word ") != true })
     }
     resume.signal()
     wait(for: [done], timeout: 8)
@@ -5270,13 +5270,13 @@ final class VaultTests: XCTestCase {
     onMain {
       XCTAssertFalse(controller.testShieldVisible)
       XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
-        .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true }.count, 24)
+        .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true }.count, 24)
       coordinator.willResignActive(allowIdleReset: false)
       controller.willResignActive()
       XCTAssertTrue(controller.testShieldVisible)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
         .allSatisfy {
-          $0.accessibilityLabel?.hasPrefix("Recovery word ") != true
+          $0.accessibilityLabel?.hasPrefix("Word ") != true
             && $0.accessibilityValue == nil
         })
     }
@@ -5328,13 +5328,13 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(controller.testShieldVisible)
       XCTAssertTrue(disabled)
       XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
-        .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true }.count, 24)
+        .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true }.count, 24)
       NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
       XCTAssertTrue(controller.testShieldVisible)
       XCTAssertFalse(disabled)
       XCTAssertFalse(coordinator.phrasePresentationIsCurrent(id: "phrase-screenshot"))
       XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
-        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Recovery word ") != true && $0.accessibilityValue == nil })
+        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Word ") != true && $0.accessibilityValue == nil })
       NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
       XCTAssertTrue(controller.testShieldVisible)
       XCTAssertFalse(disabled)
@@ -5434,7 +5434,7 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(sessions.cancellations, 0)
         XCTAssertNil(window.viewWithTag(0x5345414C), "A non-exposure screenshot must not strand a scene cover")
         XCTAssertTrue(NativeRecoveryTestUI.descendants(phrase.view).allSatisfy {
-          $0.accessibilityLabel?.hasPrefix("Recovery word ") != true && $0.accessibilityValue == nil
+          $0.accessibilityLabel?.hasPrefix("Word ") != true && $0.accessibilityValue == nil
         })
       }
       resume.signal()
@@ -5442,7 +5442,7 @@ final class VaultTests: XCTestCase {
         var ready = false
         self.onMain {
           ready = NativeRecoveryTestUI.descendants(window).filter {
-            $0.accessibilityLabel?.hasPrefix("Recovery word ") == true
+            $0.accessibilityLabel?.hasPrefix("Word ") == true
           }.count == 24
         }
         return ready
@@ -5457,7 +5457,7 @@ final class VaultTests: XCTestCase {
         XCTAssertTrue(phrase.testShieldVisible)
         XCTAssertFalse(coordinator.phrasePresentationIsCurrent(id: id))
         XCTAssertTrue(NativeRecoveryTestUI.descendants(phrase.view).allSatisfy {
-          $0.accessibilityLabel?.hasPrefix("Recovery word ") != true && $0.accessibilityValue == nil
+          $0.accessibilityLabel?.hasPrefix("Word ") != true && $0.accessibilityValue == nil
         })
         NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
       }
@@ -5522,7 +5522,7 @@ final class VaultTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(captureChecks, 6)
     onMain {
       XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
-        .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true }.count, 24)
+        .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true }.count, 24)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }
         .contains { $0.configuration?.title == "Done viewing" })
       suppressFocus = true
@@ -5582,7 +5582,7 @@ final class VaultTests: XCTestCase {
     wait(for: [read], timeout: 8)
     let visible = expectation(for: NSPredicate { _, _ in
       var ready = false
-      self.onMain { ready = NativeRecoveryTestUI.descendants(window).filter { $0.accessibilityLabel == "Recovery word 1" }.count == 1 }
+      self.onMain { ready = NativeRecoveryTestUI.descendants(window).filter { $0.accessibilityLabel == "Word 1" }.count == 1 }
       return ready
     }, evaluatedWith: presenter)
     wait(for: [visible], timeout: 8)
@@ -5603,7 +5603,7 @@ final class VaultTests: XCTestCase {
       }
       let controller = presenter.presentedViewController as! IOSPhraseViewController
       XCTAssertTrue(controller.testShieldVisible)
-      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view).allSatisfy { $0.accessibilityLabel != "Recovery word 1" })
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view).allSatisfy { $0.accessibilityLabel != "Word 1" })
     }
     wait(for: [closed, first, second], timeout: 8)
     XCTAssertEqual(sessions.resets, 0); XCTAssertEqual(sessions.cancellations, 1)
@@ -9326,7 +9326,7 @@ final class VaultTests: XCTestCase {
           as? IOSPhraseViewController,
           phrase.presentedViewController == nil else { return false }
         return NativeRecoveryTestUI.descendants(phrase.view)
-          .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true }.count == 24
+          .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true }.count == 24
       }
     }, evaluatedWith: context.presenter)
     wait(for: [visible], timeout: 8)

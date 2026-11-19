@@ -839,7 +839,7 @@ Future<void> _capturePhraseNames(
       boundary: boundary,
       scenario: 'phrase-consent-name-$kind',
       viewport: viewport,
-      primaryControls: const ['Slide to view words'],
+      primaryControls: const ['Slide to view Seed Phrase'],
       evidence: {
         'accountNameKind': kind,
         'network': 'mainnet',

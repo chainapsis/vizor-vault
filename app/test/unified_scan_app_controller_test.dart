@@ -1161,7 +1161,7 @@ void main() {
     expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
     expect(find.text('Details for support'), findsNothing);
     expect(rig.app.recoveryMessage, AppMessage.phraseHidden);
-    expect(find.text('Recovery words hidden.'), findsOneWidget);
+    expect(find.text('Seed Phrase hidden.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

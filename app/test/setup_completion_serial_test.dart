@@ -128,7 +128,7 @@ void main() {
       } else {
         expect(
           AppCopy.message(app.recoveryMessage!),
-          'Setup stopped because a screenshot was taken. Nothing was saved, so those words won\'t be used. Delete the screenshot, then start setup again.',
+          'Setup stopped because a screenshot was taken. Nothing was saved, so that Seed Phrase won\'t be used. Delete the screenshot, then start setup again.',
         );
         final topicBefore = app.recoveryTopic;
         await app.reviewRecoveryWordExposure();

@@ -29,6 +29,8 @@ void main() {
   setUpAll(loadCaptureFonts);
   for (final brightness in Brightness.values) {
     for (final (size, scale, profile) in [
+      if (const bool.fromEnvironment('VAULT_CAPTURE_393'))
+        (const Size(393, 852), 1.0, '393'),
       (const Size(375, 812), 1.0, '375'),
       (const Size(390, 844), 1.0, '390'),
       (const Size(430, 932), 1.0, '430'),
@@ -197,7 +199,7 @@ void main() {
             final action = find.text(
               scene == 'scan-failure'
                   ? 'Details for support'
-                  : 'Recovery words may be exposed',
+                  : 'Seed Phrase may be exposed',
             );
             await tester.ensureVisible(action);
             await tester.pumpAndSettle();
@@ -211,7 +213,7 @@ void main() {
                 'Close',
                 scene == 'scan-failure'
                     ? 'Details for support'
-                    : 'Recovery words may be exposed',
+                    : 'Seed Phrase may be exposed',
               ],
             );
           }

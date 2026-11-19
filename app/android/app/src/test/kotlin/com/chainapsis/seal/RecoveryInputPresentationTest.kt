@@ -48,7 +48,7 @@ import org.robolectric.shadows.ShadowDialog
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30, 35])
 class RecoveryInputPresentationTest {
-    private val errorCopy = "Type a full recovery word, or choose a suggestion."
+    private val errorCopy = "Type a full word, or choose a suggestion."
 
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     @Test fun walletStartMonthLightButtonsShareThePickerPlate() {
@@ -1517,7 +1517,7 @@ class RecoveryInputPresentationTest {
             notice.beforeReveal(parent)
             parent.addView(View(activity))
             notice.beforeReveal(parent)
-            assertEquals(listOf("This screen hides recovery words from TalkBack."), announcements)
+            assertEquals(listOf("This screen hides your Seed Phrase from TalkBack."), announcements)
             assertTrue(descendants(parent).filterIsInstance<TextView>().isEmpty())
         } finally {
             controller.pause().stop().destroy()
@@ -1627,7 +1627,7 @@ class RecoveryInputPresentationTest {
         }
         try {
             overlay.present(parent)
-            assertEquals(listOf("This screen hides recovery words from TalkBack."), privacyAnnouncements)
+            assertEquals(listOf("This screen hides your Seed Phrase from TalkBack."), privacyAnnouncements)
             assertFalse(descendants(overlay).filterIsInstance<TextView>().any {
                 it.text.toString() == activity.getString(R.string.native_phrase_talkback_warning)
             })
@@ -1741,7 +1741,7 @@ class RecoveryInputPresentationTest {
             if (mode == AndroidRecoverySession.Mode.CREATE_DICE) {
                 assertTrue("Words before mixing" in labels)
                 assertTrue(labels.any { it.contains("They are not your wallet backup.") })
-                assertTrue(labels.any { it.contains("independently checked the final recovery words") })
+                assertTrue(labels.any { it.contains("independently checked the final Seed Phrase") })
             } else {
                 assertEquals(1, labels.count { it.contains("Anyone with them can spend your funds.") })
             }
@@ -1855,14 +1855,14 @@ class RecoveryInputPresentationTest {
             assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, icon.importantForAccessibility)
             assertEquals(message.currentTextColor, icon.imageTintList!!.defaultColor)
             assertEquals(R.drawable.vault_icon_warning, shadowOf(icon.drawable).createdFromResId)
-            assertPrivateInput(input, if (confirming) "Enter word 2" else "Recovery word input")
+            assertPrivateInput(input, if (confirming) "Enter word 2" else "Word input")
             assertEquals(errorCopy, message.createAccessibilityNodeInfo().text.toString())
 
             input.setText("aa")
             layout()
             assertEquals(View.GONE, row.visibility)
             assertEquals(ordinal, initialTitle.text.toString())
-            assertPrivateInput(input, if (confirming) "Enter word 2" else "Recovery word input")
+            assertPrivateInput(input, if (confirming) "Enter word 2" else "Word input")
             input.setText(native.dictionaryWords.first())
             input.onEditorAction(EditorInfo.IME_ACTION_NEXT)
             layout()
@@ -1952,7 +1952,7 @@ class RecoveryInputPresentationTest {
         }
     }
 
-    private fun assertPrivateInput(input: EditText, purpose: String = "Recovery word input") {
+    private fun assertPrivateInput(input: EditText, purpose: String = "Word input") {
         val node = input.createAccessibilityNodeInfo()
         assertNull(node.text)
         assertNull(node.hintText)

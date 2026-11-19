@@ -67,7 +67,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.text('Vault setup completed. Keep your recovery backup safe.'),
+        find.text('Vault setup completed. Keep your Seed Phrase safe.'),
         findsNothing,
       );
       if (viewport.textScale == 1) {

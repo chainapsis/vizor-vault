@@ -130,7 +130,7 @@ void main() {
   test('existing recovery words capture copy is separate and unchanged', () {
     expect(
       AppCopy.message(AppMessage.recoveryScreenCaptureActive),
-      'Recovery words were hidden because screen recording or mirroring is active. Turn it off, then try again.',
+      'Your Seed Phrase was hidden because screen recording or mirroring is active. Turn it off, then try again.',
     );
     expect(
       AppCopy.message(AppMessage.recoveryScreenCaptureActive),

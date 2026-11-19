@@ -484,7 +484,7 @@ final class RecoveryTests: XCTestCase {
     wait(for: [shown], timeout: 8)
     try onMain {
       for index in 0..<24 { try ui.typeAndSubmit(index == 23 ? "art" : "abandon") }
-      try ui.activate("Recovery word 2")
+      try ui.activate("Word 2")
       let input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UITextField }.first)
       XCTAssertNil(input.inputAccessoryView)
       let keep = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UIButton }
@@ -497,7 +497,7 @@ final class RecoveryTests: XCTestCase {
       case .foreignView: foreignView.addSubview(keep)
       case .retired:
         try ui.typeAndSubmit("abandon")
-        try ui.activate("Recovery word 3")
+        try ui.activate("Word 3")
       case .closed: ui.controller.close()
       }
       keep.sendActions(for: .touchUpInside)
@@ -1430,9 +1430,9 @@ final class RecoveryTests: XCTestCase {
 
   func testSensitiveAccessibilityFrozenWordCellPublishesItsIndividualValue() {
     onMain {
-      let cell = IOSSecretWordCell(position: 0, label: "Recovery word 1", readWord: { "abandon" })
+      let cell = IOSSecretWordCell(position: 0, label: "Word 1", readWord: { "abandon" })
       XCTAssertTrue(cell.isAccessibilityElement)
-      XCTAssertTrue(cell.accessibilityLabel == "Recovery word 1")
+      XCTAssertTrue(cell.accessibilityLabel == "Word 1")
       XCTAssertTrue(cell.accessibilityValue == "abandon",
                     "Characterization only: the current word value is intentionally available to VoiceOver")
       XCTAssertNil(cell.accessibilityHint)
@@ -1573,9 +1573,9 @@ final class RecoveryTests: XCTestCase {
       try NativePolishCapture.captureState("restore-entry-several-matches", profile: profile, controller: ui.controller, test: self, keyboard: !NativePolishCapture.remainingBoards)
       try onMain { for _ in 0..<24 { try ui.typeAndSubmit("abandon") }; try ui.click("Restore wallet") }
       try NativePolishCapture.captureState("restore-checksum-error", profile: profile, controller: ui.controller, test: self)
-      try onMain { try ui.activate("Recovery word 24"); try ui.typeAndSubmit("art") }
+      try onMain { try ui.activate("Word 24"); try ui.typeAndSubmit("art") }
       try NativePolishCapture.captureState("restore-check-24", profile: profile, controller: ui.controller, test: self)
-      try onMain { try ui.activate("Recovery word 1") }
+      try onMain { try ui.activate("Word 1") }
       try NativePolishCapture.captureState("restore-edit-existing", profile: profile, controller: ui.controller, test: self, keyboard: !NativePolishCapture.remainingBoards)
       try onMain {
         let input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UITextField }.first)
@@ -1837,8 +1837,8 @@ final class RecoveryTests: XCTestCase {
         NativePolishCapture.apply(profile, to: ui.controller)
         let nodes = NativeRecoveryTestUI.descendants(ui.controller.view)
         let texts = nodes.compactMap { ($0 as? UILabel)?.text }
-        XCTAssertTrue(texts.contains("These 24 starting words are mixed with your dice rolls to create new recovery words. They are not your wallet backup. Do not photograph or share this screen."))
-        XCTAssertTrue(texts.contains("Keep these starting words and your dice rolls in order on paper until you have independently checked the final recovery words."))
+        XCTAssertTrue(texts.contains("These 24 starting words are mixed with your dice rolls to create a new Seed Phrase. They are not your wallet backup. Do not photograph or share this screen."))
+        XCTAssertTrue(texts.contains("Keep these starting words and your dice rolls in order on paper until you have independently checked the final Seed Phrase."))
         XCTAssertEqual(texts.filter { $0.contains("Do not photograph or share this screen.") }.count, 1)
         XCTAssertFalse(texts.contains("This screen closes automatically."))
         XCTAssertEqual(nodes.filter { $0.accessibilityLabel?.hasPrefix("Starting word ") == true }.count, 24)
@@ -1872,7 +1872,7 @@ final class RecoveryTests: XCTestCase {
         let nodes = NativeRecoveryTestUI.descendants(ui.controller.view)
         let labels = nodes.compactMap { ($0 as? UILabel)?.text }
         XCTAssertTrue(labels.contains("Enter physical dice rolls"))
-        XCTAssertTrue(labels.contains("Roll a physical six-sided die and tap the matching face for every roll. Record the rolls in order on paper so you can check the final recovery words."))
+        XCTAssertTrue(labels.contains("Roll a physical six-sided die and tap the matching face for every roll. Record the rolls in order on paper so you can check the final Seed Phrase."))
         XCTAssertTrue(labels.contains("0 of at least 50 rolls"))
         XCTAssertFalse(nodes.contains { $0 is UITextInput || $0 is IOSSecretWordCell })
         XCTAssertEqual(nodes.filter { $0.accessibilityLabel?.hasPrefix("Dice face ") == true }.count, 6)
@@ -1985,7 +1985,7 @@ final class RecoveryTests: XCTestCase {
             for _ in 0..<21 { try ui.typeAndSubmit("abandon") }
             try ui.click("Restore wallet")
             try record("restore-checksum-error")
-            try ui.activate("Recovery word 24"); try ui.typeAndSubmit("art")
+            try ui.activate("Word 24"); try ui.typeAndSubmit("art")
             try record("restore-review")
             try ui.click("Restore wallet")
             try record("restore-protecting")
@@ -2925,7 +2925,7 @@ final class RecoveryTests: XCTestCase {
       notice.announceIfNeeded()
       active = true
       notice.announceIfNeeded()
-      XCTAssertEqual(announcements, ["VoiceOver can read recovery words aloud. Use a private space."])
+      XCTAssertEqual(announcements, ["VoiceOver can read your Seed Phrase aloud. Use a private space."])
     }
   }
 
@@ -3196,7 +3196,7 @@ final class RecoveryTests: XCTestCase {
       XCTAssertFalse(input.isDescendant(of: ui!.controller.view))
       XCTAssertTrue(input.text?.isEmpty == true)
       let words = NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true && $0 is UIControl && !($0 is UITextField) }
+        .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true && $0 is UIControl && !($0 is UITextField) }
       XCTAssertEqual(words.count, 24)
       XCTAssertNil(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { $0 as? UIButton }
         .first { $0.configuration?.title == "Confirm recovery words" })
@@ -3210,15 +3210,15 @@ final class RecoveryTests: XCTestCase {
       XCTAssertFalse(NativeRecoveryTestUI.descendants(ui!.controller.view).contains { $0 is UITextField })
       XCTAssertLessThanOrEqual(try XCTUnwrap(ui!.controller.testRestoreActionFrame).maxY,
         ui!.controller.view.bounds.height - ui!.controller.view.safeAreaInsets.bottom)
-      try ui!.activate("Recovery word 2")
+      try ui!.activate("Word 2")
       ui!.controller.testApplyKeyboardFrame(keyboardFrame)
       XCTAssertTrue(ui!.controller.testRecoveryInputIsFirstResponder)
       XCTAssertLessThanOrEqual(try XCTUnwrap(ui!.controller.testRecoveryInputFrame).maxY, keyboardTop)
       try ui!.click("Keep current word")
-      try ui!.activate("Recovery word 1")
+      try ui!.activate("Word 1")
       try ui!.enter("abandon")
       XCTAssertEqual(NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .first { $0.accessibilityLabel == "Recovery word 24" }?.accessibilityValue, "art")
+        .first { $0.accessibilityLabel == "Word 24" }?.accessibilityValue, "art")
       XCTAssertEqual(announcements, [IOSNativeCopy.phraseVoiceOverWarning])
       ui!.hide()
     }
@@ -3292,16 +3292,16 @@ final class RecoveryTests: XCTestCase {
         .contains("Check your 24 words"))
       try ui!.click("Restore wallet")
       XCTAssertTrue(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { ($0 as? UILabel)?.text }
-        .contains { $0.contains("don't form a valid recovery phrase") })
+        .contains { $0.contains("don't form a valid Seed Phrase") })
       let blocked = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { $0 as? UIButton }
         .first { $0.configuration?.title == "Fix a word to continue" })
       XCTAssertFalse(blocked.isEnabled)
-      try ui!.activate("Recovery word 24")
+      try ui!.activate("Word 24")
       input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { $0 as? UITextField }.first)
       XCTAssertTrue(input.isSecureTextEntry)
       try ui!.typeAndSubmit("art")
       XCTAssertEqual(NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .first { $0.accessibilityLabel == "Recovery word 24" }?.accessibilityValue, "art")
+        .first { $0.accessibilityLabel == "Word 24" }?.accessibilityValue, "art")
       XCTAssertTrue(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { $0 as? UIButton }
         .first { $0.configuration?.title == "Restore wallet" }?.isEnabled == true)
       XCTAssertFalse(NativeRecoveryTestUI.descendants(ui!.controller.view).contains { $0 is UITextField })
@@ -3678,10 +3678,10 @@ final class RecoveryTests: XCTestCase {
         try ui!.typeAndSubmit("abandon")
         try ui!.click("Restore wallet")
         try capture("checksum-error")
-        try ui!.activate("Recovery word 24")
+        try ui!.activate("Word 24")
         try ui!.typeAndSubmit("art")
         try capture("review")
-        try ui!.activate("Recovery word 2")
+        try ui!.activate("Word 2")
         input = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UITextField }.first)
         XCTAssertTrue(input.isSecureTextEntry)
         try capture("edit")
@@ -3712,7 +3712,7 @@ final class RecoveryTests: XCTestCase {
     try onMain {
       for _ in 0..<23 { try ui!.enter("abandon") }
       try ui!.enter("art")
-      try ui!.activate("Recovery word 2")
+      try ui!.activate("Word 2")
       try ui!.enter("abandon")
       ui!.hide()
     }

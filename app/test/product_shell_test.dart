@@ -750,7 +750,7 @@ void main() {
     expect(find.text('Security'), findsNothing);
     expect(find.text('Account'), findsOneWidget);
     expect(find.text('Name'), findsOneWidget);
-    expect(find.text('Recovery backup'), findsNothing);
+    expect(find.text('Seed Phrase'), findsNothing);
     expect(find.text('Connection'), findsNothing);
     expect(find.text('Privacy'), findsNothing);
     expect(vaultControl(VaultSemanticIds.settingsProtection), findsNothing);
@@ -1160,8 +1160,8 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
     await tester.pumpAndSettle();
     expect(find.text('Security'), findsNothing);
-    await tester.scrollUntilVisible(find.text('View recovery words'), 180);
-    expect(find.text('View recovery words'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('View Seed Phrase'), 180);
+    expect(find.text('View Seed Phrase'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Version'), 180);
     expect(find.text('About'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -1192,7 +1192,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
     await tester.pumpAndSettle();
-    final title = find.text('View recovery words');
+    final title = find.text('View Seed Phrase');
     await tester.scrollUntilVisible(
       vaultControl(VaultSemanticIds.phraseEntry),
       160,
@@ -1401,7 +1401,7 @@ void main() {
           findsNothing,
         );
         expect(
-          find.text('Vault setup completed. Keep your recovery backup safe.'),
+          find.text('Vault setup completed. Keep your Seed Phrase safe.'),
           findsNothing,
         );
 
@@ -1410,14 +1410,14 @@ void main() {
           ..notifyListeners();
         await tester.pumpAndSettle();
         expect(
-          find.text('Vault setup completed. Keep your recovery backup safe.'),
+          find.text('Vault setup completed. Keep your Seed Phrase safe.'),
           findsNothing,
         );
 
         app.dismissRecoveryMessage();
         await tester.pumpAndSettle();
         expect(
-          find.text('Vault setup completed. Keep your recovery backup safe.'),
+          find.text('Vault setup completed. Keep your Seed Phrase safe.'),
           findsNothing,
         );
       },

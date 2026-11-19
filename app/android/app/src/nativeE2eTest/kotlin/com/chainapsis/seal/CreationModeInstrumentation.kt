@@ -161,7 +161,7 @@ class CreationModeInstrumentation : Instrumentation() {
             check(cells.size == 24)
             cells.forEachIndexed { position, cell ->
                 val node = cell.createAccessibilityNodeInfo()
-                check(node.text == null && node.contentDescription == "Recovery word ${position + 1}")
+                check(node.text == null && node.contentDescription == "Word ${position + 1}")
             }
         }
         click(owned, R.id.vault_native_recovery_primary)

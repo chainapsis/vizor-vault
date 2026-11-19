@@ -73,7 +73,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "There’s no way to reset a passcode. If you forget it, restore this wallet from its recovery words."
+            "value": "There’s no way to reset a passcode. If you forget it, restore this wallet from its Seed Phrase."
           }
         }
       }
@@ -249,7 +249,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A different passphrase opens a different valid wallet.\n\nTo recover it, you need both your recovery words and this exact passphrase, which is not saved."
+            "value": "A different passphrase opens a different valid wallet.\n\nTo recover it, you need both your Seed Phrase and this exact passphrase, which is not saved."
           }
         }
       }
@@ -447,7 +447,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hide recovery words"
+            "value": "Hide Seed Phrase"
           }
         }
       }
@@ -469,7 +469,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "VoiceOver can read recovery words aloud. Use a private space."
+            "value": "VoiceOver can read your Seed Phrase aloud. Use a private space."
           }
         }
       }
@@ -630,7 +630,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "These 24 starting words are mixed with your dice rolls to create new recovery words. They are not your wallet backup. Do not photograph or share this screen."
+            "value": "These 24 starting words are mixed with your dice rolls to create a new Seed Phrase. They are not your wallet backup. Do not photograph or share this screen."
           }
         }
       }
@@ -652,7 +652,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Keep these starting words and your dice rolls in order on paper until you have independently checked the final recovery words."
+            "value": "Keep these starting words and your dice rolls in order on paper until you have independently checked the final Seed Phrase."
           }
         }
       }
@@ -685,7 +685,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Roll a physical six-sided die and tap the matching face for every roll. Record the rolls in order on paper so you can check the final recovery words."
+            "value": "Roll a physical six-sided die and tap the matching face for every roll. Record the rolls in order on paper so you can check the final Seed Phrase."
           }
         }
       }
@@ -800,17 +800,6 @@
         }
       }
     },
-    "native_recovery_error_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check your recovery words"
-          }
-        }
-      }
-    },
     "native_recovery_fix_to_continue": {
       "extractionState": "manual",
       "localizations": {
@@ -828,7 +817,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Type a full recovery word, or choose a suggestion."
+            "value": "Type a full word, or choose a suggestion."
           }
         }
       }
@@ -839,18 +828,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "These words don't form a valid recovery phrase. Check your paper and tap a word to fix it."
-          }
-        }
-      }
-    },
-    "native_recovery_invalid_words": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "These recovery words are not valid together. Check your paper and tap a word to fix it."
+            "value": "These words don't form a valid Seed Phrase. Check your paper and tap a word to fix it."
           }
         }
       }
@@ -872,7 +850,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Keep this app open while your recovery words are protected on this device."
+            "value": "Keep this app open while your Seed Phrase is protected on this device."
           }
         }
       }
@@ -949,7 +927,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use the number saved with your recovery words."
+            "value": "Use the number saved with your Seed Phrase."
           }
         }
       }
@@ -1136,7 +1114,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recovery word input"
+            "value": "Word input"
           }
         }
       }
@@ -1158,7 +1136,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recovery word %d"
+            "value": "Word %d"
           }
         }
       }
@@ -1181,17 +1159,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Word suggestion %d"
-          }
-        }
-      }
-    },
-    "native_recovery_words": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recovery words"
           }
         }
       }
@@ -1257,7 +1224,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "If your recovery words may be exposed, move funds to fresh recovery words first. Removal does not make exposed words secret again."
+            "value": "If your Seed Phrase may be exposed, move your funds to a wallet with a new Seed Phrase first. Removal does not make an exposed Seed Phrase secret again."
           }
         }
       }

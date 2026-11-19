@@ -176,7 +176,7 @@ void main() {
             if (surface == 'exposure-guide') {
               if (!compact) {
                 expect(
-                  find.text('Keep recovery words off connected devices'),
+                  find.text('Keep your Seed Phrase off connected devices'),
                   findsOneWidget,
                 );
                 expect(
@@ -218,10 +218,7 @@ void main() {
                 find.text(ScreenCopy.keepUntilRestoredVerified),
                 findsOneWidget,
               );
-              expect(
-                find.text('Recovery words may be exposed'),
-                findsOneWidget,
-              );
+              expect(find.text('Seed Phrase may be exposed'), findsOneWidget);
             }
             if (surface == 'security-guide') {
               final remove = find.text('Remove wallet from this phone');

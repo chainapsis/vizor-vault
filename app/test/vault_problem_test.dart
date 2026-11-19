@@ -23,7 +23,7 @@ void main() {
         inspectionCode: VaultInspectionCode.iosMarkerMissing,
       );
       expect(problem.title, 'Wallet data from a previous installation remains');
-      expect(problem.description, contains('If you have your recovery words'));
+      expect(problem.description, contains('If you have your Seed Phrase'));
       expect(
         problem.description,
         contains('remove the wallet from this phone and start again'),

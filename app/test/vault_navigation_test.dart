@@ -94,8 +94,8 @@ void main() {
         );
         expect(find.text('Account'), findsOneWidget);
         expect(find.text('Security'), findsNothing);
-        await tester.scrollUntilVisible(find.text('View recovery words'), 140);
-        expect(find.text('Recovery backup'), findsNothing);
+        await tester.scrollUntilVisible(find.text('View Seed Phrase'), 140);
+        expect(find.text('Seed Phrase'), findsNothing);
         expect(find.text('Protected by'), findsNothing);
         await tester.scrollUntilVisible(find.text('Version'), 140);
         expect(find.text('About'), findsOneWidget);

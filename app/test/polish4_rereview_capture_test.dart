@@ -659,7 +659,7 @@ void main() {
         variant: 'base',
         primaryControls: const [
           'Close QR screens automatically',
-          'View recovery words',
+          'View Seed Phrase',
           'Open a passphrase wallet',
           'Remove wallet from this phone',
         ],

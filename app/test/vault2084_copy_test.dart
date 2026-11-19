@@ -17,18 +17,18 @@ List<int> _hex(String value) => [
 void main() {
   test('approved storage and custody messages omit internal terminology', () {
     const expected = <AppMessage, String>{
-      AppMessage.setupUnverified: 'Wallet setup could not be confirmed. Keep your recovery words and check this wallet before continuing.',
-      AppMessage.establishedWalletMissing: 'The wallet on this phone is no longer available. Keep your recovery words before choosing a recovery option.',
-      AppMessage.establishedProfileChanged: 'This phone’s wallet protection has changed. Keep your recovery words and check this wallet before continuing.',
+      AppMessage.setupUnverified: 'Wallet setup could not be confirmed. Keep your Seed Phrase and check this wallet before continuing.',
+      AppMessage.establishedWalletMissing: 'The wallet on this phone is no longer available. Keep your Seed Phrase before choosing a recovery option.',
+      AppMessage.establishedProfileChanged: 'This phone’s wallet protection has changed. Keep your Seed Phrase and check this wallet before continuing.',
       AppMessage.setupIncomplete:
           'Wallet setup did not finish. Check this wallet before trying again.',
       AppMessage.setupInterrupted:
           'Wallet setup did not finish. Start again when you’re ready.',
       AppMessage.setupCleanupUncertain: 'This setup step could not be closed safely. Close and reopen the app before trying again.',
       AppMessage.custodyCleanupUncertain: 'This step could not be closed safely. Close and reopen the app before continuing.',
-      AppMessage.phraseIncompleteStorage: 'Recovery words could not be shown. Check this wallet before continuing.',
-      AppMessage.accountRevealStorage: 'Account details could not be shown. Keep your recovery words and check this wallet before trying again.',
-      AppMessage.removalCleanupUncertain: 'This removal step could not be closed safely. Keep your recovery words and close and reopen the app before continuing.',
+      AppMessage.phraseIncompleteStorage: 'Your Seed Phrase could not be shown. Check this wallet before continuing.',
+      AppMessage.accountRevealStorage: 'Account details could not be shown. Keep your Seed Phrase and check this wallet before trying again.',
+      AppMessage.removalCleanupUncertain: 'This removal step could not be closed safely. Keep your Seed Phrase and close and reopen the app before continuing.',
     };
 
     for (final entry in expected.entries) {
@@ -43,7 +43,7 @@ void main() {
     );
     expect(
       AppCopy.message(AppMessage.phraseUnavailable),
-      'Recovery words can’t be shown from this installation. Restore using your recovery words.',
+      'Your Seed Phrase can’t be shown from this installation. Restore using your Seed Phrase.',
     );
     expect(
       ScreenCopy.signedResponseExpiredBody,

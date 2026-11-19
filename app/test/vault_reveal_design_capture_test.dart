@@ -42,7 +42,10 @@ void main() {
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
 
-  for (final viewport in captureViewports) {
+  final viewports = const bool.fromEnvironment('VAULT_CAPTURE_393')
+      ? remainingScreenViewports.where((viewport) => viewport.size.width == 393)
+      : captureViewports;
+  for (final viewport in viewports) {
     for (final scene in [
       'account-consent',
       'account-preparing',
@@ -204,7 +207,7 @@ void main() {
           viewport: viewport,
           primaryControls: [
             if (scene == 'phrase-consent')
-              'Slide to view words'
+              'Slide to view Seed Phrase'
             else if (scene == 'account-consent')
               ScreenCopy.readyShowMyQr
             else
@@ -235,7 +238,7 @@ void main() {
             viewport: viewport,
             primaryControls: [
               scene == 'phrase-consent'
-                  ? 'Slide to view words'
+                  ? 'Slide to view Seed Phrase'
                   : ScreenCopy.readyShowMyQr,
             ],
           );

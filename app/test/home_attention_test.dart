@@ -166,7 +166,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Close').last);
       await tester.pumpAndSettle();
-      expect(find.text('Recovery words may be exposed'), findsOneWidget);
+      expect(find.text('Seed Phrase may be exposed'), findsOneWidget);
       await tester.tap(find.byTooltip('Close').last);
       await tester.pumpAndSettle();
       expect(app.pendingHomeAttention!.kind, HomeAttentionKind.unconfirmed);
@@ -345,7 +345,7 @@ void main() {
     rig.app.recoveryMessage = AppMessage.phraseScreenshotExposure;
     await mount(tester, rig);
     expect(find.byType(BottomSheet), findsOneWidget);
-    await tester.tap(find.text('Recovery words may be exposed'));
+    await tester.tap(find.text('Seed Phrase may be exposed'));
     await tester.pumpAndSettle();
     expect(rig.app.stage, AppStage.recoveryGuide);
     expect(find.byType(BottomSheet), findsNothing);

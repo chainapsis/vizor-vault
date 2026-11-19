@@ -10,13 +10,13 @@ import 'support/vault_semantic_finders.dart';
 
 Widget _host(Future<void> Function() approve) => MaterialApp(
   home: RevealConsent(
-    title: 'Recovery words',
+    title: 'Seed Phrase',
     heading: 'View in private',
     description: 'Read in private.',
     warning: 'Keep your words secret.',
-    scopeLabels: const ['Account 0', 'Zcash testnet', 'Recovery backup'],
+    scopeLabels: const ['Account 0', 'Zcash testnet', 'Seed Phrase'],
     binding: 'public-fixture',
-    label: 'Slide to view words',
+    label: 'Slide to view Seed Phrase',
     cancelLabel: 'Cancel',
     enabled: true,
     onApproved: approve,

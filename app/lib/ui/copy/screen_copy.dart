@@ -28,7 +28,7 @@ abstract final class ScreenCopy {
       'Check the latest system update for your system.';
   static const preparePaper = 'Prepare pen & paper';
   static const preparePaperAdvice =
-      'Vault won’t let you copy a seed phrase, so you will need to write this down.';
+      'Vault won’t let you copy a Seed Phrase, so you will need to write this down.';
   static const setPhoneOffline = 'Set this phone offline';
   static const phoneOfflineAdvice =
       'This phone must stay offline for a proper security, so your Keys stay safe.';
@@ -76,7 +76,7 @@ abstract final class ScreenCopy {
   static const keepReadyPhoneOffline = 'Keep this phone offline';
   static const keepReadyPhoneOfflineAdvice =
       'Leave airplane mode on. Vault never needs a connection.';
-  static const phoneHoldsSeedphrase = 'This phone holds the Seedphrase';
+  static const phoneHoldsSeedphrase = 'This phone holds the Seed Phrase';
   static const phoneHoldsSeedphraseAdvice =
       'Your keys stay on this phone. Keep your written backup somewhere safe.';
   static const openMyVault = 'Open my vault';
@@ -113,7 +113,7 @@ abstract final class ScreenCopy {
   static const thisPhone = 'This phone';
   static const supportedNetworkUpgrade = 'Supported network upgrade';
   static const recoveryWordsConsent =
-      'Your recovery words give full access to your funds. View them in private, and never share or record them.';
+      'Your Seed Phrase gives full access to your funds. View it in private, and never share or record it.';
   static const delegationRecipientLabel = 'Delegation recipient';
   static const snapshotAndRoundProvenance =
       'Snapshot and round name are from your wallet app.';
@@ -215,7 +215,7 @@ abstract final class ScreenCopy {
       'It can also create them for this account.';
   static const viewingAccessCannotSpend = 'Can’t spend or sign';
   static const viewingAccessKeysStay =
-      'Recovery words and signing keys stay on this phone.';
+      'Your Seed Phrase and signing keys stay on this phone.';
   static const howToConnect = 'How to connect';
   static const connectChooseVault =
       'In your wallet app, choose to connect Vizor Vault.';
@@ -236,7 +236,7 @@ abstract final class ScreenCopy {
   static String restoredWalletStart(String month) =>
       'Set the wallet start to the wallet’s original date. If you don’t know it, pick an earlier date, not $month.';
   static const unknownWalletStart =
-      'This phone doesn’t know when this wallet was created. Pick the earliest date you might have used these recovery words.';
+      'This phone doesn’t know when this wallet was created. Pick the earliest date you might have used this Seed Phrase.';
   static const walletStartEarlierFootnote =
       'An earlier start date is always safe. Your wallet app just takes longer to catch up.';
   static String createdWalletStartSummary(String month) =>
@@ -311,16 +311,14 @@ abstract final class ScreenCopy {
   static const checkedAddress = 'Checked address';
 
   // Recovery-word viewing and recovery guidance.
-  static const recoveryWords = 'Recovery words';
+  static const recoveryWords = 'Seed Phrase';
   static const viewInPrivate = 'View in private';
-  static const recoveryWordsWarning =
-      'Your recovery words give full access to your funds. View them in private, and never share or record them.';
-  static const recoveryBackup = 'Recovery backup';
-  static const slideToViewWords = 'Slide to view words';
-  static const viewWords = 'View words';
-  static const closePhraseViewing = 'Close phrase viewing';
+  static const recoveryBackup = 'Seed Phrase';
+  static const slideToViewWords = 'Slide to view Seed Phrase';
+  static const viewWords = 'View Seed Phrase';
+  static const closePhraseViewing = 'Close Seed Phrase viewing';
   static const phraseViewingDetails =
-      'Enter recovery words only in the offline signer’s recovery screen. Never enter them in your wallet app or send them through a QR. Screen capture protection depends on your operating system; keep cameras and other people away. A passphrase wallet also needs its exact passphrase; these recovery words do not include it.';
+      'Enter your Seed Phrase only in the offline signer’s recovery screen. Never enter it in your wallet app or send it through a QR. Screen capture protection depends on your operating system. Keep cameras and other people away. A passphrase wallet also needs its exact passphrase. The Seed Phrase does not include it.';
   static const viewingStopped = 'Viewing stopped';
   static const retryWhileAppActive = 'Try again while this app is active.';
   static const finishPhraseViewing =
@@ -329,22 +327,22 @@ abstract final class ScreenCopy {
   static const reopenBeforeProtectedAction =
       'Close and reopen this app before another protected action.';
   static const restoredWordsRemainExposed =
-      'Restoring the same recovery words does not make them secret again.';
+      'Restoring the same Seed Phrase does not make it secret again.';
   static const keepUntilRestoredVerified =
       'Keep this phone and your backup until the restored account is verified.';
   static String numberedStep(int number, String title) => '$number. $title';
   static const keepRecoveryWordsOffline =
-      'Keep recovery words off connected devices';
+      'Keep your Seed Phrase off connected devices';
   static const recoveryGuideDetail =
-      'Enter recovery words only on a prepared offline signer. Never send them through QR or type them into your wallet app. A device fault does not by itself prove that recovery words were exposed.';
+      'Enter your Seed Phrase only on a prepared offline signer. Never send it through QR or type it into your wallet app. A device fault does not by itself prove that your Seed Phrase was exposed.';
   static const reviewPhoneProblem = 'Review a phone or wallet data problem';
-  static const recoveryWordsMayBeExposed = 'Recovery words may be exposed';
+  static const recoveryWordsMayBeExposed = 'Seed Phrase may be exposed';
   static const danger = 'Danger';
   static const removeWalletFromPhone = 'Remove wallet from this phone';
   static const backToWalletCheck = 'Back to wallet check';
   static const freshWalletStep = 'Create a fresh wallet';
   static const freshWalletStepDetail =
-      'Use different recovery words on another prepared offline signer.';
+      'Use a different Seed Phrase on another prepared offline signer.';
   static const connectFreshAccountStep = 'Connect and verify the new account';
   static const connectFreshAccountStepDetail =
       'Use the new signer’s account QR to connect it to your wallet app, then verify its receiving address on that signer before sending funds.';
@@ -354,12 +352,12 @@ abstract final class ScreenCopy {
   static const retireOldSignerStep = 'Retire the old signer last';
   static const retireOldSignerStepDetail =
       'Confirm the transfer in your wallet app before removing old custody. This guide does not erase a vault.';
-  static const keepRecoveryBackupStep = 'Keep your recovery backup';
+  static const keepRecoveryBackupStep = 'Keep your Seed Phrase';
   static const keepRecoveryBackupStepDetail =
       'Keep this phone and your backup. Do not overwrite its storage or reinstall the app as a repair.';
   static const restoreOfflineStep = 'Restore on another offline phone';
   static const restoreOfflineStepDetail =
-      'Prepare another offline phone, then enter your existing recovery words directly in its native recovery screen.';
+      'Prepare another offline phone, then enter your existing Seed Phrase directly in its native recovery screen.';
   static const verifyRecoveryStep = 'Verify before using it';
   static const verifyRecoveryStepDetail =
       'Check that the restored account and receiving address match your existing account. Retire the old signer only after verifying recovery.';
@@ -373,10 +371,10 @@ abstract final class ScreenCopy {
   static const removalUnconfirmed =
       'Wallet removal could not be confirmed. Check this wallet before trying again.';
   static String removeWalletDescription(String account) =>
-      'This phone will stop signing for $account; your recovery words can restore it later. You’ll confirm removal on the next screen.';
+      'This phone will stop signing for $account. You can restore the wallet later with your Seed Phrase. You’ll confirm removal on the next screen.';
   static const removeWallet = 'Remove wallet';
   static const confirmRecoveryWordsFirst =
-      'Make sure you have your recovery words first.';
+      'Make sure you have your Seed Phrase first.';
   static const exposedWordsMoveFunds =
       'Words may be exposed? Move your funds first';
   static const removalCancelled = 'Removal cancelled';
@@ -387,8 +385,6 @@ abstract final class ScreenCopy {
   static const keepWallet = 'Keep wallet';
 
   static const recoveryOptions = 'Recovery options';
-  static const recoveryOptionsDetail =
-      'You can restore this wallet with your recovery words on another prepared offline phone. Keep this phone and your backup until you’ve checked that the restored account matches. Do not reinstall the app as a repair. Enter recovery words only in the offline signer’s recovery screen, never in your wallet app or a QR.';
 
   // Shared scanning.
   static const scanRequest = 'Scan request';
@@ -750,7 +746,7 @@ abstract final class ScreenCopy {
 
   // Support details.
   static const walletAccessCheckLimit =
-      'Checking wallet access does not show recovery words or sign a transaction.';
+      'Checking wallet access does not show your Seed Phrase or sign a transaction.';
   static String vaultInspectionError(String code) => supportCode(code);
   static String vaultInspectionDiagnostic(String phase, String reason) =>
       'Vault inspection diagnostic: $phase / $reason';

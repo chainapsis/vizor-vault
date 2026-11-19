@@ -22,7 +22,10 @@ import 'support/vault_semantic_finders.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
-  for (final viewport in captureViewports) {
+  final viewports = const bool.fromEnvironment('VAULT_CAPTURE_393')
+      ? remainingScreenViewports.where((viewport) => viewport.size.width == 393)
+      : captureViewports;
+  for (final viewport in viewports) {
     for (final scene in [
       'preparation',
       'protection-pending',
@@ -200,7 +203,7 @@ void main() {
             if (scene == 'protection-unsupported') 'Check again',
             if (scene.startsWith('unlock-')) 'Unlock wallet',
             if (scene == 'device-guide' || scene == 'exposure-guide') 'Back',
-            if (scene.startsWith('phrase-')) 'Slide to view words',
+            if (scene.startsWith('phrase-')) 'Slide to view Seed Phrase',
           ],
           evidence: {
             'scope': 'production widgets; public synthetic custody outcomes',
@@ -227,7 +230,7 @@ void main() {
             boundaryKey: boundary,
             scenario: 'setup-phrase-failure-bottom',
             viewport: viewport,
-            primaryControls: ['Slide to view words'],
+            primaryControls: ['Slide to view Seed Phrase'],
             evidence: {'fixedDockAfterScrolling': true, ...statusEvidence},
           );
         }

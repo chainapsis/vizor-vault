@@ -130,26 +130,26 @@ abstract final class ModelCopy {
     VaultProblemKind.cleanupUncertain => 'This step could not be closed safely',
   };
 
-  static String vaultProblemDescription(
-    VaultProblem problem,
-  ) => switch (problem.kind) {
-    VaultProblemKind.networkMismatch => 'The selected network could not be verified. Close and reopen the app, then choose your network in Settings.',
-    VaultProblemKind.unavailable when problem.isPasscodeCaptureRefusal =>
-      passcodeScreenCaptureActive,
-    VaultProblemKind.unavailable when problem.requiresRestart =>
-      'Close this app completely, then reopen it to check your wallet.',
-    VaultProblemKind.unavailable =>
-      'Return to this app and check wallet access again.',
-    VaultProblemKind.missing => 'Your wallet data could not be found. Keep your recovery words and review recovery steps before making changes.',
-    VaultProblemKind.corrupt => 'Keep your recovery backup before continuing.',
-    VaultProblemKind.inconsistent
-        when problem.inspectionCode == VaultInspectionCode.iosMarkerMissing =>
-      'This phone still has wallet data from a previous installation. If you have your recovery words, remove the wallet from this phone and start again.',
-    VaultProblemKind.inconsistent => 'Your wallet data didn’t pass its check. Keep your recovery backup before continuing.',
-    VaultProblemKind.profileChanged => 'This phone’s protection changed. Keep your recovery words and review recovery steps before using this wallet.',
-    VaultProblemKind.setupUnverified => 'The app could not confirm your wallet after setup. Keep your recovery words and check again.',
-    VaultProblemKind.cleanupUncertain => 'Close and reopen this app before another protected action. If this keeps happening, review recovery on another offline phone.',
-  };
+  static String vaultProblemDescription(VaultProblem problem) =>
+      switch (problem.kind) {
+        VaultProblemKind.networkMismatch => 'The selected network could not be verified. Close and reopen the app, then choose your network in Settings.',
+        VaultProblemKind.unavailable when problem.isPasscodeCaptureRefusal =>
+          passcodeScreenCaptureActive,
+        VaultProblemKind.unavailable when problem.requiresRestart =>
+          'Close this app completely, then reopen it to check your wallet.',
+        VaultProblemKind.unavailable =>
+          'Return to this app and check wallet access again.',
+        VaultProblemKind.missing => 'Your wallet data could not be found. Keep your Seed Phrase and review recovery steps before making changes.',
+        VaultProblemKind.corrupt => 'Keep your Seed Phrase before continuing.',
+        VaultProblemKind.inconsistent
+            when problem.inspectionCode ==
+                VaultInspectionCode.iosMarkerMissing =>
+          'This phone still has wallet data from a previous installation. If you have your Seed Phrase, remove the wallet from this phone and start again.',
+        VaultProblemKind.inconsistent => 'Your wallet data didn’t pass its check. Keep your Seed Phrase before continuing.',
+        VaultProblemKind.profileChanged => 'This phone’s protection changed. Keep your Seed Phrase and review recovery steps before using this wallet.',
+        VaultProblemKind.setupUnverified => 'The app could not confirm your wallet after setup. Keep your Seed Phrase and check again.',
+        VaultProblemKind.cleanupUncertain => 'Close and reopen this app before another protected action. If this keeps happening, review recovery on another offline phone.',
+      };
 }
 
 extension AccountDisplayNameCopy on AccountDisplayName {

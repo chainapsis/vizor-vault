@@ -175,7 +175,7 @@ void main() {
             warning: 'Keep your words secret.',
             scopeLabels: const [],
             binding: 'public',
-            label: 'Slide to view words',
+            label: 'Slide to view Seed Phrase',
             cancelLabel: 'Close',
             enabled: true,
             onApproved: () async {},

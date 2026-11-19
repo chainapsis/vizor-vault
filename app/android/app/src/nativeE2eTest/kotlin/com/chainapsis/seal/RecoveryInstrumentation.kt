@@ -6297,7 +6297,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 val node = input.createAccessibilityNodeInfo()
                 val prefixExposed = node.text?.toString()?.contains("aban") == true
                 evidence.put("prefixExposedInDirectNode", prefixExposed)
-                check(!prefixExposed && node.contentDescription == "Recovery word input")
+                check(!prefixExposed && node.contentDescription == "Word input")
                 check(node.extras.isEmpty && node.availableExtraData.isEmpty())
                 check(input.accessibilityNodeProvider == null)
                 val suggestions = descendants(overlay).filterIsInstance<Button>().count {
@@ -6341,7 +6341,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(cells.size == 24 && exposed == 0) { "Recovery word values must stay out of AX" }
                 cells.forEachIndexed { position, cell ->
                     val node = cell.createAccessibilityNodeInfo()
-                    check(node.contentDescription == "Recovery word ${position + 1}")
+                    check(node.contentDescription == "Word ${position + 1}")
                     check(node.extras.isEmpty && node.availableExtraData.isEmpty())
                     check(cell.accessibilityNodeProvider == null)
                     check(cell.isClickable && node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK })
@@ -6365,7 +6365,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(first.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
                 val input = recoveryWordInput(overlay)
                 check(input.isEnabled && input.text.isEmpty())
-                check(input.createAccessibilityNodeInfo().contentDescription == "Recovery word input")
+                check(input.createAccessibilityNodeInfo().contentDescription == "Word input")
             }
             evidence.put("ordinalReplaceActionWorks", true)
             // Delivery depends on the platform/service classification. A zero
@@ -6593,7 +6593,7 @@ class RecoveryInstrumentation : Instrumentation() {
             cells.forEachIndexed { position, cell ->
                 assertPublicNativeWordCell(cell, position)
                 val node = cell.createAccessibilityNodeInfo()
-                check(node.text == null && node.contentDescription == "Recovery word ${position + 1}")
+                check(node.text == null && node.contentDescription == "Word ${position + 1}")
             }
         }
         capture(activity, report, "phraseAccessibilityTopPng")
@@ -6644,7 +6644,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun verifyPhraseNavigation(activity: E2EMainActivity, report: Bundle) {
         stage = "Flutter phrase warning and denied authentication"
         openFlutterSettings()
-        revealFlutter("View recovery words")
+        revealFlutter("View Seed Phrase")
         clickFlutter(FlutterControlId.PHRASE_ENTRY)
         awaitFlutter("View in private")
         mainNow {
@@ -6679,7 +6679,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 cells.forEachIndexed { position, cell ->
                     assertPublicNativeWordCell(cell, position)
                     val info = cell.createAccessibilityNodeInfo()
-                    check(info.contentDescription.toString() == "Recovery word ${position + 1}")
+                    check(info.contentDescription.toString() == "Word ${position + 1}")
                     check(info.text == null)
                 }
                 check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
@@ -6712,7 +6712,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 } finally { mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) } }
 
         click(activity, R.id.vault_native_phrase_done)
-        awaitFlutter("Recovery words hidden.")
+        awaitFlutter("Seed Phrase hidden.")
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
 
         stage = "Flutter native phrase back cancellation"
@@ -6729,7 +6729,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("Phrase viewing cancelled.")
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
         clickFlutter(FlutterControlId.PHRASE_CLOSE)
-        revealFlutter("View recovery words")
+        revealFlutter("View Seed Phrase")
 
         stage = "native phrase completion callback isolation"
         val callbacks = java.util.concurrent.CopyOnWriteArrayList<String>()
@@ -6757,7 +6757,7 @@ class RecoveryInstrumentation : Instrumentation() {
         if (flutterNode(FlutterControlId.SETTINGS_RECHECK, action = true) != null) {
             clickFlutter(FlutterControlId.SETTINGS_RECHECK)
         }
-        revealFlutter("View recovery words")
+        revealFlutter("View Seed Phrase")
         val path = activity.testRoot.resolve("vault/vault.bin")
         val corrupted = Files.readAllBytes(path)
         corrupted[corrupted.lastIndex] = (corrupted.last().toInt() xor 1).toByte()
@@ -7017,9 +7017,9 @@ class RecoveryInstrumentation : Instrumentation() {
             "Review payment", "Review transactions", "Review shielding", "Review migration", "Review internal move",
             "Review transfer", "Show response",
             "Delegate voting power", "Continue voting delegation", "Show to your wallet app",
-            "View in private", "View recovery words", "Recovery words hidden.", "Phrase viewing cancelled.",
+            "View in private", "View Seed Phrase", "Seed Phrase hidden.", "Phrase viewing cancelled.",
             "Phrase viewing did not complete. Try again while this app is active.",
-            "The account could not be revealed. Keep your recovery backup and inspect this device before retrying.",
+            "The account could not be revealed. Keep your Seed Phrase and inspect this device before retrying.",
             "The account could not be revealed. Try again while this app is active.",
             "Custody cleanup could not be confirmed. Close and reopen the app before continuing.")
             .filter { flutterNode(it) != null }.joinToString(",")
@@ -8095,7 +8095,7 @@ class RecoveryInstrumentation : Instrumentation() {
         if (!polishNativeEntryOnly && polishCaptureIds != setOf("passphrase-space")) {
             openFlutterSettings()
             catalogSettingsOpen = true
-            revealFlutter("View recovery words")
+            revealFlutter("View Seed Phrase")
             clickFlutter(FlutterControlId.PHRASE_ENTRY)
             awaitFlutterActions(FlutterControlId.PHRASE_APPROVE)
             activateFlutterAssistive(FlutterControlId.PHRASE_APPROVE)
@@ -8107,7 +8107,7 @@ class RecoveryInstrumentation : Instrumentation() {
             click(activity, R.id.vault_native_phrase_done)
             awaitFlutterScreen(FlutterScreenId.SETTINGS)
             await { !activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay } }
-            revealFlutter("View recovery words")
+            revealFlutter("View Seed Phrase")
         }
         if (!polishChangedWords) {
             if (!catalogSettingsOpen) openFlutterSettings()
@@ -8288,7 +8288,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         val expected = when (id) {
             FlutterControlId.ACCOUNT_EXPORT_APPROVE -> Regex("^I'm ready, show my QR code$")
-            FlutterControlId.PHRASE_APPROVE -> Regex("^Slide to view words$")
+            FlutterControlId.PHRASE_APPROVE -> Regex("^Slide to view Seed Phrase$")
             FlutterControlId.RETIREMENT_APPROVE -> Regex("^Slide to remove$")
             FlutterControlId.REVIEW_APPROVE -> Regex(
                 "^Slide to (send|protect|move|delegate) [0-9]+(?:\\.[0-9]{1,8})? ${fixtureAmountUnit()}$",

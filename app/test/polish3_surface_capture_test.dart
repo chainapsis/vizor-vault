@@ -155,9 +155,9 @@ void main() {
       ),
       (
         'phrase-consent',
-        'Slide to view words',
-        'View words',
-        'Close phrase viewing',
+        'Slide to view Seed Phrase',
+        'View Seed Phrase',
+        'Close Seed Phrase viewing',
       ),
       ('removal-consent', 'Slide to remove', 'Remove wallet', 'Keep wallet'),
     ]) {

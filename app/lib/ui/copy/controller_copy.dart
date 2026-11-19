@@ -24,7 +24,7 @@ String controllerMessageText(
   ControllerMessageCode.requestExpired =>
     'Request expired. Scan it again to start a new review.',
   ControllerMessageCode.requestCleanupUnconfirmed => 'Private request cleanup could not be confirmed. Close and reopen the app before continuing.',
-  ControllerMessageCode.requestOpenFailed => 'The request could not be opened. Keep your recovery backup and retry while active.',
+  ControllerMessageCode.requestOpenFailed => 'The request could not be opened. Keep your Seed Phrase and retry while active.',
   ControllerMessageCode.qrRequestRejected =>
     'QR request rejected or camera unavailable. Start a new scan.',
   ControllerMessageCode.reviewChanged =>

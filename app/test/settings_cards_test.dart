@@ -103,7 +103,7 @@ const _groups = <String, List<(String, VaultGlyph)>>{
     ('Close QR screens automatically', VaultGlyph.settingsTime),
   ],
   'Wallets': [
-    ('View recovery words', VaultGlyph.settingsKey),
+    ('View Seed Phrase', VaultGlyph.settingsKey),
     ('Open a passphrase wallet', VaultGlyph.settingsIncognito),
     ('Add another wallet', VaultGlyph.settingsAddNew),
   ],

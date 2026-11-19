@@ -51,6 +51,7 @@ import 'package:vault/ui/vault_problem.dart' show RecoveryTopic;
 
 import 'support/custody_fakes.dart';
 import 'support/connection_state_fake.dart';
+import 'support/design_capture.dart' show remainingScreenViewports;
 
 import 'package:vault/ui/connection_state_controller.dart';
 
@@ -148,8 +149,11 @@ List<CaptureViewport> _selectCatalogViewports() {
       'got $_captureTheme',
     );
   }
+  final phoneViewports = const bool.fromEnvironment('VAULT_CAPTURE_393')
+      ? remainingScreenViewports.where((viewport) => viewport.size.width == 393)
+      : _phoneViewports;
   return <CaptureViewport>[
-    for (final viewport in _phoneViewports)
+    for (final viewport in phoneViewports)
       if (_captureTheme == '' || viewport.brightness.name == _captureTheme)
         viewport,
     if (!_canvasFinalCapture ||
@@ -2292,7 +2296,7 @@ void main() {
         6,
         'create-words-warning',
         'warning',
-        'Recovery words',
+        'Seed Phrase',
         'Create starts; acknowledge the native secret handoff.',
         nativeRecoverySurface,
       ),
@@ -2301,7 +2305,7 @@ void main() {
         7,
         'create-words',
         'secret',
-        'Recovery words',
+        'Seed Phrase',
         'Native modal shows the public fixture only in platform lanes.',
         nativeWords,
       ),
@@ -2517,7 +2521,7 @@ void main() {
         8,
         'recovery-warning',
         'warning',
-        'View recovery words',
+        'View Seed Phrase',
         'Open recovery words; acknowledge the risk.',
       ),
       shown(
@@ -2525,7 +2529,7 @@ void main() {
         8,
         'recovery-mid-slide',
         'mid-slide',
-        'Recovery words',
+        'Seed Phrase',
         'The consent slider is held mid-track before native authentication.',
       ),
       absent(
@@ -2533,7 +2537,7 @@ void main() {
         9,
         'recovery-auth',
         'auth pending',
-        'View recovery words',
+        'View Seed Phrase',
         'Slide to view; authenticate in native UI.',
         nativeAuth,
       ),
@@ -2542,7 +2546,7 @@ void main() {
         10,
         'recovery-words',
         'secret',
-        'Recovery words',
+        'Seed Phrase',
         'Native modal shows words and can be hidden.',
         nativeWords,
       ),

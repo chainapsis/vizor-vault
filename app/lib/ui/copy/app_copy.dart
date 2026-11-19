@@ -23,16 +23,16 @@ abstract final class AppCopy {
     AppMessage.accountQrExpired =>
       'Account QR expired. Slide again to show a new QR.',
     AppMessage.setupCompleted =>
-      'Vault setup completed. Keep your recovery backup safe.',
+      'Vault setup completed. Keep your Seed Phrase safe.',
     AppMessage.appSettingsUnavailable =>
       "Couldn't open app settings. Open this app's settings manually.",
     AppMessage.networkBusy =>
       'Finish the current step, then switch networks again.',
     AppMessage.networkChangeFailed =>
       'The network could not be changed. Try again.',
-    AppMessage.setupUnverified => 'Wallet setup could not be confirmed. Keep your recovery words and check this wallet before continuing.',
-    AppMessage.establishedWalletMissing => 'The wallet on this phone is no longer available. Keep your recovery words before choosing a recovery option.',
-    AppMessage.establishedProfileChanged => 'This phone’s wallet protection has changed. Keep your recovery words and check this wallet before continuing.',
+    AppMessage.setupUnverified => 'Wallet setup could not be confirmed. Keep your Seed Phrase and check this wallet before continuing.',
+    AppMessage.establishedWalletMissing => 'The wallet on this phone is no longer available. Keep your Seed Phrase before choosing a recovery option.',
+    AppMessage.establishedProfileChanged => 'This phone’s wallet protection has changed. Keep your Seed Phrase and check this wallet before continuing.',
     AppMessage.passphraseClosed => 'Passphrase wallet closed.',
     AppMessage.passphraseOpened => 'Passphrase wallet opened.',
     AppMessage.passphraseCancelled => 'Opening cancelled.',
@@ -50,31 +50,30 @@ abstract final class AppCopy {
     AppMessage.setupInterrupted =>
       'Wallet setup did not finish. Start again when you’re ready.',
     AppMessage.recoveryInterrupted => 'Wallet setup stopped when Vizor Vault left the screen. Nothing was saved. Start setup again.',
-    AppMessage.recoveryScreenCaptureActive => 'Recovery words were hidden because screen recording or mirroring is active. Turn it off, then try again.',
-    AppMessage.recoveryScreenshotDiscarded => 'Setup stopped because a screenshot was taken. Nothing was saved, so those words won\'t be used. Delete the screenshot, then start setup again.',
-    AppMessage.recoveryScreenshotExposure => 'A screenshot may contain your recovery words. Delete it from Photos and Recently Deleted, then review recovery-word exposure.',
-    AppMessage.phraseHidden => 'Recovery words hidden.',
-    AppMessage.phraseCancelled => 'Recovery word viewing cancelled.',
-    AppMessage.phraseInterrupted => 'Recovery words were hidden because the screen locked or you left Vizor Vault. View them again in a private place.',
-    AppMessage.phraseScreenshotExposure => 'A screenshot may contain your recovery words. Delete it from Photos and Recently Deleted, then review recovery-word exposure.',
+    AppMessage.recoveryScreenCaptureActive => 'Your Seed Phrase was hidden because screen recording or mirroring is active. Turn it off, then try again.',
+    AppMessage.recoveryScreenshotDiscarded => 'Setup stopped because a screenshot was taken. Nothing was saved, so that Seed Phrase won\'t be used. Delete the screenshot, then start setup again.',
+    AppMessage.recoveryScreenshotExposure => 'A screenshot may contain your Seed Phrase. Delete it from Photos and Recently Deleted, then review Seed Phrase exposure.',
+    AppMessage.phraseHidden => 'Seed Phrase hidden.',
+    AppMessage.phraseCancelled => 'Seed Phrase viewing cancelled.',
+    AppMessage.phraseInterrupted => 'Your Seed Phrase was hidden because the screen locked or you left Vizor Vault. View it again in a private place.',
+    AppMessage.phraseScreenshotExposure => 'A screenshot may contain your Seed Phrase. Delete it from Photos and Recently Deleted, then review Seed Phrase exposure.',
     AppMessage.custodyCleanupUncertain => 'This step could not be closed safely. Close and reopen the app before continuing.',
     AppMessage.phraseExpired =>
-      'Recovery word viewing expired. Start again in a private space.',
-    AppMessage.phraseUnavailable => 'Recovery words can’t be shown from this installation. Restore using your recovery words.',
-    AppMessage.phraseIncompleteActive => 'Recovery word viewing did not complete. Try again while this app is active.',
-    AppMessage.phraseIncompleteStorage =>
-      'Recovery words could not be shown. Check this wallet before continuing.',
+      'Seed Phrase viewing expired. Start again in a private space.',
+    AppMessage.phraseUnavailable => 'Your Seed Phrase can’t be shown from this installation. Restore using your Seed Phrase.',
+    AppMessage.phraseIncompleteActive => 'Seed Phrase viewing did not complete. Try again while this app is active.',
+    AppMessage.phraseIncompleteStorage => 'Your Seed Phrase could not be shown. Check this wallet before continuing.',
     AppMessage.accountQrCancelled =>
       'Account QR was cancelled. Slide again when you are ready.',
     AppMessage.accountQrPresentationFailed =>
       'The account QR could not be displayed. Try showing it again.',
-    AppMessage.accountRevealStorage => 'Account details could not be shown. Keep your recovery words and check this wallet before trying again.',
+    AppMessage.accountRevealStorage => 'Account details could not be shown. Keep your Seed Phrase and check this wallet before trying again.',
     AppMessage.accountRevealActive =>
       'The account could not be revealed. Try again while this app is active.',
     AppMessage.removalCancelled =>
       'Removal cancelled. Your wallet has not been removed by this attempt.',
     AppMessage.removalUnconfirmed => 'Wallet removal could not be confirmed. Check this wallet before trying again.',
-    AppMessage.removalCleanupUncertain => 'This removal step could not be closed safely. Keep your recovery words and close and reopen the app before continuing.',
+    AppMessage.removalCleanupUncertain => 'This removal step could not be closed safely. Keep your Seed Phrase and close and reopen the app before continuing.',
     AppMessage.walletRemoved =>
       'Wallet removed from this phone. Any other copies are unchanged.',
     AppMessage.notUnlocked => 'Not unlocked. You can try again.',

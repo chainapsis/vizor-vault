@@ -1151,7 +1151,7 @@ void main() {
     await gesture.moveTo(
       tester.getRect(track).centerRight - const Offset(28, 0),
     );
-    await tester.pumpWidget(subject('Slide to view words'));
+    await tester.pumpWidget(subject('Slide to view Seed Phrase'));
     await gesture.up();
     await tester.pump();
     expect(approvals, 0);

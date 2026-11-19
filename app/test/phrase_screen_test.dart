@@ -90,14 +90,14 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
-          expect(find.text('Recovery words'), findsOneWidget);
+          expect(find.text('Seed Phrase'), findsOneWidget);
           expect(find.text('Passphrase wallet'), findsNothing);
           expect(find.byType(VaultShortStatusLayout), findsOneWidget);
           expect(find.byType(CheckboxListTile), findsNothing);
           expect(find.text('No one can see your screen'), findsNothing);
           expect(find.text('Your paper backup is ready'), findsNothing);
           expect(
-            tester.widget<Text>(find.text('Recovery words')).textAlign,
+            tester.widget<Text>(find.text('Seed Phrase')).textAlign,
             TextAlign.center,
           );
           expect(find.text('abandon'), findsNothing);
@@ -120,7 +120,7 @@ void main() {
           });
         }
         expect(find.byType(CheckboxListTile), findsNothing);
-        expect(find.byTooltip('Close phrase viewing'), findsOneWidget);
+        expect(find.byTooltip('Close Seed Phrase viewing'), findsOneWidget);
         final slide = find.byType(SlideToApprove);
         expect(slide.hitTestable(), findsOneWidget);
         expect(phrase.launches, isEmpty);
@@ -129,7 +129,7 @@ void main() {
         await gesture.up();
         await tester.pumpAndSettle();
         expect(phrase.launches, hasLength(1));
-        expect(AppCopy.optional(app.phraseMessage), 'Recovery words hidden.');
+        expect(AppCopy.optional(app.phraseMessage), 'Seed Phrase hidden.');
         expect(app.phraseAcknowledged, isFalse);
         await tester.pumpWidget(const SizedBox());
         app.dispose();
@@ -190,7 +190,7 @@ void main() {
 
       expect(
         find.text(
-          'Recovery word viewing did not complete. Try again while this app is active.',
+          'Seed Phrase viewing did not complete. Try again while this app is active.',
         ),
         findsOneWidget,
       );

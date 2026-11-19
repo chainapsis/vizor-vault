@@ -44,7 +44,7 @@ void main() {
   ]) {
     for (final (scenario, label, compactLabel) in const [
       ('account', "I'm ready, show my QR code", null),
-      ('phrase', 'Slide to view words', 'View words'),
+      ('phrase', 'Slide to view Seed Phrase', 'View Seed Phrase'),
       ('address', 'Close', null),
       ('request', 'Cancel scan', null),
       ('preparation', 'Check my phone protection', null),

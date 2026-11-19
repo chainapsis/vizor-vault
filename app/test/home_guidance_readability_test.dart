@@ -192,7 +192,7 @@ void main() {
             expect(find.text(message).hitTestable(), findsOneWidget);
             if (exposure) {
               expect(
-                find.text('Recovery words may be exposed').hitTestable(),
+                find.text('Seed Phrase may be exposed').hitTestable(),
                 findsOneWidget,
               );
             }

@@ -244,7 +244,7 @@ void main() {
         reason: 'The dismissing tap does not start a scan.',
       );
       expect(
-        find.text('Vault setup completed. Keep your recovery backup safe.'),
+        find.text('Vault setup completed. Keep your Seed Phrase safe.'),
         findsNothing,
       );
       await t.tap(find.text('Account 0').first);
@@ -303,7 +303,7 @@ void main() {
         find.byKey(const ValueKey('home-introduction-dismiss')),
         findsNothing,
       );
-      expect(find.text('Recovery words may be exposed'), findsOneWidget);
+      expect(find.text('Seed Phrase may be exposed'), findsOneWidget);
       await t.tap(find.byTooltip('Close').last);
       await t.pumpAndSettle();
       final intro = find.byKey(const ValueKey('home-introduction-dismiss'));

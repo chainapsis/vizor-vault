@@ -349,7 +349,7 @@ class MainActivitySecretLockTest {
             assertFalse(cell.isSaveEnabled)
             assertFalse(cell.isSaveFromParentEnabled)
         }
-        assertEquals("Hide recovery words", overlay.findViewById<View>(R.id.vault_native_phrase_close).contentDescription)
+        assertEquals("Hide Seed Phrase", overlay.findViewById<View>(R.id.vault_native_phrase_close).contentDescription)
         assertEquals("Done viewing", overlay.findViewById<android.widget.Button>(R.id.vault_native_phrase_done).text)
         f.lock()
         assertTrue(packet.all { it == 0.toByte() })

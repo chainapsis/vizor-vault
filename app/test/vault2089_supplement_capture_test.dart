@@ -43,7 +43,7 @@ import 'support/unified_scan_fakes.dart';
 
 const _approvalStatus = 'APPROVED - 2026-11-04 D1';
 const _nativeChannel = MethodChannel('com.chainapsis.seal/native');
-const _exposureAction = 'Recovery words may be exposed';
+const _exposureAction = 'Seed Phrase may be exposed';
 
 typedef _Scenario = ({String id, String caption, List<String> controls});
 
@@ -71,12 +71,12 @@ const _scenarios = <_Scenario>[
   (
     id: 'v8-screenshot-restore',
     caption: 'V8 restore screenshot with exposure guidance.',
-    controls: ['Recovery words may be exposed'],
+    controls: ['Seed Phrase may be exposed'],
   ),
   (
     id: 'v8-screenshot-phrase-home',
     caption: 'V8 phrase screenshot guidance after returning Home.',
-    controls: ['Recovery words may be exposed', 'Dismiss'],
+    controls: ['Seed Phrase may be exposed', 'Dismiss'],
   ),
   (
     id: 'v6-account-qr-presentation-failed',
@@ -410,7 +410,7 @@ Future<void> _prepare(
       );
       expect(
         find.text(
-          "Setup stopped because a screenshot was taken. Nothing was saved, so those words won't be used. Delete the screenshot, then start setup again.",
+          "Setup stopped because a screenshot was taken. Nothing was saved, so that Seed Phrase won't be used. Delete the screenshot, then start setup again.",
         ),
         findsOneWidget,
       );

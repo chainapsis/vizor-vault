@@ -34,7 +34,7 @@ abstract final class ShellCopy {
   static const openingYourWallet = 'Opening your wallet…';
   static const stayInThisAppWhileYourPhoneChecksAccess =
       'Stay in this app while your phone checks access.';
-  static const viewRecoveryWords = 'View recovery words';
+  static const viewRecoveryWords = 'View Seed Phrase';
   static const troubleUnlocking = 'Trouble unlocking?';
   static const reviewRecoverySteps = 'Review recovery steps';
   static const changePasscode = 'Change passcode';
@@ -55,8 +55,6 @@ abstract final class ShellCopy {
   static const updateBeforeCreatingAVaultThenReturnThePhoneOffline =
       'Update before creating a vault, then return the phone offline.';
   static const prepareAPrivateSpace = 'Prepare a private space';
-  static const recoveryWordsRequireAPrivateRoomAndADurablePaper =
-      'Recovery words require a private room and a durable paper backup.';
   static const checkDeviceProtection = 'Check device protection';
   static const otherOptions = 'Other options';
   static const restoreWallet = 'Restore wallet';
@@ -92,7 +90,7 @@ abstract final class ShellCopy {
   static const connectAWalletApp = 'Connect a wallet app';
   static const noWalletOnThisPhone = 'No wallet on this phone';
   static const createAWalletOrRestoreYourRecoveryWordsToStart =
-      'Create a wallet or restore your recovery words to start signing.';
+      'Create a wallet or restore from your Seed Phrase to start signing.';
   static const setUpAWallet = 'Set up a wallet';
   static const checkAirplaneModeWiFiBluetoothCellularAndNFCIn =
       'Check Airplane Mode, Wi-Fi, Bluetooth, cellular, and NFC in Settings before signing.';
@@ -138,8 +136,6 @@ abstract final class ShellCopy {
   static const appliesToNewQRExchanges = 'Applies to new QR exchanges.';
   static const protectionDetails = 'Protection details';
   static const keepThisPhoneSOSCurrent = 'Keep this phone’s OS current.';
-  static const aPassphraseWalletIsNotSavedLeavingOrLockingThe =
-      'A passphrase wallet is not saved. Leaving or locking the app closes it; recovery needs both your recovery words and the exact passphrase.';
   static const account = 'Account';
   static const name = 'Name';
   static const loading = 'Loading…';

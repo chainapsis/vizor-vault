@@ -371,9 +371,9 @@ void main() {
       expect(find.text('Version'), findsOneWidget);
       expect(find.text('0.1.0 (build 1)'), findsNothing);
       await capture('settings-about', ['Version']);
-      await tester.scrollUntilVisible(find.text('View recovery words'), -180);
-      expect(find.text('Recovery backup'), findsNothing);
-      expect(find.text('View recovery words'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('View Seed Phrase'), -180);
+      expect(find.text('Seed Phrase'), findsNothing);
+      expect(find.text('View Seed Phrase'), findsOneWidget);
       await tester.scrollUntilVisible(find.text('Remove this wallet'), 180);
       expect(find.text('Remove this wallet'), findsOneWidget);
       expect(vaultControl(VaultSemanticIds.settingsProtection), findsNothing);
@@ -814,8 +814,8 @@ void main() {
     );
     expect(network.onTap, isNull);
     expect(find.text('Create or restore your wallet first.'), findsOneWidget);
-    expect(find.text('Recovery backup'), findsNothing);
-    expect(find.text('View recovery words'), findsNothing);
+    expect(find.text('Seed Phrase'), findsNothing);
+    expect(find.text('View Seed Phrase'), findsNothing);
     expect(find.text('My recovery words may be exposed'), findsNothing);
   });
 }
