@@ -22,7 +22,9 @@ import 'support/vault_semantic_finders.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
-  final viewports = const bool.fromEnvironment('VAULT_CAPTURE_393')
+  final viewports =
+      const bool.fromEnvironment('VAULT_CAPTURE_393') &&
+          !const bool.fromEnvironment('VAULT_CAPTURE_RULES')
       ? remainingScreenViewports.where((viewport) => viewport.size.width == 393)
       : captureViewports;
   for (final viewport in viewports) {

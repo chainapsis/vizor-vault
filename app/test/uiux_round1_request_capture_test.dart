@@ -1326,6 +1326,9 @@ void main() {
           VaultSemanticIds.qrResponseFrame(1),
         );
         if (frameOne.evaluate().isEmpty) {
+          await tester.ensureVisible(
+            vaultControl(VaultSemanticIds.qrNextFrame),
+          );
           await tester.tap(vaultControl(VaultSemanticIds.qrNextFrame));
           await _pump(tester);
         }
@@ -1343,6 +1346,9 @@ void main() {
           VaultSemanticIds.qrResponseFrame(2),
         );
         for (var tick = 0; tick < 12 && frameTwo.evaluate().isEmpty; tick++) {
+          await tester.ensureVisible(
+            vaultControl(VaultSemanticIds.qrNextFrame),
+          );
           await tester.tap(vaultControl(VaultSemanticIds.qrNextFrame));
           await _pump(tester);
         }

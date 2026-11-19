@@ -178,49 +178,41 @@ void main() {
 
   setUpAll(loadCaptureFonts);
 
-  testWidgets('time-left pill uses the approved card outline and type', (
-    tester,
-  ) async {
-    for (final (brightness, card, outline, heading) in const [
-      (
-        Brightness.light,
-        AppColors.lightBase,
-        AppColors.lightBorder,
-        AppColors.lightHeading,
-      ),
-      (
-        Brightness.dark,
-        AppColors.darkBase,
-        AppColors.darkBorder,
-        AppColors.darkHeading,
-      ),
-    ]) {
-      await tester.pumpWidget(_pillHost(brightness));
+  testWidgets(
+    'time-left pill uses the approved surface shadow and reading type',
+    (tester) async {
+      for (final (brightness, card, heading) in const [
+        (Brightness.light, AppColors.lightBase, AppColors.lightHeading),
+        (Brightness.dark, AppColors.darkBase, AppColors.darkHeading),
+      ]) {
+        await tester.pumpWidget(_pillHost(brightness));
 
-      final pill = find.byKey(const ValueKey('qr-time-left'));
-      final decoration = tester.widget<DecoratedBox>(
-        find.descendant(of: pill, matching: find.byType(DecoratedBox)),
+        final pill = find.byKey(const ValueKey('qr-time-left'));
+        final decoration = tester.widget<DecoratedBox>(
+          find.descendant(of: pill, matching: find.byType(DecoratedBox)),
+        );
+        final box = decoration.decoration as BoxDecoration;
+        final label = tester.widget<Text>(find.text('Closes in 2:05'));
+        final clock = tester.widget<VaultIcon>(findVaultIcon(VaultGlyph.clock));
+
+        expect(tester.getSize(pill).height, 32);
+        expect(box.color, card);
+        expect(box.border, isNull);
+        expect(box.boxShadow, isNotEmpty);
+        expect(label.style?.fontSize, 16);
+        expect(label.style?.fontWeight, FontWeight.w500);
+        expect(label.style?.color, heading);
+        expect(clock.color, heading);
+      }
+
+      await tester.pumpWidget(_pillHost(Brightness.light, scale: 2));
+      expect(
+        tester.getSize(find.byKey(const ValueKey('qr-time-left'))).height,
+        greaterThan(32),
       );
-      final box = decoration.decoration as BoxDecoration;
-      final label = tester.widget<Text>(find.text('Closes in 2:05'));
-      final clock = tester.widget<VaultIcon>(findVaultIcon(VaultGlyph.clock));
-
-      expect(tester.getSize(pill).height, 32);
-      expect(box.color, card);
-      expect(box.border, Border.all(color: outline));
-      expect(label.style?.fontSize, 14);
-      expect(label.style?.fontWeight, FontWeight.w500);
-      expect(label.style?.color, heading);
-      expect(clock.color, heading);
-    }
-
-    await tester.pumpWidget(_pillHost(Brightness.light, scale: 2));
-    expect(
-      tester.getSize(find.byKey(const ValueKey('qr-time-left'))).height,
-      greaterThan(32),
-    );
-    expect(tester.takeException(), isNull);
-  });
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'animated QR image keeps an exact frame label separate from text',

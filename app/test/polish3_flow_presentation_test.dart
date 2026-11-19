@@ -400,7 +400,14 @@ void main() {
             .map((element) => (element.widget as Text).data)
             .whereType<String>()
             .toList(growable: false);
-        expect(renderedAmountTokens, contains(exactAmount));
+        if (renderedAmountTokens.length == 2) {
+          expect(renderedAmountTokens, [
+            '${exactAmount.split('.').first}.',
+            exactAmount.split('.').last,
+          ]);
+        } else {
+          expect(renderedAmountTokens, contains(exactAmount));
+        }
         if (scenario == 'multiple-recipient-review') {
           expect(find.text('To 4 recipients'), findsOneWidget);
           expect(find.byType(VerifiedRecipient), findsNWidgets(4));

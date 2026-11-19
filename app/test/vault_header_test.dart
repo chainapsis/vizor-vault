@@ -83,8 +83,12 @@ void main() {
         expect(text.style?.height, 26 / 18);
         expect(text.style?.fontWeight, FontWeight.w600);
         expect(text.style?.letterSpacing, -.24);
-        expect(text.maxLines, 1);
-        expect(text.overflow, TextOverflow.ellipsis);
+        expect(text.softWrap, isTrue);
+        expect(text.maxLines, isNull);
+        expect(
+          title.height,
+          lessThanOrEqualTo(header.toolbarHeight! - 24 + .1),
+        );
         expect(text.data, 'Check receive address');
         expect(title.center.dx, closeTo(size.width / 2, .1));
         expect(title.right, lessThanOrEqualTo(close.left));

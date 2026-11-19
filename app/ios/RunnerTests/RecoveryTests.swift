@@ -35,7 +35,7 @@ enum NativePolishCapture {
     Profile(name: "compact-light", width: 320, height: 740, style: .light, category: .accessibilityLarge),
     Profile(name: "compact-dark", width: 320, height: 740, style: .dark, category: .accessibilityLarge),
   ]
-  static var n1Profiles: [Profile] { remainingBoards ? remainingBoardProfiles : (canvas390 ? canvasProfiles : defaultN1Profiles) }
+  static var n1Profiles: [Profile] { rules ? rulesProfiles : remainingBoards ? remainingBoardProfiles : (canvas390 ? canvasProfiles : defaultN1Profiles) }
   static let remainingBoardProfiles = [
     Profile(name: "393-light", width: 393, height: 852, style: .light, category: .large),
     Profile(name: "393-dark", width: 393, height: 852, style: .dark, category: .large),
@@ -44,6 +44,12 @@ enum NativePolishCapture {
     Profile(name: "320-200-light", width: 320, height: 740, style: .light, category: .accessibilityLarge),
     Profile(name: "320-200-dark", width: 320, height: 740, style: .dark, category: .accessibilityLarge),
   ]
+  static var rulesProfiles: [Profile] {
+    remainingBoardProfiles.filter { $0.width != 375 }
+  }
+  static var rules: Bool {
+    ProcessInfo.processInfo.environment["VAULT_CAPTURE_RULES_NATIVE"] == "1"
+  }
   static var remainingBoards: Bool {
     ProcessInfo.processInfo.environment["VAULT_CAPTURE_REMAINING_BOARDS"] == "1"
   }
@@ -94,8 +100,14 @@ enum NativePolishCapture {
               "close_image_width": header.closeButton.image(for: .normal)?.size.width ?? 0,
               "visible_height": title.bounds.height, "fitting_height": fitting.height]
     }
-    XCTAssertTrue(descendants.compactMap { $0 as? UIScrollView }.allSatisfy {
-      !$0.showsVerticalScrollIndicator && !$0.showsHorizontalScrollIndicator
+    XCTAssertTrue(descendants.compactMap { $0 as? UIScrollView }.allSatisfy { candidate in
+      // The system picker may contain private scroll views; check Vault scroll views.
+      var ancestor = candidate.superview
+      while let current = ancestor {
+        if current is UIPickerView { return true }
+        ancestor = current.superview
+      }
+      return !candidate.showsVerticalScrollIndicator && !candidate.showsHorizontalScrollIndicator
     })
     var edgeStates: [[String: Any]] = []
     let stride = max(1, (scroll?.bounds.height ?? profile.height) - 32)
@@ -1173,7 +1185,7 @@ final class RecoveryTests: XCTestCase {
         XCTAssertEqual(icon.tintColor.resolvedColor(with: icon.traitCollection),
           IOSRecoveryStyle.success.resolvedColor(with: icon.traitCollection))
         XCTAssertEqual(icon.superview?.layer.cornerRadius, 32)
-        XCTAssertEqual(icon.superview?.layer.borderWidth, 1)
+        XCTAssertEqual(icon.superview?.layer.borderWidth, 0)
         ui.hide()
       }
       wait(for: [done], timeout: 8)
@@ -1542,6 +1554,84 @@ final class RecoveryTests: XCTestCase {
             try record("backup-confirmation-mismatch")
           }
           ui.hide()
+        }
+        wait(for: [done], timeout: 8)
+      }
+    }
+  }
+
+  func testRulesRecoveryCatalog() throws {
+    for profile in NativePolishCapture.rulesProfiles {
+      for state in ["restore", "create", "dice", "biased"] {
+        let shown = expectation(description: "public rules fixture shown")
+        let done = expectation(description: "public rules fixture closed")
+        let native = RecoveryFaultNative()
+        native.publicDisplay = true
+        let committer = ManualRecoveryCommitter()
+        var ui: NativeRecoveryTestUI!
+        let mode: IOSRecoverySession.Mode = state == "restore" ? .restore
+          : (state == "create" ? .create : .createDice)
+        try onMain {
+          let controller = IOSRecoveryViewController(testMode: mode, native: native,
+            committer: committer, capture: { .safe }, currentMonth: { 202611 }) { _ in
+              done.fulfill()
+            }
+          controller.overrideUserInterfaceStyle = profile.style
+          if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
+          ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+        }
+        wait(for: [shown], timeout: 8)
+        NativePolishCapture.awaitEntryEndpoint(controller: ui.controller, test: self)
+        try onMain {
+          func record(_ id: String) throws {
+            try NativePolishCapture.record(id, profile: profile, controller: ui.controller, test: self)
+          }
+          switch state {
+          case "restore":
+            for _ in 0..<23 { try ui.enter("abandon") }
+            try ui.enter("art")
+            try ui.click(IOSNativeCopy.restoreWallet)
+            try record("wallet-start-unknown")
+            try ui.activate(IOSNativeCopy.walletStartMonthAndYear)
+            let row = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+              .compactMap { $0 as? IOSWalletStartMonthRow }.first)
+            try record("wallet-start-month-empty")
+            row.togglePicker()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+            try record("wallet-start-month-picker")
+            row.picker.select(month: 202303)
+            row.confirmSelection()
+            try record("wallet-start-month-confirmed")
+            try ui.activate(IOSNativeCopy.walletStartBlockHeight)
+            let height = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+              .compactMap { $0 as? UITextField }.first)
+            for (value, result) in [("1", "invalid"), ("419200", "confirmed")] {
+              height.text = value
+              height.sendActions(for: .editingChanged)
+              ui.controller.view.endEditing(true)
+              try record("wallet-start-height-" + result)
+            }
+          case "create":
+            try ui.click(IOSNativeCopy.wroteAllRecoveryWords)
+            try fillPublicConfirmation(ui)
+            try ui.click(IOSNativeCopy.confirmBackupAction)
+            try record("create-confirmed")
+            try ui.click(IOSNativeCopy.saveWallet)
+            XCTAssertNotNil(committer.token)
+            try record("create-protecting")
+          case "dice":
+            try ui.click("I've written all 24 starting words")
+            try record("dice-entry")
+            for index in 0..<49 { try ui.click(String(index % 6 + 1)) }
+            try record("dice-before-minimum")
+          default:
+            try ui.click("I've written all 24 starting words")
+            for _ in 0..<64 { try ui.click("1") }
+            try ui.click("Mix and show wallet backup")
+            try record("dice-biased")
+          }
+          ui.hide()
+          committer.cleanup?(.success(()))
         }
         wait(for: [done], timeout: 8)
       }

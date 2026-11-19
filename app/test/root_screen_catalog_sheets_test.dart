@@ -114,6 +114,16 @@ void main() {
         );
         await tester.pumpAndSettle();
         final row = vaultControl(identifier);
+        if (row.evaluate().isEmpty) {
+          await tester.scrollUntilVisible(
+            row,
+            220,
+            scrollable: find.descendant(
+              of: find.byKey(const PageStorageKey('vault-settings-scroll')),
+              matching: find.byType(Scrollable),
+            ),
+          );
+        }
         await tester.ensureVisible(row);
         await tester.pumpAndSettle();
         await tester.tap(row);

@@ -555,7 +555,7 @@ void main() {
           final theme = Theme.of(tester.element(body));
           expect(
             bodyParagraph.text.style!.fontSize,
-            theme.textTheme.bodyMedium!.fontSize,
+            theme.textTheme.bodyLarge!.fontSize,
           );
           expect(bodyParagraph.textScaler.scale(1), scale);
           expect(titleParagraph.textScaler.scale(1), scale);

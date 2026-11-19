@@ -8070,7 +8070,9 @@ class RecoveryInstrumentation : Instrumentation() {
             }
         }
         record("restore-wallet-start-back-review")
-        if (polishFg14) {
+        val walletStartHeightOnly = polishFg14 &&
+            polishCaptureIds?.contains("restore-wallet-start-height") == true
+        if (polishFg14 && !walletStartHeightOnly) {
             closeRecovery()
             java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
             report.putString("polishCatalogDirectory", directory.absolutePath)
@@ -8089,6 +8091,14 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         awaitPublicWalletStart(activity, expectedChoice = WalletStartChoice.Height(419_200))
         record("restore-wallet-start-height")
+        if (walletStartHeightOnly) {
+            closeRecovery()
+            java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
+            report.putString("polishCatalogDirectory", directory.absolutePath)
+            report.putBoolean("publicFixtureOnly", true)
+            finish(Activity.RESULT_OK, report)
+            return
+        }
         click(activity, R.id.vault_native_wallet_start_none)
         click(activity, R.id.vault_native_recovery_primary)
         record("restore-protecting")

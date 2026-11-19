@@ -1069,17 +1069,24 @@ final class VaultTests: XCTestCase {
           throw NSError(domain: "CleartextPassphraseCaptureRefused", code: 1)
         }
       }
-      try NativePolishCapture.captureState("passphrase-entry", profile: profile, controller: controller, test: self, keyboard: true, field: controller.testFirstField)
+      try NativePolishCapture.captureState("passphrase-entry", profile: profile, controller: controller, test: self, keyboard: !NativePolishCapture.rules, field: controller.testFirstField)
       try polishOnMain { controller.testSubmit() }
       NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-      try NativePolishCapture.captureState("passphrase-input-error", profile: profile, controller: controller, test: self, keyboard: true, field: controller.testFirstField)
+      try NativePolishCapture.captureState("passphrase-input-error", profile: profile, controller: controller, test: self, keyboard: !NativePolishCapture.rules, field: controller.testFirstField)
       try polishOnMain {
         controller.testFirstField.text = "public fixture"
         controller.testConfirmationField.text = "public fixture"
         controller.testFirstField.sendActions(for: .editingChanged)
       }
+      if NativePolishCapture.rules {
+        try NativePolishCapture.captureState("passphrase-masked", profile: profile, controller: controller, test: self)
+      }
       onMain { controller.testCancelButton.sendActions(for: .touchUpInside) }
       wait(for: [done], timeout: 8)
+      if NativePolishCapture.rules {
+        onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+        continue
+      }
       let reading = expectation(description: "public phrase synthetic protected read held")
       let phraseReady = expectation(description: "public phrase ready")
       let phraseDone = expectation(description: "public phrase closed")
@@ -1160,7 +1167,7 @@ final class VaultTests: XCTestCase {
         controller.testFillPublicFixture()
         XCTAssertTrue(controller.testSpaceWarningVisible)
       }
-      try NativePolishCapture.captureState("passphrase-space-warning", profile: profile, controller: controller, test: self, keyboard: true, field: controller.testConfirmationField)
+      try NativePolishCapture.captureState("passphrase-space-warning", profile: profile, controller: controller, test: self, keyboard: !NativePolishCapture.rules, field: controller.testConfirmationField)
       onMain { controller.testCancelButton.sendActions(for: .touchUpInside) }
       wait(for: [done], timeout: 8)
       onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }

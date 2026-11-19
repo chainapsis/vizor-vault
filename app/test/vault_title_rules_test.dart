@@ -69,7 +69,7 @@ void main() {
   });
 
   testWidgets(
-    'large header keeps full semantics and close geometry with one-line ellipsis',
+    'large header wraps with full semantics and keeps close geometry',
     (tester) async {
       tester.view.physicalSize = const Size(320, 740);
       tester.view.devicePixelRatio = 1;
@@ -107,11 +107,14 @@ void main() {
       );
       final title = tester.widget<Text>(find.byKey(const ValueKey('title')));
       expect(title.data, 'Review transactions');
-      expect(title.maxLines, 1);
-      expect(title.overflow, TextOverflow.ellipsis);
+      expect(p.didExceedMaxLines, isFalse);
+      expect(p.size.height, greaterThan(52));
       expect(p.text.style!.fontFamily, VaultType.uiFamily);
       expect(p.text.style!.fontSize, 18);
-      expect(tester.widget<AppBar>(find.byType(AppBar)).toolbarHeight, 76);
+      expect(
+        tester.widget<AppBar>(find.byType(AppBar)).toolbarHeight,
+        greaterThanOrEqualTo(p.size.height + 24 - .1),
+      );
       expect(tester.getSize(vaultControl('public-close')), const Size(44, 44));
       expect(
         tester.getCenter(vaultControl('public-close')).dy,

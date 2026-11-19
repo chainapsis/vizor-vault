@@ -91,8 +91,8 @@ void main() {
           final answer = DefaultTextStyle.of(
             tester.element(find.text('An answer')),
           ).style;
-          expect(answer.fontSize, 15);
-          expect(answer.height, 22 / 15);
+          expect(answer.fontSize, 16);
+          expect(answer.height, 22 / 16);
           expect(
             answer.color,
             brightness == Brightness.dark

@@ -165,7 +165,7 @@ void main() {
                 expect(
                   p.textScaler.scale(style.fontSize!) *
                       transform.getMaxScaleOnAxis(),
-                  dense ? inInclusiveRange(12, 32) : closeTo(16, .01),
+                  closeTo(dense ? 32 : 16, .01),
                 );
               }
             }
@@ -173,8 +173,8 @@ void main() {
             expect(numberAtoms.join(), amount);
             expect(numberAtoms.length, inInclusiveRange(1, 2));
             if (numberAtoms.length == 2) {
-              expect(numberAtoms.first, amount.split('.').first);
-              expect(numberAtoms.last, '.${amount.split('.').last}');
+              expect(numberAtoms.first, '${amount.split('.').first}.');
+              expect(numberAtoms.last, amount.split('.').last);
             }
             expect(track.bottom, lessThanOrEqualTo(size.height - 48));
             expect(tester.takeException(), isNull);
