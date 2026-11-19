@@ -41,6 +41,21 @@ const captureViewports = <CaptureViewport>[
   ),
 ];
 
+final remainingScreenViewports = [
+  for (final (name, size, scale) in [
+    ('393', const Size(393, 852), 1.0),
+    ('375-105', const Size(375, 812), 1.05),
+    ('320-200', const Size(320, 740), 2.0),
+  ])
+    for (final brightness in Brightness.values)
+      (
+        name: '$name-${brightness.name}',
+        size: size,
+        textScale: scale,
+        brightness: brightness,
+      ),
+];
+
 Future<void> loadCaptureFonts() async {
   final geist = FontLoader('Geist')
     ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))

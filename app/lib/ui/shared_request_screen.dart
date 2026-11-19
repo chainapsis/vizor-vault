@@ -181,9 +181,53 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         SharedRequestController.oneTimeAddressVerificationDisabledMessage;
     final wrongNetwork =
         controller.message == SharedRequestController.wrongNetworkMessage;
+    final cameraNotice = controller.message;
     final cameraSettings =
-        controller.message?.code ==
-        ControllerMessageCode.cameraPermissionRequired;
+        cameraNotice?.code == ControllerMessageCode.cameraPermissionRequired;
+    if (!pending &&
+        cameraNotice != null &&
+        isScanPermissionNotice(cameraNotice.code)) {
+      final roundClose = controller.remainingRoundExitFence != null;
+      return _ReviewPhaseSemantics(
+        phase: controller.phase,
+        ownsScreenIdentifier: false,
+        child: SharedScanPresentation(
+          permissionRequired: true,
+          title: ScreenCopy.scanRequest,
+          message: controllerMessageText(cameraNotice),
+          camera: const SizedBox.shrink(),
+          onCancel: widget.onExit,
+          cancelLabel: roundClose || controller.phase == RequestPhase.scanning
+              ? ScreenCopy.cancelScan
+              : ScreenCopy.cancelRequest,
+          cancelIdentifier: roundClose
+              ? VaultSemanticIds.actionClose
+              : VaultSemanticIds.requestCancel,
+          bottomNavigationBar: cameraSettings
+              ? widget.onOpenApplicationSettings == null
+                    ? null
+                    : ScanPermissionAction(
+                        label: ScreenCopy.openSettings,
+                        identifier: VaultSemanticIds.actionOpenSettings,
+                        onPressed: widget.onOpenApplicationSettings,
+                      )
+              : controller.canStart
+              ? ScanPermissionAction(
+                  label: ScreenCopy.tryAgain,
+                  identifier: VaultSemanticIds.actionRetry,
+                  onPressed: controller.start,
+                )
+              : null,
+          permissionSupport: _supportDetails(controller),
+          permissionFooter: VaultButton(
+            label: ScreenCopy.closeRequest,
+            semanticsIdentifier: VaultSemanticIds.actionCloseRequest,
+            kind: VaultButtonKind.secondary,
+            onPressed: widget.onExit,
+          ),
+        ),
+      );
+    }
     final estimate = controller.expectedFragments == 0
         ? null
         : (controller.uniqueFragments / controller.expectedFragments).clamp(
@@ -318,15 +362,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                   semanticsIdentifier: VaultSemanticIds.settingsEntry,
                   onPressed: widget.onOpenVaultSettings,
                 ),
-              if (cameraSettings && widget.onOpenApplicationSettings != null)
-                VaultButton(
-                  label: ScreenCopy.openSettings,
-                  semanticsIdentifier: VaultSemanticIds.actionOpenSettings,
-                  onPressed: widget.onOpenApplicationSettings,
-                ),
-              if (controller.canStart &&
-                  !_needsNewPreparation(controller) &&
-                  !cameraSettings)
+              if (controller.canStart && !_needsNewPreparation(controller))
                 VaultButton(
                   label:
                       controller.message ==
@@ -921,7 +957,6 @@ String? _requestStatusMessage(SharedRequestController controller) {
       message.code == ControllerMessageCode.requestVerificationRetry ||
       message.code == ControllerMessageCode.requestNotApproved ||
       message.code == ControllerMessageCode.signingNotApproved ||
-      message.code == ControllerMessageCode.cameraPermissionRequired ||
       message.code == ControllerMessageCode.requestStopped ||
       message.code == ControllerMessageCode.requestClosed) {
     return null;
@@ -1014,11 +1049,6 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   if (message ==
       SharedRequestController.oneTimeAddressVerificationDisabledMessage) {
     return (icon: VaultGlyph.flask, title: ScreenCopy.experimentalFeatureIsOff);
-  }
-  if (message.code == ControllerMessageCode.cameraPermissionRequired ||
-      message.code == ControllerMessageCode.cameraAccessReturnAndRetry ||
-      message.code == ControllerMessageCode.cameraAccessRetry) {
-    return (icon: VaultGlyph.cameraOff, title: ScreenCopy.cameraAccessNeeded);
   }
   if (message == SharedRequestController.cleanupMessage) {
     return (icon: VaultGlyph.retry, title: ScreenCopy.restartVault);

@@ -6,12 +6,16 @@ import 'vault_draft_asset.dart';
 
 import 'app_theme.dart';
 import 'qr_camera.dart';
+import 'copy/controller_messages.dart';
 import 'copy/screen_copy.dart';
 import 'balanced_title.dart';
 import 'design_tokens.dart';
 import 'scan_completion_motion.dart';
 import 'scan_progress_bar.dart';
 import 'scan_card_transition.dart';
+import 'scroll_affordance.dart';
+import 'task_components.dart';
+import 'vault_identified_semantics.dart';
 import 'vault_icon.dart';
 import 'vault_semantic_ids.dart';
 
@@ -30,6 +34,13 @@ class ScanCardBackdrop extends InheritedWidget {
   bool updateShouldNotify(ScanCardBackdrop oldWidget) =>
       builder != oldWidget.builder;
 }
+
+bool isScanPermissionNotice(ControllerMessageCode? code) => const {
+  ControllerMessageCode.cameraPermissionRequired,
+  ControllerMessageCode.cameraAccessReturnAndRetry,
+  ControllerMessageCode.cameraAccessRetry,
+  ControllerMessageCode.applicationSettingsOpenFailed,
+}.contains(code);
 
 /// Neutral and selected scans share the same camera card. Ownership, capture
 /// completion and result routing remain entirely in their existing controllers.
@@ -51,6 +62,10 @@ class SharedScanPresentation extends StatelessWidget {
     this.bottomNavigationBar,
     this.title = ScreenCopy.draftScanRequest,
     this.permissionRequired = false,
+    this.permissionSupport,
+    this.permissionFooter,
+    this.cancelLabel = ScreenCopy.cancelScan,
+    this.cancelIdentifier = VaultSemanticIds.requestCancel,
   });
   final Widget camera;
   final String message, title;
@@ -62,6 +77,8 @@ class SharedScanPresentation extends StatelessWidget {
   final VoidCallback? onProgressComplete;
   final ScanCompletionVisual? completionVisual;
   final Widget? trailing, bottomNavigationBar;
+  final Widget? permissionSupport, permissionFooter;
+  final String cancelLabel, cancelIdentifier;
 
   @override
   Widget build(BuildContext context) =>
@@ -107,16 +124,22 @@ class SharedScanPresentation extends StatelessWidget {
                               message: message,
                               actions: bottomNavigationBar,
                               maxHeight: bounds.maxHeight,
-                              close: _ScanCloseControl(
-                                label: ScreenCopy.cancelScan,
-                                identifier: VaultSemanticIds.requestCancel,
-                                onPressed: cancelEnabled
-                                    ? () {
-                                        onCancel();
-                                      }
-                                    : null,
-                                icon: const VaultDraftAsset('icon-cross'),
-                              ),
+                              support: permissionSupport,
+                              footer: permissionFooter,
+                              close:
+                                  trailing ??
+                                  _ScanCloseControl(
+                                    label: cancelLabel,
+                                    identifier: cancelIdentifier,
+                                    foreground: Theme.of(context)
+                                        .colorScheme
+                                        .onSurface,
+                                    onPressed: cancelEnabled ? onCancel : null,
+                                    icon: const VaultIcon(
+                                      VaultGlyph.close,
+                                      size: 20,
+                                    ),
+                                  ),
                             )
                           : SharedScanViewport(
                               maxSide: bounds.maxWidth,
@@ -604,10 +627,12 @@ class _ScanCloseControl extends StatelessWidget {
     required this.identifier,
     required this.onPressed,
     required this.icon,
+    this.foreground = Colors.white,
   });
   final String label, identifier;
   final VoidCallback? onPressed;
   final Widget icon;
+  final Color foreground;
   @override
   Widget build(BuildContext context) => Semantics(
     key: ValueKey(identifier),
@@ -622,7 +647,7 @@ class _ScanCloseControl extends StatelessWidget {
       onPressed: onPressed,
       icon: Opacity(opacity: onPressed == null ? .38 : 1, child: icon),
       style: IconButton.styleFrom(
-        foregroundColor: Colors.white,
+        foregroundColor: foreground,
         padding: EdgeInsets.zero,
         minimumSize: const Size.square(44),
         maximumSize: const Size.square(44),
@@ -632,93 +657,178 @@ class _ScanCloseControl extends StatelessWidget {
   );
 }
 
-class _PermissionCard extends StatelessWidget {
-  const _PermissionCard({
-    required this.title,
-    required this.message,
-    this.actions,
-    required this.close,
-    required this.maxHeight,
+/// Keeps the existing action identifier when the permission card replaces a page.
+class ScanPermissionAction extends StatelessWidget {
+  const ScanPermissionAction({
+    super.key,
+    required this.label,
+    required this.identifier,
+    required this.onPressed,
   });
-  final double maxHeight;
-  final String title, message;
-  final Widget? actions;
-  final Widget close;
+
+  final String label;
+  final String identifier;
+  final VoidCallback? onPressed;
+
   @override
-  Widget build(BuildContext context) => ConstrainedBox(
-    constraints: BoxConstraints(maxHeight: maxHeight),
-    child: ColoredBox(
-      color: AppColors.darkBase,
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Theme(
-          data: _permissionTheme(),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Flexible(
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Semantics(
-                        header: true,
-                        child: VaultBalancedHeaderTitle(
-                          Text(
-                            title,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              fontFamily: VaultType.brandFamily,
-                              fontSize: 30,
-                              fontWeight: FontWeight.w400,
-                              height: 32 / 30,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-                      Semantics(
-                        container: true,
-                        liveRegion: true,
-                        child: Text(
-                          message,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontFamily: 'Geist',
-                            fontSize: 16,
-                            height: 25 / 16,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                      if (actions != null) ...[
-                        const SizedBox(height: 24),
-                        actions!,
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Align(alignment: Alignment.centerRight, child: close),
-            ],
-          ),
-        ),
+  Widget build(BuildContext context) => VaultIdentifiedSemantics(
+    identifier: identifier,
+    child: OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(48, 40),
+        foregroundColor: Theme.of(context).colorScheme.onSurface,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+        side: BorderSide(color: context.mutedIcon, width: 1.5),
+        shape: const StadiumBorder(),
+        textStyle: VaultType.action,
       ),
+      onPressed: onPressed,
+      child: Text(label, textAlign: TextAlign.center),
     ),
   );
 }
 
-ThemeData _permissionTheme() {
-  final theme = buildAppTheme(Brightness.dark);
-  return theme.copyWith(
-    filledButtonTheme: FilledButtonThemeData(
-      style: theme.filledButtonTheme.style?.copyWith(
-        minimumSize: const WidgetStatePropertyAll(Size.fromHeight(50)),
+class _PermissionCard extends StatelessWidget {
+  const _PermissionCard({
+    required this.title,
+    required this.message,
+    required this.close,
+    required this.maxHeight,
+    this.actions,
+    this.support,
+    this.footer,
+  });
+
+  final double maxHeight;
+  final String title, message;
+  final Widget close;
+  final Widget? actions, support, footer;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: colors.surface,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const SizedBox(width: 44),
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        title,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontFamily: VaultType.brandFamily,
+                          fontSize: 24,
+                          height: 28 / 24,
+                          color: colors.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                  close,
+                ],
+              ),
+              Flexible(
+                child: ScrollAffordance(
+                  builder: (scroll) => SingleChildScrollView(
+                    controller: scroll,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 276),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: colors.primary,
+                                shape: BoxShape.circle,
+                              ),
+                              child: SizedBox.square(
+                                dimension: 40,
+                                child: Center(
+                                  child: VaultIcon(
+                                    VaultGlyph.cameraOff,
+                                    size: 22,
+                                    color: colors.onPrimary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 24),
+                            Text(
+                              ScreenCopy.cameraAccessNeeded,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 16,
+                                height: 25 / 16,
+                                fontWeight: FontWeight.w500,
+                                color: colors.onSurface,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                message,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  height: 24 / 16,
+                                  color: context.secondaryText,
+                                ),
+                              ),
+                            ),
+                            if (actions case final actions?) ...[
+                              const SizedBox(height: 16),
+                              actions,
+                            ],
+                            if (support case final support?)
+                              VaultIdentifiedSemantics(
+                                identifier:
+                                    VaultSemanticIds.reviewSupportDetails,
+                                child: TextButton(
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: context.secondaryText,
+                                    textStyle: VaultType.action,
+                                  ),
+                                  onPressed: () => showVaultDetailsSheet<void>(
+                                    context,
+                                    title: ScreenCopy.detailsForSupport,
+                                    child: support,
+                                  ),
+                                  child: const Text(
+                                    ScreenCopy.detailsForSupport,
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 50),
+                child: footer,
+              ),
+            ],
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 }

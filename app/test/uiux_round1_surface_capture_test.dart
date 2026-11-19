@@ -653,7 +653,6 @@ void _assertExpectedCatalogState(WidgetTester tester, String id) {
       find.text(expected.reason),
       const {
             'request-error-expired',
-            'request-error-camera-permission',
             'request-error-wrong-network',
             'request-error-verification',
             'request-error-cancelled',

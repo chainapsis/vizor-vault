@@ -7,12 +7,19 @@ import 'package:vault/data/native_service.dart';
 import 'package:vault/data/native_support_diagnostic.dart';
 import 'package:vault/data/qr_lifetime.dart';
 import 'package:vault/data/unified_scan_service.dart';
+import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/copy/controller_messages.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/private_operation.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/unified_scan_controller.dart';
 import 'package:vault/ui/unified_scan_screen.dart';
+import 'package:vault/ui/shared_scan_layout.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
+
+import 'support/design_capture.dart';
+import 'support/vault_semantic_finders.dart';
 
 const _neutral =
     '2222222222222222222222222222222222222222222222222222222222222222';
@@ -333,6 +340,7 @@ Future<void> _flush([int count = 4]) async {
 }
 
 void main() {
+  setUpAll(loadCaptureFonts);
   final controllers = <UnifiedScanController>[];
   final services = <_Service>[];
   tearDown(() async {
@@ -482,6 +490,119 @@ void main() {
       await tester.pump();
     },
   );
+
+  for (final purpose in UnifiedScanPurpose.values) {
+    for (final code in [
+      ControllerMessageCode.cameraPermissionRequired,
+      ControllerMessageCode.cameraAccessReturnAndRetry,
+      ControllerMessageCode.cameraAccessRetry,
+      ControllerMessageCode.applicationSettingsOpenFailed,
+    ]) {
+      final denied = code == ControllerMessageCode.cameraPermissionRequired;
+      for (final viewport
+          in denied
+              ? remainingScreenViewports
+              : remainingScreenViewports.take(1)) {
+        testWidgets('$purpose camera card $code ${viewport.name}', (
+          tester,
+        ) async {
+          configureCaptureViewport(tester, viewport, safeArea: true);
+          final semantics = tester.ensureSemantics();
+          final value = rig();
+          if (denied) {
+            value.camera.allowed = false;
+            await value.controller.start(purpose: purpose);
+          } else {
+            await value.controller.start(purpose: purpose);
+            await value.controller.close();
+            value.controller.message = ControllerMessage(code);
+          }
+          final boundaryKey = GlobalKey();
+          var closeCalls = 0;
+          var settingsCalls = 0;
+          await tester.pumpWidget(
+            MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: buildAppTheme(viewport.brightness),
+              home: RepaintBoundary(
+                key: boundaryKey,
+                child: UnifiedScanScreen(
+                  controller: value.controller,
+                  onExit: () async {
+                    closeCalls++;
+                  },
+                  onOpenApplicationSettings: () async {
+                    settingsCalls++;
+                  },
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final title = purpose == UnifiedScanPurpose.address
+              ? ScreenCopy.checkReceiveAddress
+              : ScreenCopy.draftScanRequest;
+          expect(find.byType(SharedScanPresentation), findsOneWidget);
+          expect(find.byType(SharedScanViewport), findsNothing);
+          expect(find.text(title), findsOneWidget);
+          expect(find.text(ScreenCopy.cameraAccessNeeded), findsOneWidget);
+          expect(
+            find.text(controllerMessageText(ControllerMessage(code))),
+            findsOneWidget,
+          );
+          final settings = vaultControl(VaultSemanticIds.actionOpenSettings);
+          expect(settings, denied ? findsOneWidget : findsNothing);
+          expect(
+            vaultControl(VaultSemanticIds.reviewSupportDetails),
+            findsNothing,
+          );
+          final close = vaultControl(VaultSemanticIds.requestCancel);
+          expect(close.hitTestable(), findsOneWidget);
+          expect(tester.getSemantics(close).label, ScreenCopy.cancelScan);
+          final retry = vaultControl(VaultSemanticIds.actionRetry);
+          expect(retry, findsOneWidget);
+          if (denied && const bool.hasEnvironment('VAULT_CAPTURE_DIRECTORY')) {
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundaryKey,
+              scenario: '${purpose.name}-camera-denied',
+              viewport: viewport,
+              primaryControls: ['Open Settings', 'Try again'],
+            );
+            final scroll = tester.state<ScrollableState>(
+              find.byType(Scrollable).first,
+            );
+            if (scroll.position.maxScrollExtent > 0) {
+              scroll.position.jumpTo(scroll.position.maxScrollExtent);
+              await tester.pumpAndSettle();
+              await captureDesignSurface(
+                tester,
+                boundaryKey: boundaryKey,
+                scenario: '${purpose.name}-camera-denied-bottom',
+                viewport: viewport,
+                primaryControls: ['Open Settings', 'Try again'],
+              );
+            }
+          }
+          await tester.tap(close);
+          expect(closeCalls, 1);
+          final requests = value.camera.requests;
+          if (denied) {
+            await tester.ensureVisible(settings);
+            await tester.tap(settings);
+            expect(settingsCalls, 1);
+          }
+          await tester.ensureVisible(retry);
+          await tester.tap(retry);
+          await tester.pumpAndSettle();
+          expect(value.camera.requests, requests + 1);
+          await value.controller.close();
+          await tester.pump();
+          semantics.dispose();
+        });
+      }
+    }
+  }
 
   test('closing on Settings return cancels the queued camera retry', () async {
     final value = rig();

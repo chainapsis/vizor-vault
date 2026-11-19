@@ -14,6 +14,7 @@ import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/request_phase.dart';
 import 'package:vault/ui/vault_controller.dart';
@@ -231,7 +232,21 @@ void main() {
         'Open Settings',
         'Close request',
       ]);
-      await tester.tap(vaultControl(VaultSemanticIds.actionOpenSettings));
+      final support = vaultControl(VaultSemanticIds.reviewSupportDetails);
+      expect(support, findsOneWidget);
+      await tester.ensureVisible(support);
+      await tester.tap(support);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(ScreenCopy.failureCode('camera_permission')),
+        findsOneWidget,
+      );
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
+      await tester.pumpAndSettle();
+      final settings = vaultControl(VaultSemanticIds.actionOpenSettings);
+      await tester.ensureVisible(settings);
+      expect(settings.hitTestable(), findsOneWidget);
+      await tester.tap(settings);
       await tester.pumpAndSettle();
 
       expect(applicationSettings.calls, 1);

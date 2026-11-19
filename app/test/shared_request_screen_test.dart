@@ -1355,10 +1355,8 @@ void main() {
     );
   }
 
-  for (final viewport in captureViewports) {
-    testWidgets('common request permission header ${viewport.name}', (
-      tester,
-    ) async {
+  for (final viewport in remainingScreenViewports) {
+    testWidgets('request permission card ${viewport.name}', (tester) async {
       configureCaptureViewport(tester, viewport, safeArea: true);
       final semantics = tester.ensureSemantics();
       final value = rig(permissionCamera: _DeniedCamera());
@@ -1376,29 +1374,57 @@ void main() {
         value.controller.message?.code,
         ControllerMessageCode.cameraPermissionRequired,
       );
-      final close = vaultControl(VaultSemanticIds.requestCancel);
+      expect(find.byType(SharedScanPresentation), findsOneWidget);
+      expect(find.byType(VaultStatusPanel), findsNothing);
+      expect(find.byType(OutlinedButton), findsOneWidget);
+      expect(find.text(ScreenCopy.cameraAccessNeeded), findsOneWidget);
       expect(
-        find.descendant(of: find.byType(AppBar), matching: close),
+        find.text(controllerMessageText(value.controller.message!)),
         findsOneWidget,
       );
-      expect(find.byType(VaultCloseButton), findsOneWidget);
-      expect(find.byType(OutlinedButton), findsNothing);
+      final close = vaultControl(VaultSemanticIds.requestCancel);
       expect(tester.getSemantics(close).label, ScreenCopy.cancelRequest);
       final button = vaultControlDescendant<IconButton>(
         VaultSemanticIds.requestCancel,
       );
       expect(tester.getSize(button), const Size(44, 44));
-      final title = find.text(ScreenCopy.scanRequest);
-      final style = DefaultTextStyle.of(tester.element(title)).style;
-      expect(style.fontFamily, 'Geist');
-      expect(style.fontSize, 18);
-      expect(style.fontWeight, FontWeight.w600);
-      expect(style.height, closeTo(26 / 18, .001));
+      final style = tester
+          .widget<Text>(find.text(ScreenCopy.scanRequest))
+          .style!;
+      expect(style.fontFamily, 'Young Serif');
+      expect(style.fontSize, 24);
+      expect(style.height, closeTo(28 / 24, .001));
       expect(
         vaultControl(VaultSemanticIds.actionCloseRequest).hitTestable(),
         findsOneWidget,
       );
-      await tester.tap(vaultControl(VaultSemanticIds.actionOpenSettings));
+
+      if (const bool.hasEnvironment('VAULT_CAPTURE_DIRECTORY')) {
+        await captureDesignSurface(
+          tester,
+          boundaryKey: value.boundaryKey,
+          scenario: 'request-camera-denied',
+          viewport: viewport,
+          primaryControls: ['Open Settings', 'Close request'],
+        );
+        final scroll = tester.state<ScrollableState>(
+          find.byType(Scrollable).first,
+        );
+        if (scroll.position.maxScrollExtent > 0) {
+          scroll.position.jumpTo(scroll.position.maxScrollExtent);
+          await tester.pumpAndSettle();
+          await captureDesignSurface(
+            tester,
+            boundaryKey: value.boundaryKey,
+            scenario: 'request-camera-denied-bottom',
+            viewport: viewport,
+            primaryControls: ['Open Settings', 'Close request'],
+          );
+        }
+      }
+      final settings = vaultControl(VaultSemanticIds.actionOpenSettings);
+      await tester.ensureVisible(settings);
+      await tester.tap(settings);
       await _pumpFrames(tester);
       expect(settingsCalls, 1);
       await tester.tap(button);
@@ -1407,6 +1433,35 @@ void main() {
       expect(value.exitCompleted, isTrue);
       expect(value.controller.hasOwner, isFalse);
       semantics.dispose();
+    });
+  }
+
+  for (final code in [
+    ControllerMessageCode.cameraAccessReturnAndRetry,
+    ControllerMessageCode.cameraAccessRetry,
+    ControllerMessageCode.applicationSettingsOpenFailed,
+  ]) {
+    testWidgets('request access failure remains inside the card: $code', (
+      tester,
+    ) async {
+      final value = rig(permissionCamera: _DeniedCamera());
+      value.controller.message = ControllerMessage(code);
+      await _mountScreen(tester, value, onOpenApplicationSettings: () async {});
+      expect(find.byType(SharedScanPresentation), findsOneWidget);
+      expect(find.byType(VaultStatusPanel), findsNothing);
+      expect(find.text(ScreenCopy.cameraAccessNeeded), findsOneWidget);
+      expect(
+        find.text(controllerMessageText(ControllerMessage(code))),
+        findsOneWidget,
+      );
+      expect(vaultControl(VaultSemanticIds.actionOpenSettings), findsNothing);
+      expect(vaultControl(VaultSemanticIds.actionCloseRequest), findsOneWidget);
+      await tester.tap(vaultControl(VaultSemanticIds.actionRetry));
+      await _pumpFrames(tester);
+      expect(
+        value.controller.message?.code,
+        ControllerMessageCode.cameraPermissionRequired,
+      );
     });
   }
 
@@ -2592,14 +2647,6 @@ void main() {
           'Wrong network',
           VaultGlyph.swap,
           ScreenCopy.wrongNetworkCause,
-        ),
-        (
-          const ControllerMessage(
-            ControllerMessageCode.cameraPermissionRequired,
-          ),
-          'Camera access needed',
-          VaultGlyph.cameraOff,
-          null,
         ),
         (
           const ControllerMessage(

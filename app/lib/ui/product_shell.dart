@@ -480,7 +480,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               controller.setupReadyPending ||
               _pageIdentity == 'shared-scan' ||
               (controller.stage == AppStage.requestReview &&
-                  controller.requests.phase == RequestPhase.permission),
+                  (controller.requests.phase == RequestPhase.permission ||
+                      isScanPermissionNotice(
+                        controller.requests.message?.code,
+                      ))),
           retainOutgoing: _ordinaryPage,
           animate: _ordinaryPage && _entrySerial == 0,
           animateFrom:

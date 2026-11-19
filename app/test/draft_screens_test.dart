@@ -48,7 +48,9 @@ class _IntroductionApp extends AppController {
 
 void main() {
   setUpAll(loadCaptureFonts);
-  testWidgets('migrated permission card uses a 50 point primary', (t) async {
+  testWidgets('permission card has an outlined action with a full tap target', (
+    t,
+  ) async {
     await t.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
@@ -56,8 +58,9 @@ void main() {
           camera: const ColoredBox(color: Colors.grey),
           message: 'Allow camera access to scan.',
           permissionRequired: true,
-          bottomNavigationBar: VaultButton(
+          bottomNavigationBar: ScanPermissionAction(
             label: 'Open Settings',
+            identifier: 'settings',
             onPressed: () {},
           ),
           onCancel: () async {},
@@ -65,7 +68,14 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    expect(t.getSize(find.byType(FilledButton)).height, 50);
+    final button = t.widget<OutlinedButton>(find.byType(OutlinedButton));
+    expect(button.style?.minimumSize?.resolve({})?.height, 40);
+    expect(button.style?.side?.resolve({})?.width, 1.5);
+    expect(
+      t.getSize(find.byType(OutlinedButton)).height,
+      greaterThanOrEqualTo(48),
+    );
+    expect(find.text('Camera access needed'), findsOneWidget);
   });
 
   testWidgets('large Home tiles stack without splitting control words', (

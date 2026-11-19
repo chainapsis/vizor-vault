@@ -3,7 +3,6 @@ import '../data/unified_scan_service.dart' show UnifiedScanPurpose;
 import 'package:material_ui/material_ui.dart';
 
 import 'app_theme.dart';
-import 'action_dock.dart';
 
 import 'copy/controller_copy.dart';
 import 'copy/controller_messages.dart';
@@ -13,7 +12,6 @@ import 'qr_camera.dart';
 import 'request_phase.dart';
 import 'shared_scan_layout.dart';
 import 'shared_request_controller.dart';
-import 'task_components.dart';
 import 'unified_scan_controller.dart';
 import 'vault_semantic_ids.dart';
 
@@ -63,12 +61,7 @@ final class UnifiedScanScreen extends StatelessWidget {
       final permissionDenied =
           controller.message?.code ==
           ControllerMessageCode.cameraPermissionRequired;
-      final cameraRetry =
-          permissionDenied ||
-          controller.message?.code ==
-              ControllerMessageCode.cameraAccessReturnAndRetry ||
-          controller.message?.code ==
-              ControllerMessageCode.applicationSettingsOpenFailed;
+      final cameraRetry = isScanPermissionNotice(controller.message?.code);
       return SharedScanPresentation(
         permissionRequired: cameraRetry,
         title: controller.purpose == UnifiedScanPurpose.address
@@ -88,28 +81,25 @@ final class UnifiedScanScreen extends StatelessWidget {
         onCancel: onExit,
         cancelEnabled: controller.phase != UnifiedScanPhase.closing,
         bottomNavigationBar: cameraRetry
-            ? VaultActionDock(
-                child: Column(
-                  spacing: 8,
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (permissionDenied && onOpenApplicationSettings != null)
-                      VaultButton(
-                        label: ScreenCopy.openSettings,
-                        semanticsIdentifier:
-                            VaultSemanticIds.actionOpenSettings,
-                        onPressed: () => controller.openApplicationSettings(
-                          onOpenApplicationSettings!,
-                        ),
+            ? Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (permissionDenied && onOpenApplicationSettings != null)
+                    ScanPermissionAction(
+                      label: ScreenCopy.openSettings,
+                      identifier: VaultSemanticIds.actionOpenSettings,
+                      onPressed: () => controller.openApplicationSettings(
+                        onOpenApplicationSettings!,
                       ),
-                    VaultButton(
-                      label: ScreenCopy.tryAgain,
-                      semanticsIdentifier: VaultSemanticIds.actionRetry,
-                      onPressed: controller.canStart ? controller.start : null,
                     ),
-                  ],
-                ),
+                  ScanPermissionAction(
+                    label: ScreenCopy.tryAgain,
+                    identifier: VaultSemanticIds.actionRetry,
+                    onPressed: controller.canStart ? controller.start : null,
+                  ),
+                ],
               )
             : null,
       );
