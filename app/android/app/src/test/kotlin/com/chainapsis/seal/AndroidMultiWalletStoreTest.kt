@@ -1040,6 +1040,26 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
+    @Test fun rejectedSelectedSessionReadReleasesTheStorageOwner() {
+        fixture().use { fixture ->
+            fixture.installRootAndDocument()
+            fixture.wallet.selectionSessionOutcome = 6
+            val reads = fixture.keys.protectedLoads
+
+            expect(VaultFailureCode.CANCELLED) {
+                fixture.store.prepareRoundSigning(
+                    ByteArray(32) { 0x41 }, ByteArray(32) { 0x51 },
+                ) {}
+            }
+
+            assertEquals(reads, fixture.keys.protectedLoads)
+            assertEquals(0, fixture.wallet.selectedAuthorizationReservations)
+            assertEquals(0, fixture.native.roundFinishes)
+            fixture.retireOwner()
+            fixture.assertReplacementOwnerAvailable()
+        }
+    }
+
     @Test fun roundSigningCannotBypassTheSelectedWalletPasscodePath() {
         val fixture = fixture()
         fixture.installRootAndDocument()
@@ -1412,6 +1432,7 @@ class AndroidMultiWalletStoreTest {
         var lastPresentationSession: ByteArray? = null
         var lastPresentationClock: ByteArray? = null
         var lastSetupMetadata: ByteArray? = null
+        var selectionSessionOutcome = 0
         val selectionSession = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
         var afterPresentationPrepare: (() -> Unit)? = null
         var requireProofForCancel = false
@@ -1514,7 +1535,11 @@ class AndroidMultiWalletStoreTest {
                 busy = true
                 prepare(supplied)
             }
-            15 -> reply(extra = selectionSession.copyOf())
+            15 -> if (selectionSessionOutcome == 0) {
+                reply(extra = selectionSession.copyOf())
+            } else {
+                reply(outcome = selectionSessionOutcome)
+            }
             else -> throw AssertionError("Unexpected wallet command $command")
         }
 
