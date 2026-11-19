@@ -39,7 +39,6 @@ internal class NativeVizorStyle(context: Context) {
     val phraseCard = Color.parseColor("#2E3232")
     val controlOutline = Color.rgb(133, 134, 134)
     val crimson = Color.parseColor(if (dark) "#D9718F" else "#A83861")
-    val pinEmpty = Color.parseColor(if (dark) "#626767" else "#A9ABAB")
     val phraseWord = Color.WHITE
     val phraseNumber = Color.argb(153, 255, 255, 255)
     val title: Typeface by lazy(LazyThreadSafetyMode.NONE) {
@@ -207,10 +206,8 @@ internal class NativeVizorTitle(
         // Standard content/header titles retain the platform conversion in full.
         val nominal = if (role == NativeVizorTitleRole.STATUS)
             minOf(systemNominal, nominalSp * resources.displayMetrics.density * 1.5f) else systemNominal
-        val measuring = Paint(paint).apply { textSize = nominal }
-        val longest = text.toString().split(Regex("\\s+")).maxOfOrNull(measuring::measureText) ?: 0f
-        val fitted = if (width > 0 && MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED && longest > width)
-            nominal * width / longest else nominal
+        val fitted = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED)
+            nominal else fitWholeWordTitle(text, paint, nominal, width, floor = 1f)
         if (kotlin.math.abs(textSize - fitted) > 0.1f || (role == NativeVizorTitleRole.STATUS && textSize > nominal)) setTextSize(TypedValue.COMPLEX_UNIT_PX, fitted)
         val leading = kotlin.math.round(fitted * (nominalSp + 4f) / nominalSp).toInt().coerceAtLeast(1)
         // Use one line-box authority: TextView spacing plus a height span would
@@ -430,11 +427,34 @@ internal fun addNativeVizorCoverMark(cover: FrameLayout) {
 }
 
 
+private fun fitWholeWordTitle(text: CharSequence, paint: Paint, nominal: Float, width: Int, floor: Float): Float {
+    val measuring = Paint(paint).apply { textSize = nominal }
+    val longest = text.split(Regex("\\s+")).maxOfOrNull(measuring::measureText) ?: 0f
+    return if (width > 0 && longest > width)
+        maxOf(floor, nominal * (width - 1).coerceAtLeast(1) / longest)
+    else nominal
+}
+
 /** Public text only. The private word canvases and native EditText stay separate. */
-internal class NativeVizorText(context: Context, sizeSp: Float, var lineBoxSp: Float) : TextView(context) {
+internal class NativeVizorText(
+    context: Context,
+    private val sizeSp: Float,
+    var lineBoxSp: Float,
+    private val wholeWordFloorSp: Float? = null,
+) : TextView(context) {
     init { setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp); includeFontPadding = false }
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val leading = kotlin.math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, lineBoxSp, resources.displayMetrics)).toInt().coerceAtLeast(1)
+        fun sp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
+        val leading = if (wholeWordFloorSp == null) sp(lineBoxSp) else {
+            val nominal = sp(sizeSp)
+            val width = MeasureSpec.getSize(widthMeasureSpec) - compoundPaddingLeft - compoundPaddingRight
+            val fitted = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED)
+                nominal else fitWholeWordTitle(text, paint, nominal, width, sp(wholeWordFloorSp))
+            if (kotlin.math.abs(textSize - fitted) > 0.1f) {
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, fitted)
+            }
+            fitted * lineBoxSp / sizeSp
+        }.let { kotlin.math.round(it).toInt().coerceAtLeast(1) }
         if (lineSpacingExtra != 0f || lineSpacingMultiplier != 1f) setLineSpacing(0f, 1f)
         val paragraph = text as? android.text.Spanned
         val span = paragraph?.getSpans(0, paragraph.length, android.text.style.LineHeightSpan.Standard::class.java)?.singleOrNull()

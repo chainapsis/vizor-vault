@@ -40,6 +40,7 @@ internal abstract class NativeSecretWordCell(
     }
     private val numberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = face
+        fontFeatureSettings = "tnum"
         textSize = sp(if (inPhraseCard) 14f else 13f)
     }
     protected abstract fun word(): String?
@@ -57,7 +58,10 @@ internal abstract class NativeSecretWordCell(
         if (!inPhraseCard) background = GradientDrawable().apply { setColor(surface); cornerRadius = dp(NativeUiRadii.SURFACE).toFloat() }
     }
     private val sideInset: Int get() = if (inPhraseCard) 0 else dp(8)
-    private val wordX: Float get() = sideInset + ceil(numberPaint.measureText("24")) + dp(if (inPhraseCard) 4 else 6)
+    private val wordX: Float get() {
+        val gap = if (inPhraseCard) maxOf(dp(4).toFloat(), numberPaint.textSize * 4 / 14) else dp(6).toFloat()
+        return sideInset + ceil(numberPaint.measureText("24")) + gap
+    }
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
         val lines = word()?.let { NativeRecoveryWordLayout.lineCount(wordPaint, it, width - wordX - sideInset) } ?: 1

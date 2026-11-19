@@ -1182,7 +1182,7 @@ class RecoveryInputPresentationTest {
         }
     }
 
-    @Test fun everyPINPurposeKeepsFullSizeCopyAndPinnedEightyPointKeys() {
+    @Test fun everyPINPurposeKeepsWholeWordsAndPinnedEightyPointKeys() {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = activityController.get()
         val fontAssets = repositoryFontAssets()
@@ -1216,7 +1216,16 @@ class RecoveryInputPresentationTest {
                     }
                     val prompt = labels.single { it is NativeVizorText && it.lineBoxSp == 40f }
                     val scaledPrompt = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 40f, overlay.resources.displayMetrics)
-                    assertEquals(scaledPrompt, prompt.textSize, 0.5f)
+                    if (scale == 1f) assertEquals(scaledPrompt, prompt.textSize, 0.5f)
+                    val floor = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, overlay.resources.displayMetrics)
+                    assertTrue(prompt.textSize >= floor - 0.5f)
+                    val promptLayout = checkNotNull(prompt.layout)
+                    val copy = prompt.text.toString()
+                    for (line in 1 until promptLayout.lineCount) {
+                        val offset = promptLayout.getLineStart(line)
+                        assertTrue("$purpose splits a word at $width / $scale",
+                            copy[offset - 1].isWhitespace() || copy[offset].isWhitespace())
+                    }
                     val keys = descendants(overlay).filterIsInstance<Button>()
                     assertEquals(11, keys.size)
                     val size = kotlin.math.round(80 * activity.resources.displayMetrics.density).toInt()

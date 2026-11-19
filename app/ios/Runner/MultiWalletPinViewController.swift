@@ -486,7 +486,7 @@ final class IOSWalletPINViewController: UIViewController {
       let filled = index < presentedPINCount
       mark.backgroundColor = filled ? IOSRecoveryStyle.crimson : .clear
       mark.layer.borderWidth = filled ? 0 : 1.5
-      mark.layer.borderColor = IOSRecoveryStyle.pinEmpty.resolvedColor(with: traitCollection).cgColor
+      mark.layer.borderColor = IOSRecoveryStyle.controlOutline.resolvedColor(with: traitCollection).cgColor
     }
     indicators.accessibilityValue = IOSNativeCopy.walletPINProgress(presentedPINCount)
   }

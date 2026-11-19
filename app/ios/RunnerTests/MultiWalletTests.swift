@@ -2963,6 +2963,27 @@ final class MultiWalletTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(label.bounds.height + 0.5, required.height,
               "The full \(purpose) copy must fit its frame at \(width) pt")
           }
+          let prompt = controller.testPromptLabel
+          if width == 320, let attributed = prompt.attributedText {
+            let storage = NSTextStorage(attributedString: attributed)
+            let manager = NSLayoutManager()
+            let container = NSTextContainer(size: CGSize(width: prompt.bounds.width, height: .greatestFiniteMagnitude))
+            container.lineFragmentPadding = 0
+            container.lineBreakMode = .byWordWrapping
+            manager.addTextContainer(container)
+            storage.addLayoutManager(manager)
+            manager.ensureLayout(for: container)
+            let copy = attributed.string as NSString
+            manager.enumerateLineFragments(forGlyphRange: manager.glyphRange(for: container)) { _, _, _, glyphs, _ in
+              let offset = manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil).location
+              if offset > 0 {
+                let before = copy.character(at: offset - 1)
+                XCTAssertTrue(UnicodeScalar(before).map(CharacterSet.whitespacesAndNewlines.contains) ?? false,
+                  "The \(purpose) prompt breaks inside a word at 320 pt")
+              }
+            }
+            XCTAssertGreaterThanOrEqual(prompt.font.pointSize, 16)
+          }
           controller.finishPresentation()
         }
       }

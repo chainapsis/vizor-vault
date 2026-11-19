@@ -32,7 +32,7 @@
     <string name="native_recovery_backup_not_confirmed">Backup not confirmed</string>
     <string name="native_recovery_confirm_backup">Confirm backup</string>
     <string name="native_recovery_confirm_heading">Enter words</string>
-    <string name="native_recovery_confirm_saved">to confirm you’ve saved your Seed Phrase</string>
+    <string name="native_recovery_confirm_saved">to confirm you’ve saved your Seed\u00a0Phrase</string>
     <string name="native_recovery_next_word">Next word — %1$s</string>
     <string name="native_recovery_seed_phrase_card">Seed Phrase</string>
     <string name="native_recovery_confirm_title">Confirm backup</string>

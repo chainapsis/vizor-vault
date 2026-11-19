@@ -97,12 +97,14 @@ internal class WalletPasscodeOverlay(
     private val medium = Typeface.createFromAsset(
         activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf",
     )
-    private fun promptLabel() = NativeVizorText(context, 40f, 40f).apply {
+    private fun promptLabel() = NativeVizorText(context, 40f, 40f, wholeWordFloorSp = 16f).apply {
         gravity = Gravity.CENTER
         typeface = style.title
         setTextColor(style.heading)
         fontFeatureSettings = "'lnum'"
         letterSpacing = -1.35f / 40f
+        hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+        breakStrategy = android.text.Layout.BREAK_STRATEGY_BALANCED
         isAccessibilityHeading = true
     }
     private val title = promptLabel()
@@ -136,7 +138,7 @@ internal class WalletPasscodeOverlay(
                 val centerY = height / 2f
                 val half = dp(7).toFloat()
                 val radius = dp(3).toFloat()
-                paint.color = if (i < presentedCount) style.crimson else style.pinEmpty
+                paint.color = if (i < presentedCount) style.crimson else style.controlOutline
                 paint.style = if (i < presentedCount) Paint.Style.FILL else Paint.Style.STROKE
                 paint.strokeWidth = 1.5f * resources.displayMetrics.density
                 canvas.save()

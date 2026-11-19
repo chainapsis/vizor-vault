@@ -623,7 +623,8 @@ final class IOSRecoveryViewController: UIViewController {
       } ?? prefix.count
       return (prefix, candidates.count == 1 ? session.dictionary[candidates[0]] : nil, cursor)
     }
-    input.placeholder = IOSNativeCopy.typeAWord
+    input.attributedPlaceholder = NSAttributedString(string: IOSNativeCopy.typeAWord,
+      attributes: [.foregroundColor: IOSRecoveryStyle.secondary])
     input.adjustsFontForContentSizeCategory = true
     input.isSecureTextEntry = true
     input.keyboardType = .asciiCapable
@@ -1902,7 +1903,7 @@ private final class IOSRecoveryTextField: IOSPrivateTextField, UITextFieldDelega
       textAlignment = .left
       let placeholderFace = IOSRecoveryStyle.font(16, "Regular", compatibleWith: traitCollection)
       if attributedPlaceholder?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont != placeholderFace {
-        attributedPlaceholder = NSAttributedString(string: IOSNativeCopy.typeAWord, attributes: [.font: placeholderFace])
+        attributedPlaceholder = NSAttributedString(string: IOSNativeCopy.typeAWord, attributes: [.font: placeholderFace, .foregroundColor: IOSRecoveryStyle.secondary])
       }
       previewView.frame = bounds
       previewView.setNeedsDisplay()
@@ -1999,7 +2000,6 @@ enum IOSRecoveryStyle {
   static let phraseNumber = UIColor.white.withAlphaComponent(0.6)
   static let controlOutline = role(0x858686, 0x858686)
   static let crimson = role(0xA83861, 0xD9718F)
-  static let pinEmpty = role(0xA9ABAB, 0x626767)
   static let inputRadius: CGFloat = 12
   static let wordInputRadius: CGFloat = 14
   static let error = role(0x963E49, 0xED9FA7)
@@ -2733,11 +2733,22 @@ class IOSSecretWordCell: UIControl {
       : IOSRecoveryStyle.valueFont(15, compatibleWith: traitCollection)
   }
   private var numberFont: UIFont {
-    inPhraseCard ? IOSRecoveryStyle.font(14, "Regular", compatibleWith: traitCollection)
-      : IOSRecoveryStyle.valueFont(12, compatibleWith: traitCollection)
+    guard inPhraseCard else {
+      return IOSRecoveryStyle.valueFont(12, compatibleWith: traitCollection)
+    }
+    let font = IOSRecoveryStyle.font(14, "Regular", compatibleWith: traitCollection)
+    let descriptor = font.fontDescriptor.addingAttributes([.featureSettings: [
+      [UIFontDescriptor.FeatureKey.type: kNumberSpacingType,
+       UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector]
+    ]])
+    return UIFont(descriptor: descriptor, size: font.pointSize)
   }
   private var sideInset: CGFloat { inPhraseCard ? 0 : 8 }
-  private var wordX: CGFloat { sideInset + ceil(("24" as NSString).size(withAttributes: [.font: numberFont]).width) + (inPhraseCard ? 4 : 6) }
+  private var wordX: CGFloat {
+    let font = numberFont
+    let gap = inPhraseCard ? max(4, 4 * font.pointSize / 14) : 6
+    return sideInset + ceil(("24" as NSString).size(withAttributes: [.font: font]).width) + gap
+  }
   private var wordAttributes: [NSAttributedString.Key: Any] {
     var attributes = IOSRecoveryWordLayout.attributes(wordFont)
     if inPhraseCard { attributes[.foregroundColor] = IOSRecoveryStyle.phraseWord }

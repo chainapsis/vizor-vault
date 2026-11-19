@@ -555,7 +555,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "to confirm you’ve saved your Seed Phrase"
+            "value": "to confirm you’ve saved your Seed\u00a0Phrase"
           }
         }
       }

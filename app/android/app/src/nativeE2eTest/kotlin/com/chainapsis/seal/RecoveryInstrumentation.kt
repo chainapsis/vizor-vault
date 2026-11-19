@@ -7593,6 +7593,20 @@ class RecoveryInstrumentation : Instrumentation() {
                             layout.getLineEnd(layout.lineCount - 1) == title.text.length)
                     }
                     if (layout != null) repeat(layout.lineCount) { line -> check(layout.getEllipsisCount(line) == 0) }
+                    if (polishFg15 && title.isShown && title is NativeVizorText && title.lineBoxSp == 40f) {
+                        val promptLayout = checkNotNull(layout)
+                        val copy = title.text.toString()
+                        val floor = android.util.TypedValue.applyDimension(
+                            android.util.TypedValue.COMPLEX_UNIT_SP, 16f, title.resources.displayMetrics,
+                        )
+                        check(title.textSize >= floor - 0.5f) { "Passcode heading below the reading floor" }
+                        for (line in 1 until promptLayout.lineCount) {
+                            val offset = promptLayout.getLineStart(line)
+                            check(copy[offset - 1].isWhitespace() || copy[offset].isWhitespace()) {
+                                "Passcode heading breaks inside a word"
+                            }
+                        }
+                    }
                     val location = IntArray(2).also(title::getLocationInWindow)
                     headers.put(JSONObject().put("title", title.text.toString())
                         .put("window_x_px", location[0]).put("window_y_px", location[1])
@@ -7690,6 +7704,12 @@ class RecoveryInstrumentation : Instrumentation() {
             val remove = open(WalletPasscodePurpose.DELETE, name = "A long public fixture wallet name for this display test")
             record("passcode-delete")
             close(remove)
+
+            if (polishCaptureIds?.contains("passcode-old") == true) {
+                val previous = open(WalletPasscodePurpose.OLD_PASSCODE)
+                record("passcode-old")
+                close(previous)
+            }
 
             val authorization = open(WalletPasscodePurpose.REAUTHORIZE)
             record("passcode-authorize-signing")
