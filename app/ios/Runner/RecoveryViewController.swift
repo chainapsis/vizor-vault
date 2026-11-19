@@ -2053,19 +2053,25 @@ final class IOSNativeTextLabel: UILabel {
   private let baseSize: CGFloat
   private let baseLineHeight: CGFloat
   private let tracking: CGFloat
+  private let serif: Bool
   var reservesLine = false
   init(size: CGFloat = 15, weight: String = "Regular", lineHeight: CGFloat = 22,
        tracking: CGFloat = 0, serif: Bool = false) {
-    baseSize = size; baseLineHeight = lineHeight; self.tracking = tracking
+    baseSize = size; baseLineHeight = lineHeight; self.tracking = tracking; self.serif = serif
     super.init(frame: .zero)
     numberOfLines = 0
     font = serif ? IOSRecoveryStyle.serif(size) : IOSRecoveryStyle.font(size, weight)
     adjustsFontForContentSizeCategory = true
   }
   required init?(coder: NSCoder) { nil }
+  private var effectiveLineHeight: CGFloat {
+    let requested = font.pointSize * baseLineHeight / baseSize
+    // The nominal display line can be shorter than Young Serif's ascent and descent.
+    return serif ? ceil(max(requested, font.ascender - font.descender)) : requested
+  }
   private func applyLineHeight() {
     guard let text, !text.isEmpty else { return }
-    let height = font.pointSize * baseLineHeight / baseSize
+    let height = effectiveLineHeight
     let current = attributedText?.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
     let currentFont = attributedText?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
     guard current?.maximumLineHeight != height || current?.alignment != textAlignment || currentFont != font else { return }
@@ -2079,7 +2085,7 @@ final class IOSNativeTextLabel: UILabel {
     applyLineHeight()
     let natural = super.intrinsicContentSize
     guard reservesLine else { return natural }
-    return CGSize(width: natural.width, height: max(natural.height, ceil(font.pointSize * baseLineHeight / baseSize)))
+    return CGSize(width: natural.width, height: max(natural.height, ceil(effectiveLineHeight)))
   }
   override func sizeThatFits(_ size: CGSize) -> CGSize { applyLineHeight(); return super.sizeThatFits(size) }
   override func layoutSubviews() { applyLineHeight(); super.layoutSubviews() }

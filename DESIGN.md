@@ -513,8 +513,10 @@ value, hidden OS-auth path or compatibility shim is part of this design.
 
 
 The centered PIN header uses Geist Medium 15/20 and wraps at large text.
-Prompts use Young Serif 40/40 with lining figures and -1.35 tracking. Detail
-uses Geist Medium 16/25 and fits a 330-point column. The copy block grows
+Prompts use Young Serif 40 with lining figures and -1.35 tracking. The iOS
+line box fits the selected font's full ascent and descent, and the first ink
+sits at least 16 points below the header. Android uses a nominal 40-point line
+box. Detail uses Geist Medium 16/25 and fits a 330-point column. The copy block grows
 with the selected purpose and reserves the larger of the set and confirmation
 blocks during setup. Six rotated radius-3 marks occupy 30-point slots with
 2-point gaps. Feedback uses Geist Medium 16/20 in warning ink below the marks

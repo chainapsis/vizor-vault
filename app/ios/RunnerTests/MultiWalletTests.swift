@@ -2990,6 +2990,189 @@ final class MultiWalletTests: XCTestCase {
     }
   }
 
+  /// Shape each wrapped line without a vertical drawing limit so the expected
+  /// glyph bounds do not depend on the label's chosen height or clipping.
+  private func unclippedTitleInk(in label: UILabel) throws -> [CGRect] {
+    let attributed = try XCTUnwrap(label.attributedText)
+    let storage = NSTextStorage(attributedString: attributed)
+    let manager = NSLayoutManager()
+    let textWidth = (label as? IOSNativeTitleLabel)?.balancedTextRect(in: label.bounds).width ?? label.bounds.width
+    let container = NSTextContainer(size: CGSize(width: textWidth, height: .greatestFiniteMagnitude))
+    container.lineFragmentPadding = 0
+    container.lineBreakMode = .byWordWrapping
+    manager.addTextContainer(container)
+    storage.addLayoutManager(manager)
+    var ink: [CGRect] = []
+    manager.enumerateLineFragments(forGlyphRange: manager.glyphRange(for: container)) { _, _, _, range, _ in
+      let characters = manager.characterRange(forGlyphRange: range, actualGlyphRange: nil)
+      let line = CTLineCreateWithAttributedString(attributed.attributedSubstring(from: characters))
+      ink.append(CTLineGetBoundsWithOptions(line, .useGlyphPathBounds))
+    }
+    return ink
+  }
+
+  private func renderedTitleInk(in label: UILabel) throws -> [CGRect] {
+    let scale: CGFloat = 3
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = scale
+    let image = UIGraphicsImageRenderer(bounds: label.bounds, format: format).image { renderer in
+      renderer.cgContext.clip(to: label.bounds)
+      label.drawText(in: label.bounds)
+    }
+    let bitmap = try XCTUnwrap(image.cgImage)
+    let samples = try XCTUnwrap(CGContext(data: nil, width: bitmap.width, height: bitmap.height,
+      bitsPerComponent: 8, bytesPerRow: bitmap.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+    samples.draw(bitmap, in: CGRect(x: 0, y: 0, width: bitmap.width, height: bitmap.height))
+    let pixels = try XCTUnwrap(samples.data).assumingMemoryBound(to: UInt8.self)
+    var lines: [CGRect] = []
+    var line = CGRect.null
+    var lastInkY: Int?
+    // A dot or accent can be disconnected from its glyph body. Bridge those
+    // short gaps, preserving the larger whitespace between typographic lines.
+    let glyphGap = Int(ceil(label.font.pointSize * scale / 8))
+    for y in 0..<bitmap.height {
+      var row = CGRect.null
+      for x in 0..<bitmap.width where pixels[y * samples.bytesPerRow + 4 * x + 3] >= 32 {
+        row = row.union(CGRect(x: CGFloat(x) / scale, y: CGFloat(y) / scale,
+          width: 1 / scale, height: 1 / scale))
+      }
+      guard !row.isNull else { continue }
+      if let lastInkY, y - lastInkY > glyphGap {
+        lines.append(line)
+        line = .null
+      }
+      line = line.union(row)
+      lastInkY = y
+    }
+    if !line.isNull { lines.append(line) }
+    return lines
+  }
+
+  func testEveryPINPurposeRendersFullGlyphsWithHeaderClearance() {
+    onMain {
+      var metrics: [[String: Any]] = []
+      for (width, height, category) in [
+        (393.0, 852.0, UIContentSizeCategory.large),
+        (375.0, 812.0, UIContentSizeCategory.extraLarge),
+        (320.0, 740.0, UIContentSizeCategory.accessibilityLarge),
+      ] {
+        for purpose in [IOSWalletPINPurpose.unlock, .set, .confirm, .delete, .authorize] {
+          let context = "\(purpose) at \(width) pt (\(category.rawValue))"
+          let controller = IOSWalletPINViewController(purpose: purpose, walletName: "Public fixture wallet") { _ in }
+          if #available(iOS 17.0, *) {
+            controller.traitOverrides.preferredContentSizeCategory = category
+          }
+          controller.loadViewIfNeeded()
+          defer { controller.finishPresentation() }
+          controller.view.frame = CGRect(x: 0, y: 0, width: width, height: height)
+          for part in controller.testPhaseContent + controller.testStationaryPhaseChrome {
+            part.layer.removeAllAnimations()
+            part.transform = .identity
+          }
+          for _ in 0..<3 {
+            controller.view.setNeedsLayout()
+            controller.view.layoutIfNeeded()
+          }
+          do {
+            let prompt = controller.testPromptLabel
+            XCTAssertEqual(prompt.font.pointSize,
+              IOSRecoveryStyle.serif(40, compatibleWith: prompt.traitCollection).pointSize, accuracy: 0.01,
+              "\(context): the font size follows the original display role")
+            let expected = try unclippedTitleInk(in: prompt)
+            let painted = try renderedTitleInk(in: prompt)
+            XCTAssertFalse(expected.isEmpty, context)
+            XCTAssertEqual(painted.count, expected.count, context)
+            for (visible, glyphs) in zip(painted, expected) {
+              XCTAssertEqual(visible.height, glyphs.height, accuracy: 1,
+                "\(context): raster must include the entire height of the shaped glyphs")
+              XCTAssertEqual(visible.width, glyphs.width, accuracy: 1,
+                "\(context): raster must include the entire width of the shaped glyphs")
+            }
+            let ink = painted.reduce(CGRect.null, { $0.union($1) })
+            let header = controller.testStationaryPhaseChrome[0]
+            let headerBottom = header.convert(header.bounds, to: controller.view).maxY
+            let inkTop = prompt.convert(ink, to: controller.view).minY
+            XCTAssertGreaterThanOrEqual(inkTop - headerBottom, 16, context)
+            let attributes = try XCTUnwrap(prompt.attributedText)
+            let box = try XCTUnwrap(attributes.attribute(.paragraphStyle, at: 0,
+              effectiveRange: nil) as? NSParagraphStyle)
+            XCTAssertGreaterThanOrEqual(box.minimumLineHeight, prompt.font.ascender - prompt.font.descender,
+              "\(context): the line box must contain ascent and descent")
+            metrics.append([
+              "purpose": String(describing: purpose), "width": width, "height": height,
+              "bodyScale": UIFont.preferredFont(forTextStyle: .body,
+                compatibleWith: prompt.traitCollection).pointSize / 17,
+              "pointSize": prompt.font.pointSize, "lineHeight": box.minimumLineHeight,
+              "ascentPlusDescent": prompt.font.ascender - prompt.font.descender,
+              "headerToInk": inkTop - headerBottom, "inkLineHeights": painted.map(\.height),
+              "expectedLineHeights": expected.map(\.height),
+            ])
+          } catch {
+            XCTFail("\(context): \(error)")
+          }
+        }
+      }
+      XCTAssertEqual(metrics.count, 15)
+      do {
+        let data = try JSONSerialization.data(withJSONObject: metrics, options: [.prettyPrinted, .sortedKeys])
+        let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+        attachment.name = "passcode-glyph-geometry.json"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+      } catch {
+        XCTFail("Could not record public PIN geometry: \(error)")
+      }
+    }
+  }
+
+  func testOtherNativeSerifTitleRolesKeepTheirGlyphBounds() {
+    onMain {
+      do {
+        try IOSRecoveryStyle.registerFonts()
+        for (width, category) in [
+          (361.0, UIContentSizeCategory.large),
+          (343.0, UIContentSizeCategory.extraLarge),
+          (288.0, UIContentSizeCategory.accessibilityLarge),
+        ] {
+          let host = UIViewController()
+          if #available(iOS 17.0, *) {
+            host.traitOverrides.preferredContentSizeCategory = category
+          }
+          for (copy, size, capped) in [
+            (IOSNativeCopy.phraseTitle, 24.0, false),
+            (IOSNativeCopy.walletStartTitle, 28.0, false),
+            (IOSNativeCopy.passphraseTitle, 28.0, false),
+            (IOSNativeCopy.backupConfirmed, 28.0, true),
+            (IOSNativeCopy.backupNotConfirmed, 28.0, true),
+            (IOSNativeCopy.protectingVault, 28.0, true),
+            (IOSNativeCopy.retirementTitle, 28.0, true),
+          ] {
+            let label = capped ? IOSNativeTitleLabel.statusTitle() : IOSNativeTitleLabel(size: size)
+            label.text = copy
+            host.view.addSubview(label)
+            defer { label.removeFromSuperview() }
+            label.frame = CGRect(x: 0, y: 0, width: width, height: 300)
+            label.setNeedsLayout(); label.layoutIfNeeded()
+            label.frame.size.height = label.sizeThatFits(
+              CGSize(width: width, height: .greatestFiniteMagnitude)).height
+            label.layoutIfNeeded()
+            let expected = try unclippedTitleInk(in: label)
+            let painted = try renderedTitleInk(in: label)
+            XCTAssertFalse(expected.isEmpty, copy)
+            XCTAssertEqual(painted.count, expected.count, "\(copy) at \(width) pt")
+            for (visible, glyphs) in zip(painted, expected) {
+              XCTAssertEqual(visible.height, glyphs.height, accuracy: 1,
+                "\(copy) keeps the full glyph height at \(width) pt")
+            }
+          }
+        }
+      } catch {
+        XCTFail("Could not measure public native titles: \(error)")
+      }
+    }
+  }
+
   func testPINFeedbackKeepsTheMarksStationaryAndWrapsAtLargeText() {
     onMain {
       for (width, height, category) in [
