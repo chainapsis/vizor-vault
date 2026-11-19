@@ -66,7 +66,7 @@ final class UnifiedScanScreen extends StatelessWidget {
         permissionRequired: cameraRetry,
         title: controller.purpose == UnifiedScanPurpose.address
             ? ScreenCopy.checkReceiveAddress
-            : ScreenCopy.draftScanRequest,
+            : ScreenCopy.scanRequest,
         camera: scanning
             ? _EntryCamera(
                 handle: handle,

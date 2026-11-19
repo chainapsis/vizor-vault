@@ -1156,7 +1156,7 @@ final class AppFlowUITests: XCTestCase {
     // Public synthetic custody; production Dart and native presentation metadata.
     fixtureNetworkActivationPending = false
     restoreFixture()
-    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan request")
+    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan Request")
     openSettings()
     for round in 0..<6 {
       let nameRow = element(identifier: "vault.settings.name")
@@ -1186,7 +1186,7 @@ final class AppFlowUITests: XCTestCase {
       frame.name = "r5-f1-after-theme-\(round).png"; frame.lifetime = .keepAlways; add(frame)
     }
     tap(identifier: "vault.action.back")
-    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan request")
+    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan Request")
   }
 
   func testR5NameThemeReentryNativeMetadata() throws {
@@ -1198,7 +1198,7 @@ final class AppFlowUITests: XCTestCase {
     // Real Name/Theme channels and software keyboard; only custody is synthetic.
     fixtureNetworkActivationPending = false
     restoreFixture()
-    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan request")
+    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan Request")
     openSettings()
     var closed = 0
     for (choice, choiceIdentifier) in [
@@ -1271,7 +1271,7 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.action.back")
     let scanRequest = try XCTUnwrap(uniqueAction(identifier: "vault.action.scan_request"))
     XCTAssertTrue(scanRequest.isHittable)
-    XCTAssertEqual(scanRequest.label, "Scan request")
+    XCTAssertEqual(scanRequest.label, "Scan Request")
   }
 
   private func verifyNativeButtonPeerPolicy() {
@@ -1339,7 +1339,7 @@ final class AppFlowUITests: XCTestCase {
     // This does not create, remove, or open any user wallet.
     fixtureNetworkActivationPending = false
     authenticate("Allow")
-    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan request")
+    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan Request")
     openSettings()
     for round in 0..<4 {
       let nameRow = element(identifier: "vault.settings.name")
@@ -1402,7 +1402,7 @@ final class AppFlowUITests: XCTestCase {
   func testR5ThemeLateAckNativeMetadata() throws {
     fixtureNetworkActivationPending = false
     authenticate("Allow")
-    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan request")
+    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan Request")
     openSettings()
     let themeRow = element(identifier: "vault.settings.theme")
     for _ in 0..<5 where !themeRow.isHittable { app.swipeUp() }
@@ -2118,14 +2118,14 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func assertCleanUsableHomeAfterDone() {
-    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan request")
+    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan Request")
     let scan = resolvedAction(
       identifier: "vault.action.scan_request",
       ownerScreen: "vault.screen.home",
       requireButton: true
     )
     XCTAssertEqual(scan?.elementType, .button)
-    XCTAssertEqual(scan?.label, "Scan request")
+    XCTAssertEqual(scan?.label, "Scan Request")
     XCTAssertTrue(scan?.isEnabled == true && scan?.isHittable == true)
     XCTAssertFalse(element(
       "The response QR was closed. Check your wallet app before signing this request again."
@@ -3746,7 +3746,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func waitForNamedHome() {
-    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan request")
+    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan Request")
     wait("Field signer (Account\u{00A0}0)")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
@@ -4030,7 +4030,7 @@ final class AppFlowUITests: XCTestCase {
     // A Home CTA shares the title: require a non-button scan heading,
     // Cancel, and the actual native unsupported-frame observation above.
     let scanHeading = app.descendants(matching: .any).matching(NSPredicate(
-      format: "label == %@ AND elementType != %d", "Scan request",
+      format: "label == %@ AND elementType != %d", "Scan Request",
       Int(XCUIElement.ElementType.button.rawValue))).firstMatch
     XCTAssertTrue(scanHeading.waitForExistence(timeout: 10))
     XCTAssertTrue(element(identifier: "vault.request.cancel").exists)
@@ -5868,7 +5868,7 @@ final class AppFlowUITests: XCTestCase {
       dismissHomeIntroduction()
       guard let witness = resolvedAction(identifier: "vault.action.scan_request",
                                          ownerScreen: identifier, requireButton: true) else {
-        XCTFail("Home requires its unique actionable native Scan request button"); return
+        XCTFail("Home requires its unique actionable native Scan Request button"); return
       }
       XCTAssertEqual(witness.elementType, .button)
       XCTAssertEqual(witness.label, expectedText)
@@ -6133,7 +6133,7 @@ final class AppFlowUITests: XCTestCase {
       if resolvedAction(identifier: "vault.action.scan_request", requireButton: true) != nil { return }
       RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
-    XCTFail("Home has neither its dismissible introduction nor the Scan request action")
+    XCTFail("Home has neither its dismissible introduction nor the Scan Request action")
   }
 
   private func openVaultWhenReady() {

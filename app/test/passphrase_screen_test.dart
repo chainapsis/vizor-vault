@@ -108,7 +108,7 @@ void main() {
         vaultControl(VaultSemanticIds.settingsRecheck).hitTestable(),
         findsOneWidget,
       );
-      expect(find.text('Scan request'), findsNothing);
+      expect(find.text('Scan Request'), findsNothing);
       await tester.ensureVisible(
         vaultControl(VaultSemanticIds.settingsRecheck),
       );

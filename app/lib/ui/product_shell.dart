@@ -1172,7 +1172,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   action: _CheckWalletButton(controller: controller),
                 )
               : HomeDialButton(
-                  label: ScreenCopy.draftScanRequest,
+                  label: ScreenCopy.scanRequest,
                   identifier: VaultSemanticIds.actionScanRequest,
                   loading: controller.busy,
                   onTap: enabled ? controller.openUnifiedScan : null,

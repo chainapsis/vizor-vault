@@ -504,13 +504,13 @@ Future<void> _captureUnifiedSurfaces(
     ),
   );
   await tester.pumpAndSettle();
-  expect(find.text('Scan request'), findsOneWidget);
+  expect(find.text('Scan Request'), findsOneWidget);
   await _captureFullRange(
     tester,
     boundary: boundary,
     scenario: 'home-single-scan-request',
     viewport: viewport,
-    primaryControls: const ['Scan request'],
+    primaryControls: const ['Scan Request'],
     evidence: const {
       'network': 'mainnet',
       'scanEntryCount': 1,
@@ -524,7 +524,7 @@ Future<void> _captureUnifiedSurfaces(
   await tester.pumpAndSettle();
   expect(app.stage, AppStage.unifiedScan);
   expect(find.byType(SharedScanPresentation), findsOneWidget);
-  expect(find.text('Scan request'), findsOneWidget);
+  expect(find.text('Scan Request'), findsOneWidget);
   expect(
     find.text(controllerMessageText(UnifiedScanController.guidance)),
     findsOneWidget,
@@ -668,7 +668,7 @@ Future<void> _captureUnifiedRequestSelection(
   expect(app.stage, AppStage.requestReview);
   expect(app.requests.phase, RequestPhase.scanning);
   expect(app.requests.operationId, initialOperation);
-  expect(find.text('Scan request'), findsOneWidget);
+  expect(find.text('Scan Request'), findsOneWidget);
   expect(find.textContaining('Receiving request…'), findsOneWidget);
   await _captureFullRange(
     tester,

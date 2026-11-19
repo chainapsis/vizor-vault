@@ -541,7 +541,7 @@ void main() {
           await tester.pumpAndSettle();
           final title = purpose == UnifiedScanPurpose.address
               ? ScreenCopy.checkReceiveAddress
-              : ScreenCopy.draftScanRequest;
+              : ScreenCopy.scanRequest;
           expect(find.byType(SharedScanPresentation), findsOneWidget);
           expect(find.byType(SharedScanViewport), findsNothing);
           expect(find.text(title), findsOneWidget);

@@ -188,7 +188,7 @@ void main() {
                 ? ['Close']
                 : scene == 'unavailable'
                 ? ['Check wallet']
-                : ['Scan request'],
+                : ['Scan Request'],
             evidence: {
               'publicFixturesOnly': true,
               'processScopedAttention': true,

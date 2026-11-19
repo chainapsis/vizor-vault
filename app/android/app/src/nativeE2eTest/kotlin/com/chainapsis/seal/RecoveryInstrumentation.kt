@@ -899,7 +899,7 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter(FlutterControlId.ACTION_CLOSE)
             clickFlutter(FlutterControlId.ACTION_BACK)
             awaitFlutter("Zcash testnet")
-            revealFlutter("Scan request")
+            revealFlutter("Scan Request")
             recordFixtureNetworkSelection(selectedThroughSettings = true)
         } finally { fixtureNetworkSelectionRunning = false }
     }
@@ -2784,7 +2784,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val authentication = activity.testAuth.snapshot().length()
         val results = JSONArray()
         for (name in listOf("rotated_external", "internal_change", "other_account")) {
-            stage = "unified address $name through Home Scan request"
+            stage = "unified address $name through Home Scan Request"
             mainNow { activity.unifiedAddressFixture = name }
             clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
             allowSigningRoundCameraIfPrompted()
@@ -2849,8 +2849,8 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
         await { activity.unifiedCaptures.snapshot().optJSONObject(3)?.optBoolean("unsupportedObserved") == true }
         // The native unsupported observation above proves an active neutral
-        // owner. Do not mistake the Home Scan request action for its heading.
-        awaitFlutter("Scan request")
+        // owner. Do not mistake the Home Scan Request action for its heading.
+        awaitFlutter("Scan Request")
         awaitFlutter("Cancel")
         check(flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true) == null)
         awaitFlutter("This QR isn't a request or address from your wallet app.")
@@ -3211,7 +3211,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val labels = mapOf(
             "protection" to "Readiness check result", "locked" to "Wallet locked",
             "trouble" to "Trouble unlocking?", "cleanupUncertain" to "This step could not be closed safely",
-            "standby" to "Scan request", "opening" to "Opening your wallet…",
+            "standby" to "Scan Request", "opening" to "Opening your wallet…",
             "storageUnavailable" to "Storage could not be checked",
         )
         val catalog = JSONObject()
@@ -7177,7 +7177,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         openCompletedVaultIfPresent()
         awaitFlutterScreen(FlutterScreenId.HOME)
-        revealFlutter("Scan request")
+        revealFlutter("Scan Request")
         selectFixtureNetworkAfterWalletReady()
     }
 

@@ -114,7 +114,7 @@ void main() {
         boundaryKey: boundary,
         scenario: 'home-ready',
         viewport: viewport,
-        primaryControls: const ['Scan request'],
+        primaryControls: const ['Scan Request'],
         evidence: const {'state': 'ready', 'homeSeal': false},
         devicePixelRatio: 3,
       );
@@ -138,7 +138,7 @@ void main() {
         boundaryKey: boundary,
         scenario: 'home-busy',
         viewport: viewport,
-        primaryControls: const ['Scan request'],
+        primaryControls: const ['Scan Request'],
         evidence: const {'state': 'inventory-busy'},
         devicePixelRatio: 3,
       );

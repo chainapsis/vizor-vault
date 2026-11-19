@@ -2156,7 +2156,7 @@ void main() {
           },
           afterPump: () async {
             expect(
-              find.text('This is a signing request. Use Scan request on Home.'),
+              find.text('This is a signing request. Use Scan Request on Home.'),
               findsOneWidget,
             );
           },
@@ -2674,7 +2674,7 @@ void main() {
         'ready',
         'Check a receiving address',
         'The current Home flow has no standalone address-ready route.',
-        'Removed from the current product route; Home uses the single Scan request action.',
+        'Removed from the current product route; Home uses the single Scan Request action.',
       ),
       absent(
         'Address check',
@@ -2739,7 +2739,7 @@ void main() {
         2,
         'ordinary-scan',
         'scan',
-        'Scan request',
+        'Scan Request',
         'Camera is ready; scan the request from the wallet app.',
       ),
       shown(
@@ -2747,7 +2747,7 @@ void main() {
         3,
         'ordinary-progress',
         'frame progress',
-        'Scan request',
+        'Scan Request',
         'Animated QR fragments are arriving; continue scanning.',
       ),
       shown(
@@ -2755,7 +2755,7 @@ void main() {
         4,
         'ordinary-verifying',
         'parsing and verifying',
-        'Scan request',
+        'Scan Request',
         'The complete request is being verified before review.',
       ),
       for (final pair in const [

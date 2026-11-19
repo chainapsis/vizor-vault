@@ -762,7 +762,7 @@ void main() {
             children: [
               VaultScanViewport(
                 camera: SizedBox.shrink(),
-                message: 'Scan request',
+                message: 'Scan Request',
                 progress: .5,
               ),
               VaultDirectionLabel(VaultDirection.toWalletApp),

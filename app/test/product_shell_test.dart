@@ -1136,7 +1136,7 @@ void main() {
       vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
       findsOneWidget,
     );
-    expect(find.bySemanticsLabel(RegExp('Scan request')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Scan Request')), findsOneWidget);
     expect(find.byType(HomeDialButton), findsOneWidget);
     expect(find.byType(HomeScreen), findsOneWidget);
     await tester.scrollUntilVisible(

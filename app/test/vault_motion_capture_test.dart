@@ -67,7 +67,7 @@ void main() {
           viewport: viewport,
           primaryControls: sample < VaultMotion.paperReveal.inMilliseconds
               ? const ['Continue']
-              : const ['Scan request'],
+              : const ['Scan Request'],
           evidence: {
             'sampleMilliseconds': sample,
             'publicHomeFixture': true,
@@ -77,7 +77,7 @@ void main() {
         );
       }
       expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
-      expect(find.bySemanticsLabel('Scan request'), findsOneWidget);
+      expect(find.bySemanticsLabel('Scan Request'), findsOneWidget);
     });
   }
 }

@@ -49,7 +49,7 @@ Widget _home({
           onTap: action,
         ),
         scan: HomeDialButton(
-          label: 'Scan request',
+          label: 'Scan Request',
           identifier: 'scan',
           onTap: action,
         ),
@@ -272,7 +272,7 @@ void main() {
         await tester.pumpWidget(_home(action: () => calls++, reduced: reduced));
         await tester.pumpAndSettle();
         final scan = find.byKey(const ValueKey('scan'));
-        final labelBefore = tester.getRect(find.text('Scan request'));
+        final labelBefore = tester.getRect(find.text('Scan Request'));
         final pointer = await tester.startGesture(tester.getCenter(scan));
         await tester.pump(const Duration(milliseconds: 110));
         await tester.pump();
@@ -287,7 +287,7 @@ void main() {
                     .painter!
                 as HomeDialPainter;
         expect(paint().pressed, isTrue);
-        expect(tester.getRect(find.text('Scan request')), labelBefore);
+        expect(tester.getRect(find.text('Scan Request')), labelBefore);
         expect(find.byType(AnimatedScale), findsNothing);
         expect(calls, 0);
         await pointer.up();
@@ -361,7 +361,7 @@ void main() {
       expect(opacity.opacity, .35);
       expect(
         tester.getSemantics(scan).getSemanticsData().label,
-        'Scan request',
+        'Scan Request',
       );
       expect(
         tester

@@ -225,7 +225,7 @@ void main() {
           boundaryKey: boundary,
           scenario: 'completed-handoff-home',
           viewport: viewport,
-          primaryControls: ['Scan request'],
+          primaryControls: ['Scan Request'],
           evidence: const {
             'fixture': 'public synthetic custody and shared response',
             'route': 'Home -> shared scan -> review -> Done -> Home',

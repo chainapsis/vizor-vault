@@ -25,7 +25,7 @@ void main() {
                 child: FilledButton(
                   key: const ValueKey('scan-request-test-action'),
                   onPressed: onScan ?? () {},
-                  child: const Text('Scan request'),
+                  child: const Text('Scan Request'),
                 ),
               ),
             ),
@@ -39,7 +39,7 @@ void main() {
     for (final config in [(0, false), (1, true)]) {
       await tester.pumpWidget(page(serial: config.$1, reduced: config.$2));
       expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
-      expect(find.bySemanticsLabel('Scan request'), findsOneWidget);
+      expect(find.bySemanticsLabel('Scan Request'), findsOneWidget);
     }
   });
 
@@ -49,13 +49,13 @@ void main() {
     var scans = 0;
     await tester.pumpWidget(page(onScan: () => ++scans));
     expect(find.byKey(const ValueKey('vault-entry-reveal')), findsOneWidget);
-    expect(find.bySemanticsLabel('Scan request'), findsNothing);
+    expect(find.bySemanticsLabel('Scan Request'), findsNothing);
     expect(vaultControl(VaultSemanticIds.actionContinue), findsNothing);
     await tester.pump(const Duration(milliseconds: 400));
     expect(vaultControl(VaultSemanticIds.actionContinue), findsNothing);
     await tester.pump(VaultMotion.paperReveal);
     expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
-    expect(find.bySemanticsLabel('Scan request'), findsOneWidget);
+    expect(find.bySemanticsLabel('Scan Request'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('scan-request-test-action')));
     expect(scans, 1);
     await tester.pumpWidget(page(onScan: () => ++scans));
@@ -125,7 +125,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pumpWidget(page(reduced: true));
     expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
-    expect(find.bySemanticsLabel('Scan request'), findsOneWidget);
+    expect(find.bySemanticsLabel('Scan Request'), findsOneWidget);
   });
 
   testWidgets('iOS reduce motion makes Home immediately usable', (
@@ -140,7 +140,7 @@ void main() {
       isFalse,
     );
     expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
-    expect(find.bySemanticsLabel('Scan request'), findsOneWidget);
+    expect(find.bySemanticsLabel('Scan Request'), findsOneWidget);
   });
 
   testWidgets('iOS reduce motion interrupts without replay when disabled', (
@@ -156,7 +156,7 @@ void main() {
         const FakeAccessibilityFeatures(reduceMotion: true);
     await tester.pump();
     expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
-    expect(find.bySemanticsLabel('Scan request'), findsOneWidget);
+    expect(find.bySemanticsLabel('Scan Request'), findsOneWidget);
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures();
     await tester.pump();

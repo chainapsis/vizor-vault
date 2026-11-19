@@ -10,7 +10,6 @@ abstract final class ScreenCopy {
   static const vaultInYourHands = 'Vault in your hands';
   static const newVault = 'New Vault';
   static const importVault = 'Import Vault';
-  static const draftScanRequest = 'Scan Request';
   static const connectWallet = 'Connect wallet';
   static const checkAddress = 'Check address';
   static const welcomeToVault = 'Welcome to the Vizor Vault';
@@ -387,7 +386,7 @@ abstract final class ScreenCopy {
   static const recoveryOptions = 'Recovery options';
 
   // Shared scanning.
-  static const scanRequest = 'Scan request';
+  static const scanRequest = 'Scan Request';
   static const sharedScanGuidance =
       'Show a signing request or receiving address from your wallet app.';
   static String scanSemantics(String context, String message) =>

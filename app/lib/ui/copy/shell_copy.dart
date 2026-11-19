@@ -70,7 +70,6 @@ abstract final class ShellCopy {
       'This phone can’t protect a wallet yet';
   static const secureChip = 'Secure chip';
   static const createWallet = 'Create wallet';
-  static const scanRequest = 'Scan request';
   static const account0 = 'Account 0';
   static const account0NonBreaking = 'Account\u00a00';
   static const noWallet = 'No wallet';

@@ -619,7 +619,7 @@ String _title(WidgetTester tester) {
     'Share viewing access',
     'Show to your wallet app',
     'Ready to sign',
-    'Scan request',
+    'Scan Request',
   ]) {
     if (find.text(candidate).evaluate().isNotEmpty) return candidate;
   }
