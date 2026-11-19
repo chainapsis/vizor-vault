@@ -18,16 +18,18 @@ typedef CaptureViewport = ({
   Brightness brightness,
 });
 
+const _rulesCapture = bool.fromEnvironment('VAULT_CAPTURE_RULES');
+
 const captureViewports = <CaptureViewport>[
   (
-    name: '390-dark',
-    size: Size(390, 844),
+    name: _rulesCapture ? '393-dark' : '390-dark',
+    size: _rulesCapture ? Size(393, 852) : Size(390, 844),
     textScale: 1,
     brightness: Brightness.dark,
   ),
   (
-    name: '390-light',
-    size: Size(390, 844),
+    name: _rulesCapture ? '393-light' : '390-light',
+    size: _rulesCapture ? Size(393, 852) : Size(390, 844),
     textScale: 1,
     brightness: Brightness.light,
   ),

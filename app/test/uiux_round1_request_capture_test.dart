@@ -43,6 +43,7 @@ import 'support/spend_review_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
 
 const _captureEnabled = bool.fromEnvironment('UIUX_ROUND2_CAPTURE');
+const _rulesCapture = bool.fromEnvironment('VAULT_CAPTURE_RULES');
 const _canvasFinalCapture = bool.fromEnvironment('VAULT_CANVAS_FINAL_CAPTURE');
 final _captureFilter =
     const String.fromEnvironment('UIUX_ROUND2_CAPTURE_FILTER')
@@ -88,11 +89,16 @@ typedef _View = ({
 const _views = <_View>[
   (
     field: 'light',
-    size: Size(390, 844),
+    size: _rulesCapture ? Size(393, 852) : Size(390, 844),
     scale: 1,
     brightness: Brightness.light,
   ),
-  (field: 'dark', size: Size(390, 844), scale: 1, brightness: Brightness.dark),
+  (
+    field: 'dark',
+    size: _rulesCapture ? Size(393, 852) : Size(390, 844),
+    scale: 1,
+    brightness: Brightness.dark,
+  ),
   (
     field: 'dense_light',
     size: Size(320, 740),
@@ -107,7 +113,7 @@ const _views = <_View>[
   ),
 ];
 final _captureViews = <_View>[
-  ..._views.take(_canvasFinalCapture ? 2 : _views.length),
+  ..._views.take(_canvasFinalCapture && !_rulesCapture ? 2 : _views.length),
 ];
 typedef _Case = ({
   String id,
