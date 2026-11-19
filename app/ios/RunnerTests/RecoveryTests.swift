@@ -2964,7 +2964,11 @@ final class RecoveryTests: XCTestCase {
     try onMain {
       let header = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
         .compactMap { $0 as? IOSRecoveryTitleBar }.first)
-      XCTAssertEqual(header.titleLabel.numberOfLines, 1)
+      let title = header.titleLabel
+      let lineHeight = title.font.pointSize * 26 / 18
+      let size = title.sizeThatFits(CGSize(width: title.bounds.width, height: .greatestFiniteMagnitude))
+      XCTAssertGreaterThan(title.bounds.width, 0)
+      XCTAssertEqual(size.height, lineHeight, accuracy: 1)
       XCTAssertFalse(header.titleLabel.adjustsFontSizeToFitWidth)
       let cells = NativeRecoveryTestUI.descendants(ui!.controller.view).filter { $0 is IOSSecretWordCell }
       XCTAssertEqual(cells.count, 24)
@@ -2975,7 +2979,11 @@ final class RecoveryTests: XCTestCase {
     try onMain {
       let header = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
         .compactMap { $0 as? IOSRecoveryTitleBar }.first)
-      XCTAssertEqual(header.titleLabel.numberOfLines, 1)
+      let title = header.titleLabel
+      let lineHeight = title.font.pointSize * 26 / 18
+      let size = title.sizeThatFits(CGSize(width: title.bounds.width, height: .greatestFiniteMagnitude))
+      XCTAssertGreaterThan(title.bounds.width, 0)
+      XCTAssertEqual(size.height, lineHeight, accuracy: 1)
       suppressFocus = true
       XCTAssertEqual(header.control.accessibilityLabel, IOSNativeCopy.showWordsAgain)
       header.control.sendActions(for: .touchUpInside)
