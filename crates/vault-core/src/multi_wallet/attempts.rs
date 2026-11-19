@@ -517,3 +517,162 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod robustness {
+    use super::*;
+    use proptest::prelude::*;
+
+    // Independent relative-time model: remaining wait and fractional-hour credit,
+    // rather than the implementation's absolute blocked_until/decay_at values.
+    struct Model {
+        failures: u32,
+        wait: u64,
+        credit: u64,
+        clock: Clock,
+        pending: bool,
+    }
+    impl Model {
+        fn advance(&mut self, now: Clock) {
+            if now.boot != self.clock.boot || now.milliseconds < self.clock.milliseconds {
+                self.credit = 0;
+            } else {
+                let elapsed = now.milliseconds - self.clock.milliseconds;
+                self.wait = self.wait.saturating_sub(elapsed);
+                self.credit += elapsed;
+                self.failures = self
+                    .failures
+                    .saturating_sub((self.credit / FAILURE_DECAY_MS) as u32);
+                self.credit %= FAILURE_DECAY_MS;
+            }
+            self.clock = now;
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
+        #[test]
+        fn generated_reserve_ack_settle_restart_and_rebase_sequences_obey_the_shared_budget(
+            operations in proptest::collection::vec((0u8..7, 0u64..7_200_001, any::<bool>()), 1..96),
+        ) {
+            let root = RootRecord::generate().unwrap();
+            let mut now = Clock { boot: [1;16], milliseconds: 0 };
+            let mut model = Model { failures: 0, wait: 0, credit: 0, clock: now, pending: false };
+            let mut budget = AttemptBudget::fresh(root.store_id(), now);
+            let mut reservation: Option<AttemptReservation> = None;
+            let mut permit: Option<Attempt> = None;
+            for (operation, elapsed, successful) in operations {
+                match operation {
+                    0 => {
+                        if model.pending {
+                            prop_assert!(matches!(budget.begin(AttemptKind::Unlock, now, &root), Err(MultiWalletError::InvalidAttempt)));
+                        } else {
+                            model.advance(now);
+                            match budget.begin(AttemptKind::Unlock, now, &root) {
+                                Ok(value) => {
+                                    prop_assert_eq!(model.wait, 0);
+                                    model.failures += 1;
+                                    model.wait = match model.failures { 0..=5 => 0, 6 => 60_000, 7 => 300_000, 8 => 900_000, _ => 3_600_000 };
+                                    model.pending = true;
+                                    reservation = Some(value);
+                                }
+                                Err(MultiWalletError::Delayed(wait)) => prop_assert_eq!(wait, model.wait),
+                                Err(other) => prop_assert!(false, "unexpected reserve refusal: {other:?}"),
+                            }
+                        }
+                    }
+                    1 => if let Some(value) = reservation.take() {
+                        let mut persisted = value.checkpoint().to_vec();
+                        if successful {
+                            permit = Some(budget.acknowledge_reserved(value, &persisted).unwrap());
+                        } else {
+                            persisted[0] ^= 1;
+                            prop_assert!(budget.acknowledge_reserved(value, &persisted).is_err());
+                        }
+                    },
+                    2 => if let Some(mut value) = permit.take() {
+                        value.claim(root.store_id(), AttemptKind::Unlock).unwrap();
+                        if successful { value.valid_credential(); }
+                        value.finish().unwrap();
+                        if now.boot != model.clock.boot || now.milliseconds < model.clock.milliseconds { model.advance(now); }
+                        if successful { model.failures -= 1; model.wait = 0; }
+                        model.pending = false;
+                        model.advance(now);
+                        budget.complete(value, now).unwrap();
+                    },
+                    3 => {
+                        if model.pending {
+                            budget.abandon().unwrap();
+                            model.pending = false;
+                            reservation = None;
+                            permit = None;
+                        } else { prop_assert!(budget.abandon().is_err()); }
+                    }
+                    4 => {
+                        let checkpoint = budget.seal(&root).unwrap();
+                        drop(budget);
+                        reservation = None;
+                        permit = None;
+                        budget = AttemptBudget::restore(&root, Some(&checkpoint), true, now).unwrap();
+                        model.pending = false;
+                        model.advance(now);
+                    }
+                    5 => { now.milliseconds += elapsed; }
+                    _ => {
+                        if successful { now.boot[0] = now.boot[0].wrapping_add(1); }
+                        now.milliseconds = elapsed;
+                    }
+                }
+                prop_assert_eq!(budget.failures(), model.failures);
+                prop_assert_eq!(budget.remaining_delay_ms(), model.wait);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod clock_boundary_robustness {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
+        #[test]
+        fn delay_arithmetic_at_u64_clock_boundaries_never_wraps_or_refunds_charges(
+            milliseconds in prop_oneof![any::<u64>(), (u64::MAX-3_600_000)..=u64::MAX],
+        ) {
+            let root = RootRecord::generate().unwrap();
+            let now = Clock { boot: [1;16], milliseconds };
+            let mut budget = AttemptBudget::fresh(root.store_id(), now);
+            for failures in 1..=5 {
+                let reservation = budget.begin(AttemptKind::Unlock, now, &root).unwrap();
+                let checkpoint = reservation.checkpoint().to_vec();
+                let mut permit = budget.acknowledge_reserved(reservation, &checkpoint).unwrap();
+                permit.claim(root.store_id(), AttemptKind::Unlock).unwrap();
+                permit.finish().unwrap();
+                budget.complete(permit, now).unwrap();
+                prop_assert_eq!(budget.failures(), failures);
+            }
+            match budget.begin(AttemptKind::Unlock, now, &root) {
+                Ok(_) => {
+                    prop_assert!(milliseconds.checked_add(60_000).is_some());
+                    prop_assert_eq!(budget.failures(), 6);
+                    prop_assert_eq!(budget.remaining_delay_ms(), 60_000);
+                    budget.abandon().unwrap();
+                }
+                Err(MultiWalletError::Overflow) => {
+                    prop_assert!(milliseconds.checked_add(60_000).is_none());
+                    prop_assert_eq!(budget.failures(), 5);
+                }
+                Err(other) => prop_assert!(false, "unexpected result {other:?}"),
+            }
+            let old_failures = budget.failures();
+            let checkpoint = budget.seal(&root).unwrap();
+            let next_boot = Clock { boot: [2;16], milliseconds: u64::MAX };
+            match AttemptBudget::restore(&root, Some(&checkpoint), true, next_boot) {
+                Ok(restored) => prop_assert!(restored.failures() >= old_failures),
+                Err(error) => prop_assert_eq!(error, MultiWalletError::Overflow),
+            }
+        }
+    }
+}

@@ -825,3 +825,37 @@ fn wallet_start_survives_name_avatar_and_passcode_rewrites() {
     assert_eq!(reopened.avatar(), 4);
     assert!(reopened.wallet_start() == WalletStart::Month(202303));
 }
+
+mod robustness {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 2048, ..ProptestConfig::default() })]
+        #[test]
+        fn arbitrary_slot_plaintext_refuses_or_preserves_its_validated_shape(bytes in proptest::collection::vec(any::<u8>(), 0..512)) {
+            if let Ok(parsed) = WalletPlaintext::parse(&bytes) {
+                prop_assert_eq!(parsed.0.as_slice(), bytes.as_slice());
+                prop_assert!(parsed.name().len() <= 128);
+                prop_assert!(parsed.avatar() <= 15);
+                prop_assert_eq!(parsed.presentation().len(), WALLET_PRESENTATION_BYTES);
+            }
+        }
+    }
+
+    #[test]
+    fn every_slot_name_length_is_bounded_before_slicing() {
+        for length in 0..=u16::MAX {
+            let mut bytes = [0; SLOT_PLAINTEXT_BYTES];
+            bytes[32..34].copy_from_slice(&length.to_be_bytes());
+            bytes[163] = 1;
+            if length <= 128 {
+                bytes[34..34 + usize::from(length)].fill(b'a');
+                let parsed = WalletPlaintext::parse(&bytes).unwrap();
+                assert_eq!(parsed.name().len(), usize::from(length));
+            } else {
+                assert!(WalletPlaintext::parse(&bytes).is_err());
+            }
+        }
+    }
+}
