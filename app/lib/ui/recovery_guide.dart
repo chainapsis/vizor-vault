@@ -95,7 +95,7 @@ class RecoveryGuide extends StatelessWidget {
                           exposure
                               ? ScreenCopy.restoredWordsRemainExposed
                               : ScreenCopy.keepUntilRestoredVerified,
-                          style: Theme.of(context).textTheme.bodyMedium
+                          style: Theme.of(context).textTheme.bodyLarge
                               ?.copyWith(color: context.secondaryText),
                         ),
                       ],
@@ -171,7 +171,8 @@ class RecoveryGuide extends StatelessWidget {
                     const SizedBox(height: 24),
                     Text(
                       ScreenCopy.danger,
-                      style: Theme.of(context).textTheme.labelMedium,
+                      style: Theme.of(context).textTheme.bodyLarge
+                          ?.copyWith(color: context.secondaryText),
                     ),
                     const SizedBox(height: 4),
                     VaultSurface(
