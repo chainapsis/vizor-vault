@@ -295,7 +295,7 @@ void main() {
         'Travel vault · ${signerNetworkState.signerNetworkLabel}',
       );
       expect(scope.textAlign, TextAlign.center);
-      expect(scope.style!.fontSize, 14);
+      expect(scope.style!.fontSize, 16);
       final scopeSpans = (scope.textSpan! as TextSpan).children!;
       expect((scopeSpans.first as TextSpan).style!.fontWeight, FontWeight.w500);
       expect(

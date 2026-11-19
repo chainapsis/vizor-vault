@@ -231,8 +231,8 @@ class _AddressScopeLine extends StatelessWidget {
         ],
       ),
       textAlign: TextAlign.center,
-      style: Theme.of(context).textTheme.bodyMedium
-          ?.copyWith(fontSize: 14, height: 20 / 14),
+      style: Theme.of(context).textTheme.bodyLarge
+          ?.copyWith(fontSize: 16, height: 22 / 16),
     ),
   );
 }
@@ -270,7 +270,7 @@ class _AddressCheckingCard extends StatelessWidget {
         Text(
           ScreenCopy.checkingAddress,
           textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.bodyMedium
+          style: Theme.of(context).textTheme.bodyLarge
               ?.copyWith(color: AppColors.darkBody),
         ),
       ],
@@ -311,7 +311,7 @@ class _AddressVerdictHeading extends StatelessWidget {
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: Theme.of(context).colorScheme.surface,
-                border: Border.all(color: Theme.of(context).dividerColor),
+                boxShadow: VaultDraftSurface.shadows,
               ),
               child: VaultIcon(
                 switch (tone) {
@@ -366,7 +366,7 @@ class _AddressVerdictHeading extends StatelessWidget {
                     const SizedBox(height: VaultSpacing.xxs),
                     Text(
                       body,
-                      style: Theme.of(context).textTheme.bodyMedium
+                      style: Theme.of(context).textTheme.bodyLarge
                           ?.copyWith(color: context.secondaryText),
                     ),
                   ],
@@ -490,6 +490,7 @@ class _AddressWell extends StatelessWidget {
     decoration: BoxDecoration(
       color: Theme.of(context).colorScheme.surface,
       borderRadius: BorderRadius.circular(VaultRadii.surface),
+      boxShadow: VaultDraftSurface.shadows,
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -497,10 +498,10 @@ class _AddressWell extends StatelessWidget {
         VaultFactRow(
           label: ScreenCopy.checkedAddress,
           value: kind,
-          labelStyle: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(fontSize: 14, color: context.secondaryText),
-          valueStyle: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(fontSize: 14, color: context.secondaryText),
+          labelStyle: Theme.of(context).textTheme.bodyLarge
+              ?.copyWith(color: context.secondaryText),
+          valueStyle: Theme.of(context).textTheme.bodyLarge
+              ?.copyWith(color: context.secondaryText),
         ),
         const SizedBox(height: VaultSpacing.xs),
         VaultChunkedValue(
