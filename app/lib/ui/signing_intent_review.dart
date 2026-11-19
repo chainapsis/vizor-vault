@@ -787,7 +787,9 @@ class IntentSummaryRow extends StatelessWidget {
                         ? TextDirection.ltr
                         : null,
                     textAlign: stacked ? TextAlign.start : TextAlign.end,
-                    style: Theme.of(context).textTheme.bodyLarge,
+                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                      height: 22 / 16,
+                    ),
                   )
                 : VaultAmountText(
                     amountZat!,
