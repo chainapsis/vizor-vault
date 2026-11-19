@@ -20,9 +20,12 @@ import android.os.Looper
 import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
+import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextWatcher
 import android.text.method.DigitsKeyListener
+import android.text.style.AbsoluteSizeSpan
+import android.text.style.TypefaceSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.ActionMode
@@ -463,7 +466,11 @@ internal class AndroidRecoveryOverlay(
             importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
             isSaveEnabled = false
             filters = arrayOf(RecoveryWordInputFilter(), InputFilter.LengthFilter(9))
-            hint = resources.getString(R.string.native_recovery_type_word)
+            hint = SpannableString(resources.getString(R.string.native_recovery_type_word)).apply {
+                val readingPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, resources.displayMetrics)
+                setSpan(AbsoluteSizeSpan(kotlin.math.round(readingPx).toInt()), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(TypefaceSpan(regular), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
             textSize = 24f
             gravity = Gravity.CENTER
             typeface = style.mono

@@ -1821,6 +1821,16 @@ class RecoveryInputPresentationTest {
                 assertEquals(header.text.length, header.layout.getLineEnd(header.lineCount - 1))
             }
             val input = descendants(overlay).filterIsInstance<EditText>().single()
+            if (fontScale >= 1.3f) {
+                val hint = input.hint as? android.text.Spanned
+                assertNotNull("The placeholder must use the reading role independently of the word font", hint)
+                val span = hint!!.getSpans(0, hint.length, android.text.style.AbsoluteSizeSpan::class.java).single()
+                val readingPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, input.resources.displayMetrics)
+                assertEquals(readingPx.roundToInt(), span.size)
+                assertEquals("Type a word", hint.toString())
+                val available = input.width - input.compoundPaddingLeft - input.compoundPaddingRight
+                assertTrue(android.text.Layout.getDesiredWidth(hint, input.paint) <= available + 1f)
+            }
             assertEquals(if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO,
                 activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)
             assertEquals(if (displayedDark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO,
