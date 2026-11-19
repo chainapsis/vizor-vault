@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'design_tokens.dart';
 import 'vault_components.dart';
 import 'vault_status_title.dart';
 import 'scroll_affordance.dart';
