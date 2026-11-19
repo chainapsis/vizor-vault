@@ -688,7 +688,7 @@ final class MultiWalletTests: XCTestCase {
       .joined(separator: " ")
   }
 
-  func testCompactAccessibilityPINHeaderRendersEveryPublicTitleOnOneLine() {
+  func testCompactAccessibilityPINHeaderRendersEveryPublicTitleWithoutScaling() {
     onMain {
       let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }!
@@ -722,13 +722,10 @@ final class MultiWalletTests: XCTestCase {
           let title = descendants(controller.view).compactMap { $0 as? UILabel }
             .first { $0.text == purpose.title }!
           let header = controller.testStationaryPhaseChrome[0]
-          XCTAssertEqual(title.numberOfLines, 1)
-          XCTAssertTrue(title.adjustsFontSizeToFitWidth)
-          let unscaledWidth = (purpose.title as NSString).size(
-            withAttributes: [.font: try! XCTUnwrap(title.font)]).width
-          let requiredScale = min(1, title.bounds.width / unscaledWidth)
-          XCTAssertGreaterThanOrEqual(requiredScale + 0.001, title.minimumScaleFactor,
-            "The full public title must fit before UILabel reaches its minimum scale")
+          XCTAssertEqual(title.numberOfLines, 2)
+          XCTAssertFalse(title.adjustsFontSizeToFitWidth)
+          let required = title.sizeThatFits(CGSize(width: title.bounds.width, height: .greatestFiniteMagnitude))
+          XCTAssertGreaterThanOrEqual(title.bounds.height + 0.5, required.height)
           do {
             let recognized = try recognizedPublicText(in: header)
             XCTAssertTrue(recognized.localizedCaseInsensitiveContains(purpose.title),
@@ -2942,24 +2939,95 @@ final class MultiWalletTests: XCTestCase {
       after, bytes: Data(repeating: 0x44, count: IOSWalletFiles.counterBytes), current: { true }))
   }
 
+  func testEveryPINPurposeFitsItsFullPromptAndDetail() {
+    onMain {
+      for (width, height, category) in [
+        (393.0, 852.0, UIContentSizeCategory.large),
+        (320.0, 740.0, UIContentSizeCategory.accessibilityLarge),
+      ] {
+        for purpose in [IOSWalletPINPurpose.unlock, .set, .confirm, .delete, .authorize] {
+          let controller = IOSWalletPINViewController(purpose: purpose,
+            walletName: "A long public fixture wallet name for this display test") { _ in }
+          if #available(iOS 17.0, *) {
+            controller.traitOverrides.preferredContentSizeCategory = category
+          }
+          controller.loadViewIfNeeded()
+          controller.view.frame = CGRect(x: 0, y: 0, width: width, height: height)
+          for _ in 0..<3 {
+            controller.view.setNeedsLayout()
+            controller.view.layoutIfNeeded()
+          }
+          for label in [controller.testPromptLabel, controller.testDetailLabel] where !label.isHidden {
+            XCTAssertGreaterThan(label.bounds.width, 0)
+            let required = label.sizeThatFits(CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude))
+            XCTAssertGreaterThanOrEqual(label.bounds.height + 0.5, required.height,
+              "The full \(purpose) copy must fit its frame at \(width) pt")
+          }
+          controller.finishPresentation()
+        }
+      }
+    }
+  }
+
+  func testPINFeedbackKeepsTheMarksStationaryAndWrapsAtLargeText() {
+    onMain {
+      for (width, height, category) in [
+        (393.0, 852.0, UIContentSizeCategory.large),
+        (320.0, 740.0, UIContentSizeCategory.accessibilityLarge),
+      ] {
+        let controller = IOSWalletPINViewController(purpose: .unlock) { _ in }
+        if #available(iOS 17.0, *) {
+          controller.traitOverrides.preferredContentSizeCategory = category
+        }
+        controller.loadViewIfNeeded()
+        controller.view.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        func settle() {
+          for _ in 0..<3 { controller.view.setNeedsLayout(); controller.view.layoutIfNeeded() }
+        }
+        // Compare the settled pad to its next state, beyond the initial
+        // native entry translation prepared for the first presentation.
+        controller.testPhaseContent.forEach {
+          $0.layer.removeAllAnimations()
+          $0.alpha = 1
+          $0.transform = .identity
+        }
+        settle()
+        let marksY = controller.testIndicators.convert(controller.testIndicators.bounds, to: controller.view).midY
+        controller.replace(purpose: .unlock, feedback: .mismatch, completion: { _ in }, reduceMotion: true)
+        settle()
+        let feedback = controller.testFeedbackLabel
+        XCTAssertEqual(feedback.text, IOSNativeCopy.walletPINMismatch)
+        let required = feedback.sizeThatFits(CGSize(width: feedback.bounds.width, height: .greatestFiniteMagnitude))
+        XCTAssertGreaterThanOrEqual(feedback.bounds.height + 0.5, required.height)
+        if category == .large {
+          XCTAssertEqual(controller.testIndicators.convert(controller.testIndicators.bounds, to: controller.view).midY,
+            marksY, accuracy: 0.5)
+        } else {
+          XCTAssertGreaterThan(feedback.bounds.height, feedback.font.pointSize * 20 / 16 + 1)
+        }
+        controller.finishPresentation()
+      }
+    }
+  }
+
   func testDeletePINUsesSelectedWalletNameAndApprovedHierarchy() {
     let controller = IOSWalletPINViewController(purpose: .delete, walletName: "Account 0") { _ in }
     controller.loadViewIfNeeded()
     let labels = descendants(controller.view).compactMap { $0 as? UILabel }
     XCTAssertTrue(labels.contains { $0.text == "Remove wallet" && $0 is IOSNativeTextLabel })
-    XCTAssertTrue(labels.contains { $0.text == "Enter this wallet’s passcode" && $0 is IOSNativeTitleLabel })
+    XCTAssertTrue(labels.contains { $0.text == "Enter this wallet’s passcode" && $0 is IOSNativeTextLabel })
     XCTAssertTrue(labels.contains { $0.text?.contains("This removes Account 0 from this phone.") == true })
     XCTAssertFalse(labels.contains { $0.text?.contains("Daily spending") == true })
     let buttons = descendants(controller.view).compactMap { $0 as? UIButton }
     XCTAssertTrue(buttons.contains { $0.accessibilityLabel == "Back" })
     XCTAssertFalse(buttons.contains { $0.title(for: .normal) == "Cancel" })
     let digit = buttons.first { $0.title(for: .normal) == "1" }
-    XCTAssertEqual(digit?.titleLabel?.font.pointSize, IOSRecoveryStyle.font(30, "Regular").pointSize)
+    XCTAssertEqual(digit?.titleLabel?.font.pointSize, IOSRecoveryStyle.serif(40).pointSize)
     XCTAssertTrue(digit?.constraints.contains {
-      $0.firstAttribute == .height && $0.constant == 72
+      $0.firstAttribute == .height && $0.constant == 80
     } == true)
     let dots = descendants(controller.view).filter {
-      $0.layer.cornerRadius == 7 && $0.layer.borderWidth == 1.5
+      $0.layer.cornerRadius == 3 && $0.layer.borderWidth == 1.5
     }
     XCTAssertEqual(dots.count, 6)
 
@@ -3191,9 +3259,10 @@ final class MultiWalletTests: XCTestCase {
       let dots = try XCTUnwrap(controller.testIndicators as? UIStackView)
       XCTAssertEqual(submissions, 1, "Native ownership moves before another draw")
       RunLoop.main.run(until: Date().addingTimeInterval(0.15))
-      XCTAssertEqual(dots.arrangedSubviews.count, 6)
-      for dot in dots.arrangedSubviews {
-        XCTAssertEqual(dot.backgroundColor, IOSRecoveryStyle.heading)
+      let marks = dots.arrangedSubviews.compactMap { $0.subviews.first }
+      XCTAssertEqual(marks.count, 6)
+      for dot in marks {
+        XCTAssertEqual(dot.backgroundColor, IOSRecoveryStyle.crimson)
         XCTAssertEqual(dot.layer.borderWidth, 0)
       }
       let applied = expectation(description: "attempt result clears the same visible dots")
@@ -3201,7 +3270,7 @@ final class MultiWalletTests: XCTestCase {
       controller.replace(purpose: purpose, feedback: .mismatch,
         completion: { _ in }, reduceMotion: true)
       wait(for: [applied], timeout: 1)
-      for dot in dots.arrangedSubviews {
+      for dot in marks {
         XCTAssertEqual(dot.backgroundColor, .clear)
         XCTAssertEqual(dot.layer.borderWidth, 1.5)
       }
@@ -5136,8 +5205,17 @@ final class MultiWalletTests: XCTestCase {
       let purpose: IOSWalletPINPurpose
       let walletName: String?
       let feedback: IOSWalletPINFeedback
+      var digits: Int = 0
     }
-    let profiles = [
+    let remainingBoards = ProcessInfo.processInfo.environment["VAULT_CAPTURE_REMAINING_BOARDS"] == "1"
+    let profiles = remainingBoards ? [
+      Profile(name: "393-light", size: CGSize(width: 393, height: 852), style: .light, category: .large),
+      Profile(name: "393-dark", size: CGSize(width: 393, height: 852), style: .dark, category: .large),
+      Profile(name: "375-105-light", size: CGSize(width: 375, height: 812), style: .light, category: .extraLarge),
+      Profile(name: "375-105-dark", size: CGSize(width: 375, height: 812), style: .dark, category: .extraLarge),
+      Profile(name: "320-200-light", size: CGSize(width: 320, height: 740), style: .light, category: .accessibilityLarge),
+      Profile(name: "320-200-dark", size: CGSize(width: 320, height: 740), style: .dark, category: .accessibilityLarge),
+    ] : [
       Profile(name: "light", size: CGSize(width: 390, height: 844),
               style: .light, category: .large),
       Profile(name: "dark", size: CGSize(width: 390, height: 844),
@@ -5147,7 +5225,7 @@ final class MultiWalletTests: XCTestCase {
       Profile(name: "compact200-dark", size: CGSize(width: 320, height: 568),
               style: .dark, category: .accessibilityExtraExtraExtraLarge),
     ]
-    let states = [
+    var states = [
       State(name: "set", purpose: .set, walletName: nil, feedback: .none),
       State(name: "confirm", purpose: .confirm, walletName: nil, feedback: .none),
       State(name: "unlock", purpose: .unlock, walletName: nil, feedback: .none),
@@ -5157,6 +5235,15 @@ final class MultiWalletTests: XCTestCase {
       State(name: "delete", purpose: .delete, walletName: "Public fixture wallet",
             feedback: .none),
     ]
+    if remainingBoards {
+      states += [
+        State(name: "duplicate", purpose: .set, walletName: nil, feedback: .duplicate),
+        State(name: "unlock-input-one", purpose: .unlock, walletName: nil, feedback: .none, digits: 1),
+        State(name: "unlock-input-five", purpose: .unlock, walletName: nil, feedback: .none, digits: 5),
+        State(name: "authorize-signing", purpose: .authorize, walletName: nil, feedback: .none),
+        State(name: "authorize-submitting", purpose: .authorize, walletName: nil, feedback: .none, digits: 6),
+      ]
+    }
     guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
       .first(where: { $0.activationState == .foregroundActive }) else {
       throw XCTSkip("An active UIWindowScene is required for capture-only native PIN evidence")
@@ -5170,7 +5257,7 @@ final class MultiWalletTests: XCTestCase {
           purpose: state.purpose,
           walletName: state.walletName,
           feedback: state.feedback,
-          completion: { _ in })
+          completion: { result in try? result.get().erase() })
         controller.overrideUserInterfaceStyle = profile.style
         if #available(iOS 17.0, *) {
           controller.traitOverrides.preferredContentSizeCategory = profile.category
@@ -5207,20 +5294,38 @@ final class MultiWalletTests: XCTestCase {
         controller.view.setNeedsLayout()
         controller.view.layoutIfNeeded()
 
+        if state.digits > 0 {
+          let one = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UIButton }
+            .first { $0.title(for: .normal) == "1" })
+          for _ in 0..<state.digits {
+            XCTAssertTrue(one.isEnabled)
+            one.sendActions(for: .touchUpInside)
+          }
+          XCTAssertEqual(controller.testPresentedPINCount, state.digits)
+          if state.digits == 6 { XCTAssertFalse(one.isEnabled) }
+        }
+        let scroll = try XCTUnwrap(controller.testPhaseContent.first as? UIScrollView)
+        let bottom = max(0, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+        let offsets = remainingBoards && bottom > 1 ? [CGFloat.zero, bottom] : [.zero]
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3
-        let image = UIGraphicsImageRenderer(
-          bounds: CGRect(origin: .zero, size: profile.size), format: format
-        ).image { _ in
-          controller.view.drawHierarchy(
-            in: CGRect(origin: .zero, size: profile.size), afterScreenUpdates: true)
+        for (page, offset) in offsets.enumerated() {
+          scroll.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
+          controller.view.layoutIfNeeded()
+          let image = UIGraphicsImageRenderer(
+            bounds: CGRect(origin: .zero, size: profile.size), format: format
+          ).image { _ in
+            controller.view.drawHierarchy(
+              in: CGRect(origin: .zero, size: profile.size), afterScreenUpdates: true)
+          }
+          let suffix = remainingBoards ? "-s\(page + 1)" : ""
+          let name = "multi-wallet-pin-\(state.name)-\(profile.name)\(suffix).png"
+          let attachment = XCTAttachment(image: image)
+          attachment.name = name
+          attachment.lifetime = .keepAlways
+          add(attachment)
+          attachmentNames.append(name)
         }
-        let name = "multi-wallet-pin-\(state.name)-\(profile.name).png"
-        let attachment = XCTAttachment(image: image)
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-        attachmentNames.append(name)
 
         controller.interrupt()
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
@@ -5233,7 +5338,7 @@ final class MultiWalletTests: XCTestCase {
       "schema_version": 1,
       "test": "MultiWalletTests/testCaptureOnlyNativePINPublicGallery",
       "public_fixture_only": true,
-      "entered_pin_digits": false,
+      "entered_public_fixture_digits": remainingBoards,
       "unlock_setup_entry_present": false,
       "profiles": profiles.map(\.name),
       "states": states.map(\.name),

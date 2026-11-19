@@ -79,9 +79,9 @@ final class IOSWalletPINViewController: UIViewController {
   private let header = UIStackView()
   private let back = UIButton(type: .custom)
   private lazy var titleLabel = IOSNativeTextLabel(size: 15, weight: "Medium", lineHeight: 20)
-  private lazy var promptLabel = IOSNativeTitleLabel(size: 28)
-  private lazy var detailLabel = IOSNativeTextLabel(size: 16, weight: "Regular", lineHeight: 24)
-  private let scroll = UIScrollView()
+  private lazy var promptLabel = IOSNativeTextLabel(size: 40, lineHeight: 40, tracking: -1.35, serif: true)
+  private lazy var detailLabel = IOSNativeTextLabel(size: 16, weight: "Medium", lineHeight: 25)
+  private let scroll = IOSNativeOverflowScrollView()
   private let keypadArea = UIStackView()
   private let entryAppearance = IOSNativeEntryAppearance()
   private var phaseAnimator: UIViewPropertyAnimator?
@@ -92,8 +92,9 @@ final class IOSWalletPINViewController: UIViewController {
   // Construct font-bearing views only after viewDidLoad registers the bundled
   // UIKit fonts. Cold unlock can be the first native controller in the process.
   private lazy var feedbackLabel = IOSNativeTextLabel(
-    size: 14, weight: "Regular", lineHeight: 20)
+    size: 16, weight: "Medium", lineHeight: 20)
   private var keypadControls: [UIButton] = []
+  private weak var eraseControl: UIButton?
   private var countdownTimer: Timer?
   private var countdownDeadline: TimeInterval?
   private var observers: [NSObjectProtocol] = []
@@ -112,6 +113,7 @@ final class IOSWalletPINViewController: UIViewController {
   var testKeypadArea: UIView { keypadArea }
   var testPromptLabel: UILabel { promptLabel }
   var testDetailLabel: UILabel { detailLabel }
+  var testFeedbackLabel: UILabel { feedbackLabel }
   var testConfirmationMismatchSignaled: (() -> Void)?
   var testShieldVisible: Bool { !shield.isHidden }
   #endif
@@ -147,7 +149,7 @@ final class IOSWalletPINViewController: UIViewController {
     }
     view.accessibilityViewIsModal = true
     header.axis = .horizontal
-    header.alignment = .bottom
+    header.alignment = .center
     header.translatesAutoresizingMaskIntoConstraints = false
     back.setImage(IOSVaultIcon.back.image, for: .normal)
     back.imageView?.contentMode = .scaleAspectFit
@@ -163,10 +165,9 @@ final class IOSWalletPINViewController: UIViewController {
     back.heightAnchor.constraint(equalToConstant: 44).isActive = true
     titleLabel.textAlignment = .center
     titleLabel.textColor = IOSRecoveryStyle.secondary
-    titleLabel.numberOfLines = 1
-    titleLabel.adjustsFontSizeToFitWidth = true
-    titleLabel.minimumScaleFactor = 0.5
-    titleLabel.lineBreakMode = .byClipping
+    titleLabel.numberOfLines = 2
+    titleLabel.lineBreakMode = .byWordWrapping
+    titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
     let leading = UIView()
     leading.widthAnchor.constraint(equalToConstant: 44).isActive = true
     leading.heightAnchor.constraint(equalToConstant: 44).isActive = true
@@ -193,11 +194,13 @@ final class IOSWalletPINViewController: UIViewController {
     column.translatesAutoresizingMaskIntoConstraints = false
     scroll.addSubview(column)
 
-    promptLabel.textAlignment = .center
+    stylePrompt(promptLabel)
     detailLabel.textAlignment = .center
     detailLabel.textColor = IOSRecoveryStyle.secondary
     detailLabel.numberOfLines = 0
-    detailLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 310).isActive = true
+    detailLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 330).isActive = true
+    detailLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+    detailLabel.setContentHuggingPriority(.required, for: .vertical)
     let phaseCopy = UIStackView(arrangedSubviews: [promptLabel, detailLabel])
     phaseCopy.axis = .vertical
     phaseCopy.alignment = .center
@@ -206,7 +209,7 @@ final class IOSWalletPINViewController: UIViewController {
     phaseCopySlot.translatesAutoresizingMaskIntoConstraints = false
     phaseCopySlot.addSubview(phaseCopy)
     column.addArrangedSubview(phaseCopySlot)
-    phaseCopySlotHeightConstraint = phaseCopySlot.heightAnchor.constraint(equalToConstant: 1)
+    phaseCopySlotHeightConstraint = phaseCopySlot.heightAnchor.constraint(greaterThanOrEqualToConstant: 0)
     phaseMeasurementStacks = [IOSWalletPINPurpose.set, .confirm].map {
       makePhaseMeasurement(for: $0)
     }
@@ -218,8 +221,13 @@ final class IOSWalletPINViewController: UIViewController {
         measurement.trailingAnchor.constraint(equalTo: phaseCopySlot.trailingAnchor),
       ])
     }
+    let fitCopy = phaseCopy.bottomAnchor.constraint(equalTo: phaseCopySlot.bottomAnchor)
+    fitCopy.priority = .defaultLow
     NSLayoutConstraint.activate([
       phaseCopySlot.widthAnchor.constraint(equalTo: column.widthAnchor),
+      promptLabel.widthAnchor.constraint(equalTo: phaseCopy.widthAnchor),
+      detailLabel.widthAnchor.constraint(lessThanOrEqualTo: phaseCopy.widthAnchor),
+      fitCopy,
       phaseCopySlotHeightConstraint,
       phaseCopy.topAnchor.constraint(equalTo: phaseCopySlot.topAnchor),
       phaseCopy.leadingAnchor.constraint(equalTo: phaseCopySlot.leadingAnchor),
@@ -229,49 +237,56 @@ final class IOSWalletPINViewController: UIViewController {
 
     indicators.axis = .horizontal
     indicators.alignment = .center
-    indicators.distribution = .equalCentering
-    indicators.spacing = 18
+    indicators.distribution = .fillEqually
+    indicators.spacing = 2
     indicators.accessibilityLabel = purpose.prompt
     indicators.accessibilityValue = IOSNativeCopy.walletPINProgress(0)
     indicators.isAccessibilityElement = true
     for _ in 0..<IOSWalletPIN.count {
-      let dot = UIView()
-      dot.backgroundColor = .clear
-      dot.layer.borderWidth = 1.5
-      dot.layer.borderColor = IOSRecoveryStyle.role(0xA9ABAB, 0x626767).resolvedColor(with: traitCollection).cgColor
-      dot.layer.cornerRadius = 7
-      dot.translatesAutoresizingMaskIntoConstraints = false
+      let slot = UIView()
+      let mark = UIView()
+      mark.translatesAutoresizingMaskIntoConstraints = false
+      mark.layer.cornerRadius = 3
+      mark.transform = CGAffineTransform(rotationAngle: .pi / 4)
+      slot.addSubview(mark)
       NSLayoutConstraint.activate([
-        dot.widthAnchor.constraint(equalToConstant: 14),
-        dot.heightAnchor.constraint(equalToConstant: 14),
+        slot.widthAnchor.constraint(equalToConstant: 30),
+        slot.heightAnchor.constraint(equalToConstant: 30),
+        mark.widthAnchor.constraint(equalToConstant: 14),
+        mark.heightAnchor.constraint(equalToConstant: 14),
+        mark.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
+        mark.centerYAnchor.constraint(equalTo: slot.centerYAnchor),
       ])
-      indicators.addArrangedSubview(dot)
+      indicators.addArrangedSubview(slot)
     }
+    refreshIndicators()
     feedbackLabel.text = feedback.immediateMessage
     feedbackLabel.textAlignment = .center
     feedbackLabel.textColor = IOSRecoveryStyle.warning
-    feedbackLabel.numberOfLines = 1
-    feedbackLabel.heightAnchor.constraint(equalToConstant: 20).isActive = true
-    let indicatorStatus = UIStackView(arrangedSubviews: [indicators, feedbackLabel])
-    indicatorStatus.axis = .vertical
-    indicatorStatus.alignment = .center
-    indicatorStatus.spacing = 16
+    feedbackLabel.reservesLine = true
+    feedbackLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+    feedbackLabel.setContentHuggingPriority(.required, for: .vertical)
     indicatorContainer.translatesAutoresizingMaskIntoConstraints = false
-    indicatorStatus.translatesAutoresizingMaskIntoConstraints = false
-    indicatorContainer.addSubview(indicatorStatus)
-    NSLayoutConstraint.activate([
-      indicatorStatus.centerXAnchor.constraint(equalTo: indicatorContainer.centerXAnchor),
-      indicatorStatus.centerYAnchor.constraint(equalTo: indicatorContainer.centerYAnchor),
-      indicatorContainer.heightAnchor.constraint(equalToConstant: 66),
-    ])
-    let phaseSpacing = UIView()
-    phaseSpacing.heightAnchor.constraint(equalToConstant: 24).isActive = true
-    column.addArrangedSubview(phaseSpacing)
+    indicatorContainer.addSubview(indicators)
+    indicatorContainer.addSubview(feedbackLabel)
     column.addArrangedSubview(indicatorContainer)
+    indicators.translatesAutoresizingMaskIntoConstraints = false
+    feedbackLabel.translatesAutoresizingMaskIntoConstraints = false
+    let centerMarks = indicators.centerYAnchor.constraint(equalTo: indicatorContainer.centerYAnchor)
+    NSLayoutConstraint.activate([
+      indicatorContainer.widthAnchor.constraint(equalTo: column.widthAnchor),
+      indicators.centerXAnchor.constraint(equalTo: indicatorContainer.centerXAnchor),
+      indicators.topAnchor.constraint(greaterThanOrEqualTo: indicatorContainer.topAnchor, constant: 12),
+      centerMarks,
+      feedbackLabel.topAnchor.constraint(equalTo: indicators.bottomAnchor, constant: 6),
+      feedbackLabel.leadingAnchor.constraint(equalTo: indicatorContainer.leadingAnchor, constant: 8),
+      feedbackLabel.trailingAnchor.constraint(equalTo: indicatorContainer.trailingAnchor, constant: -8),
+      feedbackLabel.bottomAnchor.constraint(lessThanOrEqualTo: indicatorContainer.bottomAnchor, constant: -12),
+    ])
 
     let keypad = UIStackView()
     keypad.axis = .vertical
-    keypad.spacing = 0
+    keypad.spacing = 16
     keypad.translatesAutoresizingMaskIntoConstraints = false
     for row in [[1, 2, 3], [4, 5, 6], [7, 8, 9]] {
       keypad.addArrangedSubview(keypadRow(row.map(digitButton)))
@@ -279,22 +294,20 @@ final class IOSWalletPINViewController: UIViewController {
     let zeroRow = UIStackView()
     zeroRow.axis = .horizontal
     zeroRow.distribution = .fillEqually
-    zeroRow.spacing = 0
+    zeroRow.spacing = 16
     zeroRow.addArrangedSubview(UIView())
     zeroRow.addArrangedSubview(digitButton(0))
     let erase = UIButton(type: .system)
-    erase.setImage(UIImage(systemName: "delete.backward"), for: .normal)
-    erase.tintColor = IOSRecoveryStyle.buttonFill
+    erase.setImage(UIImage(systemName: "delete.backward", withConfiguration: UIImage.SymbolConfiguration(pointSize: 28)), for: .normal)
+    erase.tintColor = IOSRecoveryStyle.controlOutline
+    eraseControl = erase
     erase.accessibilityLabel = IOSNativeCopy.walletPINDelete
-    erase.heightAnchor.constraint(equalToConstant: 72).isActive = true
+    erase.heightAnchor.constraint(equalToConstant: 80).isActive = true
     erase.addAction(UIAction { [weak self] _ in self?.removeDigit() }, for: .touchUpInside)
     keypadControls.append(erase)
     zeroRow.addArrangedSubview(erase)
     keypad.addArrangedSubview(zeroRow)
-    let keypadFooter = UIView()
-    keypadFooter.heightAnchor.constraint(equalToConstant: 52).isActive = true
     keypadArea.addArrangedSubview(keypad)
-    keypadArea.addArrangedSubview(keypadFooter)
     keypadArea.axis = .vertical
     keypadArea.spacing = 0
     keypadArea.translatesAutoresizingMaskIntoConstraints = false
@@ -304,22 +317,27 @@ final class IOSWalletPINViewController: UIViewController {
     shield.backgroundColor = IOSRecoveryStyle.ground
     shield.accessibilityElementsHidden = true
     view.addSubview(shield)
+    let fitViewport = column.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor, constant: -16)
+    fitViewport.priority = .defaultHigh
     NSLayoutConstraint.activate([
+      fitViewport,
       header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
       header.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 10),
       header.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -10),
-      header.heightAnchor.constraint(equalToConstant: 64),
+      header.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
       scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
       scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
       scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
       scroll.bottomAnchor.constraint(equalTo: keypadArea.topAnchor),
-      column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 56),
-      column.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 24),
-      column.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -24),
-      column.bottomAnchor.constraint(lessThanOrEqualTo: scroll.contentLayoutGuide.bottomAnchor),
-      keypadArea.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 28),
-      keypadArea.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -28),
-      keypadArea.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+      column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 16),
+      column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
+      column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
+      column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32),
+      column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+      column.heightAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.heightAnchor, constant: -16),
+      keypadArea.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+      keypadArea.widthAnchor.constraint(equalToConstant: 272),
+      keypadArea.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -24),
       shield.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       shield.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       shield.topAnchor.constraint(equalTo: view.topAnchor),
@@ -352,6 +370,7 @@ final class IOSWalletPINViewController: UIViewController {
     super.traitCollectionDidChange(previousTraitCollection)
     if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
       setNeedsStatusBarAppearanceUpdate()
+      refreshIndicators()
     }
   }
 
@@ -374,15 +393,21 @@ final class IOSWalletPINViewController: UIViewController {
     super.viewWillDisappear(animated)
   }
 
+  private func stylePrompt(_ label: UILabel) {
+    label.textAlignment = .center
+    label.textColor = IOSRecoveryStyle.heading
+    label.accessibilityTraits.insert(.header)
+    label.setContentCompressionResistancePriority(.required, for: .vertical)
+    label.setContentHuggingPriority(.required, for: .vertical)
+  }
+
   private func makePhaseMeasurement(for purpose: IOSWalletPINPurpose) -> UIStackView {
-    let prompt = IOSNativeTitleLabel(size: 28)
+    let prompt = IOSNativeTextLabel(size: 40, lineHeight: 40, tracking: -1.35, serif: true)
     prompt.text = purpose.prompt
-    prompt.textAlignment = .center
-    let detail = IOSNativeTextLabel(size: 16, weight: "Regular", lineHeight: 24)
+    stylePrompt(prompt)
+    let detail = IOSNativeTextLabel(size: 16, weight: "Medium", lineHeight: 25)
     detail.text = purpose.detail
     detail.textAlignment = .center
-    detail.textColor = IOSRecoveryStyle.secondary
-    detail.widthAnchor.constraint(lessThanOrEqualToConstant: 310).isActive = true
     let stack = UIStackView(arrangedSubviews: [prompt, detail])
     stack.axis = .vertical
     stack.alignment = .center
@@ -394,26 +419,28 @@ final class IOSWalletPINViewController: UIViewController {
     return stack
   }
 
+  private func copyHeight(prompt: UILabel, detail: UILabel, width: CGFloat) -> CGFloat {
+    let promptHeight = prompt.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+    guard detail.text?.isEmpty == false else { return promptHeight }
+    return promptHeight + 12 +
+      detail.sizeThatFits(CGSize(width: min(330, width), height: .greatestFiniteMagnitude)).height
+  }
+
   private func updatePhaseCopySlotHeight() {
-    guard !measuringPhaseCopy, phaseCopySlot.bounds.width > 0 else { return }
+    let width = phaseCopySlot.bounds.width
+    guard !measuringPhaseCopy, width > 0 else { return }
     measuringPhaseCopy = true
     defer { measuringPhaseCopy = false }
-    let target = CGSize(
-      width: phaseCopySlot.bounds.width,
-      height: UIView.layoutFittingCompressedSize.height)
-    let height = phaseMeasurementStacks.map { measurement -> CGFloat in
-      measurement.bounds.size.width = target.width
-      measurement.setNeedsLayout()
-      measurement.layoutIfNeeded()
-      return measurement.systemLayoutSizeFitting(
-        target,
-        withHorizontalFittingPriority: .required,
-        verticalFittingPriority: .fittingSizeLevel).height
-    }.max() ?? 0
-    let rounded = ceil(height)
-    guard rounded > 0, abs(phaseCopySlotHeightConstraint.constant - rounded) > 0.5 else {
-      return
+    var height = copyHeight(prompt: promptLabel, detail: detailLabel, width: width)
+    if purpose == .set || purpose == .confirm {
+      for stack in phaseMeasurementStacks {
+        guard let prompt = stack.arrangedSubviews.first as? UILabel,
+              let detail = stack.arrangedSubviews.last as? UILabel else { continue }
+        height = max(height, copyHeight(prompt: prompt, detail: detail, width: width))
+      }
     }
+    let rounded = ceil(height)
+    guard abs(phaseCopySlotHeightConstraint.constant - rounded) > 0.5 else { return }
     phaseCopySlotHeightConstraint.constant = rounded
     view.setNeedsLayout()
   }
@@ -422,16 +449,18 @@ final class IOSWalletPINViewController: UIViewController {
     let row = UIStackView(arrangedSubviews: buttons)
     row.axis = .horizontal
     row.distribution = .fillEqually
-    row.spacing = 0
+    row.spacing = 16
     return row
   }
   private func digitButton(_ value: Int) -> UIButton {
-    let button = UIButton(type: .system)
+    let button = IOSWalletPINDigitButton(type: .custom)
     button.setTitle(String(value), for: .normal)
-    button.titleLabel?.font = IOSRecoveryStyle.font(30, "Regular")
+    button.titleLabel?.font = IOSRecoveryStyle.serif(40)
     button.setTitleColor(IOSRecoveryStyle.heading, for: .normal)
-    button.heightAnchor.constraint(equalToConstant: 72).isActive = true
-    button.backgroundColor = .clear
+    button.setTitleColor(IOSRecoveryStyle.heading.withAlphaComponent(0.32), for: .disabled)
+    button.heightAnchor.constraint(equalToConstant: 80).isActive = true
+    button.backgroundColor = IOSRecoveryStyle.disabledFill
+    button.layer.cornerRadius = 40
     button.addAction(UIAction { [weak self] _ in self?.append(UInt8(value)) }, for: .touchUpInside)
     keypadControls.append(button)
     return button
@@ -452,10 +481,12 @@ final class IOSWalletPINViewController: UIViewController {
     refreshIndicators()
   }
   private func refreshIndicators() {
-    for (index, view) in indicators.arrangedSubviews.enumerated() {
+    for (index, slot) in indicators.arrangedSubviews.enumerated() {
+      guard let mark = slot.subviews.first else { continue }
       let filled = index < presentedPINCount
-      view.backgroundColor = filled ? IOSRecoveryStyle.heading : .clear
-      view.layer.borderWidth = filled ? 0 : 1.5
+      mark.backgroundColor = filled ? IOSRecoveryStyle.crimson : .clear
+      mark.layer.borderWidth = filled ? 0 : 1.5
+      mark.layer.borderColor = IOSRecoveryStyle.pinEmpty.resolvedColor(with: traitCollection).cgColor
     }
     indicators.accessibilityValue = IOSNativeCopy.walletPINProgress(presentedPINCount)
   }
@@ -522,7 +553,7 @@ final class IOSWalletPINViewController: UIViewController {
   }
   private func setKeypadEnabled(_ enabled: Bool) {
     keypadControls.forEach { $0.isEnabled = enabled }
-    keypadControls.forEach { $0.alpha = enabled ? 1 : 0.32 }
+    eraseControl?.alpha = enabled ? 1 : 0.32
   }
   private func displayIsSafe() -> Bool {
     #if DEBUG
@@ -737,6 +768,25 @@ final class IOSWalletPINViewController: UIViewController {
   #if DEBUG
   func testCaptureTraitChanged() { captureChanged() }
   #endif
+}
+
+private final class IOSWalletPINDigitButton: UIButton {
+  override func layoutSubviews() {
+    let preferred = IOSRecoveryStyle.serif(40, compatibleWith: traitCollection)
+    let size = preferred.pointSize * min(1, 72 / preferred.lineHeight)
+    if let titleLabel, abs(titleLabel.font.pointSize - size) > 0.01 {
+      titleLabel.font = preferred.withSize(size)
+    }
+    super.layoutSubviews()
+  }
+
+  override var isHighlighted: Bool {
+    didSet {
+      backgroundColor = isHighlighted
+        ? IOSRecoveryStyle.buttonFill.withAlphaComponent(0.20)
+        : IOSRecoveryStyle.disabledFill
+    }
+  }
 }
 
 /// Owns one visible PIN prompt and its exact asynchronous native attempt. A

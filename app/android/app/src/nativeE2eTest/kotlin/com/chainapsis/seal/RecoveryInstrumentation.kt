@@ -78,6 +78,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var polishCaptureIds: Set<String>? = null
     private var polishFg13 = false
     private var polishFg14 = false
+    private var polishFg15 = false
     private var polishChangedWords = false
     private var polishAppearance: AppAppearance.Theme? = null
     private var retirementAuthPath = false
@@ -156,8 +157,10 @@ class RecoveryInstrumentation : Instrumentation() {
             polishCaptureIds = arguments.getString("polishCaptureIds")?.split(',')?.toSet()
             polishFg13 = arguments.getString("polishFg13") == "true"
             polishFg14 = arguments.getString("polishFg14") == "true"
-            check(!(polishFg13 && polishFg14))
-            check(!(polishFg13 || polishFg14) || (polishReleased2075 && polishNativeFollowup))
+            polishFg15 = arguments.getString("polishFg15") == "true"
+            val boardCaptures = listOf(polishFg13, polishFg14, polishFg15).count { it }
+            check(boardCaptures <= 1)
+            check(boardCaptures == 0 || (polishReleased2075 && polishNativeFollowup))
             check(polishCaptureIds == null || polishNativeFollowup)
             check(!polishNativeFollowup || (!polishCredential && !polishNativeEntryOnly && !arguments.containsKey("polishAppearance")))
             check(!polishNativeEntryOnly || !polishCredential)
@@ -7625,6 +7628,80 @@ class RecoveryInstrumentation : Instrumentation() {
         fun closeRecovery() {
             mainNow { recovery()?.close() }
             await { recovery() == null && !activity.nativeVault.isBusy }
+        }
+        if (polishFg15) {
+            fun open(
+                purpose: WalletPasscodePurpose,
+                failure: VaultFailure? = null,
+                name: String? = null,
+            ) = mainNowResult {
+                val parent = activity.findViewById<ViewGroup>(android.R.id.content)
+                WalletPasscodeOverlay(activity, purpose, { digits, reply ->
+                    // Only public fixture digits enter this capture-only owner.
+                    digits.fill(0)
+                    if (failure != null) reply(Result.failure(failure))
+                }, { done -> done(Result.success(Unit)) }, {}, name).also { it.present(parent) }
+            }
+            fun enter(overlay: WalletPasscodeOverlay, count: Int) = mainNow {
+                val digit = descendants(overlay).filterIsInstance<Button>().single { it.text.toString() == "1" }
+                repeat(count) { check(digit.isEnabled); check(digit.performClick()) }
+            }
+            fun close(overlay: WalletPasscodeOverlay) {
+                mainNow { overlay.close() }
+                await { overlay.parent == null }
+            }
+            fun hasLabel(overlay: WalletPasscodeOverlay, label: Int) =
+                descendants(overlay).filterIsInstance<TextView>().any {
+                    it.isShown && it.text.toString() == activity.getString(label)
+                }
+
+            val setup = open(WalletPasscodePurpose.SET, VaultFailure(VaultFailureCode.PASSCODE_UNAVAILABLE))
+            record("passcode-set-after-restore")
+            enter(setup, 6)
+            await { hasLabel(setup, R.string.native_wallet_confirm) }
+            record("passcode-confirm")
+            enter(setup, 6)
+            await { hasLabel(setup, R.string.native_wallet_different) }
+            record("passcode-duplicate")
+            close(setup)
+
+            val unlock = open(WalletPasscodePurpose.UNLOCK, VaultFailure(VaultFailureCode.PASSCODE_MISMATCH))
+            record("passcode-unlock")
+            enter(unlock, 1)
+            record("passcode-unlock-input-one")
+            enter(unlock, 4)
+            record("passcode-unlock-input-five")
+            enter(unlock, 1)
+            await { hasLabel(unlock, R.string.native_wallet_no_match) }
+            record("passcode-no-match")
+            close(unlock)
+
+            val waiting = open(WalletPasscodePurpose.UNLOCK,
+                VaultFailure(VaultFailureCode.PASSCODE_DELAYED, waitMs = 30_000))
+            enter(waiting, 6)
+            await {
+                descendants(waiting).filterIsInstance<TextView>().any {
+                    it.isShown && it.text.toString().startsWith("Try again in ")
+                }
+            }
+            record("passcode-wait")
+            close(waiting)
+
+            val remove = open(WalletPasscodePurpose.DELETE, name = "A long public fixture wallet name for this display test")
+            record("passcode-delete")
+            close(remove)
+
+            val authorization = open(WalletPasscodePurpose.REAUTHORIZE)
+            record("passcode-authorize-signing")
+            enter(authorization, 6)
+            check(mainNowResult { descendants(authorization).filterIsInstance<Button>().none { it.isEnabled } })
+            record("passcode-authorize-submitting")
+            close(authorization)
+            java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
+            report.putString("polishCatalogDirectory", directory.absolutePath)
+            report.putBoolean("publicFixtureOnly", true)
+            finish(Activity.RESULT_OK, report)
+            return
         }
         if (polishNativeCoverOnly) {
             mainNow { MainActivity::class.java.getDeclaredMethod("coverReviewDisplay").apply { isAccessible = true }.invoke(activity) }

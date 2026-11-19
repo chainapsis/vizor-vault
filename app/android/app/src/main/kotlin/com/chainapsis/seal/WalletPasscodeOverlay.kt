@@ -3,11 +3,15 @@ package com.chainapsis.seal
 import android.app.Activity
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import android.content.res.ColorStateList
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.Paint
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -90,22 +94,31 @@ internal class WalletPasscodeOverlay(
     private val keys = mutableListOf<Button>()
     private var waitUntil = 0L
     private var returnCover: View? = null
-    private val title = NativeVizorTitle(context, 28f, NativeVizorTitleRole.STATUS).apply {
+    private val medium = Typeface.createFromAsset(
+        activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf",
+    )
+    private fun promptLabel() = NativeVizorText(context, 40f, 40f).apply {
         gravity = Gravity.CENTER
-        typeface =
-            style.title
+        typeface = style.title
         setTextColor(style.heading)
-        fontFeatureSettings =
-            "lnum"
+        fontFeatureSettings = "'lnum'"
+        letterSpacing = -1.35f / 40f
         isAccessibilityHeading = true
     }
+    private val title = promptLabel()
+    private var alternatePrompt: TextView? = null
     private var description: FrameLayout? = null
     private lateinit var headerTitle: NativeVizorText
     private lateinit var closeControl: ImageButton
     private var setDescription: TextView? = null
     private var confirmDescription: TextView? = null
-    private val message = NativeVizorText(context, 14f, 20f).apply {
+    private val message = NativeVizorText(context, 16f, 20f).apply {
         gravity = Gravity.CENTER
+        typeface = medium
+        minLines = 1
+        minimumHeight = kotlin.math.ceil(TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP, 20f, resources.displayMetrics,
+        ).toDouble()).toInt()
         setTextColor(style.warning)
         accessibilityLiveRegion =
             ACCESSIBILITY_LIVE_REGION_POLITE
@@ -119,17 +132,18 @@ internal class WalletPasscodeOverlay(
 
             val start = (width - step * 5) / 2f
             repeat(6) { i ->
-                paint.color = if (i < presentedCount) style.heading else style.secondary
-                paint.style =
-                    if (i < presentedCount) Paint.Style.FILL else Paint.Style.STROKE
-                paint.strokeWidth =
-                    dp(1.5f).toFloat()
-                canvas.drawCircle(
-                    start + i * step,
-                    height / 2f,
-                    dp(7).toFloat(),
-                    paint
-                )
+                val centerX = start + i * step
+                val centerY = height / 2f
+                val half = dp(7).toFloat()
+                val radius = dp(3).toFloat()
+                paint.color = if (i < presentedCount) style.crimson else style.pinEmpty
+                paint.style = if (i < presentedCount) Paint.Style.FILL else Paint.Style.STROKE
+                paint.strokeWidth = 1.5f * resources.displayMetrics.density
+                canvas.save()
+                canvas.rotate(45f, centerX, centerY)
+                canvas.drawRoundRect(centerX - half, centerY - half, centerX + half, centerY + half,
+                    radius, radius, paint)
+                canvas.restore()
             }
             if (pendingPhase != null && !phaseScheduled) {
                 phaseScheduled = true
@@ -182,7 +196,7 @@ internal class WalletPasscodeOverlay(
             orientation = LinearLayout.VERTICAL
             gravity =
                 Gravity.CENTER_HORIZONTAL
-            setPadding(dp(16), 0, dp(16), dp(16))
+            setPadding(dp(16), 0, dp(16), dp(24))
         }
         closeControl = nativeSecretWordClose(
             context,
@@ -190,7 +204,7 @@ internal class WalletPasscodeOverlay(
             style.ground,
             style.heading
         ) { navigateBack() }
-        headerTitle = NativeVizorText(context, 15f, 21f).apply {
+        headerTitle = NativeVizorText(context, 15f, 20f).apply {
             setText(
                 when (purpose) {
                     WalletPasscodePurpose.SET -> R.string.native_wallet_new
@@ -200,13 +214,13 @@ internal class WalletPasscodeOverlay(
             )
             gravity = Gravity.CENTER
             setTextColor(style.secondary)
-            typeface =
-                android.graphics.Typeface.createFromAsset(
-                    activity.assets,
-                    "flutter_assets/assets/fonts/Geist-Medium.ttf"
-                )
+            typeface = medium
+            maxLines = 2
+            isAccessibilityHeading = true
         }
-        val headerRow = NativeVizorHeader(context, headerTitle, closeControl)
+        val headerRow = NativeVizorHeader(context, headerTitle, closeControl).apply {
+            minimumHeight = dp(44)
+        }
         if (purpose == WalletPasscodePurpose.UNLOCK) {
             headerRow.removeView(closeControl)
         }
@@ -219,61 +233,71 @@ internal class WalletPasscodeOverlay(
             orientation = LinearLayout.VERTICAL
             gravity =
                 Gravity.CENTER_HORIZONTAL
-            setPadding(dp(8), dp(56), dp(8), dp(16))
+            setPadding(0, dp(16), 0, 0)
         }
-        body.addView(title, LinearLayout.LayoutParams(-1, -2))
+        val titleSlot = FrameLayout(context).apply {
+            addView(title, LayoutParams(-1, -2))
+        }
+        body.addView(titleSlot, LinearLayout.LayoutParams(-1, -2))
         if (purpose == WalletPasscodePurpose.SET || purpose == WalletPasscodePurpose.OLD_PASSCODE) {
+            alternatePrompt = promptLabel().apply {
+                visibility = View.INVISIBLE
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            }.also { titleSlot.addView(it, LayoutParams(-1, -2)) }
             val slot = FrameLayout(context)
             for (copy in listOf(R.string.native_wallet_set_body, R.string.native_wallet_confirm_body)) {
-                val label = NativeVizorText(context, 16f, 24f).apply {
+                val label = NativeVizorText(context, 16f, 25f).apply {
+                    typeface = medium
+                    maxWidth = dp(330)
                     setText(copy)
                     gravity = Gravity.CENTER
                     setTextColor(style.secondary)
                 }
-                slot.addView(label, LayoutParams(-1, -2))
+                slot.addView(label, LayoutParams(LayoutParams.WRAP_CONTENT, -2, Gravity.CENTER_HORIZONTAL))
                 if (copy == R.string.native_wallet_set_body) setDescription = label
                 else confirmDescription = label
             }
             description = slot
-            body.addView(slot, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+            body.addView(slot, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
         if (purpose == WalletPasscodePurpose.DELETE) body.addView(
             NativeVizorText(
                 context,
                 16f,
-                24f
+                25f
             ).apply {
+                typeface = medium
+                maxWidth = dp(330)
                 text = resources.getString(
                     R.string.native_wallet_remove_body,
                     walletName?.takeIf { it.isNotEmpty() } ?: "Account 0"
                 )
                 gravity = Gravity.CENTER
                 setTextColor(style.secondary)
-            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
-        body.addView(dots, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(28) })
+            }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, -2).apply { topMargin = dp(12) })
+        val status = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(12), dp(8), dp(12))
+            addView(dots, LinearLayout.LayoutParams(-1, dp(30)))
+            addView(message, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        }
+        body.addView(status, LinearLayout.LayoutParams(-1, -2, 1f))
         dots.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         dots.accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
-        dots.contentDescription =
-            resources.getString(R.string.native_wallet_digits_entered, 0)
-        body.addView(message, LinearLayout.LayoutParams(-1, dp(48)))
-        val keypad = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(
-                dp(12),
-                0,
-                dp(12),
-                0
-            )
-        }
+        dots.contentDescription = resources.getString(R.string.native_wallet_digits_entered, 0)
+        val keypad = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         repeat(4) { row ->
             val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             repeat(3) { col ->
                 val digit = if (row < 3) row * 3 + col + 1 else if (col == 1) 0 else -1
+                val keyParams = LinearLayout.LayoutParams(dp(80), dp(80)).apply {
+                    if (col > 0) marginStart = dp(16)
+                }
                 if (row == 3 && col == 0) line.addView(
                     View(context),
-                    LinearLayout.LayoutParams(0, dp(72), 1f)
-                )
-                else {
+                    keyParams,
+                ) else {
                     val key = Button(context).apply {
                         text = if (digit >= 0) digit.toString() else "⌫"
                         contentDescription =
@@ -284,17 +308,31 @@ internal class WalletPasscodeOverlay(
                         setPadding(0, 0, 0, 0)
                         minimumHeight = 0
                         minHeight = 0
-                        typeface = android.graphics.Typeface.createFromAsset(
-                            activity.assets,
-                            "flutter_assets/assets/fonts/Geist-Regular.ttf",
-                        )
-                        setTextColor(style.heading)
-                        textSize = 30f
+                        if (digit >= 0) {
+                            typeface = style.title
+                            fontFeatureSettings = "'lnum'"
+                            textSize = 40f
+                            // The fixed keys must still contain the raised glyph
+                            // when Android scales the font at accessibility sizes.
+                            val metrics = paint.fontMetrics
+                            val lineHeight = metrics.descent - metrics.ascent
+                            val available = dp(72)
+                            if (lineHeight > available) {
+                                setTextSize(TypedValue.COMPLEX_UNIT_PX, this.textSize * available / lineHeight)
+                            }
+                        } else {
+                            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 28f)
+                        }
+                        val ink = if (digit >= 0) style.heading else style.controlOutline
+                        setTextColor(ColorStateList(
+                            arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                            intArrayOf((ink and 0x00ffffff) or (82 shl 24), ink),
+                        ))
                         background = nativeRecoveryControl(
-                            android.graphics.Color.TRANSPARENT,
-                            style.heading,
-                            dp(16).toFloat(),
-                            0,
+                            if (digit >= 0) style.raised else Color.TRANSPARENT,
+                            ink,
+                            dp(40).toFloat(),
+                            dp(2),
                         )
                         backgroundTintList = null
                         stateListAnimator = null
@@ -330,23 +368,16 @@ internal class WalletPasscodeOverlay(
                         },
                     )
                     keys += key
-                    line.addView(
-                        key,
-                        LinearLayout.LayoutParams(0, dp(72), 1f).apply {
-                            setMargins(dp(4), dp(4), dp(4), dp(4))
-                        },
-                    )
+                    line.addView(key, keyParams)
                 }
             }
-            keypad.addView(line, LinearLayout.LayoutParams(-1, -2))
+            keypad.addView(line, LinearLayout.LayoutParams(-1, -2).apply {
+                if (row > 0) topMargin = dp(16)
+            })
         }
         scroll.addView(body)
-        column.addView(
-            scroll,
-            LinearLayout.LayoutParams(-1, 0, 1f)
-        )
-        column.addView(keypad, LinearLayout.LayoutParams(-1, -2))
-        column.addView(View(context), LinearLayout.LayoutParams(-1, dp(44)))
+        column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        column.addView(keypad, LinearLayout.LayoutParams(dp(272), -2))
         addView(column, LayoutParams(-1, -1))
         setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
@@ -425,6 +456,10 @@ internal class WalletPasscodeOverlay(
         description?.visibility = if (purpose == WalletPasscodePurpose.SET) View.VISIBLE else View.GONE
         // INVISIBLE children still measure, so both phases share the larger
         // real text height without shrinking the description at large text.
+        alternatePrompt?.apply {
+            setText(if (first == null) R.string.native_wallet_confirm else R.string.native_wallet_set)
+            visibility = if (purpose == WalletPasscodePurpose.SET) View.INVISIBLE else View.GONE
+        }
         setDescription?.visibility = if (first == null) View.VISIBLE else View.INVISIBLE
         confirmDescription?.visibility = if (first != null) View.VISIBLE else View.INVISIBLE
         title.setText(

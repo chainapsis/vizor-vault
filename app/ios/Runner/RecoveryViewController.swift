@@ -1998,6 +1998,8 @@ enum IOSRecoveryStyle {
   static let phraseWord = UIColor.white
   static let phraseNumber = UIColor.white.withAlphaComponent(0.6)
   static let controlOutline = role(0x858686, 0x858686)
+  static let crimson = role(0xA83861, 0xD9718F)
+  static let pinEmpty = role(0xA9ABAB, 0x626767)
   static let inputRadius: CGFloat = 12
   static let wordInputRadius: CGFloat = 14
   static let error = role(0x963E49, 0xED9FA7)
@@ -2051,11 +2053,13 @@ final class IOSNativeTextLabel: UILabel {
   private let baseSize: CGFloat
   private let baseLineHeight: CGFloat
   private let tracking: CGFloat
-  init(size: CGFloat = 15, weight: String = "Regular", lineHeight: CGFloat = 22, tracking: CGFloat = 0) {
+  var reservesLine = false
+  init(size: CGFloat = 15, weight: String = "Regular", lineHeight: CGFloat = 22,
+       tracking: CGFloat = 0, serif: Bool = false) {
     baseSize = size; baseLineHeight = lineHeight; self.tracking = tracking
     super.init(frame: .zero)
     numberOfLines = 0
-    font = IOSRecoveryStyle.font(size, weight)
+    font = serif ? IOSRecoveryStyle.serif(size) : IOSRecoveryStyle.font(size, weight)
     adjustsFontForContentSizeCategory = true
   }
   required init?(coder: NSCoder) { nil }
@@ -2071,7 +2075,12 @@ final class IOSNativeTextLabel: UILabel {
     paragraph.lineBreakMode = numberOfLines == 1 ? lineBreakMode : .byWordWrapping
     attributedText = NSAttributedString(string: text, attributes: [.font: font!, .paragraphStyle: paragraph, .kern: tracking])
   }
-  override var intrinsicContentSize: CGSize { applyLineHeight(); return super.intrinsicContentSize }
+  override var intrinsicContentSize: CGSize {
+    applyLineHeight()
+    let natural = super.intrinsicContentSize
+    guard reservesLine else { return natural }
+    return CGSize(width: natural.width, height: max(natural.height, ceil(font.pointSize * baseLineHeight / baseSize)))
+  }
   override func sizeThatFits(_ size: CGSize) -> CGSize { applyLineHeight(); return super.sizeThatFits(size) }
   override func layoutSubviews() { applyLineHeight(); super.layoutSubviews() }
   override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {

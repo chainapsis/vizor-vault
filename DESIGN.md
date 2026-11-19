@@ -86,6 +86,8 @@ All text except the lockup scales with the platform preference. Young Serif, Gei
 
 Colours reach feature code through roles. No hex value is written in a screen. `positiveText` uses #007F49 in light and #7EC5A0 in dark for reading text on themed ground/card surfaces. Existing `positiveMark` colours remain separate; neither role is an automatic choice for the permanently dark Home card. Explicit approved contrast exceptions remain recorded with their affected composition below.
 
+Entered passcode marks use the crimson role. They indicate input progress only.
+
 **Cards.** On migrated screens a card is a ground fill with the subtle surface shadow and no stroke. Borders mark structure (a hairline, the selected choice, an input), never elevation.
 
 Use the semantic color roles above through the shared Flutter theme. Light appearance uses a neutral #F7F7F7 ground and white cards; dark appearance uses #1B1F1F and #232828. Primary buttons and signing sliders use the same neutral primary/on-primary pair, rather than a crimson progress fill. A small approved recipient accent never implies payment submission or confirmation. Positive, warning and destructive colors reinforce a normal-text label and distinct icon. Public-recipient warnings remain amber cards in the primary review, not collapsed details. The approved control outline remains #858686; monetary rows do not add grey trailing-zero padding.
@@ -502,6 +504,17 @@ wallet PINs never switch the active wallet while approving an action. Settings
 Protected by and its explanation remain held for copy approval. No substitute
 value, hidden OS-auth path or compatibility shim is part of this design.
 
+
+The centered PIN header uses Geist Medium 15/20 and wraps at large text.
+Prompts use Young Serif 40/40 with lining figures and -1.35 tracking. Detail
+uses Geist Medium 16/25 and fits a 330-point column. The copy block grows
+with the selected purpose and reserves the larger of the set and confirmation
+blocks during setup. Six rotated radius-3 marks occupy 30-point slots with
+2-point gaps. Feedback uses Geist Medium 16/20 in warning ink below the marks
+and grows beyond the reserved first line. The PIN body scrolls with edge fades.
+The keypad uses 80-point raised circles with 16-point gaps and stays 24 points
+above the safe area. The bottom-left position is empty. The unfilled delete
+key retains its glyph. Press feedback starts on touch-down.
 
 ### Setup introduction
 

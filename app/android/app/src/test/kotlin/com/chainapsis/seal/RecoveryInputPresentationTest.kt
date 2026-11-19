@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
 import android.text.method.PasswordTransformationMethod
+import android.util.TypedValue
 import android.view.View
 import android.view.WindowManager
 import android.view.ViewGroup
@@ -1176,6 +1177,59 @@ class RecoveryInputPresentationTest {
         } finally {
             overlay.close()
             shadowOf(Looper.getMainLooper()).idle()
+            activityController.pause().stop().destroy()
+            check(fontAssets.delete())
+        }
+    }
+
+    @Test fun everyPINPurposeKeepsFullSizeCopyAndPinnedEightyPointKeys() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = activityController.get()
+        val fontAssets = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        try {
+            for ((width, height, scale) in listOf(Triple(393, 852, 1f), Triple(320, 740, 2f))) {
+                @Suppress("DEPRECATION")
+                activity.resources.updateConfiguration(
+                    Configuration(activity.resources.configuration).apply { fontScale = scale },
+                    activity.resources.displayMetrics,
+                )
+                for (purpose in WalletPasscodePurpose.entries) {
+                    val overlay = WalletPasscodeOverlay(activity, purpose,
+                        { pin, _ -> pin.fill(0) }, { done -> done(Result.success(Unit)) }, {},
+                        "A long public fixture wallet name for this display test",
+                    )
+                    overlay.present(parent)
+                    settle(overlay, width, height)
+                    val labels = descendants(overlay).filterIsInstance<TextView>()
+                        .filter { it.isShown && it !is Button && it.text.isNotEmpty() }
+                    assertTrue(labels.isNotEmpty())
+                    labels.forEach { label ->
+                        assertEquals(TextView.AUTO_SIZE_TEXT_TYPE_NONE, label.autoSizeTextType)
+                        val layout = checkNotNull(label.layout)
+                        assertTrue(layout.lineCount > 0)
+                        assertEquals(label.text.length, layout.getLineEnd(layout.lineCount - 1))
+                        for (line in 0 until layout.lineCount) assertEquals(0, layout.getEllipsisCount(line))
+                    }
+                    val prompt = labels.single { it is NativeVizorText && it.lineBoxSp == 40f }
+                    val scaledPrompt = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 40f, overlay.resources.displayMetrics)
+                    assertEquals(scaledPrompt, prompt.textSize, 0.5f)
+                    val keys = descendants(overlay).filterIsInstance<Button>()
+                    assertEquals(11, keys.size)
+                    val size = kotlin.math.round(80 * activity.resources.displayMetrics.density).toInt()
+                    assertTrue(keys.all { it.width == size && it.height == size })
+                    keys.filter { it.text.toString().toIntOrNull() != null }.forEach { key ->
+                        val metrics = key.paint.fontMetrics
+                        assertTrue(metrics.descent - metrics.ascent <= key.height + 1f)
+                    }
+                    overlay.close()
+                    shadowOf(Looper.getMainLooper()).idle()
+                }
+            }
+        } finally {
             activityController.pause().stop().destroy()
             check(fontAssets.delete())
         }

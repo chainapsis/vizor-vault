@@ -38,6 +38,8 @@ internal class NativeVizorStyle(context: Context) {
     val error = Color.parseColor(if (dark) "#ED9FA7" else "#963E49")
     val phraseCard = Color.parseColor("#2E3232")
     val controlOutline = Color.rgb(133, 134, 134)
+    val crimson = Color.parseColor(if (dark) "#D9718F" else "#A83861")
+    val pinEmpty = Color.parseColor(if (dark) "#626767" else "#A9ABAB")
     val phraseWord = Color.WHITE
     val phraseNumber = Color.argb(153, 255, 255, 255)
     val title: Typeface by lazy(LazyThreadSafetyMode.NONE) {
