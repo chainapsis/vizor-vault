@@ -41,10 +41,10 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private lazy var confirmationLabel = inputLabel(IOSNativeCopy.confirmPassphrase)
   private lazy var firstGroup = inputGroup(label: firstLabel, field: first)
   private lazy var confirmationGroup = inputGroup(label: confirmationLabel, field: confirmation)
-  private lazy var errorLabel = IOSNativeTextLabel(size: 14, weight: "Medium", lineHeight: 20)
+  private lazy var errorLabel = IOSNativeTextLabel(size: 16, weight: "Medium", lineHeight: 22)
   private let errorGroup = UIStackView()
   private let spaceWarningGroup = UIStackView()
-  private lazy var spaceWarningLabel = IOSNativeTextLabel(size: 14, weight: "Medium", lineHeight: 20)
+  private lazy var spaceWarningLabel = IOSNativeTextLabel(size: 16, weight: "Medium", lineHeight: 22)
   private lazy var submitButton = IOSRecoveryButton(title: IOSNativeCopy.openWallet, filled: true)
   private let cancelButton = UIButton(type: .system)
   #if DEBUG
@@ -313,7 +313,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   }
 
   private func inputLabel(_ text: String) -> UILabel {
-    let value = label(text, size: 14, weight: "Medium")
+    let value = label(text, size: 16, weight: "Medium")
     // The secure field retains the spoken label. Keep this visible label out
     // of the accessibility tree so VoiceOver does not announce it twice.
     value.isAccessibilityElement = false
@@ -551,8 +551,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       attachedWindow === view.window && attachedScene === view.window?.windowScene
   }
 
-  private func label(_ text: String, size: CGFloat = 15, weight: String = "Regular") -> UILabel {
-    let value = IOSNativeTextLabel(size: size, weight: weight, lineHeight: size == 14 ? 21 : 22)
+  private func label(_ text: String, size: CGFloat = 16, weight: String = "Regular") -> UILabel {
+    let value = IOSNativeTextLabel(size: size, weight: weight, lineHeight: 22)
     value.text = text
     value.font = IOSRecoveryStyle.font(size, weight)
     value.adjustsFontForContentSizeCategory = true

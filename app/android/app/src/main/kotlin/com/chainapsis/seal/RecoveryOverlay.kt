@@ -686,6 +686,7 @@ internal class AndroidRecoveryOverlay(
         val choices = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = surface(base)
+            elevation = dp(1).toFloat()
             clipToOutline = true
         }
         choices.addView(walletStartChoiceRow(
@@ -865,11 +866,9 @@ internal class AndroidRecoveryOverlay(
             isFocusable = true
             background = nativeRecoveryControl(base, heading, dp(16).toFloat(), dp(1), outline = style.raised)
             setPadding(dp(16), 0, dp(12), 0)
-            addView(text(resources.getString(R.string.native_wallet_start_month), 16f, regular, heading, 0).apply {
-                maxLines = 2
-            }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
-            addView(text(value?.let(::walletStartMonthLabel).orEmpty(), 15f, regular, secondary, 0).apply {
-                maxLines = 2
+            addView(text(resources.getString(R.string.native_wallet_start_month), 16f, regular, heading, 0),
+                LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+            addView(text(value?.let(::walletStartMonthLabel).orEmpty(), 16f, regular, secondary, 0).apply {
                 gravity = Gravity.END
             }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
                 width = 0
@@ -883,7 +882,7 @@ internal class AndroidRecoveryOverlay(
             setOnClickListener { showWalletStartMonthPicker(pickerValue, latest) }
         }
         column.addView(row, rowParams(16))
-        column.addView(text(resources.getString(R.string.native_wallet_start_month_help), 14f, regular, secondary, 0).apply {
+        column.addView(text(resources.getString(R.string.native_wallet_start_month_help), 16f, regular, secondary, 0).apply {
             setPadding(dp(4), 0, dp(4), 0)
         }, rowParams(8))
     }
@@ -930,7 +929,7 @@ internal class AndroidRecoveryOverlay(
             setOnDragListener { _, _: DragEvent -> true }
         }
         column.addView(walletStartHeightInput, rowParams(16))
-        column.addView(text(resources.getString(R.string.native_wallet_start_height_help), 14f, regular, secondary, 0).apply {
+        column.addView(text(resources.getString(R.string.native_wallet_start_height_help), 16f, regular, secondary, 0).apply {
             setPadding(dp(4), 0, dp(4), 0)
         }, rowParams(8))
         walletStartHeightInput?.post {
@@ -1549,17 +1548,9 @@ internal class AndroidRecoveryOverlay(
             setImageResource(R.drawable.vault_icon_back)
         }
         closeControl = back
-        val label = NativeVizorText(context, 15f, 20f).apply {
-            text = resources.getString(R.string.native_recovery_restore_wallet)
-            typeface = medium
-            setTextColor(secondary)
-            gravity = Gravity.CENTER
-        }
-        val header = NativeVizorHeader(context, label, back)
-        (back.layoutParams as LayoutParams).apply {
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            back.layoutParams = this
-        }
+        val header = NativeRecoveryTitleBar(
+            context, resources.getString(R.string.native_recovery_restore_wallet), back, leading = true,
+        )
         header.addView(nativeSecretWordClose(
             activity,
             resources.getString(R.string.native_cancel),
@@ -1649,7 +1640,7 @@ internal class AndroidRecoveryOverlay(
     }
 
 
-    private fun text(value: String, size: Float, face: Typeface, ink: Int, top: Int) = NativeVizorText(context, if (size == 16f) 15f else size, if (size == 14f) 21f else if (size == 16f || size == 15f) 22f else size + 4f).apply {
+    private fun text(value: String, size: Float, face: Typeface, ink: Int, top: Int) = NativeVizorText(context, size, if (size == 14f) 21f else if (size == 16f || size == 15f) 22f else size + 4f).apply {
         text = value
         typeface = face
         setTextColor(ink)

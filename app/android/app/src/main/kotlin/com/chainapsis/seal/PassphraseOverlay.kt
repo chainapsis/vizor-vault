@@ -51,9 +51,9 @@ internal class AndroidPassphraseOverlay(
         resources.getString(R.string.native_passphrase_confirmation_field),
         resources.getString(R.string.native_passphrase_confirmation_hint),
     ).apply { id = R.id.vault_native_passphrase_confirmation }
-    private val status = NativeVizorText(context, 14f, 21f).apply {
+    private val status = NativeVizorText(context, 16f, 22f).apply {
         id = R.id.vault_native_passphrase_status
-        textSize = 14f
+        textSize = 16f
         typeface = regular
         setTextColor(bodyInk)
         isSaveEnabled = false
@@ -72,9 +72,9 @@ internal class AndroidPassphraseOverlay(
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         },
             LinearLayout.LayoutParams(dp(18), dp(18)).apply { topMargin = dp(1); marginEnd = dp(10) })
-        addView(NativeVizorText(context, 14f, 20f).apply {
+        addView(NativeVizorText(context, 16f, 22f).apply {
             text = resources.getString(R.string.native_passphrase_space_warning)
-            textSize = 14f
+            textSize = 16f
             typeface = medium
             setTextColor(headingInk)
             includeFontPadding = false
@@ -130,7 +130,7 @@ internal class AndroidPassphraseOverlay(
         )
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         column.addView(label(resources.getString(R.string.native_passphrase_title), 28f, true))
-        column.addView(label(resources.getString(R.string.native_passphrase_body), 15f, false), rowParams(12))
+        column.addView(label(resources.getString(R.string.native_passphrase_body), 16f, false), rowParams(12))
         column.addView(fieldLabel(resources.getString(R.string.native_passphrase_field), first), rowParams(24))
         column.addView(first, rowParams(8))
         column.addView(fieldLabel(
@@ -362,7 +362,7 @@ internal class AndroidPassphraseOverlay(
     }
 
     private fun label(value: String, size: Float, heading: Boolean) =
-        (if (heading) NativeVizorTitle(context, size) else NativeVizorText(context, size, if (size == 15f) 22f else 21f)).apply {
+        (if (heading) NativeVizorTitle(context, size) else NativeVizorText(context, size, 22f)).apply {
         text = value
         textSize = size
         typeface = if (heading) style.title else regular
@@ -372,7 +372,7 @@ internal class AndroidPassphraseOverlay(
         isSaveEnabled = false
     }
 
-    private fun fieldLabel(value: String, field: EditText) = label(value, 14f, false).apply {
+    private fun fieldLabel(value: String, field: EditText) = label(value, 16f, false).apply {
         labelFor = field.id
         typeface = medium
     }

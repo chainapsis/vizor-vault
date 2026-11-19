@@ -468,7 +468,7 @@ final class IOSRecoveryViewController: UIViewController {
     count.setContentHuggingPriority(.defaultLow, for: .horizontal)
     count.accessibilityTraits.insert(.updatesFrequently); diceCountLabel = count
     countRow.addArrangedSubview(count); column.addArrangedSubview(countRow)
-    let message = makeText("", size: 14, weight: "Medium")
+    let message = makeText("", size: 16, weight: "Medium")
     let warning = UIStackView(); warning.axis = .horizontal; warning.spacing = 8; warning.alignment = .top
     let icon = UIImageView(image: IOSVaultIcon.warning.image)
     icon.tintColor = IOSRecoveryStyle.heading; icon.contentMode = .scaleAspectFit
@@ -529,7 +529,7 @@ final class IOSRecoveryViewController: UIViewController {
       }
     }
     diceFinishControl?.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryDiceFinish
-    addText(IOSNativeCopy.diceCheckLimit, size: 14)
+    addText(IOSNativeCopy.diceCheckLimit)
     updateDiceEntryState(session)
     return heading
   }
@@ -825,7 +825,7 @@ final class IOSRecoveryViewController: UIViewController {
     title.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryScreen
     column.addArrangedSubview(title)
     column.setCustomSpacing(10, after: title)
-    let body = addText(IOSNativeCopy.walletStartBody, size: 15)
+    let body = addText(IOSNativeCopy.walletStartBody)
     body.textColor = IOSRecoveryStyle.secondary
     column.setCustomSpacing(24, after: body)
 
@@ -919,7 +919,7 @@ final class IOSRecoveryViewController: UIViewController {
           self.scroll.scrollRectToVisible(
             rect, animated: !UIAccessibility.isReduceMotionEnabled)
         }
-        let help = addText(IOSNativeCopy.walletStartMonthHelp, size: 14)
+        let help = addText(IOSNativeCopy.walletStartMonthHelp)
         help.textColor = IOSRecoveryStyle.secondary
       }
     case .height:
@@ -935,7 +935,7 @@ final class IOSRecoveryViewController: UIViewController {
         return accepted
       }
       column.addArrangedSubview(input)
-      let help = addText(IOSNativeCopy.walletStartHeightHelp, size: 14)
+      let help = addText(IOSNativeCopy.walletStartHeightHelp)
       help.textColor = IOSRecoveryStyle.secondary
       _ = input.becomeFirstResponder()
     }
@@ -1293,14 +1293,14 @@ final class IOSRecoveryViewController: UIViewController {
   private func clear(_ stack: UIStackView?) { stack?.arrangedSubviews.forEach { stack?.removeArrangedSubview($0); $0.removeFromSuperview() } }
   private func stack() -> UIStackView { let stack = UIStackView(); stack.axis = .vertical; stack.spacing = 4; return stack }
   @discardableResult
-  private func addText(_ text: String, size: CGFloat = 15, weight: String = "Regular") -> UILabel {
+  private func addText(_ text: String, size: CGFloat = 16, weight: String = "Regular") -> UILabel {
     let label = makeText(text, size: size, weight: weight)
     column.addArrangedSubview(label)
     return label
   }
   private func makeText(_ text: String, size: CGFloat, weight: String) -> UILabel {
     let label = IOSNativeTextLabel(size: size, weight: weight,
-      lineHeight: size == 28 ? 32 : (size == 14 ? 21 : 22))
+      lineHeight: size == 28 ? 32 : 22)
     label.text = text
     label.font = IOSRecoveryStyle.font(size, weight)
     label.textColor = size == 28 ? IOSRecoveryStyle.heading : IOSRecoveryStyle.body
@@ -1381,7 +1381,8 @@ final class IOSRecoveryViewController: UIViewController {
   }
 
   private func addBackTaskHeading(_ title: String, action: @escaping () -> Void) -> UILabel {
-    let row = IOSRecoveryStepHeader(title: title, back: action)
+    let row = IOSRecoveryTitleBar(title: title, actionLabel: IOSNativeCopy.walletPINBack,
+                                  leading: true, action: action)
     let header = stack(); header.translatesAutoresizingMaskIntoConstraints = false
     header.addArrangedSubview(row)
     header.accessibilityElementsHidden = column.accessibilityElementsHidden
@@ -1394,8 +1395,8 @@ final class IOSRecoveryViewController: UIViewController {
       header.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
       header.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16), scrollTop,
     ])
-    closeControl = row.backButton
-    row.backButton.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryWalletStartBack
+    closeControl = row.control
+    row.control.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryWalletStartBack
     return row.titleLabel
   }
   private func addPinnedPrimary(_ title: String, minimumHeight: CGFloat = 56, action: @escaping () -> Void) -> UIButton {
@@ -1569,38 +1570,6 @@ final class IOSSecretWordHeader: UIStackView {
   }
 }
 
-final class IOSRecoveryStepHeader: UIStackView {
-  let titleLabel = IOSNativeTextLabel(size: 15, weight: "Medium", lineHeight: 20)
-  let backButton = UIButton(type: .custom)
-
-  init(title: String, back: @escaping () -> Void) {
-    super.init(frame: .zero)
-    axis = .horizontal; spacing = 8; alignment = .center
-    backButton.setImage(IOSVaultIcon.back.image, for: .normal)
-    backButton.imageView?.contentMode = .scaleAspectFit
-    backButton.imageView?.widthAnchor.constraint(equalToConstant: 20).isActive = true
-    backButton.imageView?.heightAnchor.constraint(equalToConstant: 20).isActive = true
-    backButton.tintColor = IOSRecoveryStyle.buttonFill
-    backButton.accessibilityLabel = IOSNativeCopy.walletPINBack
-    backButton.addAction(UIAction { _ in back() }, for: .touchUpInside)
-    backButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
-    backButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
-    titleLabel.text = title
-    titleLabel.textAlignment = .center
-    titleLabel.textColor = IOSRecoveryStyle.secondary
-    titleLabel.numberOfLines = 1
-    titleLabel.adjustsFontSizeToFitWidth = true
-    titleLabel.minimumScaleFactor = 0.5
-    titleLabel.accessibilityTraits.insert(.header)
-    let balance = UIView()
-    balance.widthAnchor.constraint(equalToConstant: 44).isActive = true
-    addArrangedSubview(backButton); addArrangedSubview(titleLabel); addArrangedSubview(balance)
-    heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
-  }
-
-  required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
-}
-
 final class IOSWalletStartChoiceGroup: UIStackView {
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -1688,7 +1657,7 @@ final class IOSWalletStartChoiceControl: UIControl {
 }
 
 final class IOSWalletStartMonthRow: UIStackView {
-  private let value = IOSNativeTextLabel(size: 15, lineHeight: 22)
+  private let value = IOSNativeTextLabel(size: 16, lineHeight: 22)
   private var confirmedMonth: UInt32?
   private let latestAllowedMonth: UInt32
   let picker: IOSWalletStartMonthPicker
@@ -1844,7 +1813,7 @@ final class IOSWalletStartHeightField: UIStackView, UITextFieldDelegate {
     layer.borderWidth = 1.5; layer.borderColor = IOSRecoveryStyle.heading.cgColor
     isLayoutMarginsRelativeArrangement = true
     directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16)
-    let label = IOSNativeTextLabel(size: 13, lineHeight: 18)
+    let label = IOSNativeTextLabel(size: 16, lineHeight: 22)
     label.text = IOSNativeCopy.walletStartBlockHeight; label.textColor = IOSRecoveryStyle.secondary
     field.text = text; field.delegate = self; field.keyboardType = .numberPad
     field.accessibilityLabel = IOSNativeCopy.walletStartBlockHeight
@@ -1969,7 +1938,7 @@ private final class IOSRecoveryCompletionView: UIView {
     let x = origin + ceil((prefix as NSString).size(withAttributes: ink).width)
     if let complete, complete.hasPrefix(prefix) {
       String(complete.dropFirst(prefix.count)).draw(at: CGPoint(x: x, y: top),
-        withAttributes: [.font: font, .foregroundColor: usesWordCard ? IOSRecoveryStyle.secondary : IOSRecoveryStyle.secondary.withAlphaComponent(0.65)])
+        withAttributes: [.font: font, .foregroundColor: IOSRecoveryStyle.secondary])
     }
     IOSRecoveryStyle.heading.setFill()
     let caret = origin + (String(prefix.prefix(max(0, min(prefix.count, cursor)))) as NSString).size(withAttributes: ink).width
@@ -2277,7 +2246,9 @@ final class IOSNativeStatusContent: UIView {
     content.axis = .vertical; content.spacing = 24; content.alignment = .center
     content.translatesAutoresizingMaskIntoConstraints = false
     badge.backgroundColor = IOSRecoveryStyle.base; badge.layer.cornerRadius = 32
-    badge.layer.borderWidth = 1
+    badge.layer.shadowOpacity = 0.08
+    badge.layer.shadowRadius = 4
+    badge.layer.shadowOffset = CGSize(width: 0, height: 2)
     badge.widthAnchor.constraint(equalToConstant: 64).isActive = true
     badge.heightAnchor.constraint(equalToConstant: 64).isActive = true
     let iconView = UIImageView(image: icon.image)
@@ -2291,7 +2262,7 @@ final class IOSNativeStatusContent: UIView {
       iconView.widthAnchor.constraint(equalToConstant: 28),
       iconView.heightAnchor.constraint(equalToConstant: 28)])
     titleLabel.text = title; titleLabel.textAlignment = .center
-    let detail = IOSNativeTextLabel(); detail.text = body; detail.textAlignment = .center
+    let detail = IOSNativeTextLabel(size: 16, lineHeight: 22); detail.text = body; detail.textAlignment = .center
     detail.textColor = IOSRecoveryStyle.secondary
     content.addArrangedSubview(badge); content.addArrangedSubview(titleLabel)
     content.setCustomSpacing(10, after: titleLabel); content.addArrangedSubview(detail)
@@ -2315,14 +2286,6 @@ final class IOSNativeStatusContent: UIView {
       content.bottomAnchor.constraint(lessThanOrEqualTo: wrapper.bottomAnchor, constant: -24), centered,
     ])
   }
-  override func layoutSubviews() {
-    super.layoutSubviews()
-    badge.layer.borderColor = IOSRecoveryStyle.divider.resolvedColor(with: traitCollection).cgColor
-  }
-  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-    super.traitCollectionDidChange(previousTraitCollection)
-    setNeedsLayout()
-  }
   func addSecondaryAction(_ action: UIView) { content.addArrangedSubview(action) }
   required init?(coder: NSCoder) { nil }
 }
@@ -2338,7 +2301,7 @@ final class IOSNativeNoticeRow: UIStackView {
     iconView.isAccessibilityElement = false
     iconView.widthAnchor.constraint(equalToConstant: large ? 20 : 18).isActive = true
     iconView.heightAnchor.constraint(equalToConstant: 20).isActive = true
-    let label = IOSNativeTextLabel(size: large ? 16 : 14, weight: large ? "Regular" : (emphasis ? "Medium" : "Regular"), lineHeight: large ? 24 : 20)
+    let label = IOSNativeTextLabel(size: 16, weight: large ? "Regular" : (emphasis ? "Medium" : "Regular"), lineHeight: large ? 24 : 22)
     label.text = text
     label.adjustsFontForContentSizeCategory = true
     label.textColor = ink ?? (emphasis ? IOSRecoveryStyle.heading : IOSRecoveryStyle.secondary)
