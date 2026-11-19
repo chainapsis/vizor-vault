@@ -185,8 +185,8 @@ class _VaultDisclosureRowState extends State<VaultDisclosureRow> {
                       DefaultTextStyle.merge(
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           color: context.secondaryText,
-                          fontSize: 15,
-                          height: 22 / 15,
+                          fontSize: 16,
+                          height: 22 / 16,
                           fontWeight: FontWeight.w400,
                         ),
                         child: child,

@@ -25,7 +25,6 @@ abstract final class AppColors {
   static const availableDark = Color(0xFF83D9AC);
   static const destructiveTrack = Color(0xFFF6ECF9);
   static const cameraBusyShade = Color(0xB3000000);
-  static const sheetOutline = Color(0x26FFFFFF);
 
   static const accent = Color(0xFFA83861);
   static const darkSeal = Color(0xFFD9718F);

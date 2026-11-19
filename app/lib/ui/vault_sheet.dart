@@ -183,16 +183,7 @@ class VaultFloatingSheet extends StatelessWidget {
           child: Builder(
             builder: (cardContext) => VaultCardPressScope(
               cardContext: cardContext,
-              child: DecoratedBox(
-                position: DecorationPosition.foreground,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(VaultSheetTokens.radius),
-                  border: Border.all(color: AppColors.sheetOutline),
-                ),
-                child: VaultSheetScope(
-                  child: _SheetExitRetirement(child: child),
-                ),
-              ),
+              child: VaultSheetScope(child: _SheetExitRetirement(child: child)),
             ),
           ),
         ),
@@ -264,8 +255,8 @@ class VaultSheetContents extends StatelessWidget {
       data: theme.copyWith(
         textTheme: theme.textTheme.copyWith(
           bodyMedium: theme.textTheme.bodyMedium?.copyWith(
-            fontSize: 15,
-            height: 22 / 15,
+            fontSize: 16,
+            height: 22 / 16,
           ),
         ),
       ),
@@ -304,7 +295,7 @@ class VaultSheetContents extends StatelessWidget {
                             VaultSheetTokens.titleGap,
                       ),
                     DefaultTextStyle.merge(
-                      style: const TextStyle(fontSize: 15, height: 22 / 15),
+                      style: const TextStyle(fontSize: 16, height: 22 / 16),
                       child: child,
                     ),
                   ],

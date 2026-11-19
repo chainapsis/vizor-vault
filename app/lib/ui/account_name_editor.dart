@@ -132,7 +132,7 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
       ExcludeSemantics(
         child: Text(
           ScreenCopy.accountNameField,
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 14),
+          style: Theme.of(context).textTheme.bodyLarge,
         ),
       ),
       const SizedBox(height: 6),
@@ -226,7 +226,7 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
             child: Text(
               _counter,
               key: const ValueKey('account-name-counter'),
-              style: Theme.of(context).textTheme.bodySmall,
+              style: Theme.of(context).textTheme.bodyLarge,
               semanticsLabel: ScreenCopy.accountNameCounterSemantics(
                 _text.text.runes.length,
                 AccountDisplayName.maximumCodePoints,

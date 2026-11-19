@@ -189,8 +189,8 @@ class ReviewSigningAccountValue extends StatelessWidget {
             : TextAlign.start,
         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
           color: Theme.of(context).colorScheme.onSurface,
-          fontSize: 15,
-          height: 22 / 15,
+          fontSize: 16,
+          height: 22 / 16,
         ),
       ),
       if (isPassphraseWallet) const PassphraseWalletBadge(),
@@ -259,8 +259,8 @@ class ReviewSheetSummaryRow extends StatelessWidget {
           color: strong
               ? Theme.of(context).colorScheme.onSurface
               : context.secondaryText,
-          fontSize: 15,
-          height: 22 / 15,
+          fontSize: 16,
+          height: 22 / 16,
           fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
         ),
       );

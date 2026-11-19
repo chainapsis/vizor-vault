@@ -72,8 +72,8 @@ abstract final class VaultSheetTokens {
   );
   static const groupTitle = TextStyle(
     fontFamily: VaultType.uiFamily,
-    fontSize: 13,
-    height: 20 / 13,
+    fontSize: 16,
+    height: 22 / 16,
     fontWeight: FontWeight.w600,
   );
 }
