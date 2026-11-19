@@ -186,7 +186,7 @@ class QrPlaybackControls extends StatelessWidget {
             children: [
               Text(
                 part,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                   color: context.secondaryText,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
@@ -255,7 +255,7 @@ class QrTimeLeftPill extends StatelessWidget {
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: colorScheme.surface,
-            border: Border.all(color: colorScheme.outline),
+            boxShadow: VaultDraftSurface.shadows,
             borderRadius: BorderRadius.circular(VaultRadii.pill),
           ),
           child: ConstrainedBox(
@@ -273,7 +273,7 @@ class QrTimeLeftPill extends StatelessWidget {
                   const SizedBox(width: 6),
                   Text(
                     text,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                       color: colorScheme.onSurface,
                       fontFeatures: const [FontFeature.tabularFigures()],
                       fontWeight: FontWeight.w500,
@@ -316,12 +316,9 @@ class ResponseQrPresentation extends StatelessWidget {
         key: const ValueKey('response-qr-card'),
         width: side,
         decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(24),
-        ),
-        foregroundDecoration: BoxDecoration(
-          border: Border.all(color: AppColors.lightRaised),
-          borderRadius: BorderRadius.circular(24),
+          color: AppColors.lightBase,
+          borderRadius: BorderRadius.circular(VaultRadii.cameraQr),
+          boxShadow: VaultDraftSurface.shadows,
         ),
         child: count > 1
             ? Stack(
@@ -388,9 +385,9 @@ class ResponseQrControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const foreground = AppColors.lightHeading;
-    final textStyle = Theme.of(context).textTheme.bodyMedium!.copyWith(
-      fontSize: 15,
-      height: 20 / 15,
+    final textStyle = Theme.of(context).textTheme.bodyLarge!.copyWith(
+      fontSize: 16,
+      height: 22 / 16,
       fontWeight: FontWeight.w500,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
@@ -505,8 +502,6 @@ class ResponseQrControls extends StatelessWidget {
         );
         final counter = Text(
           part,
-          maxLines: 1,
-          softWrap: false,
           style: textStyle.copyWith(color: foreground),
         );
         final actionWidth =
@@ -589,10 +584,10 @@ class _ResponseTimeLeft extends StatelessWidget {
               child: Text(
                 label,
                 textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                   color: color,
-                  fontSize: 13,
-                  height: 18 / 13,
+                  fontSize: 16,
+                  height: 22 / 16,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
