@@ -3256,6 +3256,25 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertTrue(controller.view.subviews.last?.accessibilityElementsHidden == true)
   }
 
+  func testMissingForegroundSceneRefusalDoesNotReportScreenCapture() {
+    let refused = expectation(description: "unattached PIN presentation reports the lifecycle refusal")
+    onMain {
+      let controller = IOSWalletPINViewController(purpose: .unlock) { result in
+        if case .failure(let failure) = result {
+          XCTAssertTrue(failure == .inactive || failure == .unavailable,
+                        "An unattached presentation must not diagnose screen capture: \(failure)")
+        } else {
+          XCTFail("An unattached presentation must fail closed")
+        }
+        refused.fulfill()
+      }
+      controller.loadViewIfNeeded()
+      XCTAssertNil(controller.view.window)
+      controller.viewDidAppear(false)
+    }
+    wait(for: [refused], timeout: 1)
+  }
+
   func testInitialCaptureRefusalNeverAttemptsWalletAndKeepsChannelCode() {
     let refused = expectation(description: "initial capture refusal is delivered once")
     onMain {
