@@ -474,7 +474,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                     primary()
                     chooseActualWalletStart(activity, "h1-public-restore")
                 } else {
-                    awaitCondition("h1-word-grid") { hasTitle("Write down your recovery words") }
+                    awaitCondition("h1-word-grid") { hasTitle("Seed Phrase") }
                     primary()
                     repeat(3) { question ->
                         step = "h1-native-backup-question-$question"

@@ -458,7 +458,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your recovery words"
+            "value": "Seed Phrase"
           }
         }
       }
@@ -540,13 +540,42 @@
         }
       }
     },
-    "native_recovery_confirm_body": {
-      "extractionState": "manual",
+    "native_recovery_confirm_heading": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use your written backup to confirm the three requested words."
+            "value": "Enter words"
+          }
+        }
+      }
+    },
+    "native_recovery_confirm_saved": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "to confirm you’ve saved your Seed Phrase"
+          }
+        }
+      }
+    },
+    "native_recovery_next_word": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next word — %@"
+          }
+        }
+      }
+    },
+    "native_recovery_seed_phrase_card": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seed Phrase"
           }
         }
       }
@@ -557,7 +586,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Confirm your backup"
+            "value": "Confirm backup"
           }
         }
       }
@@ -1184,7 +1213,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "I've written all 24 words"
+            "value": "Continue"
           }
         }
       }
@@ -1195,7 +1224,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Write down your recovery words"
+            "value": "Seed Phrase"
           }
         }
       }

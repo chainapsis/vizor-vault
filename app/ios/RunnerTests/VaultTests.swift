@@ -1446,9 +1446,12 @@ final class VaultTests: XCTestCase {
   }
   func testPolishRoundFourPhraseCopy() throws {
     for profile in NativePolishCapture.profiles {
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-        testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
-      onMain { coordinator.didBecomeActive() }; create(coordinator)
+      let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: FaultVaultSessions())
+      defer {
+        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      onMain { coordinator.didBecomeActive() }
       let shown = expectation(description: "public changed phrase screen shown")
       let done = expectation(description: "public changed phrase screen closed")
       var window: UIWindow!, previous: UIWindow?, phrase: IOSPhraseViewController!
@@ -5078,7 +5081,7 @@ final class VaultTests: XCTestCase {
       }
       controller.testScreenFocus = { target in
         focusCount += 1
-        XCTAssertEqual((target as? UILabel)?.text, "Your recovery words")
+        XCTAssertEqual((target as? UILabel)?.text, IOSNativeCopy.phraseTitle)
         focused.fulfill()
       }
       presenter.present(controller, animated: false)
@@ -5508,7 +5511,7 @@ final class VaultTests: XCTestCase {
         if suppressFocus { lateFocus.fulfill(); return }
         XCTAssertEqual(clock.now(), 220)
         let label = target as? UILabel
-        XCTAssertEqual(label?.text, "Your recovery words")
+        XCTAssertEqual(label?.text, IOSNativeCopy.phraseTitle)
         XCTAssertTrue(label?.accessibilityTraits.contains(.header) == true)
         XCTAssertNil(target.accessibilityValue, "Focus must not publish a recovery word")
         firstFocused.fulfill()
@@ -6630,17 +6633,19 @@ final class VaultTests: XCTestCase {
 
   func testBackupCheckRetriesOnSameDraftAndCorrectThirdConsumesOnce() {
     let native = IOSDirectRecoveryNative()
-    let (token, correct) = draft(verified: false)
-    var wrong = correct
-    let index = ((UInt16(wrong[0]) << 8 | UInt16(wrong[1])) + 1) % 2048
-    wrong[0] = UInt8(index >> 8); wrong[1] = UInt8(index & 255)
+    let (token, _) = draft(verified: false)
+    var (positions, correct) = currentBackupAnswers(token)
     for remaining in [UInt32(2), 1] {
+      var wrong = correct
+      let index = ((UInt16(wrong[0]) << 8 | UInt16(wrong[1])) + 1) % 2048
+      wrong[0] = UInt8(index >> 8); wrong[1] = UInt8(index & 255)
       let checked = wrong.withUnsafeBytes { native.checkConfirmation(token, answers: $0) }
       XCTAssertEqual(checked.status, 24)
       XCTAssertEqual(checked.attempts_remaining, remaining)
-      let words = vault_custody_words(token)
-      XCTAssertEqual(words.status, 0)
-      vault_mobile_free(words.response)
+      let (next, answers) = currentBackupAnswers(token)
+      XCTAssertTrue(Set(positions).isDisjoint(with: next))
+      positions = next
+      correct = answers
     }
     for _ in 0..<2 {
       let checked = correct.withUnsafeBytes { native.checkConfirmation(token, answers: $0) }
@@ -6664,12 +6669,12 @@ final class VaultTests: XCTestCase {
   func testBackupExhaustionAndStaleCleanupCannotAffectReplacement() {
     let native = IOSDirectRecoveryNative()
     let (token, correct) = draft(verified: false)
-    var wrong = correct
-    for offset in stride(from: 0, to: 6, by: 2) {
-      let index = ((UInt16(wrong[offset]) << 8 | UInt16(wrong[offset + 1])) + 1) % 2048
-      wrong[offset] = UInt8(index >> 8); wrong[offset + 1] = UInt8(index & 255)
-    }
     for (status, remaining) in [(UInt32(24), UInt32(2)), (24, 1), (25, 0)] {
+      var (_, wrong) = currentBackupAnswers(token)
+      for offset in stride(from: 0, to: 6, by: 2) {
+        let index = ((UInt16(wrong[offset]) << 8 | UInt16(wrong[offset + 1])) + 1) % 2048
+        wrong[offset] = UInt8(index >> 8); wrong[offset + 1] = UInt8(index & 255)
+      }
       let checked = wrong.withUnsafeBytes { native.checkConfirmation(token, answers: $0) }
       XCTAssertEqual(checked.status, status)
       XCTAssertEqual(checked.attempts_remaining, remaining)
@@ -6684,7 +6689,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(replacement.status, 0)
     defer { XCTAssertEqual(vault_custody_abort(replacement.lease), 0) }
     XCTAssertEqual(vault_custody_abort(token), 6)
-    let stale = wrong.withUnsafeBytes { native.checkConfirmation(token, answers: $0) }
+    let stale = correct.withUnsafeBytes { native.checkConfirmation(token, answers: $0) }
     XCTAssertEqual(stale.status, 6)
     let words = vault_custody_words(replacement.lease)
     defer { vault_mobile_free(words.response) }
@@ -10254,19 +10259,7 @@ final class VaultTests: XCTestCase {
   private func draft(verified: Bool = true) -> (VaultNativeToken, Data) {
     let draft = vault_custody_create()
     XCTAssertEqual(draft.status, 0)
-    let words = vault_custody_words(draft.lease)
-    defer { vault_mobile_free(words.response) }
-    XCTAssertEqual(words.status, 0)
-    XCTAssertEqual(words.response.len, 48)
-    let challenge = vault_custody_challenge(draft.lease)
-    defer { vault_mobile_free(challenge.response) }
-    XCTAssertEqual(challenge.status, 0)
-    XCTAssertEqual(challenge.response.len, 3)
-    let positions = UnsafeBufferPointer(start: challenge.response.data!, count: 3)
-    let wordBytes = UnsafeBufferPointer(start: words.response.data!, count: 48)
-    let answers = Data(positions.flatMap { position in
-      [wordBytes[Int(position) * 2], wordBytes[Int(position) * 2 + 1]]
-    })
+    let (_, answers) = currentBackupAnswers(draft.lease)
     if verified {
       let check = answers.withUnsafeBytes {
         vault_custody_check_confirmation(draft.lease, $0.baseAddress, $0.count)
@@ -10275,6 +10268,23 @@ final class VaultTests: XCTestCase {
       XCTAssertLessThanOrEqual(check.attempts_remaining, 2)
     }
     return (draft.lease, answers)
+  }
+
+  private func currentBackupAnswers(_ token: VaultNativeToken) -> ([UInt8], Data) {
+    let words = vault_custody_words(token)
+    defer { vault_mobile_free(words.response) }
+    XCTAssertEqual(words.status, 0)
+    XCTAssertEqual(words.response.len, 48)
+    let challenge = vault_custody_challenge(token)
+    defer { vault_mobile_free(challenge.response) }
+    XCTAssertEqual(challenge.status, 0)
+    XCTAssertEqual(challenge.response.len, 3)
+    let positions = UnsafeBufferPointer(start: challenge.response.data!, count: 3)
+    let wordBytes = UnsafeBufferPointer(start: words.response.data!, count: 48)
+    let answers = Data(positions.flatMap { position in
+      [wordBytes[Int(position) * 2], wordBytes[Int(position) * 2 + 1]]
+    })
+    return (Array(positions), answers)
   }
 
   private func fixture(_ name: String, _ ext: String) -> Data {

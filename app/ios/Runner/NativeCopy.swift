@@ -148,8 +148,11 @@ enum IOSNativeCopy {
   }
   static var saveWallet: String { text("native_recovery_save_wallet") }
   static var confirmBackup: String { text("native_recovery_confirm_title") }
-  static var confirmBackupDetail: String {
-    text("native_recovery_confirm_body")
+  static var confirmBackupHeading: String { text("native_recovery_confirm_heading") }
+  static var confirmBackupSaved: String { text("native_recovery_confirm_saved") }
+  static var seedPhraseCard: String { text("native_recovery_seed_phrase_card") }
+  static func nextWord(_ position: Int) -> String {
+    format("native_recovery_next_word", String(format: "%02d", position))
   }
   static var typeAWord: String { text("native_recovery_type_word") }
   static var keepCurrentWord: String { text("native_recovery_keep_current_word") }

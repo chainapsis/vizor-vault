@@ -3849,7 +3849,7 @@ final class AppFlowUITests: XCTestCase {
     )
     authenticate("Deny")
     wait("Phrase viewing cancelled.")
-    XCTAssertFalse(element("Your recovery words").exists)
+    XCTAssertFalse(element("Seed Phrase").exists)
     tap(identifier: "vault.phrase.close")
     waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
     tap(identifier: "vault.action.back")
@@ -3918,7 +3918,7 @@ final class AppFlowUITests: XCTestCase {
     recordDesignScreen("vault-recovery-consent.png")
     slideToApprove(identifier: "vault.phrase.approve")
     authenticate("Allow")
-    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your recovery words")
+    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Seed Phrase")
     _ = readNativeWordGrid(
       identifierNamespace: "vault.native.phrase.word",
       expectedPublic: true
@@ -3928,7 +3928,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(element(identifier: "vault.native.phrase.done").isHittable && element(identifier: "vault.native.phrase.done").isEnabled)
     tap(identifier: "vault.native.phrase.done")
     wait("Recovery words hidden.")
-    XCTAssertFalse(element("Your recovery words").exists)
+    XCTAssertFalse(element("Seed Phrase").exists)
     recordDesignScreen("vault-recovery-hidden.png")
     tap(identifier: "vault.phrase.close")
     reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View recovery words")
@@ -3955,7 +3955,7 @@ final class AppFlowUITests: XCTestCase {
     if backgrounded {
       app.activate()
       let cancelled = element("Phrase viewing cancelled.").waitForExistence(timeout: 10)
-      if cancelled && !element("Your recovery words").exists {
+      if cancelled && !element("Seed Phrase").exists {
         XCTFail("Public fixture validation failed; native viewing was concealed and cancelled")
         return
       }
@@ -3988,7 +3988,7 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.phrase.entry")
     slideToApprove(identifier: "vault.phrase.approve")
     authenticate("Allow")
-    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your recovery words")
+    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Seed Phrase")
     tap(identifier: "vault.native.phrase.close")
     wait("Recovery words hidden.")
     tap(identifier: "vault.phrase.close")
@@ -4410,7 +4410,7 @@ final class AppFlowUITests: XCTestCase {
     wait("Phrase viewing cancelled.")
     var pageCounts: [Int] = []
     slideToApprove(identifier: "vault.phrase.approve"); authenticate("Allow")
-    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your recovery words")
+    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Seed Phrase")
     let words = readNativeWordGrid(
       identifierNamespace: "vault.native.phrase.word",
       expectedPublic: true
@@ -4421,17 +4421,17 @@ final class AppFlowUITests: XCTestCase {
     screenshot.name = "app-phrase-view.png"; screenshot.lifetime = .keepAlways; add(screenshot)
     tap(identifier: "vault.native.phrase.done")
     wait("Recovery words hidden.")
-    XCTAssertFalse(element("Your recovery words").exists)
+    XCTAssertFalse(element("Seed Phrase").exists)
     slideToApprove(identifier: "vault.phrase.approve"); authenticate("Allow")
-    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your recovery words"); tap(identifier: "vault.native.phrase.close")
+    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Seed Phrase"); tap(identifier: "vault.native.phrase.close")
     wait("Recovery words hidden.")
     slideToApprove(identifier: "vault.phrase.approve"); authenticate("Allow")
-    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your recovery words")
+    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Seed Phrase")
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
     app.activate()
     wait("Phrase viewing cancelled.")
-    XCTAssertFalse(element("Your recovery words").exists)
+    XCTAssertFalse(element("Seed Phrase").exists)
     let phraseCases = try JSONSerialization.data(withJSONObject: ["syntheticOnly": true,
       "cases": ["denied", "allWords", "hide", "background"], "wordCounts": pageCounts], options: [.sortedKeys])
     let record = XCTAttachment(data: phraseCases, uniformTypeIdentifier: "public.json")
@@ -4456,7 +4456,7 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.phrase.entry"); slideToApprove(identifier: "vault.phrase.approve")
     authenticate("Return corrupt fixture")
     wait("Your wallet data didn't pass its check")
-    XCTAssertFalse(element("Your recovery words").exists)
+    XCTAssertFalse(element("Seed Phrase").exists)
     XCTAssertFalse(element("Check again").exists)
     XCTAssertFalse(element("New Vault").exists)
     XCTAssertFalse(element("Import Vault").exists)
@@ -4536,7 +4536,7 @@ final class AppFlowUITests: XCTestCase {
     }
     flowMotionEvent("native-create-action-start")
     tap(identifier: "vault.setup.create")
-    wait("Write down your recovery words")
+    wait("Seed Phrase")
     XCTAssertEqual(
       readNativeWordGrid(expectedPublic: true),
       [String](repeating: "abandon", count: 23) + ["art"])
@@ -4544,7 +4544,7 @@ final class AppFlowUITests: XCTestCase {
     flowMotionEvent("backup-written-action-start")
     tap(identifier: "vault.native.recovery.backup_written")
     for _ in 0..<3 {
-      let prompt = app.staticTexts.matching(
+      let prompt = app.descendants(matching: .any).matching(
         NSPredicate(format: "label MATCHES %@", "^Enter word [0-9]+$"))
         .firstMatch
       XCTAssertTrue(prompt.waitForExistence(timeout: 10))
@@ -4739,7 +4739,7 @@ final class AppFlowUITests: XCTestCase {
       return
     }
     enterSelectedWalletPIN(expectedPrompt: 1)
-    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your recovery words")
+    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Seed Phrase")
     XCTAssertEqual(
       readNativeWordGrid(identifierNamespace: "vault.native.phrase.word", expectedPublic: true),
       [String](repeating: "abandon", count: 23) + ["art"])
@@ -4844,7 +4844,7 @@ final class AppFlowUITests: XCTestCase {
     wait("This phone can be a vault")
     flowMotionEvent("addition-native-create-start")
     tap(identifier: "vault.setup.create")
-    wait("Write down your recovery words")
+    wait("Seed Phrase")
     flowMotionEvent("addition-native-create-ready")
     tap(identifier: "vault.native.recovery.cancel")
     wait("Enter passcode")
@@ -5057,14 +5057,14 @@ final class AppFlowUITests: XCTestCase {
     )
     var pages: [Int] = []
     var generatedWords = [String](repeating: "", count: 24)
-    wait("Write down your recovery words")
+    wait("Seed Phrase")
     generatedWords = readNativeWordGrid()
     pages.append(generatedWords.count)
     XCTAssertEqual(app.textFields.count, 0); XCTAssertEqual(app.textViews.count, 0)
     tap(identifier: "vault.native.recovery.backup_written")
     var challenges: [Int] = []
     for _ in 0..<3 {
-      let challenge = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^Enter word [0-9]+$")).firstMatch
+      let challenge = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "^Enter word [0-9]+$")).firstMatch
       XCTAssertTrue(challenge.waitForExistence(timeout: 10))
       let position = try XCTUnwrap(Int(challenge.label.replacingOccurrences(of: "Enter word ", with: "")))
       XCTAssertTrue((1...24).contains(position))
@@ -5077,7 +5077,7 @@ final class AppFlowUITests: XCTestCase {
     wait("Set a passcode"); enterFlowMotionPIN("123456")
     wait("Enter it again"); enterFlowMotionPIN("123456")
     waitForLockedHome()
-    XCTAssertFalse(element("Write down your recovery words").exists)
+    XCTAssertFalse(element("Seed Phrase").exists)
     let createdQrFrames = captureCreationModeAccount("created")
 
     app.terminate()
@@ -5142,13 +5142,13 @@ final class AppFlowUITests: XCTestCase {
 
     var walletPages: [Int] = []
     var diceWalletWords = [String](repeating: "", count: 24)
-    wait("Write down your recovery words")
+    wait("Seed Phrase")
     diceWalletWords = readNativeWordGrid()
     walletPages.append(diceWalletWords.count)
     tap(identifier: "vault.native.recovery.backup_written")
     var challenges: [Int] = []
     for _ in 0..<3 {
-      let challenge = app.staticTexts.matching(
+      let challenge = app.descendants(matching: .any).matching(
         NSPredicate(format: "label MATCHES %@", "^Enter word [0-9]+$"))
         .firstMatch
       XCTAssertTrue(challenge.waitForExistence(timeout: 10))

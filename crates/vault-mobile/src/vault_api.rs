@@ -1172,23 +1172,30 @@ mod tests {
             Some(VaultNativeStatus::BindingMismatch)
         );
         let words = packet_words(&owner.words(token, now).unwrap());
-        let positions = owner.challenge(token, now).unwrap();
+        let mut positions = owner.challenge(token, now).unwrap();
+        for remaining in [2, 1] {
+            let mut wrong = Zeroizing::new(
+                positions
+                    .iter()
+                    .map(|p| words[*p as usize])
+                    .collect::<Vec<_>>(),
+            );
+            wrong[0] = (wrong[0] + 1) % 2048;
+            let result = owner.check_confirmation(token, &wrong, now).unwrap();
+            assert_eq!(result.status, VaultNativeStatus::BackupMismatch);
+            assert_eq!(result.attempts_remaining, remaining);
+            let next = owner.challenge(token, now).unwrap();
+            assert!(next.iter().all(|position| !positions.contains(position)));
+            positions = next;
+            assert_eq!(packet_words(&owner.words(token, now).unwrap()), words);
+            assert!(owner.confirming.is_none());
+        }
         let correct = Zeroizing::new(
             positions
                 .iter()
                 .map(|p| words[*p as usize])
                 .collect::<Vec<_>>(),
         );
-        let mut wrong = Zeroizing::new(correct.to_vec());
-        wrong[0] = (wrong[0] + 1) % 2048;
-        for remaining in [2, 1] {
-            let result = owner.check_confirmation(token, &wrong, now).unwrap();
-            assert_eq!(result.status, VaultNativeStatus::BackupMismatch);
-            assert_eq!(result.attempts_remaining, remaining);
-            assert_eq!(*owner.challenge(token, now).unwrap(), *positions);
-            assert_eq!(packet_words(&owner.words(token, now).unwrap()), words);
-            assert!(owner.confirming.is_none());
-        }
         for _ in 0..2 {
             let result = owner.check_confirmation(token, &correct, now).unwrap();
             assert_eq!(result.status, VaultNativeStatus::Ok);
@@ -1220,6 +1227,10 @@ mod tests {
             VaultNativeStatus::BackupMismatch,
             VaultNativeStatus::BackupExhausted,
         ] {
+            let current = owner.challenge(token, now).unwrap();
+            for (answer, position) in wrong.iter_mut().zip(current.iter()) {
+                *answer = (words[*position as usize] + 1) % 2048;
+            }
             assert_eq!(
                 owner.check_confirmation(token, &wrong, now).unwrap().status,
                 status

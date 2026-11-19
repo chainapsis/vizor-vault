@@ -246,7 +246,7 @@ internal class FlowMotionReviewCapture(private val test: Instrumentation, privat
         transition("prepare-readiness", { tap("vault.setup.check_protection") }, {
             waitFor("enabled readiness create") { node("vault.setup.create")?.isEnabled == true }
         })
-        transition("create-words", { tap("vault.setup.create") }, { waitNative("Write down your recovery words") })
+        transition("create-words", { tap("vault.setup.create") }, { waitNative("Seed Phrase") })
         Thread.sleep(650)
         transition("words-confirm", { nativeTap(R.id.vault_native_recovery_primary) }, { waitNative("Enter word 1") })
         val packet = DirectRecoveryNative { false }.dictionary()
@@ -344,7 +344,7 @@ internal class FlowMotionReviewCapture(private val test: Instrumentation, privat
                     settings();scrollTo("vault.phrase.entry")
                     transition("phrase-consent", { tap("vault.phrase.entry") }, { waitRole("vault.phrase.approve") })
                     transition("phrase-pin", { slide("vault.phrase.approve") }, { waitNative("Enter this wallet’s passcode") })
-                    transition("phrase-words", { enterPIN() }, { waitNative("Your recovery words") })
+                    transition("phrase-words", { enterPIN() }, { waitNative("Seed Phrase") })
                     Thread.sleep(600)
                     transition("phrase-close", { nativeTap(R.id.vault_native_phrase_done) }, { waitRole("vault.settings.lock_wallet") })
                 }

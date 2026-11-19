@@ -154,8 +154,8 @@ class CreationModeInstrumentation : Instrumentation() {
         awaitOverlay(owned)
 
         stage = "unfunded generated word grid"
-        awaitNativeText(owned, R.id.vault_native_recovery_title, "Write down your recovery words")
-        assertNativeFocusTarget(owned, R.id.vault_native_recovery_title, "Write down your recovery words")
+        awaitNativeText(owned, R.id.vault_native_recovery_title, "Seed Phrase")
+        assertNativeFocusTarget(owned, R.id.vault_native_recovery_title, "Seed Phrase")
         mainValue {
             val cells = descendants(owned.window.decorView).filterIsInstance<NativeSecretWordCell>().toList()
             check(cells.size == 24)

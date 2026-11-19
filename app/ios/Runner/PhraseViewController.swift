@@ -88,7 +88,7 @@ final class IOSPhraseViewController: UIViewController {
       column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
       column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
       column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 16),
-      column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -32),
+      column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -16),
       column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32),
     ])
     shield.backgroundColor = IOSRecoveryStyle.ground
@@ -337,16 +337,16 @@ final class IOSPhraseViewController: UIViewController {
     guard displayIsSafe() else { failPresentation(phase: "phrase-render"); return }
     guard let words, words.wordIndex(at: 0) != nil else { finish(.failure(.cancelled)); return }
     clearColumn()
-    let header = IOSSecretWordHeader(title: IOSNativeCopy.phraseTitle, closeLabel: IOSNativeCopy.hideRecoveryWords) { [weak self] in
+    let header = IOSRecoveryTitleBar(title: IOSNativeCopy.phraseTitle, actionLabel: IOSNativeCopy.hideRecoveryWords, leading: false) { [weak self] in
       self?.finish(.success(()))
     }
-    header.closeButton.accessibilityIdentifier = IOSNativeAccessibilityID.phraseClose
+    header.control.accessibilityIdentifier = IOSNativeAccessibilityID.phraseClose
     self.header.addArrangedSubview(header)
     let heading = header.titleLabel
     heading.accessibilityIdentifier = IOSNativeAccessibilityID.phraseScreen
     column.addArrangedSubview(IOSNativeNoticeRow(text: IOSNativeCopy.phraseWarning,
-      icon: .warning))
-    column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { IOSPhraseWordView(words, dictionary, $0) }))
+      icon: .warning, ink: IOSRecoveryStyle.warning, large: true))
+    column.addArrangedSubview(IOSSeedPhraseCard(title: IOSNativeCopy.seedPhraseCard, cells: (0..<24).map { IOSPhraseWordView(words, dictionary, $0) }))
     let done = button(IOSNativeCopy.doneViewing, filled: true) { self.finish(.success(())) }
     dock.addArrangedSubview(done)
     done.accessibilityIdentifier = IOSNativeAccessibilityID.phraseDone
@@ -441,14 +441,14 @@ final class IOSPhraseViewController: UIViewController {
   }
   private func button(_ title: String, filled: Bool, action: @escaping () -> Void) -> UIButton {
     let button = IOSRecoveryButton(title: title, filled: filled)
-    button.heightAnchor.constraint(greaterThanOrEqualToConstant: filled ? 56 : 48).isActive = true
+    button.heightAnchor.constraint(greaterThanOrEqualToConstant: filled ? 50 : 48).isActive = true
     button.addAction(UIAction { [weak self] _ in if self?.closed == false { action() } }, for: .touchUpInside)
     return button
   }
 }
 private final class IOSPhraseWordView: IOSSecretWordCell {
   init(_ words: IOSPhraseWords, _ dictionary: [String], _ position: Int) {
-    super.init(position: position, label: IOSNativeCopy.recoveryWord(position + 1), readWord: {
+    super.init(position: position, label: IOSNativeCopy.recoveryWord(position + 1), inPhraseCard: true, readWord: {
       guard let index = words.wordIndex(at: position) else { return nil }; return dictionary[index]
     })
     accessibilityIdentifier = IOSNativeAccessibilityID.phraseWord(position + 1)

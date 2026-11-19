@@ -76,6 +76,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var polishNativeCorrections = false
     private var polishNativeCoverOnly = false
     private var polishCaptureIds: Set<String>? = null
+    private var polishFg13 = false
     private var polishChangedWords = false
     private var polishAppearance: AppAppearance.Theme? = null
     private var retirementAuthPath = false
@@ -152,6 +153,8 @@ class RecoveryInstrumentation : Instrumentation() {
             polishNativeCoverOnly = arguments.getString("polishNativeFollowup") == "cover"
             polishNativeFollowup = arguments.getString("polishNativeFollowup") == "true" || polishNativeCorrections || polishNativeCoverOnly || polishReleased2075
             polishCaptureIds = arguments.getString("polishCaptureIds")?.split(',')?.toSet()
+            polishFg13 = arguments.getString("polishFg13") == "true"
+            check(!polishFg13 || (polishReleased2075 && polishNativeFollowup))
             check(polishCaptureIds == null || polishNativeFollowup)
             check(!polishNativeFollowup || (!polishCredential && !polishNativeEntryOnly && !arguments.containsKey("polishAppearance")))
             check(!polishNativeEntryOnly || !polishCredential)
@@ -1870,7 +1873,7 @@ class RecoveryInstrumentation : Instrumentation() {
         revealControl(R.id.vault_native_recovery_dice_finish, 0, "Mix and show wallet backup")
         click(activity, R.id.vault_native_recovery_dice_finish)
         stage = "public dice result enters ordinary backup flow"
-        await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down your recovery words" } }
+        await { descendants(activity.window.decorView).any { it is TextView && it.text == "Seed Phrase" } }
         capture(activity, report, "diceFinalBackupPng")
         click(activity, R.id.vault_native_recovery_close)
         await { activity.recoveryResult != null }
@@ -6441,7 +6444,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             check(recoveryButton(
                 R.id.vault_native_recovery_primary,
-                "I've written all 24 words",
+                "Continue",
             ).performClick())
             val input = recoveryWordInput(checkNotNull(recovery()))
             input.setText("aban")
@@ -6577,7 +6580,7 @@ class RecoveryInstrumentation : Instrumentation() {
             val title = descendants(overlay).filterIsInstance<TextView>().single {
                 it.id == R.id.vault_native_phrase_title
             }
-            check(title.text.toString() == "Your recovery words")
+            check(title.text.toString() == "Seed Phrase")
             check(title.isAccessibilityHeading)
             val cells = descendants(overlay).filterIsInstance<NativeSecretWordCell>().toList()
             check(cells.size == 24)
@@ -6663,7 +6666,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 val title = descendants(overlay).filterIsInstance<TextView>().single {
                     it.id == R.id.vault_native_phrase_title
                 }
-                check(title.text.toString() == "Your recovery words")
+                check(title.text.toString() == "Seed Phrase")
                 check(title.isAccessibilityHeading)
                 val cells = descendants(overlay).filterIsInstance<NativeSecretWordCell>().toList()
                 check(cells.size == 24)
@@ -7578,7 +7581,10 @@ class RecoveryInstrumentation : Instrumentation() {
                 descendants(view).filterIsInstance<TextView>().filter { it.isAccessibilityHeading }.forEach { title ->
                     check(title.autoSizeTextType == TextView.AUTO_SIZE_TEXT_TYPE_NONE)
                     val layout = title.layout
-                    if (layout != null) repeat(layout.lineCount) { line -> check(layout.getEllipsisCount(line) == 0) }
+                    if (title.parent is NativeRecoveryTitleBar) {
+                        check(title.maxLines == 1 && title.ellipsize == android.text.TextUtils.TruncateAt.END)
+                        check(title.contentDescription == title.text)
+                    } else if (layout != null) repeat(layout.lineCount) { line -> check(layout.getEllipsisCount(line) == 0) }
                     val location = IntArray(2).also(title::getLocationInWindow)
                     headers.put(JSONObject().put("title", title.text.toString())
                         .put("window_x_px", location[0]).put("window_y_px", location[1])
@@ -7634,11 +7640,21 @@ class RecoveryInstrumentation : Instrumentation() {
                     // packet before any generated word can reach a screenshot.
                     override fun words(token: ByteArray) = ByteArray(52).also { it[51] = 102 }
                     private var checks = 0
+                    override fun challenge(token: ByteArray): ByteArray {
+                        if (!polishFg13) return direct.challenge(token)
+                        return if (checks == 0) byteArrayOf(0, 0, 0, 0, 4, 15, 5)
+                        else byteArrayOf(0, 0, 0, 0, 12, 17, 14)
+                    }
                     override fun checkConfirmation(token: ByteArray, answers: ByteArray): Long {
                         if (authenticationLockedCapture) {
                             // Public visual fixture only; no Rust confirmation acceptance evidence.
                             check(answers.size == 6)
                             return 0L
+                        }
+                        if (polishFg13) {
+                            check(answers.size == 6 && checks == 0)
+                            checks++
+                            return (24L shl 32) or 2L
                         }
                         if (backupFailureCapture == null) return direct.checkConfirmation(token, answers)
                         // Display-only public fixture, not a cryptographic check PASS.
@@ -7662,9 +7678,25 @@ class RecoveryInstrumentation : Instrumentation() {
             record("create-words")
             click(activity, R.id.vault_native_recovery_primary)
             await { recovery() != null && descendants(recovery()!!).filterIsInstance<TextView>()
-                .any { it.text.toString().startsWith("Enter word ") } }
+                .any { it is EditText && it.createAccessibilityNodeInfo().contentDescription?.startsWith("Enter word ") == true } }
             record("create-confirm")
-            if (polishChangedWords || polishNativeFollowup) {
+            if (polishFg13) {
+                val input = recoveryWordInput(checkNotNull(recovery()))
+                mainNow { input.setText("aban") }
+                record("create-confirm-one-match")
+                click(activity, R.id.vault_native_recovery_primary)
+                record("create-confirm-partial")
+                enterWord(activity, "abandon")
+                mainNow { input.setText("abandon") }
+                record("create-confirm-last-word")
+                enterWord(activity, "abandon")
+                record("create-confirm-done")
+                click(activity, R.id.vault_native_recovery_primary)
+                check(descendants(checkNotNull(recovery())).filterIsInstance<TextView>().any {
+                    it.text.toString() == activity.getString(R.string.native_recovery_confirmation_mismatch)
+                })
+                record("create-confirm-mismatch")
+            } else if (polishChangedWords || polishNativeFollowup) {
                 if (polishNativeFollowup) {
                     enterWord(activity, "abandon")
                     record("create-confirm-partial")
@@ -7676,7 +7708,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     check(!recoveryWordInput(recovery()!!).isEnabled)
                     check(recoveryWordInput(recovery()!!).visibility == View.GONE)
                     check(descendants(recovery()!!).filterIsInstance<android.widget.HorizontalScrollView>()
-                        .single().visibility == View.GONE)
+                        .single().visibility == View.VISIBLE)
                     check(descendants(recovery()!!).filterIsInstance<TextView>().none { it.text == "Backup confirmed" })
                     val session = AndroidRecoveryOverlay::class.java.getDeclaredField("session")
                         .apply { isAccessible = true }.get(recovery()!!) as AndroidRecoverySession
@@ -7850,7 +7882,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
             }
             closeRecovery()
-            awaitFlutter("Vault setup cancelled.")
+            if (!polishFg13) awaitFlutter("Vault setup cancelled.")
             awaitFlutterActions(FlutterControlId.SETUP_CREATE)
             if (polishChangedWords || polishNativeFollowup) {
                 mainNow { activity.recoveryNativeOverride = PublicDiceRecoveryNative(); activity.beginCreateDice() }
@@ -7884,6 +7916,13 @@ class RecoveryInstrumentation : Instrumentation() {
             }
         }
         mainNow { activity.recoveryNativeOverride = null; activity.recoveryResult = null }
+        if (polishFg13) {
+            java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
+            report.putString("polishCatalogDirectory", directory.absolutePath)
+            report.putBoolean("publicFixtureOnly", true)
+            finish(Activity.RESULT_OK, report)
+            return
+        }
         if (creationFromFlutter) launchFlutterRestorationFromPreparation(activity)
         else verifyAppNavigation(activity)
         await { recovery() != null }

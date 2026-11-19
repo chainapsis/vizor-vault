@@ -35,6 +35,10 @@ internal class NativeVizorStyle(context: Context) {
     val plum = Color.parseColor(if (dark) "#C48AD4" else "#772E89")
     val onPlum = if (dark) ground else Color.parseColor("#F7F7F7")
     val warning = Color.parseColor(if (dark) "#D7B481" else "#825B29")
+    val error = Color.parseColor(if (dark) "#ED9FA7" else "#963E49")
+    val phraseCard = Color.parseColor("#2E3232")
+    val phraseWord = Color.WHITE
+    val phraseNumber = Color.argb(153, 255, 255, 255)
     val title: Typeface by lazy(LazyThreadSafetyMode.NONE) {
         Typeface.createFromAsset(context.assets, "flutter_assets/assets/fonts/YoungSerif-Regular.ttf")
     }
@@ -82,6 +86,100 @@ internal class NativeVizorHeader(context: Context, title: View?, close: View) : 
                 Gravity.CENTER).apply { marginStart = dp(44); marginEnd = dp(44) })
         }
         addView(close, LayoutParams(dp(44), dp(44), Gravity.END or Gravity.CENTER_VERTICAL))
+    }
+}
+
+/** The shared recovery task bar keeps equal clearances around the title. */
+internal class NativeRecoveryTitleBar(
+    context: Context,
+    value: String,
+    control: View,
+    leading: Boolean,
+) : FrameLayout(context) {
+    val title = NativeVizorText(context, 18f, 26f).apply {
+        text = value
+        contentDescription = value
+        typeface = Typeface.createFromAsset(context.assets, "flutter_assets/assets/fonts/Geist-SemiBold.ttf")
+        setTextColor(NativeVizorStyle(context).heading)
+        letterSpacing = -0.24f / 18f
+        gravity = Gravity.CENTER
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        isAccessibilityHeading = true
+        isSaveEnabled = false
+    }
+
+    init {
+        fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+        isSaveEnabled = false
+        minimumHeight = dp(74)
+        addView(title, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
+            marginStart = dp(56)
+            marginEnd = dp(56)
+            topMargin = dp(12)
+            bottomMargin = dp(12)
+        })
+        val edge = if (leading) Gravity.START else Gravity.END
+        addView(control, LayoutParams(dp(48), dp(50), edge or Gravity.CENTER_VERTICAL).apply {
+            marginStart = dp(12)
+            marginEnd = dp(12)
+        })
+    }
+}
+
+internal fun nativeRecoveryNotice(context: Context, value: String, icon: NativeVizorGlyph, ink: Int): View {
+    fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()
+    return android.widget.LinearLayout(context).apply {
+        orientation = android.widget.LinearLayout.HORIZONTAL
+        addView(nativeVizorGlyph(context, icon, ink),
+            android.widget.LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(8) })
+        addView(NativeVizorText(context, 16f, 24f).apply {
+            text = value
+            typeface = Typeface.createFromAsset(context.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
+            setTextColor(ink)
+            isSaveEnabled = false
+        }, android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    }
+}
+
+internal class NativeRecoveryPositionChips(context: Context) : android.widget.LinearLayout(context) {
+    private val style = NativeVizorStyle(context)
+    private val face = Typeface.createFromAsset(context.assets, "flutter_assets/assets/fonts/Geist-SemiBold.ttf")
+    init {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER
+        isSaveEnabled = false
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    }
+
+    fun update(positions: List<Int>, current: Int) {
+        removeAllViews()
+        fun dp(value: Float) = kotlin.math.round(value * resources.displayMetrics.density).toInt()
+        positions.forEachIndexed { slot, position ->
+            addView(NativeVizorText(context, 17f, 24f).apply {
+                text = (position + 1).toString().padStart(2, '0')
+                typeface = face
+                gravity = Gravity.CENTER
+                minWidth = dp(64f)
+                minHeight = dp(30f)
+                setTextColor(when {
+                    slot == current -> style.onControl
+                    slot < current -> style.secondary
+                    else -> style.heading
+                })
+                background = GradientDrawable().apply {
+                    setColor(when {
+                        slot == current -> style.control
+                        slot < current -> style.raised
+                        else -> style.ground
+                    })
+                    cornerRadius = dp(8f).toFloat()
+                    if (slot > current) setStroke(dp(1.5f), style.control)
+                }
+            }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                if (slot > 0) marginStart = dp(4f)
+            })
+        }
     }
 }
 
