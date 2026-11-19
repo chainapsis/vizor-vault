@@ -21,7 +21,6 @@ import 'screen_copy.dart';
 /// Models retain validation, wire values, and diagnostic codes. This catalog
 /// turns their typed presentation state into text at the UI boundary.
 abstract final class ModelCopy {
-  // DRAFT: supplied for review on 2026-11-19; user copy approval is pending.
   static const passcodeScreenCaptureActive =
       "The passcode pad didn't open because screen recording or mirroring is active. Turn it off, then try again.";
 

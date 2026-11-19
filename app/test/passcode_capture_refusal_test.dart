@@ -18,7 +18,6 @@ import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 
-// Draft supplied in the assignment; approval remains a release prerequisite.
 const _captureMessage =
     "The passcode pad didn't open because screen recording or mirroring is active. Turn it off, then try again.";
 
@@ -211,7 +210,7 @@ void main() {
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,
-            scenario: 'passcode-capture-refusal-draft',
+            scenario: 'passcode-capture-refusal',
             viewport: viewport,
             primaryControls: const ['Check again'],
           );
