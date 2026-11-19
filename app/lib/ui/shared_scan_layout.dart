@@ -717,29 +717,53 @@ class _PermissionCard extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  const SizedBox(width: 44),
-                  Expanded(
-                    child: Semantics(
-                      header: true,
-                      child: Text(
-                        title,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontFamily: VaultType.brandFamily,
-                          fontSize: 24,
-                          height: 28 / 24,
-                          color: colors.onSurface,
-                        ),
-                      ),
+              LayoutBuilder(
+                builder: (context, bounds) {
+                  final style = TextStyle(
+                    fontFamily: VaultType.brandFamily,
+                    fontSize: 24,
+                    height: 28 / 24,
+                    color: colors.onSurface,
+                  );
+                  final heading = Semantics(
+                    header: true,
+                    child: Text(
+                      title,
+                      textAlign: TextAlign.center,
+                      style: style,
                     ),
-                  ),
-                  close,
-                ],
+                  );
+                  final fit = balancedTitleLayout(
+                    title: title,
+                    style: style,
+                    scaler: MediaQuery.textScalerOf(context),
+                    direction: Directionality.of(context),
+                    maxWidth: bounds.maxWidth - 88,
+                  );
+                  if (fit.style.fontSize != style.fontSize) {
+                    return Column(
+                      children: [
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: close,
+                        ),
+                        heading,
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      const SizedBox(width: 44),
+                      Expanded(child: heading),
+                      close,
+                    ],
+                  );
+                },
               ),
               Flexible(
                 child: ScrollAffordance(
+                  expand: false,
+                  fadeColor: colors.surface,
                   builder: (scroll) => SingleChildScrollView(
                     controller: scroll,
                     child: ConstrainedBox(

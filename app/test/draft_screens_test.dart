@@ -8,7 +8,7 @@ import 'package:vault/ui/home_presentation.dart';
 import 'package:vault/ui/shared_scan_layout.dart';
 import 'package:vault/ui/vault_icon.dart';
 import 'package:vault/ui/welcome_screen.dart';
-import 'package:vault/ui/task_components.dart';
+import 'package:vault/ui/scroll_affordance.dart';
 
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
@@ -76,6 +76,7 @@ void main() {
       greaterThanOrEqualTo(48),
     );
     expect(find.text('Camera access needed'), findsOneWidget);
+    expect(t.getSize(find.byType(ScrollAffordance)).height, 276);
   });
 
   testWidgets('large Home tiles stack without splitting control words', (

@@ -281,7 +281,9 @@ completion timing, cancellation and approved status copy remain unchanged.
   pulse maps its thickness to6→8→6 without changing completion timing. Scaled
   text increases the card's content height and scrolls. After a camera denial or
   access failure, every scan path shows the same themed base-surface card.
-  The 24/28 serif title and X stay pinned. Its scrollable body groups the
+  The 24/28 serif title and X stay pinned. At large text the X can sit above
+  the centered title to preserve the full type size and intact words. Its
+  scrollable body groups the
   camera-off mark, cause, and outlined actions. The request path retains its
   support details and its labeled close action at the bottom.
 - Switching to and from the scan presentation is instant. Reparent the same
