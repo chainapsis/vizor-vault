@@ -529,6 +529,11 @@ final class NativeBridge {
       }
     },
     selectedStateChanged: { [unowned self] value in
+      #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+      if IOSFirstScanProbe.enabled, let revision = value["revision"] as? Int64 {
+        IOSFirstScanProbe.record("selectedScanStateChanged", ["revision": revision])
+      }
+      #endif
       self.channel?.invokeMethod("selectedScanStateChanged", arguments: value)
     },
     event: { [unowned self] value in
@@ -1919,6 +1924,9 @@ final class NativeBridge {
       store.applyToWindows()
       result(["version": 1, "theme": store.read().rawValue])
     case "startUnifiedScan":
+      #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+      IOSFirstScanProbe.record("unifiedStartRequested", ["phase": "starting"])
+      #endif
       guard let request = IOSUnifiedScanCommand.parse(
         method: call.method, arguments: call.arguments), let purpose = request.purpose else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid unified scan.")); return
@@ -1939,11 +1947,18 @@ final class NativeBridge {
         result(Self.flutterError(code: code, message: "Private camera is unavailable now.")); return
       }
       switch unifiedScans.start(id: request.id, purpose: purpose) {
-      case .success(let value): result(value)
+      case .success(let value):
+        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+        IOSFirstScanProbe.record("unifiedStartReturned", ["phase": "scanning"])
+        #endif
+        result(value)
       case .failure(let failure):
         result(Self.flutterError(code: failure.channelCode, message: "Unified scan did not start."))
       }
     case "adoptUnifiedScan":
+      #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+      IOSFirstScanProbe.record("unifiedAdoptRequested", ["phase": "adopting"])
+      #endif
       guard let request = IOSUnifiedScanCommand.parse(
         method: call.method, arguments: call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid unified scan acknowledgement.")); return
@@ -1965,8 +1980,15 @@ final class NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid selected scan observation.")); return
       }
       if request.method == .read {
-        result(unifiedScans.readSelected(request))
+        let value = unifiedScans.readSelected(request)
+        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+        IOSFirstScanProbe.recordSelectedReply("selectedScanRead", value)
+        #endif
+        result(value)
       } else if let value = unifiedScans.consumeSelected(request) {
+        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+        IOSFirstScanProbe.recordSelectedReply("selectedScanConsumed", value)
+        #endif
         result(value)
       } else {
         result(Self.flutterError(code: "vault_cancelled", message: "Selected scan is no longer current."))

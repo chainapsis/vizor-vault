@@ -710,6 +710,59 @@ final class AppFlowUITests: XCTestCase {
       )
     }
   }
+  private var firstScanProbeFile: URL?
+  private var firstScanStartedNs: UInt64?
+  private var firstScanProbeAttached = false
+
+  private func attachFirstScanProbe(reviewVisible: Bool) {
+    guard let file = firstScanProbeFile, let start = firstScanStartedNs,
+          !firstScanProbeAttached else { return }
+    firstScanProbeAttached = true
+    let observed = DispatchTime.now().uptimeNanoseconds
+    DarwinSignal.post("com.chainapsis.seal.first-scan-probe.flush")
+    let deadline = ProcessInfo.processInfo.systemUptime + 2
+    var nativeEvents: [[String: Any]]?
+    repeat {
+      if let data = try? Data(contentsOf: file), data.count <= 128 * 1024 {
+        nativeEvents = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]
+        if nativeEvents != nil { break }
+      }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    } while ProcessInfo.processInfo.systemUptime < deadline
+    try? FileManager.default.removeItem(at: file)
+
+    var codes: [String] = []
+    var supportOpened = false
+    if !reviewVisible && app.state == .runningForeground &&
+        element(identifier: "vault.screen.home").exists {
+      let details = element(identifier: "vault.review.support_details")
+      if details.exists && details.isHittable {
+        details.tap()
+        supportOpened = true
+        let predicate = NSPredicate(format: "label BEGINSWITH %@", "Code: ")
+        let labels = app.descendants(matching: .any).matching(predicate)
+        _ = labels.firstMatch.waitForExistence(timeout: 3)
+        codes = Array(Set(labels.allElementsBoundByIndex.compactMap { element in
+          let label = element.label
+          guard label.range(of: "^Code: [a-z0-9_]{1,96}$", options: .regularExpression)
+            != nil else { return nil }
+          return String(label.dropFirst("Code: ".count))
+        })).sorted()
+      }
+    }
+    let data = try! JSONSerialization.data(withJSONObject: [
+      "schema": "vault.ios-first-scan-probe.v1",
+      "tapUptimeNs": start, "observedUptimeNs": observed,
+      "reviewVisible": reviewVisible, "supportOpened": supportOpened,
+      "supportCodes": codes, "nativeTraceAvailable": nativeEvents != nil,
+      "nativeEvents": nativeEvents ?? [],
+    ], options: [.prettyPrinted, .sortedKeys])
+    let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+    attachment.name = "first-scan-trace.json"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+
   override func setUpWithError() throws {
     selectedPINPromptCount = 0
     if isFlowMotionCapture {
@@ -739,6 +792,16 @@ final class AppFlowUITests: XCTestCase {
     continueAfterFailure = false
     app = XCUIApplication(bundleIdentifier: "com.chainapsis.seal.e2e")
     app.launchArguments = ["--seal-app-e2e"]
+    if ProcessInfo.processInfo.environment["VAULT_IOS_FIRST_SCAN_DIAGNOSIS"] == "1",
+       signingRoundProfile == "voting-single" ||
+         name.contains("testCanonicalSigningRoundOrdinaryDone") {
+      let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent(UUID().uuidString + ".first-scan.json")
+      try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
+                                              withIntermediateDirectories: true)
+      firstScanProbeFile = file
+      app.launchEnvironment["VAULT_IOS_FIRST_SCAN_PROBE"] = file.path
+    }
     if welcomeFlow { app.launchArguments += ["--seal-welcome-flow-e2e", "--seal-unified-scan-supplement"] }
     if name.contains("testRestoreKeepCurrentWordReturnsToReviewLargeText") {
       app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
@@ -1531,6 +1594,7 @@ final class AppFlowUITests: XCTestCase {
       throw XCTSkip("Public Network-row diagnostic only; QR, approval and signing were not run")
     }
 
+    if firstScanProbeFile != nil { firstScanStartedNs = DispatchTime.now().uptimeNanoseconds }
     tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
     waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
@@ -1702,6 +1766,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertEqual(expected["feeZat"] as? Int, 0)
     XCTAssertEqual(expected["totalLeavingZat"] as? Int, 0)
     prepareCanonicalSigningRoundWallet()
+    if firstScanProbeFile != nil { firstScanStartedNs = DispatchTime.now().uptimeNanoseconds }
     tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
     waitForScreen(identifier: "vault.screen.review", expectedText: "Delegate voting power")
@@ -5859,10 +5924,12 @@ final class AppFlowUITests: XCTestCase {
       }
       RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
+    if identifier == "vault.screen.review" { attachFirstScanProbe(reviewVisible: false) }
     XCTFail("Missing UI identifier: \(identifier)")
   }
   private func waitForScreen(identifier: String, expectedText: String) {
     wait(identifier: identifier)
+    if identifier == "vault.screen.review" { attachFirstScanProbe(reviewVisible: true) }
     let screen = element(identifier: identifier)
     if identifier == "vault.screen.home" {
       dismissHomeIntroduction()

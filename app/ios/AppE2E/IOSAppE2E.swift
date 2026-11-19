@@ -386,6 +386,69 @@ private let iosUnifiedScanExitCallback: CFNotificationCallback = { _, _, _, _, _
   DispatchQueue.main.async { IOSUnifiedScanE2E.observeExit() }
 }
 
+// Opt-in and Simulator-only. Retain timing in memory until XCTest requests it,
+// so frame delivery does not wait on disk or contain QR bytes.
+enum IOSFirstScanProbe {
+  private static let output: URL? = {
+    guard let path = ProcessInfo.processInfo.environment["VAULT_IOS_FIRST_SCAN_PROBE"],
+          path.hasPrefix("/") else { return nil }
+    let url = URL(fileURLWithPath: path)
+    let suffix = ".first-scan.json"
+    let name = url.lastPathComponent
+    guard name.hasSuffix(suffix),
+          UUID(uuidString: String(name.dropLast(suffix.count))) != nil else { return nil }
+    return url
+  }()
+  private static let signal = "com.chainapsis.seal.first-scan-probe.flush" as CFString
+  private static var events: [[String: Any]] = []
+
+  static var enabled: Bool { output != nil }
+
+  static func configure() {
+    guard enabled else { return }
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+      { _, _, _, _, _ in DispatchQueue.main.async { IOSFirstScanProbe.flush() } },
+      signal, nil, .deliverImmediately)
+  }
+
+  static func record(_ event: String, _ facts: [String: Any] = [:]) {
+    guard enabled else { return }
+    precondition(Thread.isMainThread)
+    guard events.count < 512 else { return }
+    var row = facts
+    row["event"] = event
+    row["uptimeNs"] = DispatchTime.now().uptimeNanoseconds
+    events.append(row)
+  }
+
+  private static func flush() {
+    guard let output else { return }
+    do {
+      let data = try JSONSerialization.data(withJSONObject: events, options: [.sortedKeys])
+      try data.write(to: output, options: [.atomic])
+    } catch {
+      NSLog("First scan probe could not flush")
+    }
+  }
+
+  static func recordSelectedReply(_ event: String, _ reply: [String: Any]?) {
+    guard enabled else { return }
+    var fields: [String: Any] = [:]
+    if let revision = reply?["revision"] as? Int64 { fields["revision"] = revision }
+    if let status = code(reply?["status"]) { fields["status"] = status }
+    if let phase = reply?["phase"] as? String,
+       ["scanning", "scanReady", "error", "revoked"].contains(phase) { fields["phase"] = phase }
+    if let code = code(reply?["code"]) { fields["code"] = code }
+    record(event, fields)
+  }
+
+  static func code(_ value: Any?) -> String? {
+    guard let value = value as? String,
+          value.range(of: "^[a-z0-9_]{1,96}$", options: .regularExpression) != nil else { return nil }
+    return value
+  }
+}
+
 private enum IOSUnifiedScanE2E {
   static var supplement: Bool {
     ProcessInfo.processInfo.arguments.contains("--seal-unified-scan-supplement")
@@ -501,6 +564,7 @@ private enum IOSUnifiedScanE2E {
       frames = IOSSigningRoundE2E.nextFrames(); address = nil
     }
     if baselineReads == nil || sourceParts { baselineReads = IOSAppE2E.keychain.reads }
+    IOSFirstScanProbe.record("publicFixtureSelected", ["frameCount": frames.count])
     prefix = frames.first!
     records.append([
       "cameraAuthorized": authorized,
@@ -586,6 +650,7 @@ private enum IOSUnifiedScanE2E {
     records[records.count - 1]["selectedTailFirstOrdinal"] = 2
     records[records.count - 1]["selectedTailCount"] = tail.count
     records[records.count - 1]["firstFragmentReinjected"] = false
+    IOSFirstScanProbe.record("selectedTailResumed", ["frameCount": tail.count])
     appendLifecycle("selectedTailResumed")
     prefix = nil
     return tail
@@ -3717,6 +3782,7 @@ enum IOSAppE2E {
       }, testMultiWallet: multiWallet)
     IOSSigningFaultE2E.configureRuntimeSnapshot { bridge.appE2ERuntimeSnapshot() }
     IOSSigningRoundE2E.configureFinalHomeSnapshot { bridge.appE2ERuntimeSnapshot() }
+    IOSFirstScanProbe.configure()
     IOSUnifiedScanE2E.configure { bridge.appE2ERuntimeSnapshot() }
     IOSR3RecoveryRelay.configure(snapshot: { bridge.appE2ERuntimeSnapshot() }, inventory: {
       IOSVaultInventory.observe(keychain: keychain, expectations: activeExpectations()).state
@@ -3725,12 +3791,14 @@ enum IOSAppE2E {
   }
 
   static func recordUnifiedHiddenForE2E(_ value: [String: Any]) {
+    IOSFirstScanProbe.record("hiddenAckAccepted")
     sourcePartBoundary?.recordHidden(value)
     if IOSSigningRoundE2E.enabled || IOSUnifiedScanE2E.supplement || sourcePartBoundary != nil {
       IOSUnifiedScanE2E.hidden(value)
     }
   }
   static func recordUnifiedSelectionForE2E() {
+    IOSFirstScanProbe.record("selectionAckAccepted")
     if IOSSigningRoundE2E.enabled || IOSUnifiedScanE2E.supplement || sourcePartBoundary != nil {
       IOSUnifiedScanE2E.selected()
     }
@@ -3859,12 +3927,22 @@ enum IOSAppE2E {
   }
 
   static func recordUnifiedNativeAdoptionForE2E(token: VaultNativeToken, result: VaultRoundScanResult?) {
+    IOSFirstScanProbe.record("roundAdoptReturned", [
+      "status": result.map { Int($0.status) } ?? -1,
+      "frameState": result.map { Int($0.frame_state) } ?? -1,
+    ])
     guard let sourcePartBoundary else { return }
     sourcePartBoundary.recordNativeAdoption(token: token, result: result)
     writeEvidence()
   }
 
   static func recordUnifiedEventForE2E(_ value: [String: Any]) {
+    if IOSFirstScanProbe.enabled, let phase = IOSFirstScanProbe.code(value["phase"]) {
+      var fields = ["phase": phase]
+      if let body = value["result"] as? [String: Any],
+         let code = IOSFirstScanProbe.code(body["code"]) { fields["code"] = code }
+      IOSFirstScanProbe.record("unifiedEvent", fields)
+    }
     sourcePartBoundary?.recordUnifiedEvent(value)
   }
 
@@ -4592,6 +4670,7 @@ enum IOSAppE2E {
 
   private static var previewFixtureEvents: [[String: Any]] = []
   static func recordPreviewFixture(_ phase: String, purpose: String) {
+    IOSFirstScanProbe.record("preview", ["phase": phase, "purpose": purpose])
     guard previewFixtureEvents.count < 128 else { return }
     previewFixtureEvents.append(["phase": phase, "purpose": purpose])
     writeAtomicJSON([
@@ -5834,6 +5913,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
 
   private func previewUnavailable() {
     guard !closed else { return }
+    IOSFirstScanProbe.record("previewUnavailable")
     channel.invokeMethod("result", arguments: FlutterStandardTypedData(
       bytes: IOSQrCameraResponse.error("camera_unavailable")))
     stop()
@@ -5841,8 +5921,12 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
 
   private func submit(_ index: Int) {
     guard !closed else { return }
+    let ordinal = index + (admission.purpose == .unified ? 1 : 2)
+    let phase = admission.purpose == .unified ? "neutral" : "selected"
+    IOSFirstScanProbe.record("frameSubmit", ["ordinal": ordinal, "phase": phase])
     coordinator.receive(frames[index]) { [weak self] in
       DispatchQueue.main.async {
+        IOSFirstScanProbe.record("frameCallback", ["ordinal": ordinal, "phase": phase])
         guard let self, !self.closed else { return }
         // Releasing the final source frame precedes asynchronous capture-stop
         // completion. The fixture has no further frame to submit while that
