@@ -453,16 +453,13 @@ final class RecoveryFaultNative: IOSRecoveryNative {
 }
 
 final class RecoveryTests: XCTestCase {
-  func testKeepCurrentWordAcceptsTheInstalledKeyboardAccessory() throws {
+  func testKeepCurrentWordAcceptsItsInScreenControl() throws {
     try exerciseKeepCurrentOwnership(.installed)
   }
 
   func testKeepCurrentWordRejectsDetachedAndForeignControls() throws {
     try exerciseKeepCurrentOwnership(.detached)
     try exerciseKeepCurrentOwnership(.foreignView)
-    try exerciseKeepCurrentOwnership(.reparentedToBody)
-    try exerciseKeepCurrentOwnership(.foreignInput)
-    try exerciseKeepCurrentOwnership(.replacementAccessory)
   }
 
   func testKeepCurrentWordRejectsRetiredControlsAndActionsAfterClose() throws {
@@ -471,7 +468,7 @@ final class RecoveryTests: XCTestCase {
   }
 
   private enum KeepCurrentPlacement {
-    case installed, detached, foreignView, reparentedToBody, foreignInput, replacementAccessory, retired, closed
+    case installed, detached, foreignView, retired, closed
   }
 
   private func exerciseKeepCurrentOwnership(_ placement: KeepCurrentPlacement) throws {
@@ -489,25 +486,15 @@ final class RecoveryTests: XCTestCase {
       for index in 0..<24 { try ui.typeAndSubmit(index == 23 ? "art" : "abandon") }
       try ui.activate("Recovery word 2")
       let input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UITextField }.first)
-      let accessory = try XCTUnwrap(input.inputAccessoryView)
-      let keep = try XCTUnwrap(NativeRecoveryTestUI.descendants(accessory).compactMap { $0 as? UIButton }
+      XCTAssertNil(input.inputAccessoryView)
+      let keep = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UIButton }
         .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryKeepCurrent })
-      // UIKit hosts this input accessory in its keyboard window, outside the controller's view.
-      XCTAssertFalse(keep.isDescendant(of: ui.controller.view))
-      let stack = try XCTUnwrap(keep.superview as? UIStackView)
-      let foreignView = UIView(), foreignInput = UITextField()
+      XCTAssertTrue(keep.isDescendant(of: ui.controller.view))
+      let foreignView = UIView()
       switch placement {
       case .installed: break
       case .detached: keep.removeFromSuperview()
       case .foreignView: foreignView.addSubview(keep)
-      case .reparentedToBody: ui.controller.view.addSubview(keep)
-      case .foreignInput:
-        input.inputAccessoryView = nil
-        foreignInput.inputAccessoryView = accessory
-      case .replacementAccessory:
-        let replacement = UIView()
-        replacement.addSubview(keep)
-        input.inputAccessoryView = replacement
       case .retired:
         try ui.typeAndSubmit("abandon")
         try ui.activate("Recovery word 3")
@@ -517,18 +504,15 @@ final class RecoveryTests: XCTestCase {
       let editing = NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UITextField }.first
       switch placement {
       case .installed:
-        XCTAssertNil(editing, "An owned accessory action must return to the 24-word review")
+        XCTAssertNil(editing, "The in-screen action must return to the 24-word review")
+        let words = NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? IOSSecretWordCell }
+        XCTAssertEqual(words.map { $0.accessibilityValue }, Array(repeating: "abandon", count: 23) + ["art"])
         XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view).contains {
           $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryRestore
         })
       case .closed: XCTAssertTrue(ui.controller.testShieldVisible)
       default:
         XCTAssertNotNil(editing, "A detached, foreign or retired control must not end editing")
-      }
-      // Restore the current accessory only for cleanup; no rejected action is replayed.
-      if placement != .installed && placement != .retired && placement != .closed {
-        input.inputAccessoryView = accessory
-        stack.addArrangedSubview(keep)
       }
       ui.hide()
     }
@@ -1576,30 +1560,31 @@ final class RecoveryTests: XCTestCase {
       }
       wait(for: [shown], timeout: 8)
       NativePolishCapture.awaitEntryEndpoint(controller: ui.controller, test: self)
-      try NativePolishCapture.captureState("restore-entry-empty", profile: profile, controller: ui.controller, test: self, keyboard: true)
+      try NativePolishCapture.captureState("restore-entry-empty", profile: profile, controller: ui.controller, test: self, keyboard: !NativePolishCapture.remainingBoards)
       try onMain {
         let input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UITextField }.first)
         input.text = "aban"; input.sendActions(for: .editingChanged)
       }
-      try NativePolishCapture.captureState("restore-entry-one-match", profile: profile, controller: ui.controller, test: self, keyboard: true)
+      try NativePolishCapture.captureState("restore-entry-one-match", profile: profile, controller: ui.controller, test: self, keyboard: !NativePolishCapture.remainingBoards)
       try onMain {
         let input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UITextField }.first)
         input.text = "ab"; input.sendActions(for: .editingChanged)
       }
-      try NativePolishCapture.captureState("restore-entry-several-matches", profile: profile, controller: ui.controller, test: self, keyboard: true)
+      try NativePolishCapture.captureState("restore-entry-several-matches", profile: profile, controller: ui.controller, test: self, keyboard: !NativePolishCapture.remainingBoards)
       try onMain { for _ in 0..<24 { try ui.typeAndSubmit("abandon") }; try ui.click("Restore wallet") }
       try NativePolishCapture.captureState("restore-checksum-error", profile: profile, controller: ui.controller, test: self)
       try onMain { try ui.activate("Recovery word 24"); try ui.typeAndSubmit("art") }
       try NativePolishCapture.captureState("restore-check-24", profile: profile, controller: ui.controller, test: self)
       try onMain { try ui.activate("Recovery word 1") }
-      try NativePolishCapture.captureState("restore-edit-existing", profile: profile, controller: ui.controller, test: self, keyboard: true)
+      try NativePolishCapture.captureState("restore-edit-existing", profile: profile, controller: ui.controller, test: self, keyboard: !NativePolishCapture.remainingBoards)
       try onMain {
         let input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UITextField }.first)
         input.text = ""; input.sendActions(for: .editingChanged)
         XCTAssertNotNil(NativeRecoveryTestUI.descendants(ui.controller.view).first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryKeepCurrent })
       }
-      try NativePolishCapture.captureState("restore-keep-current", profile: profile, controller: ui.controller, test: self, keyboard: true)
+      try NativePolishCapture.captureState("restore-keep-current", profile: profile, controller: ui.controller, test: self, keyboard: !NativePolishCapture.remainingBoards)
       onMain { ui.hide() }; wait(for: [done], timeout: 8)
+      if NativePolishCapture.remainingBoards { continue }
       for mode in [IOSRecoverySession.Mode.create, .createDice] {
         let setupShown = expectation(description: "fresh public setup shown"), setupDone = expectation(description: "fresh public setup cleanup")
         let native = RecoveryFaultNative(); native.publicDisplay = true
@@ -3173,10 +3158,9 @@ final class RecoveryTests: XCTestCase {
     try onMain {
       let input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
         .compactMap { $0 as? UITextField }.first)
-      XCTAssertEqual(input.textAlignment, .center)
-      XCTAssertEqual(input.placeholderRect(forBounds: input.bounds).minX, 20)
-      XCTAssertGreaterThan(input.placeholderRect(forBounds: input.bounds).minX, 16,
-        "The empty public placeholder starts after the custom caret, not beneath it")
+      XCTAssertEqual(input.textAlignment, .left)
+      XCTAssertNil(input.inputAccessoryView)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui!.controller.view).allSatisfy { !($0 is IOSSecretWordCell) })
       XCTAssertTrue(input.isSecureTextEntry)
       XCTAssertEqual(input.textContentType, .oneTimeCode)
       XCTAssertEqual(input.autocorrectionType, .no)
@@ -3199,9 +3183,8 @@ final class RecoveryTests: XCTestCase {
       XCTAssertTrue(input.text?.isEmpty == true)
       for _ in 0..<22 { try ui!.typeAndSubmit("abandon") }
       try ui!.typeAndSubmit("art")
-      let oldAccessory = try XCTUnwrap(input.inputAccessoryView)
-      XCTAssertTrue(oldAccessory.isHidden, "Keyboard suggestions must conceal before the old input dismisses")
-      XCTAssertTrue(NativeRecoveryTestUI.descendants(oldAccessory).compactMap { $0 as? UIButton }.isEmpty)
+      XCTAssertFalse(input.isDescendant(of: ui!.controller.view))
+      XCTAssertTrue(input.text?.isEmpty == true)
       let words = NativeRecoveryTestUI.descendants(ui!.controller.view)
         .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true && $0 is UIControl && !($0 is UITextField) }
       XCTAssertEqual(words.count, 24)
@@ -3246,26 +3229,32 @@ final class RecoveryTests: XCTestCase {
     defer { onMain { ui?.hide() } }
     wait(for: [shown], timeout: 8)
     try onMain {
+      func nextState(_ chips: [String], progress: String, title: String, enabled: Bool) throws {
+        let views = NativeRecoveryTestUI.descendants(ui!.controller.view)
+        let positions = try XCTUnwrap(views.compactMap { $0 as? IOSRecoveryPositionChips }.first)
+        XCTAssertEqual(positions.arrangedSubviews.compactMap { ($0 as? UILabel)?.text }, chips)
+        XCTAssertTrue(positions.accessibilityElementsHidden)
+        XCTAssertTrue(views.allSatisfy { !($0 is IOSSecretWordCell) })
+        XCTAssertTrue(views.compactMap { ($0 as? UILabel)?.text }.contains(progress))
+        let next = try XCTUnwrap(views.compactMap { $0 as? UIButton }
+          .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryConfirm })
+        XCTAssertEqual(next.configuration?.title, title)
+        XCTAssertEqual(next.isEnabled, enabled)
+      }
       var input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { $0 as? UITextField }.first)
+      try nextState(["01", "02", "03"], progress: "0 of 24 words entered · Word 1", title: "Next word — 02", enabled: false)
       input.text = "aban"; input.sendActions(for: .editingChanged)
-      XCTAssertNil(NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .first { $0.accessibilityLabel == "Recovery word 1" }?.accessibilityValue)
       XCTAssertEqual(input.text, "aban", "A unique prefix must not auto-advance")
-      XCTAssertFalse(input.delegate?.textFieldShouldReturn?(input) ?? true)
-      XCTAssertEqual(NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .first { $0.accessibilityLabel == "Recovery word 1" }?.accessibilityValue, "abandon")
+      try nextState(["01", "02", "03"], progress: "0 of 24 words entered · Word 1", title: "Next word — 02", enabled: true)
+      try ui!.click("Next word — 02")
       input.text = "ab"; input.sendActions(for: .editingChanged)
+      try nextState(["01", "02", "03"], progress: "1 of 24 words entered · Word 2", title: "Next word — 03", enabled: false)
       XCTAssertFalse(input.delegate?.textFieldShouldReturn?(input) ?? true)
-      XCTAssertNil(NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .first { $0.accessibilityLabel == "Recovery word 2" }?.accessibilityValue)
       input.text = "aban"; input.sendActions(for: .editingChanged)
       XCTAssertFalse(input.delegate?.textField?(input, shouldChangeCharactersIn: NSRange(location: 4, length: 0), replacementString: " ") ?? true)
-      XCTAssertEqual(NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .first { $0.accessibilityLabel == "Recovery word 2" }?.accessibilityValue, "abandon")
       input.text = "zzzz"; input.sendActions(for: .editingChanged)
       XCTAssertFalse(input.delegate?.textFieldShouldReturn?(input) ?? true)
-      XCTAssertNil(NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .first { $0.accessibilityLabel == "Recovery word 3" }?.accessibilityValue)
+      try nextState(["02", "03", "04"], progress: "2 of 24 words entered · Word 3", title: "Next word — 04", enabled: false)
       let inputError = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
         .compactMap { $0 as? IOSRecoveryInputErrorView }.first)
       XCTAssertFalse(inputError.isHidden)
@@ -3285,7 +3274,10 @@ final class RecoveryTests: XCTestCase {
       input.text = "aban"; input.sendActions(for: .editingChanged)
       XCTAssertTrue(inputError.isHidden, "Changing the entry clears the stale validation error")
       XCTAssertFalse(input.delegate?.textFieldShouldReturn?(input) ?? true)
-      for _ in 0..<21 { try ui!.typeAndSubmit("abandon") }
+      for _ in 0..<20 { try ui!.typeAndSubmit("abandon") }
+      try nextState(["22", "23", "24"], progress: "23 of 24 words entered · Word 24", title: "Check your 24 words", enabled: false)
+      input.text = "abandon"; input.sendActions(for: .editingChanged)
+      try ui!.click("Check your 24 words")
       XCTAssertTrue(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { ($0 as? UILabel)?.text }
         .contains("Check your 24 words"))
       try ui!.click("Restore wallet")
@@ -3633,7 +3625,8 @@ final class RecoveryTests: XCTestCase {
           controller.view.frame = CGRect(x: 0, y: 0, width: width, height: height)
           controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
           let cells = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? IOSSecretWordCell }
-          XCTAssertEqual(cells.count, 24)
+          let typing = ["empty", "invalid-word", "unique-prefix", "three-words", "before-word-24", "edit"].contains(name)
+          XCTAssertEqual(cells.count, typing ? 0 : 24)
           for (position, cell) in cells.enumerated() {
             if let word = cell.accessibilityValue {
               XCTAssertEqual(word, position == 23 && name != "checksum-error" ? "art" : "abandon")
@@ -3641,27 +3634,19 @@ final class RecoveryTests: XCTestCase {
           }
           let attachment = XCTAttachment(data: ui!.capture(), uniformTypeIdentifier: "public.png")
           attachment.name = "native-restore-\(profile)-\(name).png"; attachment.lifetime = .keepAlways; add(attachment)
-          let grid = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? IOSSecretWordGrid }.first)
+          let grid = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? IOSSecretWordGrid }.first
+          XCTAssertEqual(grid == nil, typing)
           let scroll = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIScrollView }.first)
           let data = try JSONSerialization.data(withJSONObject: [
             "schema": "seal.native-word-grid-design.v1", "syntheticOnly": true,
             "surface": name, "profile": profile, "width": width, "height": height,
-            "columns": grid.columns, "cells": cells.count,
+            "columns": grid?.columns ?? 0, "cells": cells.count,
             "scrollContentHeight": scroll.contentSize.height, "scrollViewportHeight": scroll.bounds.height,
             "safeTop": controller.view.safeAreaInsets.top, "safeBottom": controller.view.safeAreaInsets.bottom,
             "keyboardIncluded": false, "protectedReadInvoked": false,
           ], options: [.sortedKeys])
           let metrics = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
           metrics.name = "native-restore-\(profile)-\(name).json"; metrics.lifetime = .keepAlways; add(metrics)
-          if name == "unique-prefix", let input = NativeRecoveryTestUI.descendants(controller.view).compactMap({ $0 as? UITextField }).first,
-             let accessory = input.inputAccessoryView {
-            accessory.frame.size.width = width; accessory.layoutIfNeeded()
-            let image = UIGraphicsImageRenderer(bounds: accessory.bounds).image { _ in
-              accessory.drawHierarchy(in: accessory.bounds, afterScreenUpdates: true)
-            }
-            let strip = XCTAttachment(image: image); strip.name = "native-suggestions-\(profile).png"
-            strip.lifetime = .keepAlways; add(strip)
-          }
         }
         try capture("empty")
         var input = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UITextField }.first)

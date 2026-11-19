@@ -117,11 +117,12 @@ final class IOSRecoveryViewController: UIViewController {
   private var inputTitle: UILabel?
   private weak var wordInputCard: UIStackView?
   private var prefixInput: UITextField?
-  private weak var wordInputAccessory: UIView?
   private var inputError: IOSRecoveryInputErrorView?
   private var updatingPrefixInput = false
   private var matches: UIStackView?
-  private var selectedWords: UIStackView?
+  private var positionChips: IOSRecoveryPositionChips?
+  private weak var entryProgress: UILabel?
+  private weak var suggestionRow: UIScrollView?
   private var entryHeader: UIStackView?
   private var scrollTop: NSLayoutConstraint!
   private var columnBottom: NSLayoutConstraint!
@@ -129,7 +130,6 @@ final class IOSRecoveryViewController: UIViewController {
   private var restoreError: String?
   private var primary: UIButton?
   private var primaryBottom: NSLayoutConstraint?
-  private var keepCurrent: UIButton?
   private var closeControl: UIButton?
   private var diceCountLabel: UILabel?
   private var diceMessageLabel: UILabel?
@@ -549,7 +549,6 @@ final class IOSRecoveryViewController: UIViewController {
 
   private func renderInput(_ session: IOSRecoverySession) throws -> UIView {
     let restoring = session.phase == .entering
-    let pinnedRestoreInput = restoring && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
     if restoring, session.selectedCount == 24, session.editingPosition == nil {
       return renderRestoreReview(session)
     }
@@ -564,7 +563,7 @@ final class IOSRecoveryViewController: UIViewController {
       prompt.textColor = IOSRecoveryStyle.heading; prompt.textAlignment = .center
       column.addArrangedSubview(prompt)
       let chips = IOSRecoveryPositionChips()
-      selectedWords = chips
+      positionChips = chips
       column.addArrangedSubview(chips)
       column.setCustomSpacing(16, after: chips)
       let draft = IOSNativeTextLabel(size: 17, weight: "SemiBold", lineHeight: 24)
@@ -582,37 +581,26 @@ final class IOSRecoveryViewController: UIViewController {
         column.addArrangedSubview(warning)
       }
     } else {
-      if pinnedRestoreInput {
-        let header = stack(); header.spacing = 8; header.translatesAutoresizingMaskIntoConstraints = false
-        view.insertSubview(header, belowSubview: shield)
-        entryHeader = header
-        header.accessibilityElementsHidden = column.accessibilityElementsHidden
-        scrollTop.isActive = false
-        scrollTop = scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 12)
-        NSLayoutConstraint.activate([
-          header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-          header.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-          header.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16), scrollTop,
-        ])
-        let row = IOSSecretWordHeader(title: "", closeLabel: IOSNativeCopy.cancel) { [weak self] in self?.close() }
-        row.closeButton.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryCancel
-        closeControl = row.closeButton
-        row.titleLabel.isAccessibilityElement = false
-        header.addArrangedSubview(row)
-        header.setCustomSpacing(20, after: row)
-        let contentTitle = IOSNativeTitleLabel(size: 28)
-        contentTitle.text = IOSNativeCopy.restoreWallet
-        heading = contentTitle
-        header.addArrangedSubview(contentTitle)
-        inputTitle = makeText("", size: 15, weight: "Regular")
-        inputTitle?.textAlignment = .left
-        inputTitle?.textColor = IOSRecoveryStyle.secondary
-        header.addArrangedSubview(inputTitle!)
-        selectedWords = stack(); column.addArrangedSubview(selectedWords!)
+      heading = addRecoveryBar(IOSNativeCopy.restoreWallet) { [weak self] in self?.close() }
+      let chips = IOSRecoveryPositionChips()
+      positionChips = chips
+      column.addArrangedSubview(chips)
+      let editing = session.editingPosition
+      let progress = IOSNativeTextLabel(size: editing == nil ? 16 : 17,
+        weight: editing == nil ? "Medium" : "SemiBold", lineHeight: 24)
+      progress.textAlignment = .center
+      progress.textColor = editing == nil ? IOSRecoveryStyle.secondary : IOSRecoveryStyle.heading
+      column.addArrangedSubview(progress)
+      entryProgress = progress
+      if let editing {
+        let hint = IOSNativeTextLabel(size: 16, lineHeight: 24)
+        hint.text = IOSNativeCopy.replaceWordHint(editing + 1)
+        hint.textAlignment = .center; hint.textColor = IOSRecoveryStyle.secondary
+        column.setCustomSpacing(4, after: progress)
+        column.addArrangedSubview(hint)
+        column.setCustomSpacing(20, after: hint)
       } else {
-        heading = addSetupHeading(IOSNativeCopy.restoreWallet)
-        inputTitle = addText("", size: restoring ? 15 : 14, weight: "Regular")
-        inputTitle?.textColor = IOSRecoveryStyle.secondary
+        column.setCustomSpacing(20, after: progress)
       }
     }
     heading.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryScreen
@@ -654,49 +642,36 @@ final class IOSRecoveryViewController: UIViewController {
     input.submitWord = { [weak self] in self?.acceptTypedWord() }
     input.addTarget(self, action: #selector(prefixChanged(_:)), for: .editingChanged)
     prefixInput = input
-    if pinnedRestoreInput { entryHeader?.addArrangedSubview(input) }
-    else if restoring { column.addArrangedSubview(input) }
-    else { addWordInputCard(input) }
-    let inputError = IOSRecoveryInputErrorView()
+    addWordInputCard(input)
+    let inputError = IOSRecoveryInputErrorView(restore: restoring)
     self.inputError = inputError
-    if pinnedRestoreInput { entryHeader?.addArrangedSubview(inputError) } else { column.addArrangedSubview(inputError) }
+    column.addArrangedSubview(inputError)
     matches = stack()
     matches?.axis = .horizontal; matches?.spacing = 4
+    installWordSuggestions()
     if restoring {
-      let accessory = UIScrollView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: max(56, IOSRecoveryStyle.font(16, "Medium").lineHeight + 32)))
-      accessory.backgroundColor = IOSRecoveryStyle.suggestionsGround
-      accessory.showsHorizontalScrollIndicator = false
-      accessory.showsVerticalScrollIndicator = false
-      let suggestions = matches!; suggestions.translatesAutoresizingMaskIntoConstraints = false
-      accessory.addSubview(suggestions)
-      NSLayoutConstraint.activate([
-        suggestions.leadingAnchor.constraint(equalTo: accessory.contentLayoutGuide.leadingAnchor, constant: 8),
-        suggestions.trailingAnchor.constraint(equalTo: accessory.contentLayoutGuide.trailingAnchor, constant: -8),
-        suggestions.topAnchor.constraint(equalTo: accessory.contentLayoutGuide.topAnchor, constant: 4),
-        suggestions.bottomAnchor.constraint(equalTo: accessory.contentLayoutGuide.bottomAnchor, constant: -4),
-        suggestions.heightAnchor.constraint(equalTo: accessory.frameLayoutGuide.heightAnchor, constant: -8),
-      ])
-      input.inputAccessoryView = accessory
-      wordInputAccessory = accessory
-      keepCurrent = button(IOSNativeCopy.keepCurrentWord, filled: false, inInputAccessory: true) {
-        self.mutate {
-          let position = session.editingPosition
-          try session.keepCurrentWord()
-          self.inputError?.hide()
-          self.updatingPrefixInput = true
-          self.prefixInput?.text = ""
-          self.updatingPrefixInput = false
-          try self.refreshInput(postFocus: false)
-          if let position { UIAccessibility.post(notification: .announcement, argument: IOSNativeCopy.wordKept(position + 1)) }
+      if session.editingPosition != nil {
+        let keep = button(IOSNativeCopy.keepCurrentWord, filled: false, outlined: true) {
+          self.mutate {
+            let position = session.editingPosition
+            try session.keepCurrentWord()
+            try self.refreshInput(postFocus: false)
+            if let position {
+              UIAccessibility.post(notification: .announcement, argument: IOSNativeCopy.wordKept(position + 1))
+            }
+          }
         }
+        keep.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryKeepCurrent
+        column.addArrangedSubview(keep)
+      } else {
+        let control = button(IOSNativeCopy.checkRecoveryWords, filled: true, minimumHeight: 50) {
+          self.acceptTypedWord()
+        }
+        control.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryConfirm
+        primary = control
+        column.addArrangedSubview(control)
       }
-      keepCurrent?.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryKeepCurrent
-      keepCurrent?.isHidden = session.editingPosition == nil
-      if let keepCurrent { matches?.addArrangedSubview(keepCurrent) }
-    }
-    if selectedWords == nil { selectedWords = stack(); column.addArrangedSubview(selectedWords!) }
-    if !restoring {
-      installWordSuggestions()
+    } else {
       let control = IOSRecoveryButton(title: IOSNativeCopy.confirmBackupAction, filled: true)
       control.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryConfirm
       control.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
@@ -761,24 +736,13 @@ final class IOSRecoveryViewController: UIViewController {
       matches.heightAnchor.constraint(equalTo: bar.frameLayoutGuide.heightAnchor),
     ])
     column.addArrangedSubview(bar)
+    suggestionRow = bar
     column.setCustomSpacing(16, after: bar)
   }
 
   private func renderRestoreReview(_ session: IOSRecoverySession) -> UIView {
-    let heading = addSetupHeading(IOSNativeCopy.checkRecoveryWords)
-    if let restoreError {
-      let warning = IOSNativeNoticeRow(text: restoreError, icon: .warning)
-      warning.arrangedSubviews.forEach { ($0 as? UILabel)?.textColor = IOSRecoveryStyle.error; ($0 as? UIImageView)?.tintColor = IOSRecoveryStyle.error }
-      column.addArrangedSubview(warning)
-    } else { addText(IOSNativeCopy.checkRecoveryWordsDetail, size: 15).textColor = IOSRecoveryStyle.secondary }
-    column.addArrangedSubview(wordGrid((0..<24).map { position in
-      IOSRecoveryWordView(session, position) {
-        self.mutate {
-          try session.beginEditing(at: position)
-          try self.render()
-        }
-      }
-    }))
+    let heading = addRecoveryBar(IOSNativeCopy.restoreWallet) { [weak self] in self?.close() }
+    addRestoreReviewCard(session)
     primary = addPinnedPrimary(restoreError == nil ? IOSNativeCopy.restoreWallet : IOSNativeCopy.fixWordToContinue) {
       self.mutate {
         do {
@@ -797,16 +761,8 @@ final class IOSRecoveryViewController: UIViewController {
   }
 
   private func renderRestoredDraftReview(_ session: IOSRecoverySession) -> UIView {
-    let heading = addSetupHeading(IOSNativeCopy.checkRecoveryWords)
-    addText(IOSNativeCopy.checkRecoveryWordsDetail, size: 15).textColor = IOSRecoveryStyle.secondary
-    column.addArrangedSubview(wordGrid((0..<24).map { position in
-      IOSRecoveryWordView(session, position) {
-        self.mutate {
-          try session.beginEditing(at: position)
-          try self.render()
-        }
-      }
-    }))
+    let heading = addRecoveryBar(IOSNativeCopy.restoreWallet) { [weak self] in self?.close() }
+    addRestoreReviewCard(session)
     let restore = addPinnedPrimary(IOSNativeCopy.restoreWallet) {
       self.mutate {
         try session.returnToWalletStart()
@@ -816,6 +772,28 @@ final class IOSRecoveryViewController: UIViewController {
     }
     restore.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryRestore
     return heading
+  }
+
+  private func addRestoreReviewCard(_ session: IOSRecoverySession) {
+    if let restoreError {
+      column.addArrangedSubview(IOSNativeNoticeRow(text: restoreError, icon: .warning,
+        ink: IOSRecoveryStyle.error, large: true))
+    } else {
+      let detail = IOSNativeTextLabel(size: 16, lineHeight: 24)
+      detail.text = IOSNativeCopy.checkRecoveryWordsDetail
+      detail.textColor = IOSRecoveryStyle.body
+      column.addArrangedSubview(detail)
+    }
+    let cells = (0..<24).map { position in
+      IOSRecoveryWordView(session, position, inPhraseCard: true) {
+        self.mutate {
+          try session.beginEditing(at: position)
+          try self.render()
+        }
+      }
+    }
+    column.addArrangedSubview(IOSSeedPhraseCard(title: IOSNativeCopy.checkRecoveryWords, cells: cells))
+    if displayIsSafe() { voiceOverNotice.announceIfNeeded() }
   }
 
   private func renderWalletStart(
@@ -980,15 +958,34 @@ final class IOSRecoveryViewController: UIViewController {
       let exact = session.dictionary.firstIndex(of: word).flatMap { candidates.contains($0) ? $0 : nil }
       guard let index = exact ?? (candidates.count == 1 ? candidates[0] : nil) else {
         inputError?.show()
+        if session.phase == .entering {
+          suggestionRow?.isHidden = true
+          primary?.isEnabled = false
+        }
+        keepRecoveryControlVisible(animated: false)
         return
       }
-      inputError?.hide()
-      try session.select(index)
-      restoreError = nil
-      updatingPrefixInput = true
-      prefixInput?.text = ""
-      updatingPrefixInput = false
-      try refreshInput()
+      try acceptWord(index, in: session, announceEntry: false)
+    }
+  }
+
+  private func acceptWord(_ index: Int, in session: IOSRecoverySession, announceEntry: Bool) throws {
+    let replaced = session.editingPosition
+    let acceptedPosition = try session.inputPosition() ?? 0
+    try session.select(index)
+    inputError?.hide()
+    restoreError = nil
+    updatingPrefixInput = true
+    prefixInput?.text = ""
+    updatingPrefixInput = false
+    try refreshInput(postFocus: replaced == nil)
+    if let replaced {
+      if let target = column.arrangedSubviews.compactMap({ $0 as? IOSSeedPhraseCard }).first {
+        postReviewFocus(target)
+      }
+      UIAccessibility.post(notification: .announcement, argument: IOSNativeCopy.wordReplaced(replaced + 1))
+    } else if announceEntry {
+      UIAccessibility.post(notification: .announcement, argument: IOSNativeCopy.wordAccepted(acceptedPosition + 1))
     }
   }
 
@@ -1049,15 +1046,20 @@ final class IOSRecoveryViewController: UIViewController {
     if restoring, session.selectedCount == 24, session.editingPosition == nil {
       try render(postFocus: postFocus); scroll.setContentOffset(.zero, animated: false); return
     }
-    if restoring {
-      if let position = session.editingPosition {
-        inputTitle?.text = IOSNativeCopy.replaceWord(position + 1)
-      } else if session.selectedCount == 24 {
-        inputTitle?.text = IOSNativeCopy.allWordsEntered
-      } else {
-        inputTitle?.text = IOSNativeCopy.wordEntryProgress(count: session.selectedCount, next: session.selectedCount + 1)
-      }
-    } else if let chips = selectedWords as? IOSRecoveryPositionChips {
+    suggestionRow?.isHidden = false
+    if restoring, let position = try session.inputPosition() {
+      let editing = session.editingPosition != nil
+      let start = min(21, max(0, position - 1))
+      let positions = editing ? [position] : Array(start..<(start + 3))
+      positionChips?.update(positions, current: position - (editing ? position : start))
+      inputTitle?.text = String(format: "%02d", position + 1)
+      entryProgress?.text = editing
+        ? IOSNativeCopy.replaceWord(position + 1)
+        : IOSNativeCopy.wordEntryProgress(count: session.selectedCount, next: position + 1)
+      (primary as? IOSRecoveryButton)?.updateTitle(
+        position == 23 ? IOSNativeCopy.checkRecoveryWords : IOSNativeCopy.nextWord(position + 2),
+        chevron: position != 23)
+    } else if let chips = positionChips {
       let positions = try (0..<3).compactMap { try session.confirmationRequestedPosition(at: $0) }
       chips.update(positions, current: session.answerCount)
       let position = try session.confirmationPosition()
@@ -1070,52 +1072,16 @@ final class IOSRecoveryViewController: UIViewController {
         chevron: session.answerCount < 2)
     }
     clear(matches)
-    if restoring { clear(selectedWords) }
-    if restoring, session.editingPosition != nil, let keepCurrent { matches?.addArrangedSubview(keepCurrent) }
     (prefixInput as? IOSRecoveryTextField)?.refreshPreview()
     let candidates = try session.candidates()
     for index in candidates.prefix(5) {
-      let suggestion = IOSRecoverySuggestionButton(title: session.dictionary[index], unique: candidates.count == 1, inWordCard: !restoring)
+      let suggestion = IOSRecoverySuggestionButton(title: session.dictionary[index], unique: candidates.count == 1, inWordCard: true)
       suggestion.addAction(UIAction { [weak self, weak suggestion] _ in
         guard let self, let suggestion, !self.closed, let matches = self.matches,
               suggestion.isDescendant(of: matches) else { return }
-        self.mutate {
-          let replaced = session.editingPosition
-          let acceptedPosition = try session.inputPosition() ?? 0
-          try session.select(index)
-          self.inputError?.hide()
-          self.restoreError = nil
-          self.updatingPrefixInput = true
-          self.prefixInput?.text = ""
-          self.updatingPrefixInput = false
-          try self.refreshInput(postFocus: replaced == nil)
-          if let replaced, let target = self.inputTitle {
-            target.accessibilityLabel = IOSNativeCopy.wordReplaced(replaced + 1)
-            self.postReviewFocus(target)
-          } else {
-            UIAccessibility.post(notification: .announcement,
-              argument: IOSNativeCopy.wordAccepted(acceptedPosition + 1))
-          }
-        }
+        self.mutate { try self.acceptWord(index, in: session, announceEntry: true) }
       }, for: .touchUpInside)
       matches?.addArrangedSubview(suggestion)
-    }
-    if restoring {
-      let cells = (0..<24).map { position -> UIView in
-        let cell = IOSRecoveryWordView(session, position, activation: position < session.selectedCount ? {
-          self.mutate {
-            try session.beginEditing(at: position)
-            self.updatingPrefixInput = true
-            self.prefixInput?.text = ""
-            self.updatingPrefixInput = false
-            try self.render(postFocus: false)
-            self.prefixInput?.becomeFirstResponder()
-          }
-        } : nil)
-        cell.setCurrentInput(position == (session.editingPosition ?? session.selectedCount))
-        return cell
-      }
-      selectedWords?.addArrangedSubview(wordGrid(cells))
     }
     prefixInput?.isEnabled = restoring
       ? session.editingPosition != nil || session.selectedCount < 24
@@ -1127,12 +1093,7 @@ final class IOSRecoveryViewController: UIViewController {
     matches?.isHidden = false
     if confirmationComplete { prefixInput?.resignFirstResponder() }
     let exact = prefixInput?.text.map { session.dictionary.contains($0) } ?? false
-    primary?.isEnabled = restoring ? session.readyForConfirmation
-      : confirmationComplete || candidates.count == 1 || exact
-    keepCurrent?.isHidden = !restoring || session.editingPosition == nil
-    if restoring && session.selectedCount == 24 && session.editingPosition == nil {
-      prefixInput?.resignFirstResponder()
-    }
+    primary?.isEnabled = confirmationComplete || candidates.count == 1 || exact
     keepRecoveryControlVisible(animated: false)
   }
 
@@ -1297,15 +1258,11 @@ final class IOSRecoveryViewController: UIViewController {
     centeredStatus = nil
     diceMessageContainer = nil
     updatingPrefixInput = true
-    // The keyboard accessory sits above the app's privacy cover. Conceal and
-    // empty it synchronously, before UIKit begins dismissing the old input.
-    prefixInput?.inputAccessoryView?.isHidden = true
     clear(matches)
     (prefixInput as? IOSRecoveryTextField)?.concealPreview()
     prefixInput?.text = ""
     prefixInput?.resignFirstResponder()
     prefixInput = nil
-    wordInputAccessory = nil
     walletStartHeightInput?.resignFirstResponder()
     walletStartHeightInput = nil
     keyboardTopInView = nil
@@ -1326,7 +1283,8 @@ final class IOSRecoveryViewController: UIViewController {
     scrollTop.isActive = true
     scroll.accessibilityElements = nil
     column.arrangedSubviews.compactMap { $0 as? IOSWalletStartMonthRow }.forEach { $0.retire() }
-    clear(column); inputTitle = nil; inputError = nil; matches = nil; selectedWords = nil; primary = nil; keepCurrent = nil
+    clear(column); inputTitle = nil; entryProgress = nil; inputError = nil; matches = nil
+    positionChips = nil; suggestionRow = nil; primary = nil
     diceCountLabel = nil; diceMessageLabel = nil; diceMessageContainer = nil; diceFaceControls.removeAll()
     diceUndoControl = nil; diceFinishControl = nil
     walletStartMonthPicker = nil
@@ -1461,20 +1419,12 @@ final class IOSRecoveryViewController: UIViewController {
     ])
     return value
   }
-  private func button(_ title: String, filled: Bool, inInputAccessory: Bool = false, action: @escaping () -> Void) -> UIButton {
-    let button = IOSRecoveryButton(title: title, filled: filled)
-    button.heightAnchor.constraint(greaterThanOrEqualToConstant: filled ? 56 : 48).isActive = true
+  private func button(_ title: String, filled: Bool, outlined: Bool = false, minimumHeight: CGFloat? = nil,
+                      action: @escaping () -> Void) -> UIButton {
+    let button = IOSRecoveryButton(title: title, filled: filled, outlined: outlined)
+    button.heightAnchor.constraint(greaterThanOrEqualToConstant: minimumHeight ?? (filled ? 56 : outlined ? 50 : 48)).isActive = true
     button.addAction(UIAction { [weak self, weak button] _ in
-      guard let self, let button, !self.closed else { return }
-      if inInputAccessory {
-        // UIKit hosts the keyboard accessory outside self.view. Only the exact
-        // current control and accessory installed on our still-owned input qualify.
-        guard self.keepCurrent === button, let input = self.prefixInput,
-              input.isDescendant(of: self.view), let accessory = self.wordInputAccessory,
-              input.inputAccessoryView === accessory, button.isDescendant(of: accessory) else { return }
-      } else {
-        guard button.isDescendant(of: self.view) else { return }
-      }
+      guard let self, let button, !self.closed, button.isEnabled, button.isDescendant(of: self.view) else { return }
       action()
     }, for: .touchUpInside)
     return button
@@ -1484,10 +1434,11 @@ final class IOSRecoveryViewController: UIViewController {
 final class IOSRecoveryInputErrorView: UIStackView {
   static var message: String { IOSNativeCopy.fullWordOrSuggestion }
   let iconView = UIImageView()
-  let messageLabel = IOSNativeTextLabel(size: 14, lineHeight: 20)
+  let messageLabel: IOSNativeTextLabel
 
-  override init(frame: CGRect) {
-    super.init(frame: frame)
+  init(restore: Bool = false) {
+    messageLabel = IOSNativeTextLabel(size: restore ? 16 : 14, weight: "Medium", lineHeight: restore ? 24 : 20)
+    super.init(frame: .zero)
     axis = .horizontal
     alignment = .firstBaseline
     spacing = 6
@@ -1510,7 +1461,6 @@ final class IOSRecoveryInputErrorView: UIStackView {
     messageLabel.text = Self.message
     messageLabel.numberOfLines = 0
     messageLabel.textColor = errorColor
-    messageLabel.font = IOSRecoveryStyle.font(14, "Medium")
     messageLabel.adjustsFontForContentSizeCategory = true
     messageLabel.isAccessibilityElement = false
 
@@ -1538,8 +1488,8 @@ final class IOSRecoveryTitleBar: UIStackView {
     titleLabel.text = title
     titleLabel.textColor = IOSRecoveryStyle.heading
     titleLabel.textAlignment = .center
-    titleLabel.numberOfLines = 1
-    titleLabel.lineBreakMode = .byTruncatingTail
+    titleLabel.numberOfLines = 0
+    titleLabel.lineBreakMode = .byWordWrapping
     titleLabel.accessibilityTraits.insert(.header)
     titleLabel.accessibilityLabel = title
     control.setImage((leading ? IOSVaultIcon.back : .close).image, for: .normal)
@@ -2047,7 +1997,7 @@ enum IOSRecoveryStyle {
   static let phraseCard = role(0x2E3232, 0x2E3232)
   static let phraseWord = UIColor.white
   static let phraseNumber = UIColor.white.withAlphaComponent(0.6)
-  static let suggestionsGround = role(0xD1D3D9, 0x232828)
+  static let controlOutline = role(0x858686, 0x858686)
   static let inputRadius: CGFloat = 12
   static let wordInputRadius: CGFloat = 14
   static let error = role(0x963E49, 0xED9FA7)
@@ -2648,9 +2598,11 @@ final class IOSRecoverySuggestionButton: UIButton {
 
 final class IOSRecoveryButton: UIButton {
   private let filled: Bool
+  private let outlined: Bool
 
-  init(title: String, filled: Bool) {
+  init(title: String, filled: Bool, outlined: Bool = false) {
     self.filled = filled
+    self.outlined = outlined
     super.init(frame: .zero)
     var configuration = UIButton.Configuration.plain()
     configuration.title = title
@@ -2693,7 +2645,11 @@ final class IOSRecoveryButton: UIButton {
     configuration.baseForegroundColor = ink
     configuration.background.backgroundColor = filled
       ? (isEnabled ? IOSRecoveryStyle.buttonFill : IOSRecoveryStyle.disabledFill)
-      : .clear
+      : (outlined ? IOSRecoveryStyle.base : .clear)
+    if outlined {
+      configuration.background.strokeWidth = 1.5
+      configuration.background.strokeColor = IOSRecoveryStyle.controlOutline
+    }
     configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
       var result = attributes
       result.font = IOSRecoveryStyle.font(16, "Medium", compatibleWith: environment)
@@ -2742,8 +2698,9 @@ class IOSSecretWordCell: UIControl {
   private let inPhraseCard: Bool
   func setCurrentInput(_ active: Bool) {
     currentInput = active
-    layer.borderWidth = inPhraseCard ? 0 : (active ? 2 : 1)
-    layer.borderColor = (active ? IOSRecoveryStyle.heading : IOSRecoveryStyle.divider).resolvedColor(with: traitCollection).cgColor
+    layer.borderWidth = inPhraseCard ? (isFocused && activation != nil ? 2 : 0) : (active ? 2 : 1)
+    layer.borderColor = (inPhraseCard ? IOSRecoveryStyle.phraseWord : active ? IOSRecoveryStyle.heading : IOSRecoveryStyle.divider)
+      .resolvedColor(with: traitCollection).cgColor
   }
   init(position: Int, label: String, inPhraseCard: Bool = false, readWord: @escaping () -> String?, activation: (() -> Void)? = nil) {
     self.inPhraseCard = inPhraseCard
@@ -2796,6 +2753,20 @@ class IOSSecretWordCell: UIControl {
     super.traitCollectionDidChange(previousTraitCollection)
     setCurrentInput(currentInput)
     invalidateIntrinsicContentSize(); setNeedsDisplay()
+  }
+  override var isHighlighted: Bool {
+    didSet {
+      if inPhraseCard, activation != nil {
+        backgroundColor = isHighlighted ? IOSRecoveryStyle.phraseWord.withAlphaComponent(0.12) : .clear
+      }
+    }
+  }
+  override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+    super.didUpdateFocus(in: context, with: coordinator)
+    if inPhraseCard, activation != nil {
+      layer.borderColor = IOSRecoveryStyle.phraseWord.cgColor
+      layer.borderWidth = isFocused ? 2 : 0
+    }
   }
   override var accessibilityValue: String? { get { readWord() } set { } }
   override func accessibilityActivate() -> Bool {

@@ -77,6 +77,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var polishNativeCoverOnly = false
     private var polishCaptureIds: Set<String>? = null
     private var polishFg13 = false
+    private var polishFg14 = false
     private var polishChangedWords = false
     private var polishAppearance: AppAppearance.Theme? = null
     private var retirementAuthPath = false
@@ -154,7 +155,9 @@ class RecoveryInstrumentation : Instrumentation() {
             polishNativeFollowup = arguments.getString("polishNativeFollowup") == "true" || polishNativeCorrections || polishNativeCoverOnly || polishReleased2075
             polishCaptureIds = arguments.getString("polishCaptureIds")?.split(',')?.toSet()
             polishFg13 = arguments.getString("polishFg13") == "true"
-            check(!polishFg13 || (polishReleased2075 && polishNativeFollowup))
+            polishFg14 = arguments.getString("polishFg14") == "true"
+            check(!(polishFg13 && polishFg14))
+            check(!(polishFg13 || polishFg14) || (polishReleased2075 && polishNativeFollowup))
             check(polishCaptureIds == null || polishNativeFollowup)
             check(!polishNativeFollowup || (!polishCredential && !polishNativeEntryOnly && !arguments.containsKey("polishAppearance")))
             check(!polishNativeEntryOnly || !polishCredential)
@@ -7631,7 +7634,7 @@ class RecoveryInstrumentation : Instrumentation() {
             finish(Activity.RESULT_OK, report)
             return
         }
-        if (polishAppearance == null && !polishNativeEntryOnly && polishCaptureIds != setOf("passphrase-space")) {
+        if (!polishFg14 && polishAppearance == null && !polishNativeEntryOnly && polishCaptureIds != setOf("passphrase-space")) {
             stage = "public native create screenshots"
             mainNow {
                 val direct = DirectRecoveryNative { false }
@@ -7923,7 +7926,8 @@ class RecoveryInstrumentation : Instrumentation() {
             finish(Activity.RESULT_OK, report)
             return
         }
-        if (creationFromFlutter) launchFlutterRestorationFromPreparation(activity)
+        if (polishFg14) launchFlutterRestoration(activity)
+        else if (creationFromFlutter) launchFlutterRestorationFromPreparation(activity)
         else verifyAppNavigation(activity)
         await { recovery() != null }
         record("restore-entry")
@@ -7967,6 +7971,14 @@ class RecoveryInstrumentation : Instrumentation() {
             }
         }
         record("restore-wallet-start-back-review")
+        if (polishFg14) {
+            closeRecovery()
+            java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
+            report.putString("polishCatalogDirectory", directory.absolutePath)
+            report.putBoolean("publicFixtureOnly", true)
+            finish(Activity.RESULT_OK, report)
+            return
+        }
         click(activity, R.id.vault_native_recovery_primary)
         awaitPublicWalletStart(activity)
         click(activity, R.id.vault_native_wallet_start_height)

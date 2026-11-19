@@ -37,6 +37,7 @@ internal class NativeVizorStyle(context: Context) {
     val warning = Color.parseColor(if (dark) "#D7B481" else "#825B29")
     val error = Color.parseColor(if (dark) "#ED9FA7" else "#963E49")
     val phraseCard = Color.parseColor("#2E3232")
+    val controlOutline = Color.rgb(133, 134, 134)
     val phraseWord = Color.WHITE
     val phraseNumber = Color.argb(153, 255, 255, 255)
     val title: Typeface by lazy(LazyThreadSafetyMode.NONE) {
@@ -103,8 +104,6 @@ internal class NativeRecoveryTitleBar(
         setTextColor(NativeVizorStyle(context).heading)
         letterSpacing = -0.24f / 18f
         gravity = Gravity.CENTER
-        maxLines = 1
-        ellipsize = android.text.TextUtils.TruncateAt.END
         isAccessibilityHeading = true
         isSaveEnabled = false
     }

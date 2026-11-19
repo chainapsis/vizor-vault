@@ -753,6 +753,8 @@ class RecoveryInputPresentationTest {
     @Test fun invalidRestoreInputUsesDarkErrorInk() = checkPresentation(false, true)
     @Test fun invalidConfirmationInputReturnsToOrdinaryGuidanceAfterEditing() = checkPresentation(true, false)
     @Test fun invalidConfirmationInputUsesDarkErrorInk() = checkPresentation(true, true)
+    @Test fun compactRestoreKeepsTheWholeTitleAndAUsableViewport() =
+        checkPresentation(false, false, fontScale = 2f)
     @Test fun compactConfirmationKeepsAViewportWithLargeTextKeyboardAndDock() =
         checkPresentation(true, false, fontScale = 2f)
 
@@ -1703,6 +1705,16 @@ class RecoveryInputPresentationTest {
         })
     }
 
+    private fun assertRestoreEntry(overlay: AndroidRecoveryOverlay, positions: List<String>, action: String, enabled: Boolean) {
+        assertTrue(descendants(overlay).none { it is NativeSecretWordCell })
+        val chips = descendants(overlay).filterIsInstance<NativeRecoveryPositionChips>().single()
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, chips.importantForAccessibility)
+        assertEquals(positions, descendants(chips).filterIsInstance<TextView>().map { it.text.toString() })
+        val next = overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
+        assertEquals(action, next.text.toString())
+        assertEquals(enabled, next.isEnabled)
+    }
+
     private fun checkPresentation(confirming: Boolean, dark: Boolean, selectedTheme: AppAppearance.Theme? = null,
                                   fontScale: Float = 1f, completeConfirmation: Boolean = false) {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
@@ -1740,6 +1752,10 @@ class RecoveryInputPresentationTest {
                 val scroll = descendants(overlay).filterIsInstance<ScrollView>().single()
                 assertTrue("The input form must retain a usable viewport", scroll.height >= 48)
                 assertTrue(overlay.findViewById<View>(R.id.vault_native_recovery_close).isShown)
+                val header = descendants(overlay).filterIsInstance<NativeRecoveryTitleBar>().single().title
+                assertTrue(header.maxLines > 1)
+                for (line in 0 until header.lineCount) assertEquals(0, header.layout.getEllipsisCount(line))
+                assertEquals(header.text.length, header.layout.getLineEnd(header.lineCount - 1))
             }
             val input = descendants(overlay).filterIsInstance<EditText>().single()
             assertEquals(if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO,
@@ -1759,15 +1775,10 @@ class RecoveryInputPresentationTest {
                 assertEquals(Color.parseColor(if (displayedDark) "#A3A4A4" else "#626767"), next.currentTextColor)
                 descendants(input.parent as ViewGroup).filterIsInstance<TextView>().first { it !== input }
             } else {
-                assertEquals(android.view.Gravity.CENTER, input.gravity and android.view.Gravity.CENTER)
-                val initialCells = descendants(overlay).filterIsInstance<NativeSecretWordCell>()
-                assertEquals(1, initialCells.count { it.foreground != null })
-                assertNotNull(initialCells.first().foreground)
+                assertRestoreEntry(overlay, listOf("01", "02", "03"), "Next word — 02", enabled = false)
                 descendants(overlay).filterIsInstance<TextView>().single { it.text.startsWith("0 of 24") }.also {
-                    assertEquals(android.view.Gravity.START, it.gravity and android.view.Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK)
-                    assertEquals(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 15f, activity.resources.displayMetrics), it.textSize, 0.1f)
-                    assertSame(input.parent, it.parent)
-                    assertTrue((input.parent as ViewGroup).indexOfChild(it) < (input.parent as ViewGroup).indexOfChild(input))
+                    assertEquals(android.view.Gravity.CENTER, it.gravity)
+                    assertEquals(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 16f, activity.resources.displayMetrics), it.textSize, 0.1f)
                 }
             }
             assertNoInputTimer(overlay)
@@ -1780,7 +1791,7 @@ class RecoveryInputPresentationTest {
             assertEquals(View.VISIBLE, message.parent.let { it as View }.visibility)
             assertEquals(Color.parseColor(if (displayedDark) "#ED9FA7" else "#963E49"), message.currentTextColor)
             val row = message.parent as ViewGroup
-            val inputContainer = if (confirming) input.parent as View else input
+            val inputContainer = input.parent as View
             val form = inputContainer.parent as ViewGroup
             assertSame(form, row.parent)
             assertEquals(form.indexOfChild(inputContainer) + 1, form.indexOfChild(row))
@@ -1807,10 +1818,7 @@ class RecoveryInputPresentationTest {
                 assertEquals("Enter word 13", input.createAccessibilityNodeInfo().contentDescription)
                 assertTrue(descendants(overlay).none { it is NativeSecretWordCell })
             } else {
-                val advancedCells = descendants(overlay).filterIsInstance<NativeSecretWordCell>()
-                assertEquals(1, advancedCells.count { it.foreground != null })
-                assertNull(advancedCells[0].foreground)
-                assertNotNull(advancedCells[1].foreground)
+                assertRestoreEntry(overlay, listOf("01", "02", "03"), "Next word — 03", enabled = false)
             }
             assertEquals(0, native.restores)
             assertEquals(if (confirming) AndroidRecoverySession.Phase.CONFIRMING else AndroidRecoverySession.Phase.ENTERING,
@@ -1849,21 +1857,38 @@ class RecoveryInputPresentationTest {
                 assertFalse(overlay.findViewById<Button>(R.id.vault_native_recovery_primary).isEnabled)
             }
             if (!confirming) {
+                input.setText("unkn")
+                assertRestoreEntry(overlay, listOf("01", "02", "03"), "Next word — 03", enabled = false)
+                input.setText(session.dictionary[0])
+                assertRestoreEntry(overlay, listOf("01", "02", "03"), "Next word — 03", enabled = true)
+                overlay.findViewById<Button>(R.id.vault_native_recovery_primary).performClick()
+                assertRestoreEntry(overlay, listOf("02", "03", "04"), "Next word — 04", enabled = false)
+                repeat(21) {
+                    input.setText(session.dictionary[0])
+                    input.onEditorAction(EditorInfo.IME_ACTION_NEXT)
+                }
+                assertRestoreEntry(overlay, listOf("22", "23", "24"), "Check your 24 words", enabled = false)
+                input.setText(session.dictionary[0])
+                overlay.findViewById<Button>(R.id.vault_native_recovery_primary).performClick()
+                layout()
+                val before = (0 until 24).map(session::wordIndex)
+                assertEquals(24, descendants(overlay).filterIsInstance<NativeSecretWordCell>().size)
                 descendants(overlay).filterIsInstance<NativeSecretWordCell>().first().performClick()
                 val edit = descendants(overlay).filterIsInstance<EditText>().single()
-                edit.setText("aa")
+                edit.setText(session.dictionary[1])
                 layout()
+                assertTrue(descendants(overlay).none { it is NativeSecretWordCell })
+                assertEquals(listOf("01"), descendants(overlay).filterIsInstance<NativeRecoveryPositionChips>()
+                    .single().let { descendants(it).filterIsInstance<TextView>().map { it.text.toString() } })
                 val keep = overlay.findViewById<Button>(R.id.vault_native_recovery_keep_word)
                 val suggestion = overlay.findViewById<Button>(R.id.vault_native_recovery_suggestion_0)
                 assertTrue(keep.isShown)
-                assertEquals(suggestion.height, keep.height)
-                assertSame(keep.parent, suggestion.parent)
+                assertNotSame(keep.parent, suggestion.parent)
                 val surface = ((keep.background as android.graphics.drawable.RippleDrawable).getDrawable(0)
                     as android.graphics.drawable.StateListDrawable).current as android.graphics.drawable.GradientDrawable
                 assertEquals(Color.parseColor(if (displayedDark) "#232828" else "#FFFFFF"), surface.color!!.defaultColor)
                 keep.performClick()
-                assertEquals(1, session.selectedCount)
-                assertEquals(0, session.wordIndex(0))
+                assertEquals(before, (0 until 24).map(session::wordIndex))
                 assertNull(session.editingPosition)
             }
         } finally {
