@@ -1642,6 +1642,92 @@ void main() {
     },
   );
 
+  for (final timed in [true, false]) {
+    for (final replyWhileInactive in [false, true]) {
+      test('${timed ? 'timed' : 'untimed'} adoption reply '
+          '${replyWhileInactive ? 'during inactivity' : 'after resume'} '
+          'commits the current selection after resume', () async {
+        var now = Duration.zero;
+        final value = rig(
+          timed: timed,
+          requestState: 'scanReady',
+          now: () => now,
+        );
+        final reply = Completer<UnifiedScanSelection>();
+        value.service.hiddenReply = reply;
+        await value.controller.start();
+        value.service.eventsController.add(
+          _event(value.service.session, 'candidate', timed: timed),
+        );
+        await _flush();
+        expect(value.controller.phase, UnifiedScanPhase.candidate);
+        expect(value.log, ['adopt']);
+        expect(value.prepared, isEmpty);
+
+        now = const Duration(seconds: 1);
+        value.controller.onLifecycle(AppLifecycleState.inactive);
+        expect(value.controller.covered, isTrue);
+        expect(value.service.cancels, isEmpty);
+
+        if (replyWhileInactive) {
+          now = const Duration(seconds: 2);
+          reply.complete(value.service.selection!);
+          await _flush();
+          // Inactive presentation cannot commit or acknowledge a selection.
+          expect(value.prepared, isEmpty);
+          expect(value.service.selectionAcks, isEmpty);
+          expect(value.service.selectedReads, 0);
+          expect(value.controller.hasOwner, isTrue);
+          expect(value.controller.terminalFailure, isNull);
+        }
+
+        now = const Duration(seconds: 3);
+        value.controller.onLifecycle(AppLifecycleState.resumed);
+        if (!replyWhileInactive) reply.complete(value.service.selection!);
+        await _flush(8);
+
+        final commits = value.prepared.fold<int>(
+          0,
+          (total, prepared) => total + prepared.commits,
+        );
+        try {
+          expect(value.controller.covered, isFalse);
+          expect(value.controller.hasCleanupFault, isFalse);
+          expect(value.controller.terminalFailure, isNull);
+          expect(value.service.starts.length, 1);
+          expect(
+            commits,
+            1,
+            reason:
+                'The same valid, unexpired adoption must settle after resume. '
+                'phase=${value.controller.phase.name}, '
+                'hasOwner=${value.controller.hasOwner}, '
+                'canStart=${value.controller.canStart}, '
+                'selectionAcks=${value.service.selectionAcks.length}, '
+                'selectedReads=${value.service.selectedReads}',
+          );
+          expect(value.service.selectionAcks.length, 1);
+          expect(value.service.consumedRevisions, [1]);
+          expect(value.controller.phase, UnifiedScanPhase.idle);
+          expect(value.controller.hasOwner, isFalse);
+        } finally {
+          if (value.controller.hasOwner) {
+            // An explicit close must still release the exact pending owner.
+            await value.controller.close();
+            expect(value.controller.canStart, isTrue);
+            expect(
+              value.controller.settledOutcome,
+              PrivateCloseOutcome.released,
+            );
+            expect(value.service.passiveOwner, isFalse);
+            expect(value.service.cancels.length, 1);
+            expect(value.service.cancelledHidden.length, 1);
+          }
+        }
+      });
+    }
+  }
+
   test('candidate received while inactive is adopted after resume', () async {
     var now = Duration.zero;
     final value = rig(now: () => now);
