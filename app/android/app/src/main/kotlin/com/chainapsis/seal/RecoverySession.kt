@@ -311,14 +311,7 @@ internal class AndroidRecoverySession(
         } else if (phase != Phase.REVEALING) throw VaultFailure(VaultFailureCode.CANCELLED)
         val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
         try {
-            if (positions == null) {
-                val challenge = payload(native.challenge(current), 3)
-                if (challenge.any { it.toInt() !in 0..23 } || challenge.toSet().size != 3) {
-                    challenge.fill(0)
-                    throw VaultFailure(VaultFailureCode.NATIVE)
-                }
-                positions = challenge
-            }
+            if (positions == null) readChallenge(current)
             indices.fill(0)
             answers.fill(0)
             selectedCount = 0
@@ -330,6 +323,16 @@ internal class AndroidRecoverySession(
             val released = runCatching { close() }.isSuccess
             throw if (released) failure else VaultFailure(VaultFailureCode.STORAGE)
         }
+    }
+
+    private fun readChallenge(current: ByteArray) {
+        val challenge = payload(native.challenge(current), 3)
+        if (challenge.any { it.toInt() !in 0..23 } || challenge.toSet().size != 3) {
+            challenge.fill(0)
+            throw VaultFailure(VaultFailureCode.NATIVE)
+        }
+        positions?.fill(0)
+        positions = challenge
     }
 
     fun confirmationPosition(): Int? {
@@ -369,6 +372,10 @@ internal class AndroidRecoverySession(
                 answers.fill(0)
                 answerCount = 0
                 erasePrefix()
+                try { readChallenge(current) } catch (failure: Exception) {
+                    val released = runCatching { close() }.isSuccess
+                    throw if (released) failure else VaultFailure(VaultFailureCode.STORAGE)
+                }
                 BackupCheck.RETRY
             }
             25 -> {

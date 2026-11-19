@@ -442,13 +442,7 @@ final class IOSRecoverySession {
     } else if phase != .revealing { throw IOSVaultFailure.cancelled }
     guard let token else { throw IOSVaultFailure.native }
     do {
-      if !hasChallenge {
-        try Self.withResult(native.challenge(token), exact: 3) { bytes in
-          guard bytes.allSatisfy({ $0 < 24 }), Set(bytes).count == 3 else { throw IOSVaultFailure.native }
-          positions.pointer.update(from: bytes.baseAddress!, count: 3)
-        }
-        hasChallenge = true
-      }
+      if !hasChallenge { try readChallenge(token) }
       try requireLive()
       indices.erase(); answers.erase(); erasePrefix()
       selectedCount = 0; answerCount = 0
@@ -488,6 +482,14 @@ final class IOSRecoverySession {
     return index
   }
 
+  private func readChallenge(_ token: VaultNativeToken) throws {
+    try Self.withResult(native.challenge(token), exact: 3) { bytes in
+      guard bytes.allSatisfy({ $0 < 24 }), Set(bytes).count == 3 else { throw IOSVaultFailure.native }
+      positions.pointer.update(from: bytes.baseAddress!, count: 3)
+    }
+    hasChallenge = true
+  }
+
   func confirmationPosition() throws -> Int? {
     try requireLive()
     guard phase == .confirming, answerCount < 3, hasChallenge else { return nil }
@@ -515,6 +517,8 @@ final class IOSRecoverySession {
     case 24 where (1...2).contains(result.attempts_remaining):
       answers.erase(); answerCount = 0; erasePrefix()
       confirmationVerified = false; confirmationMismatch = true
+      do { try readChallenge(token) }
+      catch { let cleanup = close(); throw cleanup.failure ?? error }
       return .mismatch
     case 25 where result.attempts_remaining == 0:
       // Rust has already retired this exact draft. Never abort a replacement.

@@ -408,13 +408,24 @@ final class RecoveryFaultNative: IOSRecoveryNative {
     data[47] = 102 // Public BIP39 vector: 23 x abandon, then art.
     return result
   }
-  func challenge(_ token: VaultNativeToken) -> VaultNativeFinishResult { direct.challenge(token) }
+  private var publicRetry = 0
+  func challenge(_ token: VaultNativeToken) -> VaultNativeFinishResult {
+    let result = direct.challenge(token)
+    if publicDisplay, result.status == 0, result.response.len == 3, let data = result.response.data {
+      let positions: [[UInt8]] = [[4, 15, 5], [12, 17, 14], [1, 6, 23]]
+      positions[min(publicRetry, 2)].withUnsafeBufferPointer { bytes in
+        data.update(from: bytes.baseAddress!, count: bytes.count)
+      }
+    }
+    return result
+  }
   func checkConfirmation(_ token: VaultNativeToken, answers: UnsafeRawBufferPointer) -> VaultBackupCheckResult {
     confirmationChecks += 1
     defer { beforeConfirmationReturn?() }
     XCTAssertEqual(answers.count, 6)
     if !confirmationResults.isEmpty {
       let result = confirmationResults.removeFirst()
+      if result.status == 24 { publicRetry += 1 }
       if result.status == 25 {
         // This UI-only adapter retires its synthetic owner as the real Rust
         // exhausted result does. It never supplies a production Save proof.
@@ -556,9 +567,11 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(session.answerCount, 0)
     XCTAssertEqual(session.prefixLength, 0)
     XCTAssertEqual(native.aborts, 0)
-    XCTAssertEqual(try (0..<3).map { try session.confirmationRequestedPosition(at: $0) }, positions.map(Optional.some))
+    let retryPositions = try (0..<3).map { try XCTUnwrap(session.confirmationRequestedPosition(at: $0)) }
+    XCTAssertTrue(Set(retryPositions).isDisjoint(with: positions))
     try session.showWordsAgain()
     try session.beginConfirmation()
+    XCTAssertEqual(try (0..<3).map { try session.confirmationRequestedPosition(at: $0) }, retryPositions.map(Optional.some))
     try fillPublicConfirmation(session, wrong: 3)
     XCTAssertEqual(try session.checkConfirmation(), .mismatch)
     XCTAssertEqual(session.answerCount, 0)

@@ -131,7 +131,9 @@ class RecoverySessionTest {
         assertCode(VaultFailureCode.CORRUPT) { f.session.commit({ _, _ -> fail(); false }, { _, _ -> fail(); false }) }
         assertNull(f.session.workDeadline)
         f.native.backupCheckResult = (24L shl 32) or 2L
+        f.native.challengeBytes = byteArrayOf(4, 15, 5)
         assertEquals(AndroidRecoverySession.BackupCheck.RETRY, f.session.checkConfirmation())
+        assertEquals(listOf(4, 15, 5), (0..2).map(f.session::confirmationSlotPosition))
         assertEquals(0, f.session.answerCount)
         assertTrue(f.native.checkedAnswers!!.all { it == 0.toByte() })
         assertTrue(f.session.confirmationMismatch)
@@ -140,7 +142,9 @@ class RecoverySessionTest {
         assertEquals(AndroidRecoverySession.BackupCheck.MATCHED, f.session.checkConfirmation())
         assertTrue(f.session.confirmationMatched)
         assertNull(f.session.workDeadline)
-        f.session.showWordsAgain(); f.session.beginConfirmation(); f.enterAnswers()
+        f.session.showWordsAgain(); f.session.beginConfirmation()
+        assertEquals(listOf(4, 15, 5), (0..2).map(f.session::confirmationSlotPosition))
+        f.enterAnswers()
         assertFalse(f.session.confirmationMatched)
         assertEquals(AndroidRecoverySession.BackupCheck.MATCHED, f.session.checkConfirmation())
         assertEquals(3, f.native.backupCheckCalls)

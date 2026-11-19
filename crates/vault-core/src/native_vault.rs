@@ -507,6 +507,16 @@ impl VaultDraft {
     }
 
     fn new(material: VaultMaterial, origin: VaultDraftOrigin) -> Result<Self, VaultError> {
+        Ok(Self {
+            material,
+            positions: Self::sample_positions(&[])?,
+            origin,
+            confirmation_attempts: 0,
+            confirmation_verified: false,
+        })
+    }
+
+    fn sample_positions(excluded: &[u8]) -> Result<[u8; CONFIRMATION_COUNT], VaultError> {
         let mut positions = [0; CONFIRMATION_COUNT];
         let mut filled = 0;
         // Bounded rejection sampling avoids modulo bias and duplicate positions.
@@ -517,17 +527,11 @@ impl VaultDraft {
                 continue;
             }
             let candidate = sample[0] % WORD_COUNT as u8;
-            if !positions[..filled].contains(&candidate) {
+            if !excluded.contains(&candidate) && !positions[..filled].contains(&candidate) {
                 positions[filled] = candidate;
                 filled += 1;
                 if filled == CONFIRMATION_COUNT {
-                    return Ok(Self {
-                        material,
-                        positions,
-                        origin,
-                        confirmation_attempts: 0,
-                        confirmation_verified: false,
-                    });
+                    return Ok(positions);
                 }
             }
         }
@@ -582,6 +586,7 @@ impl VaultDraft {
             self.material.entropy.zeroize();
             Ok(BackupConfirmation::Exhausted)
         } else {
+            self.positions = Self::sample_positions(&self.positions)?;
             Ok(BackupConfirmation::Mismatch { attempts_remaining })
         }
     }
@@ -1710,22 +1715,34 @@ mod tests {
         let mut draft =
             VaultDraft::from_entropy_for_network(Zeroizing::new([0; 32]), NetworkId::Mainnet)
                 .unwrap();
+        for remaining in [2, 1] {
+            let previous = draft.positions;
+            let mut wrong = Zeroizing::new(previous.map(|p| words[p as usize]));
+            wrong[0] ^= 1;
+            assert_eq!(
+                draft.check_confirmation(wrong.as_slice()).unwrap(),
+                BackupConfirmation::Mismatch {
+                    attempts_remaining: remaining
+                }
+            );
+            assert!(
+                draft
+                    .positions
+                    .iter()
+                    .all(|position| !previous.contains(position))
+            );
+            assert_eq!(
+                draft
+                    .positions
+                    .iter()
+                    .copied()
+                    .collect::<BTreeSet<_>>()
+                    .len(),
+                3
+            );
+            assert_eq!(*draft.word_indices().unwrap(), words);
+        }
         let correct = Zeroizing::new(draft.positions.map(|p| words[p as usize]));
-        let mut wrong = Zeroizing::new(*correct);
-        wrong[0] ^= 1;
-        assert_eq!(
-            draft.check_confirmation(wrong.as_slice()).unwrap(),
-            BackupConfirmation::Mismatch {
-                attempts_remaining: 2
-            }
-        );
-        assert_eq!(*draft.word_indices().unwrap(), words);
-        assert_eq!(
-            draft.check_confirmation(wrong.as_slice()).unwrap(),
-            BackupConfirmation::Mismatch {
-                attempts_remaining: 1
-            }
-        );
         assert_eq!(
             draft.check_confirmation(correct.as_slice()).unwrap(),
             BackupConfirmation::Matched {
