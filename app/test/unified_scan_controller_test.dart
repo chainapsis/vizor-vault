@@ -1728,6 +1728,231 @@ void main() {
     }
   }
 
+  for (final timed in [true, false]) {
+    for (final boundary in ['mailbox', 'selection ACK']) {
+      test(
+        '$boundary reply during inactivity resumes ${timed ? 'timed' : 'untimed'} adoption',
+        () async {
+          var now = Duration.zero;
+          final value = rig(
+            timed: timed,
+            requestState: 'scanReady',
+            now: () => now,
+          );
+          final gate = Completer<void>();
+          if (boundary == 'mailbox') {
+            value.service.selectedReadGate = gate;
+          } else {
+            value.service.selectionReceipt = gate;
+          }
+          await value.controller.start();
+          value.service.eventsController.add(
+            _event(value.service.session, 'candidate', timed: timed),
+          );
+          await _flush();
+          expect(value.prepared.single.commits, 0);
+          expect(value.service.selectedReads, 1);
+          expect(
+            value.service.selectionAcks.length,
+            boundary == 'mailbox' ? 0 : 1,
+          );
+          value.controller.onLifecycle(AppLifecycleState.inactive);
+          gate.complete();
+          await _flush();
+          expect(value.prepared.single.commits, 0);
+          expect(value.controller.hasOwner, isTrue);
+          now = const Duration(seconds: 25);
+          value.controller.onLifecycle(AppLifecycleState.resumed);
+          await _flush(8);
+          expect(value.prepared.single.commits, 1);
+          expect(value.service.selectionAcks, hasLength(1));
+          expect(value.service.selectedReads, 2);
+          expect(value.service.consumedRevisions, [1]);
+          expect(value.controller.hasOwner, isFalse);
+          expect(value.controller.terminalFailure, isNull);
+          if (timed) {
+            expect(
+              (value.prepared.single.committedLifetime! as TimedQrLifetime)
+                  .remaining,
+              const Duration(seconds: 225),
+            );
+          }
+        },
+      );
+    }
+  }
+
+  for (final boundary in ['adoption', 'mailbox', 'selection ACK']) {
+    for (final retirement in [
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.detached,
+    ]) {
+      test(
+        '$retirement discards the inactive $boundary reply before a replacement scan',
+        () async {
+          final value = rig(requestState: 'scanReady');
+          final reply = Completer<UnifiedScanSelection>();
+          final gate = Completer<void>();
+          if (boundary == 'adoption') {
+            value.service.hiddenReply = reply;
+          } else if (boundary == 'mailbox') {
+            value.service.selectedReadGate = gate;
+          } else {
+            value.service.selectionReceipt = gate;
+          }
+          await value.controller.start();
+          final previous = value.service.session;
+          value.service.eventsController.add(_event(previous, 'candidate'));
+          await _flush();
+          value.controller.onLifecycle(AppLifecycleState.inactive);
+          if (boundary == 'adoption') {
+            reply.complete(value.service.selection!);
+          } else {
+            gate.complete();
+          }
+          await _flush();
+          value.controller.onLifecycle(retirement);
+          await _flush(8);
+          expect(
+            value.prepared.every((prepared) => prepared.commits == 0),
+            isTrue,
+          );
+          expect(value.controller.hasOwner, isFalse);
+          expect(value.service.passiveOwner, isFalse);
+          expect(value.controller.settledOutcome, PrivateCloseOutcome.released);
+          if (boundary == 'adoption') {
+            expect(value.service.cancels, [previous.id]);
+            expect(value.service.cancelledHidden, [previous.id]);
+          } else {
+            expect(value.prepared.single.cleanups, 1);
+          }
+          value.controller.onLifecycle(AppLifecycleState.resumed);
+          await value.controller.start();
+          expect(value.service.session.id, isNot(previous.id));
+          // Even a late event from the retired scan cannot adopt the new owner.
+          value.service.eventsController.add(_event(previous, 'candidate'));
+          await _flush(8);
+          expect(value.controller.phase, UnifiedScanPhase.scanning);
+          expect(value.controller.operationId, value.service.session.id);
+          expect(
+            value.prepared.every((prepared) => prepared.commits == 0),
+            isTrue,
+          );
+        },
+      );
+    }
+
+    test('expired inactive $boundary reply cannot commit on resume', () async {
+      var now = Duration.zero;
+      final value = rig(requestState: 'scanReady', now: () => now);
+      final reply = Completer<UnifiedScanSelection>();
+      final gate = Completer<void>();
+      if (boundary == 'adoption') {
+        value.service.hiddenReply = reply;
+      } else if (boundary == 'mailbox') {
+        value.service.selectedReadGate = gate;
+      } else {
+        value.service.selectionReceipt = gate;
+      }
+      await value.controller.start();
+      value.service.eventsController.add(
+        _event(value.service.session, 'candidate'),
+      );
+      await _flush();
+      value.controller.onLifecycle(AppLifecycleState.inactive);
+      if (boundary == 'adoption') {
+        reply.complete(value.service.selection!);
+      } else {
+        gate.complete();
+      }
+      await _flush();
+      now = const Duration(seconds: 25);
+      expect(value.controller.terminalFailure, isNull);
+      expect(value.controller.hasOwner, isTrue);
+      now = const Duration(seconds: 251);
+      value.controller.onLifecycle(AppLifecycleState.resumed);
+      await _flush(8);
+      expect(value.prepared.every((prepared) => prepared.commits == 0), isTrue);
+      expect(value.controller.hasOwner, isFalse);
+      expect(value.service.passiveOwner, isFalse);
+      expect(value.controller.settledOutcome, PrivateCloseOutcome.released);
+      expect(value.controller.terminalFailure?.supportCode, 'expired');
+      expect(
+        controllerMessageText(value.controller.terminalFailure!.message),
+        'This scan expired. Start a new scan when you are ready.',
+      );
+    });
+  }
+
+  for (final remaining in [20000, 120000, 250000]) {
+    testWidgets(
+      'timed retained reply with ${remaining}ms expires while inactive without resume',
+      (tester) async {
+        var now = Duration.zero;
+        final value = rig(now: () => now);
+        final reply = Completer<UnifiedScanSelection>();
+        value.service.hiddenReply = reply;
+        await value.controller.start();
+        value.service.eventsController.add(
+          _event(value.service.session, 'candidate', remaining: remaining),
+        );
+        await tester.pump();
+        value.controller.onLifecycle(AppLifecycleState.inactive);
+        reply.complete(_selection(value.service.session, remaining: remaining));
+        await tester.pump();
+        now = const Duration(seconds: 25);
+        await tester.pump(const Duration(seconds: 25));
+        if (remaining > 25000) {
+          expect(value.controller.phase, UnifiedScanPhase.candidate);
+          expect(value.controller.hasOwner, isTrue);
+          expect(value.controller.terminalFailure, isNull);
+          now = Duration(milliseconds: remaining + 1);
+          await tester.pump(now - const Duration(seconds: 25));
+        }
+        await tester.pump();
+        expect(value.prepared, isEmpty);
+        expect(value.controller.hasOwner, isFalse);
+        expect(value.controller.settledOutcome, PrivateCloseOutcome.released);
+        expect(value.controller.terminalFailure?.supportCode, 'expired');
+        expect(
+          controllerMessageText(value.controller.terminalFailure!.message),
+          'This scan expired. Start a new scan when you are ready.',
+        );
+        value.controller.onLifecycle(AppLifecycleState.resumed);
+        await tester.pump();
+        expect(value.prepared, isEmpty);
+        expect(value.service.selectionAcks, isEmpty);
+      },
+    );
+  }
+
+  test('a second inactivity still retains the same adoption reply', () async {
+    final value = rig(requestState: 'scanReady');
+    final reply = Completer<UnifiedScanSelection>();
+    value.service.hiddenReply = reply;
+    await value.controller.start();
+    value.service.eventsController.add(
+      _event(value.service.session, 'candidate'),
+    );
+    await _flush();
+    value.controller.onLifecycle(AppLifecycleState.inactive);
+    reply.complete(value.service.selection!);
+    await _flush();
+    value.controller.onLifecycle(AppLifecycleState.resumed);
+    // Become inactive again before the awakened continuation gets a turn.
+    value.controller.onLifecycle(AppLifecycleState.inactive);
+    await _flush();
+    expect(value.prepared, isEmpty);
+    expect(value.service.selectionAcks, isEmpty);
+    value.controller.onLifecycle(AppLifecycleState.resumed);
+    await _flush(8);
+    expect(value.prepared.single.commits, 1);
+    expect(value.service.log.where((entry) => entry == 'adopt'), hasLength(1));
+    expect(value.service.selectionAcks, hasLength(1));
+    expect(value.controller.hasOwner, isFalse);
+  });
+
   test('candidate received while inactive is adopted after resume', () async {
     var now = Duration.zero;
     final value = rig(now: () => now);

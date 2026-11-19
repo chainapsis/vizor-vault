@@ -580,6 +580,11 @@ final class UnifiedScanController extends ChangeNotifier {
         current.session!,
         _remainingLifetime(current),
       );
+      // Keep the current result across transient inactivity; retirement and
+      // expiry wake this wait and still fail the original admission checks.
+      while (_current(current, generation) && !_active && !_expired(current)) {
+        await (_resume ??= Completer<void>()).future;
+      }
       if (!_current(current, generation) || !_active || _expired(current)) {
         if (_current(current, generation) && _expired(current)) {
           await _closeForFailure(current, const NativeFailure('expired'));
@@ -607,6 +612,11 @@ final class UnifiedScanController extends ChangeNotifier {
       }
       phase = UnifiedScanPhase.adopting;
       _notify();
+      // Keep the current result across transient inactivity; retirement and
+      // expiry wake this wait and still fail the original admission checks.
+      while (_current(current, generation) && !_active && !_expired(current)) {
+        await (_resume ??= Completer<void>()).future;
+      }
       if (!_current(current, generation) || !_active || _expired(current)) {
         if (_current(current, generation) && _expired(current)) {
           await _closeForFailure(current, const NativeFailure('expired'));
@@ -614,6 +624,11 @@ final class UnifiedScanController extends ChangeNotifier {
         return;
       }
       await _service.acknowledgeSelection(current.session!, selection);
+      // Keep the current result across transient inactivity; retirement and
+      // expiry wake this wait and still fail the original admission checks.
+      while (_current(current, generation) && !_active && !_expired(current)) {
+        await (_resume ??= Completer<void>()).future;
+      }
       if (!_current(current, generation) || !_active || _expired(current)) {
         if (_current(current, generation) && _expired(current)) {
           await _closeForFailure(current, const NativeFailure('expired'));
