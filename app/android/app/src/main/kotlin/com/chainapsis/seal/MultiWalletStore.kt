@@ -692,9 +692,11 @@ internal class AndroidMultiWalletStore(
         if (purpose !in 1.toByte()..4.toByte() || operation.size != 32 ||
             operation.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         val use = acquireUse()
-        val intent = byteArrayOf(purpose) + operation
-        val session = selectedSession()
+        var ownedIntent: ByteArray? = null
+        var ownedSession: ByteArray? = null
         try {
+            val intent = (byteArrayOf(purpose) + operation).also { ownedIntent = it }
+            val session = selectedSession().also { ownedSession = it }
             val (cipher, envelope) = prepareRootRead()
             return object : VaultSelectedRead {
                 override val cipher = cipher
@@ -778,8 +780,8 @@ internal class AndroidMultiWalletStore(
                 }
             }
         } catch (failure: Exception) {
-            intent.fill(0)
-            session.fill(0)
+            ownedIntent?.fill(0)
+            ownedSession?.fill(0)
             use.close()
             throw failure
         }
