@@ -2609,6 +2609,54 @@ void main() {
     },
   );
 
+  for (final resumeMs in [700, 1050]) {
+    test(
+      'inactive signing reply keeps the original deadline at ${resumeMs}ms',
+      () async {
+        final clock = _Clock();
+        final finish = Completer<Map<String, dynamic>>();
+        final value = rig(clock: clock, finishReply: finish);
+        final controller = value.controller;
+        await controller.start();
+        await value.scanReady(remainingMs: 1000);
+        await value.reviewReady(remainingMs: 1000);
+        expect(controller.canApprove, isTrue);
+
+        final approval = controller.approve();
+        await value.flush();
+        expect(controller.phase, RequestPhase.authorizing);
+        clock.advance(const Duration(milliseconds: 200));
+        controller.onLifecycle(AppLifecycleState.inactive);
+        finish.complete({
+          'version': 1,
+          'id': value.id,
+          'phase': 'response',
+          'displayId': _display,
+          'frameCount': 1,
+          'lifetime': {'kind': 'timed', 'remainingMs': 800},
+        });
+        await value.flush();
+        expect(controller.phase, RequestPhase.authorizing);
+        expect(controller.response, isNull);
+
+        clock.advance(Duration(milliseconds: resumeMs - 200));
+        controller.onLifecycle(AppLifecycleState.resumed);
+        await approval;
+        await value.flush();
+
+        if (resumeMs < 1000) {
+          expect(controller.phase, RequestPhase.responded);
+          expect(controller.remainingMs, 1000 - resumeMs);
+        } else {
+          expect(controller.response, isNull);
+          expect(controller.hasOwner, isFalse);
+          expect(controller.settledOutcome, PrivateCloseOutcome.released);
+          expect(controller.hasUnconfirmedResponse, isTrue);
+        }
+      },
+    );
+  }
+
   test('approval expiry after the review deadline reports expiry', () async {
     final clock = _Clock();
     final (service, controller) = fixtureController(now: clock.call);
