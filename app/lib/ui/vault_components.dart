@@ -656,7 +656,7 @@ class VaultStatusBlock extends StatelessWidget {
               decoration: BoxDecoration(
                 color: Theme.of(context).colorScheme.surface,
                 shape: BoxShape.circle,
-                border: Border.all(color: Theme.of(context).dividerColor),
+                boxShadow: VaultDraftSurface.shadows,
               ),
               child: VaultIcon(icon, size: 28, color: iconColor ?? heading),
             ),
