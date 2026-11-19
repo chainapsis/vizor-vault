@@ -17,3 +17,6 @@ zcash_protocol = { package = "zakura-protocol", version = "=5.4.0", default-feat
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[dev-dependencies]
+proptest = "=1.6.0"
