@@ -7583,7 +7583,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     val layout = title.layout
                     if (title.parent is NativeRecoveryTitleBar) {
                         check(title.maxLines == 1 && title.ellipsize == android.text.TextUtils.TruncateAt.END)
-                        check(title.contentDescription == title.text)
+                        check(title.contentDescription.toString() == title.text.toString())
                     } else if (layout != null) repeat(layout.lineCount) { line -> check(layout.getEllipsisCount(line) == 0) }
                     val location = IntArray(2).also(title::getLocationInWindow)
                     headers.put(JSONObject().put("title", title.text.toString())
