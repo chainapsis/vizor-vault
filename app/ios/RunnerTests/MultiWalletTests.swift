@@ -3261,8 +3261,8 @@ final class MultiWalletTests: XCTestCase {
     onMain {
       let controller = IOSWalletPINViewController(purpose: .unlock) { result in
         if case .failure(let failure) = result {
-          XCTAssertTrue(failure == .inactive || failure == .unavailable,
-                        "An unattached presentation must not diagnose screen capture: \(failure)")
+          XCTAssertEqual(failure, .inactive)
+          XCTAssertEqual(failure.channelCode, "vault_inactive")
         } else {
           XCTFail("An unattached presentation must fail closed")
         }

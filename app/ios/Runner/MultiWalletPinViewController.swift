@@ -382,7 +382,7 @@ final class IOSWalletPINViewController: UIViewController {
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     attachedScene = view.window?.windowScene
-    guard displayIsSafe() else { finish(.failure(.screenCaptureActive)); return }
+    if let refusal = displayRefusal() { finish(.failure(refusal)); return }
     shield.isHidden = true
     entryAppearance.reveal([header, scroll, keypadArea])
     UIAccessibility.post(notification: .screenChanged, argument: indicators)
@@ -466,7 +466,7 @@ final class IOSWalletPINViewController: UIViewController {
     return button
   }
   private func append(_ digit: UInt8) {
-    guard !closed, acceptingInput, displayIsSafe(), pin.append(digit) else { return }
+    guard !closed, acceptingInput, displayRefusal() == nil, pin.append(digit) else { return }
     presentedPINCount = pin.length
     refreshIndicators()
     if pin.isComplete {
@@ -555,18 +555,18 @@ final class IOSWalletPINViewController: UIViewController {
     keypadControls.forEach { $0.isEnabled = enabled }
     eraseControl?.alpha = enabled ? 1 : 0.32
   }
-  private func displayIsSafe() -> Bool {
+  private func displayRefusal() -> IOSVaultFailure? {
     #if DEBUG
-    if let testDisplaySafety { return testDisplaySafety() }
+    if let testDisplaySafety { return testDisplaySafety() ? nil : .screenCaptureActive }
     #endif
     guard UIApplication.shared.applicationState == .active,
           let scene = attachedScene ?? view.window?.windowScene,
-          scene.activationState == .foregroundActive else { return false }
-    return !scene.screen.isCaptured
+          scene.activationState == .foregroundActive else { return .inactive }
+    return scene.screen.isCaptured ? .screenCaptureActive : nil
   }
   private func captureChanged() {
-    guard !closed, !displayIsSafe() else { return }
-    finish(.failure(.screenCaptureActive))
+    guard !closed, let refusal = displayRefusal() else { return }
+    finish(.failure(refusal))
   }
   private func requestBack() {
     precondition(Thread.isMainThread)

@@ -141,6 +141,7 @@ void main() {
   for (final (code, viewport) in [
     for (final viewport in captureViewports)
       ('vault_screen_capture_active', viewport),
+    ('vault_inactive', captureViewports[1]),
     ('vault_inventory_unavailable', captureViewports[1]),
     ('vault_storage', captureViewports[1]),
   ]) {
@@ -158,7 +159,12 @@ void main() {
             case 'vaultInventory':
               return Map<String, Object>.of(_locked);
             case 'vaultInspect':
-              throw PlatformException(code: code, details: _diagnostic);
+              throw PlatformException(
+                code: code,
+                details: code == 'vault_inactive'
+                    ? {..._diagnostic, 'reason': 'inactive'}
+                    : _diagnostic,
+              );
             case 'appVersion':
               return {
                 'version': 1,
@@ -214,6 +220,20 @@ void main() {
             viewport: viewport,
             primaryControls: const ['Check again'],
           );
+        } else if (code == 'vault_inactive') {
+          expect(find.text(ScreenCopy.enterWalletPasscode), findsOneWidget);
+          expect(
+            find.text('Return to this app and check wallet access again.'),
+            findsOneWidget,
+          );
+          expect(find.text(_captureMessage), findsNothing);
+          expect(find.text('Check again'), findsOneWidget);
+          expect(app.storageProblem.entryInspectionCode, code);
+          expect(
+            app.storageProblem.entryInspectionDiagnostic?.reason,
+            'inactive',
+          );
+          expect(app.storageProblem.requiresRestart, isFalse);
         } else {
           expect(find.text('Storage could not be checked'), findsOneWidget);
           expect(find.text(_captureMessage), findsNothing);

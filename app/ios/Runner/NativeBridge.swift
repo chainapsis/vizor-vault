@@ -3037,6 +3037,7 @@ final class NativeBridge {
         case .failure(.cancelled):
           result(["version": 2, "status": "cancelled"])
         case .failure(let failure):
+          if failure == .inactive { diagnostics.fail(failure.diagnosticReason) }
           result(Self.flutterError(code: failure.channelCode,
             message: "Vault inspection did not complete.", diagnostic: diagnostics.wire))
         }

@@ -68,6 +68,13 @@ class VaultProblem {
       inspectionCode == null &&
       entryInspectionCode == 'vault_screen_capture_active';
 
+  bool get isPasscodeInactiveRefusal =>
+      kind == VaultProblemKind.unavailable &&
+      inspectionCode == null &&
+      entryInspectionCode == 'vault_inactive' &&
+      entryInspectionDiagnostic?.phase == 'inventory' &&
+      entryInspectionDiagnostic?.reason == 'inactive';
+
   bool get requiresRestart =>
       kind == VaultProblemKind.unavailable &&
       (inspectionCode == VaultInspectionCode.channelStorage ||

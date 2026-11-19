@@ -1806,9 +1806,17 @@ class AppController extends ChangeNotifier {
     final setupProofPending =
         _expectedCreatedProfile != null &&
         const {AppStage.checklist, AppStage.protection}.contains(route.stage);
+    // A completed PIN presentation refusal has an actionable entry result,
+    // even if there is no new foreground event to trigger an observation.
+    final inactivePasscodeRefusal =
+        entryRequested &&
+        settledFailure?.code == 'vault_inactive' &&
+        failureDiagnostic?.phase == 'inventory' &&
+        failureDiagnostic?.reason == 'inactive';
     if (settledFailure != null &&
         NativeFailureInfo(settledFailure).deferred &&
-        !setupProofPending) {
+        !setupProofPending &&
+        !inactivePasscodeRefusal) {
       if (entryRequested && route.stage == AppStage.loading) {
         _pendingInventory = (
           reason: _InventoryReason.coldEntry,
