@@ -511,7 +511,7 @@ class VaultQrPlate extends StatelessWidget {
                         child: Text(
                           ScreenCopy.preparingQr,
                           textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodySmall,
+                          style: Theme.of(context).textTheme.bodyLarge,
                         ),
                       ),
                     ),

@@ -601,14 +601,14 @@ class VaultNotice extends StatelessWidget {
                       title,
                       style:
                           titleStyle ??
-                          text.titleSmall?.copyWith(
+                          text.titleMedium?.copyWith(
                             fontWeight: FontWeight.w600,
                             color: Theme.of(context).colorScheme.onSurface,
                           ),
                     ),
                     if (body case final body?) ...[
                       const SizedBox(height: VaultSpacing.xxs),
-                      Text(body, style: bodyStyle ?? text.bodyMedium),
+                      Text(body, style: bodyStyle ?? text.bodyLarge),
                     ],
                   ],
                 ),

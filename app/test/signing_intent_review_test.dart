@@ -817,7 +817,7 @@ void main() {
   );
   for (final scale in [1.0, 2.0]) {
     testWidgets(
-      'summary rows keep exact values and stack at large text $scale',
+      'summary rows keep exact values, reading size and stacking $scale',
       (tester) async {
         configureCaptureViewport(tester, (
           name: 'summary',
@@ -879,6 +879,8 @@ void main() {
         final memoLabel = find.text(ScreenCopy.memo);
         final memoValue = find.text(memo);
         expect(memoValue, findsOneWidget);
+        expect(tester.widget<Text>(memoLabel).style?.fontSize, 16);
+        expect(tester.widget<Text>(memoValue).style?.fontSize, 16);
         if (scale == 2) {
           expect(
             tester.getTopLeft(memoValue).dy -

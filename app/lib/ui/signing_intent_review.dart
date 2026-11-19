@@ -500,7 +500,7 @@ class SigningIntentReview extends StatelessWidget {
         if (recipients.isEmpty)
           Text(
             ScreenCopy.intentTo(ScreenCopy.thisAccount),
-            style: text.bodyMedium,
+            style: text.bodyLarge,
           ),
         const SizedBox(height: 10),
         if (voting != null)
@@ -765,7 +765,8 @@ class IntentSummaryRow extends StatelessWidget {
                 color: strong
                     ? Theme.of(context).colorScheme.onSurface
                     : context.secondaryText,
-                fontSize: 15,
+                fontSize: 16,
+                height: 22 / 16,
                 fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
               ),
             );
@@ -786,6 +787,7 @@ class IntentSummaryRow extends StatelessWidget {
                         ? TextDirection.ltr
                         : null,
                     textAlign: stacked ? TextAlign.start : TextAlign.end,
+                    style: Theme.of(context).textTheme.bodyLarge,
                   )
                 : VaultAmountText(
                     amountZat!,
