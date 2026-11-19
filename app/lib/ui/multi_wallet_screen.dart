@@ -41,7 +41,7 @@ class WalletRemovedScreen extends StatelessWidget {
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color: Theme.of(context).colorScheme.surface,
-                      border: Border.all(color: Theme.of(context).dividerColor),
+                      boxShadow: VaultDraftSurface.shadows,
                     ),
                     child: VaultIcon(
                       VaultGlyph.check,

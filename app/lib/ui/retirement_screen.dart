@@ -167,8 +167,8 @@ class _RetirementScreenState extends State<RetirementScreen> {
                                           .textTheme
                                           .bodyMedium
                                           ?.copyWith(
-                                            fontSize: 15,
-                                            height: 21 / 15,
+                                            fontSize: 16,
+                                            height: 22 / 16,
                                             fontWeight: FontWeight.w500,
                                             color: Theme.of(context)
                                                 .colorScheme
