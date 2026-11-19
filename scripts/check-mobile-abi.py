@@ -377,6 +377,14 @@ def main():
         assert rejected.status == 1 and bytes(rejected.lease.bytes) == bytes(32)
     assert library.vault_custody_restore(None, 48).status == 1
 
+    def confirmation_answers(token, words, previous=()):
+        status, positions = take(library.vault_custody_challenge(token))
+        assert status == 0 and len(positions) == 3 and len(set(positions)) == 3
+        assert all(position < 24 for position in positions)
+        assert set(positions).isdisjoint(previous)
+        answers = b"".join(words[position*2:position*2+2] for position in positions)
+        return positions, answers
+
     def confirmed_payload(generate=False):
         result = library.vault_custody_create() if generate else secret_call(library.vault_custody_restore, word_bytes)
         assert result.status == 0
@@ -393,20 +401,17 @@ def main():
             assert status == 0 and len(payload) == 80
             assert take(library.vault_custody_complete_restore(token)) == (6, b"")
             return payload
-        status, positions = take(library.vault_custody_challenge(token))
-        assert status == 0 and len(positions) == 3 and len(set(positions)) == 3
-        assert all(position < 24 for position in positions)
+        positions, answers = confirmation_answers(token, words)
         assert take(library.vault_custody_challenge(token)) == (0, positions)
-        answers = b"".join(words[position*2:position*2+2] for position in positions)
         assert take(secret_call(library.vault_custody_confirm, answers, token)) == (3, b"")
-        wrong = (int.from_bytes(answers[:2], "big") ^ 1).to_bytes(2, "big") + answers[2:]
         assert library.vault_custody_check_confirmation(token, None, 6).status == 1
         assert secret_call(library.vault_custody_check_confirmation, answers[:4], token).status == 1
         for remaining in (2, 1):
+            wrong = (int.from_bytes(answers[:2], "big") ^ 1).to_bytes(2, "big") + answers[2:]
             checked = secret_call(library.vault_custody_check_confirmation, wrong, token)
             assert (checked.status, checked.attempts_remaining) == (24, remaining)
             assert take(library.vault_custody_words(token)) == (0, words)
-            assert take(library.vault_custody_challenge(token)) == (0, positions)
+            positions, answers = confirmation_answers(token, words, previous=positions)
             assert take(secret_call(library.vault_custody_confirm, answers, token)) == (3, b"")
         for _ in range(2):
             checked = secret_call(library.vault_custody_check_confirmation, answers, token)
@@ -424,13 +429,13 @@ def main():
     assert exhausted.status == 0
     status, words = take(library.vault_custody_words(exhausted.lease))
     assert status == 0
-    status, positions = take(library.vault_custody_challenge(exhausted.lease))
-    assert status == 0
-    answers = b"".join(words[position*2:position*2+2] for position in positions)
-    wrong = (int.from_bytes(answers[:2], "big") ^ 1).to_bytes(2, "big") + answers[2:]
+    positions, answers = confirmation_answers(exhausted.lease, words)
     for status, remaining in ((24, 2), (24, 1), (25, 0)):
+        wrong = (int.from_bytes(answers[:2], "big") ^ 1).to_bytes(2, "big") + answers[2:]
         checked = secret_call(library.vault_custody_check_confirmation, wrong, exhausted.lease)
         assert (checked.status, checked.attempts_remaining) == (status, remaining)
+        if remaining:
+            positions, answers = confirmation_answers(exhausted.lease, words, previous=positions)
     assert secret_call(library.vault_custody_check_confirmation, answers, exhausted.lease).status == 6
     assert take(secret_call(library.vault_custody_confirm, answers, exhausted.lease)) == (6, b"")
     replacement = library.vault_custody_create()
