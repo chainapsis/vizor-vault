@@ -1839,20 +1839,20 @@ impl BoundedUrReassembler {
             return Ok(BoundedReceiveStatus::Complete(message));
         }
         let metadata = parsed.metadata.ok_or(Error::InvalidUrFraming)?;
-        if let Some(current) = self.metadata {
-            if current != metadata {
-                if !density_switch
-                    || current.message_length != metadata.message_length
-                    || current.checksum != metadata.checksum
-                    || current.fragment_length == metadata.fragment_length
-                {
-                    return Err(Error::MixedSession);
-                }
-                self.decoder = ur::Decoder::default();
-                self.simple_parts.clear();
-                self.geometry_epoch += 1;
-                self.geometry_unique_fragments = 0;
+        if let Some(current) = self.metadata
+            && current != metadata
+        {
+            if !density_switch
+                || current.message_length != metadata.message_length
+                || current.checksum != metadata.checksum
+                || current.fragment_length == metadata.fragment_length
+            {
+                return Err(Error::MixedSession);
             }
+            self.decoder = ur::Decoder::default();
+            self.simple_parts.clear();
+            self.geometry_epoch += 1;
+            self.geometry_unique_fragments = 0;
         }
         self.metadata = Some(metadata);
 
