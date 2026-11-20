@@ -144,7 +144,7 @@ Future<void> captureDesignSurface(
     final stem = '$scenario-${viewport.name}';
     File('${directory.path}/$stem.png').writeAsBytesSync(bytes);
     final metadata = const JsonEncoder.withIndent('  ').convert({
-      'schema': 'seal.basic-design-capture.v1',
+      'schema': 'vault.basic-design-capture.v1',
       'syntheticOnly': true,
       'scenario': scenario,
       'sourceRevision': const String.fromEnvironment(

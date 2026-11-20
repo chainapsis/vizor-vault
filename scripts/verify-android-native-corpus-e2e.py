@@ -145,7 +145,7 @@ def verify_evidence(case: str, evidence: dict, expected_bytes: bytes, response: 
         "responseHiddenOwnerCount", "returnedHome", "oneUseOwnerRetired", "responsePixelEvidence",
         "proofAndFinalTransaction", "source",
     }
-    if set(evidence) != required or evidence.get("schema") != "seal.android-native-corpus-spend-e2e.v1":
+    if set(evidence) != required or evidence.get("schema") != "vault.android-native-corpus-spend-e2e.v1":
         raise RuntimeError("Invalid Android native-corpus evidence envelope")
     if evidence.get("case") != case or evidence.get("network") != network:
         raise RuntimeError("Android evidence case or network differs from the selected build lane")
@@ -216,7 +216,7 @@ def verify_install_receipt(
     receipt: dict,
     network: str,
     expected_head: str | None = None,
-    schema: str = "seal.android-native-corpus-install.v1",
+    schema: str = "vault.android-native-corpus-install.v1",
 ) -> None:
     required = {"schema", "network", "sourceHead", "app", "test", "native"}
     if set(receipt) != required or receipt.get("schema") != schema:

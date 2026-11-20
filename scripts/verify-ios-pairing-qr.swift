@@ -5,7 +5,7 @@ import Vision
 private let requiredTest =
   "VaultTests/testViewingAccountRevealExportsSingleAccountMapWithoutProtectedRead()"
 private let evidenceName = "native-pairing-qr-evidence.json"
-private let evidenceSchema = "seal.ios-pairing-qr-evidence.v1"
+private let evidenceSchema = "vault.ios-pairing-qr-evidence.v1"
 private let maximumEvidenceBytes = 96 * 1024
 private let maximumFrames = 1
 private let maximumSide = 117
@@ -93,7 +93,7 @@ private func loadEvidence(from bundle: URL) throws -> Data {
               "pairing test must pass exactly once")
 
   let temporary = FileManager.default.temporaryDirectory
-    .appendingPathComponent("seal-ios-pairing-\(UUID().uuidString)", isDirectory: true)
+    .appendingPathComponent("vault-ios-pairing-\(UUID().uuidString)", isDirectory: true)
   try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: temporary) }
   _ = try run("/usr/bin/xcrun", [

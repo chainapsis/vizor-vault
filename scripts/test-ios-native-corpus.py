@@ -184,13 +184,13 @@ class NativeCorpusDescriptorTests(unittest.TestCase):
             lambda root: (root / "sapling-spend.vk").write_bytes(b"wrong"),
         ]
         for index, mutation in enumerate(mutations):
-            with tempfile.TemporaryDirectory(prefix="seal-corpus-descriptor-") as temporary:
+            with tempfile.TemporaryDirectory(prefix="vault-corpus-descriptor-") as temporary:
                 root = Path(temporary) / "corpus"
                 shutil.copytree(corpus.CORPUS_ROOT, root)
                 mutation(root)
                 with self.subTest(mutation=index), self.assertRaises((RuntimeError, OSError)):
                     corpus.load_corpus(root)
-        with tempfile.TemporaryDirectory(prefix="seal-corpus-descriptor-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="vault-corpus-descriptor-") as temporary:
             root = Path(temporary) / "corpus"
             shutil.copytree(corpus.CORPUS_ROOT, root)
             request = root / "mainnet-ordinary/request.cbor"
@@ -206,7 +206,7 @@ class NativeCorpusDescriptorTests(unittest.TestCase):
 
     def test_generated_metadata_and_frame_contract_fail_closed(self):
         case = corpus.select_cases("mainnet")[1]
-        with tempfile.TemporaryDirectory(prefix="seal-corpus-generated-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="vault-corpus-generated-") as temporary:
             root = Path(temporary) / "generated"
             generated_shape(case, root)
             self.assertEqual(corpus.verify_generated_request(case, root), shape_review(case))
@@ -222,7 +222,7 @@ class NativeCorpusDescriptorTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             corpus.decode_json(b'{"amount":NaN}')
         case = corpus.select_cases("testnet")[0]
-        with tempfile.TemporaryDirectory(prefix="seal-corpus-frames-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="vault-corpus-frames-") as temporary:
             root = Path(temporary) / "qr"
             ur_type = case.manifest["request_ur_type"]
             qr_shape(root, "NativeCorpusSigningRequest", 250, ur_type)

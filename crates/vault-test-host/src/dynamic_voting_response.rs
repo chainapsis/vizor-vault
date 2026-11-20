@@ -103,7 +103,7 @@ pub fn verify_dynamic_voting_response(
         })
         .collect::<Result<Vec<_>>>()?;
     let mut receipt = json!({
-        "schema": "seal.dynamic-voting-response-verification.v1",
+        "schema": "vault.dynamic-voting-response-verification.v1",
         "network": network, "accountCommitment": hex::encode(context.account_export().account_commitment.as_bytes()),
         "accountExportSha256": sha256(account_export_bytes), "requestSha256": sha256(request_bytes),
         "responseSha256": sha256(response_bytes), "originalPcztSha256": original_pczts.iter().map(|pczt| sha256(pczt)).collect::<Vec<_>>(),

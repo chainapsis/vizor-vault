@@ -243,7 +243,7 @@ fn inspect_request_file(path: &Path, ur_type: vault_protocol::UrMessageType) -> 
         "request is not canonical"
     );
     Ok(json!({
-        "schema": "seal.existing-request-resource-measurement.v1",
+        "schema": "vault.existing-request-resource-measurement.v1",
         "scope": "one existing vault-protocol request",
         "input": {
             "path": path.display().to_string(),
@@ -379,7 +379,7 @@ fn inspect_unified_rounds(root: &Path) -> Result<Value> {
     }
 
     Ok(json!({
-        "schema": "seal.d10-unified-round-geometry-measurement.v1",
+        "schema": "vault.d10-unified-round-geometry-measurement.v1",
         "scope": "test-only shielded-only structural measurement of semantic account export, compact PCZTs and canonical single requests; original and resolved PCZTs are outside this mode",
         "source": index.source,
         "index": {
@@ -1063,7 +1063,7 @@ fn inspect_root(root: &Path) -> Result<Value> {
     }
 
     Ok(json!({
-        "schema": "seal.d10-retained-producer-resource-measurement.v1",
+        "schema": "vault.d10-retained-producer-resource-measurement.v1",
         "scope": "retained single-request PCZTs only",
         "source": index.source,
         "index": {
@@ -1423,7 +1423,7 @@ mod tests {
             inspect_request_file(&request, vault_protocol::UrMessageType::SignRequest).unwrap();
         assert_eq!(
             report["schema"],
-            "seal.existing-request-resource-measurement.v1"
+            "vault.existing-request-resource-measurement.v1"
         );
         assert_eq!(
             report["input"]["urType"],
@@ -1485,7 +1485,7 @@ mod tests {
         let report = inspect_unified_rounds(&root).unwrap();
         assert_eq!(
             report["schema"],
-            "seal.d10-unified-round-geometry-measurement.v1"
+            "vault.d10-unified-round-geometry-measurement.v1"
         );
         assert_eq!(report["responseEvidence"]["cryptographicallyValid"], false);
         assert_eq!(

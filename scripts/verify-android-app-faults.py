@@ -98,7 +98,7 @@ def verify_evidence(value):
         "schema", "syntheticCustodyOnly", "fixtureSchema", "callbackKind", "cases",
     }:
         raise RuntimeError("Unexpected Android app-fault evidence shape")
-    if value["schema"] != "seal.android-app-faults.v3" or \
+    if value["schema"] != "vault.android-app-faults.v3" or \
             value["fixtureSchema"] != "vizor.app-fault-fixtures.v2" or \
             value["callbackKind"] != "native_camera_frame" or \
             value["syntheticCustodyOnly"] is not True:
@@ -249,7 +249,7 @@ def main():
 
     source = source_identity()
     head = run(["git", "rev-parse", "HEAD"]).strip()
-    with tempfile.TemporaryDirectory(prefix="seal-app-fault-reference-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="vault-app-fault-reference-") as temporary:
         reference = generate_reference_fixtures(Path(temporary) / "fixtures")
         verify_sources(source, head)
         with (output / "build.log").open("w") as log:
@@ -317,7 +317,7 @@ def main():
     verify_sources(source, head)
     (output / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
     report = {
-        "schema": "seal.android-app-faults-run.v1",
+        "schema": "vault.android-app-faults-run.v1",
         "status": "pass",
         "head": head,
         "sourceHashes": source,

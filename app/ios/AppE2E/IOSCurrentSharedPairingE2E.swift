@@ -17,7 +17,7 @@ enum IOSCanonicalPairedE2E {
 
   private static var launchNamespace: String? {
     let arguments = ProcessInfo.processInfo.arguments
-    guard let index = arguments.firstIndex(of: "--seal-canonical-paired") else { return nil }
+    guard let index = arguments.firstIndex(of: "--vault-canonical-paired") else { return nil }
     guard index + 1 < arguments.count, isHex(arguments[index + 1], count: 32) else {
       preconditionFailure("Missing canonical paired namespace")
     }
@@ -59,7 +59,7 @@ enum IOSCanonicalPairedE2E {
   enum InputError: Error { case code(String) }
 
   private static func validatePrimaryCycleContract() {
-    let directory = "seal-app-e2e/signing-round-v1/base-ordinary-ironwood/rounds"
+    let directory = "vault-app-e2e/signing-round-v1/base-ordinary-ironwood/rounds"
     guard let url = Bundle.main.url(forResource: "000-request-frames", withExtension: "json",
                                     subdirectory: directory),
           let data = try? Data(contentsOf: url),
@@ -129,7 +129,7 @@ enum IOSCanonicalPairedE2E {
       precondition(["vaultCommit", "vaultTree", "companionCommit", "companionTree"]
         .allSatisfy { Self.isGit(selectedSource[$0]) })
       let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-      let expected = documents.appendingPathComponent("seal-canonical-paired", isDirectory: true)
+      let expected = documents.appendingPathComponent("vault-canonical-paired", isDirectory: true)
         .appendingPathComponent(namespace, isDirectory: true)
       precondition(environment["VAULT_CANONICAL_PAIRED_ROOT"] == expected.path,
                    "Canonical paired root is not this app's private container")
@@ -170,7 +170,7 @@ enum IOSCanonicalPairedE2E {
       precondition(result.status == 0 && !pairing.isEmpty && !frames.isEmpty)
       pairingFrameCount = frames.count
       Self.writeExclusive(pairing, to: root.appendingPathComponent("pairing.cbor"))
-      var value = sourceJSON("seal.canonical-paired-ios-pairing-ready.v1")
+      var value = sourceJSON("vault.canonical-paired-ios-pairing-ready.v1")
       value["pairingSha256"] = Self.sha256(pairing)
       value["pairingBytes"] = pairing.count
       Self.writeJSONExclusive(value, to: root.appendingPathComponent("pairing-ready.json"))
@@ -239,7 +239,7 @@ enum IOSCanonicalPairedE2E {
       precondition(result.status == 0 && finishes == 1 && !frames.isEmpty)
       responseMatrices = frames
       guard let request else { preconditionFailure("Missing canonical paired request") }
-      var value = sourceJSON("seal.canonical-paired-ios-response-native.v1")
+      var value = sourceJSON("vault.canonical-paired-ios-response-native.v1")
       value.merge(["runId": request.runId, "ownerRequestId": request.ownerRequestId,
                    "roundIndex": request.roundIndex, "requestSha256": request.requestSha256,
                    "frameCount": frames.count, "frames": frames]) { _, new in new }
@@ -290,7 +290,7 @@ enum IOSCanonicalPairedE2E {
     private func publishResponse(_ observed: [String: Any]) {
       lock.lock(); defer { lock.unlock() }
       guard let request else { preconditionFailure("Missing canonical paired request") }
-      var value = sourceJSON("seal.canonical-paired-ios-response-ready.v1")
+      var value = sourceJSON("vault.canonical-paired-ios-response-ready.v1")
       value.merge([
         "runId": request.runId, "ownerRequestId": request.ownerRequestId,
         "roundIndex": request.roundIndex,
@@ -336,7 +336,7 @@ enum IOSCanonicalPairedE2E {
       guard let validatedResponseSha256 else {
         preconditionFailure("Canonical paired response was not validated")
       }
-      var value = sourceJSON("seal.canonical-paired-ios-complete.v1")
+      var value = sourceJSON("vault.canonical-paired-ios-complete.v1")
       value.merge(["runId": request.runId, "ownerRequestId": request.ownerRequestId,
                    "roundIndex": request.roundIndex, "requestSha256": request.requestSha256,
                    "responseSha256": validatedResponseSha256, "returnedHome": true,
@@ -354,7 +354,7 @@ enum IOSCanonicalPairedE2E {
       let required = sourceKeys.union(["schema", "syntheticOnly", "namespace", "pairingSha256",
         "pairingBytes", "accountFrameCount", "accountTransportReceiptSha256", "captureReceiptSha256"])
       guard Set(value.keys) == required,
-            validSource(value, schema: "seal.canonical-paired-ios-pairing-consumed.v1"),
+            validSource(value, schema: "vault.canonical-paired-ios-pairing-consumed.v1"),
             value["pairingSha256"] as? String == Self.sha256(pairing),
             Self.integer(value["pairingBytes"]) == pairing.count,
             Self.integer(value["accountFrameCount"]) == pairingFrameCount,
@@ -374,7 +374,7 @@ enum IOSCanonicalPairedE2E {
         "pairingSha256", "requestSha256", "requestBytes", "requestFrameCount", "fragmentDataBytes",
         "requestTransportReceiptSha256", "frames"])
       guard Set(value.keys) == required,
-            validSource(value, schema: "seal.canonical-paired-ios-request.v1"),
+            validSource(value, schema: "vault.canonical-paired-ios-request.v1"),
             value["source"] as? String == "companion-native-signing-round",
             value["pairingSha256"] as? String == Self.sha256(pairing),
             Self.integer(value["fragmentDataBytes"]) == 200,
@@ -411,7 +411,7 @@ enum IOSCanonicalPairedE2E {
       let capture = try validateCapture(phase: "response", count: responseMatrices.count,
                                         minimumDate: responseRenderedAt)
       guard let request, Set(value.keys) == required,
-            validSource(value, schema: "seal.canonical-paired-ios-response-observed.v1"),
+            validSource(value, schema: "vault.canonical-paired-ios-response-observed.v1"),
             value["runId"] as? String == request.runId,
             value["ownerRequestId"] as? String == request.ownerRequestId,
             Self.integer(value["roundIndex"]) == request.roundIndex,
@@ -457,7 +457,7 @@ enum IOSCanonicalPairedE2E {
         "responseFrameCount", "responseSha256", "responseBytes", "responseTransportReceiptSha256",
         "companionNativeAccepted", "preparedOperationId", "checkpointOperationId", "nativeReceiptSha256"])
       guard Set(value.keys) == required,
-            validSource(value, schema: "seal.canonical-paired-ios-response-consumed.v1"),
+            validSource(value, schema: "vault.canonical-paired-ios-response-consumed.v1"),
             value["runId"] as? String == request.runId,
             value["ownerRequestId"] as? String == request.ownerRequestId,
             Self.integer(value["roundIndex"]) == request.roundIndex,
@@ -483,7 +483,7 @@ enum IOSCanonicalPairedE2E {
       let data = try Self.readRegular(url, maximum: 512 * 1024, minimumDate: minimumDate)
       guard let value = try JSONSerialization.jsonObject(with: data) as? [String: Any],
             Set(value.keys) == ["schema", "syntheticOnly", "namespace", "phase", "frameCount", "frames"],
-            value["schema"] as? String == "seal.canonical-paired-ios-capture.v1",
+            value["schema"] as? String == "vault.canonical-paired-ios-capture.v1",
             value["syntheticOnly"] as? Bool == true,
             value["namespace"] as? String == namespace, value["phase"] as? String == phase,
             Self.integer(value["frameCount"]) == count,

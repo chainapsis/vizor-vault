@@ -138,7 +138,7 @@ def verify_binding(binding: object, handle: str) -> None:
 
 
 def verify_ios(evidence: dict, review: dict, parts: int, response: bytes) -> dict:
-    if set(evidence) != IOS_EVIDENCE_KEYS or evidence.get("schema") != "seal.ios-shared-route-app-e2e.v2":
+    if set(evidence) != IOS_EVIDENCE_KEYS or evidence.get("schema") != "vault.ios-shared-route-app-e2e.v2":
         raise RuntimeError("Invalid iOS shared-route evidence envelope")
     if evidence.get("nativeCreations") != 1 or evidence.get("protectedReads") != 1 \
             or evidence.get("corruptFixtureReads") != 0:
@@ -228,7 +228,7 @@ def verify_android(evidence: dict, review: dict, parts: int, response: bytes) ->
         "returnedHome", "oneUseOwnerRetired", "originalPcztResponseVerification",
         "viewingStatusBeforeScan", "beforeSlide", "afterSign",
     }
-    if set(evidence) != required or evidence.get("schema") != "seal.android-shared-route-app-e2e.v2":
+    if set(evidence) != required or evidence.get("schema") != "vault.android-shared-route-app-e2e.v2":
         raise RuntimeError("Invalid Android shared-route evidence envelope")
     if evidence.get("network") != "testnet" or evidence.get("profile") != "transparent_operation_v1" \
             or evidence.get("syntheticOnly") != ["vault custody", "authentication", "decoded camera frames"]:
@@ -298,7 +298,7 @@ def verify(platform: str, case: str, evidence_path: Path, response_path: Path,
     if report is not None:
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text(json.dumps({
-            "schema": "seal.shared-route-app-e2e-verification.v2",
+            "schema": "vault.shared-route-app-e2e-verification.v2",
             "status": "pass", "platform": platform, "case": case,
             "fixtureReviewSha256": sha256((fixture_root / "review.json").read_bytes()),
             **details,

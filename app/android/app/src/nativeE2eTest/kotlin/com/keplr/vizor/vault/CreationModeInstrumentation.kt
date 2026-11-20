@@ -88,7 +88,7 @@ class CreationModeInstrumentation : Instrumentation() {
             result.putString(
                 "creationModeEvidence",
                 JSONObject()
-                    .put("schema", "seal.android-creation-mode.phase.v2")
+                    .put("schema", "vault.android-creation-mode.phase.v2")
                     .put("phase", phase)
                     .put("syntheticOnly", true)
                     .put("pid", android.os.Process.myPid())

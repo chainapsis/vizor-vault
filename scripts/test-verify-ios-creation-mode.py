@@ -14,7 +14,7 @@ RUN_ID, NONCE, ADDRESS = "a" * 64, "b" * 64, "public-fixture-rotated-address"
 
 
 def native_records():
-    fresh = {"schema": "seal.ios-create-mode-app.v1", "syntheticCustodyOnly": True,
+    fresh = {"schema": "vault.ios-create-mode-app.v1", "syntheticCustodyOnly": True,
              "runId": RUN_ID, "nonce": NONCE, "phase": "fresh", "processId": 100,
              "draftSource": "native generated draft",
              "productionCreateExercised": True, "systemKeychainExercised": False,
@@ -37,7 +37,7 @@ def native_records():
 
 
 def ui_record():
-    return {"schema": "seal.ios-create-mode-ui.v1", "syntheticCustodyOnly": True,
+    return {"schema": "vault.ios-create-mode-ui.v1", "syntheticCustodyOnly": True,
             "productionCreateExercised": True, "wordCounts": [24],
             "challengePositions": [1, 8, 24], "accountQrFrameCounts": [2, 2, 2],
             "cases": creation.CASES.copy()}

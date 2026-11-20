@@ -172,7 +172,7 @@ def verify_evidence(value):
         "sameCanonicalRequestForEveryCarrier", "callbackKind", "cases",
     }
     if not isinstance(value, dict) or set(value) != expected_top or \
-            value["schema"] != "seal.android-source-part-boundary.v1" or \
+            value["schema"] != "vault.android-source-part-boundary.v1" or \
             value["syntheticCustodyOnly"] is not True or value["decodedFramesInjected"] is not True or \
             value["fixtureSchema"] != "seal.source-part-boundary-fixtures.v2" or \
             value["sourceBuilder"] != "public-testnet-paired-orchard-transparent-signing-round-v1" or \
@@ -275,7 +275,7 @@ def main():
 
     source = source_identity()
     head = run(["git", "rev-parse", "HEAD"]).strip()
-    with tempfile.TemporaryDirectory(prefix="seal-source-parts-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="vault-source-parts-") as temporary:
         reference = Path(temporary) / "fixtures"
         run([
             "cargo", "run", "--locked", "-p", "vault-test-host", "--",
@@ -349,7 +349,7 @@ def main():
     verify_sources(source, head)
     (output / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
     report = {
-        "schema": "seal.android-source-part-boundary-run.v1", "status": "pass",
+        "schema": "vault.android-source-part-boundary-run.v1", "status": "pass",
         "head": head, "sourceHashes": source, "freshBuild": True,
         "emulator": {"serial": args.serial, "avd": args.avd, "airplaneMode": True},
         "apks": installed, "fixtureManifestSha256": fixture_manifest_sha256,

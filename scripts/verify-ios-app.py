@@ -40,7 +40,7 @@ def identity(bundle):
     files = sorted(path for path in bundle.rglob("*") if path.is_file())
     if any(path.is_symlink() for path in bundle.rglob("*")):
         raise RuntimeError("App evidence cannot follow a bundle symlink")
-    if not (bundle / "seal-app-e2e/request-frames.json").is_file() or not (bundle / "seal-app-e2e/receive-qr-decoded.json").is_file():
+    if not (bundle / "vault-app-e2e/request-frames.json").is_file() or not (bundle / "vault-app-e2e/receive-qr-decoded.json").is_file():
         raise RuntimeError("Installed app has no bounded test QR input")
     return {str(path.relative_to(bundle)): hashlib.sha256(path.read_bytes()).hexdigest() for path in files}
 
@@ -84,7 +84,7 @@ def verify_test_result(summary, tests, simulator, required_test=REQUIRED_TEST):
 
 
 def verify_native_evidence(evidence):
-    if set(evidence) != {"schema", "captures", "addressCaptures", "sharedSpendEvents", "sharedSpendCameraStops", "sharedSpendRenderEvents", "authenticationEvents", "nativeCreations", "protectedReads", "corruptFixtureReads", "postFaultCustody", "cameraAuthorization", "retirementReceipts", "retirementEmptyObservations"} or evidence["schema"] != "seal.ios-app-review.v1":
+    if set(evidence) != {"schema", "captures", "addressCaptures", "sharedSpendEvents", "sharedSpendCameraStops", "sharedSpendRenderEvents", "authenticationEvents", "nativeCreations", "protectedReads", "corruptFixtureReads", "postFaultCustody", "cameraAuthorization", "retirementReceipts", "retirementEmptyObservations"} or evidence["schema"] != "vault.ios-app-review.v1":
         raise RuntimeError("Invalid iOS app evidence schema")
     list_keys = ("captures", "addressCaptures", "sharedSpendEvents", "sharedSpendCameraStops",
                  "sharedSpendRenderEvents", "authenticationEvents", "retirementReceipts",
@@ -159,7 +159,7 @@ def verify_retirement_receipts(receipts, observations):
 
 def verify_retirement_cases(value):
     if not isinstance(value, dict) or set(value) != {"schema", "syntheticOnly", "cases"} or \
-            value["schema"] != "seal.ios-retirement-app.v1" or value["syntheticOnly"] is not True or \
+            value["schema"] != "vault.ios-retirement-app.v1" or value["syntheticOnly"] is not True or \
             value["cases"] != ["nativeCheckbox", "cancelledHealthy", "preconfirmBackground", "corruptVault", "freshEmptyAfterRemoval", "freshRestore", "healthyVault", "nativeConfirmation", "noProtectedReadDuringRemoval"]:
         raise RuntimeError("Missing complete iOS native/Flutter retirement UI evidence")
 
@@ -208,9 +208,9 @@ def main():
     if identity(installed) != expected:
         raise RuntimeError("Installed app differs from the selected build")
     data_path = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
-    evidence_file = data_path / "Documents/seal-app-e2e-evidence.json"
+    evidence_file = data_path / "Documents/vault-app-e2e-evidence.json"
     evidence_file.unlink(missing_ok=True)
-    (data_path / "Documents/seal-app-e2e-signed-response.cbor").unlink(missing_ok=True)
+    (data_path / "Documents/vault-app-e2e-signed-response.cbor").unlink(missing_ok=True)
     result = current / "AppFlow.xcresult"
     with (current / "test.log").open("w") as log:
         subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(test_run),
@@ -231,16 +231,16 @@ def main():
     if source_identity() != source or run(["git", "rev-parse", "HEAD"]) != head:
         raise RuntimeError("Source identity changed during the app run")
     data_path = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
-    evidence_file = data_path / "Documents/seal-app-e2e-evidence.json"
+    evidence_file = data_path / "Documents/vault-app-e2e-evidence.json"
     if not 1 <= evidence_file.stat().st_size <= 256 * 1024:
         raise RuntimeError("Missing or oversized native app evidence")
     evidence = json.loads(evidence_file.read_text())
     verify_native_evidence(evidence)
     shutil.copyfile(evidence_file, current / "native-evidence.json")
-    addresses = after / "seal-app-e2e/receive-qr-decoded.json"
+    addresses = after / "vault-app-e2e/receive-qr-decoded.json"
     runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))["verify_address_qr_input"](json.loads(addresses.read_text()))
     shutil.copyfile(addresses, current / "receive-qr-decoded.json")
-    signed_response = data_path / "Documents/seal-app-e2e-signed-response.cbor"
+    signed_response = data_path / "Documents/vault-app-e2e-signed-response.cbor"
     if signed_response.exists():
         raise RuntimeError("Basic iOS app lane unexpectedly produced a signing response")
     export_attachment = runpy.run_path(str(ROOT / "scripts/verify-ios-native-vault.py"))["attachment"]
@@ -285,7 +285,7 @@ def main():
     if not retirement_pixels.startswith(b"\x89PNG\r\n\x1a\n"):
         raise RuntimeError("Native retirement confirmation capture is not PNG")
     (current / "retirement-confirm.png").write_bytes(retirement_pixels)
-    report = {"schema": "seal.ios-app-e2e.v1", "status": "pass", "simulator": args.simulator,
+    report = {"schema": "vault.ios-app-e2e.v1", "status": "pass", "simulator": args.simulator,
               "head": head, "sourceHashes": source, "testRunHash": test_run_hash, "testRunnerHashes": test_hashes,
               "installedAppHashes": expected, "xcresult": str(result.relative_to(ROOT)),
               "nativeEvidence": str((current / "native-evidence.json").relative_to(ROOT)),

@@ -28,7 +28,7 @@ class CreationFilesystemProbeSourceTests(unittest.TestCase):
     def test_probe_reports_bounded_claims_and_state_hashes(self):
         source = PROBE.read_text()
         for required in (
-            '"seal.android-creation-filesystem-probe.v1"',
+            '"vault.android-creation-filesystem-probe.v1"',
             '"controlled in-process cut and sync-fault injection"',
             '"real process death or power loss"',
             '"expectedMarkerSha256"',

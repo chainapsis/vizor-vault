@@ -218,7 +218,7 @@ pub fn verify_dynamic_captured_independent_batch_response(
         })
         .collect::<Vec<_>>();
     Ok(json!({
-        "schema": "seal.independent-batch-captured-response-verification.v1",
+        "schema": "vault.independent-batch-captured-response-verification.v1",
         "profile": PROFILE,
         "itemCount": request.items.len(),
         "batchId": hex::encode(request.batch_id.as_bytes()),

@@ -89,8 +89,8 @@ def app_identity(bundle):
     if any(path.is_symlink() for path in bundle.rglob("*")):
         raise RuntimeError("App evidence cannot follow a bundle symlink")
     required = (
-        "seal-app-e2e/request-frames.json",
-        "seal-app-e2e/shared-spend-v2-review.json",
+        "vault-app-e2e/request-frames.json",
+        "vault-app-e2e/shared-spend-v2-review.json",
     )
     if any(not (bundle / name).is_file() for name in required):
         raise RuntimeError("Installed app has no bounded shared-spend fixture")
@@ -136,7 +136,7 @@ def verify_native_evidence(evidence, expected_review):
         "cameraAuthorization", "retirementReceipts", "retirementEmptyObservations", "scanResults",
         "viewingStatusBeforeScans", "reviewCheckpoints", "afterSign",
     }
-    if not isinstance(evidence, dict) or set(evidence) != required or evidence["schema"] != "seal.ios-shared-spend-app-e2e.v2":
+    if not isinstance(evidence, dict) or set(evidence) != required or evidence["schema"] != "vault.ios-shared-spend-app-e2e.v2":
         raise RuntimeError("Invalid focused iOS evidence schema")
     for key, value in {"nativeCreations": 1, "protectedReads": 3, "corruptFixtureReads": 0}.items():
         if type(evidence[key]) is not int or evidence[key] != value:
@@ -336,7 +336,7 @@ def main():
     if app_identity(installed) != expected_app:
         raise RuntimeError("Installed app differs from selected build")
     data = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
-    for name in ("seal-app-e2e-evidence.json", "seal-app-e2e-signed-response.cbor"):
+    for name in ("vault-app-e2e-evidence.json", "vault-app-e2e-signed-response.cbor"):
         (data / "Documents" / name).unlink(missing_ok=True)
 
     result = current / "SharedSpend.xcresult"
@@ -355,19 +355,19 @@ def main():
         raise RuntimeError("App or source identity changed during execution")
 
     data = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
-    evidence_path = data / "Documents/seal-app-e2e-evidence.json"
+    evidence_path = data / "Documents/vault-app-e2e-evidence.json"
     if not evidence_path.is_file() or not 1 <= evidence_path.stat().st_size <= 256 * 1024:
         raise RuntimeError("Missing or oversized native app evidence")
-    expected_review = json.loads((installed_after / "seal-app-e2e/shared-spend-v2-review.json").read_text())
+    expected_review = json.loads((installed_after / "vault-app-e2e/shared-spend-v2-review.json").read_text())
     evidence = json.loads(evidence_path.read_text())
     verify_native_evidence(evidence, expected_review)
     shutil.copyfile(evidence_path, current / "native-evidence.json")
-    request_frames = installed_after / "seal-app-e2e/request-frames.json"
+    request_frames = installed_after / "vault-app-e2e/request-frames.json"
     shutil.copyfile(request_frames, current / "request-frames.json")
     run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
          "verify-vault-request-frames", current / "request-frames.json"], timeout=180)
 
-    response_path = data / "Documents/seal-app-e2e-signed-response.cbor"
+    response_path = data / "Documents/vault-app-e2e-signed-response.cbor"
     if not response_path.is_file() or not 1 <= response_path.stat().st_size <= 1536:
         raise RuntimeError("Missing or oversized native shared-spend response")
     response = current / "shared-spend-response.cbor"
@@ -385,7 +385,7 @@ def main():
          "verify-shared-response-frames", qr / "decoded-frames.json", response], timeout=180)
 
     report = {
-        "schema": "seal.ios-shared-spend-e2e.v1", "status": "pass",
+        "schema": "vault.ios-shared-spend-e2e.v1", "status": "pass",
         "simulator": args.simulator, "head": head, "sourceHashes": source,
         "network": "testnet", "networkInputSha256": network_input_sha256,
         "installedAppHashes": expected_app,

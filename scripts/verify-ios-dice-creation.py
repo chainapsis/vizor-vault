@@ -82,7 +82,7 @@ def verify_native(record, run_id, nonce):
             "diceCount", "finishCalls", "storeCommits", "protectedReads", "removals",
             "authenticationEvents", "addressCaptures"}
     if not isinstance(record, dict) or set(record) != keys or \
-            record["schema"] != "seal.ios-dice-create-app.v1" or \
+            record["schema"] != "vault.ios-dice-create-app.v1" or \
             record["syntheticCustodyOnly"] is not True or record["runId"] != run_id or \
             record["nonce"] != nonce:
         raise RuntimeError("Missing or stale native dice-creation evidence")
@@ -108,7 +108,7 @@ def verify_ui(record):
             "diceRollsBeforeMix", "challengePositions", "accountQrFrames",
             "setupOrigin", "cases"}
     if not isinstance(record, dict) or set(record) != keys or \
-            record["schema"] != "seal.ios-dice-create-ui.v1" or \
+            record["schema"] != "vault.ios-dice-create-ui.v1" or \
             record["syntheticCustodyOnly"] is not True or \
             record["publicFinalVector"] is not False or \
             record["productionDiceMixExercised"] is not False or \
@@ -150,7 +150,7 @@ def settle_tree_hashes(directory, *, interval=1.0, timeout=10.0, record=None,
     def persist():
         if record is not None:
             record.write_text(json.dumps({
-                "schema": "seal.ios-dice-xcresult-stabilization.v1",
+                "schema": "vault.ios-dice-xcresult-stabilization.v1",
                 "intervalSeconds": interval, "timeoutSeconds": timeout,
                 "samples": history,
             }, indent=2, sort_keys=True) + "\n")
@@ -179,7 +179,7 @@ def require_tree_unchanged(label, directory, expected, diagnostic):
     observed = tree_hashes(directory)
     difference = tree_diff(expected, observed)
     if difference:
-        diagnostic.write_text(json.dumps({"schema": "seal.ios-dice-input-mismatch.v1",
+        diagnostic.write_text(json.dumps({"schema": "vault.ios-dice-input-mismatch.v1",
                                           "input": label, "diff": difference},
                                          indent=2, sort_keys=True) + "\n")
         raise RuntimeError(f"{label} changed during final dice verification")
@@ -310,7 +310,7 @@ def main():
     (current / "tests.json").write_text(json.dumps(tests, indent=2) + "\n")
 
     data_path = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
-    native_path = data_path / "Documents/seal-dice-create.json"
+    native_path = data_path / "Documents/vault-dice-create.json"
     if native_path.is_symlink() or not 1 <= native_path.stat().st_size <= 64 * 1024:
         raise RuntimeError("Missing or oversized native dice receipt")
     native_receipt_hash = sha(native_path)
@@ -359,7 +359,7 @@ def main():
     analysis_difference = validate_analysis_derivation(result_hashes, analysis_hashes)
     analysis_record = current / "xcresult-analysis.json"
     analysis_record.write_text(json.dumps({
-        "schema": "seal.ios-dice-xcresult-analysis.v1",
+        "schema": "vault.ios-dice-xcresult-analysis.v1",
         "initialHashes": analysis_initial_hashes,
         "finalHashes": analysis_hashes,
         "rawToFinalAnalysisDiff": analysis_difference,
@@ -388,7 +388,7 @@ def main():
         "xcresultStabilization": result_record_hash,
         "analysisXcresultStabilization": analysis_stabilization_hash,
         "xcresultAnalysis": analysis_record_hash}
-    report = {"schema": "seal.ios-dice-create-e2e.report.v1", "status": "pass",
+    report = {"schema": "vault.ios-dice-create-e2e.report.v1", "status": "pass",
               "head": head, "sourceHashes": source, "runId": run_id, "nonce": nonce,
               "buildCommand": command, "testCommand": test_command,
               "testManifestSha256": selected_hash, "testRunnerHashes": runner_hashes,

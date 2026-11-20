@@ -231,7 +231,7 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             original = prepare_shape_app(root / "source", "mainnet")
-            case_path = Path("seal-app-e2e/native-producer/mainnet-self-payment")
+            case_path = Path("vault-app-e2e/native-producer/mainnet-self-payment")
             mutations = [
                 lambda app: shutil.rmtree(app / case_path),
                 lambda app: (app / case_path / "unexpected").write_text("x"),
@@ -241,8 +241,8 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
                     (app / case_path / "expected-review.json").read_text().replace('"owned_external_payment"', '"owned_internal"')),
                 lambda app: (app / case_path / "fixture-manifest.json").write_bytes(b"{}"),
                 lambda app: (app / case_path / "request-frames.json").write_bytes(b"{}"),
-                lambda app: (app / "seal-app-e2e/native-producer-cases.json").write_bytes(b"{}"),
-                lambda app: (app / "seal-app-e2e/native-producer/unexpected-case").mkdir(),
+                lambda app: (app / "vault-app-e2e/native-producer-cases.json").write_bytes(b"{}"),
+                lambda app: (app / "vault-app-e2e/native-producer/unexpected-case").mkdir(),
             ]
             for index, mutate in enumerate(mutations):
                 app = root / f"mutation-{index}"
@@ -296,7 +296,7 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
                 for event in evidence["events"]:
                     if (event["kind"], event["label"]) == ("spend", "finished"):
                         event["bytes"] = len(response_bytes)
-                native = documents / f"seal-ios-native-producer-{case.identifier}"
+                native = documents / f"vault-ios-native-producer-{case.identifier}"
                 def fake_execution(*_args, **_kwargs):
                     native.with_suffix(".json").write_text(json.dumps(evidence))
                     Path(str(native) + "-response.cbor").write_bytes(response_bytes)

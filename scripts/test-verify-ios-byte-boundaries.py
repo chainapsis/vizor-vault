@@ -79,7 +79,7 @@ def evidence(manifest, boundary_review, recovery_review):
         auth += [{"sequence": sequence, "event": "presented"},
                  {"sequence": sequence, "event": "resolved", "source": "allow"}]
     return {
-        "schema": "seal.ios-byte-boundaries.v1", "captureBoundary": "bounded-native-completion-aggregates",
+        "schema": "vault.ios-byte-boundaries.v1", "captureBoundary": "bounded-native-completion-aggregates",
         "fixture": manifest, "boundaryReviewSha256": LANE["BOUNDARY_REVIEW_SHA256"],
         "recoveryReviewSha256": LANE["RECOVERY_REVIEW_SHA256"],
         "baseline": baseline, "totals": totals, "deltas": deltas, "owners": owners,
@@ -177,9 +177,9 @@ class IOSByteBoundaryVerifierTests(unittest.TestCase):
             (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": LANE["PACKAGE"]}))
             with self.assertRaises(FileNotFoundError):
                 LANE["app_identity"](bundle)
-            shutil.copytree(self.fixture, bundle / "seal-app-e2e/byte-boundaries")
+            shutil.copytree(self.fixture, bundle / "vault-app-e2e/byte-boundaries")
             identity = LANE["app_identity"](bundle)
-            self.assertIn("seal-app-e2e/byte-boundaries/manifest.json", identity)
+            self.assertIn("vault-app-e2e/byte-boundaries/manifest.json", identity)
 
     def test_build_command_ignores_inherited_mainnet(self):
         with patch.dict(os.environ, {"VAULT_E2E_FIXTURE_NETWORK": "U0VBTF9TSUdORVJfTkVUV09SSz1tYWlubmV0"}):

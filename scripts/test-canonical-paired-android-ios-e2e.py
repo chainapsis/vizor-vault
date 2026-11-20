@@ -490,7 +490,7 @@ class VotingPairedDriverTest(unittest.TestCase):
 
     def verified_receipt(self):
         return {
-            "schema": "seal.dynamic-voting-response-verification.v1", "network": self.pins.network,
+            "schema": "vault.dynamic-voting-response-verification.v1", "network": self.pins.network,
             "accountCommitment": "a" * 64, "pairingSha256": MODULE.sha256_bytes(b"pairing"),
             "requestSha256": self.native.request_sha, "responseSha256": MODULE.sha256_bytes(self.response),
             "originalPcztSha256": [MODULE.sha256_bytes(item.data) for item in self.originals],
@@ -650,7 +650,7 @@ class VotingPairedDriverTest(unittest.TestCase):
         response_frames = ["ur:bytes/responseonly"]
         response_ready = {"pixelEvidence": {}}
         response_sha = MODULE.sha256_bytes(self.response)
-        complete = {**self.pins.vault_header("seal.canonical-paired-android-complete.v1", include_run=True),
+        complete = {**self.pins.vault_header("vault.canonical-paired-android-complete.v1", include_run=True),
             "ownerRequestId": "native-owner", "roundIndex": 0, "requestSha256": self.native.request_sha,
             "responseSha256": response_sha, "returnedHome": True}
         def android_wait(name):
@@ -1596,7 +1596,7 @@ class LinkedTexContractTest(unittest.TestCase):
             self.check_result(self.result(prepared), prepared)
 
     def phase_complete(self, phase, index, native, response_sha):
-        return {**self.pins.vault_header("seal.canonical-paired-android-linked-phase-complete.v1", include_run=True),
+        return {**self.pins.vault_header("vault.canonical-paired-android-linked-phase-complete.v1", include_run=True),
                 "case": self.case, "phase": phase, "phaseIndex": index, "ownerRequestId": native["owner"],
                 "roundIndex": 0, "requestSha256": native["requestSha"],
                 "nativeExportReceiptSha256": native["receiptSha"], "responseSha256": response_sha,
@@ -1619,7 +1619,7 @@ class LinkedTexContractTest(unittest.TestCase):
 
     def test_global_completion_cannot_finish_after_original_or_duplicate_reorder_phase(self):
         raws = [b"exact raw original complete", b"exact raw recovery complete"]
-        value = {**self.pins.vault_header("seal.canonical-paired-android-linked-complete.v1", include_run=True),
+        value = {**self.pins.vault_header("vault.canonical-paired-android-linked-complete.v1", include_run=True),
                  "case": self.case, "signedPhases": ["original-send", "recovery-resumed"],
                  "phaseCompleteReceiptSha256": [MODULE.sha256_bytes(r) for r in raws]}
         MODULE.validate_linked_global_complete(value, self.pins, self.case, raws)
@@ -1689,7 +1689,7 @@ class LinkedTexContractTest(unittest.TestCase):
                       "requestFrames": request_frames, "responseFrames": response_frames,
                       "responseSha": MODULE.sha256_bytes(response)}
                      for phase in ("original-send", "recovery-resumed")]
-        value = {**self.pins.vault_header("seal.android-canonical-linked-tex-evidence.v1", include_run=True),
+        value = {**self.pins.vault_header("vault.android-canonical-linked-tex-evidence.v1", include_run=True),
                  "case": self.case, "signedPhases": [e["phase"] for e in exchanges],
                  "phases": [{"phase": e["phase"], "evidence": copy.deepcopy(evidence)} for e in exchanges],
                  "globalCompleteSha256": MODULE.sha256_bytes(b"global complete")}
@@ -1819,7 +1819,7 @@ class LinkedTexContractTest(unittest.TestCase):
                 self.assertEqual(result['phase'],phase)
                 if index:
                     recovery.assert_called_once();ordinary.assert_not_called()
-                    self.assertEqual(consumed['schema'],'seal.canonical-paired-android-recovery-response-consumed.v1')
+                    self.assertEqual(consumed['schema'],'vault.canonical-paired-android-recovery-response-consumed.v1')
                     self.assertNotIn('checkpointOperationId',consumed)
                     self.assertNotIn('preparedOperationId',consumed)
                 else:
@@ -1851,7 +1851,7 @@ class LinkedTexContractTest(unittest.TestCase):
                 prepared_file=contexts['recovery-prepared']['app']/'output/native-recovery-request-r0.cbor'
                 prepared_file.write_bytes(self.replacement)
                 final=contexts['recovery-resumed'];result=self.result(rfacts)
-                global_value={**self.pins.vault_header('seal.canonical-paired-android-linked-complete.v1',include_run=True),
+                global_value={**self.pins.vault_header('vault.canonical-paired-android-linked-complete.v1',include_run=True),
                     'case':self.case,'signedPhases':['original-send','recovery-resumed'],
                     'phaseCompleteReceiptSha256':[MODULE.sha256_bytes(contexts[p]['completeRaw']) for p in ('original-send','recovery-resumed')]}
                 tx=b'actual public transaction payload';(fixture/'captured-final.tx').write_bytes(tx)
@@ -2386,7 +2386,7 @@ class CanonicalContractTest(unittest.TestCase):
             "frames": records,
         }
         value = {
-            **self.pins.vault_header("seal.canonical-paired-android-response-ready.v1", include_run=True),
+            **self.pins.vault_header("vault.canonical-paired-android-response-ready.v1", include_run=True),
             "ownerRequestId": self.owner,
             "roundIndex": 0,
             "nativeExportReceiptSha256": native["receiptSha"],
@@ -2553,7 +2553,7 @@ class CanonicalContractTest(unittest.TestCase):
         quoted = command[-1]
         self.assertEqual(shlex.split(quoted), [shlex.split(quoted)[0]])
         unquoted = shlex.split(quoted)[0]
-        self.assertIn("test ! -L files/seal-canonical-paired/", unquoted)
+        self.assertIn("test ! -L files/vault-canonical-paired/", unquoted)
         self.assertIn("request.cbor.pending", unquoted)
         self.assertEqual(kwargs["input_bytes"], b"bytes")
 
@@ -2628,7 +2628,7 @@ class CanonicalContractTest(unittest.TestCase):
         }
         response = b"canonical response"
         evidence = {
-            "schema": "seal.android-canonical-paired-evidence.v1",
+            "schema": "vault.android-canonical-paired-evidence.v1",
             "namespace": self.pins.namespace,
             "network": self.pins.network,
             "source": "companion-native-signing-round",
@@ -2767,7 +2767,7 @@ class LinkedAndroidCompletionTest(unittest.TestCase):
         exchanges, phases = [], []
         for index, phase in enumerate(MODULE.linked_signed_phases(case)):
             complete = {
-                **pins.vault_header("seal.canonical-paired-android-linked-phase-complete.v1", include_run=True),
+                **pins.vault_header("vault.canonical-paired-android-linked-phase-complete.v1", include_run=True),
                 "case": case, "phase": phase, "phaseIndex": index,
                 "ownerRequestId": native["owner"], "roundIndex": 0,
                 "requestSha256": native["requestSha"], "nativeExportReceiptSha256": native["receiptSha"],
@@ -2780,7 +2780,7 @@ class LinkedAndroidCompletionTest(unittest.TestCase):
                               "completeRaw": MODULE.canonical_json(complete)})
             phases.append({"phase": phase, "evidence": copy.deepcopy(evidence)})
         complete = {
-            **pins.vault_header("seal.canonical-paired-android-linked-complete.v1", include_run=True),
+            **pins.vault_header("vault.canonical-paired-android-linked-complete.v1", include_run=True),
             "case": case, "signedPhases": [row["phase"] for row in exchanges],
             "phaseCompleteReceiptSha256": [MODULE.sha256_bytes(row["completeRaw"]) for row in exchanges],
         }
@@ -2788,7 +2788,7 @@ class LinkedAndroidCompletionTest(unittest.TestCase):
         complete_path = android / "complete.json"
         complete_path.write_bytes(complete_raw)
         aggregate = {
-            **pins.vault_header("seal.android-canonical-linked-tex-evidence.v1", include_run=True),
+            **pins.vault_header("vault.android-canonical-linked-tex-evidence.v1", include_run=True),
             "case": case, "signedPhases": complete["signedPhases"], "phases": phases,
             "globalCompleteSha256": MODULE.sha256_bytes(complete_raw),
         }

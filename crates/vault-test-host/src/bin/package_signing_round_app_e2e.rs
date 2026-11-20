@@ -143,7 +143,7 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
             );
             let frames_path = rounds.join(format!("{round:03}-request-frames.json"));
             let frame_bytes = serde_json::to_vec_pretty(&json!({
-                "schema": "seal.signing-round-app-e2e-frames.v1",
+                "schema": "vault.signing-round-app-e2e-frames.v1",
                 "message": "SigningRoundRequest",
                 "urType": UrMessageType::RoundRequest.as_str(),
                 "fragmentDataBytes": FRAGMENT_BYTES,
@@ -176,7 +176,7 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
         &index,
         [
             serde_json::to_vec_pretty(&json!({
-                "schema": "seal.signing-round-app-e2e-fixtures.v1",
+                "schema": "vault.signing-round-app-e2e-fixtures.v1",
                 "network": "testnet",
                 "urTypes": {
                     "account": UrMessageType::Account.as_str(),

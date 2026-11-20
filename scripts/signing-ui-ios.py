@@ -437,13 +437,13 @@ def inject_manifest(source: Path, destination: Path, selector: str,
 
 
 def packaged_voting_reviews(app: Path) -> str:
-    root = app / "seal-app-e2e/signing-round-v1"
+    root = app / "vault-app-e2e/signing-round-v1"
     reviews = {}
     for case in ("voting-single", "voting-multi"):
         path = root / case / "rounds/000-review.json"
         value = strict_json(path, 32 * 1024)
         if (not isinstance(value, dict)
-                or value.get("schema") != "seal.recoverable-voting-app-review.v1"
+                or value.get("schema") != "vault.recoverable-voting-app-review.v1"
                 or value.get("sourceIndexSha256")
                 != "c2099215641e838230dec500f1053e1c414647cb376720ba109d276105cc2b1b"):
             raise AdapterError("packaged voting review differs from the approved fixture helper")
@@ -452,12 +452,12 @@ def packaged_voting_reviews(app: Path) -> str:
 
 
 def packaged_fixture_contract(app: Path) -> dict:
-    root = app / "seal-app-e2e/signing-round-v1"
+    root = app / "vault-app-e2e/signing-round-v1"
     index_path = root / "index.json"
     index = strict_json(index_path, 1024 * 1024)
     if (not isinstance(index, dict)
             or set(index) != {"schema", "network", "cases", "files", "urTypes"}
-            or index["schema"] != "seal.signing-round-app-e2e-fixtures.v1"
+            or index["schema"] != "vault.signing-round-app-e2e-fixtures.v1"
             or index["network"] != "testnet"):
         raise AdapterError("shared signing-round fixture manifest identity changed")
     ur_types = index["urTypes"]
@@ -523,7 +523,7 @@ def packaged_fixture_contract(app: Path) -> dict:
         frames = strict_json(root / relative, 1024 * 1024)
         if (not isinstance(frames, dict)
                 or set(frames) != {"schema", "message", "urType", "fragmentDataBytes", "frames"}
-                or frames["schema"] != "seal.signing-round-app-e2e-frames.v1"
+                or frames["schema"] != "vault.signing-round-app-e2e-frames.v1"
                 or frames["message"] != "SigningRoundRequest"
                 or frames["urType"] != ur_types["roundRequest"]
                 or type(frames["fragmentDataBytes"]) is not int
@@ -758,7 +758,7 @@ def validate_ios_unknown_handoff(record: object) -> None:
 
 
 def validate_app_evidence(value: object, profile: str, request_frame_count: int) -> None:
-    if (not isinstance(value, dict) or value.get("schema") != "seal.ios-signing-round-app-e2e.v2"
+    if (not isinstance(value, dict) or value.get("schema") != "vault.ios-signing-round-app-e2e.v2"
             or value.get("network") != "testnet"
             or value.get("syntheticOnly") != SIGNING_SYNTHETIC_ONLY):
         raise AdapterError("missing actual signing-round application evidence")
@@ -879,7 +879,7 @@ def verify_response_cycle(rows: list[dict], exported: Path, output: Path,
 
 def app_evidence(simulator: str, output: Path, minimum_mtime_ns: int) -> tuple[dict, str]:
     container = Path(checked(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
-    source = container / "Documents/seal-app-e2e-evidence.json"
+    source = container / "Documents/vault-app-e2e-evidence.json"
     if source.lstat().st_mtime_ns < minimum_mtime_ns:
         raise AdapterError("application evidence predates the focused UI execution")
     raw = regular_bytes(source, 256 * 1024)

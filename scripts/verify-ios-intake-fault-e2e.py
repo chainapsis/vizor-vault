@@ -187,7 +187,7 @@ def validate_fixture_root(root):
         files[case] = (frame_path, frame_data)
     valid_first = json.loads(files["valid-review-cancel"][1])["frames"][0]
     index = {
-        "schema": "seal.ios-intake-fault-fixtures.v1",
+        "schema": "vault.ios-intake-fault-fixtures.v1",
         "syntheticOnly": True,
         "sourceCommit": FROZEN_COMMIT,
         "manifestSha256": MANIFEST_SHA256,
@@ -254,8 +254,8 @@ def app_identity(bundle):
     info = plistlib.loads(regular_bytes(bundle / "Info.plist", 4 * 1024 * 1024))
     if info.get("CFBundleIdentifier") != PACKAGE or any(path.is_symlink() for path in bundle.rglob("*")):
         raise RuntimeError("Refusing an unsafe or unrelated app bundle")
-    required = ["seal-app-e2e/intake-faults/index.json"] + [
-        f"seal-app-e2e/intake-faults/{CASE_SPECS[case]['directory'].removeprefix('signer/')}/frames.json"
+    required = ["vault-app-e2e/intake-faults/index.json"] + [
+        f"vault-app-e2e/intake-faults/{CASE_SPECS[case]['directory'].removeprefix('signer/')}/frames.json"
         for case in CASE_ORDER
     ]
     if any(not (bundle / name).is_file() for name in required):
@@ -323,7 +323,7 @@ def verify_case_evidence(evidence, case, expected_index):
         "sharedSpendEvents", "sharedSpendCameraStops", "sharedSpendRenderEvents", "authenticationEvents",
         "staleAdmission", "replacementProbe", "cameraAuthorization",
     }
-    if not isinstance(evidence, dict) or set(evidence) != required or evidence["schema"] != "seal.ios-intake-fault.v1":
+    if not isinstance(evidence, dict) or set(evidence) != required or evidence["schema"] != "vault.ios-intake-fault.v1":
         raise RuntimeError("Invalid iOS intake-fault evidence schema")
     if evidence["captureBoundary"] != "native-camera-completion":
         raise RuntimeError("Intake captures must observe native camera completion")
@@ -481,7 +481,7 @@ def verify_case_evidence(evidence, case, expected_index):
 
 def preserve_case_failure(case_dir, case, simulator, expected_app, stage, exit_code, detail):
     record = {
-        "schema": "seal.ios-intake-fault-failure.v1",
+        "schema": "vault.ios-intake-fault-failure.v1",
         "case": case,
         "stage": stage,
         "exitCode": exit_code,
@@ -504,7 +504,7 @@ def preserve_case_failure(case_dir, case, simulator, expected_app, stage, exit_c
         record["captureErrors"].append(f"installed-app: {type(error).__name__}: {error}")
     try:
         data = Path(run(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
-        evidence_path = data / "Documents/seal-ios-intake-fault-evidence.json"
+        evidence_path = data / "Documents/vault-ios-intake-fault-evidence.json"
         if evidence_path.exists() or evidence_path.is_symlink():
             evidence_bytes = regular_bytes(evidence_path, 256 * 1024)
             copied = case_dir / "native-evidence.failed.json"
@@ -579,7 +579,7 @@ def main():
     test_run = manifests[0]
     bundle = build / "Build/Products/Debug-iphonesimulator/Runner.app"
     expected_app = app_identity(bundle)
-    installed_index = json.loads(regular_bytes(bundle / "seal-app-e2e/intake-faults/index.json", 64 * 1024))
+    installed_index = json.loads(regular_bytes(bundle / "vault-app-e2e/intake-faults/index.json", 64 * 1024))
     if installed_index != expected_index:
         raise RuntimeError("Built app fixture index differs from frozen inputs")
 
@@ -629,7 +629,7 @@ def main():
                 raise RuntimeError(f"Installed app changed during {case}")
             data = Path(run([
                 "xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
-            evidence_path = data / "Documents/seal-ios-intake-fault-evidence.json"
+            evidence_path = data / "Documents/vault-ios-intake-fault-evidence.json"
             evidence = json.loads(regular_bytes(evidence_path, 256 * 1024))
             verify_case_evidence(evidence, case, expected_index)
             copied = case_dir / "native-evidence.json"
@@ -658,7 +658,7 @@ def main():
     if fixture_after != fixture_before or source_after != source_before or run(["git", "rev-parse", "HEAD"]) != head:
         raise RuntimeError("Source or frozen fixture identity changed during execution")
     report = {
-        "schema": "seal.ios-intake-fault-report.v1", "status": "pass",
+        "schema": "vault.ios-intake-fault-report.v1", "status": "pass",
         "head": head, "requiredBase": REQUIRED_BASE, "simulator": args.simulator,
         "network": "testnet", "dartDefinesSha256": define_sha256,
         "sourceHashesBefore": source_before, "sourceHashesAfter": source_after,

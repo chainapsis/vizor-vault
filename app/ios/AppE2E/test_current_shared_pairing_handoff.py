@@ -107,7 +107,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
                   "pool": item["pool"]}
                  for index, item in enumerate(outputs) if item["role"] == "owned_internal"]
         return {
-            "schema": "seal.current-core-expected-review.v1", "case": profile,
+            "schema": "vault.current-core-expected-review.v1", "case": profile,
             "network": "mainnet",
             "binding": binding, "review": review,
             "display": {"accountIndex": 0, "accountName": "Account 0",
@@ -124,7 +124,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         phase_root = ui_root / "captures" / phase
         phase_root.mkdir(parents=True)
         marker = {
-            "schema": "seal.current-shared-ui-runner.v1", "syntheticOnly": True,
+            "schema": "vault.current-shared-ui-runner.v1", "syntheticOnly": True,
             "namespace": self.namespace, "runId": self.run_id, "network": "mainnet",
             "profile": "ordinary",
             "pocCommit": "3" * 40, "pocTree": "4" * 40,
@@ -140,14 +140,14 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         receipt = {
             **{key: marker[key] for key in ("namespace", "runId", "network", "profile", "pocCommit",
                                              "pocTree", "companionCommit", "companionTree")},
-            "schema": "seal.current-shared-ui-capture.v1", "syntheticOnly": True,
+            "schema": "vault.current-shared-ui-capture.v1", "syntheticOnly": True,
             "phase": phase, "frameCount": len(pngs), "orderedFrames": ordered,
         }
         receipt_bytes = handoff._json(receipt)
         (phase_root / "capture.json").write_bytes(receipt_bytes)
         receipt_hash = hashlib.sha256(receipt_bytes).hexdigest()
         ready = {
-            "schema": "seal.current-shared-ui-capture-ready.v1", "syntheticOnly": True,
+            "schema": "vault.current-shared-ui-capture-ready.v1", "syntheticOnly": True,
             "namespace": self.namespace, "runId": self.run_id, "phase": phase,
             "frameCount": len(pngs), "captureSha256": receipt_hash,
         }
@@ -157,7 +157,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
     def test_request_requires_actual_pairing_and_publishes_ready_last(self) -> None:
         pairing_hash = "7" * 64
         (self.root / "output" / "pairing-ready.json").write_text(json.dumps({
-            "schema": "seal.current-shared-pairing-ready.v1",
+            "schema": "vault.current-shared-pairing-ready.v1",
             "namespace": self.namespace, "runId": self.run_id,
             "network": "mainnet", "profile": "ordinary", "pairingSha256": pairing_hash,
         }))
@@ -189,7 +189,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         ui_root = Path(self.temporary.name) / "ui-runner"
         ui_root.mkdir()
         (ui_root / "runner-launch.json").write_text(json.dumps({
-            "schema": "seal.current-shared-ui-runner.v1", "syntheticOnly": True,
+            "schema": "vault.current-shared-ui-runner.v1", "syntheticOnly": True,
             "namespace": self.namespace, "runId": self.run_id,
             "network": "mainnet", "profile": "ordinary",
             "pocCommit": "3" * 40, "pocTree": "4" * 40,
@@ -199,7 +199,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
             handoff.publish_ui_oracle(self.root, ui_root)
         pairing_hash = "7" * 64
         (self.root / "output" / "pairing-ready.json").write_text(json.dumps({
-            "schema": "seal.current-shared-pairing-ready.v1",
+            "schema": "vault.current-shared-pairing-ready.v1",
             "namespace": self.namespace, "runId": self.run_id,
             "network": "mainnet", "profile": "ordinary", "pairingSha256": pairing_hash,
         }))
@@ -225,7 +225,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         phase_root = ui_root / "captures" / "response"
         phase_root.mkdir(parents=True)
         marker = {
-            "schema": "seal.current-shared-ui-runner.v1", "syntheticOnly": True,
+            "schema": "vault.current-shared-ui-runner.v1", "syntheticOnly": True,
             "namespace": self.namespace, "runId": self.run_id, "network": "mainnet",
             "profile": "ordinary",
             "pocCommit": "3" * 40, "pocTree": "4" * 40,
@@ -244,13 +244,13 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         receipt = {
             **{key: marker[key] for key in ("namespace", "runId", "network", "profile", "pocCommit",
                                              "pocTree", "companionCommit", "companionTree")},
-            "schema": "seal.current-shared-ui-capture.v1", "syntheticOnly": True,
+            "schema": "vault.current-shared-ui-capture.v1", "syntheticOnly": True,
             "phase": "response", "frameCount": 2, "orderedFrames": ordered,
         }
         receipt_bytes = handoff._json(receipt)
         (phase_root / "capture.json").write_bytes(receipt_bytes)
         ready = {
-            "schema": "seal.current-shared-ui-capture-ready.v1", "syntheticOnly": True,
+            "schema": "vault.current-shared-ui-capture-ready.v1", "syntheticOnly": True,
             "namespace": self.namespace, "runId": self.run_id, "phase": "response",
             "frameCount": 2, "captureSha256": hashlib.sha256(receipt_bytes).hexdigest(),
         }
@@ -273,7 +273,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
     def test_request_rejects_mismatched_typed_ur_family(self) -> None:
         pairing_hash = "7" * 64
         (self.root / "output" / "pairing-ready.json").write_text(json.dumps({
-            "schema": "seal.current-shared-pairing-ready.v1",
+            "schema": "vault.current-shared-pairing-ready.v1",
             "namespace": self.namespace, "runId": self.run_id,
             "network": "mainnet", "profile": "ordinary", "pairingSha256": pairing_hash,
         }))
@@ -387,7 +387,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
                     companion_commit="5" * 40, companion_tree="6" * 40)
                 pairing_hash = f"{index + 7:x}" * 64
                 (root / "output/pairing-ready.json").write_text(json.dumps({
-                    "schema": "seal.current-shared-pairing-ready.v1",
+                    "schema": "vault.current-shared-pairing-ready.v1",
                     "namespace": namespace, "runId": self.run_id, "network": "mainnet",
                     "profile": profile, "pairingSha256": pairing_hash,
                 }))
@@ -407,7 +407,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         matrices = [{"index": index, "count": 3, "size": 21,
                      "modulesSha256": str(index + 1) * 64} for index in range(3)]
         (output_dir / "response-ready.json").write_text(json.dumps({
-            "schema": "seal.current-shared-response-ready.v1",
+            "schema": "vault.current-shared-response-ready.v1",
             "namespace": self.namespace, "runId": self.run_id,
             "responseSha256": response_hash, "frameCount": 3,
         }))
@@ -442,7 +442,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
             expected_operation_id=operation_id, ui_runner_root=ui_root)
         input_dir = self.root / "input"
         receipt = json.loads((input_dir / "response-consumed.json").read_bytes())
-        self.assertEqual(receipt["schema"], "seal.current-shared-response-consumed.v2")
+        self.assertEqual(receipt["schema"], "vault.current-shared-response-consumed.v2")
         self.assertEqual(receipt["requestSha256"], "8" * 64)
         self.assertEqual(receipt["responseSha256"], original["responseSha256"])
         self.assertEqual(receipt["nativeReceiptSha256"], hashlib.sha256(native.read_bytes()).hexdigest())

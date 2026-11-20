@@ -421,7 +421,7 @@ fn run() -> Result<()> {
             println!(
                 "{}",
                 serde_json::to_string(&serde_json::json!({
-                    "schema": "seal.native-immediate-response-finalization.v1",
+                    "schema": "vault.native-immediate-response-finalization.v1",
                     "case": case.label(),
                     "network": match case.network() {
                         vault_protocol::NetworkId::Mainnet => "mainnet",

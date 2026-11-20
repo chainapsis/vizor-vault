@@ -831,7 +831,7 @@ def validate_voting_verification(
     originals: tuple[VotingProducerOriginal, ...], pins: SourcePins, plan: dict,
     account_commitment: str,
 ) -> None:
-    require_closed(value, {"schema": "seal.dynamic-voting-response-verification.v1"}, {
+    require_closed(value, {"schema": "vault.dynamic-voting-response-verification.v1"}, {
         "network", "accountCommitment", "pairingSha256", "requestSha256", "responseSha256",
         "originalPcztSha256", "roundId", "roundName", "snapshotHeight", "hotkeyAddress",
         "rawAmountZat", "delegatedAmountZat", "memberDelegatedAmountsZat", "feeZat",
@@ -1372,7 +1372,7 @@ def validate_request_export(
 def validate_pairing_ready(value: dict, pairing: bytes, pins: SourcePins) -> None:
     require_closed(
         value,
-        pins.vault_header("seal.canonical-paired-android-pairing-ready.v1"),
+        pins.vault_header("vault.canonical-paired-android-pairing-ready.v1"),
         {"pairingSha256", "pairingBytes"},
         "Vault pairing",
     )
@@ -1390,7 +1390,7 @@ def validate_response_ready(value: dict, native: dict, request_frames: list[str]
     }
     require_closed(
         value,
-        pins.vault_header("seal.canonical-paired-android-response-ready.v1", include_run=True),
+        pins.vault_header("vault.canonical-paired-android-response-ready.v1", include_run=True),
         fields,
         "Vault response",
     )
@@ -1620,7 +1620,7 @@ def _validate_android_evidence_value(
     require_exact_int(value["authenticationEventDelta"], 2, "instrumentation authentication events")
     decoded = validate_cycle(value["decodedResponseFrames"])
     if (
-        value["schema"] != "seal.android-canonical-paired-evidence.v1"
+        value["schema"] != "vault.android-canonical-paired-evidence.v1"
         or value["namespace"] != pins.namespace
         or value["network"] != pins.network
         or value["source"] != ("companion-native-signing-round" if profile == "ordinary"
@@ -1666,7 +1666,7 @@ def validate_linked_phase_complete(
     native: dict, response_sha: str,
 ) -> None:
     _linked_identity(value, pins, case, phase,
-                     "seal.canonical-paired-android-linked-phase-complete.v1", {
+                     "vault.canonical-paired-android-linked-phase-complete.v1", {
                          "phaseIndex", "ownerRequestId", "roundIndex", "requestSha256",
                          "nativeExportReceiptSha256", "responseSha256", "returnedHome",
                          "retainedOwnerPhase", "retainedResponsePresent",
@@ -1685,7 +1685,7 @@ def validate_linked_phase_complete(
 
 def validate_linked_global_complete(value: dict, pins: SourcePins, case: str, completed_raw: list[bytes]) -> None:
     phases = linked_signed_phases(case)
-    require_closed(value, pins.vault_header("seal.canonical-paired-android-linked-complete.v1", include_run=True),
+    require_closed(value, pins.vault_header("vault.canonical-paired-android-linked-complete.v1", include_run=True),
                    {"case", "signedPhases", "phaseCompleteReceiptSha256"}, "linked global completion")
     if (pins.network != "testnet" or value["case"] != case or value["signedPhases"] != list(phases)
             or len(completed_raw) != len(phases)
@@ -1712,7 +1712,7 @@ def validate_linked_android_instrumentation(
         value = json.loads(records[0])
     except json.JSONDecodeError as error:
         raise ContractError("linked instrumentation JSON changed") from error
-    require_closed(value, pins.vault_header("seal.android-canonical-linked-tex-evidence.v1", include_run=True),
+    require_closed(value, pins.vault_header("vault.android-canonical-linked-tex-evidence.v1", include_run=True),
                    {"case", "signedPhases", "phases", "globalCompleteSha256"}, "linked instrumentation")
     if (pins.network != "testnet" or value["case"] != case or value["signedPhases"] != list(phases)
             or value["globalCompleteSha256"] != sha256_bytes(complete_raw)
@@ -1781,7 +1781,7 @@ class AndroidExchange:
     def __init__(self, runner: ProcessRunner, adb: Path, serial: str, namespace: str):
         self.runner, self.adb, self.serial = runner, adb, serial
         self.target = [adb, "-s", serial]
-        self.root = f"files/seal-canonical-paired/{namespace}"
+        self.root = f"files/vault-canonical-paired/{namespace}"
 
     def prepare_linked(self, case: str, pins: SourcePins) -> None:
         if pins.network != "testnet":
@@ -1793,7 +1793,7 @@ class AndroidExchange:
         self.runner.run(self.target + ["shell", "-T", "run-as", VAULT_PACKAGE, "sh", "-c", shlex.quote(script)],
                         timeout=15)
         self.write_json("linked-run.json", {
-            **pins.vault_header("seal.canonical-paired-android-linked-run.v1", include_run=True),
+            **pins.vault_header("vault.canonical-paired-android-linked-run.v1", include_run=True),
             "case": case, "signedPhases": list(phases),
         })
 
@@ -2663,7 +2663,7 @@ class CanonicalRun:
             "account", account_frames, pairing,
         )
         pairing_consumed = {
-            **self.pins.vault_header("seal.canonical-paired-android-pairing-consumed.v1"),
+            **self.pins.vault_header("vault.canonical-paired-android-pairing-consumed.v1"),
             "pairingSha256": sha256_bytes(pairing),
             "pairingBytes": len(pairing),
             "accountFrameCount": len(account_frames),
@@ -2721,7 +2721,7 @@ class CanonicalRun:
         atomic_json(self.input / "request-confirmed.json", request_confirmed)
 
         vault_request = {
-            **self.pins.vault_header("seal.canonical-paired-android-request.v1", include_run=True),
+            **self.pins.vault_header("vault.canonical-paired-android-request.v1", include_run=True),
             "source": "companion-native-signing-round",
             "ownerRequestId": native["owner"],
             "roundIndex": 0,
@@ -2776,7 +2776,7 @@ class CanonicalRun:
             accepted_raw, checkpoint_raw, self.pins,
         )
         response_consumed = {
-            **self.pins.vault_header("seal.canonical-paired-android-response-consumed.v1", include_run=True),
+            **self.pins.vault_header("vault.canonical-paired-android-response-consumed.v1", include_run=True),
             "ownerRequestId": native["owner"],
             "roundIndex": 0,
             "requestSha256": native["requestSha"],
@@ -2805,7 +2805,7 @@ class CanonicalRun:
         complete, complete_raw = self._android_wait("complete.json")
         require_closed(
             complete,
-            self.pins.vault_header("seal.canonical-paired-android-complete.v1", include_run=True),
+            self.pins.vault_header("vault.canonical-paired-android-complete.v1", include_run=True),
             {"ownerRequestId", "roundIndex", "requestSha256", "responseSha256", "returnedHome"},
             "Vault completion",
         )
@@ -3108,14 +3108,14 @@ class CanonicalRun:
         atomic_write(fixture / "request-confirmed.json", confirmed_raw)
         android = self.android.linked_phase(phase)
         android.write_json("linked-phase-open.json", {
-            **self.pins.vault_header("seal.canonical-paired-android-linked-phase.v1", include_run=True),
+            **self.pins.vault_header("vault.canonical-paired-android-linked-phase.v1", include_run=True),
             "case": self.profile, "phase": phase, "phaseIndex": index,
             "priorPhaseCompleteSha256": sha256_bytes(previous_complete_raw) if previous_complete_raw else None,
             "pairingSha256": sha256_bytes(pairing), "ownerRequestId": native["owner"],
             "requestSha256": native["requestSha"], "nativeExportReceiptSha256": native["receiptSha"]})
         android.write("request.cbor", request)
         android.write_json("request.json", {
-            **self.pins.vault_header("seal.canonical-paired-android-request.v1", include_run=True),
+            **self.pins.vault_header("vault.canonical-paired-android-request.v1", include_run=True),
             "source": "companion-native-signing-round", "ownerRequestId": native["owner"],
             "roundIndex": 0, "nativeExportReceiptSha256": native["receiptSha"],
             "companionRequestArtifactPath": context["expectedPath"], "pairingSha256": sha256_bytes(pairing),
@@ -3157,8 +3157,8 @@ class CanonicalRun:
             atomic_write(fixture / name, raw)
             if name != "response.cbor": atomic_write(local / name, raw)
         consumed = {
-            **self.pins.vault_header("seal.canonical-paired-android-recovery-response-consumed.v1" if saved
-                                     else "seal.canonical-paired-android-response-consumed.v1", include_run=True),
+            **self.pins.vault_header("vault.canonical-paired-android-recovery-response-consumed.v1" if saved
+                                     else "vault.canonical-paired-android-response-consumed.v1", include_run=True),
             "ownerRequestId": native["owner"], "roundIndex": 0, "requestSha256": native["requestSha"],
             "responseFramesSha256": frame_cycle_sha(response_frames), "responseFrameCount": len(response_frames),
             "responseSha256": sha256_bytes(response), "responseBytes": len(response),
@@ -3456,7 +3456,7 @@ class CanonicalRun:
         atomic_json(self.input / "request-confirmed.json", confirmed)
         self.android.write("request.cbor", request)
         self.android.write_json("request.json", {
-            **self.pins.vault_header("seal.canonical-paired-android-request.v1", include_run=True),
+            **self.pins.vault_header("vault.canonical-paired-android-request.v1", include_run=True),
             "source": "companion-native-voting-signing-round", "ownerRequestId": identity["owner"],
             "roundIndex": 0, "nativeExportReceiptSha256": native.receipt_sha,
             "companionRequestArtifactPath": expected_path, "pairingSha256": sha256_bytes(pairing),
@@ -3502,7 +3502,7 @@ class CanonicalRun:
                                self.pins, self.profile, completed_snapshot)
         # The same response remains redisplayable until actual native persistence and Stored pass.
         self.android.write_json("response-consumed.json", {
-            **self.pins.vault_header("seal.canonical-paired-android-response-consumed.v1", include_run=True),
+            **self.pins.vault_header("vault.canonical-paired-android-response-consumed.v1", include_run=True),
             "ownerRequestId": identity["owner"], "roundIndex": 0, "requestSha256": native.request_sha,
             "responseFramesSha256": frame_cycle_sha(response_frames), "responseFrameCount": len(response_frames),
             "responseSha256": sha256_bytes(response), "responseBytes": len(response),
@@ -3513,7 +3513,7 @@ class CanonicalRun:
         atomic_write(self.input / "voting-stored-check.json", stored_raw)
         complete, complete_raw = self._android_wait("complete.json")
         require_closed(complete,
-            {**self.pins.vault_header("seal.canonical-paired-android-complete.v1", include_run=True),
+            {**self.pins.vault_header("vault.canonical-paired-android-complete.v1", include_run=True),
              "ownerRequestId": identity["owner"], "roundIndex": 0, "requestSha256": native.request_sha,
              "responseSha256": sha256_bytes(response), "returnedHome": True}, (), "Vault voting completion")
         require_exact_int(complete["roundIndex"], 0, "Vault voting completion round")

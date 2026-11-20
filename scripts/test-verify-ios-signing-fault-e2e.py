@@ -67,7 +67,7 @@ def evidence(case):
         "authenticationEvents": auth,
     }
     item.update(counters)
-    return {"schema": "seal.ios-signing-faults.v1", "syntheticCustodyOnly": True,
+    return {"schema": "vault.ios-signing-faults.v1", "syntheticCustodyOnly": True,
             "osInvalidationCoverage": "unavailable", "runId": "a" * 64,
             "nonce": "b" * 64, "case": item}
 
@@ -269,7 +269,7 @@ class OutputBoundaryTests(unittest.TestCase):
             record("signAuthenticationRevoked")
           }
         default:
-        subdirectory: "seal-app-e2e/intake-faults/valid-current-request"
+        subdirectory: "vault-app-e2e/intake-faults/valid-current-request"
         info.st_size == 8265 && info.st_size <= 96 * 1024
         digest == "0a5d8c85701879714ac77c122c5fff048827a8e896c50d8f800e853dbf4f0be8"
         frames.count == 5 && frames.allSatisfy
@@ -505,7 +505,7 @@ class OutputBoundaryTests(unittest.TestCase):
                 first, third = verifier.CASE_ORDER[0], verifier.CASE_ORDER[2]
                 payloads = {first: b'{"partial":1}\n', third: b'{"partial":3}\n'}
                 for case, payload in payloads.items():
-                    (documents / f"seal-ios-signing-fault-{case}.json").write_bytes(payload)
+                    (documents / f"vault-ios-signing-fault-{case}.json").write_bytes(payload)
                 (documents / "unrelated.json").write_text("do not copy")
                 output = root / "output"; output.mkdir()
                 verifier.app_container = lambda simulator, kind: data

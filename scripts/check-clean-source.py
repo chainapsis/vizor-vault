@@ -28,7 +28,7 @@ def main():
     files = sorted({name.decode() for name in names if name})
     hashes = {}
     started = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="seal-rust-clean-") as directory:
+    with tempfile.TemporaryDirectory(prefix="vault-rust-clean-") as directory:
         clean = Path(directory)
         environment = dict(os.environ)
         environment["CARGO_TARGET_DIR"] = str(clean / "target")

@@ -453,7 +453,7 @@ internal class E2EAddressCaptures {
         val fixture = activity.assets.open("native-vault/receive-qr-decoded.json").use {
             JSONObject(it.readBytes().toString(Charsets.UTF_8))
         }
-        check(fixture.getString("schema") == "seal.receive-qr-decoded.v1" && fixture.getBoolean("syntheticOnly"))
+        check(fixture.getString("schema") == "vault.receive-qr-decoded.v1" && fixture.getBoolean("syntheticOnly"))
         val cases = fixture.getJSONArray("cases")
         check(cases.length() == 6)
         val item = (0 until cases.length()).map { cases.getJSONObject(it) }

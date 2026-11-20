@@ -220,7 +220,7 @@ def source_identity():
 def app_identity(bundle):
     bundle = Path(bundle)
     info = plistlib.loads(regular_bytes(bundle / "Info.plist", 4 * 1024 * 1024))
-    fixture = bundle / "seal-app-e2e/intake-budgets"
+    fixture = bundle / "vault-app-e2e/intake-budgets"
     if info.get("CFBundleIdentifier") != PACKAGE or any(path.is_symlink() for path in bundle.rglob("*")):
         raise RuntimeError("Refusing an unsafe or unrelated app bundle")
     validate_fixture_root(fixture)
@@ -238,7 +238,7 @@ def verify_evidence(evidence, manifest, expected_review):
                 "deltas", "owners", "cameraStopProtectedReads", "sharedSpendCameraStops",
                 "sharedSpendRenderEvents", "authenticationEvents", "cameraAuthorization"}
     if (not isinstance(evidence, dict) or set(evidence) != required
-            or evidence.get("schema") != "seal.ios-intake-budgets.v1"
+            or evidence.get("schema") != "vault.ios-intake-budgets.v1"
             or evidence.get("captureBoundary") != "bounded-native-completion-aggregates"
             or evidence.get("fixture") != manifest
             or evidence.get("expectedReviewSha256") != EXPECTED_REVIEW_SHA256
@@ -374,7 +374,7 @@ def verify_test_result(summary, tests, simulator):
 
 
 def preserve_failure(output, simulator, expected_app, stage, detail):
-    record = {"schema": "seal.ios-intake-budget-failure.v1", "stage": stage, "detail": detail,
+    record = {"schema": "vault.ios-intake-budget-failure.v1", "stage": stage, "detail": detail,
               "installedAppMatchesBuild": False, "nativeEvidence": None, "captureErrors": []}
     try:
         installed = Path(run(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "app"]))
@@ -383,7 +383,7 @@ def preserve_failure(output, simulator, expected_app, stage, detail):
         record["captureErrors"].append(f"installed-app: {type(error).__name__}: {error}")
     try:
         data = Path(run(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
-        source = data / "Documents/seal-ios-intake-budgets-evidence.json"
+        source = data / "Documents/vault-ios-intake-budgets-evidence.json"
         if source.exists() or source.is_symlink():
             payload = regular_bytes(source, 512 * 1024)
             target = output / "native-evidence.failed.json"
@@ -441,7 +441,7 @@ def main():
     test_runner = build / "Build/Products/Debug-iphonesimulator/RunnerAppUITests-Runner.app"
     test_runner_hashes = tree_identity(test_runner)
     bundle = build / "Build/Products/Debug-iphonesimulator/Runner.app"
-    target = bundle / "seal-app-e2e/intake-budgets"
+    target = bundle / "vault-app-e2e/intake-budgets"
     if target.exists() or target.is_symlink():
         raise RuntimeError("Intake-budget bundle destination must be fresh")
     shutil.copytree(fixture, target)
@@ -474,7 +474,7 @@ def main():
                 or sha256(regular_bytes(test_run, 4 * 1024 * 1024)) != test_run_hash):
             raise RuntimeError("App, UI runner, or test-run identity changed during the intake-budget test")
         data = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
-        evidence_path = data / "Documents/seal-ios-intake-budgets-evidence.json"
+        evidence_path = data / "Documents/vault-ios-intake-budgets-evidence.json"
         evidence = json.loads(regular_bytes(evidence_path, 512 * 1024))
         verify_evidence(evidence, manifest, expected_review)
         copied = output / "native-evidence.json"
@@ -487,7 +487,7 @@ def main():
             or run(["git", "rev-parse", "HEAD"]) != head):
         raise RuntimeError("Source or generated fixture identity changed during execution")
     report = {
-        "schema": "seal.ios-intake-budget-report.v1", "status": "pass", "head": head,
+        "schema": "vault.ios-intake-budget-report.v1", "status": "pass", "head": head,
         "simulator": args.simulator, "network": "testnet", "dartDefinesSha256": define_sha256,
         "sourceHashesBefore": source_before, "sourceHashesAfter": source_identity(),
         "fixtureHashesBefore": fixture_before, "fixtureHashesAfter": hashes(fixture.rglob("*"), fixture),

@@ -198,7 +198,7 @@ class CameraInputTests(unittest.TestCase):
             png = camera.png_from_pgm(b"P5\n1 1\n255\n\x00")[0]
             (generated / "frame-000.png").write_bytes(png)
             manifest = {
-                "schema": "seal.receive-qr-decoded.v1",
+                "schema": "vault.receive-qr-decoded.v1",
                 "syntheticOnly": True,
                 "cases": [{"address": "utest1public"}],
             }
@@ -345,7 +345,7 @@ class CameraReportTests(unittest.TestCase):
     def camera_path_report(cls):
         manifest = json.loads((camera.ROOT / "fixtures/native-vault/manifest.json").read_text())
         return {
-            "schema": "seal.android-camera-path.v2",
+            "schema": "vault.android-camera-path.v2",
             "syntheticOnly": [
                 "vault custody", "authentication", "presented QR fixture pixels",
             ],
@@ -369,7 +369,7 @@ class CameraReportTests(unittest.TestCase):
     def camera_diagnostic_raw(self):
         png = camera.png_from_pgm(b"P5\n1 1\n255\n\x00")[0]
         diagnostic = {
-            "schema": "seal.android-camera-diagnostic.v2",
+            "schema": "vault.android-camera-diagnostic.v2",
             "previewAvailable": True,
             "decodedFragmentObserved": False,
             "decodedFixtureIndex": -1,
@@ -591,7 +591,7 @@ class CameraReportTests(unittest.TestCase):
     def test_injected_capture_or_changed_binding_is_rejected(self):
         base = self.camera_path_report()
         mutations = (
-            lambda value: value.update(schema="seal.android-camera-path.v1"),
+            lambda value: value.update(schema="vault.android-camera-path.v1"),
             lambda value: value.update(syntheticOnly=True),
             lambda value: value.update(injectedRequestCaptures=1),
             lambda value: value.update(requestDigest="00" * 32),

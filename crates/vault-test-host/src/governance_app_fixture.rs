@@ -186,7 +186,7 @@ pub fn package(output: &Path) -> Result<Vec<Value>> {
             .voting_delegation()
             .context("voting review")?;
         let review_json = json!({
-            "schema": "seal.recoverable-voting-app-review.v1",
+            "schema": "vault.recoverable-voting-app-review.v1",
             "sourceIndexSha256": source_index_sha256,
             "roundName": voting.round_name,
             "snapshotHeight": voting.snapshot_height,
@@ -263,7 +263,7 @@ pub fn package(output: &Path) -> Result<Vec<Value>> {
             (
                 "rounds/000-request-frames.json",
                 serde_json::to_vec_pretty(&json!({
-                    "schema": "seal.signing-round-app-e2e-frames.v1", "message": "SigningRoundRequest",
+                    "schema": "vault.signing-round-app-e2e-frames.v1", "message": "SigningRoundRequest",
                     "urType": UrMessageType::RoundRequest.as_str(),
                     "fragmentDataBytes": 200, "frames": frames,
                 }))?,

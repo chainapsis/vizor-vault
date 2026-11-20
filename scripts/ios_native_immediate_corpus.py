@@ -274,7 +274,7 @@ def lane_descriptor(network: str, reviews: dict[str, dict], manifests: dict[str,
     cases = select_cases(network)
     if set(reviews) != {case.identifier for case in cases} or set(manifests) != set(reviews):
         raise RuntimeError("Immediate UI descriptor cases are incomplete")
-    value = {"schema": "seal.ios-native-immediate-ui.v1", "network": network,
+    value = {"schema": "vault.ios-native-immediate-ui.v1", "network": network,
              "indexSha256": INDEX_SHA256,
              "cases": [{"profile": case.identifier, "network": network,
                         "manifestSha256": digest(manifests[case.identifier]),

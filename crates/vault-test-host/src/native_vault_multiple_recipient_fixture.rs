@@ -330,7 +330,7 @@ pub fn verify_dynamic_captured_response(
         signature,
     )?;
     Ok(json!({
-        "schema": "seal.multiple-recipient-captured-response-verification.v1",
+        "schema": "vault.multiple-recipient-captured-response-verification.v1",
         "profile": PROFILE,
         "recipientCount": review.recipients.len(),
         "recipientTotalZat": review.recipient_total_zat,

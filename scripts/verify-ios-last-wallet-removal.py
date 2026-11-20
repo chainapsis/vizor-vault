@@ -102,7 +102,7 @@ def main():
     counts = IOS['xcresult_counts'](summary, tests, simulator, SELECTOR.split('/')[-1])
     container = Path(subprocess.check_output(['xcrun', 'simctl', 'get_app_container', simulator, PACKAGE, 'data'], text=True).strip())
     rows = []
-    for file in sorted((container / 'Documents').glob('seal-system-keychain-inventory-*.json')):
+    for file in sorted((container / 'Documents').glob('vault-system-keychain-inventory-*.json')):
         row = json.loads(file.read_text())
         rows.append(row)
         (args.output / file.name).write_text(json.dumps(row, indent=2) + '\n')

@@ -102,7 +102,7 @@ class ImmediateLaneTests(unittest.TestCase):
                     (destination / "manifest.json").write_text(json.dumps(manifest))
                 if "finalize-immediate-corpus-response" in arguments:
                     return json.dumps({
-                        "schema": "seal.native-immediate-response-finalization.v1",
+                        "schema": "vault.native-immediate-response-finalization.v1",
                         "case": case.identifier, "network": case.network, "txid": "ab" * 32,
                         "proof_and_extraction_verified": True,
                         "all_note_selection_authenticated": False,
@@ -143,7 +143,7 @@ class ImmediateLaneTests(unittest.TestCase):
                     self.assertRaises((RuntimeError, ValueError)):
                 provider.verify_response_frames(case, decoded, response, root)
             wrong = json.dumps({
-                "schema": "seal.native-immediate-response-finalization.v1",
+                "schema": "vault.native-immediate-response-finalization.v1",
                 "case": "main-immediate-3", "network": case.network, "txid": "ab" * 32,
                 "proof_and_extraction_verified": True,
                 "all_note_selection_authenticated": False,

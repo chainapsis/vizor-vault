@@ -23,11 +23,11 @@ private enum IOSR3RecoveryRelay {
     case finish(saved: Bool)
   }
   static var enabled: Bool {
-    ProcessInfo.processInfo.arguments.contains("--seal-r3-created-relay-e2e")
+    ProcessInfo.processInfo.arguments.contains("--vault-r3-created-relay-e2e")
   }
   private static var selected: String {
     let args = ProcessInfo.processInfo.arguments
-    guard let index = args.firstIndex(of: "--seal-r3-created-relay-e2e"), index + 1 < args.count else { return "" }
+    guard let index = args.firstIndex(of: "--vault-r3-created-relay-e2e"), index + 1 < args.count else { return "" }
     return args[index + 1]
   }
   private static let cases = ["mismatch-save", "exhaust-restart", "exhaust-close", "show-again", "words-home"]
@@ -71,8 +71,8 @@ private enum IOSR3RecoveryRelay {
     precondition(Thread.isMainThread && !begun && cases.contains(selected))
     let env = ProcessInfo.processInfo.environment
     precondition(Bundle.main.bundleIdentifier == "com.keplr.vizor.vault.e2e")
-    precondition(ProcessInfo.processInfo.arguments.filter { $0.hasPrefix("--seal-") }
-      == ["--seal-app-e2e", "--seal-r3-created-relay-e2e"])
+    precondition(ProcessInfo.processInfo.arguments.filter { $0.hasPrefix("--vault-") }
+      == ["--vault-app-e2e", "--vault-r3-created-relay-e2e"])
     precondition(env["VAULT_R3_CAPTURE_POLICY_CHECKED"] == "1")
     precondition(env["VAULT_IOS_R3_NONCE"]?.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
     precondition(!IOSCreationModeE2E.enabled && !IOSDiceCreationE2E.enabled && !iosPresentationE2EEnabled
@@ -101,7 +101,7 @@ private enum IOSR3RecoveryRelay {
   }
 
   static var evidence: [String: Any] {
-    ["schema": "seal.ios-r3-created-relay.v1", "case": selected,
+    ["schema": "vault.ios-r3-created-relay.v1", "case": selected,
      "nativeGeneratedDraft": true, "systemKeychainExercised": false,
      "osAuthenticationExercised": false, "wordExported": false,
      "explicitScreenshots": 0, "creates": creates, "wordPacketReads": wordPackets,
@@ -451,13 +451,13 @@ enum IOSFirstScanProbe {
 
 private enum IOSUnifiedScanE2E {
   static var supplement: Bool {
-    ProcessInfo.processInfo.arguments.contains("--seal-unified-scan-supplement")
+    ProcessInfo.processInfo.arguments.contains("--vault-unified-scan-supplement")
   }
   static var partialCancelRescanSingle: Bool {
-    ProcessInfo.processInfo.arguments.contains("--seal-unified-partial-cancel-rescan-e2e")
+    ProcessInfo.processInfo.arguments.contains("--vault-unified-partial-cancel-rescan-e2e")
   }
   static var partialCancelRescanRound: Bool {
-    ProcessInfo.processInfo.arguments.contains("--seal-unified-partial-cancel-rescan-round-e2e")
+    ProcessInfo.processInfo.arguments.contains("--vault-unified-partial-cancel-rescan-round-e2e")
   }
   static var partialCancelRescan: Bool {
     partialCancelRescanSingle || partialCancelRescanRound
@@ -547,7 +547,7 @@ private enum IOSUnifiedScanE2E {
       let url = Bundle.main.url(
         forResource: "request-frames",
         withExtension: "json",
-        subdirectory: "seal-app-e2e"
+        subdirectory: "vault-app-e2e"
       )!
       let data = try! Data(contentsOf: url)
       precondition(data.count <= 96 * 1024)
@@ -762,33 +762,33 @@ private enum IOSUnifiedScanE2E {
 }
 
 private var iosPresentationE2EEnabled: Bool {
-  ProcessInfo.processInfo.arguments.contains("--seal-presentation-preferences-e2e")
+  ProcessInfo.processInfo.arguments.contains("--vault-presentation-preferences-e2e")
 }
 
 private var iosPresentationE2EResuming: Bool {
-  ProcessInfo.processInfo.arguments.contains("--seal-presentation-resume")
+  ProcessInfo.processInfo.arguments.contains("--vault-presentation-resume")
 }
 
 private var iosPresentationE2EFresh: Bool {
-  ProcessInfo.processInfo.arguments.contains("--seal-presentation-fresh")
+  ProcessInfo.processInfo.arguments.contains("--vault-presentation-fresh")
 }
 
 private var iosColdEntryE2E: Bool {
-  ProcessInfo.processInfo.arguments.contains("--seal-cold-entry-e2e")
+  ProcessInfo.processInfo.arguments.contains("--vault-cold-entry-e2e")
 }
 
 private var iosRuntimeNetworkE2E: Bool {
-  ProcessInfo.processInfo.arguments.contains("--seal-runtime-network-e2e")
+  ProcessInfo.processInfo.arguments.contains("--vault-runtime-network-e2e")
 }
 private var iosRuntimeNetworkResuming: Bool {
-  ProcessInfo.processInfo.arguments.contains("--seal-runtime-network-resume")
+  ProcessInfo.processInfo.arguments.contains("--vault-runtime-network-resume")
 }
 
 // This lane exercises a genuinely generated create draft, then restores the
 // accepted public fixture after restart and removal. Custody remains synthetic.
 private enum IOSCreationModeE2E {
-  static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("--seal-create-mode-e2e") }
-  static var resuming: Bool { ProcessInfo.processInfo.arguments.contains("--seal-create-mode-resume") }
+  static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("--vault-create-mode-e2e") }
+  static var resuming: Bool { ProcessInfo.processInfo.arguments.contains("--vault-create-mode-resume") }
   static var phase: String { resuming ? "resume" : "fresh" }
   static var createDraftCalls = 0
   static var restoreDraftCalls = 0
@@ -797,9 +797,9 @@ private enum IOSCreationModeE2E {
   static var directory: URL {
     FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
   }
-  static var fixture: URL { directory.appendingPathComponent("seal-create-mode-public-vault.bin") }
+  static var fixture: URL { directory.appendingPathComponent("vault-create-mode-public-vault.bin") }
   static func evidence(_ phase: String) -> URL {
-    directory.appendingPathComponent("seal-create-mode-\(phase).json")
+    directory.appendingPathComponent("vault-create-mode-\(phase).json")
   }
   static func validateLaunch() {
     precondition(enabled && Bundle.main.bundleIdentifier == "com.keplr.vizor.vault.e2e")
@@ -837,7 +837,7 @@ private enum IOSCreationModeE2E {
 // original protected PIN/store transaction.
 private enum IOSFlowMotionCaptureE2E {
   static var enabled: Bool {
-    ProcessInfo.processInfo.arguments.contains("--seal-flow-motion-capture-e2e")
+    ProcessInfo.processInfo.arguments.contains("--vault-flow-motion-capture-e2e")
   }
 
   static let publicWords = Data(repeating: 0, count: 47) + Data([102])
@@ -961,7 +961,7 @@ private final class IOSFlowMotionRecoveryCommitter: IOSRecoveryCommitter {
 // work are real. The test adapter does not claim to exercise the production
 // entropy mix; that is covered separately by the direct C ABI test.
 private enum IOSDiceCreationE2E {
-  static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("--seal-dice-create-e2e") }
+  static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("--vault-dice-create-e2e") }
   static var createCalls = 0
   static var diceCount = 0
   static var finishCalls = 0
@@ -970,7 +970,7 @@ private enum IOSDiceCreationE2E {
   static var directory: URL {
     FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
   }
-  static var evidence: URL { directory.appendingPathComponent("seal-dice-create.json") }
+  static var evidence: URL { directory.appendingPathComponent("vault-dice-create.json") }
   static func validateLaunch() {
     precondition(enabled && Bundle.main.bundleIdentifier == "com.keplr.vizor.vault.e2e")
     precondition(!IOSCreationModeE2E.enabled && !iosPresentationE2EEnabled)
@@ -1051,7 +1051,7 @@ private enum IOSSigningRoundE2E {
 
   static let profile: Profile? = {
     let arguments = ProcessInfo.processInfo.arguments
-    guard let index = arguments.firstIndex(of: "--seal-signing-round-e2e") else { return nil }
+    guard let index = arguments.firstIndex(of: "--vault-signing-round-e2e") else { return nil }
     guard index + 1 < arguments.count, let profile = Profile(rawValue: arguments[index + 1]) else {
       preconditionFailure("Missing or invalid signing-round AppE2E profile")
     }
@@ -1083,7 +1083,7 @@ private enum IOSSigningRoundE2E {
   }
   static let lifecycleCase: LifecycleCase? = {
     let arguments = ProcessInfo.processInfo.arguments
-    guard let index = arguments.firstIndex(of: "--seal-signing-round-lifecycle-e2e") else {
+    guard let index = arguments.firstIndex(of: "--vault-signing-round-lifecycle-e2e") else {
       return nil
     }
     guard index + 1 < arguments.count,
@@ -1248,13 +1248,13 @@ private enum IOSSigningRoundE2E {
       preconditionFailure("Unexpected signing-round AppE2E scan")
     }
     let name = String(format: "%03d-request-frames", selected.round)
-    let directory = "seal-app-e2e/signing-round-v1/\(selected.caseName)/rounds"
+    let directory = "vault-app-e2e/signing-round-v1/\(selected.caseName)/rounds"
     let url = Bundle.main.url(forResource: name, withExtension: "json", subdirectory: directory)!
     let data = try! Data(contentsOf: url)
     precondition(data.count <= 96 * 1024)
     let source = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
     precondition(Set(source.keys) == ["schema", "message", "fragmentDataBytes", "frames", "urType"])
-    precondition(source["schema"] as? String == "seal.signing-round-app-e2e-frames.v1")
+    precondition(source["schema"] as? String == "vault.signing-round-app-e2e-frames.v1")
     precondition(source["message"] as? String == "SigningRoundRequest")
     precondition(source["fragmentDataBytes"] as? Int == 200)
     let frames = source["frames"] as! [String]
@@ -1439,7 +1439,7 @@ private enum IOSSigningRoundE2E {
   private static func pairing(caseName: String) -> Data {
     let url = Bundle.main.url(
       forResource: "account-export", withExtension: "cbor",
-      subdirectory: "seal-app-e2e/signing-round-v1/\(caseName)")!
+      subdirectory: "vault-app-e2e/signing-round-v1/\(caseName)")!
     let data = try! Data(contentsOf: url)
     precondition(!data.isEmpty && data.count <= 16 * 1024)
     return data
@@ -1613,14 +1613,14 @@ private final class IOSObservedSystemKeychain: IOSVaultKeychain {
 
 private enum IOSSystemKeychainE2E {
   static var enabled: Bool {
-    ProcessInfo.processInfo.arguments.contains("--seal-system-keychain-e2e")
+    ProcessInfo.processInfo.arguments.contains("--vault-system-keychain-e2e")
   }
   static let keychain = IOSObservedSystemKeychain()
   static var resumingAfterLastRemoval: Bool {
-    ProcessInfo.processInfo.arguments.contains("--seal-system-keychain-resume-empty-e2e")
+    ProcessInfo.processInfo.arguments.contains("--vault-system-keychain-resume-empty-e2e")
   }
   static var resumingStoredWallet: Bool {
-    ProcessInfo.processInfo.arguments.contains("--seal-system-keychain-resume-stored-e2e")
+    ProcessInfo.processInfo.arguments.contains("--vault-system-keychain-resume-stored-e2e")
   }
   private static var inventoryHistory: [[String: Any]] = []
   static var runId: String {
@@ -1651,13 +1651,13 @@ private enum IOSSystemKeychainE2E {
     ]
     let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
     let path = directory.appendingPathComponent(
-      "seal-system-keychain-inventory-\(ProcessInfo.processInfo.processIdentifier).json")
+      "vault-system-keychain-inventory-\(ProcessInfo.processInfo.processIdentifier).json")
     try! JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]).write(to: path)
   }
 
   static var evidence: [String: Any] {
     [
-      "schema": "seal.ios-system-keychain-restore-sign.v1",
+      "schema": "vault.ios-system-keychain-restore-sign.v1",
       "runId": runId,
       "systemKeychainExercised": true,
       "systemCiphertextStorageExercised": true,
@@ -1852,7 +1852,7 @@ enum IOSAppE2E {
 
     init?() {
       let arguments = ProcessInfo.processInfo.arguments
-      guard let index = arguments.firstIndex(of: "--seal-two-app-e2e") else { return nil }
+      guard let index = arguments.firstIndex(of: "--vault-two-app-e2e") else { return nil }
       guard index + 1 < arguments.count else { preconditionFailure("Missing two-app namespace") }
       let value = arguments[index + 1]
       guard value.count == 16,
@@ -1861,7 +1861,7 @@ enum IOSAppE2E {
       }
       namespace = value
       directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("seal-two-app", isDirectory: true)
+        .appendingPathComponent("vault-two-app", isDirectory: true)
         .appendingPathComponent(value, isDirectory: true)
     }
 
@@ -1898,7 +1898,7 @@ enum IOSAppE2E {
       let renderEvents: Int
     }
 
-    private static let argument = "--seal-ios-intake-fault-e2e"
+    private static let argument = "--vault-ios-intake-fault-e2e"
     private static let specs: [String: FixtureSpec] = [
       "valid-review-cancel": FixtureSpec(
         directory: "valid-current-request", frameCount: 5, framesJsonBytes: 8265,
@@ -1947,12 +1947,12 @@ enum IOSAppE2E {
       selectedCase = arguments[positions[0] + 1]
 
       let indexData = Self.readResource(
-        name: "index", subdirectory: "seal-app-e2e/intake-faults", maximum: 64 * 1024)
+        name: "index", subdirectory: "vault-app-e2e/intake-faults", maximum: 64 * 1024)
       let index = try! JSONSerialization.jsonObject(with: indexData) as! [String: Any]
       precondition(Set(index.keys) == [
         "schema", "syntheticOnly", "sourceCommit", "manifestSha256", "validProbe", "cases",
       ])
-      precondition(index["schema"] as? String == "seal.ios-intake-fault-fixtures.v1"
+      precondition(index["schema"] as? String == "vault.ios-intake-fault-fixtures.v1"
         && index["syntheticOnly"] as? Bool == true
         && index["sourceCommit"] as? String == "af2a2bd67c3a3190e5e8fd2e286904316e3749a6"
         && index["manifestSha256"] as? String == "b5aeb9c19dea810ce6625380d51f04fb9d6af62ff97608464473c8220eb80629")
@@ -1964,7 +1964,7 @@ enum IOSAppE2E {
       let framesJsonBytes = record["framesJsonBytes"] as! Int
       precondition((1...128).contains(frameCount) && (1...(96 * 1024)).contains(framesJsonBytes))
       let primaryData = Self.readResource(
-        name: "frames", subdirectory: "seal-app-e2e/intake-faults/\(spec.directory)", maximum: 96 * 1024)
+        name: "frames", subdirectory: "vault-app-e2e/intake-faults/\(spec.directory)", maximum: 96 * 1024)
       precondition(primaryData.count == framesJsonBytes
         && Self.digest(primaryData) == record["framesSha256"] as? String)
       primaryFrames = Self.decodeFrames(primaryData, expectedCount: frameCount, wireType: record["wireType"] as! String)
@@ -1980,7 +1980,7 @@ enum IOSAppE2E {
       precondition(Self.matches(validRecord, spec: Self.specs["valid-review-cancel"]!))
       precondition(probe["framesSha256"] as? String == validRecord["framesSha256"] as? String)
       let validData = Self.readResource(
-        name: "frames", subdirectory: "seal-app-e2e/intake-faults/valid-current-request", maximum: 96 * 1024)
+        name: "frames", subdirectory: "vault-app-e2e/intake-faults/valid-current-request", maximum: 96 * 1024)
       precondition(Self.digest(validData) == probe["framesSha256"] as? String)
       let validFrames = Self.decodeFrames(
         validData, expectedCount: validRecord["frameCount"] as! Int,
@@ -2073,7 +2073,7 @@ enum IOSAppE2E {
         && current.cameraStops >= baseline.cameraStops
         && current.renderEvents >= baseline.renderEvents)
       return [
-        "schema": "seal.ios-intake-fault.v1",
+        "schema": "vault.ios-intake-fault.v1",
         "captureBoundary": "native-camera-completion",
         "case": selectedCase,
         "fixture": fixtureIdentity,
@@ -2210,7 +2210,7 @@ enum IOSAppE2E {
       }
     }
 
-    private static let argument = "--seal-ios-source-parts-e2e"
+    private static let argument = "--vault-ios-source-parts-e2e"
     private static let specs = [
       FixtureSpec(
         name: "at-source-limit", count: 180, fragmentBytes: 385, framesBytes: 152_484,
@@ -2267,7 +2267,7 @@ enum IOSAppE2E {
       precondition(positions.count == 1)
 
       let manifestData = Self.readResource(
-        name: "manifest", subdirectory: "seal-app-e2e/source-parts", maximum: 4 * 1024)
+        name: "manifest", subdirectory: "vault-app-e2e/source-parts", maximum: 4 * 1024)
       precondition(manifestData.count == 2_089
         && Self.digest(manifestData) == "edffce8dab8bce123e3158d4e17f6efd0667d4f66aaaa59cd593db4328b002be")
       manifest = try! JSONSerialization.jsonObject(with: manifestData) as! [String: Any]
@@ -2307,7 +2307,7 @@ enum IOSAppE2E {
           && record["framesSha256"] as? String == spec.framesSha256
           && record["primarySourceParts"] as? Int == spec.count)
         let data = Self.readResource(
-          name: "frames", subdirectory: "seal-app-e2e/source-parts/\(spec.name)", maximum: 256 * 1024)
+          name: "frames", subdirectory: "vault-app-e2e/source-parts/\(spec.name)", maximum: 256 * 1024)
         precondition(data.count == spec.framesBytes && Self.digest(data) == spec.framesSha256)
         let object = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
         precondition(Set(object.keys) == Set([
@@ -2331,7 +2331,7 @@ enum IOSAppE2E {
       carriers = loaded
 
       let reviewData = Self.readResource(
-        name: "expected-review-oracle", subdirectory: "seal-app-e2e/source-parts", maximum: 64 * 1024)
+        name: "expected-review-oracle", subdirectory: "vault-app-e2e/source-parts", maximum: 64 * 1024)
       precondition(reviewData.count == 33_792
         && Self.digest(reviewData) == manifest["reviewOracleSha256"] as? String)
       expectedReview = try! JSONSerialization.jsonObject(with: reviewData) as! [String: Any]
@@ -2605,7 +2605,7 @@ enum IOSAppE2E {
       guard let baseline else { return nil }
       let current = counters()
       return [
-        "schema": "seal.ios-source-part-boundary.v3",
+        "schema": "vault.ios-source-part-boundary.v3",
         "captureBoundary": "native-unified-adoption-and-completion",
         "fixture": manifest,
         "reviewOracleSha256": manifest["reviewOracleSha256"]!,
@@ -2787,7 +2787,7 @@ enum IOSAppE2E {
       }
     }
 
-    private static let argument = "--seal-ios-intake-budget-e2e"
+    private static let argument = "--vault-ios-intake-budget-e2e"
     private static let caseIds = [
       "ingest-attempt-limit", "cumulative-byte-limit", "unique-fragment-limit", "decoded-ascii-limit",
     ]
@@ -2808,7 +2808,7 @@ enum IOSAppE2E {
       precondition(positions.count == 1)
 
       let manifestData = Self.readResource(
-        name: "manifest", subdirectory: "seal-app-e2e/intake-budgets", maximum: 8 * 1024)
+        name: "manifest", subdirectory: "vault-app-e2e/intake-budgets", maximum: 8 * 1024)
       precondition(manifestData.count == 3_662
         && Self.digest(manifestData) == "325e942d0a12f567b361df76c2f38f03e06a2edb21ba9762d6690fa7bb964111")
       manifest = try! JSONSerialization.jsonObject(with: manifestData) as! [String: Any]
@@ -2837,7 +2837,7 @@ enum IOSAppE2E {
       ] as NSDictionary)
 
       let reviewData = Self.readResource(
-        name: "expected-review", subdirectory: "seal-app-e2e/intake-budgets", maximum: 16 * 1024)
+        name: "expected-review", subdirectory: "vault-app-e2e/intake-budgets", maximum: 16 * 1024)
       precondition(reviewData.count == 8_344
         && Self.digest(reviewData) == "e5c8d3639bd6329b475a5769a15e008ab0d9e424575cb32863d8cb287f942292"
         && Self.digest(reviewData) == manifest["expectedReviewSha256"] as? String)
@@ -3017,7 +3017,7 @@ enum IOSAppE2E {
       guard let baseline else { return nil }
       let current = counters()
       return [
-        "schema": "seal.ios-intake-budgets.v1",
+        "schema": "vault.ios-intake-budgets.v1",
         "captureBoundary": "bounded-native-completion-aggregates",
         "fixture": manifest,
         "expectedReviewSha256": manifest["expectedReviewSha256"]!,
@@ -3061,7 +3061,7 @@ enum IOSAppE2E {
     ) -> (frames: [String], schedule: [Int]) {
       precondition(isDigest(expectedDigest))
       let data = readResource(
-        name: "frames", subdirectory: "seal-app-e2e/intake-budgets/\(id)", maximum: maximum)
+        name: "frames", subdirectory: "vault-app-e2e/intake-budgets/\(id)", maximum: maximum)
       precondition(digest(data) == expectedDigest)
       let object = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
       precondition(object["schema"] as? String == "seal.intake-budget-carrier.v1"
@@ -3156,7 +3156,7 @@ enum IOSAppE2E {
       }
     }
 
-    private static let argument = "--seal-ios-byte-boundaries-e2e"
+    private static let argument = "--vault-ios-byte-boundaries-e2e"
     private static let caseIds = [
       "pczt-at-limit", "pczt-over-limit", "envelope-at-limit", "envelope-over-limit",
     ]
@@ -3362,7 +3362,7 @@ enum IOSAppE2E {
       guard let baseline else { return nil }
       let current = counters()
       return [
-        "schema": "seal.ios-byte-boundaries.v1",
+        "schema": "vault.ios-byte-boundaries.v1",
         "captureBoundary": "bounded-native-completion-aggregates",
         "fixture": manifest,
         "boundaryReviewSha256": cases[0].expectedReviewSha256!,
@@ -3446,7 +3446,7 @@ enum IOSAppE2E {
 
     private static func readResource(relative: String, maximum: Int) -> Data {
       precondition(!relative.hasPrefix("/") && !relative.split(separator: "/").contains(".."))
-      let root = Bundle.main.bundleURL.appendingPathComponent("seal-app-e2e/byte-boundaries", isDirectory: true)
+      let root = Bundle.main.bundleURL.appendingPathComponent("vault-app-e2e/byte-boundaries", isDirectory: true)
       let url = root.appendingPathComponent(relative)
       var info = stat()
       precondition(lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
@@ -3503,11 +3503,11 @@ enum IOSAppE2E {
   private static var retirementEmptyObservations: [[String: Any]] = []
   private static var activityObserver: NSObjectProtocol?
   private static let evidence = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-    .appendingPathComponent("seal-app-e2e-evidence.json")
+    .appendingPathComponent("vault-app-e2e-evidence.json")
   private static let signedResponse = evidence.deletingLastPathComponent()
-    .appendingPathComponent("seal-app-e2e-signed-response.cbor")
+    .appendingPathComponent("vault-app-e2e-signed-response.cbor")
   private static let presentationEvidence = evidence.deletingLastPathComponent()
-    .appendingPathComponent("seal-ios-presentation-preferences-evidence.json")
+    .appendingPathComponent("vault-ios-presentation-preferences-evidence.json")
   private static var presentationEvents: [[String: Any]] = []
   private static var presentationObserversInstalled = false
   private static var presentationBackgroundPending = false
@@ -3518,7 +3518,7 @@ enum IOSAppE2E {
   private static let byteBoundary = ByteBoundaryContext()
   fileprivate static let sharedRouteCase: String? = {
     let arguments = ProcessInfo.processInfo.arguments
-    guard let index = arguments.firstIndex(of: "--seal-shared-route-e2e") else { return nil }
+    guard let index = arguments.firstIndex(of: "--vault-shared-route-e2e") else { return nil }
     let allowed = [
       "linked-ordinary-shielded-parent-testnet",
       "linked-ordinary-transparent-parent-testnet",
@@ -3531,30 +3531,30 @@ enum IOSAppE2E {
     return arguments[index + 1]
   }()
   private static let ordinaryViewingE2E = ProcessInfo.processInfo.arguments.contains(
-    "--seal-ordinary-viewing-e2e")
+    "--vault-ordinary-viewing-e2e")
   private static var viewingRouteE2E: Bool {
     sharedRouteCase != nil || ordinaryViewingE2E || passphraseE2E
   }
   private static var twoAppObserversInstalled = false
   private static let intakeFaultEvidence = evidence.deletingLastPathComponent()
-    .appendingPathComponent("seal-ios-intake-fault-evidence.json")
+    .appendingPathComponent("vault-ios-intake-fault-evidence.json")
   private static let sourcePartBoundaryEvidence = evidence.deletingLastPathComponent()
-    .appendingPathComponent("seal-ios-source-parts-evidence.json")
+    .appendingPathComponent("vault-ios-source-parts-evidence.json")
   private static let intakeBudgetEvidence = evidence.deletingLastPathComponent()
-    .appendingPathComponent("seal-ios-intake-budgets-evidence.json")
+    .appendingPathComponent("vault-ios-intake-budgets-evidence.json")
   private static let byteBoundaryEvidence = evidence.deletingLastPathComponent()
-    .appendingPathComponent("seal-ios-byte-boundaries-evidence.json")
+    .appendingPathComponent("vault-ios-byte-boundaries-evidence.json")
   private static let passphraseEvidenceFile = evidence.deletingLastPathComponent()
-    .appendingPathComponent("seal-ios-passphrase-e2e.json")
+    .appendingPathComponent("vault-ios-passphrase-e2e.json")
   private static var passphraseE2E: Bool {
-    ProcessInfo.processInfo.arguments.contains("--seal-passphrase-e2e")
+    ProcessInfo.processInfo.arguments.contains("--vault-passphrase-e2e")
   }
   static var usesPassphraseSigningFixture: Bool { passphraseE2E }
 
   // Bounded Welcome/create/restore UI tests use the same root/document store as
   // the current signing UI lane. This flag exists only in this excluded target.
   static var welcomeFlow: Bool {
-    ProcessInfo.processInfo.arguments.contains("--seal-welcome-flow-e2e")
+    ProcessInfo.processInfo.arguments.contains("--vault-welcome-flow-e2e")
   }
   static var usesWalletRoot: Bool {
     IOSSigningRoundE2E.enabled || IOSFlowMotionCaptureE2E.enabled || welcomeFlow
@@ -3562,11 +3562,11 @@ enum IOSAppE2E {
 
   static func makeBridge() -> NativeBridge {
     precondition(Bundle.main.bundleIdentifier == "com.keplr.vizor.vault.e2e")
-    precondition(ProcessInfo.processInfo.arguments.contains("--seal-app-e2e"))
+    precondition(ProcessInfo.processInfo.arguments.contains("--vault-app-e2e"))
     let retiredFlatActors: Set<String> = [
-      "--seal-native-producer-profile", "--seal-current-shared-pairing",
-      "--seal-two-app-e2e", "--seal-shared-route-e2e",
-      "--seal-independent-batch-e2e", "--seal-multiple-recipient-e2e",
+      "--vault-native-producer-profile", "--vault-current-shared-pairing",
+      "--vault-two-app-e2e", "--vault-shared-route-e2e",
+      "--vault-independent-batch-e2e", "--vault-multiple-recipient-e2e",
     ]
     precondition(retiredFlatActors.isDisjoint(with: ProcessInfo.processInfo.arguments),
       "Retired flat actors are not current round acceptance evidence")
@@ -3590,7 +3590,7 @@ enum IOSAppE2E {
     ].filter { $0 }.count <= 1)
     try! FileManager.default.createDirectory(at: evidence.deletingLastPathComponent(), withIntermediateDirectories: true)
     var staleEvidence = [evidence, signedResponse,
-      evidence.deletingLastPathComponent().appendingPathComponent("seal-preview-fixture-evidence.json")]
+      evidence.deletingLastPathComponent().appendingPathComponent("vault-preview-fixture-evidence.json")]
     if passphraseE2E { staleEvidence.append(passphraseEvidenceFile) }
     if IOSDiceCreationE2E.enabled { staleEvidence.append(IOSDiceCreationE2E.evidence) }
     if intakeFault != nil { staleEvidence.append(intakeFaultEvidence) }
@@ -4030,7 +4030,7 @@ enum IOSAppE2E {
     } else {
       let data = try! Data(contentsOf: presentationEvidence)
       let object = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
-      precondition(object["schema"] as? String == "seal.ios-presentation-preferences-e2e.v1")
+      precondition(object["schema"] as? String == "vault.ios-presentation-preferences-e2e.v1")
       presentationEvents = object["events"] as! [[String: Any]]
     }
     presentationEvents.append([
@@ -4144,7 +4144,7 @@ enum IOSAppE2E {
   private static func writePresentationEvidence() {
     precondition(Thread.isMainThread)
     writeAtomicJSON([
-      "schema": "seal.ios-presentation-preferences-e2e.v1",
+      "schema": "vault.ios-presentation-preferences-e2e.v1",
       "syntheticCustodyOnly": true,
       "events": presentationEvents,
     ], to: presentationEvidence)
@@ -4219,9 +4219,9 @@ enum IOSAppE2E {
     precondition(Thread.isMainThread)
     let sequence = ["rotated_external", "rotated_external", "internal_change", "other_account"]
     precondition(addressCaptures.count < sequence.count)
-    let source = Bundle.main.url(forResource: "receive-qr-decoded", withExtension: "json", subdirectory: "seal-app-e2e")!
+    let source = Bundle.main.url(forResource: "receive-qr-decoded", withExtension: "json", subdirectory: "vault-app-e2e")!
     let fixture = try! JSONSerialization.jsonObject(with: Data(contentsOf: source)) as! [String: Any]
-    precondition(fixture["schema"] as? String == "seal.receive-qr-decoded.v1" && fixture["syntheticOnly"] as? Bool == true)
+    precondition(fixture["schema"] as? String == "vault.receive-qr-decoded.v1" && fixture["syntheticOnly"] as? Bool == true)
     let cases = fixture["cases"] as! [[String: String]]
     precondition(cases.count == 6)
     let item = cases.first { $0["name"] == (name ?? sequence[addressCaptures.count]) }!
@@ -4423,7 +4423,7 @@ enum IOSAppE2E {
         "contextKind": Int(state.kind),
       ])
       writeAtomicJSON([
-        "schema": "seal.ios-passphrase-app-e2e.v1",
+        "schema": "vault.ios-passphrase-app-e2e.v1",
         "syntheticCustodyOnly": true,
         "systemAuthenticationExercised": false,
         "phases": passphraseEvidence,
@@ -4658,7 +4658,7 @@ enum IOSAppE2E {
 
   private static func writeTwoAppResult() {
     guard let twoApp else { return }
-    var result: [String: Any] = ["schema": "seal.two-app.signer-result.v1", "syntheticOnly": true,
+    var result: [String: Any] = ["schema": "vault.two-app.signer-result.v1", "syntheticOnly": true,
       "namespace": twoApp.namespace, "state": twoApp.state, "captures": captures,
       "protectedReads": keychain.reads, "nativeCreations": keychain.creations]
     if let failure = twoApp.failure { result["failure"] = failure }
@@ -4674,9 +4674,9 @@ enum IOSAppE2E {
     guard previewFixtureEvents.count < 128 else { return }
     previewFixtureEvents.append(["phase": phase, "purpose": purpose])
     writeAtomicJSON([
-      "schema": "seal.ios-preview-fixture.v1", "syntheticOnly": true,
+      "schema": "vault.ios-preview-fixture.v1", "syntheticOnly": true,
       "events": previewFixtureEvents,
-    ], to: evidence.deletingLastPathComponent().appendingPathComponent("seal-preview-fixture-evidence.json"))
+    ], to: evidence.deletingLastPathComponent().appendingPathComponent("vault-preview-fixture-evidence.json"))
   }
 
   private static func writeAtomicJSON(_ value: [String: Any], to url: URL) {
@@ -4694,7 +4694,7 @@ enum IOSAppE2E {
     }
     if IOSDiceCreationE2E.enabled {
       writeAtomicJSON([
-        "schema": "seal.ios-dice-create-app.v1", "syntheticCustodyOnly": true,
+        "schema": "vault.ios-dice-create-app.v1", "syntheticCustodyOnly": true,
         "runId": IOSDiceCreationE2E.runId, "nonce": IOSDiceCreationE2E.nonce,
         "draftSource": "native generated draft behind synthetic dice roll-count observations",
         "productionDiceMixExercised": false, "systemKeychainExercised": false,
@@ -4709,7 +4709,7 @@ enum IOSAppE2E {
     }
     if IOSCreationModeE2E.enabled {
       writeAtomicJSON([
-        "schema": "seal.ios-create-mode-app.v1", "syntheticCustodyOnly": true,
+        "schema": "vault.ios-create-mode-app.v1", "syntheticCustodyOnly": true,
         "runId": IOSCreationModeE2E.runId, "nonce": IOSCreationModeE2E.nonce,
         "phase": IOSCreationModeE2E.phase, "processId": ProcessInfo.processInfo.processIdentifier,
         "draftSource": IOSCreationModeE2E.resuming
@@ -4746,11 +4746,11 @@ enum IOSAppE2E {
       return
     }
     var object: [String: Any] = [
-      "schema": IOSSigningRoundE2E.enabled ? "seal.ios-signing-round-app-e2e.v2"
-        : ordinaryViewingE2E ? "seal.ios-shared-spend-app-e2e.v2"
-        : passphraseE2E ? "seal.ios-passphrase-signing-app-e2e.v1"
-        : IOSUnifiedScanE2E.supplement ? "seal.ios-unified-scan-supplement.v2"
-        : sharedRouteCase == nil ? "seal.ios-app-review.v1" : "seal.ios-shared-route-app-e2e.v2",
+      "schema": IOSSigningRoundE2E.enabled ? "vault.ios-signing-round-app-e2e.v2"
+        : ordinaryViewingE2E ? "vault.ios-shared-spend-app-e2e.v2"
+        : passphraseE2E ? "vault.ios-passphrase-signing-app-e2e.v1"
+        : IOSUnifiedScanE2E.supplement ? "vault.ios-unified-scan-supplement.v2"
+        : sharedRouteCase == nil ? "vault.ios-app-review.v1" : "vault.ios-shared-route-app-e2e.v2",
       "captures": captures, "addressCaptures": addressCaptures,
       "sharedSpendEvents": sharedSpendEvents, "sharedSpendCameraStops": sharedSpendCameraStops,
       "sharedSpendRenderEvents": sharedSpendRenderEvents,
@@ -4967,7 +4967,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     }
     guard iosPresentationE2EEnabled else { persistedFixture = nil; return }
     let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("seal-presentation-public-vault.bin")
+      .appendingPathComponent("vault-presentation-public-vault.bin")
     persistedFixture = url
     if iosPresentationE2EFresh {
       try? FileManager.default.removeItem(at: url)
@@ -5007,7 +5007,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
 
   private static var runtimeWalletFixture: URL {
     FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("seal-runtime-public-wallet.bin")
+      .appendingPathComponent("vault-runtime-public-wallet.bin")
   }
 
   private func persist(_ value: Data?) {
@@ -5133,9 +5133,9 @@ private enum IOSPhraseLifecycleE2E {
   private static var installed = false
   private static let trace = FileManager.default.urls(
     for: .documentDirectory, in: .userDomainMask
-  )[0].appendingPathComponent("seal-phrase-lifecycle-e2e.json")
+  )[0].appendingPathComponent("vault-phrase-lifecycle-e2e.json")
   static var enabled: Bool {
-    ProcessInfo.processInfo.arguments.contains("--seal-phrase-lifecycle-e2e")
+    ProcessInfo.processInfo.arguments.contains("--vault-phrase-lifecycle-e2e")
   }
 
   static func install() {
@@ -5283,7 +5283,7 @@ private enum IOSPhraseLifecycleE2E {
 
   private static func writeTrace() {
     let payload: [String: Any] = [
-      "schema": "seal.phrase-control-center-app-trace.v1",
+      "schema": "vault.phrase-control-center-app-trace.v1",
       "publicSyntheticProtectedRead": true,
       "realOSAuthenticationEstablished": false,
       "events": events,
@@ -5717,29 +5717,29 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
         frames = byteBoundaryInput.frames
       } else if let intakeInput {
         frames = intakeInput.frames
-      } else if !ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e")
+      } else if !ProcessInfo.processInfo.arguments.contains("--vault-two-app-e2e")
           && !IOSCanonicalPairedE2E.isEnabled {
         let fixture: String
         let subdirectory: String
         if IOSAppE2E.usesPassphraseSigningFixture {
           fixture = "request-frames"
-          subdirectory = "seal-app-e2e/passphrase-hidden"
+          subdirectory = "vault-app-e2e/passphrase-hidden"
         } else if IOSSigningRoundE2E.enabled {
           frames = IOSSigningRoundE2E.nextFrames()
           fixture = ""
           subdirectory = ""
         } else if let sharedRouteCase = IOSAppE2E.sharedRouteCase {
           fixture = "request-frames"
-          subdirectory = "seal-app-e2e/transparent-operations/\(sharedRouteCase)"
-        } else if ProcessInfo.processInfo.arguments.contains("--seal-independent-batch-e2e") {
+          subdirectory = "vault-app-e2e/transparent-operations/\(sharedRouteCase)"
+        } else if ProcessInfo.processInfo.arguments.contains("--vault-independent-batch-e2e") {
           fixture = "independent-batch-request-frames"
-          subdirectory = "seal-app-e2e"
-        } else if ProcessInfo.processInfo.arguments.contains("--seal-multiple-recipient-e2e") {
+          subdirectory = "vault-app-e2e"
+        } else if ProcessInfo.processInfo.arguments.contains("--vault-multiple-recipient-e2e") {
           fixture = "multiple-recipient-request-frames"
-          subdirectory = "seal-app-e2e"
+          subdirectory = "vault-app-e2e"
         } else {
           fixture = "request-frames"
-          subdirectory = "seal-app-e2e"
+          subdirectory = "vault-app-e2e"
         }
         if !IOSSigningRoundE2E.enabled {
           let data = try! Data(contentsOf: Bundle.main.url(forResource: fixture, withExtension: "json", subdirectory: subdirectory)!)
@@ -5900,7 +5900,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
           response, retired: retiredAdmission, replacement: self.admission)
         self.submit(0)
       }
-    } else if ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e") {
+    } else if ProcessInfo.processInfo.arguments.contains("--vault-two-app-e2e") {
       IOSAppE2E.loadTwoAppRequest { [weak self] outcome in
         guard let self, !self.closed else { return }
         switch outcome {

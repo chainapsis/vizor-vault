@@ -90,7 +90,7 @@ class SigningUiAndroidTest(unittest.TestCase):
         self.assertEqual(sha, MODULE.digest(self.resources))
 
     def test_instrumentation_requires_one_success_and_one_evidence_value(self):
-        evidence = {"schema": "seal.android-signing-round-app-e2e.v2"}
+        evidence = {"schema": "vault.android-signing-round-app-e2e.v2"}
         line = json.dumps(evidence, separators=(",", ":"))
         raw = f"INSTRUMENTATION_RESULT: signingRoundEvidence={line}\nINSTRUMENTATION_CODE: -1\n"
         self.assertEqual(MODULE.parse_instrumentation(raw), evidence)
@@ -125,7 +125,7 @@ class SigningUiAndroidTest(unittest.TestCase):
                 fixture(prefix + "-request.cbor", request)
                 fixture(prefix + "-response.cbor", response)
                 fixture(prefix + "-request-frames.json", json.dumps({
-                    "schema": "seal.signing-round-app-e2e-frames.v1",
+                    "schema": "vault.signing-round-app-e2e-frames.v1",
                     "message": "SigningRoundRequest",
                     "urType": self.UR_TYPES["roundRequest"],
                     "fragmentDataBytes": 200,
@@ -168,7 +168,7 @@ class SigningUiAndroidTest(unittest.TestCase):
                     "responseCryptographicVerification": "pending-independent-host-verifier",
                 })
             fixture_index = {
-                "schema": "seal.signing-round-app-e2e-fixtures.v1",
+                "schema": "vault.signing-round-app-e2e-fixtures.v1",
                 "network": "testnet",
                 "urTypes": self.UR_TYPES,
                 "cases": [{"case": case, "roundCount": count}
@@ -181,7 +181,7 @@ class SigningUiAndroidTest(unittest.TestCase):
         voting = invocation.startswith("voting-")
         handoffs = self.handoffs(invocation)
         evidence = {
-            "schema": "seal.android-signing-round-app-e2e.v2",
+            "schema": "vault.android-signing-round-app-e2e.v2",
             "syntheticOnly": MODULE.SIGNING_SYNTHETIC_ONLY,
             "network": "testnet", "profile": MODULE.PROFILES[invocation] or "all",
             "hiddenOpen": None, "hiddenPairing": None, "hiddenBackground": None,
@@ -425,7 +425,7 @@ class SigningUiAndroidTest(unittest.TestCase):
         apk, evidence = self._apk_and_evidence("continuation")
         MODULE.validate_evidence(evidence, "continuation", apk, MODULE.digest(apk))
         for mutate in (
-            lambda value: value.update(schema="seal.android-signing-round-app-e2e.v1"),
+            lambda value: value.update(schema="vault.android-signing-round-app-e2e.v1"),
             lambda value: value.update(unifiedHandoffs=value.pop("syntheticLogicalHandoffs")),
             lambda value: value["finalNative"]["capture"].update(physicalCameraEvidence=True),
             lambda value: value["finalNative"]["capture"].update(activeCapture=True),

@@ -25,8 +25,8 @@ LEGACY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(LEGACY)
 HEX64 = LEGACY.HEX64
 REVIEW_KEYS = LEGACY.REVIEW_KEYS
-INSTALL_SCHEMA = "seal.android-native-immediate-install.v1"
-EVIDENCE_SCHEMA = "seal.android-native-immediate-spend-e2e.v1"
+INSTALL_SCHEMA = "vault.android-native-immediate-install.v1"
+EVIDENCE_SCHEMA = "vault.android-native-immediate-spend-e2e.v1"
 
 
 def verify_evidence(case: str, evidence: dict, expected_bytes: bytes, response: bytes) -> dict:
@@ -195,7 +195,7 @@ def verify(
     ], cwd=ROOT, check=True, capture_output=True, text=True)
     finalization = json.loads(result.stdout)
     if (
-        finalization.get("schema") != "seal.native-immediate-response-finalization.v1"
+        finalization.get("schema") != "vault.native-immediate-response-finalization.v1"
         or finalization.get("case") != case
         or finalization.get("network") != corpus.CASES[case]["network"]
         or finalization.get("proof_and_extraction_verified") is not True

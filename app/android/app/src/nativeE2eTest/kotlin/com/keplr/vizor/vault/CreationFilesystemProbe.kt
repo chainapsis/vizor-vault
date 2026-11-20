@@ -19,7 +19,7 @@ import org.json.JSONObject
  * Android Keystore, biometric authentication, process-death, or power-loss behavior.
  */
 internal object CreationFilesystemProbe {
-    private const val SCHEMA = "seal.android-creation-filesystem-probe.v1"
+    private const val SCHEMA = "vault.android-creation-filesystem-probe.v1"
     private val NONCE = Regex("^[0-9a-f]{32}$")
 
     fun run(context: Context, nonce: String): JSONObject {

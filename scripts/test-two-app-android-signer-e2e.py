@@ -31,7 +31,7 @@ class SignerReceiptTest(unittest.TestCase):
             {"status": "sharedSpendAccepted", "handle": handle},
         ]} for handle in handles]
         evidence = {
-            "schema": "seal.android-shared-spend-e2e.v2", "syntheticOnly": True,
+            "schema": "vault.android-shared-spend-e2e.v2", "syntheticOnly": True,
             "captures": captures,
             "cameraStops": [{"handle": handle, "wasRunning": True, "confirmed": True} for handle in handles],
             "authenticationEvents": [{"sequence": 1, "event": "presented"},
@@ -56,7 +56,7 @@ class SignerReceiptTest(unittest.TestCase):
         evidence, review = self.ordinary_evidence()
         response, _ = MODULE.SharedSpendRun.verify_evidence(evidence, review)
         self.assertEqual(response, b"\x01\x02")
-        for field, value in [("schema", "seal.android-shared-spend-e2e.v1"),
+        for field, value in [("schema", "vault.android-shared-spend-e2e.v1"),
                              ("protectedReads", 4), ("failureProtectedReads", 1),
                              ("failureAuthenticationEvents", []), ("authenticationEvents", [])]:
             altered = copy.deepcopy(evidence)

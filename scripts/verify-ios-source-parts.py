@@ -229,7 +229,7 @@ def tree_identity(directory):
 def app_identity(bundle):
     bundle = Path(bundle)
     info = plistlib.loads(regular_bytes(bundle / "Info.plist", 4 * 1024 * 1024))
-    fixture = bundle / "seal-app-e2e/source-parts"
+    fixture = bundle / "vault-app-e2e/source-parts"
     if info.get("CFBundleIdentifier") != PACKAGE or any(path.is_symlink() for path in bundle.rglob("*")):
         raise RuntimeError("Refusing an unsafe or unrelated app bundle")
     validate_fixture_root(fixture)
@@ -279,7 +279,7 @@ def verify_evidence(evidence, manifest, expected_review):
         "sharedSpendCameraStops", "sharedSpendRenderEvents", "authenticationEvents", "cameraAuthorization",
     }
     if not isinstance(evidence, dict) or set(evidence) != required \
-            or evidence.get("schema") != "seal.ios-source-part-boundary.v3" \
+            or evidence.get("schema") != "vault.ios-source-part-boundary.v3" \
             or evidence.get("captureBoundary") != "native-unified-adoption-and-completion" \
             or evidence.get("fixture") != manifest \
             or evidence.get("reviewOracleSha256") != REVIEW_ORACLE_SHA256:
@@ -531,7 +531,7 @@ def run(command, timeout=60, optional=False, env=None):
 
 
 def preserve_failure(output, simulator, expected_app, stage, detail):
-    record = {"schema": "seal.ios-source-part-failure.v1", "stage": stage, "detail": detail,
+    record = {"schema": "vault.ios-source-part-failure.v1", "stage": stage, "detail": detail,
               "installedAppMatchesBuild": False, "nativeEvidence": None, "captureErrors": []}
     try:
         installed = Path(run(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "app"]))
@@ -540,7 +540,7 @@ def preserve_failure(output, simulator, expected_app, stage, detail):
         record["captureErrors"].append(f"installed-app: {type(error).__name__}: {error}")
     try:
         data = Path(run(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
-        source = data / "Documents/seal-ios-source-parts-evidence.json"
+        source = data / "Documents/vault-ios-source-parts-evidence.json"
         if source.exists() or source.is_symlink():
             payload = regular_bytes(source, 512 * 1024)
             target = output / "native-evidence.failed.json"
@@ -598,7 +598,7 @@ def main():
     test_runner = build / "Build/Products/Debug-iphonesimulator/RunnerAppUITests-Runner.app"
     test_runner_hashes = tree_identity(test_runner)
     bundle = build / "Build/Products/Debug-iphonesimulator/Runner.app"
-    target = bundle / "seal-app-e2e/source-parts"
+    target = bundle / "vault-app-e2e/source-parts"
     if staged_root:
         if (target.is_symlink() or not target.is_dir()
                 or hashes(target.rglob("*"), target) != fixture_before):
@@ -637,7 +637,7 @@ def main():
                 or sha256(regular_bytes(test_run, 4 * 1024 * 1024)) != test_run_hash):
             raise RuntimeError("App, UI runner, or test-run identity changed during the source-part test")
         data = Path(run(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
-        evidence_path = data / "Documents/seal-ios-source-parts-evidence.json"
+        evidence_path = data / "Documents/vault-ios-source-parts-evidence.json"
         evidence = json.loads(regular_bytes(evidence_path, 512 * 1024))
         verify_evidence(evidence, manifest, expected_review)
         copied = output / "native-evidence.json"
@@ -652,7 +652,7 @@ def main():
         raise RuntimeError("Source or generated fixture identity changed during execution")
     verify_resource_manifest_unchanged(args.resource_manifest, resource_sha)
     report = {
-        "schema": "seal.ios-source-part-report.v3", "status": "pass", "head": head,
+        "schema": "vault.ios-source-part-report.v3", "status": "pass", "head": head,
         "simulator": simulator, "network": "testnet", "dartDefinesSha256": define_sha256,
         "resourceManifestSha256": resource_sha, "resourceOwner": args.resource_owner,
         "sourceHashesBefore": source_before, "sourceHashesAfter": source_identity(),

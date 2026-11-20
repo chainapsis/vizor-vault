@@ -132,7 +132,7 @@ final class AppFlowUITests: XCTestCase {
           (target["SkipTestIdentifiers"] as? [String] ?? []).isEmpty else {
       throw NSError(domain: "R3CapturePolicyUnconfirmed", code: 3)
     }
-    app.launchArguments += ["--seal-r3-created-relay-e2e", selected]
+    app.launchArguments += ["--vault-r3-created-relay-e2e", selected]
     app.launchEnvironment["VAULT_IOS_R3_NONCE"] = nonce
     app.launchEnvironment["VAULT_R3_CAPTURE_POLICY_CHECKED"] = "1"
     app.launchEnvironment["VAULT_EXPECTED_SOURCE_REVISION"] = revision
@@ -222,7 +222,7 @@ final class AppFlowUITests: XCTestCase {
       }
     }
     let receipt = try JSONSerialization.data(withJSONObject: [
-      "schema": "seal.ios-r3-created-ui.v1", "case": selected,
+      "schema": "vault.ios-r3-created-ui.v1", "case": selected,
       "expectedSourceRevision": ProcessInfo.processInfo.environment["VAULT_EXPECTED_SOURCE_REVISION"] ?? "",
       "nativeClosedObserved": true, "syntheticCustodyOnly": true,
       "systemAuthenticationEstablished": false, "wordExported": false,
@@ -506,17 +506,17 @@ final class AppFlowUITests: XCTestCase {
     let descriptor = try! JSONDecoder().decode(NativeCorpusDescriptor.self, from: data)
     let cases: [String]
     switch (descriptor.schema, descriptor.network) {
-    case ("seal.ios-native-corpus-ui.v1", "mainnet"):
+    case ("vault.ios-native-corpus-ui.v1", "mainnet"):
       cases = ["mainnet-ordinary", "mainnet-self-payment", "mainnet-maximum-no-change"]
-    case ("seal.ios-native-corpus-ui.v1", "testnet"):
+    case ("vault.ios-native-corpus-ui.v1", "testnet"):
       cases = ["testnet-ordinary", "testnet-self-payment", "testnet-maximum-no-change"]
-    case ("seal.ios-native-immediate-ui.v1", "mainnet"):
+    case ("vault.ios-native-immediate-ui.v1", "mainnet"):
       cases = ["main-immediate-3", "main-immediate-17"]
-    case ("seal.ios-native-immediate-ui.v1", "testnet"):
+    case ("vault.ios-native-immediate-ui.v1", "testnet"):
       cases = ["test-immediate-3", "test-immediate-17"]
     default: preconditionFailure("Invalid native corpus family or network")
     }
-    let index = descriptor.schema == "seal.ios-native-immediate-ui.v1"
+    let index = descriptor.schema == "vault.ios-native-immediate-ui.v1"
       ? "4138c8c78fcf503587eb33f86f3a621c71c5451b6f202d4338543cd675a48dd3"
       : "75a7498c65098e034ee3d8e4781f9183647ccb4df4ee009ac3835a31d6f8432f"
     precondition(descriptor.indexSha256 == index
@@ -791,7 +791,7 @@ final class AppFlowUITests: XCTestCase {
     }
     continueAfterFailure = false
     app = XCUIApplication(bundleIdentifier: "com.keplr.vizor.vault.e2e")
-    app.launchArguments = ["--seal-app-e2e"]
+    app.launchArguments = ["--vault-app-e2e"]
     if ProcessInfo.processInfo.environment["VAULT_IOS_FIRST_SCAN_DIAGNOSIS"] == "1",
        signingRoundProfile == "voting-single" ||
          name.contains("testCanonicalSigningRoundOrdinaryDone") {
@@ -802,23 +802,23 @@ final class AppFlowUITests: XCTestCase {
       firstScanProbeFile = file
       app.launchEnvironment["VAULT_IOS_FIRST_SCAN_PROBE"] = file.path
     }
-    if welcomeFlow { app.launchArguments += ["--seal-welcome-flow-e2e", "--seal-unified-scan-supplement"] }
+    if welcomeFlow { app.launchArguments += ["--vault-welcome-flow-e2e", "--vault-unified-scan-supplement"] }
     if name.contains("testRestoreKeepCurrentWordReturnsToReviewLargeText") {
       app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
     }
     if isFlowMotionCapture {
       app.launchArguments += [
-        "--seal-flow-motion-capture-e2e", "-AppleInterfaceStyle",
+        "--vault-flow-motion-capture-e2e", "-AppleInterfaceStyle",
         flowMotionCaptureTheme == "dark" ? "Dark" : "Light",
       ]
       app.launchEnvironment["VAULT_FLOW_CAPTURE_RUN_ID"] = flowMotionCaptureRunId
       if flowMotionCaptureFlow == "10" {
         app.launchArguments += [
-          "--seal-presentation-preferences-e2e", "--seal-presentation-fresh",
+          "--vault-presentation-preferences-e2e", "--vault-presentation-fresh",
         ]
       }
       if flowMotionCaptureFlow == "6" {
-        app.launchArguments += ["--seal-signing-round-e2e", "ordinary"]
+        app.launchArguments += ["--vault-signing-round-e2e", "ordinary"]
         if isWalkthroughFlowMotionCapture {
           app.launchEnvironment["VAULT_FLOW_CAPTURE_VARIANT"] = "walkthrough"
         }
@@ -827,10 +827,10 @@ final class AppFlowUITests: XCTestCase {
     try prepareR3CreatedSelection()
     if name.contains("testSharedSpendV2SigningFlow") ||
         name.contains("testSharedSpendPartialCancelRescan") {
-      app.launchArguments += ["--seal-ordinary-viewing-e2e"]
+      app.launchArguments += ["--vault-ordinary-viewing-e2e"]
     }
     if let signingRoundProfile {
-      app.launchArguments += ["--seal-signing-round-e2e", signingRoundProfile]
+      app.launchArguments += ["--vault-signing-round-e2e", signingRoundProfile]
     }
     if isSystemKeychainRestoreSignTest {
       let runId = try XCTUnwrap(
@@ -838,7 +838,7 @@ final class AppFlowUITests: XCTestCase {
       guard runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
         throw NSError(domain: "SystemKeychainE2ESelection", code: 1)
       }
-      app.launchArguments += ["--seal-system-keychain-e2e"]
+      app.launchArguments += ["--vault-system-keychain-e2e"]
       app.launchEnvironment["VAULT_IOS_SYSTEM_KEYCHAIN_RUN_ID"] = runId
       if let prefix = walletStartCapturePrefix,
          prefix.range(of: "^[a-z0-9][a-z0-9-]{0,63}$", options: .regularExpression) == nil {
@@ -849,22 +849,22 @@ final class AppFlowUITests: XCTestCase {
       }
     }
     if name.contains("testSharedSpendPartialCancelRescan") {
-      app.launchArguments += ["--seal-unified-partial-cancel-rescan-e2e"]
+      app.launchArguments += ["--vault-unified-partial-cancel-rescan-e2e"]
     }
     if name.contains("testSigningRoundPartialCancelRescan") {
-      app.launchArguments += ["--seal-unified-partial-cancel-rescan-round-e2e"]
+      app.launchArguments += ["--vault-unified-partial-cancel-rescan-round-e2e"]
     }
     if name.contains("testUnifiedScanAddressOwnershipAndUnknownCancellation") {
-      app.launchArguments += ["--seal-unified-scan-supplement"]
+      app.launchArguments += ["--vault-unified-scan-supplement"]
     }
     if let signingRoundLifecycleCase {
-      app.launchArguments += ["--seal-signing-round-lifecycle-e2e", signingRoundLifecycleCase]
+      app.launchArguments += ["--vault-signing-round-lifecycle-e2e", signingRoundLifecycleCase]
     }
     if name.contains("testPassphraseWalletNativeFlow") {
-      app.launchArguments += ["--seal-passphrase-e2e"]
+      app.launchArguments += ["--vault-passphrase-e2e"]
     }
     if name.contains("testSuccessfulCreationModeRestartAndRestore") {
-      app.launchArguments += ["--seal-create-mode-e2e"]
+      app.launchArguments += ["--vault-create-mode-e2e"]
       for key in ["VAULT_IOS_CREATION_RUN_ID", "VAULT_IOS_CREATION_NONCE"] {
         let value = try XCTUnwrap(ProcessInfo.processInfo.environment[key])
         guard value.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
@@ -874,7 +874,7 @@ final class AppFlowUITests: XCTestCase {
       }
     }
     if name.contains("testSuccessfulDiceCreationWithPublicUIAdapter") {
-      app.launchArguments += ["--seal-dice-create-e2e"]
+      app.launchArguments += ["--vault-dice-create-e2e"]
       for key in ["VAULT_IOS_DICE_RUN_ID", "VAULT_IOS_DICE_NONCE"] {
         let value = try XCTUnwrap(ProcessInfo.processInfo.environment[key])
         guard value.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
@@ -884,19 +884,19 @@ final class AppFlowUITests: XCTestCase {
       }
     }
     if let iosIntakeFaultCase {
-      app.launchArguments += ["--seal-ios-intake-fault-e2e", iosIntakeFaultCase]
+      app.launchArguments += ["--vault-ios-intake-fault-e2e", iosIntakeFaultCase]
     }
     if let sharedRouteCase {
-      app.launchArguments += ["--seal-shared-route-e2e", sharedRouteCase]
+      app.launchArguments += ["--vault-shared-route-e2e", sharedRouteCase]
     }
     if isIOSSourcePartBoundaryTest {
-      app.launchArguments += ["--seal-ios-source-parts-e2e"]
+      app.launchArguments += ["--vault-ios-source-parts-e2e"]
     }
     if isIOSIntakeBudgetTest {
-      app.launchArguments += ["--seal-ios-intake-budget-e2e"]
+      app.launchArguments += ["--vault-ios-intake-budget-e2e"]
     }
     if isIOSByteBoundaryTest {
-      app.launchArguments += ["--seal-ios-byte-boundaries-e2e"]
+      app.launchArguments += ["--vault-ios-byte-boundaries-e2e"]
     }
     if let iosSigningFaultCase {
       let valid = [
@@ -912,12 +912,12 @@ final class AppFlowUITests: XCTestCase {
             nonce.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
         throw NSError(domain: "IOSSigningFaultSelection", code: 1)
       }
-      app.launchArguments += ["--seal-ios-signing-fault-e2e", iosSigningFaultCase]
+      app.launchArguments += ["--vault-ios-signing-fault-e2e", iosSigningFaultCase]
       app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_RUN_ID"] = runId
       app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_NONCE"] = nonce
     }
     if name.contains("testRuntimeNetworkWalletSwitching") {
-      app.launchArguments += ["--seal-runtime-network-e2e"]
+      app.launchArguments += ["--vault-runtime-network-e2e"]
     }
     if name.contains("testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning") ||
        name.contains("testAccountNameAndQrPresentationLifetime") ||
@@ -925,16 +925,16 @@ final class AppFlowUITests: XCTestCase {
        name.contains("testNameThemeKeyboardRenderedContentRegression") ||
        name.contains("testColdLaunchViewingLifetime") ||
        name.contains("testSlideApprovalTouchTolerance") {
-      app.launchArguments += ["--seal-presentation-preferences-e2e", "--seal-presentation-fresh"]
+      app.launchArguments += ["--vault-presentation-preferences-e2e", "--vault-presentation-fresh"]
     }
     if name.contains("testR5NameThemeDismissReentryNativeMetadata") ||
        name.contains("testR5ThemeLateAckNativeMetadata") {
-      app.launchArguments += ["--seal-presentation-preferences-e2e", "--seal-presentation-resume"]
+      app.launchArguments += ["--vault-presentation-preferences-e2e", "--vault-presentation-resume"]
     }
     if isNativeProducerTest {
       let selectedSchema = name.contains("testNativeImmediateSigningProfiles")
-        ? "seal.ios-native-immediate-ui.v1"
-        : name.contains("testNativeCorpusSigningProfiles") ? "seal.ios-native-corpus-ui.v1" : nil
+        ? "vault.ios-native-immediate-ui.v1"
+        : name.contains("testNativeCorpusSigningProfiles") ? "vault.ios-native-corpus-ui.v1" : nil
       guard Self.nativeCorpusDescriptor?.schema == selectedSchema else {
         throw NSError(domain: "NativeCorpusTestSelection", code: 1)
       }
@@ -945,7 +945,7 @@ final class AppFlowUITests: XCTestCase {
       }
       app.launchEnvironment["VAULT_NATIVE_PRODUCER_RUN_ID"] = runId
       app.launchEnvironment["VAULT_NATIVE_PRODUCER_RUNTIME_NONCE"] = nonce
-      app.launchArguments += ["--seal-native-producer-profile", Self.nativeProducerProfiles[0]]
+      app.launchArguments += ["--vault-native-producer-profile", Self.nativeProducerProfiles[0]]
       try awaitNativeProducerHostVerification(runId)
       nativeProducerLaunchAuthorized = true
     }
@@ -960,7 +960,7 @@ final class AppFlowUITests: XCTestCase {
             ["mainnet", "testnet"].contains(network) else {
         throw NSError(domain: "CurrentSharedPairing", code: 1)
       }
-      app.launchArguments += ["--seal-current-shared-pairing", namespace]
+      app.launchArguments += ["--vault-current-shared-pairing", namespace]
       app.launchEnvironment["VAULT_CURRENT_SHARED_RUN_ID"] = runId
       app.launchEnvironment["VAULT_CURRENT_SHARED_PROFILE"] = profile
       try prepareCurrentSharedUIBridge(namespace: namespace, runId: runId,
@@ -975,9 +975,9 @@ final class AppFlowUITests: XCTestCase {
       let network = try XCTUnwrap(environment["VAULT_CANONICAL_PAIRED_NETWORK"])
       guard namespace.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil,
             runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
-            ["mainnet", "testnet"].contains(network), root.hasSuffix("/seal-canonical-paired/\(namespace)")
+            ["mainnet", "testnet"].contains(network), root.hasSuffix("/vault-canonical-paired/\(namespace)")
       else { throw NSError(domain: "CanonicalPairedSelection", code: 1) }
-      app.launchArguments += ["--seal-canonical-paired", namespace]
+      app.launchArguments += ["--vault-canonical-paired", namespace]
       for name in ["RUN_ID", "NETWORK", "ROOT", "VAULT_COMMIT", "VAULT_TREE",
                    "COMPANION_COMMIT", "COMPANION_TREE"] {
         app.launchEnvironment["VAULT_CANONICAL_PAIRED_\(name)"] = try XCTUnwrap(
@@ -985,11 +985,11 @@ final class AppFlowUITests: XCTestCase {
       }
     }
     if let twoAppNamespace {
-      app.launchArguments += ["--seal-two-app-e2e", twoAppNamespace]
+      app.launchArguments += ["--vault-two-app-e2e", twoAppNamespace]
     } else if multipleRecipient {
-      app.launchArguments += ["--seal-multiple-recipient-e2e"]
+      app.launchArguments += ["--vault-multiple-recipient-e2e"]
     } else if independentBatch {
-      app.launchArguments += ["--seal-independent-batch-e2e"]
+      app.launchArguments += ["--vault-independent-batch-e2e"]
     }
     if isIOSSigningFaultBatch { return }
     allowOwnedCameraPromptIfPresent()
@@ -1648,7 +1648,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
 
     let receipt = try JSONSerialization.data(withJSONObject: [
-      "schema": "seal.ios-system-keychain-restore-sign-ui.v1",
+      "schema": "vault.ios-system-keychain-restore-sign-ui.v1",
       "systemKeychainRequired": true,
       "syntheticStorageAllowed": false,
       "syntheticAuthenticationAllowed": false,
@@ -1678,7 +1678,7 @@ final class AppFlowUITests: XCTestCase {
     wait("Wallet removed")
 
     app.terminate()
-    app.launchArguments += ["--seal-system-keychain-resume-empty-e2e"]
+    app.launchArguments += ["--vault-system-keychain-resume-empty-e2e"]
     app.launch()
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     let create = element(identifier: "vault.setup.create")
@@ -1703,8 +1703,8 @@ final class AppFlowUITests: XCTestCase {
     // A third process must recover that newly restored slot without resetting
     // its retained real Keychain root, then open Home with the actual PIN.
     app.terminate()
-    app.launchArguments.removeAll { $0 == "--seal-system-keychain-resume-empty-e2e" }
-    app.launchArguments += ["--seal-system-keychain-resume-stored-e2e"]
+    app.launchArguments.removeAll { $0 == "--vault-system-keychain-resume-empty-e2e" }
+    app.launchArguments += ["--vault-system-keychain-resume-stored-e2e"]
     app.launch()
     wait("Enter passcode")
     XCTAssertFalse(element(identifier: "vault.setup.create").exists)
@@ -1757,7 +1757,7 @@ final class AppFlowUITests: XCTestCase {
       ProcessInfo.processInfo.environment["VAULT_VOTING_REVIEWS_JSON"]).utf8)
     let cases = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: [String: Any]])
     let expected = try XCTUnwrap(cases[profile])
-    XCTAssertEqual(expected["schema"] as? String, "seal.recoverable-voting-app-review.v1")
+    XCTAssertEqual(expected["schema"] as? String, "vault.recoverable-voting-app-review.v1")
     XCTAssertEqual(expected["sourceIndexSha256"] as? String,
       "c2099215641e838230dec500f1053e1c414647cb376720ba109d276105cc2b1b")
     let delegated = try XCTUnwrap(expected["delegatedAmountZat"] as? Int64)
@@ -2035,7 +2035,7 @@ final class AppFlowUITests: XCTestCase {
       throw NSError(domain: "IOSSigningFaultSelection", code: 2)
     }
     app.terminate()
-    app.launchArguments = ["--seal-app-e2e", "--seal-ios-signing-fault-e2e", scenario]
+    app.launchArguments = ["--vault-app-e2e", "--vault-ios-signing-fault-e2e", scenario]
     app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_RUN_ID"] = runId
     app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_NONCE"] = signingFaultNonce(baseNonce, scenario)
     launchOnFixtureNetwork()
@@ -2510,13 +2510,13 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
     captureCurrentShared(prefix: prefix, label: "complete")
     try recordPublicDesignReceipt([
-      "schema": "seal.ios-current-shared-pairing-ui.v1", "syntheticOnly": true,
+      "schema": "vault.ios-current-shared-pairing-ui.v1", "syntheticOnly": true,
       "namespace": namespace,
       "runId": app.launchEnvironment["VAULT_CURRENT_SHARED_RUN_ID"]!,
       "profile": profile, "pairingQrFrames": pairingFrames,
       "responseQrFrames": responseFrames, "terminalRoute": "locked-home",
       "requestSha256": oracle.requestSha256, "handoffSha256": oracle.handoffSha256,
-    ], name: "seal-ios-current-shared-pairing-ui.json")
+    ], name: "vault-ios-current-shared-pairing-ui.json")
   }
 
   private func prepareCurrentSharedUIBridge(namespace: String, runId: String, network: String,
@@ -2541,7 +2541,7 @@ final class AppFlowUITests: XCTestCase {
                                   attributes: [.posixPermissions: 0o700])
     }
     let marker: [String: Any] = [
-      "schema": "seal.current-shared-ui-runner.v1", "syntheticOnly": true,
+      "schema": "vault.current-shared-ui-runner.v1", "syntheticOnly": true,
       "namespace": namespace, "runId": runId, "network": network, "profile": profile,
       "pocCommit": sources["pocCommit"]!, "pocTree": sources["pocTree"]!,
       "companionCommit": sources["companionCommit"]!,
@@ -2571,7 +2571,7 @@ final class AppFlowUITests: XCTestCase {
             "pairingSha256", "requestBytes", "requestSha256", "framesBytes", "framesSha256",
             "frameCount", "urType", "fragmentBytes", "intervalMs", "expectedReview",
             "expectedReviewSha256"]),
-          handoff["schema"] as? String == "seal.current-shared-app-handoff.v1",
+          handoff["schema"] as? String == "vault.current-shared-app-handoff.v1",
           handoff["syntheticOnly"] as? Bool == true,
           handoff["namespace"] as? String == namespace,
           handoff["runId"] as? String == app.launchEnvironment["VAULT_CURRENT_SHARED_RUN_ID"],
@@ -2580,7 +2580,7 @@ final class AppFlowUITests: XCTestCase {
           let marker = try? JSONSerialization.jsonObject(with: markerData) as? [String: Any],
           Set(marker.keys) == Set(["schema", "syntheticOnly", "namespace", "runId", "network", "profile",
                                   "pocCommit", "pocTree", "companionCommit", "companionTree"]),
-          marker["schema"] as? String == "seal.current-shared-ui-runner.v1",
+          marker["schema"] as? String == "vault.current-shared-ui-runner.v1",
           marker["syntheticOnly"] as? Bool == true,
           marker["namespace"] as? String == namespace,
           marker["runId"] as? String == app.launchEnvironment["VAULT_CURRENT_SHARED_RUN_ID"],
@@ -2603,13 +2603,13 @@ final class AppFlowUITests: XCTestCase {
                                                           options: [.sortedKeys]),
           handoff["expectedReviewSha256"] as? String == currentSharedSha256(expectedData),
           Set(ready.keys) == Set(["schema", "namespace", "runId", "handoffSha256"]),
-          ready["schema"] as? String == "seal.current-shared-request-ready.v1",
+          ready["schema"] as? String == "vault.current-shared-request-ready.v1",
           ready["namespace"] as? String == namespace,
           ready["runId"] as? String == app.launchEnvironment["VAULT_CURRENT_SHARED_RUN_ID"],
           ready["handoffSha256"] as? String == currentSharedSha256(handoffData)
     else { throw NSError(domain: "CurrentSharedPairingUIOracle", code: 1) }
     let decoded = try JSONDecoder().decode(CurrentSharedExpectedReview.self, from: expectedData)
-    guard decoded.schema == "seal.current-core-expected-review.v1",
+    guard decoded.schema == "vault.current-core-expected-review.v1",
           decoded.caseName == marker["profile"] as? String,
           decoded.network == handoff["network"] as? String, decoded.display.accountIndex == 0,
           decoded.display.accountName == "Account 0",
@@ -2622,7 +2622,7 @@ final class AppFlowUITests: XCTestCase {
 
   private func currentSharedUIBridgeRoot(namespace: String) -> URL {
     FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("seal-current-shared-ui", isDirectory: true)
+      .appendingPathComponent("vault-current-shared-ui", isDirectory: true)
       .appendingPathComponent(namespace, isDirectory: true)
   }
 
@@ -3052,7 +3052,7 @@ final class AppFlowUITests: XCTestCase {
       if index < count { tap(identifier: "vault.qr.next_frame") }
     }
     let receipt: [String: Any] = [
-      "schema": "seal.canonical-paired-ios-capture.v1", "syntheticOnly": true,
+      "schema": "vault.canonical-paired-ios-capture.v1", "syntheticOnly": true,
       "namespace": namespace, "phase": phase, "frameCount": count, "frames": captured,
     ]
     let data = try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys])
@@ -3137,7 +3137,7 @@ final class AppFlowUITests: XCTestCase {
       .appendingPathComponent("captures", isDirectory: true)
       .appendingPathComponent(phase, isDirectory: true)
     let receipt: [String: Any] = [
-      "schema": "seal.current-shared-ui-capture.v1", "syntheticOnly": true,
+      "schema": "vault.current-shared-ui-capture.v1", "syntheticOnly": true,
       "namespace": namespace, "runId": marker["runId"]!, "network": marker["network"]!,
       "profile": marker["profile"]!,
       "pocCommit": marker["pocCommit"]!, "pocTree": marker["pocTree"]!,
@@ -3149,7 +3149,7 @@ final class AppFlowUITests: XCTestCase {
     try writeCurrentSharedExclusive(receiptData,
       to: phaseRoot.appendingPathComponent("capture.json"))
     let ready: [String: Any] = [
-      "schema": "seal.current-shared-ui-capture-ready.v1", "syntheticOnly": true,
+      "schema": "vault.current-shared-ui-capture-ready.v1", "syntheticOnly": true,
       "namespace": namespace, "runId": marker["runId"]!, "phase": phase,
       "frameCount": frameCount, "captureSha256": currentSharedSha256(receiptData),
     ]
@@ -3164,7 +3164,7 @@ final class AppFlowUITests: XCTestCase {
     for (index, profile) in Self.nativeProducerProfiles.enumerated() {
       if index > 0 {
         app.terminate()
-        app.launchArguments = ["--seal-app-e2e", "--seal-native-producer-profile", profile]
+        app.launchArguments = ["--vault-app-e2e", "--vault-native-producer-profile", profile]
         launchOnFixtureNetwork()
       }
       var actions: [[String: Any]] = []
@@ -3194,7 +3194,7 @@ final class AppFlowUITests: XCTestCase {
       tap(identifier: "vault.action.scan_request")
       observed("request-scanned")
       allowCameraIfPrompted()
-      wait(Self.nativeCorpusDescriptor?.schema == "seal.ios-native-immediate-ui.v1"
+      wait(Self.nativeCorpusDescriptor?.schema == "vault.ios-native-immediate-ui.v1"
         ? "Review migration" : "Review payment")
       verifyNativeProducerReview(profile)
       observed("review-visible-without-key-access")
@@ -3210,7 +3210,7 @@ final class AppFlowUITests: XCTestCase {
       authenticate("Allow")
       observed("finish-authenticated")
       waitForScreen(identifier: "vault.screen.response", expectedText: "Step 2 of 2")
-      if Self.nativeCorpusDescriptor?.schema == "seal.ios-native-immediate-ui.v1",
+      if Self.nativeCorpusDescriptor?.schema == "vault.ios-native-immediate-ui.v1",
          let expected = Self.nativeCorpusDescriptor?.cases.first(where: { $0.profile == profile }) {
         verifyNativeImmediateResponse(expected)
       }
@@ -3229,12 +3229,12 @@ final class AppFlowUITests: XCTestCase {
       captureNativeProducer(profile, "complete")
       observed("native-cleanup-captured")
       try recordPublicDesignReceipt([
-        "schema": "seal.ios-native-producer-ui.v1", "syntheticOnly": true,
+        "schema": "vault.ios-native-producer-ui.v1", "syntheticOnly": true,
         "runId": app.launchEnvironment["VAULT_NATIVE_PRODUCER_RUN_ID"]!,
         "runtimeNonce": app.launchEnvironment["VAULT_NATIVE_PRODUCER_RUNTIME_NONCE"]!,
         "profile": profile, "actions": actions, "accountQrFrames": accountFrames,
         "responseQrFrames": responseFrames, "terminalRoute": "locked-home",
-      ], name: "seal-ios-native-producer-ui-\(profile).json")
+      ], name: "vault-ios-native-producer-ui-\(profile).json")
     }
   }
 
@@ -3246,12 +3246,12 @@ final class AppFlowUITests: XCTestCase {
     try manager.createDirectory(at: documents, withIntermediateDirectories: true)
     let container = documents.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
     let attributes = try manager.attributesOfItem(atPath: container.path)
-    let ready = documents.appendingPathComponent("seal-native-producer-\(runId)-ready.json")
-    let ack = documents.appendingPathComponent("seal-native-producer-\(runId)-ack.json")
+    let ready = documents.appendingPathComponent("vault-native-producer-\(runId)-ready.json")
+    let ack = documents.appendingPathComponent("vault-native-producer-\(runId)-ack.json")
     guard (try? manager.attributesOfItem(atPath: ready.path)) == nil,
           (try? manager.attributesOfItem(atPath: ack.path)) == nil else { throw invalid(2) }
     let data = try JSONSerialization.data(withJSONObject: [
-      "schema": "seal.ios-native-producer-ready.v1", "runId": runId,
+      "schema": "vault.ios-native-producer-ready.v1", "runId": runId,
       "runnerDataContainer": container.path,
       "directoryDevice": (attributes[.systemNumber] as! NSNumber).stringValue,
       "directoryInode": (attributes[.systemFileNumber] as! NSNumber).stringValue,
@@ -3268,7 +3268,7 @@ final class AppFlowUITests: XCTestCase {
         let encoded = try handle.read(upToCount: 4097) ?? Data()
         guard encoded.count == size.intValue && (1...4096).contains(encoded.count),
               let value = try JSONSerialization.jsonObject(with: encoded) as? [String: String],
-              value == ["schema": "seal.ios-native-producer-ack.v1", "runId": runId] else { throw invalid(4) }
+              value == ["schema": "vault.ios-native-producer-ack.v1", "runId": runId] else { throw invalid(4) }
         return
       }
       RunLoop.current.run(until: Date().addingTimeInterval(0.1))
@@ -3753,7 +3753,7 @@ final class AppFlowUITests: XCTestCase {
 
     app.terminate()
     app.launchArguments = [
-      "--seal-app-e2e", "--seal-welcome-flow-e2e", "--seal-presentation-preferences-e2e", "--seal-presentation-resume",
+      "--vault-app-e2e", "--vault-welcome-flow-e2e", "--vault-presentation-preferences-e2e", "--vault-presentation-resume",
     ]
     launchOnFixtureNetwork()
     wait("Field signer (Account\u{00A0}0)")
@@ -3784,8 +3784,8 @@ final class AppFlowUITests: XCTestCase {
 
     app.terminate()
     app.launchArguments = [
-      "--seal-app-e2e", "--seal-presentation-preferences-e2e",
-      "--seal-presentation-resume", "--seal-cold-entry-e2e",
+      "--vault-app-e2e", "--vault-presentation-preferences-e2e",
+      "--vault-presentation-resume", "--vault-cold-entry-e2e",
     ]
     launchOnFixtureNetwork()
     XCTAssertTrue(app.alerts["vault.test.auth.dialog"].waitForExistence(timeout: 15))
@@ -3864,7 +3864,7 @@ final class AppFlowUITests: XCTestCase {
     // A new process reads the same canonical record on Mainnet. Testnet is
     // uncached again and cancellation cannot change selection or that wallet.
     app.terminate()
-    app.launchArguments = ["--seal-app-e2e", "--seal-runtime-network-e2e", "--seal-runtime-network-resume"]
+    app.launchArguments = ["--vault-app-e2e", "--vault-runtime-network-e2e", "--vault-runtime-network-resume"]
     app.launch()
     authenticate("Allow")
     waitForLockedHome()
@@ -3891,8 +3891,8 @@ final class AppFlowUITests: XCTestCase {
     // Reopen the same current-format public record, without restoring again.
     app.terminate()
     app.launchArguments = [
-      "--seal-app-e2e", "--seal-presentation-preferences-e2e",
-      "--seal-presentation-resume", "--seal-cold-entry-e2e",
+      "--vault-app-e2e", "--vault-presentation-preferences-e2e",
+      "--vault-presentation-resume", "--vault-cold-entry-e2e",
     ]
     launchOnFixtureNetwork()
     authenticate("Allow")
@@ -4310,7 +4310,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
 
     try recordPublicDesignReceipt([
-      "schema": "seal.ios-passphrase-ui.v1",
+      "schema": "vault.ios-passphrase-ui.v1",
       "syntheticOnly": true,
       "systemAuthenticationExercised": false,
       "passphraseFixture": "public Unicode fixture with preserved surrounding spaces",
@@ -4369,7 +4369,7 @@ final class AppFlowUITests: XCTestCase {
     if !includeExpandedSigning {
       app.terminate()
       app.launchArguments = [
-        "--seal-app-e2e", "--seal-welcome-flow-e2e", "--seal-presentation-preferences-e2e", "--seal-presentation-resume",
+        "--vault-app-e2e", "--vault-welcome-flow-e2e", "--vault-presentation-preferences-e2e", "--vault-presentation-resume",
       ]
       launchOnFixtureNetwork()
       authenticate("Allow")
@@ -4537,7 +4537,7 @@ final class AppFlowUITests: XCTestCase {
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
     app.activate(); wait("Your wallet data didn't pass its check")
-    let faultCases = try JSONSerialization.data(withJSONObject: ["schema": "seal.custody-fault-ui.v1",
+    let faultCases = try JSONSerialization.data(withJSONObject: ["schema": "vault.custody-fault-ui.v1",
       "syntheticOnly": true, "fault": "corrupt", "custodyRetained": true,
       "cases": ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "exposureGuide", "background", "back"]], options: [.sortedKeys])
     let faultRecord = XCTAttachment(data: faultCases, uniformTypeIdentifier: "public.json")
@@ -4549,7 +4549,7 @@ final class AppFlowUITests: XCTestCase {
     removeFixture()
     XCTAssertFalse(element("Your wallet data didn't pass its check").exists)
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
-    let retirementCases = try JSONSerialization.data(withJSONObject: ["schema": "seal.ios-retirement-app.v1", "syntheticOnly": true,
+    let retirementCases = try JSONSerialization.data(withJSONObject: ["schema": "vault.ios-retirement-app.v1", "syntheticOnly": true,
       "cases": ["nativeCheckbox", "cancelledHealthy", "preconfirmBackground", "corruptVault", "freshEmptyAfterRemoval",
         "freshRestore", "healthyVault", "nativeConfirmation", "noProtectedReadDuringRemoval"]], options: [.sortedKeys])
     let retirementRecord = XCTAttachment(data: retirementCases, uniformTypeIdentifier: "public.json")
@@ -5175,7 +5175,7 @@ final class AppFlowUITests: XCTestCase {
     let createdQrFrames = captureCreationModeAccount("created")
 
     app.terminate()
-    app.launchArguments = ["--seal-app-e2e", "--seal-welcome-flow-e2e", "--seal-unified-scan-supplement", "--seal-create-mode-e2e", "--seal-create-mode-resume"]
+    app.launchArguments = ["--vault-app-e2e", "--vault-welcome-flow-e2e", "--vault-unified-scan-supplement", "--vault-create-mode-e2e", "--vault-create-mode-resume"]
     launchOnFixtureNetwork()
     authenticate("Allow")
     waitForLockedHome()
@@ -5196,7 +5196,7 @@ final class AppFlowUITests: XCTestCase {
     reveal(spokenAddress(try XCTUnwrap(cases.first { $0["name"] == "rotated_external" }?["address"])))
     tap(identifier: "vault.response.hide_home"); waitForLockedHome()
     let receipt = try JSONSerialization.data(withJSONObject: [
-      "schema": "seal.ios-create-mode-ui.v1", "syntheticCustodyOnly": true,
+      "schema": "vault.ios-create-mode-ui.v1", "syntheticCustodyOnly": true,
       "productionCreateExercised": true, "wordCounts": pages,
       "challengePositions": challenges,
       "accountQrFrameCounts": [createdQrFrames, restartedQrFrames, restoredQrFrames],
@@ -5270,7 +5270,7 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.account_export.hide"); waitForLockedHome()
 
     let receipt = try JSONSerialization.data(withJSONObject: [
-      "schema": "seal.ios-dice-create-ui.v1", "syntheticCustodyOnly": true,
+      "schema": "vault.ios-dice-create-ui.v1", "syntheticCustodyOnly": true,
       "publicFinalVector": false, "productionDiceMixExercised": false,
       "basePageCounts": basePages, "walletPageCounts": walletPages,
       "diceRollsBeforeMix": 50, "challengePositions": challenges,
@@ -5661,7 +5661,7 @@ final class AppFlowUITests: XCTestCase {
 
     let actualSummary: Any = summary.exists ? summary.label : NSNull()
     let receipt = try! JSONSerialization.data(withJSONObject: [
-      "schema": "seal.ios-wallet-start-connect-ui.v1",
+      "schema": "vault.ios-wallet-start-connect-ui.v1",
       "choice": systemKeychainWalletStartChoice,
       "walletStartSummary": actualSummary,
       "sharedResolvedHeight": NSNull(),

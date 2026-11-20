@@ -423,7 +423,7 @@ mod tests {
         fn new() -> Self {
             let mut nonce = [0; 16];
             getrandom::fill(&mut nonce).unwrap();
-            let root = std::env::temp_dir().join(format!("seal-removal-{}", hex::encode(nonce)));
+            let root = std::env::temp_dir().join(format!("vault-removal-{}", hex::encode(nonce)));
             let directory = root.join("vault");
             fs::create_dir_all(&directory).unwrap();
             fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();

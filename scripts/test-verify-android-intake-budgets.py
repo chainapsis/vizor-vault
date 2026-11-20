@@ -40,7 +40,7 @@ def evidence():
                     deliveredFrames=count,reviewNativeCalls=int(recovery),responseRetained=False,
                     frameRetained=False,cleanupFault=False),
             })
-    return dict(schema='seal.android-intake-budget.v1',syntheticCustodyOnly=True,
+    return dict(schema='vault.android-intake-budget.v1',syntheticCustodyOnly=True,
         decodedFramesInjected=True,requestSha256=V['INTAKE_REQUEST_SHA256'],
         expectedReviewSha256=V['INTAKE_REVIEW_SHA256'],
         decodedAsciiBoundary='direct-native-jni-length-guard',cases=cases)

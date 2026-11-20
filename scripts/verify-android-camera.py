@@ -295,7 +295,7 @@ def prepare_wrong_png(generated, output):
     decoded = json.loads(decoded_bytes)
     cases = decoded.get("cases")
     if (
-        decoded.get("schema") != "seal.receive-qr-decoded.v1"
+        decoded.get("schema") != "vault.receive-qr-decoded.v1"
         or decoded.get("syntheticOnly") is not True
         or not isinstance(cases, list)
         or not cases
@@ -652,7 +652,7 @@ def parse_camera_result(raw):
         "reviewOwnerAbsent",
         "nativeIdle",
     }
-    if not isinstance(value, dict) or set(value) != required or value["schema"] != "seal.android-camera-path.v2":
+    if not isinstance(value, dict) or set(value) != required or value["schema"] != "vault.android-camera-path.v2":
         raise RuntimeError("Camera result schema is not exact")
     if (
         value["syntheticOnly"] != [
@@ -714,7 +714,7 @@ def parse_camera_diagnostic(raw, required):
         expected_keys |= preview_keys
     if (
         set(value) != expected_keys
-        or value.get("schema") != "seal.android-camera-diagnostic.v2"
+        or value.get("schema") != "vault.android-camera-diagnostic.v2"
         or type(value.get("previewAvailable")) is not bool
         or type(value.get("decodedFragmentObserved")) is not bool
         or type(value.get("cameraClosed")) is not bool
@@ -941,7 +941,7 @@ def main():
             raise RuntimeError("Camera pose evidence changed during execution")
         verify_sources(source, head)
         report = {
-            "schema": "seal.android-camera-path-evidence.v1",
+            "schema": "vault.android-camera-path-evidence.v1",
             "status": "pass",
             "head": head,
             "sourceHashes": source,

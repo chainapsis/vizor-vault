@@ -17,7 +17,7 @@ SPEC = importlib.util.spec_from_file_location("ios_native_producer_lane", ROOT /
 base = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = base
 SPEC.loader.exec_module(base)
-REPORT_SCHEMA = "seal.ios-native-corpus-e2e.report.v1"
+REPORT_SCHEMA = "vault.ios-native-corpus-e2e.report.v1"
 TEST_ID = base.CORPUS_TEST_ID
 EXTRA_SOURCES = (
     "fixtures/native-producer-roundtrip", "scripts/ios_native_corpus.py",
@@ -47,7 +47,7 @@ def require_unchanged(head, sources, fixtures, phase):
 
 def collect_packaged(app: Path, network: str) -> tuple[dict, dict, bytes]:
     cases = corpus.select_cases(network)
-    parent = app / "seal-app-e2e/native-producer"
+    parent = app / "vault-app-e2e/native-producer"
     if parent.is_symlink() or not parent.is_dir() or {p.name for p in parent.iterdir()} != {case.identifier for case in cases}:
         raise RuntimeError("Packaged native corpus has missing, extra or opposite-network cases")
     reviews, packaged = {}, {}
@@ -75,7 +75,7 @@ def collect_packaged(app: Path, network: str) -> tuple[dict, dict, bytes]:
             "requestFrameCount": len(frames),
         }
     descriptor = corpus.lane_descriptor(network, reviews)
-    if corpus.read_file(app / "seal-app-e2e/native-producer-cases.json", 96 * 1024) != descriptor:
+    if corpus.read_file(app / "vault-app-e2e/native-producer-cases.json", 96 * 1024) != descriptor:
         raise RuntimeError("Packaged corpus UI descriptor differs from the exact public-fixture network cases")
     return packaged, reviews, descriptor
 

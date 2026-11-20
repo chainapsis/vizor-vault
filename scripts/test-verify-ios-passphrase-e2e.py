@@ -82,7 +82,7 @@ class IOSPassphraseVerifierTests(unittest.TestCase):
         rows = [(phase, count + 1, ["allow", *sources], status, kind)
                 for phase, count, sources, status, kind in rows]
         return {
-            "schema": "seal.ios-passphrase-app-e2e.v1",
+            "schema": "vault.ios-passphrase-app-e2e.v1",
             "syntheticCustodyOnly": True,
             "systemAuthenticationExercised": False,
             "phases": [{
@@ -111,7 +111,7 @@ class IOSPassphraseVerifierTests(unittest.TestCase):
     def test_packaged_hidden_fixture_requires_exact_manifest_review_and_frames(self):
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory)
-            root = bundle / "seal-app-e2e/passphrase-hidden"
+            root = bundle / "vault-app-e2e/passphrase-hidden"
             root.mkdir(parents=True)
             sources = {
                 "manifest.json": MODULE["HIDDEN_PRODUCER"] / "manifest.json",
@@ -214,7 +214,7 @@ class IOSPassphraseVerifierTests(unittest.TestCase):
 
     def test_public_receipt_requires_the_actual_bounded_frame_count(self):
         value = {
-            "schema": "seal.ios-passphrase-ui.v1",
+            "schema": "vault.ios-passphrase-ui.v1",
             "syntheticOnly": True,
             "systemAuthenticationExercised": False,
             "passphraseFixture": "public fixture",
@@ -239,7 +239,7 @@ class IOSPassphraseVerifierTests(unittest.TestCase):
 
     def test_hidden_signing_requires_two_keyless_reviews_and_one_fresh_sign_read(self):
         value = {
-            "schema": "seal.ios-passphrase-signing-app-e2e.v1",
+            "schema": "vault.ios-passphrase-signing-app-e2e.v1",
             "protectedReads": 5,
             "passphraseNativeReviews": [
                 {"status": 0, "reviewJsonBytes": 2048, "bindingPresent": True},
@@ -278,7 +278,7 @@ class IOSPassphraseVerifierTests(unittest.TestCase):
 
     def test_hidden_signing_rejects_response_without_exact_fresh_read(self):
         value = {
-            "schema": "seal.ios-passphrase-signing-app-e2e.v1",
+            "schema": "vault.ios-passphrase-signing-app-e2e.v1",
             "protectedReads": 5,
             "passphraseReviewCheckpoints": [
                 {"authenticationPresented": 3, "authenticationResolved": 3,

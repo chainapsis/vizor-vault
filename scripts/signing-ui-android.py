@@ -333,7 +333,7 @@ def apk_fixture_index(app_apk: Path) -> dict[str, dict]:
             raise AdapterError("shared signing-round fixture manifest is invalid JSON") from error
         if (not isinstance(index, dict)
                 or set(index) != {"schema", "network", "cases", "files", "urTypes"}
-                or index["schema"] != "seal.signing-round-app-e2e-fixtures.v1"
+                or index["schema"] != "vault.signing-round-app-e2e-fixtures.v1"
                 or index["network"] != "testnet"):
             raise AdapterError("shared signing-round fixture manifest identity changed")
         ur_types = index["urTypes"]
@@ -448,7 +448,7 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
         raise AdapterError("installed app APK request-frame fixture is invalid") from error
     if (not isinstance(frame_manifest, dict)
             or set(frame_manifest) != {"schema", "message", "urType", "fragmentDataBytes", "frames"}
-            or frame_manifest["schema"] != "seal.signing-round-app-e2e-frames.v1"
+            or frame_manifest["schema"] != "vault.signing-round-app-e2e-frames.v1"
             or frame_manifest["message"] != "SigningRoundRequest"
             or frame_manifest["urType"] != ur_types["roundRequest"]
             or type(frame_manifest["fragmentDataBytes"]) is not int
@@ -680,7 +680,7 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
     }
     profile = PROFILES[invocation] or "all"
     voting = invocation.startswith("voting-")
-    if (set(value) != fields or value.get("schema") != "seal.android-signing-round-app-e2e.v2"
+    if (set(value) != fields or value.get("schema") != "vault.android-signing-round-app-e2e.v2"
             or value.get("syntheticOnly") != SIGNING_SYNTHETIC_ONLY
             or value.get("network") != "testnet" or value.get("profile") != profile
             or any(value.get(key) is not None

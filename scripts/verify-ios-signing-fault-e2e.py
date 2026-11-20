@@ -161,7 +161,7 @@ def reject_sensitive(value):
 def verify_case_evidence(document, case, run_id=None):
     if set(document) != {"schema", "syntheticCustodyOnly", "osInvalidationCoverage", "runId", "nonce", "case"}:
         raise RuntimeError("Invalid signing-fault envelope keys")
-    if (document["schema"] != "seal.ios-signing-faults.v1"
+    if (document["schema"] != "vault.ios-signing-faults.v1"
             or document["syntheticCustodyOnly"] is not True
             or document["osInvalidationCoverage"] != "unavailable"
             or not is_hex64(document["runId"]) or not is_hex64(document["nonce"])
@@ -314,7 +314,7 @@ def write_failure(output, execution_error, restoration_error, restoration_attemp
                   resource_manifest_sha256=None, resource_manifest_post_sha256=None,
                   partial_evidence_error=None):
     failure = {
-        "schema": "seal.ios-signing-fault-failure.v1",
+        "schema": "vault.ios-signing-fault-failure.v1",
         "executionFailure": None if execution_error is None else
             f"{type(execution_error).__name__}: {execution_error}",
         "restorationFailure": None if restoration_error is None else
@@ -473,7 +473,7 @@ def verify_producer_linkage(
                     < consumer.index(signing_assignment) < consumer.index(legacy_fallback))):
         raise RuntimeError("Signing-fault camera input is not linked ahead of legacy fallback")
     input_markers = (
-        'subdirectory: "seal-app-e2e/intake-faults/valid-current-request"',
+        'subdirectory: "vault-app-e2e/intake-faults/valid-current-request"',
         "info.st_size == 8265 && info.st_size <= 96 * 1024",
         f'digest == "{VALID_FRAMES_SHA256}"',
         "frames.count == 5 && frames.allSatisfy",
@@ -644,7 +644,7 @@ def capture_partial_case_evidence(simulator, output, requested_cases=CASE_ORDER)
     destination.mkdir(mode=0o700)
     cases = []
     for case in requested_cases:
-        name = f"seal-ios-signing-fault-{case}.json"
+        name = f"vault-ios-signing-fault-{case}.json"
         source = data / "Documents" / name
         try:
             payload = regular_bytes(source, 128 * 1024)
@@ -658,7 +658,7 @@ def capture_partial_case_evidence(simulator, output, requested_cases=CASE_ORDER)
         cases.append({"id": case, "file": name, "bytes": len(payload),
                       "sha256": sha256(payload)})
     index = {
-        "schema": "seal.ios-signing-fault-partial-evidence.v1",
+        "schema": "vault.ios-signing-fault-partial-evidence.v1",
         "accepted": False,
         "bundleIdentifier": PACKAGE,
         "requestedCases": list(requested_cases),
@@ -847,7 +847,7 @@ def main():
     if build.exists() or build.is_symlink():
         raise RuntimeError("Signing-fault build output must be fresh")
     base = build_command(args.simulator, build, fixture_root)
-    with tempfile.TemporaryDirectory(prefix="seal-ios-signing-preserve-") as temp_name:
+    with tempfile.TemporaryDirectory(prefix="vault-ios-signing-preserve-") as temp_name:
         temp = Path(temp_name)
         state = None
         execution_error = None
@@ -911,13 +911,13 @@ def main():
             if data is None: raise RuntimeError("Missing signing-fault app data container")
             cases = []
             for case in selected_cases:
-                source = data / "Documents" / f"seal-ios-signing-fault-{case}.json"
+                source = data / "Documents" / f"vault-ios-signing-fault-{case}.json"
                 document = json.loads(regular_bytes(source))
                 cases.append(verify_case_evidence(document, case, run_id))
                 shutil.copy2(source, output / f"{case}.json")
             if [item["id"] for item in cases] != list(selected_cases):
                 raise RuntimeError("Verified case count or scope changed")
-            report = {"schema": "seal.ios-signing-fault-e2e.report.v1", "sourceRevision": args.source_revision,
+            report = {"schema": "vault.ios-signing-fault-e2e.report.v1", "sourceRevision": args.source_revision,
                       "sourceTree": args.source_tree, "fixtureManifestSha256": sha256(manifest),
                       "resourceManifestSha256": resource_manifest_sha256,
                       "resourceKey": args.resource_key, "resource": resource_record,

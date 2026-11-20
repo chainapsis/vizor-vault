@@ -28,8 +28,8 @@ TEST_ID = "AppFlowUITests/testNativeProducerSigningProfiles()"
 CORPUS_TEST_ID = "AppFlowUITests/testNativeCorpusSigningProfiles()"
 IMMEDIATE_TEST_ID = "AppFlowUITests/testNativeImmediateSigningProfiles()"
 TEST_SELECTOR = "RunnerAppUITests/" + TEST_ID.removesuffix("()")
-REPORT_SCHEMA = "seal.ios-native-producer-e2e.report.v1"
-UI_SCHEMA = "seal.ios-native-producer-ui.v1"
+REPORT_SCHEMA = "vault.ios-native-producer-e2e.report.v1"
+UI_SCHEMA = "vault.ios-native-producer-ui.v1"
 EXPECTED_ACTIONS = [
     "restored-public-vault", "account-consent", "account-viewing-ready",
     "account-qr-visible", "account-hidden-home", "request-scanned",
@@ -314,14 +314,14 @@ def verify_native_evidence(value: object, profile: str, packaged: dict,
         "schema", "syntheticCustodyOnly", "network", "profile", "fixture", "events",
         "snapshots", "pairing", "review", "response", "authentication", "execution",
     }, "evidence")
-    if evidence["schema"] != "seal.ios-native-producer-app-e2e.v1" or \
+    if evidence["schema"] != "vault.ios-native-producer-app-e2e.v1" or \
             evidence["syntheticCustodyOnly"] is not True or evidence["network"] != expected_network or \
             evidence["profile"] != profile:
         raise RuntimeError("Native-producer evidence has the wrong profile or network")
     execution = _exact(evidence["execution"], {
         "schema", "runId", "runtimeNonce", "dataContainer", "directoryDevice", "directoryInode", "anchorSha256",
     }, "execution")
-    if execution["schema"] != "seal.ios-native-producer-execution.v1" or not _hex64(execution["runId"]) or not _hex64(execution["runtimeNonce"]) or \
+    if execution["schema"] != "vault.ios-native-producer-execution.v1" or not _hex64(execution["runId"]) or not _hex64(execution["runtimeNonce"]) or \
             not _hex64(execution["anchorSha256"]) or not isinstance(execution["dataContainer"], str) or \
             not Path(execution["dataContainer"]).is_absolute() or any(
                 not isinstance(execution[key], str) or re.fullmatch(r"[0-9]{1,20}", execution[key]) is None
@@ -563,7 +563,7 @@ def collect_attachment_rows(result: Path, *, test_id: str = TEST_ID) -> tuple[Pa
 
 
 def ui_receipt_row(rows: list[dict], profile: str) -> dict:
-    pattern = re.compile(rf"^seal-ios-native-producer-ui-{re.escape(profile)}_0_[A-Fa-f0-9-]{{36}}\.json$")
+    pattern = re.compile(rf"^vault-ios-native-producer-ui-{re.escape(profile)}_0_[A-Fa-f0-9-]{{36}}\.json$")
     selected = [row for row in rows if pattern.fullmatch(row.get("suggestedHumanReadableName", ""))]
     if len(selected) != 1 or selected[0].get("isAssociatedWithFailure") is not False:
         raise RuntimeError(f"Missing, duplicated, or failed {profile} UI receipt")
@@ -631,17 +631,17 @@ def execution_container(data: Path, run_id: str, runtime_nonce: str, profiles) -
     if not _hex64(run_id) or not _hex64(runtime_nonce) or not data.is_dir() or data.is_symlink():
         raise RuntimeError("Invalid native-producer execution container")
     attributes = data.stat()
-    anchor = {"schema": "seal.ios-native-producer-execution.v1", "runId": run_id, "runtimeNonce": runtime_nonce,
+    anchor = {"schema": "vault.ios-native-producer-execution.v1", "runId": run_id, "runtimeNonce": runtime_nonce,
               "dataContainer": str(data.resolve()), "directoryDevice": str(attributes.st_dev),
               "directoryInode": str(attributes.st_ino)}
     documents = data / "Documents"
-    marker = documents / f"seal-ios-native-producer-{run_id}-execution.json"
+    marker = documents / f"vault-ios-native-producer-{run_id}-execution.json"
     encoded = regular_file_bytes(marker, 4096)
     if json.loads(encoded) != anchor:
         raise RuntimeError("Native-producer execution container changed after the first app launch")
     expected = {**anchor, "anchorSha256": hashlib.sha256(encoded).hexdigest()}
     for profile in profiles:
-        evidence = strict_json(documents / f"seal-ios-native-producer-{profile}.json", 512 * 1024)
+        evidence = strict_json(documents / f"vault-ios-native-producer-{profile}.json", 512 * 1024)
         if evidence.get("profile") != profile or evidence.get("execution") != expected:
             raise RuntimeError("Native-producer execution container changed between profiles")
     return expected
@@ -669,12 +669,12 @@ def acknowledge_prelaunch(process, artifact: dict, simulator: str, current: Path
             raise RuntimeError("XCTest exited before its native-producer prelaunch barrier")
         runner_data = Path(command([
             "xcrun", "simctl", "get_app_container", simulator, RUNNER_PACKAGE, "data"], timeout=10))
-        ready_path = runner_data / "Documents" / f"seal-native-producer-{run_id}-ready.json"
+        ready_path = runner_data / "Documents" / f"vault-native-producer-{run_id}-ready.json"
         if ready_path.exists() or ready_path.is_symlink():
             ready_bytes = regular_file_bytes(ready_path, 4096)
             ready = json.loads(ready_bytes)
             runner_anchor = container_identity(runner_data)
-            if ready != {"schema": "seal.ios-native-producer-ready.v1", "runId": run_id,
+            if ready != {"schema": "vault.ios-native-producer-ready.v1", "runId": run_id,
                          "runnerDataContainer": runner_anchor["path"],
                          "directoryDevice": runner_anchor["device"], "directoryInode": runner_anchor["inode"]}:
                 raise RuntimeError("Invalid native-producer prelaunch ready identity")
@@ -686,7 +686,7 @@ def acknowledge_prelaunch(process, artifact: dict, simulator: str, current: Path
                                       installed_runner=installed_runner)
             data = Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
             anchors = {"app": container_identity(data), "runner": runner_anchor}
-            for stale in (data / "Documents").glob("seal-ios-native-producer-*"):
+            for stale in (data / "Documents").glob("vault-ios-native-producer-*"):
                 regular_file_bytes(stale, 512 * 1024)
                 stale.unlink()
             require_containers(anchors)
@@ -699,12 +699,12 @@ def acknowledge_prelaunch(process, artifact: dict, simulator: str, current: Path
             # Persist the pre-app-launch baseline before the atomic acknowledgement.
             (current / "prelaunch-ready.json").write_bytes(ready_bytes)
             (current / "deployment-anchor.json").write_text(json.dumps(anchors, sort_keys=True) + "\n")
-            ack = runner_data / "Documents" / f"seal-native-producer-{run_id}-ack.json"
+            ack = runner_data / "Documents" / f"vault-native-producer-{run_id}-ack.json"
             pending = ack.with_suffix(".json.pending")
             if ack.exists() or ack.is_symlink():
                 raise RuntimeError("Native-producer prelaunch acknowledgement already exists")
             with pending.open("xb") as stream:
-                stream.write(json.dumps({"schema": "seal.ios-native-producer-ack.v1", "runId": run_id}).encode())
+                stream.write(json.dumps({"schema": "vault.ios-native-producer-ack.v1", "runId": run_id}).encode())
             pending.replace(ack)
             return anchors
         time.sleep(0.1)
@@ -724,11 +724,11 @@ def await_execution_anchor(process, artifact: dict, simulator: str, current: Pat
         # native marker and the current managed-launch container are verified.
         data = Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"], timeout=10))
         documents = data / "Documents"
-        ready = documents / f"seal-ios-native-producer-{artifact['runId']}-runtime-ready.json"
+        ready = documents / f"vault-ios-native-producer-{artifact['runId']}-runtime-ready.json"
         if ready.exists() or ready.is_symlink():
             ready_bytes = regular_file_bytes(ready, 4096)
             execution = execution_container(data, artifact["runId"], artifact["runtimeNonce"], ())
-            if json.loads(ready_bytes) != {"schema": "seal.ios-native-producer-runtime-ready.v1", "execution": execution}:
+            if json.loads(ready_bytes) != {"schema": "vault.ios-native-producer-runtime-ready.v1", "execution": execution}:
                 raise RuntimeError("Invalid fresh native-producer runtime ready marker")
             anchors = {"app": container_identity(data), "runner": prelaunch["runner"]}
             installed = Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "app"]))
@@ -744,11 +744,11 @@ def await_execution_anchor(process, artifact: dict, simulator: str, current: Pat
             if execution_container(data, artifact["runId"], artifact["runtimeNonce"], ()) != execution or \
                     regular_file_bytes(ready, 4096) != ready_bytes:
                 raise RuntimeError("Native-producer runtime marker changed before acknowledgement")
-            ack = documents / f"seal-ios-native-producer-{artifact['runId']}-runtime-ack.json"
+            ack = documents / f"vault-ios-native-producer-{artifact['runId']}-runtime-ack.json"
             if ack.exists() or ack.is_symlink():
                 raise RuntimeError("Native-producer runtime acknowledgement already exists")
-            retained = {ready.name, f"seal-ios-native-producer-{artifact['runId']}-execution.json"}
-            for stale in documents.glob("seal-ios-native-producer-*"):
+            retained = {ready.name, f"vault-ios-native-producer-{artifact['runId']}-execution.json"}
+            for stale in documents.glob("vault-ios-native-producer-*"):
                 if stale.name not in retained:
                     regular_file_bytes(stale, 512 * 1024)
                     stale.unlink()
@@ -760,7 +760,7 @@ def await_execution_anchor(process, artifact: dict, simulator: str, current: Pat
             }, sort_keys=True) + "\n")
             (current / "runtime-ready.json").write_bytes(ready_bytes)
             with ack.with_suffix(".json.pending").open("xb") as stream:
-                stream.write(json.dumps({"schema": "seal.ios-native-producer-runtime-ack.v1", "runId": artifact["runId"],
+                stream.write(json.dumps({"schema": "vault.ios-native-producer-runtime-ack.v1", "runId": artifact["runId"],
                                          "runtimeNonce": artifact["runtimeNonce"], "anchorSha256": execution["anchorSha256"]}).encode())
             ack.with_suffix(".json.pending").replace(ack)
             return anchors
@@ -843,7 +843,7 @@ def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), 
     data = deploy_artifacts(app, runner, test_run, simulator, expected_app,
                             expected_runner, expected_test_run)
     documents = data / "Documents"
-    for stale in documents.glob("seal-ios-native-producer-*"):
+    for stale in documents.glob("vault-ios-native-producer-*"):
         if stale.is_file() and not stale.is_symlink():
             stale.unlink()
         else:
@@ -890,7 +890,7 @@ def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), 
             verify_pairing_transport(profile, account_decoded, corpus_case=case)
         else:
             corpus_provider.verify_pairing(case, account_decoded)
-        response_source = documents / f"seal-ios-native-producer-{profile}-response.cbor"
+        response_source = documents / f"vault-ios-native-producer-{profile}-response.cbor"
         response = profile_output / "response.cbor"
         response.write_bytes(regular_file_bytes(response_source, 192 * 1024))
         qr = profile_output / "canonical-response-qr"
@@ -931,7 +931,7 @@ def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), 
             proof_finalization = corpus_provider.verify_response_frames(
                 case, response_decoded, response, profile_output)
 
-        evidence_source = documents / f"seal-ios-native-producer-{profile}.json"
+        evidence_source = documents / f"vault-ios-native-producer-{profile}.json"
         evidence_path = profile_output / "native-evidence.json"
         evidence_bytes = regular_file_bytes(evidence_source, 512 * 1024)
         evidence_path.write_bytes(evidence_bytes)

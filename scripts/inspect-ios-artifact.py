@@ -711,7 +711,7 @@ def collect_signed_evidence(bundle: Path, expectations: SignedExpectations) -> d
             "Signed bundle is missing a regular root embedded provisioning profile")
     profile = plistlib.loads(command(["security", "cms", "-D", "-i", str(profile_path)], binary=True))
     require(isinstance(profile, dict), "Decoded provisioning profile is not a dictionary")
-    with tempfile.TemporaryDirectory(prefix="seal-ios-signature-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="vault-ios-signature-") as temporary:
         temporary_path = Path(temporary)
         root_signature = _collect_codesign_evidence(bundle, temporary_path, "runner", deep=True)
         framework_signatures = {
@@ -747,7 +747,7 @@ def _collect_snapshot_report(bundle: Path, signed_expectations: SignedExpectatio
         signed_expectations.bundle_identifier if signed_expectations else PRODUCTION_BUNDLE_IDENTIFIER,
     )
     require(not list(bundle.rglob("*vault_mobile*")), "Rust must link into one image")
-    require(not (bundle / "seal-app-e2e").exists(), "Release must exclude app test fixtures")
+    require(not (bundle / "vault-app-e2e").exists(), "Release must exclude app test fixtures")
 
     expected_symbols = ("_vault_mobile_call", "_vault_mobile_free", "_vault_phrase_reveal_begin", "_vault_custody_reveal_phrase")
     images = macho_images(bundle)
@@ -809,7 +809,7 @@ def _collect_snapshot_report(bundle: Path, signed_expectations: SignedExpectatio
         ]
 
     return {
-        "schema": "seal.ios-artifact-inspection.v3" if signed_expectations else "seal.ios-artifact-inspection.v2",
+        "schema": "vault.ios-artifact-inspection.v3" if signed_expectations else "vault.ios-artifact-inspection.v2",
         "status": "pass",
         "inspectionId": str(uuid.uuid4()),
         "inspectedAtUtc": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -853,7 +853,7 @@ def create_stable_bundle_snapshot(
 
 def collect_report(bundle: Path, signed_expectations: SignedExpectations | None = None) -> dict:
     original_bundle = bundle
-    with tempfile.TemporaryDirectory(prefix="seal-ios-artifact-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="vault-ios-artifact-") as temporary:
         snapshot = Path(temporary) / "Runner.app"
         original_before, original_after_copy, snapshot_before = create_stable_bundle_snapshot(
             original_bundle,

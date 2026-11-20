@@ -98,7 +98,7 @@ def verify_source_boundary() -> None:
         if token not in gradle:
             raise RuntimeError("Dedicated creation instrumentation selection is incomplete")
     for token in (
-        "seal.android-creation-mode.phase.v2", "nativeProductionCreate",
+        "vault.android-creation-mode.phase.v2", "nativeProductionCreate",
         "creationModeEvidence", "verifyRotatedAddressOwnership",
     ):
         if token not in runner:
@@ -141,7 +141,7 @@ def verify_receive_address_asset(apk: Path) -> bytes:
     decoded = json.loads(encoded)
     source = json.loads((ROOT / "fixtures/native-vault/receive-addresses.json").read_text())
     if set(decoded) != {"schema", "syntheticOnly", "decoder", "cases"} or \
-            decoded["schema"] != "seal.receive-qr-decoded.v1" or decoded["syntheticOnly"] is not True or \
+            decoded["schema"] != "vault.receive-qr-decoded.v1" or decoded["syntheticOnly"] is not True or \
             decoded["decoder"] != "macOS Vision QR software raster" or decoded["cases"] != source["cases"]:
         raise RuntimeError("Installed receive-address inputs differ from the independent public vectors")
     rotated = [case for case in decoded["cases"] if case.get("name") == "rotated_external"]
@@ -196,7 +196,7 @@ def parse_phase(raw: str, phase: str) -> dict:
         "pid", "qrFrames", "creationModeLaunch", "nativePublicDraftRestore",
         "nativeProductionCreate", "storeCommit",
     )
-    if set(value) != required or value["schema"] != "seal.android-creation-mode.phase.v2" or \
+    if set(value) != required or value["schema"] != "vault.android-creation-mode.phase.v2" or \
             value["phase"] != phase or value["syntheticOnly"] is not True or \
             any(type(value[field]) is not int for field in integer_fields) or \
             type(value["filesPresent"]) is not bool or type(value["rotatedAddressOwnership"]) is not bool or \
@@ -404,7 +404,7 @@ def main() -> None:
     verify_sources(source, head)
 
     report = {
-        "schema": "seal.android-creation-mode-acceptance.v1",
+        "schema": "vault.android-creation-mode-acceptance.v1",
         "status": "pass",
         "head": head,
         "sourceHashes": source,

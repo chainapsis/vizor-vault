@@ -298,7 +298,7 @@ def lane_descriptor(network: str, reviews: dict[str, dict], root: Path = CORPUS_
     if not isinstance(reviews, dict) or set(reviews) != {case.identifier for case in cases}:
         raise RuntimeError("Corpus UI descriptor has missing, extra or opposite-network cases")
     value = {
-        "schema": "seal.ios-native-corpus-ui.v1", "network": network, "indexSha256": INDEX_SHA256,
+        "schema": "vault.ios-native-corpus-ui.v1", "network": network, "indexSha256": INDEX_SHA256,
         "cases": [{"profile": case.identifier, "network": network,
                    "manifestSha256": case.manifest_sha256, "review": case.verify_review(reviews[case.identifier])}
                   for case in cases],

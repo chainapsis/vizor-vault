@@ -32,7 +32,7 @@ fn main() -> Result<()> {
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
-            "schema": "seal.native-producer-corpus-verification.v1",
+            "schema": "vault.native-producer-corpus-verification.v1",
             "cases": results,
         }))?
     );

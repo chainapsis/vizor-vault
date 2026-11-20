@@ -98,7 +98,7 @@ def write_profile_test_manifest(base_test_run: Path, profile: str) -> Path:
 
 def capture_current_ios_response(simulator: str, destination: Path):
     data = Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
-    source = data / "Documents/seal-app-e2e-signed-response.cbor"
+    source = data / "Documents/vault-app-e2e-signed-response.cbor"
     descriptor = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(descriptor, "rb") as stream:
         info = os.fstat(stream.fileno())
@@ -267,7 +267,7 @@ class ExpandedOneAppRun:
                        f"{self.platform}-{self.profile}" / f"run-{namespace}").absolute()
         self.output.mkdir(parents=True, exist_ok=False)
         self.report = {
-            "schema": "seal.expanded-one-app-e2e.v1",
+            "schema": "vault.expanded-one-app-e2e.v1",
             "status": "incomplete",
             "syntheticOnly": True,
             "platform": self.platform,
@@ -440,7 +440,7 @@ class ExpandedOneAppRun:
         expected_app = tree_identity(app)
         expected_runner = tree_identity(runner)
         test_run_hash = digest(test_run)
-        fixture_path = app / "seal-app-e2e" / self.definition["ios_request_name"]
+        fixture_path = app / "vault-app-e2e" / self.definition["ios_request_name"]
         if digest(fixture_path) != digest(self.fixture / "request-frames.json"):
             raise RuntimeError("Packaged iOS request fixture differs from pinned source")
         command(["xcrun", "simctl", "install", simulator, app], timeout=180)
@@ -449,7 +449,7 @@ class ExpandedOneAppRun:
         if installed_hashes != expected_app:
             raise RuntimeError("Installed iOS app differs from the selected build")
         data = Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
-        response_source = data / "Documents/seal-app-e2e-signed-response.cbor"
+        response_source = data / "Documents/vault-app-e2e-signed-response.cbor"
         response_source.unlink(missing_ok=True)
         result = self.output / "ExpandedApp.xcresult"
         with (self.output / "test.log").open("w") as log:

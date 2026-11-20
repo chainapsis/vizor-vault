@@ -183,7 +183,7 @@ class Run:
         self.android_sdk, _, self.aapt, _ = inspection["find_build_tools"]()
         self.adb = self.android_sdk / "platform-tools/adb"
         self.adb_target = [self.adb, "-s", self.signer]
-        self.android_exchange = f"files/seal-two-app/{self.namespace}"
+        self.android_exchange = f"files/vault-two-app/{self.namespace}"
         self.report = {
             "schema": "vizor.two-app-multiple-recipient-e2e.v1",
             "status": "incomplete",
@@ -303,7 +303,7 @@ class Run:
             raise RuntimeError("Handoff schema/namespace differs from this run")
 
     def signer_result(self, value):
-        self.envelope(value, "seal.two-app.signer-result.v1")
+        self.envelope(value, "vault.two-app.signer-result.v1")
         if (
             type(value.get("protectedReads")) is not int
             or value["protectedReads"] != 2

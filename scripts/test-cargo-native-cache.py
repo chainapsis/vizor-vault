@@ -375,7 +375,7 @@ class NativeCacheTests(unittest.TestCase):
             for key, path in manifests.items():
                 if key != "root":
                     path.parent.mkdir(parents=True)
-                    path.write_text(f'[package]\nname="seal-{key}"\nversion="0.1.0"\n')
+                    path.write_text(f'[package]\nname="vault-{key}"\nversion="0.1.0"\n')
             metadata = {
                 "workspace_members": ["root", "core", "protocol"],
                 "packages": [

@@ -110,7 +110,7 @@ internal class TwoAppSigningContract private constructor(
         ): TwoAppSigningContract {
             require(namespacePattern.matches(namespace)) { "invalid_namespace" }
             requirePrivateDirectory(filesDirectory)
-            val parent = filesDirectory.resolve("seal-two-app")
+            val parent = filesDirectory.resolve("vault-two-app")
             createPrivateDirectory(parent)
             val root = parent.resolve(namespace)
             createPrivateDirectory(root)
@@ -338,7 +338,7 @@ internal class TwoAppSigningContract private constructor(
         atomicJson(
             "response-captures.json",
             JSONObject()
-                .put("schema", "seal.two-app.independent-response-captures.v1")
+                .put("schema", "vault.two-app.independent-response-captures.v1")
                 .put("syntheticOnly", true)
                 .put("namespace", namespace)
                 .put("profile", profile.wireId)
@@ -388,7 +388,7 @@ internal class TwoAppSigningContract private constructor(
         ) { "invalid_result_state" }
         require((nativeResponseBytes == null) == (nativeResponseSha256 == null)) { "incomplete_native_response" }
         val value = JSONObject()
-            .put("schema", "seal.two-app.signer-result.v1")
+            .put("schema", "vault.two-app.signer-result.v1")
             .put("syntheticOnly", true)
             .put("namespace", namespace)
             .put("state", state)

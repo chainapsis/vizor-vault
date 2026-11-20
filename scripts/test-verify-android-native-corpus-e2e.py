@@ -80,7 +80,7 @@ def fixture() -> tuple[dict, bytes, bytes]:
     visibility = MODULE.expected_visibility(facts)
     visibility["expectedReviewSha256"] = hashlib.sha256(expected).hexdigest()
     evidence = {
-        "schema": "seal.android-native-corpus-spend-e2e.v1",
+        "schema": "vault.android-native-corpus-spend-e2e.v1",
         "case": "mainnet-self-payment",
         "network": "mainnet",
         "syntheticOnly": ["vault custody", "authentication", "decoded camera frames"],
@@ -219,7 +219,7 @@ class AndroidNativeCorpusEvidenceTest(unittest.TestCase):
     def test_requires_stable_installed_artifact_identity(self):
         sha = "ab" * 32
         receipt = {
-            "schema": "seal.android-native-corpus-install.v1",
+            "schema": "vault.android-native-corpus-install.v1",
             "network": "mainnet",
             "sourceHead": "cd" * 20,
             "app": {

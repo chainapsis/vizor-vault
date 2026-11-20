@@ -85,7 +85,7 @@ def verify_evidence(value, manifest=None):
         "expectedReviewSha256", "decodedAsciiBoundary", "cases",
     }:
         raise RuntimeError("Intake evidence shape changed")
-    for k, expected in {"schema":"seal.android-intake-budget.v1", "syntheticCustodyOnly":True,
+    for k, expected in {"schema":"vault.android-intake-budget.v1", "syntheticCustodyOnly":True,
         "decodedFramesInjected":True, "requestSha256":INTAKE_REQUEST_SHA256,
         "expectedReviewSha256":INTAKE_REVIEW_SHA256,
         "decodedAsciiBoundary":"direct-native-jni-length-guard"}.items():
@@ -173,7 +173,7 @@ def main():
 
     source = source_identity()
     head = run(["git", "rev-parse", "HEAD"]).strip()
-    with tempfile.TemporaryDirectory(prefix="seal-intake-budgets-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="vault-intake-budgets-") as temporary:
         reference = Path(temporary) / "fixtures"
         run([
             "cargo", "run", "--locked", "-p", "vault-test-host", "--",
@@ -249,7 +249,7 @@ def main():
     verify_sources(source, head)
     (output / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
     report = {
-        "schema": "seal.android-intake-budget-run.v1", "status": "pass",
+        "schema": "vault.android-intake-budget-run.v1", "status": "pass",
         "head": head, "sourceHashes": source, "freshBuild": True,
         "emulator": {"serial": args.serial, "avd": args.avd, "airplaneMode": True},
         "apks": installed, "fixtureManifestSha256": fixture_manifest_sha256,

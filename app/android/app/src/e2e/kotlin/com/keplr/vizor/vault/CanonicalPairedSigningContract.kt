@@ -79,7 +79,7 @@ internal class CanonicalPairedSigningContract private constructor(
             validateSource(source)
             validateLinkedSelection(linkedCase, profile, source.network)
             requirePrivateDirectory(filesDirectory)
-            val parent = filesDirectory.resolve("seal-canonical-paired")
+            val parent = filesDirectory.resolve("vault-canonical-paired")
             createPrivateDirectory(parent)
             val root = parent.resolve(namespace)
             createPrivateDirectory(root)
@@ -197,7 +197,7 @@ internal class CanonicalPairedSigningContract private constructor(
         require(exists("linked-run.json") == (linkedCase != null)) { "missing_or_unexpected_linked_case" }
         if (linkedCase == null) return
         val marker = stableJson("linked-run.json", 0)
-        requireLinkedHeader(marker, "seal.canonical-paired-android-linked-run.v1", setOf("case", "signedPhases"))
+        requireLinkedHeader(marker, "vault.canonical-paired-android-linked-run.v1", setOf("case", "signedPhases"))
         require(marker.get("case") == linkedCase) { "conflicting_linked_case" }
         val phases = marker.get("signedPhases") as? JSONArray ?: error("invalid_linked_phases")
         require(List(phases.length()) { phases.get(it) } == linkedPhases(linkedCase)) { "invalid_linked_phases" }
@@ -220,7 +220,7 @@ internal class CanonicalPairedSigningContract private constructor(
         val child = CanonicalPairedSigningContract(namespace, source, directory, profile, case, index)
         child.linkedRunId = checkNotNull(linkedRunId)
         val value = child.stableJson("linked-phase-open.json", 0)
-        child.requireLinkedHeader(value, "seal.canonical-paired-android-linked-phase.v1", setOf(
+        child.requireLinkedHeader(value, "vault.canonical-paired-android-linked-phase.v1", setOf(
             "case", "phase", "phaseIndex", "priorPhaseCompleteSha256", "pairingSha256",
             "ownerRequestId", "requestSha256", "nativeExportReceiptSha256",
         ))
@@ -261,7 +261,7 @@ internal class CanonicalPairedSigningContract private constructor(
         require(linkedPhaseIndex == null && activeLinkedPhase == null && completedLinkedPhases.size == phases.size) {
             "incomplete_linked_exchange"
         }
-        atomicJson("complete.json", sourceJson("seal.canonical-paired-android-linked-complete.v1")
+        atomicJson("complete.json", sourceJson("vault.canonical-paired-android-linked-complete.v1")
             .put("runId", checkNotNull(linkedRunId)).put("case", linkedCase)
             .put("signedPhases", JSONArray(phases)).put("phaseCompleteReceiptSha256", JSONArray(completedLinkedPhases)))
         return sha256(stableRead("complete.json", MAX_CONTROL_BYTES, 0))
@@ -287,7 +287,7 @@ internal class CanonicalPairedSigningContract private constructor(
         atomicBytes("pairing.cbor", bytes, replace = false)
         return atomicJson(
             "pairing-ready.json",
-            sourceJson("seal.canonical-paired-android-pairing-ready.v1")
+            sourceJson("vault.canonical-paired-android-pairing-ready.v1")
                 .put("pairingSha256", sha256(bytes))
                 .put("pairingBytes", bytes.size),
         )
@@ -307,7 +307,7 @@ internal class CanonicalPairedSigningContract private constructor(
             "accountTransportReceiptSha256",
             "captureReceiptSha256",
         )) { "invalid_pairing_consumed_fields" }
-        validateSourceJson(value, "seal.canonical-paired-android-pairing-consumed.v1")
+        validateSourceJson(value, "vault.canonical-paired-android-pairing-consumed.v1")
         require(value.getString("pairingSha256") == pairingSha256) { "wrong_pairing" }
         require(value.getInt("pairingBytes") == pairingBytes &&
             value.getInt("accountFrameCount") in 1..128 &&
@@ -339,7 +339,7 @@ internal class CanonicalPairedSigningContract private constructor(
             "requestTransportReceiptSha256",
             "frames",
         )) { "invalid_request_fields" }
-        validateSourceJson(value, "seal.canonical-paired-android-request.v1")
+        validateSourceJson(value, "vault.canonical-paired-android-request.v1")
         validateRequestSource(value.getString("source"), profile)
         require(value.getString("pairingSha256") == pairingSha256) { "wrong_pairing" }
         require(value.getInt("fragmentDataBytes") == FRAGMENT_DATA_BYTES) {
@@ -400,7 +400,7 @@ internal class CanonicalPairedSigningContract private constructor(
             pixelEvidence.getBoolean("matchesNativeMatrixFragments")) { "invalid_pixel_evidence" }
         return atomicJson(
             "response-ready.json",
-            sourceJson("seal.canonical-paired-android-response-ready.v1")
+            sourceJson("vault.canonical-paired-android-response-ready.v1")
                 .put("runId", request.runId)
                 .put("ownerRequestId", request.ownerRequestId)
                 .put("roundIndex", request.roundIndex)
@@ -427,7 +427,7 @@ internal class CanonicalPairedSigningContract private constructor(
     ): String {
         val value = stableJson("response-consumed.json", notBeforeSeconds)
         if (linkedPhase == "recovery-resumed") {
-            requireLinkedHeader(value, "seal.canonical-paired-android-recovery-response-consumed.v1", setOf(
+            requireLinkedHeader(value, "vault.canonical-paired-android-recovery-response-consumed.v1", setOf(
                 "case", "phase", "ownerRequestId", "roundIndex", "requestSha256", "nativeExportReceiptSha256",
                 "responseFramesSha256", "responseFrameCount", "responseSha256", "responseBytes",
                 "responseTransportReceiptSha256", "companionNativeAccepted", "nativeAcceptedReceiptSha256",
@@ -469,7 +469,7 @@ internal class CanonicalPairedSigningContract private constructor(
             "checkpointOperationId",
             "nativeReceiptSha256",
         )) { "invalid_response_consumed_fields" }
-        validateSourceJson(value, "seal.canonical-paired-android-response-consumed.v1")
+        validateSourceJson(value, "vault.canonical-paired-android-response-consumed.v1")
         require(value.getString("runId") == request.runId &&
             value.getString("ownerRequestId") == request.ownerRequestId &&
             value.getInt("roundIndex") == request.roundIndex &&
@@ -498,7 +498,7 @@ internal class CanonicalPairedSigningContract private constructor(
         require(shaPattern.matches(responseSha256)) { "invalid_response_hash" }
         atomicJson(
             "complete.json",
-            sourceJson("seal.canonical-paired-android-complete.v1")
+            sourceJson("vault.canonical-paired-android-complete.v1")
                 .put("runId", request.runId)
                 .put("ownerRequestId", request.ownerRequestId)
                 .put("roundIndex", request.roundIndex)
@@ -517,7 +517,7 @@ internal class CanonicalPairedSigningContract private constructor(
             request.ownerRequestId == phase.getString("ownerRequestId") &&
             request.requestSha256 == phase.getString("requestSha256") &&
             request.nativeExportReceiptSha256 == phase.getString("nativeExportReceiptSha256")) { "linked_phase_not_home" }
-        atomicJson("linked-phase-complete.json", sourceJson("seal.canonical-paired-android-linked-phase-complete.v1")
+        atomicJson("linked-phase-complete.json", sourceJson("vault.canonical-paired-android-linked-phase-complete.v1")
             .put("runId", request.runId).put("case", linkedCase).put("phase", checkNotNull(linkedPhase))
             .put("phaseIndex", index).put("ownerRequestId", request.ownerRequestId).put("roundIndex", request.roundIndex)
             .put("requestSha256", request.requestSha256).put("nativeExportReceiptSha256", request.nativeExportReceiptSha256)

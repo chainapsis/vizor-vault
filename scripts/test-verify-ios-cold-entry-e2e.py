@@ -17,7 +17,7 @@ SPEC.loader.exec_module(cold)
 
 def actual_evidence():
     return {
-        "schema": "seal.ios-presentation-preferences-e2e.v1",
+        "schema": "vault.ios-presentation-preferences-e2e.v1",
         "syntheticCustodyOnly": True,
         "events": [
             {"kind": "process", "phase": "fresh"},

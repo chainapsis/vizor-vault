@@ -59,7 +59,7 @@ def main():
     if source_identity() != source or subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() != head:
         raise RuntimeError("Source identity changed during widget verification")
     (OUTPUT / "report.json").write_text(json.dumps({
-        "schema": "seal.flutter-response-qr.v1", "status": "pass", "synthetic": True, "head": head,
+        "schema": "vault.flutter-response-qr.v1", "status": "pass", "synthetic": True, "head": head,
         "sourceIdentity": source, "captures": evidence,
         "responseSha256": hashlib.sha256(response.read_bytes()).hexdigest(),
         "verified": ["fresh actual Flutter payment approval, response, scan acknowledgement and hidden-frame cleanup widgets",

@@ -71,7 +71,7 @@ def main():
     if response.read_bytes() != source or display.read_bytes() != presentation or captured.read_bytes() != source:
         raise RuntimeError("Native input identity changed during verification")
     (OUTPUT / "report.json").write_text(json.dumps({
-        "schema": "seal.native-response-qr.v1", "status": "pass", "synthetic": True,
+        "schema": "vault.native-response-qr.v1", "status": "pass", "synthetic": True,
         "frames": len(frames), "responseSha256": hashlib.sha256(source).hexdigest(),
         "displaySha256": hashlib.sha256(presentation).hexdigest(),
         "verified": ["fresh native C ABI signing and exact completed-lease conversion",

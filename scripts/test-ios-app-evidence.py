@@ -74,7 +74,7 @@ class AppEvidenceTests(unittest.TestCase):
                     ADDRESS_LANE["verify_undelivered_scan_cleanup"](evidence)
 
     def test_native_retirement_requires_complete_cases_and_no_protected_reads(self):
-        valid = {"schema": "seal.android-native-retirement.v1", "syntheticOnly": True,
+        valid = {"schema": "vault.android-native-retirement.v1", "syntheticOnly": True,
                  "cases": ["nativeCheckbox", "cancel", "preconfirmBackground", "corruptVault", "committedActivityRecreation", "terminalReplay", "staleCancel", "healthyVault"],
                  "protectedReadsBefore": 17, "protectedReadsAfter": 17,
                  "verifiedRemovals": 2, "preconfirmBytesUnchanged": True}
@@ -89,7 +89,7 @@ class AppEvidenceTests(unittest.TestCase):
                     ADDRESS_LANE["verify_native_retirement_cases"](altered)
 
     def test_flutter_retirement_requires_exact_complete_app_evidence(self):
-        valid = {"schema": "seal.android-retirement-app.v1", "syntheticOnly": True,
+        valid = {"schema": "vault.android-retirement-app.v1", "syntheticOnly": True,
                  "cases": ["cancelledHealthy", "corruptVault", "freshEmptyAfterRemoval", "freshRestore", "healthyVault", "nativeConfirmation", "noProtectedReadDuringRemoval"],
                  "verifiedRemovals": 2, "freshEmptyInventories": 2,
                  "protectedReadsDuringRemoval": 0, "preconfirmBytesUnchanged": True}
@@ -140,7 +140,7 @@ class AppEvidenceTests(unittest.TestCase):
                         self.verify(summary=summary)
 
     def test_wrong_or_boolean_custody_counts_are_rejected_before_capture_verification(self):
-        evidence = {"schema": "seal.ios-app-review.v1", "captures": [], "addressCaptures": [], "nativeCreations": True,
+        evidence = {"schema": "vault.ios-app-review.v1", "captures": [], "addressCaptures": [], "nativeCreations": True,
                     "protectedReads": 8, "corruptFixtureReads": 1, "cameraAuthorization": 3,
                     "retirementReceipts": [], "retirementEmptyObservations": [],
                     "postFaultCustody": {"inspections": 2, "inventory": "locked", "expectationPresent": True, "recordIsCorruptFixture": True}}
@@ -153,7 +153,7 @@ class AppEvidenceTests(unittest.TestCase):
                 LANE["verify_native_evidence"](invalid)
 
     def test_empty_non_list_evidence_is_rejected(self):
-        evidence = {"schema": "seal.ios-app-review.v1", "captures": [], "addressCaptures": [],
+        evidence = {"schema": "vault.ios-app-review.v1", "captures": [], "addressCaptures": [],
                     "sharedSpendEvents": [], "sharedSpendCameraStops": [], "sharedSpendRenderEvents": [],
                     "authenticationEvents": [], "nativeCreations": 2, "protectedReads": 8,
                     "corruptFixtureReads": 1, "cameraAuthorization": 3, "retirementReceipts": [],
@@ -188,7 +188,7 @@ class AppEvidenceTests(unittest.TestCase):
         with self.assertRaises(RuntimeError): LANE["verify_retirement_receipts"](receipts, observations[:1])
 
     def test_ios_retirement_ui_cases_reject_missing_or_reordered_native_intent(self):
-        value = {"schema": "seal.ios-retirement-app.v1", "syntheticOnly": True,
+        value = {"schema": "vault.ios-retirement-app.v1", "syntheticOnly": True,
                  "cases": ["nativeCheckbox", "cancelledHealthy", "preconfirmBackground", "corruptVault", "freshEmptyAfterRemoval",
                            "freshRestore", "healthyVault", "nativeConfirmation", "noProtectedReadDuringRemoval"]}
         LANE["verify_retirement_cases"](value)
@@ -206,7 +206,7 @@ class AppEvidenceTests(unittest.TestCase):
                 LANE["verify_post_fault_custody"]({**valid, field: value})
 
     def test_custody_fault_cases_require_preserved_custody_and_complete_order(self):
-        valid = {"schema": "seal.custody-fault-ui.v1", "syntheticOnly": True, "fault": "corrupt", "custodyRetained": True,
+        valid = {"schema": "vault.custody-fault-ui.v1", "syntheticOnly": True, "fault": "corrupt", "custodyRetained": True,
                  "cases": ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "exposureGuide", "background", "back"]}
         ADDRESS_LANE["verify_custody_fault_cases"](valid)
         for mutation in ("missing", "reorder", "numeric_scope", "numeric_retained", "deleted", "extra", "other_fault"):
@@ -222,7 +222,7 @@ class AppEvidenceTests(unittest.TestCase):
                 ADDRESS_LANE["verify_custody_fault_cases"](cases)
 
     def test_native_file_removal_evidence_requires_all_cases_and_marker_last_order(self):
-        valid = {"schema": "seal.android-vault-removal-files.v1", "syntheticOnly": True,
+        valid = {"schema": "vault.android-vault-removal-files.v1", "syntheticOnly": True,
                  "trace": ["files-open", "ciphertext-delete", "key-delete", "key-absence", "ciphertext-absence", "marker-delete", "files-absence", "key-absence", "files-close"],
                  "cases": ["complete", "partial", "unsafeTemporary", "malformedMarker", "noDirectoryCreation", "staleOwner", "neighborPreserved"]}
         ADDRESS_LANE["verify_vault_removal_cases"](valid)
@@ -275,7 +275,7 @@ class AppEvidenceTests(unittest.TestCase):
 
     def test_address_qr_input_must_contain_every_original_decoded_case(self):
         cases = json.loads((ADDRESS_LANE["ROOT"] / "fixtures/native-vault/receive-addresses.json").read_text())["cases"]
-        valid = {"schema": "seal.receive-qr-decoded.v1", "syntheticOnly": True,
+        valid = {"schema": "vault.receive-qr-decoded.v1", "syntheticOnly": True,
                  "decoder": "macOS Vision QR software raster", "cases": cases}
         ADDRESS_LANE["verify_address_qr_input"](valid)
         for mutation in ("missing", "reorder", "substitution", "numeric_synthetic", "extra"):

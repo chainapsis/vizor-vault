@@ -30,7 +30,7 @@ enum IOSSigningFaultE2E {
     "response_render_rejected", "consumed_lease_replay",
   ]
 
-  private static let argument = "--seal-ios-signing-fault-e2e"
+  private static let argument = "--vault-ios-signing-fault-e2e"
   private static var selected: String? {
     let arguments = ProcessInfo.processInfo.arguments
     guard let index = arguments.firstIndex(of: argument) else { return nil }
@@ -90,7 +90,7 @@ enum IOSSigningFaultE2E {
   private static var releaseRequested = false
   private static var evidence: URL {
     FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("seal-ios-signing-fault-\(selected ?? "invalid").json")
+      .appendingPathComponent("vault-ios-signing-fault-\(selected ?? "invalid").json")
   }
 
   static func prepare(deleteMarker: @escaping () -> Bool) {
@@ -271,7 +271,7 @@ enum IOSSigningFaultE2E {
     precondition(!owner.isEmpty && !cameraOwners.contains(owner) && cameraOwners.count < 2)
     let url = Bundle.main.url(
       forResource: "frames", withExtension: "json",
-      subdirectory: "seal-app-e2e/intake-faults/valid-current-request")!
+      subdirectory: "vault-app-e2e/intake-faults/valid-current-request")!
     var info = stat()
     precondition(lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
       && info.st_nlink == 1 && info.st_size == 8265 && info.st_size <= 96 * 1024)
@@ -489,7 +489,7 @@ enum IOSSigningFaultE2E {
     ]
     counters.forEach { item[$0.key] = $0.value }
     let object: [String: Any] = [
-      "schema": "seal.ios-signing-faults.v1", "syntheticCustodyOnly": true,
+      "schema": "vault.ios-signing-faults.v1", "syntheticCustodyOnly": true,
       "osInvalidationCoverage": "unavailable", "runId": runId, "nonce": nonce,
       "case": item,
     ]

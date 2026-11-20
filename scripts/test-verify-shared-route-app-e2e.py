@@ -98,7 +98,7 @@ class SharedRouteEvidenceTest(unittest.TestCase):
             {"id": "aa" * 32, "phase": "revoked", "result": {}},
         ])
         evidence = {
-            "schema": "seal.ios-shared-route-app-e2e.v2", "captures": capture(self.parts),
+            "schema": "vault.ios-shared-route-app-e2e.v2", "captures": capture(self.parts),
             "addressCaptures": [], "sharedSpendEvents": events,
             "sharedSpendCameraStops": [{"handle": HANDLE, "wasRunning": True, "confirmed": True}],
             "sharedSpendRenderEvents": [],
@@ -120,7 +120,7 @@ class SharedRouteEvidenceTest(unittest.TestCase):
             "recipientAddress": self.review["recipient"]["address"], "reviewSha256": "44" * 32,
         }
         evidence = {
-            "schema": "seal.android-shared-route-app-e2e.v2",
+            "schema": "vault.android-shared-route-app-e2e.v2",
             "syntheticOnly": ["vault custody", "authentication", "decoded camera frames"],
             "captures": capture(self.parts),
             "cameraStops": [{"handle": HANDLE, "wasRunning": True, "confirmed": True}],
@@ -151,7 +151,7 @@ class SharedRouteEvidenceTest(unittest.TestCase):
             "transactionCount": review["transaction_count"], "reviewSha256": "44" * 32,
         }
         evidence = {
-            "schema": "seal.android-shared-route-app-e2e.v2",
+            "schema": "vault.android-shared-route-app-e2e.v2",
             "syntheticOnly": ["vault custody", "authentication", "decoded camera frames"],
             "captures": capture(parts),
             "cameraStops": [{"handle": HANDLE, "wasRunning": True, "confirmed": True}],
@@ -179,7 +179,7 @@ class SharedRouteEvidenceTest(unittest.TestCase):
         _, other, _ = lane.fixture("shield-ephemeral-testnet")
         with self.assertRaisesRegex(RuntimeError, "committed transparent-operation review"):
             evidence = {
-                "schema": "seal.ios-shared-route-app-e2e.v2", "captures": capture(self.parts),
+                "schema": "vault.ios-shared-route-app-e2e.v2", "captures": capture(self.parts),
                 "addressCaptures": [], "sharedSpendEvents": [
                     {"id": "aa" * 32, "phase": "scanProgress", "result": {
                         "uniqueFragments": 1, "expectedFragments": self.parts,

@@ -402,7 +402,7 @@ REQUIRED_TESTS = sorted(set(SELECTED_PIN_TESTS + SIGNING_TESTS + SCAN_TESTS + AD
 
 
 def attachment(bundle, test, pattern, maximum):
-    with tempfile.TemporaryDirectory(prefix="seal-ios-vault-verification-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="vault-ios-vault-verification-") as temporary:
         destination = Path(temporary) / "attachments"
         subprocess.run([
             "xcrun", "xcresulttool", "export", "attachments", "--path", str(bundle),

@@ -142,7 +142,7 @@ def bundle_identity(bundle):
 
 
 def verify_packaged_hidden_fixture(bundle):
-    root = bundle / "seal-app-e2e/passphrase-hidden"
+    root = bundle / "vault-app-e2e/passphrase-hidden"
     expected = {
         root / "manifest.json": HIDDEN_INPUTS[HIDDEN_PRODUCER / "manifest.json"],
         root / "request-frames.json": HIDDEN_INPUTS[HIDDEN_PRODUCER / "request-frames.json"],
@@ -180,7 +180,7 @@ def verify_test_result(summary, tests, simulator, required_test=REQUIRED_TEST):
 def verify_evidence(value):
     if set(value) != {"schema", "syntheticCustodyOnly", "systemAuthenticationExercised", "phases"}:
         raise RuntimeError("Invalid passphrase evidence keys")
-    if value["schema"] != "seal.ios-passphrase-app-e2e.v1" or value["syntheticCustodyOnly"] is not True \
+    if value["schema"] != "vault.ios-passphrase-app-e2e.v1" or value["syntheticCustodyOnly"] is not True \
             or value["systemAuthenticationExercised"] is not False:
         raise RuntimeError("Invalid passphrase evidence boundary")
     expected = [
@@ -284,7 +284,7 @@ def verify_public_receipt(value):
         "schema", "syntheticOnly", "systemAuthenticationExercised", "passphraseFixture",
         "passphraseInput", "accountQrFrames", "responseQrFrames", "viewportPoints", "cases",
     }
-    if set(value) != expected_public_keys or value["schema"] != "seal.ios-passphrase-ui.v1" \
+    if set(value) != expected_public_keys or value["schema"] != "vault.ios-passphrase-ui.v1" \
             or value["syntheticOnly"] is not True \
             or value["systemAuthenticationExercised"] is not False:
         raise RuntimeError("Invalid public passphrase UI receipt")
@@ -302,7 +302,7 @@ def verify_public_receipt(value):
 
 
 def verify_hidden_signing_evidence(value):
-    if value.get("schema") != "seal.ios-passphrase-signing-app-e2e.v1":
+    if value.get("schema") != "vault.ios-passphrase-signing-app-e2e.v1":
         raise RuntimeError("Invalid hidden signing evidence schema")
     reviews = value.get("passphraseReviewCheckpoints")
     expected_reviews = [
@@ -342,7 +342,7 @@ def verify_hidden_signing_evidence(value):
 
 
 def verify_hidden_roundtrip_receipt(value):
-    if value.get("schema") != "seal.hidden-ordinary-native-roundtrip.v1" \
+    if value.get("schema") != "vault.hidden-ordinary-native-roundtrip.v1" \
             or value.get("syntheticOnly") is not True or value.get("signed") is not True \
             or value.get("oneUseLeaseEnforced") is not True \
             or value.get("postSelectionProtectedReads") != 0 \
@@ -731,7 +731,7 @@ def main():
     if bundle_identity(installed) != app_hashes:
         raise RuntimeError("Installed passphrase app differs from the build")
     data = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
-    evidence_file = data / "Documents/seal-ios-passphrase-e2e.json"
+    evidence_file = data / "Documents/vault-ios-passphrase-e2e.json"
     evidence_file.unlink(missing_ok=True)
     result = current / "PassphraseFlow.xcresult"
     test_command = [
@@ -748,14 +748,14 @@ def main():
     tests = json.loads(run(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", result]))
     verify_test_result(summary, tests, args.simulator)
     data = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
-    evidence_file = data / "Documents/seal-ios-passphrase-e2e.json"
+    evidence_file = data / "Documents/vault-ios-passphrase-e2e.json"
     if not evidence_file.is_file() or not 1 <= evidence_file.stat().st_size <= 64 * 1024:
         raise RuntimeError("Missing bounded passphrase ownership evidence")
     evidence = json.loads(evidence_file.read_text())
     verify_evidence(evidence)
     shutil.copyfile(evidence_file, current / "native-evidence.json")
-    signing_evidence_source = data / "Documents/seal-app-e2e-evidence.json"
-    signed_response_source = data / "Documents/seal-app-e2e-signed-response.cbor"
+    signing_evidence_source = data / "Documents/vault-app-e2e-evidence.json"
+    signed_response_source = data / "Documents/vault-app-e2e-signed-response.cbor"
     if not signing_evidence_source.is_file() or signing_evidence_source.stat().st_size > 256 * 1024:
         raise RuntimeError("Missing bounded hidden signing evidence")
     signing_evidence = json.loads(signing_evidence_source.read_text())
@@ -869,7 +869,7 @@ def main():
             "xcresult": str(visual_result.relative_to(ROOT)), "command": visual_command,
         })
     report = {
-        "schema": "seal.ios-passphrase-app-e2e.v1", "status": "pass",
+        "schema": "vault.ios-passphrase-app-e2e.v1", "status": "pass",
         "head": head, "simulator": args.simulator, "sourceHashes": sources,
         "buildCommand": command + ["build-for-testing"], "testCommand": test_command,
         "xcresult": str(result.relative_to(ROOT)), "testRunHash": test_run_hash,

@@ -93,7 +93,7 @@ def verify_evidence(value, manifest=None):
     if not isinstance(value,dict) or set(value) != {"schema", "syntheticCustodyOnly", "decodedFramesInjected",
         "sourceRequestSha256", "fixtureManifestSha256", "cases"}:
         raise RuntimeError("Byte-boundary evidence shape changed")
-    for key,wanted in {"schema":"seal.android-byte-boundaries.v1", "syntheticCustodyOnly":True,
+    for key,wanted in {"schema":"vault.android-byte-boundaries.v1", "syntheticCustodyOnly":True,
         "decodedFramesInjected":True,"sourceRequestSha256":SOURCE_REQUEST_SHA256,
         "fixtureManifestSha256":MANIFEST_SHA256}.items():
         equal(value[key],wanted)
@@ -176,7 +176,7 @@ def main():
 
     source = source_identity()
     head = run(["git", "rev-parse", "HEAD"]).strip()
-    with tempfile.TemporaryDirectory(prefix="seal-byte-boundaries-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="vault-byte-boundaries-") as temporary:
         reference = Path(temporary) / "fixtures"
         run([
             "cargo", "run", "--locked", "-p", "vault-test-host", "--",
@@ -252,7 +252,7 @@ def main():
     verify_sources(source, head)
     (output / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
     report = {
-        "schema": "seal.android-byte-boundary-run.v1", "status": "pass",
+        "schema": "vault.android-byte-boundary-run.v1", "status": "pass",
         "head": head, "sourceHashes": source, "freshBuild": True,
         "emulator": {"serial": args.serial, "avd": args.avd, "airplaneMode": True},
         "apks": installed, "fixtureManifestSha256": fixture_manifest_sha256,

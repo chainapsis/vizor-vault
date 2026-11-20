@@ -3738,7 +3738,7 @@ final class RecoveryTests: XCTestCase {
           XCTAssertEqual(grid == nil, typing)
           let scroll = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIScrollView }.first)
           let data = try JSONSerialization.data(withJSONObject: [
-            "schema": "seal.native-word-grid-design.v1", "syntheticOnly": true,
+            "schema": "vault.native-word-grid-design.v1", "syntheticOnly": true,
             "surface": name, "profile": profile, "width": width, "height": height,
             "columns": grid?.columns ?? 0, "cells": cells.count,
             "scrollContentHeight": scroll.contentSize.height, "scrollViewportHeight": scroll.bounds.height,

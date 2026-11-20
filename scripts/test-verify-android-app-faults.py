@@ -36,7 +36,7 @@ def valid_case(case_id):
 
 def valid_evidence():
     return {
-        "schema": "seal.android-app-faults.v3",
+        "schema": "vault.android-app-faults.v3",
         "syntheticCustodyOnly": True,
         "fixtureSchema": "vizor.app-fault-fixtures.v2",
         "callbackKind": "native_camera_frame",

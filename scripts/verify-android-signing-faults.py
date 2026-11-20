@@ -325,7 +325,7 @@ def verify_case(case):
 
 def verify_evidence(value):
     if not isinstance(value, dict) or set(value) != EVIDENCE_FIELDS or \
-            value.get("schema") != "seal.android-signing-faults.v1" or \
+            value.get("schema") != "vault.android-signing-faults.v1" or \
             value.get("syntheticCustodyOnly") is not True or \
             value.get("fixtureSchema") != "vizor.app-fault-fixtures.v2":
         raise RuntimeError("Unexpected Android signing-fault evidence contract")
@@ -695,7 +695,7 @@ def verify_restored_state(target, preserved):
                     "cameraPermission": None}
     data = preserved.get("appData")
     if data is not None:
-        with tempfile.TemporaryDirectory(prefix="seal-restored-e2e-data-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="vault-restored-e2e-data-") as temporary:
             restored = Path(temporary) / "restored.tar"
             _capture_app_data(target, restored)
             restored_manifest = _archive_manifest(restored)
@@ -753,7 +753,7 @@ def main():
     report_value = None
     try:
         app_fault = runpy.run_path(str(ROOT / "scripts/verify-android-app-faults.py"))
-        with tempfile.TemporaryDirectory(prefix="seal-signing-fault-reference-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="vault-signing-fault-reference-") as temporary:
             reference = app_fault["generate_reference_fixtures"](Path(temporary) / "fixtures")
             with (output / "build.log").open("w") as log:
                 subprocess.run(
@@ -814,11 +814,11 @@ def main():
         )
         if not isinstance(permission_value, dict) or set(permission_value) != {
             "schema", "syntheticCustodyOnly", "case",
-        } or permission_value.get("schema") != "seal.android-signing-fault-permission.v1" or \
+        } or permission_value.get("schema") != "vault.android-signing-fault-permission.v1" or \
                 permission_value.get("syntheticCustodyOnly") is not True:
             raise RuntimeError("Unexpected signing-fault permission evidence")
         (output / "partial-evidence.json").write_text(json.dumps({
-            "schema": "seal.android-signing-faults-partial.v1",
+            "schema": "vault.android-signing-faults-partial.v1",
             "permission": permission_value,
             "batch": None,
         }, indent=2) + "\n")
@@ -834,12 +834,12 @@ def main():
         batch_value = parse_instrumentation(batch_raw, "signingFaultEvidence")
         if not isinstance(batch_value, dict) or set(batch_value) != {
             "schema", "syntheticCustodyOnly", "fixtureSchema", "cases",
-        } or batch_value.get("schema") != "seal.android-signing-faults-batch.v1" or \
+        } or batch_value.get("schema") != "vault.android-signing-faults-batch.v1" or \
                 batch_value.get("syntheticCustodyOnly") is not True or \
                 batch_value.get("fixtureSchema") != "vizor.app-fault-fixtures.v2":
             raise RuntimeError("Unexpected signing-fault batch evidence")
         (output / "partial-evidence.json").write_text(json.dumps({
-            "schema": "seal.android-signing-faults-partial.v1",
+            "schema": "vault.android-signing-faults-partial.v1",
             "permission": permission_value,
             "batch": batch_value,
         }, indent=2) + "\n")
@@ -858,7 +858,7 @@ def main():
             "airplaneMode": True,
         }
         evidence = verify_evidence({
-            "schema": "seal.android-signing-faults.v1",
+            "schema": "vault.android-signing-faults.v1",
             "syntheticCustodyOnly": True,
             "fixtureSchema": "vizor.app-fault-fixtures.v2",
             "head": head,
@@ -872,7 +872,7 @@ def main():
         })
         (output / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
         report_value = {
-            "schema": "seal.android-signing-faults-run.v1",
+            "schema": "vault.android-signing-faults-run.v1",
             "status": "pass",
             "head": head,
             "sourceHashes": source,

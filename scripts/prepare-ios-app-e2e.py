@@ -105,7 +105,7 @@ def _copy_frozen_tree(root, indexed, relative, destination):
         _copy_frozen_file(root, indexed, name, destination / Path(name).relative_to(relative))
 
 
-output = Path(os.environ["TARGET_BUILD_DIR"]) / os.environ["UNLOCALIZED_RESOURCES_FOLDER_PATH"] / "seal-app-e2e"
+output = Path(os.environ["TARGET_BUILD_DIR"]) / os.environ["UNLOCALIZED_RESOURCES_FOLDER_PATH"] / "vault-app-e2e"
 enabled = os.environ.get("VAULT_APP_TEST_CONDITIONS") == "VAULT_APP_E2E"
 if enabled:
     assert os.environ["CONFIGURATION"] == "Debug"
@@ -121,7 +121,7 @@ if enabled:
             "native-roundtrip", "native-immediate", "shared-routes", "signing-round-v1",
             "source-parts"}:
         raise RuntimeError("Unknown native-producer fixture corpus")
-    generated = Path(os.environ["DERIVED_FILE_DIR"]) / "seal-app-e2e-qr"
+    generated = Path(os.environ["DERIVED_FILE_DIR"]) / "vault-app-e2e-qr"
     frozen = (_frozen_inputs(os.environ["VAULT_PROTOCOL_V1_STAGED_ROOT"])
               if os.environ.get("VAULT_PROTOCOL_V1_STAGED_ROOT") else None)
     if frozen:

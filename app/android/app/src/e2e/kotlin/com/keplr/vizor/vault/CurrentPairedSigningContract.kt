@@ -106,7 +106,7 @@ internal class CurrentPairedSigningContract private constructor(
             require(namespacePattern.matches(namespace)) { "invalid_namespace" }
             validateProfileSelection(profile, immediateNoteCount)
             requirePrivateDirectory(filesDirectory)
-            val parent = filesDirectory.resolve("seal-current-paired")
+            val parent = filesDirectory.resolve("vault-current-paired")
             createPrivateDirectory(parent)
             val root = parent.resolve(namespace)
             createPrivateDirectory(root)
@@ -438,7 +438,7 @@ internal class CurrentPairedSigningContract private constructor(
         return atomicJson(
             "pairing-ready.json",
             JSONObject()
-                .put("schema", "seal.current-paired-android-pairing-ready.v1")
+                .put("schema", "vault.current-paired-android-pairing-ready.v1")
                 .put("syntheticOnly", true)
                 .put("namespace", namespace)
                 .put("profile", profile)
@@ -456,7 +456,7 @@ internal class CurrentPairedSigningContract private constructor(
             "schema", "syntheticOnly", "namespace", "profile", "immediateNoteCount",
             "pairingSha256", "captureReceiptSha256",
         )) { "invalid_pairing_consumed_fields" }
-        require(value.getString("schema") == "seal.current-paired-android-pairing-consumed.v1" &&
+        require(value.getString("schema") == "vault.current-paired-android-pairing-consumed.v1" &&
             value.getBoolean("syntheticOnly") && value.getString("namespace") == namespace &&
             value.getString("profile") == profile && hasExpectedNoteCount(value) &&
             value.getString("pairingSha256") == expectedSha256 &&
@@ -467,7 +467,7 @@ internal class CurrentPairedSigningContract private constructor(
 
     fun readRequest(notBeforeSeconds: Long): CurrentPairedRequest {
         val value = stableJson("request.json", notBeforeSeconds)
-        validateSource(value, "seal.current-paired-android-request.v1", profile)
+        validateSource(value, "vault.current-paired-android-request.v1", profile)
         require(value.getString("namespace") == namespace) { "wrong_namespace" }
         val expectedKeys = setOf(
             "schema", "syntheticOnly", "namespace", "runId", "network", "profile", "pocCommit",
@@ -497,7 +497,7 @@ internal class CurrentPairedSigningContract private constructor(
         return atomicJson(
             "review-ready.json",
             JSONObject()
-                .put("schema", "seal.current-paired-android-review-ready.v1")
+                .put("schema", "vault.current-paired-android-review-ready.v1")
                 .put("syntheticOnly", true)
                 .put("namespace", namespace)
                 .put("profile", profile)
@@ -514,7 +514,7 @@ internal class CurrentPairedSigningContract private constructor(
         return atomicJson(
             "response-ready.json",
             JSONObject()
-                .put("schema", "seal.current-paired-android-response-ready.v1")
+                .put("schema", "vault.current-paired-android-response-ready.v1")
                 .put("syntheticOnly", true)
                 .put("namespace", namespace)
                 .put("profile", profile)
@@ -533,7 +533,7 @@ internal class CurrentPairedSigningContract private constructor(
             "schema", "syntheticOnly", "namespace", "profile", "immediateNoteCount",
             "requestSha256", "responseSha256", "nativeReceiptSha256", "captureReceiptSha256",
         )) { "invalid_response_consumed_fields" }
-        require(value.getString("schema") == "seal.current-paired-android-response-consumed.v1" &&
+        require(value.getString("schema") == "vault.current-paired-android-response-consumed.v1" &&
             value.getBoolean("syntheticOnly") && value.getString("namespace") == namespace &&
             value.getString("profile") == profile && hasExpectedNoteCount(value) &&
             value.getString("requestSha256") == requestSha256 &&
@@ -546,7 +546,7 @@ internal class CurrentPairedSigningContract private constructor(
         atomicJson(
             "complete.json",
             JSONObject()
-                .put("schema", "seal.current-paired-android-complete.v1")
+                .put("schema", "vault.current-paired-android-complete.v1")
                 .put("syntheticOnly", true)
                 .put("namespace", namespace)
                 .put("profile", profile)

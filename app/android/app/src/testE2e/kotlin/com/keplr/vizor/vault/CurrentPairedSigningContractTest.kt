@@ -345,7 +345,7 @@ class CurrentPairedSigningContractTest {
         )
         fun source(profile: String) = CurrentPairedSourceShape(
             keys = fields,
-            schema = "seal.current-paired-android-request.v1",
+            schema = "vault.current-paired-android-request.v1",
             syntheticOnly = true,
             namespace = "01".repeat(16),
             runId = hash,
@@ -358,21 +358,21 @@ class CurrentPairedSigningContractTest {
         CurrentPairedSigningContract.PROFILES.forEach { profile ->
             CurrentPairedSigningContract.validateSourceShape(
                 source(profile),
-                "seal.current-paired-android-request.v1",
+                "vault.current-paired-android-request.v1",
                 expectedProfile = profile,
             )
         }
         assertThrows(IllegalArgumentException::class.java) {
             CurrentPairedSigningContract.validateSourceShape(
                 source("ordinary"),
-                "seal.current-paired-android-request.v1",
+                "vault.current-paired-android-request.v1",
                 expectedProfile = "maximum",
             )
         }
         assertThrows(IllegalArgumentException::class.java) {
             CurrentPairedSigningContract.validateSourceShape(
                 source("ordinary").copy(network = "testnet"),
-                "seal.current-paired-android-request.v1",
+                "vault.current-paired-android-request.v1",
                 expectedProfile = "ordinary",
             )
         }

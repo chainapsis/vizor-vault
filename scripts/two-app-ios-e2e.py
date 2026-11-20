@@ -287,7 +287,7 @@ class Run:
                     "walletDbSha256": digest(fixture_root / "wallet.db"),
                     "fixtureManifestSha256": digest(fixture_manifest)})
         signer_data = self.app_container(self.signer, SIGNER_BUNDLE, "data")
-        signer_exchange = signer_data / "Documents/seal-two-app" / self.namespace
+        signer_exchange = signer_data / "Documents/vault-two-app" / self.namespace
         ready = self.wait_file(signer_exchange / "signer-ready.json", [signer, companion])
         self.envelope(ready, "vizor.offline-ordinary-signer-ready.v1")
         atomic_json(exchange / "signer-ready.json", ready)
@@ -311,8 +311,8 @@ class Run:
                     "requestSha256": digest(exchange / "request.json")})
         receipt_deadline = time.monotonic() + 113
         signed = self.wait_state(signer_exchange / "result.json", "signed_response", [signer, companion])
-        self.envelope(signed, "seal.two-app.signer-result.v1")
-        response = signer_data / "Documents/seal-app-e2e-signed-response.cbor"
+        self.envelope(signed, "vault.two-app.signer-result.v1")
+        response = signer_data / "Documents/vault-app-e2e-signed-response.cbor"
         response_hash = digest(response)
         if (signed["nativeResponse"]["sha256"] != response_hash
                 or signed["nativeResponse"]["bytes"] != response.stat().st_size):
@@ -344,7 +344,7 @@ class Run:
             if child.wait(timeout=90):
                 raise RuntimeError("A two-app test process failed")
         completed = read_json(signer_exchange / "result.json")
-        self.envelope(completed, "seal.two-app.signer-result.v1")
+        self.envelope(completed, "vault.two-app.signer-result.v1")
         if completed.get("state") != "complete":
             raise RuntimeError("Signer cleanup did not return to locked Home")
         atomic_bytes(self.fixture_stop, b"stop\n")

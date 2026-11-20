@@ -62,7 +62,7 @@ def verify_native(fresh, resumed, run_id, nonce, rotated_address):
             "removals", "authenticationEvents", "addressCaptures", "signingOperations"}
     for phase, record in (("fresh", fresh), ("resume", resumed)):
         if not isinstance(record, dict) or set(record) != keys or \
-                record["schema"] != "seal.ios-create-mode-app.v1" or record["phase"] != phase or \
+                record["schema"] != "vault.ios-create-mode-app.v1" or record["phase"] != phase or \
                 record["syntheticCustodyOnly"] is not True or record["runId"] != run_id or record["nonce"] != nonce:
             raise RuntimeError("Missing or stale native creation-mode evidence")
         expected_source = "native generated draft" if phase == "fresh" else "native restored public BIP39 vector"
@@ -101,7 +101,7 @@ def verify_native(fresh, resumed, run_id, nonce, rotated_address):
 def verify_ui(record):
     if not isinstance(record, dict) or set(record) != {"schema", "syntheticCustodyOnly",
             "productionCreateExercised", "wordCounts", "challengePositions", "accountQrFrameCounts", "cases"} or \
-            record["schema"] != "seal.ios-create-mode-ui.v1" or record["syntheticCustodyOnly"] is not True or \
+            record["schema"] != "vault.ios-create-mode-ui.v1" or record["syntheticCustodyOnly"] is not True or \
             record["productionCreateExercised"] is not True or record["cases"] != CASES:
         raise RuntimeError("Missing successful create-mode UI stages or incorrect scope")
     if record["wordCounts"] != [24] or any(type(v) is not int for v in record["wordCounts"]):
@@ -191,12 +191,12 @@ def main():
     data_path = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
     records = []
     for phase in ("fresh", "resume"):
-        path = data_path / f"Documents/seal-create-mode-{phase}.json"
+        path = data_path / f"Documents/vault-create-mode-{phase}.json"
         if path.is_symlink() or not 1 <= path.stat().st_size <= 64 * 1024:
             raise RuntimeError("Missing or oversized native creation-mode receipt")
         records.append(json.loads(path.read_text()))
         shutil.copyfile(path, current / f"native-{phase}.json")
-    addresses = bundle / "seal-app-e2e/receive-qr-decoded.json"
+    addresses = bundle / "vault-app-e2e/receive-qr-decoded.json"
     decoded_addresses = json.loads(addresses.read_text())
     runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))["verify_address_qr_input"](decoded_addresses)
     rotated = next(case["address"] for case in decoded_addresses["cases"] if case["name"] == "rotated_external")
@@ -232,7 +232,7 @@ def main():
     run(["swift", ROOT / "scripts/decode-qr-raster.swift", restored], timeout=180)
     run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-pairing-context-frames",
          restored / "decoded-frames.json", oracle / "pairing-context.cbor"], timeout=180)
-    if (data_path / "Documents/seal-app-e2e-signed-response.cbor").exists():
+    if (data_path / "Documents/vault-app-e2e-signed-response.cbor").exists():
         raise RuntimeError("Creation case unexpectedly produced a signing response")
     # The independent decoder and account oracle are source inputs too. Bind
     # their complete execution, rather than stopping the check at XCTest exit.
@@ -240,7 +240,7 @@ def main():
             tree_hashes(runner) != runner_hashes or hashlib.sha256(selected.read_bytes()).hexdigest() != selected_hash or \
             source_identity() != source or run(["git", "rev-parse", "HEAD"]) != head:
         raise RuntimeError("Execution inputs changed during independent QR verification")
-    report = {"schema": "seal.ios-create-mode-e2e.report.v1", "status": "pass",
+    report = {"schema": "vault.ios-create-mode-e2e.report.v1", "status": "pass",
               "head": head, "sourceHashes": source, "runId": run_id, "nonce": nonce,
               "buildCommand": command, "testCommand": test_command,
               "testManifestSha256": selected_hash, "testRunnerHashes": runner_hashes,

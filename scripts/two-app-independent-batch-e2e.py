@@ -331,7 +331,7 @@ class Run:
         self.android_sdk, _, self.aapt, _ = inspection["find_build_tools"]()
         self.adb = self.android_sdk / "platform-tools/adb"
         self.adb_target = [self.adb, "-s", self.signer]
-        self.android_exchange = f"files/seal-two-app/{self.namespace}"
+        self.android_exchange = f"files/vault-two-app/{self.namespace}"
         self.report = {
             "schema": "vizor.two-app-independent-batch-e2e.v1",
             "status": "incomplete",
@@ -475,7 +475,7 @@ class Run:
             raise RuntimeError("Handoff schema/namespace differs from this run")
 
     def signer_result(self, value):
-        self.envelope(value, "seal.two-app.signer-result.v1")
+        self.envelope(value, "vault.two-app.signer-result.v1")
         if (
             type(value.get("protectedReads")) is not int
             or value["protectedReads"] != 2
@@ -1190,7 +1190,7 @@ class Run:
         capture_manifest = self.android_json("response-captures.json", maximum=4096)
         if (
             set(capture_manifest) != {"schema", "syntheticOnly", "namespace", "profile", "screenshotSha256s"}
-            or capture_manifest.get("schema") != "seal.two-app.independent-response-captures.v1"
+            or capture_manifest.get("schema") != "vault.two-app.independent-response-captures.v1"
             or capture_manifest.get("syntheticOnly") is not True
             or capture_manifest.get("namespace") != self.namespace
             or capture_manifest.get("profile") != PROFILE

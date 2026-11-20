@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect the final Seal APK without installing or running it."""
+"""Inspect the final Vault APK without installing or running it."""
 
 import argparse
 import hashlib
@@ -191,7 +191,7 @@ def copy_regular_apk(source, destination):
 
 
 def inspect_stable_apk(source, collector, copy_file=copy_regular_apk):
-    with tempfile.TemporaryDirectory(prefix="seal-android-artifact-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="vault-android-artifact-") as temporary:
         snapshot = Path(temporary) / "artifact.apk"
         source_before = regular_file_identity(source)
         copy_file(source, snapshot)
@@ -456,8 +456,8 @@ def collect_apk_report(apk, profile, expected_certificate_sha256, build_tools, a
                 b"E2EMainActivity", b"E2EVaultKeys", b"E2EVaultAuthenticator",
                 b"E2EReviewQrViewFactory", b"E2EReviewQrView", b"E2EReviewCaptures", b"E2EAddressCaptures",
                 b"RecoveryInstrumentation", b"Synthetic key access", b"e2e-recovery",
-                b"CreationFilesystemProbe", b"seal.android-creation-filesystem-probe.v1",
-                b"seal.custody-fault-ui.v1", b"flutterCustodyFaultCases",
+                b"CreationFilesystemProbe", b"vault.android-creation-filesystem-probe.v1",
+                b"vault.custody-fault-ui.v1", b"flutterCustodyFaultCases",
                 b"observeAccountDisplay", b"publicAccountDisplay", b"accountQr",
             )
         )
@@ -513,7 +513,7 @@ def collect_apk_report(apk, profile, expected_certificate_sha256, build_tools, a
     }
     status = "pass" if all(checks.values()) else "fail"
     report = {
-        "schema": "seal.android-artifact-inspection.v1",
+        "schema": "vault.android-artifact-inspection.v1",
         "status": status,
         "artifact": {
         },

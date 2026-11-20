@@ -4433,7 +4433,7 @@ final class VaultTests: XCTestCase {
     let identity = IOSVaultIdentity(
       service: "com.keplr.vizor.vault.tests.vault.\(suffix)",
       account: "public-synthetic-\(suffix)",
-      marker: Data("seal-tests/attribute-measurement/\(suffix)".utf8))
+      marker: Data("vault-tests/attribute-measurement/\(suffix)".utf8))
     XCTAssertFalse(IOSVaultIdentity.known.contains(identity))
 
     let record = CurrentCustodyFixture.mainnetRecord
@@ -10616,7 +10616,7 @@ private enum TestPairingQr {
       try validateFrame(frame, index: index)
     }
     return try JSONSerialization.data(withJSONObject: [
-      "schema": "seal.ios-pairing-qr-evidence.v1",
+      "schema": "vault.ios-pairing-qr-evidence.v1",
       "syntheticOnly": true,
       "expectedCbor": expected.hex,
       "frames": frames,

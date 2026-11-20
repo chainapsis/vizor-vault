@@ -1069,7 +1069,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("cleanupFault", finalRuntime.getBoolean("cleanupFault")))
         }
         val evidence = org.json.JSONObject()
-            .put("schema", "seal.android-app-faults.v3")
+            .put("schema", "vault.android-app-faults.v3")
             .put("syntheticCustodyOnly", true)
             .put("fixtureSchema", "vizor.app-fault-fixtures.v2")
             .put("callbackKind", "native_camera_frame")
@@ -1403,7 +1403,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(ownerHandles.size == ordered.size)
         reviewOracleBytes.fill(0)
         val evidence = JSONObject()
-            .put("schema", "seal.android-source-part-boundary.v1")
+            .put("schema", "vault.android-source-part-boundary.v1")
             .put("syntheticCustodyOnly", true)
             .put("decodedFramesInjected", true)
             .put("fixtureSchema", manifest.getString("schema"))
@@ -1446,7 +1446,7 @@ class RecoveryInstrumentation : Instrumentation() {
             permissionDialog = permission,
         )
         val evidence = JSONObject()
-            .put("schema", "seal.android-signing-fault-permission.v1")
+            .put("schema", "vault.android-signing-fault-permission.v1")
             .put("syntheticCustodyOnly", true)
             .put("case", case)
         mainNow { activity.finish() }
@@ -1651,7 +1651,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
         }
         val evidence = JSONObject()
-            .put("schema", "seal.android-signing-faults-batch.v1")
+            .put("schema", "vault.android-signing-faults-batch.v1")
             .put("syntheticCustodyOnly", true)
             .put("fixtureSchema", "vizor.app-fault-fixtures.v2")
             .put("cases", cases)
@@ -1908,7 +1908,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.recoveryNativeOverride = null
         }
         report.putString("diceDraftEvidence", JSONObject()
-            .put("schema", "seal.android-dice-draft-ui.v1")
+            .put("schema", "vault.android-dice-draft-ui.v1")
             .put("syntheticOnly", true)
             .put("vector", "incrementing-base-50")
             .put("basePreviewPages", 4)
@@ -2056,7 +2056,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val root = "signing-round-v1/$case/rounds/${round.toString().padStart(3, '0')}"
         val frameBytes = targetContext.assets.open("$root-request-frames.json").use { it.readBytes() }
         val source = JSONObject(frameBytes.toString(Charsets.UTF_8))
-        check(source.getString("schema") == "seal.signing-round-app-e2e-frames.v1")
+        check(source.getString("schema") == "vault.signing-round-app-e2e-frames.v1")
         check(source.getString("message") == "SigningRoundRequest")
         check(source.getInt("fragmentDataBytes") == 200)
         val values = source.getJSONArray("frames")
@@ -2097,7 +2097,7 @@ class RecoveryInstrumentation : Instrumentation() {
             JSONObject(it.readBytes().toString(Charsets.UTF_8))
         }
         check(index.keys().asSequence().toSet() == setOf("schema", "network", "urTypes", "cases", "files"))
-        check(index.getString("schema") == "seal.signing-round-app-e2e-fixtures.v1")
+        check(index.getString("schema") == "vault.signing-round-app-e2e-fixtures.v1")
         check(index.getString("network") == "testnet")
         val urTypes = index.getJSONObject("urTypes")
         check(urTypes.keys().asSequence().toSet() == setOf("account", "roundRequest", "roundResponse"))
@@ -2370,7 +2370,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun verifyVotingRoundReview(case: String) {
         val expected = targetContext.assets.open("signing-round-v1/$case/rounds/000-review.json")
             .use { JSONObject(it.readBytes().toString(Charsets.UTF_8)) }
-        check(expected.getString("schema") == "seal.recoverable-voting-app-review.v1")
+        check(expected.getString("schema") == "vault.recoverable-voting-app-review.v1")
         check(expected.getString("sourceIndexSha256") ==
             "c2099215641e838230dec500f1053e1c414647cb376720ba109d276105cc2b1b")
         check(expected.getLong("feeZat") == 0L && expected.getLong("totalLeavingZat") == 0L)
@@ -2686,7 +2686,7 @@ class RecoveryInstrumentation : Instrumentation() {
             "response-native-matrices.json", "response-pre-decode-diagnostic.json",
             "response-failure-diagnostic.json",
         ))
-        val directory = activity.filesDir.toPath().resolve("seal-canonical-paired").resolve(namespace)
+        val directory = activity.filesDir.toPath().resolve("vault-canonical-paired").resolve(namespace)
         check(Files.isDirectory(directory, java.nio.file.LinkOption.NOFOLLOW_LINKS))
         val bytes = value.toString().toByteArray(Charsets.UTF_8)
         check(bytes.size in 1..512 * 1024)
@@ -3022,7 +3022,7 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putString(
             "signingRoundEvidence",
             JSONObject()
-                .put("schema", "seal.android-signing-round-app-e2e.v2")
+                .put("schema", "vault.android-signing-round-app-e2e.v2")
                 .put("syntheticOnly", org.json.JSONArray(listOf(
                     "vault custody", "public fixture passcode", "decoded camera frames",
                     "logical camera lifecycle events",
@@ -3691,7 +3691,7 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putString(
             "signingRoundLifetimeEvidence",
             JSONObject()
-                .put("schema", "seal.android-signing-round-lifetime-e2e.v1")
+                .put("schema", "vault.android-signing-round-lifetime-e2e.v1")
                 .put("syntheticOnly", org.json.JSONArray(listOf(
                     "vault custody", "authentication", "decoded camera frames",
                 )))
@@ -3726,7 +3726,7 @@ class RecoveryInstrumentation : Instrumentation() {
             "Cold-entry lane requires the exact restore-entry checkpoint"
         }
         val checkpoint = JSONObject(Files.readAllBytes(checkpointPath).toString(Charsets.UTF_8))
-        check(checkpoint.getString("schema") == "seal.android-restore-entry-checkpoint.v2")
+        check(checkpoint.getString("schema") == "vault.android-restore-entry-checkpoint.v2")
         val expectedRecordSha256 = checkpoint.getString("recordSha256")
         val expectedAccountSha256 = checkpoint.getString("accountSha256")
         val originalProcessId = checkpoint.getInt("processId")
@@ -3780,7 +3780,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(recordAfter == expectedRecordSha256)
 
         report.putString("coldEntryEvidence", JSONObject()
-            .put("schema", "seal.android-cold-entry-viewing.v2")
+            .put("schema", "vault.android-cold-entry-viewing.v2")
             .put("syntheticOnly", true)
             .put("persistedCustody", true)
             .put("originalProcessId", originalProcessId)
@@ -3875,7 +3875,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(recordAfterReveal == recordBeforeReveal)
 
         val checkpoint = JSONObject()
-            .put("schema", "seal.android-restore-entry-checkpoint.v2")
+            .put("schema", "vault.android-restore-entry-checkpoint.v2")
             .put("processId", android.os.Process.myPid())
             .put("rootEnvelopeSha256", sha256(Files.readAllBytes(root.resolve("multi-wallet/root.bin"))))
             .put("keyMarkerSha256", sha256(Files.readAllBytes(root.resolve("key-marker"))))
@@ -3891,7 +3891,7 @@ class RecoveryInstrumentation : Instrumentation() {
         android.system.Os.chmod(checkpointPath.toString(), 0x180)
 
         report.putString("restoreEntryEvidence", JSONObject()
-            .put("schema", "seal.android-restore-entry.v2")
+            .put("schema", "vault.android-restore-entry.v2")
             .put("syntheticOnly", true)
             .put("processId", android.os.Process.myPid())
             .put("actualWelcomeRestore", true)
@@ -4091,7 +4091,7 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putString(
             "prepareSettingsRoundTripEvidence",
             JSONObject()
-                .put("schema", "seal.android-prepare-settings-round-trip.v1")
+                .put("schema", "vault.android-prepare-settings-round-trip.v1")
                 .put("publicEmptyStoreOnly", true)
                 .put("physicalDeviceUsed", false)
                 .put("privateOwnerExemption", false)
@@ -4277,7 +4277,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             val completeSha256 = contract.publishLinkedComplete()
             report.putString("canonicalPairedLinkedEvidence", JSONObject()
-                .put("schema", "seal.android-canonical-linked-tex-evidence.v1").put("syntheticOnly", true)
+                .put("schema", "vault.android-canonical-linked-tex-evidence.v1").put("syntheticOnly", true)
                 .put("namespace", namespace).put("runId", evidence.getJSONObject(0).getJSONObject("evidence").getString("runId"))
                 .put("network", source.network).put("vaultCommit", source.vaultCommit).put("vaultTree", source.vaultTree)
                 .put("companionCommit", source.companionCommit).put("companionTree", source.companionTree)
@@ -4417,7 +4417,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
 
             val evidence = JSONObject()
-                .put("schema", "seal.android-canonical-paired-evidence.v1")
+                .put("schema", "vault.android-canonical-paired-evidence.v1")
                 .put("namespace", namespace)
                 .put("network", source.network)
                 .put("source", canonicalPairedProfile.requestSource)
@@ -5045,7 +5045,7 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putString(
             "cameraPathReport",
             JSONObject()
-                .put("schema", "seal.android-camera-path.v2")
+                .put("schema", "vault.android-camera-path.v2")
                 .put("syntheticOnly", JSONArray(listOf(
                     "vault custody", "authentication", "presented QR fixture pixels",
                 )))
@@ -5099,7 +5099,7 @@ class RecoveryInstrumentation : Instrumentation() {
             frames.getString(it) == observed
         } ?: -2
         val diagnostic = JSONObject()
-            .put("schema", "seal.android-camera-diagnostic.v2")
+            .put("schema", "vault.android-camera-diagnostic.v2")
             .put("previewAvailable", preview != null)
             .put("decodedFragmentObserved", observed != null)
             .put("decodedFixtureIndex", fixtureIndex)
@@ -5457,7 +5457,7 @@ class RecoveryInstrumentation : Instrumentation() {
             report.putString(
                 "passphraseUiEvidence",
                 org.json.JSONObject()
-                    .put("schema", "seal.android-passphrase-native-ui.v1")
+                    .put("schema", "vault.android-passphrase-native-ui.v1")
                     .put("syntheticOnly", true)
                     .put("keyboardReachability", true)
                     .put("physicalKeyboardClaim", false)
@@ -5548,7 +5548,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(activity.testAuth.snapshot().toString() == authenticationBeforeBackground.toString())
 
         report.putString("passphraseWalletEvidence", JSONObject()
-            .put("schema", "seal.android-passphrase-wallet.v1")
+            .put("schema", "vault.android-passphrase-wallet.v1")
             .put("syntheticOnly", true)
             .put("publicPassphraseUtf8Hex", hex(publicPassphrase.encodeToByteArray()))
             .put("publicPassphraseUtf8Length", publicPassphrase.encodeToByteArray().size)
@@ -6618,7 +6618,7 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putString(
             "nativeAccessibilityEvidence",
             JSONObject()
-                .put("schema", "seal.android-native-accessibility.v1")
+                .put("schema", "vault.android-native-accessibility.v1")
                 .put("syntheticOnly", true)
                 .put("fontScale", configuration.fontScale.toDouble())
                 .put("requestedTheme", nativeAccessibilityTheme)
@@ -6788,7 +6788,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(Files.readAllBytes(path).contentEquals(corrupted))
         check(Files.exists(path.parent.resolve("vault.expected")) && activity.testKeys.contains())
         corrupted.fill(0)
-        report.putString("flutterCustodyFaultCases", JSONObject().put("schema", "seal.custody-fault-ui.v1")
+        report.putString("flutterCustodyFaultCases", JSONObject().put("schema", "vault.custody-fault-ui.v1")
             .put("syntheticOnly", true).put("fault", "corrupt")
             .put("cases", org.json.JSONArray(listOf("protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "exposureGuide", "background", "back")))
             .put("custodyRetained", true).toString())
@@ -8497,7 +8497,7 @@ class RecoveryInstrumentation : Instrumentation() {
             val expectedTrace = listOf("files-open", "ciphertext-delete", "key-delete", "key-absence", "ciphertext-absence", "marker-delete", "files-absence", "key-absence", "files-close")
             check(trace == expectedTrace)
             report.putString("vaultRemovalCases", JSONObject()
-                .put("schema", "seal.android-vault-removal-files.v1").put("syntheticOnly", true)
+                .put("schema", "vault.android-vault-removal-files.v1").put("syntheticOnly", true)
                 .put("trace", org.json.JSONArray(trace))
                 .put("cases", org.json.JSONArray(listOf("complete", "partial", "unsafeTemporary", "malformedMarker", "noDirectoryCreation", "staleOwner", "neighborPreserved"))).toString())
         } finally {
@@ -8846,7 +8846,7 @@ class RecoveryInstrumentation : Instrumentation() {
             })
         }
         report.putString("restoreWordInputEvidence", JSONObject()
-            .put("schema", "seal.android-restore-word-input.v1")
+            .put("schema", "vault.android-restore-word-input.v1")
             .put("systemImeVisible", true)
             .put("atomicWordAndSpace", true)
             .put("uniquePrefixReturn", true)
@@ -9022,7 +9022,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(inputs.all { it.editableText.isEmpty() })
         }
         report.putString("passphraseMaskingEvidence", JSONObject()
-            .put("schema", "seal.android-passphrase-masking.v1")
+            .put("schema", "vault.android-passphrase-masking.v1")
             .put("syntheticOnly", true)
             .put("fieldCount", 2)
             .put("platformPasswordTransformation", true)

@@ -29,7 +29,7 @@ def actual_evidence():
         return event
 
     return {
-        "schema": "seal.ios-presentation-preferences-e2e.v1",
+        "schema": "vault.ios-presentation-preferences-e2e.v1",
         "syntheticCustodyOnly": True,
         "events": [
             {"kind": "process", "phase": "fresh"},

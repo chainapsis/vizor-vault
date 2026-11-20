@@ -304,7 +304,7 @@ def main():
         assert library.vault_viewing_invalidate() == 0
         assert library.vault_viewing_status() == 14
     output.parent.mkdir(exist_ok=True)
-    output.write_text(json.dumps({"schema":"seal.mobile-address-abi.v2","result":"passed","syntheticOnly":True,
+    output.write_text(json.dumps({"schema":"vault.mobile-address-abi.v2","result":"passed","syntheticOnly":True,
         "librarySha256":hashlib.sha256(Path(library._name).read_bytes()).hexdigest(),"cases":results,
         "fixtureSha256":hashlib.sha256(vector_path.read_bytes()).hexdigest(),
         "checks":["fixed C556 verifier and C20 classifier zero-failure shapes","bounded address classification before viewing verification",

@@ -77,7 +77,7 @@ def evidence(case, index):
     ]
     replacement_response = progress(replacement_handle, 1)
     return {
-        "schema": "seal.ios-intake-fault.v1", "captureBoundary": "native-camera-completion",
+        "schema": "vault.ios-intake-fault.v1", "captureBoundary": "native-camera-completion",
         "case": case, "fixture": index,
         "baseline": baseline, "totals": totals, "deltas": deltas,
         "captures": [
@@ -235,7 +235,7 @@ class IntakeFaultVerifierTests(unittest.TestCase):
             app.mkdir()
             (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": LANE["PACKAGE"]}))
             data = root / "data"
-            evidence = data / "Documents/seal-ios-intake-fault-evidence.json"
+            evidence = data / "Documents/vault-ios-intake-fault-evidence.json"
             evidence.parent.mkdir(parents=True)
             evidence.write_bytes(b'{"schema":"partial-native-evidence"}\n')
             installed_hashes = {"Info.plist": "a" * 64}
@@ -272,7 +272,7 @@ class IntakeFaultVerifierTests(unittest.TestCase):
             bundle = Path(temporary) / "Runner.app"
             bundle.mkdir()
             (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": LANE["PACKAGE"]}))
-            assets = bundle / "seal-app-e2e/intake-faults"
+            assets = bundle / "vault-app-e2e/intake-faults"
             assets.mkdir(parents=True)
             (assets / "index.json").write_bytes(b"{}")
             for spec in LANE["CASE_SPECS"].values():

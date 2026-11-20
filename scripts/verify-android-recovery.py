@@ -120,7 +120,7 @@ def verify_native_review_captures(captures):
 def verify_address_qr_input(decoded):
     original = json.loads((ROOT / "fixtures/native-vault/receive-addresses.json").read_text())
     if not isinstance(decoded, dict) or set(decoded) != {"schema", "syntheticOnly", "decoder", "cases"} or \
-            decoded["schema"] != "seal.receive-qr-decoded.v1" or decoded["syntheticOnly"] is not True or \
+            decoded["schema"] != "vault.receive-qr-decoded.v1" or decoded["syntheticOnly"] is not True or \
             decoded["decoder"] != "macOS Vision QR software raster" or decoded["cases"] != original["cases"]:
         raise RuntimeError("Installed plain-address QR inputs differ from the exact public vectors")
 
@@ -183,7 +183,7 @@ def verify_response_chrome(raw, profile="ordinary_send_v1"):
     if not required or not passed:
         raise RuntimeError("Response capture did not pass the required status contrast gate")
     return {
-        "schema": "seal.android-response-chrome.v1",
+        "schema": "vault.android-response-chrome.v1",
         "profile": profile,
         "syntheticOnly": True,
         "statusContrastRequired": required,
@@ -196,7 +196,7 @@ def verify_response_chrome(raw, profile="ordinary_send_v1"):
 
 def verify_native_retirement_cases(value):
     expected = {"schema", "syntheticOnly", "cases", "protectedReadsBefore", "protectedReadsAfter", "verifiedRemovals", "preconfirmBytesUnchanged"}
-    if not isinstance(value, dict) or set(value) != expected or value["schema"] != "seal.android-native-retirement.v1" or \
+    if not isinstance(value, dict) or set(value) != expected or value["schema"] != "vault.android-native-retirement.v1" or \
             value["syntheticOnly"] is not True or value["preconfirmBytesUnchanged"] is not True or \
             value["cases"] != ["nativeCheckbox", "cancel", "preconfirmBackground", "corruptVault", "committedActivityRecreation", "terminalReplay", "staleCancel", "healthyVault"] or \
             type(value["protectedReadsBefore"]) is not int or value["protectedReadsBefore"] < 1 or \
@@ -207,7 +207,7 @@ def verify_native_retirement_cases(value):
 
 def verify_flutter_retirement_cases(value):
     expected = {"schema", "syntheticOnly", "cases", "verifiedRemovals", "freshEmptyInventories", "protectedReadsDuringRemoval", "preconfirmBytesUnchanged"}
-    if not isinstance(value, dict) or set(value) != expected or value["schema"] != "seal.android-retirement-app.v1" or \
+    if not isinstance(value, dict) or set(value) != expected or value["schema"] != "vault.android-retirement-app.v1" or \
             value["syntheticOnly"] is not True or value["preconfirmBytesUnchanged"] is not True or \
             value["cases"] != ["cancelledHealthy", "corruptVault", "freshEmptyAfterRemoval", "freshRestore", "healthyVault", "nativeConfirmation", "noProtectedReadDuringRemoval"] or \
             type(value["verifiedRemovals"]) is not int or value["verifiedRemovals"] != 2 or \
@@ -237,7 +237,7 @@ def verify_native_address_captures(captures):
 def verify_custody_fault_cases(cases):
     if not isinstance(cases, dict) or set(cases) != {"schema", "syntheticOnly", "fault", "custodyRetained", "cases"}:
         raise RuntimeError("Invalid custody-fault UI evidence")
-    if cases["schema"] != "seal.custody-fault-ui.v1" or cases["syntheticOnly"] is not True or cases["custodyRetained"] is not True:
+    if cases["schema"] != "vault.custody-fault-ui.v1" or cases["syntheticOnly"] is not True or cases["custodyRetained"] is not True:
         raise RuntimeError("Missing synthetic scope or custody preservation")
     if cases["fault"] != "corrupt" or cases["cases"] != ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "exposureGuide", "background", "back"]:
         raise RuntimeError("Missing or reordered custody-fault UI cases")
@@ -245,7 +245,7 @@ def verify_custody_fault_cases(cases):
 
 def verify_vault_removal_cases(cases):
     if not isinstance(cases, dict) or set(cases) != {"schema", "syntheticOnly", "trace", "cases"} or \
-            cases["schema"] != "seal.android-vault-removal-files.v1" or cases["syntheticOnly"] is not True:
+            cases["schema"] != "vault.android-vault-removal-files.v1" or cases["syntheticOnly"] is not True:
         raise RuntimeError("Invalid native file-removal evidence")
     if cases["trace"] != ["files-open", "ciphertext-delete", "key-delete", "key-absence", "ciphertext-absence", "marker-delete", "files-absence", "key-absence", "files-close"] or \
             cases["cases"] != ["complete", "partial", "unsafeTemporary", "malformedMarker", "noDirectoryCreation", "staleOwner", "neighborPreserved"]:
@@ -352,7 +352,7 @@ def main():
                         "verify-vault-response", response_path], timeout=180)
     (output / "verification.json").write_text(verification)
     report = {
-        "schema": "seal.android-app-recovery.v1" if args.app_flow else "seal.android-native-recovery-component.v1",
+        "schema": "vault.android-app-recovery.v1" if args.app_flow else "vault.android-native-recovery-component.v1",
         "status": "pass",
         "head": head, "sourceHashes": source, "freshBuild": not args.skip_build,
         "emulator": {"serial": args.serial, "avd": args.avd,

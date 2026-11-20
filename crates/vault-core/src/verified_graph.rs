@@ -952,7 +952,7 @@ pub(crate) mod tests {
             println!(
                 "{}",
                 serde_json::json!({
-                    "schema": "seal.test-only-retained-graph-footprint.v1",
+                    "schema": "vault.test-only-retained-graph-footprint.v1",
                     "fixture": fixture.name,
                     "nodes": nodes,
                     "edges": edges,

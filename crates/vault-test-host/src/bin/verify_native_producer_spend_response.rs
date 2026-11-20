@@ -16,7 +16,7 @@ fn main() -> Result<()> {
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
-            "schema": "seal.native-producer-spend-authorization.v1",
+            "schema": "vault.native-producer-spend-authorization.v1",
             "profile": profile.label(),
             "effectHash": hex::encode(verified.effect_hash),
             "signatureCount": verified.signature_count,

@@ -87,7 +87,7 @@ def verify_test_result(summary, tests, simulator):
 
 def verify_native_evidence(evidence):
     if set(evidence) != {"schema", "syntheticCustodyOnly", "events"} or \
-            evidence["schema"] != "seal.ios-presentation-preferences-e2e.v1" or \
+            evidence["schema"] != "vault.ios-presentation-preferences-e2e.v1" or \
             evidence["syntheticCustodyOnly"] is not True or not isinstance(evidence["events"], list):
         raise RuntimeError("Invalid presentation-preferences evidence schema")
     events = evidence["events"]
@@ -205,7 +205,7 @@ def main():
     if bundle_identity(installed) != expected_app:
         raise RuntimeError("Installed app differs from the selected build")
     initial_data_path = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
-    (initial_data_path / "Documents/seal-ios-presentation-preferences-evidence.json").unlink(missing_ok=True)
+    (initial_data_path / "Documents/vault-ios-presentation-preferences-evidence.json").unlink(missing_ok=True)
     result = current / "PresentationPreferences.xcresult"
     with (current / "test.log").open("w") as log:
         subprocess.run([
@@ -223,16 +223,16 @@ def main():
     if source_identity() != source or run(["git", "rev-parse", "HEAD"]) != head:
         raise RuntimeError("Source identity changed during the app run")
     current_data = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
-    evidence_file = current_data / "Documents/seal-ios-presentation-preferences-evidence.json"
+    evidence_file = current_data / "Documents/vault-ios-presentation-preferences-evidence.json"
     if not evidence_file.is_file() or not 1 <= evidence_file.stat().st_size <= 64 * 1024:
         raise RuntimeError("Missing or oversized presentation-preferences evidence")
     evidence = json.loads(evidence_file.read_text())
     verify_native_evidence(evidence)
     shutil.copyfile(evidence_file, current / "native-evidence.json")
-    if (current_data / "Documents/seal-app-e2e-signed-response.cbor").exists():
+    if (current_data / "Documents/vault-app-e2e-signed-response.cbor").exists():
         raise RuntimeError("Presentation-preferences lane unexpectedly produced a signing response")
     report = {
-        "schema": "seal.ios-presentation-preferences-e2e.report.v1",
+        "schema": "vault.ios-presentation-preferences-e2e.report.v1",
         "status": "pass", "simulator": args.simulator, "head": head,
         "sourceHashes": source,
         "xcresult": str(result.relative_to(ROOT)),

@@ -92,7 +92,7 @@ def validate_android(value: dict) -> None:
 
 
 def validate_ios(value: dict) -> None:
-    require(value.get("schema") == "seal.ios-unified-scan-supplement.v2"
+    require(value.get("schema") == "vault.ios-unified-scan-supplement.v2"
             and value.get("syntheticOnly") == IOS["SUPPLEMENT_SYNTHETIC_ONLY"]
             and value.get("cameraAuthorization") == 3,
             "missing real authorized iOS application evidence")

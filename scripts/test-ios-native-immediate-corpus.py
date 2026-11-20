@@ -156,7 +156,7 @@ class ImmediateCorpusTests(unittest.TestCase):
         reviews = {case.identifier: review_for(case) for case in cases}
         manifests = {case.identifier: f"manifest:{case.identifier}".encode() for case in cases}
         value = corpus.decode_json(corpus.lane_descriptor("mainnet", reviews, manifests))
-        self.assertEqual(value["schema"], "seal.ios-native-immediate-ui.v1")
+        self.assertEqual(value["schema"], "vault.ios-native-immediate-ui.v1")
         self.assertEqual([item["profile"] for item in value["cases"]], list(corpus.CASES["mainnet"]))
         reviews.pop(cases[-1].identifier)
         with self.assertRaises(RuntimeError):

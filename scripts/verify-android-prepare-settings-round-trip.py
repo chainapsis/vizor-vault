@@ -39,7 +39,7 @@ def validate_evidence(value: object) -> dict:
               "privateOwnerExemption", "walletAdditionExemption",
               "globalStateRestored", "rows"}
     if not isinstance(value, dict) or set(value) != fields or \
-            value["schema"] != "seal.android-prepare-settings-round-trip.v1" or \
+            value["schema"] != "vault.android-prepare-settings-round-trip.v1" or \
             value["publicEmptyStoreOnly"] is not True or \
             value["physicalDeviceUsed"] is not False or \
             value["privateOwnerExemption"] is not False or \

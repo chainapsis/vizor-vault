@@ -26,7 +26,7 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(POLICY.library_format(MACH_O), "mach-o")
         gnu = b"!<arch>\n" + ar_member("/", b"\0\0\0\0") + ar_member("a.o/", ELF)
         self.assertEqual(POLICY.library_format(gnu), "elf")
-        bsd_name = b"seal.o\0\0"
+        bsd_name = b"vault.o\0\0"
         bsd = b"!<arch>\n" + ar_member("__.SYMDEF", b"\0" * 8) \
             + ar_member(f"#1/{len(bsd_name)}", bsd_name + MACH_O)
         self.assertEqual(POLICY.library_format(bsd), "mach-o")
@@ -39,7 +39,7 @@ class FormatTests(unittest.TestCase):
 
 class SymbolTests(unittest.TestCase):
     def test_archive_headers_are_not_symbols(self):
-        output = "seal.cgu.00.rcgu.o:\n_CCRandomGenerateBytes U 0 0\n_local t 10 4\n"
+        output = "vault.cgu.00.rcgu.o:\n_CCRandomGenerateBytes U 0 0\n_local t 10 4\n"
         self.assertEqual(POLICY.parse_nm(output),
                          [("_CCRandomGenerateBytes", "U"), ("_local", "t")])
 

@@ -79,7 +79,7 @@ def evidence(manifest, review):
         auth += [{"sequence": sequence, "event": "presented"},
                  {"sequence": sequence, "event": "resolved", "source": "allow"}]
     return {
-        "schema": "seal.ios-intake-budgets.v1", "captureBoundary": "bounded-native-completion-aggregates",
+        "schema": "vault.ios-intake-budgets.v1", "captureBoundary": "bounded-native-completion-aggregates",
         "fixture": manifest, "expectedReviewSha256": LANE["EXPECTED_REVIEW_SHA256"],
         "baseline": baseline, "totals": totals, "deltas": deltas, "owners": owners,
         "cameraStopProtectedReads": [
@@ -163,9 +163,9 @@ class IOSIntakeBudgetVerifierTests(unittest.TestCase):
             (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": LANE["PACKAGE"]}))
             with self.assertRaises(FileNotFoundError):
                 LANE["app_identity"](bundle)
-            shutil.copytree(self.fixture, bundle / "seal-app-e2e/intake-budgets")
+            shutil.copytree(self.fixture, bundle / "vault-app-e2e/intake-budgets")
             identity = LANE["app_identity"](bundle)
-            self.assertIn("seal-app-e2e/intake-budgets/manifest.json", identity)
+            self.assertIn("vault-app-e2e/intake-budgets/manifest.json", identity)
 
     def test_build_command_ignores_inherited_mainnet(self):
         with patch.dict(os.environ, {"VAULT_E2E_FIXTURE_NETWORK": "U0VBTF9TSUdORVJfTkVUV09SSz1tYWlubmV0"}):

@@ -415,7 +415,7 @@ internal class E2EPairingBoundaryDiagnostic {
 
     @Synchronized fun report(instrumentationStage: String, error: Throwable): org.json.JSONObject =
         org.json.JSONObject()
-            .put("schema", "seal.android-pairing-boundary-diagnostic.v1")
+            .put("schema", "vault.android-pairing-boundary-diagnostic.v1")
             .put("exportPacketStatus", exportStatus ?: org.json.JSONObject.NULL)
             .put("exportPacketLength", exportLength ?: org.json.JSONObject.NULL)
             .put("renderPacketStatus", renderStatus ?: org.json.JSONObject.NULL)
@@ -1276,7 +1276,7 @@ class E2EMainActivity : MainActivity() {
             ?.getDeclaredField(name)?.apply { isAccessible = true }?.get(owner)
         val stage = field(operation, "stage")
         return org.json.JSONObject()
-            .put("schema", "seal.android-signing-round-failure-runtime.v1")
+            .put("schema", "vault.android-signing-round-failure-runtime.v1")
             .put("ownerPresent", operation != null)
             .put("ownerPhase", field(operation, "phase")?.toString() ?: "none")
             .put("stagePresent", stage != null)
@@ -1303,7 +1303,7 @@ class E2EMainActivity : MainActivity() {
             }
         }
         return org.json.JSONObject()
-            .put("schema", "seal.android-shared-spend-failure-runtime.v1")
+            .put("schema", "vault.android-shared-spend-failure-runtime.v1")
             .put("ownerCount", if (coordinator.hasOwner) 1 else 0)
             .put("ownerPhase", phase)
             .put("cleanupFault", coordinator.hasCleanupFault)

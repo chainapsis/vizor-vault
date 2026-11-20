@@ -49,7 +49,7 @@ class AndroidSourcePartTests(unittest.TestCase):
                 "responseRetained": False, "frameRetained": False, "cleanupFault": False,
             })
         return {
-            "schema": "seal.android-source-part-boundary.v1",
+            "schema": "vault.android-source-part-boundary.v1",
             "syntheticCustodyOnly": True, "decodedFramesInjected": True,
             "fixtureSchema": "seal.source-part-boundary-fixtures.v2",
             "sourceBuilder": "public-testnet-paired-orchard-transparent-signing-round-v1",

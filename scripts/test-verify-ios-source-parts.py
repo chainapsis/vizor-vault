@@ -188,7 +188,7 @@ def evidence(manifest, review):
                       "cameraOwnerPresent": False, "vaultBusy": False, "additionalProtectedReads": 0,
                       "storageOwnerPresent": False, "cleanupFault": False,
                       "responseRetained": False, "framesRetained": False})
-    return {"schema": "seal.ios-source-part-boundary.v3",
+    return {"schema": "vault.ios-source-part-boundary.v3",
         "captureBoundary": "native-unified-adoption-and-completion", "fixture": copy.deepcopy(manifest),
         "reviewOracleSha256": LANE["REVIEW_ORACLE_SHA256"], "baseline": baseline, "totals": totals,
         "deltas": deltas, "captures": captures, "owners": owners, "intakes": intakes,
@@ -251,7 +251,7 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
                 patch("subprocess.run", side_effect=fake_command), \
                 patch("shutil.copyfile", side_effect=record_copy):
             runpy.run_path(str(ROOT / "scripts/prepare-ios-app-e2e.py"))
-        return root / "Runner.app/seal-app-e2e", copied_sources, commands
+        return root / "Runner.app/vault-app-e2e", copied_sources, commands
 
     def test_frozen_source_part_mode_copies_manifest_committed_request_inputs(self):
         with tempfile.TemporaryDirectory(prefix="source-part-frozen-") as temporary:
@@ -357,7 +357,7 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
     def test_disabled_production_build_removes_fixture_output_without_commands(self):
         with tempfile.TemporaryDirectory(prefix="disabled-app-packaging-") as temporary:
             root = Path(temporary)
-            output = root / "Runner.app/seal-app-e2e"
+            output = root / "Runner.app/vault-app-e2e"
             output.mkdir(parents=True)
             (output / "stale").write_text("must not ship")
             environment = {
@@ -736,9 +736,9 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
             (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": LANE["PACKAGE"]}))
             with self.assertRaises(FileNotFoundError):
                 LANE["app_identity"](bundle)
-            shutil.copytree(self.fixture, bundle / "seal-app-e2e/source-parts")
+            shutil.copytree(self.fixture, bundle / "vault-app-e2e/source-parts")
             identity = LANE["app_identity"](bundle)
-            self.assertIn("seal-app-e2e/source-parts/manifest.json", identity)
+            self.assertIn("vault-app-e2e/source-parts/manifest.json", identity)
 
     def test_owned_resource_claim_accepts_explicit_booted_simulator(self):
         with tempfile.TemporaryDirectory(prefix="source-part-resources-") as temporary:

@@ -64,7 +64,7 @@ def valid_case(case_id):
 
 def valid_evidence():
     return {
-        "schema": "seal.android-signing-faults.v1",
+        "schema": "vault.android-signing-faults.v1",
         "syntheticCustodyOnly": True,
         "fixtureSchema": "vizor.app-fault-fixtures.v2",
         "head": "0" * 40,

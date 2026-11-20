@@ -128,7 +128,7 @@ class Run:
         self.android_sdk, _, self.aapt, _ = inspection["find_build_tools"]()
         self.adb = self.android_sdk / "platform-tools/adb"
         self.adb_target = [self.adb, "-s", self.signer]
-        self.android_exchange = f"files/seal-two-app/{self.namespace}"
+        self.android_exchange = f"files/vault-two-app/{self.namespace}"
         self.report = {
             "schema": "vizor.two-app-android-signer-e2e.v1",
             "status": "incomplete",
@@ -237,7 +237,7 @@ class Run:
             raise RuntimeError("Handoff schema/namespace differs from this run")
 
     def signer_result(self, value):
-        self.envelope(value, "seal.two-app.signer-result.v1")
+        self.envelope(value, "vault.two-app.signer-result.v1")
         if (
             type(value.get("protectedReads")) is not int
             or value["protectedReads"] != 2
@@ -1106,7 +1106,7 @@ class SharedSpendRun:
             "failureAuthenticationEvents", "failureProtectedReads",
         }
         if (not isinstance(evidence, dict) or set(evidence) != required or
-                evidence["schema"] != "seal.android-shared-spend-e2e.v2" or
+                evidence["schema"] != "vault.android-shared-spend-e2e.v2" or
                 evidence["syntheticOnly"] is not True):
             raise RuntimeError("Invalid focused Android shared-spend evidence")
         if type(evidence["protectedReads"]) is not int or evidence["protectedReads"] != 1 \
@@ -1192,7 +1192,7 @@ class SharedSpendRun:
             "responseHiddenOwnerCount", "proofAndFinalTransaction",
         }
         if (not isinstance(evidence, dict) or set(evidence) != required or
-                evidence["schema"] != "seal.android-native-producer-spend-e2e.v1" or
+                evidence["schema"] != "vault.android-native-producer-spend-e2e.v1" or
                 evidence["profile"] != profile or evidence["syntheticOnly"] != [
                     "vault custody", "authentication", "decoded camera frames",
                 ]):

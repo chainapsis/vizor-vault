@@ -106,7 +106,7 @@ def prepare(root: Path, *, namespace: str, run_id: str, network: str,
     (root / "input").mkdir(mode=0o700)
     (root / "output").mkdir(mode=0o700)
     launch = {
-        "schema": "seal.current-shared-launch.v1", "syntheticOnly": True,
+        "schema": "vault.current-shared-launch.v1", "syntheticOnly": True,
         "namespace": namespace, "runId": run_id, "network": network,
         "profile": profile, "pocCommit": _identity(poc_commit),
         "pocTree": _identity(poc_tree), "companionCommit": _identity(companion_commit),
@@ -120,7 +120,7 @@ def publish_request(root: Path, *, request: bytes, frames: list[str],
                     expected_review: dict[str, Any]) -> None:
     launch = _read_json(root / "input" / "launch.json", 16 * 1024)
     pairing = _read_json(root / "output" / "pairing-ready.json", 16 * 1024)
-    if pairing.get("schema") != "seal.current-shared-pairing-ready.v1" \
+    if pairing.get("schema") != "vault.current-shared-pairing-ready.v1" \
             or pairing.get("namespace") != launch["namespace"] \
             or pairing.get("runId") != launch["runId"] \
             or pairing.get("network") != launch["network"] \
@@ -136,13 +136,13 @@ def publish_request(root: Path, *, request: bytes, frames: list[str],
     _validate_expected_review(expected_review, launch["network"], launch["profile"])
     expected_review_bytes = _json(expected_review)
     frame_document = {
-        "schema": "seal.current-shared-request-frames.v1", "syntheticOnly": True,
+        "schema": "vault.current-shared-request-frames.v1", "syntheticOnly": True,
         "namespace": launch["namespace"], "frames": frames,
     }
     frame_bytes = _json(frame_document)
     handoff = {
         **launch,
-        "schema": "seal.current-shared-app-handoff.v1",
+        "schema": "vault.current-shared-app-handoff.v1",
         "pairingSha256": pairing_sha256,
         "requestBytes": len(request), "requestSha256": _digest(request),
         "framesBytes": len(frame_bytes), "framesSha256": _digest(frame_bytes),
@@ -159,7 +159,7 @@ def publish_request(root: Path, *, request: bytes, frames: list[str],
     _exclusive(input_dir / "request-frames.json", frame_bytes)
     _exclusive(input_dir / "handoff.json", handoff_bytes)
     _exclusive(input_dir / "request-ready.json", _json({
-        "schema": "seal.current-shared-request-ready.v1",
+        "schema": "vault.current-shared-request-ready.v1",
         "namespace": launch["namespace"], "runId": launch["runId"],
         "handoffSha256": _digest(handoff_bytes),
     }))
@@ -174,14 +174,14 @@ def publish_ui_oracle(app_root: Path, ui_runner_root: Path) -> None:
     if not isinstance(handoff, dict) or not isinstance(ready, dict) \
             or set(marker) != {"schema", "syntheticOnly", "namespace", "runId", "network", "profile",
                                "pocCommit", "pocTree", "companionCommit", "companionTree"} \
-            or marker.get("schema") != "seal.current-shared-ui-runner.v1" \
+            or marker.get("schema") != "vault.current-shared-ui-runner.v1" \
             or marker.get("syntheticOnly") is not True \
-            or handoff.get("schema") != "seal.current-shared-app-handoff.v1" \
+            or handoff.get("schema") != "vault.current-shared-app-handoff.v1" \
             or handoff.get("namespace") != marker.get("namespace") \
             or handoff.get("runId") != marker.get("runId") \
             or any(handoff.get(key) != marker.get(key) for key in (
                 "network", "profile", "pocCommit", "pocTree", "companionCommit", "companionTree")) \
-            or ready != {"schema": "seal.current-shared-request-ready.v1",
+            or ready != {"schema": "vault.current-shared-request-ready.v1",
                          "namespace": marker.get("namespace"), "runId": marker.get("runId"),
                          "handoffSha256": _digest(handoff_bytes)}:
         raise ValueError("UI oracle does not match current request handoff")
@@ -210,7 +210,7 @@ def load_ui_capture(ui_runner_root: Path, phase: str) -> dict[str, Any]:
     if isinstance(frame_count, int) and 1 <= frame_count <= 12:
         expected_files.update(f"frame-{index:03d}.png" for index in range(1, frame_count + 1))
     if set(marker) != {"schema", "syntheticOnly", *source_fields} \
-            or marker.get("schema") != "seal.current-shared-ui-runner.v1" \
+            or marker.get("schema") != "vault.current-shared-ui-runner.v1" \
             or marker.get("syntheticOnly") is not True \
             or not HEX32.fullmatch(marker.get("namespace", "")) \
             or not HEX64.fullmatch(marker.get("runId", "")) \
@@ -221,13 +221,13 @@ def load_ui_capture(ui_runner_root: Path, phase: str) -> dict[str, Any]:
             or set(path.name for path in phase_root.iterdir()) != expected_files \
             or set(ready) != {"schema", "syntheticOnly", "namespace", "runId", "phase",
                               "frameCount", "captureSha256"} \
-            or ready.get("schema") != "seal.current-shared-ui-capture-ready.v1" \
+            or ready.get("schema") != "vault.current-shared-ui-capture-ready.v1" \
             or ready.get("syntheticOnly") is not True \
             or ready.get("captureSha256") != _digest(receipt_bytes) \
             or set(receipt) != {"schema", "syntheticOnly", "namespace", "runId", "network", "profile",
                                 "pocCommit", "pocTree", "companionCommit", "companionTree",
                                 "phase", "frameCount", "orderedFrames"} \
-            or receipt.get("schema") != "seal.current-shared-ui-capture.v1" \
+            or receipt.get("schema") != "vault.current-shared-ui-capture.v1" \
             or receipt.get("syntheticOnly") is not True \
             or any(receipt.get(key) != marker.get(key) for key in source_fields) \
             or ready.get("namespace") != marker.get("namespace") \
@@ -314,7 +314,7 @@ def publish_response_consumed(root: Path, *, native_receipt_path: Path,
     png_hashes = [item["pngSha256"] for item in ordered]
     indices = [item["index"] for item in ordered]
     response_hash = response.get("responseSha256")
-    if response.get("schema") != "seal.current-shared-response-ready.v1" \
+    if response.get("schema") != "vault.current-shared-response-ready.v1" \
             or response.get("namespace") != launch["namespace"] \
             or response.get("runId") != launch["runId"] \
             or not isinstance(response_hash, str) or not HEX64.fullmatch(response_hash) \
@@ -336,7 +336,7 @@ def publish_response_consumed(root: Path, *, native_receipt_path: Path,
                    for value in native_hashes + png_hashes):
         raise ValueError("production receipt does not match native publication and pixel witness")
     value = {
-        "schema": "seal.current-shared-response-consumed.v2", "syntheticOnly": True,
+        "schema": "vault.current-shared-response-consumed.v2", "syntheticOnly": True,
         "namespace": launch["namespace"], "runId": launch["runId"],
         "operationId": expected_operation_id,
         "requestSha256": handoff["requestSha256"],
@@ -359,7 +359,7 @@ def publish_response_consumed(root: Path, *, native_receipt_path: Path,
 
 def _validate_expected_review(value: dict[str, Any], network: str, profile: str) -> None:
     if set(value) != {"schema", "case", "network", "binding", "review", "display"} \
-            or value.get("schema") != "seal.current-core-expected-review.v1" \
+            or value.get("schema") != "vault.current-core-expected-review.v1" \
             or value.get("case") != profile or profile not in CURRENT_SHARED_PROFILES \
             or value.get("network") != network:
         raise ValueError("invalid expected review")

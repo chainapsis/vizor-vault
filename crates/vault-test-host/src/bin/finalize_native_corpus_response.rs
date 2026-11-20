@@ -19,7 +19,7 @@ fn main() -> Result<()> {
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
-            "schema": "seal.native-corpus-response-finalization.v1",
+            "schema": "vault.native-corpus-response-finalization.v1",
             "case": case.label(),
             "network": match case.network() {
                 vault_protocol::NetworkId::Mainnet => "mainnet",

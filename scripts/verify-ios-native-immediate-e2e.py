@@ -21,7 +21,7 @@ SPEC = importlib.util.spec_from_file_location(
 base = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = base
 SPEC.loader.exec_module(base)
-REPORT_SCHEMA = "seal.ios-native-immediate-e2e.report.v1"
+REPORT_SCHEMA = "vault.ios-native-immediate-e2e.report.v1"
 TEST_ID = base.IMMEDIATE_TEST_ID
 EXTRA_SOURCES = (
     "fixtures/native-immediate-producer", "scripts/ios_native_immediate_corpus.py",
@@ -57,7 +57,7 @@ def require_unchanged(head, sources, fixtures, phase):
 
 def collect_packaged(app: Path, network: str) -> tuple[dict, dict, bytes]:
     cases = corpus.select_cases(network)
-    parent = app / "seal-app-e2e/native-producer"
+    parent = app / "vault-app-e2e/native-producer"
     if parent.is_symlink() or not parent.is_dir() or \
             {path.name for path in parent.iterdir()} != {case.identifier for case in cases}:
         raise RuntimeError("Packaged Immediate corpus has missing, extra, or opposite-network cases")
@@ -86,7 +86,7 @@ def collect_packaged(app: Path, network: str) -> tuple[dict, dict, bytes]:
             "requestFrameCount": len(frames), "responseUrType": metadata["expected_response_ur_type"],
         }
     descriptor = corpus.lane_descriptor(network, reviews, manifests)
-    if corpus.read_file(app / "seal-app-e2e/native-producer-cases.json", 96 * 1024) != descriptor:
+    if corpus.read_file(app / "vault-app-e2e/native-producer-cases.json", 96 * 1024) != descriptor:
         raise RuntimeError("Packaged Immediate UI descriptor changed")
     return packaged, reviews, descriptor
 
@@ -145,7 +145,7 @@ class ImmediateRuntimeProvider:
         expected_keys = {"schema", "case", "network", "txid", "proof_and_extraction_verified",
                          "all_note_selection_authenticated"}
         if not isinstance(finalization, dict) or set(finalization) != expected_keys or \
-                finalization.get("schema") != "seal.native-immediate-response-finalization.v1" or \
+                finalization.get("schema") != "vault.native-immediate-response-finalization.v1" or \
                 finalization.get("case") != case.identifier or finalization.get("network") != case.network or \
                 finalization.get("proof_and_extraction_verified") is not True or \
                 finalization.get("all_note_selection_authenticated") is not False or \

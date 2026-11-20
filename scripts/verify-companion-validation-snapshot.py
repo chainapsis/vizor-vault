@@ -46,7 +46,7 @@ attribution remain tied to the recorded private repository revision.
 
 The online companion uses validation and canonical protocol APIs only.
 Production dependencies must not enable test-authorization or native-vault,
-and must not depend on seal-test-host. The existing online wallet unifies
+and must not depend on vault-test-host. The existing online wallet unifies
 PCZT proving/finalization features separately; this is not a signer-only graph.
 
 The private integration verifier compares every listed source/output hash

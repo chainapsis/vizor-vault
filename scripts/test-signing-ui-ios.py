@@ -328,11 +328,11 @@ class SigningUiIosTest(unittest.TestCase):
     def test_voting_reviews_come_from_both_actual_packaged_fixtures(self):
         with tempfile.TemporaryDirectory() as directory:
             app = Path(directory) / "Runner.app"
-            root = app / "seal-app-e2e/signing-round-v1"
+            root = app / "vault-app-e2e/signing-round-v1"
             for case in ("voting-single", "voting-multi"):
                 path = root / case / "rounds/000-review.json"
                 path.parent.mkdir(parents=True)
-                write_json(path, {"schema": "seal.recoverable-voting-app-review.v1",
+                write_json(path, {"schema": "vault.recoverable-voting-app-review.v1",
                     "sourceIndexSha256":
                     "c2099215641e838230dec500f1053e1c414647cb376720ba109d276105cc2b1b",
                     "case": case})
@@ -345,7 +345,7 @@ class SigningUiIosTest(unittest.TestCase):
     def test_packaged_fixture_manifest_binds_semantic_export_and_typed_ur_counts(self):
         with tempfile.TemporaryDirectory() as directory:
             app = Path(directory) / "Runner.app"
-            root = app / "seal-app-e2e/signing-round-v1"
+            root = app / "vault-app-e2e/signing-round-v1"
             files = {}
 
             def fixture(relative, value):
@@ -361,7 +361,7 @@ class SigningUiIosTest(unittest.TestCase):
             for profile, (case, round_index) in MODULE["PROFILE_REQUEST"].items():
                 count = counts[profile]
                 fixture(f"{case}/rounds/{round_index:03d}-request-frames.json", json.dumps({
-                    "schema": "seal.signing-round-app-e2e-frames.v1",
+                    "schema": "vault.signing-round-app-e2e-frames.v1",
                     "message": "SigningRoundRequest",
                     "urType": self.ur_types["roundRequest"],
                     "fragmentDataBytes": 200,
@@ -369,7 +369,7 @@ class SigningUiIosTest(unittest.TestCase):
                                for index in range(count)],
                 }))
             write_json(root / "index.json", {
-                "schema": "seal.signing-round-app-e2e-fixtures.v1",
+                "schema": "vault.signing-round-app-e2e-fixtures.v1",
                 "network": "testnet",
                 "urTypes": self.ur_types,
                 "cases": [{"case": case, "roundCount": round_count}
@@ -533,7 +533,7 @@ class SigningUiIosTest(unittest.TestCase):
                 "syntheticOsAuthenticationPromptDelta": 0}
 
     def test_actual_app_evidence_has_exact_profile_and_native_call_counts(self):
-        evidence = {"schema": "seal.ios-signing-round-app-e2e.v2", "network": "testnet",
+        evidence = {"schema": "vault.ios-signing-round-app-e2e.v2", "network": "testnet",
                     "syntheticOnly": MODULE["SIGNING_SYNTHETIC_ONLY"],
                     "signingRound": {"profile": "two-round", "scanCount": 2,
                                      "reviewCalls": 2, "approveCalls": 2, "finishCalls": 2,
@@ -576,7 +576,7 @@ class SigningUiIosTest(unittest.TestCase):
                 MODULE["validate_ios_request_handoff"](changed, 10)
 
     def test_signing_evidence_requires_current_schema_and_explicit_logical_provenance(self):
-        evidence = {"schema": "seal.ios-signing-round-app-e2e.v2", "network": "testnet",
+        evidence = {"schema": "vault.ios-signing-round-app-e2e.v2", "network": "testnet",
                     "syntheticOnly": MODULE["SIGNING_SYNTHETIC_ONLY"],
                     "signingRound": {"profile": "ordinary", "scanCount": 1,
                                      "reviewCalls": 1, "approveCalls": 1, "finishCalls": 1,
@@ -585,7 +585,7 @@ class SigningUiIosTest(unittest.TestCase):
                                      "unifiedHandoffs": [self.request_handoff(9)]}}
         MODULE["validate_app_evidence"](evidence, "ordinary", 9)
         for mutate in (
-            lambda value: value.update(schema="seal.ios-signing-round-app-e2e.v1"),
+            lambda value: value.update(schema="vault.ios-signing-round-app-e2e.v1"),
             lambda value: value.update(syntheticOnly=["decoded camera frames"]),
             lambda value: value.pop("syntheticOnly"),
             lambda value: value["signingRound"].pop("selectedAuthorizations"),

@@ -56,8 +56,8 @@ def barrier_fixture(root):
         (data / "Documents").mkdir(parents=True)
     run_id = plistlib.loads(selected.read_bytes())["RunnerAppUITests"]["TestingEnvironmentVariables"]["VAULT_NATIVE_PRODUCER_RUN_ID"]
     identity = LANE["container_identity"](runner_data)
-    ready = runner_data / "Documents" / f"seal-native-producer-{run_id}-ready.json"
-    ready.write_text(json.dumps({"schema": "seal.ios-native-producer-ready.v1", "runId": run_id,
+    ready = runner_data / "Documents" / f"vault-native-producer-{run_id}-ready.json"
+    ready.write_text(json.dumps({"schema": "vault.ios-native-producer-ready.v1", "runId": run_id,
                                 "runnerDataContainer": identity["path"],
                                 "directoryDevice": identity["device"], "directoryInode": identity["inode"]}))
     ack = ready.with_name(ready.name.replace("-ready.json", "-ack.json"))
@@ -81,13 +81,13 @@ def runtime_fixture(root):
     documents = data / "Documents"
     documents.mkdir(parents=True)
     identity = LANE["container_identity"](data)
-    marker = documents / f"seal-ios-native-producer-{artifact['runId']}-execution.json"
-    marker.write_text(json.dumps({"schema": "seal.ios-native-producer-execution.v1", "runId": artifact["runId"],
+    marker = documents / f"vault-ios-native-producer-{artifact['runId']}-execution.json"
+    marker.write_text(json.dumps({"schema": "vault.ios-native-producer-execution.v1", "runId": artifact["runId"],
         "runtimeNonce": artifact["runtimeNonce"], "dataContainer": identity["path"],
         "directoryDevice": identity["device"], "directoryInode": identity["inode"]}))
     execution = LANE["execution_container"](data, artifact["runId"], artifact["runtimeNonce"], ())
-    ready = documents / f"seal-ios-native-producer-{artifact['runId']}-runtime-ready.json"
-    ready.write_text(json.dumps({"schema": "seal.ios-native-producer-runtime-ready.v1", "execution": execution}))
+    ready = documents / f"vault-ios-native-producer-{artifact['runId']}-runtime-ready.json"
+    ready.write_text(json.dumps({"schema": "vault.ios-native-producer-runtime-ready.v1", "execution": execution}))
     ack = ready.with_name(ready.name.replace("-ready.json", "-ack.json"))
     def selected(arguments, **kwargs):
         if arguments[4:] == [LANE["PACKAGE"], "data"]:
@@ -171,9 +171,9 @@ def native_case(profile="testnet-maximum-no-change"):
                 "cameraStopCount": stops, "runtimeEventCount": runtime,
                 "renderCount": render}
     evidence = {
-        "schema": "seal.ios-native-producer-app-e2e.v1", "syntheticCustodyOnly": True,
+        "schema": "vault.ios-native-producer-app-e2e.v1", "syntheticCustodyOnly": True,
         "network": network, "profile": profile,
-        "execution": {"schema": "seal.ios-native-producer-execution.v1", "runId": "cd" * 32,
+        "execution": {"schema": "vault.ios-native-producer-execution.v1", "runId": "cd" * 32,
                       "runtimeNonce": "ef" * 32,
                       "dataContainer": "/shape-only-container", "directoryDevice": "1", "directoryInode": "2",
                       "anchorSha256": "ef" * 32},
@@ -284,7 +284,7 @@ class NativeProducerVerifierTests(unittest.TestCase):
             root = Path(temporary)
             artifact, old, data, runner, marker, ready, ack, prelaunch, command, _ = runtime_fixture(root)
             shutil.rmtree(old)  # Actual regression: first managed launch retires the prelaunch app root.
-            stale = data / "Documents/seal-ios-native-producer-old-response.cbor"
+            stale = data / "Documents/vault-ios-native-producer-old-response.cbor"
             stale.write_bytes(b"public stale response")
             process = Mock()
             process.poll.return_value = None
@@ -296,9 +296,9 @@ class NativeProducerVerifierTests(unittest.TestCase):
             self.assertFalse(stale.exists())
             self.assertTrue(json.loads((root / "execution-anchor.json").read_bytes())["managedFirstLaunchTransition"])
             expected = LANE["execution_container"](data, artifact["runId"], artifact["runtimeNonce"], ())
-            self.assertEqual(json.loads(ack.read_bytes()), {"schema": "seal.ios-native-producer-runtime-ack.v1",
+            self.assertEqual(json.loads(ack.read_bytes()), {"schema": "vault.ios-native-producer-runtime-ack.v1",
                 "runId": artifact["runId"], "runtimeNonce": artifact["runtimeNonce"], "anchorSha256": expected["anchorSha256"]})
-            self.assertTrue(all(not (data / "Documents" / f"seal-ios-native-producer-{profile}.json").exists()
+            self.assertTrue(all(not (data / "Documents" / f"vault-ios-native-producer-{profile}.json").exists()
                                 for profile in TEST_PROFILES), "host must acknowledge before fixture evidence exists")
 
     def test_native_runtime_nonce_marker_ready_bytes_runner_or_stale_path_cannot_be_waived(self):
@@ -308,7 +308,7 @@ class NativeProducerVerifierTests(unittest.TestCase):
             lambda _artifact, _data, _runner, _marker, ready, _installed: ready.write_text("{}"),
             lambda _artifact, _data, _runner, _marker, _ready, installed: (installed / "payload").write_text("wrong runner"),
             lambda _artifact, _data, runner, _marker, _ready, _installed: runner.rename(runner.with_name("ReplacedRunner")),
-            lambda _artifact, data, _runner, _marker, _ready, _installed: (data / "Documents/seal-ios-native-producer-link").symlink_to(data),
+            lambda _artifact, data, _runner, _marker, _ready, _installed: (data / "Documents/vault-ios-native-producer-link").symlink_to(data),
         )
         for index, mutate in enumerate(mutations):
             with self.subTest(mutation=index), tempfile.TemporaryDirectory() as temporary:
@@ -352,7 +352,7 @@ class NativeProducerVerifierTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             artifact, data, runner_data, ready, ack, command, _ = barrier_fixture(root)
-            stale = data / "Documents/seal-ios-native-producer-old.json"
+            stale = data / "Documents/vault-ios-native-producer-old.json"
             stale.write_text("public stale evidence")
             function = LANE["acknowledge_prelaunch"]
             original_check = LANE["require_artifact_identity"]
@@ -369,7 +369,7 @@ class NativeProducerVerifierTests(unittest.TestCase):
             self.assertEqual(anchors, {"app": LANE["container_identity"](data),
                                        "runner": LANE["container_identity"](runner_data)})
             self.assertFalse(stale.exists())
-            self.assertEqual(json.loads(ack.read_bytes()), {"schema": "seal.ios-native-producer-ack.v1", "runId": artifact["runId"]})
+            self.assertEqual(json.loads(ack.read_bytes()), {"schema": "vault.ios-native-producer-ack.v1", "runId": artifact["runId"]})
             self.assertEqual((root / "prelaunch-ready.json").read_bytes(), ready.read_bytes())
             self.assertEqual(json.loads((root / "deployment-anchor.json").read_bytes()), anchors)
 
@@ -378,8 +378,8 @@ class NativeProducerVerifierTests(unittest.TestCase):
             lambda ready, _data, _installed: ready.write_text(ready.read_text().replace('"runId": "', '"runId": "ab')),
             lambda ready, _data, _installed: ready.write_text(ready.read_text().replace('"directoryInode": "', '"directoryInode": "1')),
             lambda _ready, _data, installed: (installed / "payload").write_text("wrong runner"),
-            lambda _ready, data, _installed: (data / "Documents/seal-ios-native-producer-unsafe").mkdir(),
-            lambda _ready, data, _installed: (data / "Documents/seal-ios-native-producer-link").symlink_to(data / "Documents"),
+            lambda _ready, data, _installed: (data / "Documents/vault-ios-native-producer-unsafe").mkdir(),
+            lambda _ready, data, _installed: (data / "Documents/vault-ios-native-producer-link").symlink_to(data / "Documents"),
         )
         for index, mutate in enumerate(mutations):
             with self.subTest(mutation=index), tempfile.TemporaryDirectory() as temporary:
@@ -417,16 +417,16 @@ class NativeProducerVerifierTests(unittest.TestCase):
             run_id = "cd" * 32
             nonce = "ef" * 32
             identity = LANE["container_identity"](data)
-            marker = documents / f"seal-ios-native-producer-{run_id}-execution.json"
-            raw = json.dumps({"schema": "seal.ios-native-producer-execution.v1", "runId": run_id, "runtimeNonce": nonce,
+            marker = documents / f"vault-ios-native-producer-{run_id}-execution.json"
+            raw = json.dumps({"schema": "vault.ios-native-producer-execution.v1", "runId": run_id, "runtimeNonce": nonce,
                               "dataContainer": identity["path"], "directoryDevice": identity["device"],
                               "directoryInode": identity["inode"]}).encode()
             marker.write_bytes(raw)
             expected = {**json.loads(raw), "anchorSha256": hashlib.sha256(raw).hexdigest()}
             for profile in TEST_PROFILES:
-                (documents / f"seal-ios-native-producer-{profile}.json").write_text(json.dumps({"profile": profile, "execution": expected}))
+                (documents / f"vault-ios-native-producer-{profile}.json").write_text(json.dumps({"profile": profile, "execution": expected}))
             self.assertEqual(LANE["execution_container"](data, run_id, nonce, TEST_PROFILES), expected)
-            profile_file = documents / f"seal-ios-native-producer-{TEST_PROFILES[-1]}.json"
+            profile_file = documents / f"vault-ios-native-producer-{TEST_PROFILES[-1]}.json"
             original = profile_file.read_bytes()
             changed = json.loads(original)
             changed["execution"]["runId"] = "ab" * 32
@@ -611,7 +611,7 @@ class NativeProducerVerifierTests(unittest.TestCase):
                 LANE["verify_test_result"](changed_summary, changed_tests, SIMULATOR)
 
     def test_manifest_scrubs_foreign_profiles_and_fixes_no_launch_arguments(self):
-        with tempfile.TemporaryDirectory(prefix="seal-native-producer-xctestrun-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="vault-native-producer-xctestrun-") as temporary:
             root = Path(temporary)
             source = root / "base.xctestrun"
             manifest = test_manifest()
@@ -643,7 +643,7 @@ class NativeProducerVerifierTests(unittest.TestCase):
             self.assertNotEqual(repeated["TestingEnvironmentVariables"]["VAULT_NATIVE_PRODUCER_RUN_ID"], run_id)
 
     def test_deployment_baseline_follows_both_installs_and_exact_byte_checks(self):
-        with tempfile.TemporaryDirectory(prefix="seal-native-producer-deploy-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="vault-native-producer-deploy-") as temporary:
             root = Path(temporary)
             app, runner, selected = deployment_fixture(root)
             installed_app, installed_runner = root / "Installed.app", root / "InstalledRunner.app"
@@ -692,7 +692,7 @@ class NativeProducerVerifierTests(unittest.TestCase):
 
     def test_replacement_during_xctest_is_still_rejected_before_evidence_collection(self):
         run = LANE["run_lane"]
-        with tempfile.TemporaryDirectory(prefix="seal-native-producer-container-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="vault-native-producer-container-") as temporary:
             root = Path(temporary)
             artifact = {"appPath": root / "Runner.app", "runnerPath": root / "RunnerTests.app",
                         "testRunPath": root / "selected.xctestrun", "installedAppHashes": {},
@@ -743,7 +743,7 @@ class NativeProducerVerifierTests(unittest.TestCase):
 
 
     def test_installed_bundle_runner_and_xctestrun_drift_are_rejected(self):
-        with tempfile.TemporaryDirectory(prefix="seal-native-producer-artifacts-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="vault-native-producer-artifacts-") as temporary:
             root = Path(temporary)
             app, installed, runner = root / "Runner.app", root / "Installed.app", root / "RunnerTests.app"
             installed_runner = root / "InstalledRunner.app"

@@ -19,13 +19,13 @@ RUNNER = runpy.run_path(str(ROOT / "scripts/verify-expanded-one-app.py"))
 class ExpandedOneAppRunnerTests(unittest.TestCase):
     def test_response_capture_resolves_the_current_container_after_deployment(self):
         capture = RUNNER["capture_current_ios_response"]
-        with tempfile.TemporaryDirectory(prefix="seal-response-container-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="vault-response-container-") as temporary:
             root = Path(temporary)
             old = root / "old/Documents"
             current = root / "current/Documents"
             old.mkdir(parents=True)
             current.mkdir(parents=True)
-            name = "seal-app-e2e-signed-response.cbor"
+            name = "vault-app-e2e-signed-response.cbor"
             (old / name).write_bytes(b"stale response")
             (current / name).write_bytes(b"fresh synthetic response")
             calls = []
@@ -42,11 +42,11 @@ class ExpandedOneAppRunnerTests(unittest.TestCase):
 
     def test_response_capture_rejects_oversized_or_symlink_input(self):
         capture = RUNNER["capture_current_ios_response"]
-        with tempfile.TemporaryDirectory(prefix="seal-response-bound-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="vault-response-bound-") as temporary:
             root = Path(temporary)
             documents = root / "Documents"
             documents.mkdir()
-            source = documents / "seal-app-e2e-signed-response.cbor"
+            source = documents / "vault-app-e2e-signed-response.cbor"
             destination = root / "captured.cbor"
             with patch.dict(capture.__globals__, command=lambda _: str(root)):
                 source.write_bytes(b"x" * 1537)
@@ -62,7 +62,7 @@ class ExpandedOneAppRunnerTests(unittest.TestCase):
                 self.assertFalse(destination.exists())
 
     def test_profile_manifest_keeps_the_native_test_product_root(self):
-        with tempfile.TemporaryDirectory(prefix="seal-xctestrun-root-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="vault-xctestrun-root-") as temporary:
             products = Path(temporary) / "build/Build/Products"
             bundle = products / "Debug-iphonesimulator/RunnerAppUITests.xctest"
             bundle.mkdir(parents=True)
@@ -106,7 +106,7 @@ class ExpandedOneAppRunnerTests(unittest.TestCase):
             self.assertTrue((value["fixture"] / "request-frames.json").is_file())
 
     def test_screenshot_receipts_merge_only_one_unique_frame_each(self):
-        with tempfile.TemporaryDirectory(prefix="seal-expanded-runner-test-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="vault-expanded-runner-test-") as temporary:
             root = Path(temporary)
             sources = []
             for index in range(2):
@@ -153,7 +153,7 @@ class ExpandedOneAppRunnerTests(unittest.TestCase):
             RUNNER["select_ios_screenshot_attachments"](records[:1], prefix)
 
     def test_preflight_failure_preserves_a_fresh_failed_receipt(self):
-        with tempfile.TemporaryDirectory(prefix="seal-expanded-receipt-test-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="vault-expanded-receipt-test-") as temporary:
             root = Path(temporary)
             resources = root / "resources.json"
             resources.write_text('{"owner":"another-task"}\n')

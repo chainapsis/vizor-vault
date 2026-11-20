@@ -87,7 +87,7 @@ class NativeDesignEvidenceTests(unittest.TestCase):
             original.write_bytes(plistlib.dumps({"RunnerAppUITests": {
                 "EnvironmentVariables": stale, "TestingEnvironmentVariables": stale,
                 "UITargetAppEnvironmentVariables": stale,
-                "UITargetAppCommandLineArguments": ["--seal-two-app-e2e", "stale"],
+                "UITargetAppCommandLineArguments": ["--vault-two-app-e2e", "stale"],
             }}))
             target = LANE["inject_manifest"](original, folder / "selected.xctestrun",
                                              "recovery", REVISION)

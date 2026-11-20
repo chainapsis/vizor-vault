@@ -23,7 +23,7 @@ def phase_value(phase):
         "restore": ("locked", True, 1, 1, True),
     }[phase]
     return {
-        "schema": "seal.android-creation-mode.phase.v2",
+        "schema": "vault.android-creation-mode.phase.v2",
         "phase": phase,
         "syntheticOnly": True,
         "pid": 123,
@@ -237,7 +237,7 @@ class ArtifactBoundaryTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         source = json.loads((root / "fixtures/native-vault/receive-addresses.json").read_text())
         expected = {
-            "schema": "seal.receive-qr-decoded.v1",
+            "schema": "vault.receive-qr-decoded.v1",
             "syntheticOnly": True,
             "decoder": "macOS Vision QR software raster",
             "cases": source["cases"],

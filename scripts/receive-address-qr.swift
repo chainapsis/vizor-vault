@@ -45,7 +45,7 @@ for (index, item) in cases.enumerated() {
   precondition(request.results?.count == 1 && request.results?.first?.payloadStringValue == text)
   decoded.append(["name": item["name"]!, "address": request.results!.first!.payloadStringValue!, "ownership": item["ownership"]!])
 }
-let manifest: [String: Any] = ["schema": "seal.receive-qr-decoded.v1", "syntheticOnly": true,
+let manifest: [String: Any] = ["schema": "vault.receive-qr-decoded.v1", "syntheticOnly": true,
   "decoder": "macOS Vision QR software raster", "cases": decoded]
 try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
   .write(to: destination.appendingPathComponent("receive-qr-decoded.json"), options: .atomic)

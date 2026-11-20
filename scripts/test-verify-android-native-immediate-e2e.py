@@ -155,7 +155,7 @@ class AndroidNativeImmediateEvidenceTests(unittest.TestCase):
         )
         self.assertIn("nativeImmediateCase == null", instrumentation)
         self.assertIn("if (noNativeFixture)", instrumentation)
-        self.assertIn('"seal.android-native-immediate-spend-e2e.v1"', instrumentation)
+        self.assertIn('"vault.android-native-immediate-spend-e2e.v1"', instrumentation)
         self.assertIn('put("allNoteSelectionAuthenticated", false)', instrumentation)
         self.assertIn('"camera permission pre-grant"', instrumentation)
         self.assertIn('nativeImmediateCase != null -> "Review migration"', instrumentation)
@@ -284,7 +284,7 @@ class AndroidNativeImmediateEvidenceTests(unittest.TestCase):
             receipt, "mainnet", "cd" * 20, MODULE.INSTALL_SCHEMA,
         )
         wrong = copy.deepcopy(receipt)
-        wrong["schema"] = "seal.android-native-corpus-install.v1"
+        wrong["schema"] = "vault.android-native-corpus-install.v1"
         with self.assertRaises(RuntimeError):
             MODULE.LEGACY.verify_install_receipt(
                 wrong, "mainnet", "cd" * 20, MODULE.INSTALL_SCHEMA,

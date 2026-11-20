@@ -188,7 +188,7 @@ def main():
         assert library.vault_viewing_invalidate() == 0
     report.parent.mkdir(exist_ok=True)
     report.write_text(json.dumps({
-        "schema": "seal.mobile-phrase-abi.v1", "result": "passed", "syntheticOnly": True,
+        "schema": "vault.mobile-phrase-abi.v1", "result": "passed", "syntheticOnly": True,
         "librarySha256": hashlib.sha256(Path(library._name).read_bytes()).hexdigest(),
         "checks": ["fixed keyless begin layout and exact caller-owned 48-byte output",
                    "actual public confirmed vault and exact 24 BE English indices",

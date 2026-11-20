@@ -21,7 +21,7 @@ fn main() -> Result<()> {
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
-            "schema": "seal.native-producer-final-transaction.v1",
+            "schema": "vault.native-producer-final-transaction.v1",
             "profile": profile.label(),
             "effectHash": hex::encode(finalized.effect_hash),
             "txid": hex::encode(finalized.txid),

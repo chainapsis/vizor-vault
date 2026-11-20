@@ -164,7 +164,7 @@ class UnifiedSupplementTests(unittest.TestCase):
             "vaultBusy": False,
         }
         return {
-            "schema": "seal.ios-unified-scan-supplement.v2",
+            "schema": "vault.ios-unified-scan-supplement.v2",
             "syntheticOnly": M["IOS"]["SUPPLEMENT_SYNTHETIC_ONLY"],
             "cameraAuthorization": 3,
             "unifiedHandoffs": [self.ios_address(index) for index in range(3)]
@@ -175,7 +175,7 @@ class UnifiedSupplementTests(unittest.TestCase):
     def test_captured_ios_schema_matches_the_actual_native_writer_branch(self):
         writer = (Path(__file__).resolve().parents[1] / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
         captured = self.ios()
-        self.assertIn('IOSUnifiedScanE2E.supplement ? "seal.ios-unified-scan-supplement.v2"', writer)
+        self.assertIn('IOSUnifiedScanE2E.supplement ? "vault.ios-unified-scan-supplement.v2"', writer)
         self.assertIn("let current = record.currentConsumer", writer)
         self.assertIn("let terminal = record.terminalSource", writer)
         self.assertIn("if current.purpose == .requestReview", writer)
@@ -183,9 +183,9 @@ class UnifiedSupplementTests(unittest.TestCase):
         self.assertIn("current.purpose == .unifiedRequestCandidate && terminal == nil", writer)
         self.assertIn('["captureConsumerAtRelease"] = "source_terminal_address"', writer)
         self.assertIn('["captureConsumerAtRelease"] = "source_unselected"', writer)
-        self.assertEqual(captured["schema"], "seal.ios-unified-scan-supplement.v2")
+        self.assertEqual(captured["schema"], "vault.ios-unified-scan-supplement.v2")
         M["validate_ios"](captured)
-        for other in ["seal.ios-app-review.v1", "seal.ios-signing-round-app-e2e.v2", None]:
+        for other in ["vault.ios-app-review.v1", "vault.ios-signing-round-app-e2e.v2", None]:
             wrong = copy.deepcopy(captured); wrong["schema"] = other
             with self.assertRaises(RuntimeError): M["validate_ios"](wrong)
 

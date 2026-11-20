@@ -56,7 +56,7 @@ internal class CapabilityProbe(private val context: Context) {
     @androidx.annotation.RequiresApi(31)
     private fun probeDisposableKey(requireStrongBox: Boolean): RawKeyProbe {
         val profile = if (requireStrongBox) "strongbox" else "tee"
-        val alias = "seal_capability_probe_v1_$profile"
+        val alias = "vault_capability_probe_v1_$profile"
         val keyStore =
             runCatching { KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) } }
                 .getOrElse { return RawKeyProbe(failure = ProbeFailure.KEY_GENERATION_FAILED) }
