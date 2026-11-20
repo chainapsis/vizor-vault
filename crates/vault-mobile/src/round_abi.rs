@@ -827,8 +827,9 @@ pub extern "C" fn vault_round_response_frame(
                 || side % 4 != 1
                 || side.checked_mul(side) != Some(source.len())
                 || snapshot.index() != index as usize
-                || frame_count == 0
-                || snapshot.index() >= frame_count
+                // The snapshot already validated the absolute slot. The
+                // frame count belongs to its density cycle.
+                || !(1..=vault_protocol::MAX_FRAGMENT_COUNT as usize).contains(&frame_count)
             {
                 return VaultRoundFrameResult::error(VaultNativeStatus::ResponseLimit);
             }
@@ -1725,7 +1726,32 @@ mod tests {
         assert!((1..=12).contains(&frame_count));
         assert!(metadata["maxSide"].as_u64().is_some_and(|side| side <= 117));
 
-        let invalid = vault_round_response_frame(finished.response, 32 + 64 + 128);
+        let canonical_bytes = metadata["canonicalBytes"].as_u64().unwrap() as u32;
+        let mut slot = frame_count;
+        let mut previous_count = frame_count;
+        for piece_size in [200, 100] {
+            let count = canonical_bytes.div_ceil(piece_size);
+            if count > 128 {
+                break;
+            }
+            if count <= previous_count {
+                continue;
+            }
+            for index in slot..slot + count {
+                let frame = vault_round_response_frame(finished.response, index);
+                assert_eq!(frame.status, VaultNativeStatus::Ok, "slot {index}");
+                assert_eq!(frame.index, index);
+                assert_eq!(frame.frame_count, count);
+                assert_eq!(frame.side as usize * frame.side as usize, frame.modules.len);
+                // SAFETY: This result owns the exact Rust allocation.
+                unsafe { crate::vault_mobile_free(frame.modules) };
+            }
+            slot += count;
+            previous_count = count;
+        }
+        assert!(slot > frame_count);
+
+        let invalid = vault_round_response_frame(finished.response, slot);
         assert_eq!(invalid.status, VaultNativeStatus::InvalidInput);
         assert!(invalid.modules.data.is_null());
         assert_eq!(invalid.modules.len, 0);
