@@ -234,3 +234,59 @@ fn original_account_encoder_preserves_unknown_information_beside_wallet_start() 
     let (_, exact) = ur::decode(&encoder.next_fragment().unwrap()).unwrap();
     assert_eq!(exact, original);
 }
+
+#[test]
+fn all_account_densities_carry_the_same_canonical_body() {
+    let bytes = fixture("mainnet-named-height");
+    let message = decode(&bytes).unwrap();
+    let mut default = UrFragmentEncoder::for_account(&message).unwrap();
+    let single = default.next_fragment().unwrap();
+    assert_eq!(single, ur::encode(&bytes, UrMessageType::Account.as_str()));
+
+    let collect = |mut encoder: UrFragmentEncoder| {
+        (0..encoder.fragment_count())
+            .map(|_| encoder.next_fragment().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let half = bytes.len().div_ceil(2);
+    let levels = [half, half.div_ceil(2)].map(|piece_size| {
+        collect(UrFragmentEncoder::for_account_multipart(&message, piece_size).unwrap())
+    });
+    assert_eq!(levels[0].len(), 2);
+    assert_eq!(levels[1].len(), 4);
+    for (level, target) in levels.iter().enumerate() {
+        let other = &levels[1 - level];
+        for partial in 1..other.len() {
+            let mut receiver = UrReassembler::new_for(UrMessageType::Account);
+            for frame in &other[..partial] {
+                assert!(matches!(
+                    receiver.receive(frame, Duration::ZERO).unwrap(),
+                    ReceiveStatus::Incomplete { .. }
+                ));
+            }
+            for (index, frame) in target.iter().enumerate() {
+                let result = receiver.receive(frame, Duration::ZERO).unwrap();
+                if index + 1 == target.len() {
+                    let ReceiveStatus::Complete(actual) = result else {
+                        panic!("account did not complete")
+                    };
+                    assert_eq!(actual.encode().unwrap(), bytes);
+                } else {
+                    assert_eq!(
+                        result,
+                        ReceiveStatus::Incomplete {
+                            unique_fragments: index + 1,
+                            expected_fragments: target.len() as u32,
+                        }
+                    );
+                }
+            }
+        }
+        let mut receiver = UrReassembler::new_for(UrMessageType::Account);
+        receiver.receive(&target[0], Duration::ZERO).unwrap();
+        assert_eq!(
+            receiver.receive(&single, Duration::ZERO).unwrap(),
+            ReceiveStatus::Complete(message.clone())
+        );
+    }
+}

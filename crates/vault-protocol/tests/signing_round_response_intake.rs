@@ -227,3 +227,57 @@ fn structural_completion_does_not_claim_signature_or_binding_verification() {
             .is_err()
     );
 }
+
+#[test]
+fn response_density_can_change_at_every_partial_frame() {
+    let (_, response) = fixture_rounds().remove(0);
+    let expected = Message::SigningRoundResponse(Box::new(response.clone()))
+        .encode()
+        .unwrap();
+    let levels = [400, 200, 100].map(|size| fragments(&response, size));
+    for (source_level, source) in levels.iter().enumerate() {
+        let actual = Message::SigningRoundResponse(Box::new(reassemble(source)));
+        assert_eq!(actual.encode().unwrap(), expected);
+        for partial in 1..source.len() {
+            for (target_level, target) in levels.iter().enumerate() {
+                if source_level == target_level {
+                    continue;
+                }
+                let mut receiver = UrReassembler::new_for(UrMessageType::RoundResponse);
+                for frame in &source[..partial] {
+                    assert!(matches!(
+                        receiver.receive(frame, Duration::ZERO).unwrap(),
+                        ReceiveStatus::Incomplete { .. }
+                    ));
+                }
+                if let [single] = target.as_slice() {
+                    let Ok(ReceiveStatus::Complete(actual)) =
+                        receiver.receive(single, Duration::ZERO)
+                    else {
+                        panic!("single frame did not replace matching multipart data")
+                    };
+                    assert_eq!(actual.encode().unwrap(), expected);
+                    continue;
+                }
+                assert_eq!(
+                    receiver.receive(&target[0], Duration::ZERO),
+                    Ok(ReceiveStatus::Incomplete {
+                        unique_fragments: 1,
+                        expected_fragments: target.len() as u32,
+                    })
+                );
+                for (index, frame) in target.iter().enumerate().skip(1) {
+                    let status = receiver.receive(frame, Duration::ZERO).unwrap();
+                    if index + 1 == target.len() {
+                        let ReceiveStatus::Complete(actual) = status else {
+                            panic!("replacement geometry did not complete")
+                        };
+                        assert_eq!(actual.encode().unwrap(), expected);
+                    } else {
+                        assert!(matches!(status, ReceiveStatus::Incomplete { .. }));
+                    }
+                }
+            }
+        }
+    }
+}

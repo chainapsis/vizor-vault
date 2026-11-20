@@ -1191,6 +1191,25 @@ impl UrFragmentEncoder {
         Self::from_account_body(&message.encode()?)
     }
 
+    /// Repartitions the same canonical account body for a coarse QR display.
+    /// Its primary cycle is bounded and owns zeroizing buffers.
+    pub fn for_account_multipart(
+        message: &Message,
+        fragment_data_bytes: usize,
+    ) -> Result<Self, Error> {
+        if !matches!(message, Message::AccountExport(_)) {
+            return Err(Error::UnsupportedRequest);
+        }
+        let body = Zeroizing::new(message.encode()?);
+        if body.len() > 2048 {
+            return Err(Error::ResourceLimit);
+        }
+        if fragment_data_bytes >= body.len() {
+            return Err(Error::FragmentDataLimit(fragment_data_bytes));
+        }
+        Self::from_sensitive_envelope(body, fragment_data_bytes, UrMessageType::Account.as_str())
+    }
+
     fn from_account_body(body: &[u8]) -> Result<Self, Error> {
         if body.is_empty() || body.len() > 2048 {
             return Err(Error::ResourceLimit);
@@ -1595,7 +1614,9 @@ struct BoundedUrReassembler {
     metadata: Option<SessionMetadata>,
     attempts: usize,
     cumulative_bytes: usize,
-    seen: HashSet<[u8; 32]>,
+    seen: HashMap<[u8; 32], usize>,
+    geometry_epoch: usize,
+    geometry_unique_fragments: usize,
     simple_parts: HashMap<u32, [u8; 32]>,
 }
 
@@ -1709,7 +1730,9 @@ impl BoundedUrReassembler {
             metadata: None,
             attempts: 0,
             cumulative_bytes: 0,
-            seen: HashSet::new(),
+            seen: HashMap::new(),
+            geometry_epoch: 0,
+            geometry_unique_fragments: 0,
             simple_parts: HashMap::new(),
         }
     }
@@ -1793,8 +1816,22 @@ impl BoundedUrReassembler {
         self.cumulative_bytes = next_total;
 
         let parsed = preflight(fragment, self.limits.source_parts)?;
+        // Only Vault-displayed families offer a density change. Request
+        // progress remains bounded to one geometry.
+        let density_switch = !family.is_request();
         if let Some(bytes) = parsed.single_message {
-            if self.metadata.is_some() || !self.seen.is_empty() {
+            if let Some(current) = self.metadata {
+                if !density_switch
+                    || bytes.len() != current.message_length as usize
+                    || bytes.len() == current.fragment_length
+                    || Crc::<u32>::new(&CRC_32_ISO_HDLC).checksum(&bytes) != current.checksum
+                {
+                    return Err(Error::MixedSession);
+                }
+                if self.seen.len() >= self.limits.unique_fragments {
+                    return Err(Error::UniqueFragmentLimit);
+                }
+            } else if !self.seen.is_empty() {
                 return Err(Error::MixedSession);
             }
             let message = decode_ur_bytes_payload(&bytes, decode)?;
@@ -1804,20 +1841,30 @@ impl BoundedUrReassembler {
         let metadata = parsed.metadata.ok_or(Error::InvalidUrFraming)?;
         if let Some(current) = self.metadata {
             if current != metadata {
-                return Err(Error::MixedSession);
+                if !density_switch
+                    || current.message_length != metadata.message_length
+                    || current.checksum != metadata.checksum
+                    || current.fragment_length == metadata.fragment_length
+                {
+                    return Err(Error::MixedSession);
+                }
+                self.decoder = ur::Decoder::default();
+                self.simple_parts.clear();
+                self.geometry_epoch += 1;
+                self.geometry_unique_fragments = 0;
             }
-        } else {
-            self.metadata = Some(metadata);
         }
+        self.metadata = Some(metadata);
 
         let fragment_hash: [u8; 32] = Sha256::digest(fragment.as_bytes()).into();
-        if self.seen.contains(&fragment_hash) {
+        let last_geometry = self.seen.get(&fragment_hash).copied();
+        if last_geometry == Some(self.geometry_epoch) {
             return Ok(BoundedReceiveStatus::Duplicate {
-                unique_fragments: self.seen.len(),
+                unique_fragments: self.geometry_unique_fragments,
                 expected_fragments: metadata.sequence_count,
             });
         }
-        if self.seen.len() >= self.limits.unique_fragments {
+        if last_geometry.is_none() && self.seen.len() >= self.limits.unique_fragments {
             return Err(Error::UniqueFragmentLimit);
         }
         if parsed.sequence <= metadata.sequence_count {
@@ -1831,7 +1878,8 @@ impl BoundedUrReassembler {
             }
             self.simple_parts.insert(parsed.sequence, data_hash);
         }
-        self.seen.insert(fragment_hash);
+        self.seen.insert(fragment_hash, self.geometry_epoch);
+        self.geometry_unique_fragments += 1;
 
         self.decoder
             .receive(fragment)
@@ -1850,7 +1898,7 @@ impl BoundedUrReassembler {
             return result.map(BoundedReceiveStatus::Complete);
         }
         Ok(BoundedReceiveStatus::Incomplete {
-            unique_fragments: self.seen.len(),
+            unique_fragments: self.geometry_unique_fragments,
             expected_fragments: metadata.sequence_count,
         })
     }
@@ -2096,15 +2144,103 @@ mod boundary_tests {
         for value in 0..count {
             let mut digest = [0_u8; 32];
             digest[..8].copy_from_slice(&(value as u64).to_be_bytes());
-            reassembler.inner.seen.insert(digest);
+            reassembler.inner.seen.insert(digest, 0);
         }
+        reassembler.inner.geometry_unique_fragments = count;
     }
 
     fn fill_bounded_seen(reassembler: &mut BoundedUrReassembler, count: usize) {
         for value in 0..count {
             let mut digest = [0_u8; 32];
             digest[..8].copy_from_slice(&(value as u64).to_be_bytes());
-            reassembler.seen.insert(digest);
+            reassembler.seen.insert(digest, 0);
+        }
+        reassembler.geometry_unique_fragments = count;
+    }
+
+    fn density_frames() -> [Vec<String>; 3] {
+        let body = vec![0x42; 480];
+        [240, 120, 60].map(|size| {
+            let mut encoder = UrFragmentEncoder::from_sensitive_envelope(
+                Zeroizing::new(body.clone()),
+                size,
+                UrMessageType::RoundResponse.as_str(),
+            )
+            .unwrap();
+            (0..encoder.fragment_count())
+                .map(|_| encoder.next_fragment().unwrap())
+                .collect()
+        })
+    }
+
+    fn receive_density(
+        receiver: &mut BoundedUrReassembler,
+        frame: &str,
+        millis: u64,
+    ) -> Result<BoundedReceiveStatus<Vec<u8>>, Error> {
+        receiver.receive(frame, Duration::from_millis(millis), |body| {
+            Ok(body.to_vec())
+        })
+    }
+
+    #[test]
+    fn density_restarts_progress_and_carries_receive_budgets() {
+        let [first, second, third] = density_frames();
+        let first = &first[0];
+        let second = &second[0];
+        let third = &third[0];
+        for (limits, final_frame, final_time, expected) in [
+            (
+                UrAdmissionLimits {
+                    ingest_attempts: 3,
+                    ..STANDARD_UR_ADMISSION
+                },
+                third,
+                3,
+                Error::IngestAttemptLimit,
+            ),
+            (
+                UrAdmissionLimits {
+                    cumulative_ur_bytes: 2 * first.len() + second.len(),
+                    ..STANDARD_UR_ADMISSION
+                },
+                third,
+                3,
+                Error::CumulativeByteLimit,
+            ),
+            (
+                UrAdmissionLimits {
+                    unique_fragments: 2,
+                    ..STANDARD_UR_ADMISSION
+                },
+                third,
+                3,
+                Error::UniqueFragmentLimit,
+            ),
+            (
+                STANDARD_UR_ADMISSION,
+                third,
+                SESSION_TIMEOUT.as_millis() as u64,
+                Error::SessionTimedOut,
+            ),
+            (STANDARD_UR_ADMISSION, third, 1, Error::ClockWentBackwards),
+        ] {
+            let mut receiver = BoundedUrReassembler::new(ReassemblyLifetime::Timed, limits);
+            for (millis, (frame, count)) in [(first, 2), (second, 4), (first, 2)]
+                .into_iter()
+                .enumerate()
+            {
+                assert!(matches!(
+                    receive_density(&mut receiver, frame, millis as u64),
+                    Ok(BoundedReceiveStatus::Incomplete {
+                        unique_fragments: 1, expected_fragments,
+                    }) if expected_fragments == count
+                ));
+            }
+            assert!(matches!(
+                receive_density(&mut receiver, final_frame, final_time),
+                Err(error) if error == expected
+            ));
         }
     }
 

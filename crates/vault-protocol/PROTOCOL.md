@@ -45,17 +45,26 @@ map as depth 1. Each container inside an unknown information value has at most
 64 elements and each string or byte string is at most 1024 bytes. A UFVK is at
 most 1024 bytes.
 
-An account body is at most 2 KiB and must be emitted as one QR after checking
-the actual QR capacity. UR fragments are at most 4096 bytes of text. Fragment
+An account body is at most 2 KiB. Vault first emits one QR after checking the
+actual QR capacity. The two coarser cycles repartition the same body using
+piece-size limits of half and a quarter of the body size, rounded up. UR fragments are at most 4096 bytes of text. Fragment
 payload is normally 800 bytes and never more than 1536 bytes. General messages
 allow 128 source fragments, sequence number 1024, 256 unique fragments, 512
 receive attempts, and 512 KiB cumulative UR text. Round requests allow 180,
 1024, 512, 2048, and 2 MiB respectively. One receive session admits exactly
-one UR type and one message.
+one UR type and one message. For account and response families, a validated
+fragment with the same message length and CRC32 and a different piece size
+restarts partial reassembly with the new geometry. Progress counts only
+fragments in that geometry. The elapsed-time, attempt, cumulative-byte and
+session-wide unique-fragment budgets carry over. A matching single-part frame
+may finish a partial multipart scan. A different message is still a mixed
+session. Signing requests retain one geometry for the entire scan.
 
-Current Vault round response emission uses 400-byte fragment payloads and at
-most 32 fragments. Historical SDK sign and batch response geometry retains the
-12-fragment bound. Projection must succeed before review.
+Vault round responses start with 400-byte pieces and at most 32 frames.
+Optional coarser cycles use 200 and 100 bytes and allow at most 64 and 128
+frames respectively. A cycle that would exceed its frame cap is omitted.
+Historical SDK sign and batch response geometry retains the 12-fragment
+bound. Projection of the original cycle must succeed before review.
 
 ## Message schemas
 
